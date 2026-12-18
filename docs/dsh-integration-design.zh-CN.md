@@ -1,6 +1,6 @@
 # DeepSeek Harness／DSH 原生 API 集成设计
 
-状态：基础原生接线已实现，验证持续收敛。2026-12-16 采用 **Go 服务端直连 DSH 原生 HTTP RPC／WebSocket**；独立 backend 已接入文本、动态配置、原生历史、审批与停止，仅精确放行 `0.3.0-rc.3`。隔离 rc.3 的 Catalog／Prepare／History、原生 Adapter 对本地模型 SSE fixture 的完整 Run／stream／历史回读和协议／生命周期测试已通过，外部真实模型与完整三端流程按实际验收结果记录；2026-12-17 补齐整会话／指定回复 fork、归档／取消归档、外部 DSH 会话发现与显式导入，以及 Spool 语音消息的原生身份绑定；验证范围见第 13 节。side fork、永久删除、MCP／Library／Skills、模型原生音频和 CUA 仍关闭。本文是 DSH 集成的唯一实施设计。本文中的 DSH 专指 DeepSeek Harness。
+状态：基础原生接线已实现，验证持续收敛。2026-12-16 采用 **Go 服务端直连 DSH 原生 HTTP RPC／WebSocket**；独立 backend 已接入文本、动态配置、原生历史、审批与停止，仅精确放行 `0.3.0-rc.3`。隔离 rc.3 的 Catalog／Prepare／History、原生 Adapter 对本地模型 SSE fixture 的完整 Run／stream／历史回读和协议／生命周期测试已通过，外部真实模型与完整三端流程按实际验收结果记录；2026-12-17 补齐整会话／指定回复 fork、归档／取消归档、外部 DSH 会话发现与显式导入，以及 Spool 语音消息的原生身份绑定；第 1 批高级接线新增原生 Skills 发现／调用及已验证的 plan 控制，验证范围见第 13 节。side fork、永久删除、MCP／Library（含 Library Skills）、模型原生音频和 CUA 仍关闭。本文是 DSH 集成的唯一实施设计。本文中的 DSH 专指 DeepSeek Harness。
 
 ## 1. 路线与目标
 
@@ -193,7 +193,7 @@ rc.3 的 `$events.ready` 仅提供 clientId 和 `host.home`，没有完整版本
 
 **DSH 原生持久日志是正文权威来源。** Spool 保存必要 session／request／turn／事件身份绑定、配置、操作者元信息、状态和审批审计；不建立 prompt、reply、thinking、工具正文的 SQLite 表、JSONL 镜像或全文索引。实时显示保留有界内存 overlay。
 
-当前通过原生 API 对已绑定 session 读历史：非激活的 `session/follow` 取得 header／cursor／snapshot，以 `session/events` 在固定 `throughSeq` 内向前分页，再投影完整事件；执行路径另建激活的 `session/follow` 接收持久更新和实时帧。不实现私有日志文件 reader 或外部 `session/list` 导入。DSH Host 可以为查询启动，启动沿用默认配置；历史读取不激活／恢复 Agent，不发送 prompt，也不修改用户插件开关。这个边界与 agy 的“读取不启动 CLI”不同，必须在诊断和测试中明确。
+当前通过原生 API 对已绑定 session 读历史：非激活的 `session/follow` 取得 header／cursor／snapshot，以 `session/events` 在固定 `throughSeq` 内向前分页，再投影完整事件；执行路径另建激活的 `session/follow` 接收持久更新和实时帧。不实现私有日志文件 reader。外部 root 会话已通过 `session/list` 发现，可只读浏览并在被动身份／状态复核后显式绑定 canonical chat；未导入 Local 不能直接继续或执行命令。DSH Host 可以为查询启动，启动沿用默认配置；历史读取不激活／恢复 Agent，不发送 prompt，也不修改用户插件开关。这个边界与 agy 的“读取不启动 CLI”不同，必须在诊断和测试中明确。
 
 - 持久事件以 Host／来源身份、native sessionId、seq 定位；派生 turn／message／tool 保留原生身份。seq 是当前 session 内事件位置，不是文件 offset 或全局时钟。
 - `user/message` 不等于人类输入：只有 `source.kind = "user"` 投影为用户正文。会话／权限／时间提醒、技能与引用注入、通知、重试及压缩 checkpoint 等上下文不生成用户气泡，也不参与 Prompt 或操作者归属；仍保留其 surface 位置以正确处理后续替换。按来源分类，不匹配 `<system-reminder>` 等正文标签，用户主动发送相同文本仍正常显示。
@@ -203,7 +203,7 @@ rc.3 的 `$events.ready` 仅提供 clientId 和 `host.home`，没有完整版本
 - 原生 flush 是否确认需专门验收，持久事件通知不自动等于已落盘。未确认内容报告 pending；源缺失为 unavailable，坏记录／不完整支持为 partial，不能显示为空或回退 Spool 正文副本。
 - 复用现有 opaque source_id／version 和分页协议。来源切换原子替换视图，三端拒绝旧页；不按正文、时间或“唯一新消息”猜归属。
 - 查询全程应用项目／worktree、归属与共享检查。不能把 owner API 返回的所有会话发给客户端，也不能仅凭相同 native ID 合并不同 home／实例的历史。
-- 首期每次读原生 API 的有界完整历史，再复用 Spool 的按回合传输窗口；不把完整读取宣称为原生游标分页。达到边界或原生格式不完整时明确 unavailable／partial，不能用截断结果冒充完整历史。外部 Local 发现、绑定和直接继续在来源与并发语义验证后单独开放。首个核心验收必须包含 Spool 创建会话在重启后的历史重开；高级发现失败不能破坏这些聊天。
+- 首期每次读原生 API 的有界完整历史，再复用 Spool 的按回合传输窗口；不把完整读取宣称为原生游标分页。达到边界或原生格式不完整时明确 unavailable／partial，不能用截断结果冒充完整历史。外部 Local 发现与显式绑定已开放，继续必须在导入后的 canonical chat 中进行；来源 home、cwd、权限与并发状态在绑定提交前重新验证。首个核心验收必须包含 Spool 创建会话在重启后的历史重开；高级发现失败不能破坏这些聊天。
 
 文件 reader 如将来需要，另行验证版本、Zstandard、继承前缀、并发尾记录和只读打开，不拿旧 Codeg reader 直接替代原生 API 契约。
 
@@ -230,10 +230,17 @@ CUA 的默认 30 秒审批超时属于挂载 `ui-cua` 的 Web／Desktop 组合�
 ## 9. 模型、权限、命令与媒体
 
 - 新版从 `models/catalog` 读取 provider 分组、模型、默认值及 reasoning efforts，旧版使用档案指定的旧接口。保留实际 provider／model／effort ID，不硬编码 `off/low/high/max`，不复用其他 Agent 的默认值。
-- `models/initializeDefaultModel` 会修改默认值，不用于发现。普通选模只修改当前 session，等待确认并回读权威值；模型变化后重新验证 effort 和图片能力。
+- `models/initializeDefaultModel` 会修改默认值，不用于发现。消息发送或会话准备时将所选模型应用到当前 session，等待确认并回读权威值；模型变化后重新验证 effort 和图片能力。
+- 模型与思考等级采用与 Codex／Claude 一致的本地选择流程：新草稿和已连接 chat 都先更新本地配置，普通消息／语音发送或会话准备时通过非空 `config_options` 一次应用，不因每次选择立即 POST `/agent/config`。权限设置保留独立保存语义，摘要与菜单始终展示当前 session 的已确认权限，不因目标模型目录刷新或失败回退到默认值。底部按钮按“模型名 · 实际思考等级”自然测宽，沿用共享窄屏规则；浮层在展开时定位，不随摘要长短移动。
+- 客户端将模型／思考展示快照与当前执行 schema 分离：同授权上下文刷新时保留行身份、焦点、滚动容器及菜单几何；思考滑块保留禁用展示，完整显示标题、滑块和两端标签。模型列表不显示保存提示，也不预留空状态行。短视口保留非零模型滚动区，并通过外层滚动访问完整思考控件。旧快照不参与配置校验；目标目录未返回或读取失败时阻止配置执行和提交，不用已连接会话旧模型的 effort／permission 归一化目标草稿。账号、服务器、backend、项目、执行目录、chat、Agent 修订与原生来源变化必须隔离。服务端确认 choices 真正变化时正常替换，不保留失效选项。
 - `permissionPresets/catalog` 本机旧版返回 read-only、workspace-write、danger-full-access，默认 workspace-write；这些只是该配置的目录证据。rc.3 已核对的原生写入接口是 `permissionPresets/set`，参数为 `args.request = {sessionId, preset}`，返回 `{currentValue}`；仅接受当前 Host 持有的 live session，离线历史不能直接修改。读取 `permissions` projection 确认当前值；`custom` 只表示现有组合，不作为可选项，`auto` 仅在对应 integration 存活时可选且不能当未来会话默认值。旧版的写入方法另行核对，不能据新版推断。原生 `/permission <preset>` 是命令路径，只有档案确认等价且命令可用时才作为明确选定的适配方式，不在写入结果未知时自动切换重试。
 - DSH permission preset 不映射为 Claude bypassPermissions／Codex fullAccess，也不被视为满足 Spool 强制隔离工作流。未知旧选择明确失效，不自动提高权限。
-- `commands/list` 与 `commands/execute` 处理真实原生命令，`skills/list` 单独发现。命令目录与执行在实际 session 作用域；未知命令不转普通 prompt，不把所有 slash command 当 Skill。
+- 原生命令首批仅开放当前有效目录中 `definitionId=@deepseek-ai/dsh-plan-mode` 的 `/plan`、`/plan off`，无附件；其他正文、附件、同名插件或未核实 producer 明确拒绝。rc.3 发布包的 `commands/list` 参数为 `args={agentId:sessionId}`，`commands/execute` 参数为 `args={agentId:sessionId,line,submittedAttachments:[]}`；生成描述符将源码中的 Agent lookup 参数 `agent` 映射为线上字段 `agentId`，不能直接照用源码参数名。结果按真实 `commandId` 和 `command/run`／`command/done` 日志关联，不创造模型回合，结果未知不自动重试。已核实 producer 的实际命令名可因 scope 配置改变；三端使用服务端发布的原生名称与有效别名，不用 `/plan` 别名绕过同名 scoped 插件。
+- `commands/list` 的 Agent lookup 可能恢复冷会话，仅在命令菜单按需准备、显式会话准备或原生命令／Skill 执行的授权上下文刷新。普通 prompt 不同步发现命令目录，不等待可选发现接口。页面 GET 只读取作用域匹配的有界内存快照，不自行调用它或 Prepare；配置保存使用独立 Configure 路径，不等待无关命令发现。GET 响应的 `commands_ready` 区分当前来源的命令缓存未发现与已发现的真实空目录；已连接 chat 缓存丢失时，首次打开 `/` 同样按需准备。旧服务器缺字段不触发这项补发现，发现后仍明确未就绪则停止自动重试并显示 Retry。目录 GET 本身失败时也提供 Retry，仅重读目录，不重复准备会话。缓存不能作为执行授权；未导入 Local、归档和隔离工作流不可执行。
+- 新草稿／未准备 chat 首次输入 `/` 展开命令菜单时自动准备，无需额外点击“准备 Agent”。客户端依次 create／reuse → 接管草稿 → POST `/chats/{id}/agent` → GET 完整 chat → 确认 `native_history.source_id` → 只读加载真实目录；普通发送沿用自身的自动准备。菜单加载只展示状态，失败后提供重试，不发送 prompt 或自动执行命令。仅提交已验证的非空 `config_options`，成功后清除本次应用的配置草稿，保留文本、附件与光标；Prepare 已成功而身份 GET 失败时只重试身份 GET，不重放创建／准备，同时恢复正常聊天观察。完整身份确认结束本轮恢复凭据；之后同来源真实断线仍须重新 Prepare，慢目录读取不能触发自动准备循环。独立 pending 与作用域 token 防止重复操作和迟到响应；同一受管 chat 首次路径／原生身份允许补全，已确认来源或路径的后续变化仍失效。旧服务器、只读、Local、归档、工作流、运行／队列／待审批 chat 不自动准备。
+- plan 开关通过原生 `inject` 留下供下次输入消费的 `placement=context` 通知，该通知不会唤醒模型。命令检查、会话准备与回合完成检查只忽略具有有效 ID、非空值 content 数组且不带 rpcId 的 context 项；用户 queued／steering、未知或不完整条目仍视为待执行工作。控制操作不清除这些通知，Stop 仍逐项清空全部队列并确认停止。
+- `skills/list` 使用 `args.request={sessionId}`，可被动读冷会话的用户可调用元信息；不公开原生绝对路径，不猜分页或完整性保证，scope 获取失败的 global 回退不意味着目标项目完整目录。Skill 通过原生 `/kebab-case-name` 用户手势随正常消息回合发送，由 DSH 加载并产生 `skill-invocation` 来源，Spool 不注入正文，也不虚构 `skills/invoke`。请求准入与真正 prompt 提交前重新校验目录；未知、失效或命令／Skill 同名冲突不转普通 prompt。
+- 三端复用斜杠菜单但将原生目录与 Library 能力分离；DSH 控制请求仅 `{command}`，不发送旧 model／reasoning_effort／permission_mode，也不以控制结果覆盖动态配置。`wiki`／`mcp`／`mcps`／`goal`／`plan` 保留给 Spool 本地入口或控制命令，不开放同名原生 Skill；首批斜杠输入不接受附件，普通媒体消息保持原有支持。原生 Skills 开放不代表 Spool Library Skills 或 MCP 已接线。
 - 当前 rc.3 接线发布公共 `media=true`，接受图片与通用文件，保持 Spool 的最多 6 个、单个 4 MiB、合计 16 MiB 限制；PNG／JPEG／WebP／GIF 图片另有 2500 万像素限制。图片能力由原生 `session/prompt` 准入按实际生效模型的 `inputModalities` 核验，已知 text-only 模型会在持久化消息前明确拒绝，Spool 原样报告错误且不重发；普通文件不依赖图片能力。rc.3 的 `models/catalog` 不公开此字段，内置 DeepSeek adapter 也没有注册 `llm/discoverModels`，因此不猜测模型白名单、不把目录缺字段等同于不支持，也不读取私有配置补造能力。未知能力沿用 DSH 的原生准入规则。
 - 图片与通用文件统一经认证的 `POST /api/session/uploadFileBinary` 上传原始字节，再把该 session 的 receipt 按原顺序提交给 `session/prompt`；普通文件省略 `mediaType`。图片由 DSH 归一化，GIF 仅保留首帧；通用文件保留原始字节，名字沿用原生跨平台规范化结果。所有成员先完成本地预检，失败不发送 prompt，结果不确定不自动重发。普通文件由 DSH 提供只读文件句柄供模型工具读取，不代表原生解析 PDF／Office 等任意格式。
 - `session/attachment` 的原生权限范围不能证明图片属于目标 chat。Spool 的附件资源路由只接受该 chat 的 transcript part ID；在同一 Host generation 的完整原生历史中确认引用和目录归属后，才代理图片读取。普通文件没有按引用的原生 Remote 下载接口，因此仅在钉住的 rc.3 adapter 内使用经核对的本地 storage codec，从同一 Host 的固定启动环境（`DSH_HOME`）与 `ready.host.home` 的 OS home 解析存储根，通过 `os.OpenRoot` 读取精确对象，响应前校验大小、摘要与文件身份。不接受客户端提交的原生 ID 或 host path，也不保存另一份附件正文。
@@ -300,7 +307,7 @@ CUA 放在后续阶段，Spool 不修改用户默认配置；在相应授权和�
 - 外部发现使用 `session/list` 的 `args._request:{}` 与 `workspace/follow` 的无参 baseline，不猜造分页游标。仅发布匹配项目／worktree、共享设置及来源 home 的普通 root 会话；Local chat 只读。用户通过 `/api/chats/native-bind` 显式提交 `project_id/source_id/source_version`，原生历史 revision、权限和来源复核后幂等创建 canonical chat，不发 prompt、不复制正文。不自动迁移旧格式；目录遇到需要迁移的格式明确报错，而不把它当作空列表。
 - 来源 home 参与 Local ID、generation 和去重；home 变化立即撤下旧 Local 可见性和 DSH 目录缓存，旧 canonical 绑定不可继续，新 home 的同名 native ID 不与旧来源合并。
 - 语音复用录音→Spool ASR→普通文本消息、语音气泡与受控音频读取。DSH 不保存语音转写正文旁路，音频按已确认 turn／原生输入身份绑定；fork 仅复制事件身份映射证明继承的录音，缺失旧 WAV 不阻断文字分支。升级前空 turn 的记录仅凭同一用户／会话的 receipt 和 native actor 修复，不按重复文字猜测。
-- Desktop／Web/PWA 共用会话菜单、回复分支、Local 导入和项目归档列表；Android 同步原生菜单、状态、文案及生成资源。永久删除、side fork、跨 Agent 转换、MCP／Skills 和模型原生 audio 不因这些能力开放而启用。
+- Desktop／Web/PWA 共用会话菜单、回复分支、Local 导入和项目归档列表；Android 同步原生菜单、状态、文案及生成资源。永久删除、side fork、跨 Agent 转换、MCP／Library Skills 和模型原生 audio 不因这些能力开放而启用；原生 Skills 与 plan 控制另按第 9 节开放。
 
 ## 13. 分阶段实施与验收
 
@@ -324,7 +331,17 @@ CUA 放在后续阶段，Spool 不修改用户默认配置；在相应授权和�
 | MCP／授权 | 当前验证不默认注入、显式／项目／停用／缺失选择均拒绝；未来接线须另测真实 dispatcher、不可变 grant、跨项目／chat 边界、scope 清理与撤销 |
 | 三端与兼容 | 选择 → 两轮发送 → 审批／问答 → 停止 → 重开历史；未知 backend、原因码、JSON／multipart 默认省略、旧服务器、SSE／WS、图标与 Android 原生菜单 |
 
-2026-12-17 新增能力的验证范围：Agent 核心全包普通测试与 race、Workspace DSH 行为矩阵与全包普通测试通过；最终 Agent／Workspace vet 通过。最后补充的被动导入 validator、请求／事务复核的定向回归因磁盘 `ENOSPC` 未能编译／链接执行，仍需补跑，不能用此前通过结果替代。Web 七个相关文件 94 例、语音相关检查、TypeScript check 与当前源码 build 通过，Desktop 使用同一份生成前端。Android 相关五类 87 例曾通过，最后恢复权限用例 API 26 的 5 例通过；API 35 的对应 5 例与 Workspace race 因磁盘 `ENOSPC` 阻断，不能当作通过。真实 Desktop 原生运行、Android 真机／APK、麦克风端到端和外部真实模型未在本批验收。
+2026-12-17 会话管理、导入与语音的验证范围：Agent 核心全包普通测试与 race、Workspace DSH 行为矩阵与全包普通测试通过；Agent／Workspace vet 通过。此前因磁盘 `ENOSPC` 阻断的最后被动导入 validator、请求／事务复核已补跑两包 DSH 定向 test／race 和 vet，通过；Workspace 全包 race 也已补跑通过。Web 七个相关文件 94 例、语音相关检查、TypeScript check 与当前源码 build 通过，Desktop 使用同一份生成前端。Android 相关五类 87 例通过，最终 DSH 操作用例 API 26／35 共 10 例均已补跑通过。真实 Desktop 原生运行、Android 真机／APK、麦克风端到端和外部真实模型未在该批验收。
+
+2026-12-18 第 1 批原生命令／Skills 的后端验证：`internal/agent` 与 `internal/workspace` 两包无过滤普通测试、vet 和 race 全部通过；保留 token 与斜杠附件边界又通过 `TestDSHCommands` 定向 test／race 及两包 vet。实际 producer 改名回归通过 Agent 无过滤普通测试、vet 和定向 race。覆盖原生 Remote 参数、冷目录不恢复、作用域缓存、有效 producer／别名遮蔽、原生日志结果关联、Skills 原文与提交前重验、权限／home／cwd／归档／工作流边界，以及 Stop 保留共享 Host。
+
+随后补齐 Configure 不等待命令发现、`commands_ready` 与可选参数 `[off]` 提示，受影响 DSH 定向普通测试、缓存／就绪状态 race 和两包 vet 均通过。最终两包无过滤普通复核中 Agent 通过，Workspace 的 `TestMeetingCodeModeNotesInheritLiveTurnAndProtectResults/use_observed_model_without_explicit_selection` 因 `The source chat is changing; try again` 失败；该会议用例单独无缓存复查通过。保留这次完整包失败记录，不将单例复查作为整包通过。
+
+随后针对真实 `/plan` 缺失，使用本机实际安装的 `0.3.0-rc.3` 在独立 home／cwd／session 中复现：发布包拒绝了错误的 `agent` 字段，要求 `agentId`；此前 mock 沿用了同一错误字段，因此不能证明真实命令发现可用。修正 list／execute 参数，并区分 plan 的非唤醒 context 通知后，真实 DSHRunner 目录发现、`/plan` 与 `/plan off` 的执行及原生日志确认通过。真实 Spool HTTP 服务也完成未准备目录 → Prepare → 完整原生身份 → `/permissions` 返回 `commands_ready=true`、`/plan [off]` 和 native control → 两次命令执行，确认无模型调用、无模型回合。新增回归覆盖 context 不阻止后续输入和完成确认，以及 queued／steering／未知或损坏队列仍阻止操作。修复后 Agent 无过滤普通测试、Agent／Workspace 的 `TestDSH` 定向 race 和两包 vet 通过；未因此重复前述 Workspace 全包普通测试，也未替换运行中的服务或客户端。
+
+同日客户端最终采用模型／思考本地草稿与首次 `/` 自动准备流程。Web 13 个相关文件共 88 例通过，包含真实 Chrome 中 Main／composer／生产 CSS 的逐帧几何、长模型名摘要自然测宽、完整思考控件、慢目录／失败／默认／真实 choices 变化、已连接和新聊天选模零写请求、发送时一次提交配置，以及其他 Agent 的共享回归。自动准备覆盖首次 workspace 补全、完整身份先于目录、草稿／附件／光标保留、失败重试、缓存缺失自动发现、真实空目录和旧服务器兼容。最后增加目录 GET 失败的只读 Retry，四个相关文件共 20 例再次通过；准备成功后身份 GET 失败不重放 Prepare，发现仍未就绪不会自动循环。TypeScript 与最终源码 build 通过，Desktop／Web/PWA 使用同一份生成前端。
+
+Android 的本地模型／思考选择与自动准备流程通过 API 26／35 四类共 278 例：`NativeAgentConfigTest` 172 例、`NativeDSHConfigTest` 16 例、`MainActivityDSHCommandsTest` 38 例、`NativeComposerCommandsTest` 52 例。覆盖模型行／slider／焦点／滚动身份、自然摘要与思考等级、目标模型 schema 与权限保存隔离、原生命令实际名称、首次 `/` 自动准备、失败 Retry、缓存缺失仅自动发现一次、旧服务器与真实空目录，以及草稿／附件／光标／IME、权限撤销释放 pending 和身份 GET-only 恢复。最后补齐目录 GET 失败的 Retry 后，受影响命令类完整 40 例再次通过；新增用例覆盖已有会话／刚准备会话与 HTTP 403／503，确认只重读目录、不重复 Prepare 或发送消息，并保留文本、选区与焦点。三种语言目录与 NativeText 同步检查、170 项共享生成资源检查通过。该批未做真实 Desktop 原生运行、Android 真机／APK 或外部真实模型端到端验收。
 
 遵循 [AGENTS.md](../AGENTS.md) 的 scoped 检查与临时目录规则：Go 先测受影响包并 vet，连接／进程／共享状态变更加相关 race；前端选相关测试文件并 type check；Android、浏览器和 Desktop 包装仅按影响运行。业务边界矩阵调用生产 dispatcher，不每项新建 guest；browser smoke 保持短流程。
 
@@ -341,6 +358,7 @@ CUA 放在后续阶段，Spool 不修改用户默认配置；在相应授权和�
 - [Remote 组合与发现限制](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/api/remotes/README.zh.md)、[插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/host/plugin-inventory/README.zh.md)、[原生访问控制](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/api/remote-access/README.zh.md)。
 - [Session 请求／事件类型](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/api/session-controller/src/types.ts)、[旧版 Session 类型](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/api/session-controller/src/types.ts)、[side fork](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/api/session-controller/src/commands.ts#L237)。
 - [模型接口迁移](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/docs/upgrade-guide/v0.2.3-alpha.3/models-remote/guide.zh.md)、[权限 set Remote](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/interaction/permission-presets/src/index.ts#L348)、[权限请求类型](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/interaction/permission-presets/src/types.ts#L48)、[问答 Remote](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/interaction/user-questions/src/index.ts#L261)、[子 Agent 选模](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/subagent/subagent/src/index.ts#L553)。
+- [原生命令 Remote](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/interaction/commands/src/index.ts)、[原生 Skills 目录](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/api/session-controller/src/skill-catalog.ts)、[Agent lookup](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/api/session-controller/src/agent.ts)。
 - [MCP manager](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/mcp/mcp-manager/README.zh.md)、[MCP client／按需加载](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/mcp/mcp-client/README.zh.md)、[官方连接器](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/connector/README.zh.md)。
 - [CUA](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/computer-use/cua/README.zh.md)、[app-cast 限制](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/computer-use/app-cast/README.zh.md)、[自动续跑](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/session-auto-resume/README.zh.md)、[rewind 移除](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/docs/upgrade-guide/v0.3.0-alpha.1/client-ui-rewind-removed/guide.zh.md)。
 - Spool：[会话发现](agent-session-lists.md)、[原生历史](agent-session-history.md)、[命令](agent-commands.md)、[Library](library.zh-CN.md)、[Code Mode](spool-code-mode.zh-CN.md)。

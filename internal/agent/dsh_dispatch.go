@@ -23,6 +23,17 @@ func (r *Runner) DSHPrepare(ctx context.Context, q AgentRequest) (*chatmodel.Age
 	q.prepareOnly = true
 	return r.DSH.Prepare(ctx, q)
 }
+func (r *Runner) DSHConfigure(ctx context.Context, q AgentRequest) (*chatmodel.AgentState, error) {
+	if r.DSH == nil {
+		return nil, errors.New("DSH adapter is unavailable")
+	}
+	ctx, release, err := r.admit(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return r.DSH.Configure(ctx, q)
+}
 func (r *Runner) DSHValidateSession(ctx context.Context, q AgentRequest) error {
 	if r.DSH == nil {
 		return errors.New("DSH adapter is unavailable")
@@ -33,6 +44,39 @@ func (r *Runner) DSHValidateSession(ctx context.Context, q AgentRequest) error {
 	}
 	defer release()
 	return r.DSH.ValidateSession(ctx, q)
+}
+func (r *Runner) DSHCommands(ctx context.Context, q AgentRequest) ([]chatmodel.SlashCommand, bool, error) {
+	if r.DSH == nil {
+		return nil, false, errors.New("DSH adapter is unavailable")
+	}
+	ctx, release, err := r.admit(ctx, q)
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
+	return r.DSH.Commands(ctx, q)
+}
+func (r *Runner) DSHCommand(ctx context.Context, q AgentRequest, command string) (DSHCommandResult, error) {
+	if r.DSH == nil {
+		return DSHCommandResult{}, errors.New("DSH adapter is unavailable")
+	}
+	ctx, release, err := r.admit(ctx, q)
+	if err != nil {
+		return DSHCommandResult{}, err
+	}
+	defer release()
+	return r.DSH.Command(ctx, q, command)
+}
+func (r *Runner) DSHValidateSkill(ctx context.Context, q AgentRequest, prompt string) error {
+	if r.DSH == nil {
+		return errors.New("DSH adapter is unavailable")
+	}
+	ctx, release, err := r.admit(ctx, q)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return r.DSH.ValidateSkill(ctx, q, prompt)
 }
 func (r *Runner) DSHListSessions(ctx context.Context, opts ListSessionsOptions) ([]LocalSession, error) {
 	if r.DSH == nil {

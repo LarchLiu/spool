@@ -233,7 +233,9 @@ test("真实 ACP/DSH composer 复用模型与权限入口、候选与默认请�
     ]);
     const message = requests.findLast(value => value.path.endsWith("/messages")).body;
     assert.equal(message.message, "Hello after changing agent model");
-    for (const field of ["model", "reasoning_effort", "permission_mode", "config_options"]) assert.equal(Object.hasOwn(message, field), false, field);
+    for (const field of ["model", "reasoning_effort", "permission_mode"]) assert.equal(Object.hasOwn(message, field), false, field);
+    if (backend === "deepseek-harness") assert.deepEqual(message.config_options, { model: "new-model" }, "DSH 与原生选择流程一致，发送时应用模型草稿");
+    else assert.equal(Object.hasOwn(message, "config_options"), false);
     if (!selected.length) for (const partial of [{}, { status: "ready", capabilities: null }]) {
       current = { ...current, agent_state: partial };
       await page.reload();
@@ -249,7 +251,9 @@ test("真实 ACP/DSH composer 复用模型与权限入口、候选与默认请�
     if (!selected.length) for (const canEdit of [true, false]) {
       current = { ...current, local_session: true, native_history: { source_id: "local-source", version: "v1", status: "complete" }, can_control: canEdit, can_edit: canEdit };
       await page.reload();
-      const label = `ACP chat · Native history${canEdit ? "" : " · Read only"}`;
+      // 未导入的 DSH Local 会话始终只读，不能沿用 ACP 的显式编辑标志。
+      const readOnly = backend === "deepseek-harness" || !canEdit;
+      const label = `ACP chat · Native history${readOnly ? " · Read only" : ""}`;
       const sourceRow = page.getByRole("button", { name: label, exact: true }).first();
       await sourceRow.waitFor();
       assert.equal(await sourceRow.getAttribute("aria-label"), label);

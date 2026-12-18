@@ -30,7 +30,25 @@ final class NativeComposerCommands {
     private int activeIndex;
     private java.util.List<NativeSlashCommand> catalog = java.util.Collections.emptyList(), suggestions;
     private String catalogKey = "", selectionKey = "", renderedKey = "";
-    private String catalogMessage = "";
+    private String catalogMessage = "", catalogBackend = "";
+    private boolean prepareAllowed, preparing, prepareVisible;
+    private Runnable prepareAgent;
+    LinearLayout prepareRow;
+
+    void prepareAgent(boolean allowed, boolean pending, Runnable action) {
+        if (prepareAllowed == allowed && preparing == pending && prepareAgent == action) return;
+        prepareAllowed = allowed; preparing = pending; prepareAgent = action; refresh();
+    }
+
+    private int optionCount() { return options.size() + (prepareRow == null ? 0 : 1); }
+    private View activeRow() { return activeIndex < options.size() ? options.get(activeIndex) : prepareRow; }
+    private void markActive() {
+        for (int i = 0; i < options.size(); i++) options.get(i).setActive(i == activeIndex);
+        if (prepareRow != null) {
+            boolean active = activeIndex == options.size(); prepareRow.setSelected(active);
+            prepareRow.setBackground(ui.states(active ? ui.selected : 0, 7, 0, ui.selected, 0));
+        }
+    }
     /** While a turn runs, the draft waits for its end or is steered into it; set by the composer's owner. */
     Runnable queue, steer;
     private String noticeText = "", errorText = "";
@@ -70,10 +88,10 @@ final class NativeComposerCommands {
             if (event.getAction() == KeyEvent.ACTION_UP && handledKey == key) { handledKey = 0; return true; }
             if (event.getAction() != KeyEvent.ACTION_DOWN || composing()) return false;
             boolean direct = event.isMetaPressed() || event.isCtrlPressed();
-            boolean complete = menu.isShowing() && !options.isEmpty() && (key == KeyEvent.KEYCODE_DPAD_RIGHT && suggestions != null && (suggestions.get(activeIndex).local || suggestions.get(activeIndex).name.equals("wiki"))
+            boolean complete = menu.isShowing() && optionCount() > 0 && (key == KeyEvent.KEYCODE_DPAD_RIGHT && suggestions != null && activeIndex < suggestions.size() && (suggestions.get(activeIndex).local || suggestions.get(activeIndex).name.equals("wiki"))
                     || key == KeyEvent.KEYCODE_TAB || key == KeyEvent.KEYCODE_ENTER
                     && !direct && !event.isAltPressed() && !event.isShiftPressed());
-            boolean navigation = menu.isShowing() && !options.isEmpty() && (key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_UP);
+            boolean navigation = menu.isShowing() && optionCount() > 0 && (key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_UP);
             boolean escape = menu.isShowing() && key == KeyEvent.KEYCODE_ESCAPE;
             boolean back = menu.isShowing() && key == KeyEvent.KEYCODE_DPAD_LEFT && (libraryMenu || wikiMenu || clientMenu != null && clientMenu.canBack());
             // Enter sends and Shift+Enter breaks the line. A touch keyboard has no
@@ -89,9 +107,8 @@ final class NativeComposerCommands {
                 // 补全键只切换 MCP 项；无匹配时不能误触恢复默认按钮。
                 if (!libraryMenu || suggestions.get(activeIndex).name.startsWith(NativeLibraryMcps.ITEM)) select();
             } else if (navigation) {
-                activeIndex = (activeIndex + (key == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : options.size() - 1)) % options.size();
-                for (int i = 0; i < options.size(); i++) options.get(i).setActive(i == activeIndex);
-                menu.reveal(options.get(activeIndex));
+                activeIndex = (activeIndex + (key == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : optionCount() - 1)) % optionCount();
+                markActive(); menu.reveal(activeRow());
             } else if (back) { if (libraryMenu) closeLibrary(true, true); else if (wikiMenu) wikiBack(); else clientMenu.back(); }
             else if (escape) { if (libraryMenu) closeLibrary(false, true); else { dismissed = true; hide(); } }
             else if (send && !libraryMenu && writable && !posting) {
@@ -119,7 +136,7 @@ final class NativeComposerCommands {
     void catalog(String backend, org.json.JSONArray commands, String message) {
         String key = backend + "\n" + commands + "\n" + message;
         if (key.equals(catalogKey)) return;
-        catalogKey = key; catalogMessage = message; catalog = NativeSlashCommand.catalog(commands); refresh();
+        catalogKey = key; catalogBackend = backend; catalogMessage = message; catalog = NativeSlashCommand.catalog(commands, "deepseek-harness".equals(backend)); refresh();
     }
 
     void library(String scope, org.json.JSONObject catalog, org.json.JSONObject selection, boolean allowed, boolean pending,
@@ -206,7 +223,7 @@ final class NativeComposerCommands {
                     && !item.displayName.toLowerCase(java.util.Locale.getDefault()).contains(query));
         }
         localMenu = !libraryMenu && suggestions != null;
-        wikiMenu = !libraryMenu && !localMenu && !draftPrefix && NativeSlashCommand.find(catalog, "wiki") != null && NativeWikiCommands.submenu(text);
+        wikiMenu = !"deepseek-harness".equals(catalogBackend) && !libraryMenu && !localMenu && !draftPrefix && NativeSlashCommand.find(catalog, "wiki") != null && NativeWikiCommands.submenu(text);
         if (wikiMenu) suggestions = NativeWikiCommands.suggestions(text);
         if (suggestions == null) {
             java.util.List<NativeSlashCommand> root = new java.util.ArrayList<>(catalog);
@@ -217,15 +234,17 @@ final class NativeComposerCommands {
         if (!libraryMenu && !kanbanSuggestions() && !writable && suggestions != null) {
             suggestions = new java.util.ArrayList<>(suggestions); suggestions.removeIf(item -> !item.name.equals(NativeLibraryMcps.ROOT));
         }
+        prepareVisible = "deepseek-harness".equals(catalogBackend) && prepareAllowed && suggestions != null && writable
+                && !libraryMenu && !localMenu && !wikiMenu;
         StringBuilder state = new StringBuilder(), identity = new StringBuilder();
         if (suggestions != null) for (NativeSlashCommand item : suggestions) {
             state.append(item.name).append(item.description).append(item.enabled).append('\n'); identity.append(item.name).append('\n');
         }
-        String key = catalogKey + "\n" + text + "\n" + state + "\n" + libraryState + "\n" + libraryMenu;
-        String selection = text + "\n" + identity + "\n" + libraryMenu;
+        String key = catalogKey + "\n" + text + "\n" + state + "\n" + libraryState + "\n" + libraryMenu + "\n" + prepareVisible + "\n" + preparing;
+        String selection = text + "\n" + identity + "\n" + libraryMenu + "\n" + prepareVisible;
         if (!selectionKey.equals(selection)) { selectionKey = selection; activeIndex = 0; renderedKey = ""; }
         boolean textEntry = composer.input.getVisibility() == View.VISIBLE && !composer.hasVoiceClip;
-        hint.setVisibility(!textEntry || NativeGoalCommand.parse(text) == null ? View.GONE : View.VISIBLE);
+        hint.setVisibility(!textEntry || "deepseek-harness".equals(catalogBackend) || NativeGoalCommand.parse(text) == null ? View.GONE : View.VISIBLE);
         boolean mcpRoot = suggestions != null && suggestions.stream().anyMatch(item -> item.name.equals(NativeLibraryMcps.ROOT));
         boolean show = !dismissed && suggestions != null && (libraryMenu && libraryAvailable()
                 || textEntry && (writable || mcpRoot) && composer.input.hasFocus() && !posting);
@@ -236,7 +255,7 @@ final class NativeComposerCommands {
     }
 
     private void renderOptions() {
-        options.clear(); menu.content.removeAllViews(); boolean skills = false;
+        options.clear(); prepareRow = null; menu.content.removeAllViews(); boolean skills = false;
         if (libraryMenu) {
             NativeSlashCommand back = new NativeSlashCommand("library-back", ui.t("MCPs"), ui.t("Back"), "back", true, false);
             menu.content.addView(new NativeSlashCommandMenu(ui, back, false, () -> closeLibrary(true, true)), new LinearLayout.LayoutParams(-1, -2));
@@ -244,7 +263,7 @@ final class NativeComposerCommands {
             NativeSlashCommand back = new NativeSlashCommand("wiki-back", "Wiki", ui.t("Back"), "back", true, false);
             menu.content.addView(new NativeSlashCommandMenu(ui, back, false, this::wikiBack), new LinearLayout.LayoutParams(-1, -2));
         }
-        if (suggestions.isEmpty() || !libraryMenu && !localMenu && !wikiMenu && !catalogMessage.isEmpty()) {
+        if (!prepareVisible && (suggestions.isEmpty() || !libraryMenu && !localMenu && !wikiMenu && !catalogMessage.isEmpty())) {
             TextView empty = ui.text(catalogMessage.isEmpty() ? ui.t("No matching agent commands") : catalogMessage, 12, ui.subtle);
             ui.normalFallbackLineSpacing(empty); empty.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
             empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -265,7 +284,15 @@ final class NativeComposerCommands {
             NativeSlashCommand done = new NativeSlashCommand("library-done", ui.t("Done"), "", "check", true, false);
             menu.content.addView(new NativeSlashCommandMenu(ui, done, false, () -> closeLibrary(false, true)), new LinearLayout.LayoutParams(-1, -2));
         }
-        menu.reveal(options.isEmpty() ? menu.content : options.get(activeIndex));
+        if (prepareVisible) {
+            // 独立客户端动作不是 AgentCommand，也不改写或发送输入文档。
+            prepareRow = menu.optionRow(ui.t(preparing ? "Preparing Agent…" : "Retry"), "", activeIndex == options.size(), this::selectPrepare);
+            prepareRow.setTag("prepare-dsh-agent"); prepareRow.setEnabled(!preparing);
+            prepareRow.setAlpha(preparing ? .45f : 1f);
+            prepareRow.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            menu.content.addView(prepareRow, new LinearLayout.LayoutParams(-1, -2)); markActive();
+        }
+        menu.reveal(optionCount() == 0 ? menu.content : activeRow());
     }
 
     private boolean kanbanSuggestions() {
@@ -276,7 +303,13 @@ final class NativeComposerCommands {
     boolean clientMenuShowing() { return localMenu && menu.isShowing() && !kanbanSuggestions(); }
 
     void select() {
-        if (suggestions != null && activeIndex < suggestions.size()) select(suggestions.get(activeIndex));
+        if (prepareRow != null && activeIndex == options.size()) selectPrepare();
+        else if (suggestions != null && activeIndex < suggestions.size()) select(suggestions.get(activeIndex));
+    }
+
+    private void selectPrepare() {
+        if (!prepareVisible || !prepareAllowed || preparing || prepareAgent == null) return;
+        prepareAgent.run(); composer.input.requestFocus();
     }
 
     private boolean replaceDraftPrefix(String prefix) {

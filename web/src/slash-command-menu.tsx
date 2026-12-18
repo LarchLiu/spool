@@ -12,6 +12,7 @@ import {
   BookOpen,
   ArrowLeft,
   Check,
+  RefreshCw,
 } from "lucide-react";
 import type { MessageKey, Translator } from "./i18n";
 import type { AgentCommand, LibrarySummary } from "./types";
@@ -23,6 +24,9 @@ export function SlashCommandMenu({
   activeIndex,
   onActiveIndex,
   wiki = false,
+  message,
+  nativeControls = false,
+  preparation,
   mcps,
   onBack,
 }: {
@@ -32,6 +36,9 @@ export function SlashCommandMenu({
   onActiveIndex: (index: number) => void;
   onSelect: (command: AgentCommand) => void;
   wiki?: boolean;
+  message?: string;
+  nativeControls?: boolean;
+  preparation?: { pending: boolean; disabled: boolean; onPrepare: () => void };
   mcps?: {
     items: LibrarySummary[];
     selected: string[];
@@ -45,7 +52,7 @@ export function SlashCommandMenu({
   const active = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     active.current?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex, commands]);
+  }, [activeIndex, commands, !!preparation]);
   return (
     <div
       className="slash-command-menu"
@@ -67,7 +74,7 @@ export function SlashCommandMenu({
       )}
       {!commands.length && (
         <p className="slash-command-empty" role="status">
-          {t("No matching agent commands")}
+          {message || t("No matching agent commands")}
         </p>
       )}
       {commands.map((command, index) => (
@@ -103,7 +110,9 @@ export function SlashCommandMenu({
             onMouseEnter={() => onActiveIndex(index)}
             onClick={() => onSelect(command)}
           >
-            {mcps || command.name === "mcps" ? (
+            {nativeControls && command.kind === "control" ? (
+              <Lightbulb size={18} aria-hidden="true" />
+            ) : mcps || command.name === "mcps" ? (
               <MCP size={18} aria-hidden="true" focusable="false" />
             ) : command.name === "wiki" || wiki ? (
               <BookOpen size={18} aria-hidden="true" />
@@ -126,7 +135,9 @@ export function SlashCommandMenu({
               <strong>
                 {mcps
                   ? command.displayName
-                  : command.name === "mcps"
+                  : nativeControls && command.kind === "control"
+                    ? t("Plan mode")
+                    : command.name === "mcps"
                     ? t("MCPs")
                     : command.name === "wiki" || wiki
                       ? t((command.displayName || "Wiki") as MessageKey)
@@ -150,7 +161,9 @@ export function SlashCommandMenu({
                 !mcps.items.find((item) => item.id === command.pluginId)
                   ?.enabled
                   ? t("Unavailable")
-                  : command.name === "mcps"
+                  : nativeControls && command.kind === "control"
+                    ? `/${command.name}${command.argumentHint ? ` ${command.argumentHint}` : ""} · ${t("Turn plan mode on")}`
+                    : command.name === "mcps"
                     ? t("Select MCPs for this chat")
                     : command.name === "wiki" || wiki
                       ? t(command.description as MessageKey)
@@ -181,7 +194,7 @@ export function SlashCommandMenu({
                 )}
               </>
             )}
-            {["wiki", "mcps"].includes(command.name) && (
+            {!(nativeControls && command.kind === "control") && ["wiki", "mcps"].includes(command.name) && (
               <ChevronRight
                 className="slash-command-next"
                 size={15}
@@ -200,7 +213,9 @@ export function SlashCommandMenu({
                           ? t("Library")
                           : command.scope === "admin"
                             ? t("Administrator")
-                            : t("System"))}
+                            : command.scope === "native"
+                              ? t("Native")
+                              : t("System"))}
                   {command.scope &&
                     command.pluginId &&
                     command.scope !== "library" &&
@@ -213,6 +228,24 @@ export function SlashCommandMenu({
           </button>
         </Fragment>
       ))}
+      {preparation && (
+        <button
+          type="button"
+          role="option"
+          id={`slash-command-${commands.length}`}
+          ref={activeIndex === commands.length ? active : undefined}
+          aria-selected={activeIndex === commands.length}
+          disabled={preparation.pending || preparation.disabled}
+          onMouseDown={(event) => event.preventDefault()}
+          onMouseEnter={() => onActiveIndex(commands.length)}
+          onClick={preparation.onPrepare}
+        >
+          <RefreshCw size={18} aria-hidden="true" />
+          <span className="slash-command-content">
+            <strong>{t("Retry")}</strong>
+          </span>
+        </button>
+      )}
       {mcps && (
         <div className="slash-command-mcp-footer">
           <button

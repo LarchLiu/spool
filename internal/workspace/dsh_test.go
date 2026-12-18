@@ -19,20 +19,29 @@ import (
 
 type workspaceDSHRunner struct {
 	fakeRunner
-	dshMu           sync.Mutex
-	state           *chatmodel.AgentState
-	history         agent.DSHHistory
-	historyErr      error
-	prepareErr      error
-	snapshotOnly    bool
-	events          []agent.AgentEvent
-	prepares, reads int
+	dshMu                       sync.Mutex
+	state                       *chatmodel.AgentState
+	history                     agent.DSHHistory
+	historyErr                  error
+	prepareErr                  error
+	snapshotOnly                bool
+	events                      []agent.AgentEvent
+	prepares, configures, reads int
 }
 
 func (r *workspaceDSHRunner) DSHPrepare(ctx context.Context, request agent.AgentRequest) (*chatmodel.AgentState, error) {
 	r.dshMu.Lock()
 	defer r.dshMu.Unlock()
 	r.prepares++
+	return r.prepareDSHLocked(ctx, request)
+}
+func (r *workspaceDSHRunner) DSHConfigure(ctx context.Context, request agent.AgentRequest) (*chatmodel.AgentState, error) {
+	r.dshMu.Lock()
+	defer r.dshMu.Unlock()
+	r.configures++
+	return r.prepareDSHLocked(ctx, request)
+}
+func (r *workspaceDSHRunner) prepareDSHLocked(ctx context.Context, request agent.AgentRequest) (*chatmodel.AgentState, error) {
 	if r.prepareErr == nil && request.ReconcileConfig != nil {
 		if err := request.ReconcileConfig(ctx, nil); err != nil {
 			return nil, err
@@ -153,6 +162,12 @@ func TestDSHPublicConfigAndNativeHistory(t *testing.T) {
 	}
 	if w := request("POST", "/api/chats/"+chat.ID+"/agent/config", `{"config_options":{"permission":"workspace-write"}}`, caps); w.Code != 200 || strings.Contains(w.Body.String(), "session:opaque/one") {
 		t.Fatal(w.Code, w.Body.String())
+	}
+	if runner.configures != 1 || runner.prepares != 0 || runner.reads != 0 {
+		t.Fatalf("configuration used preparation or history: configures=%d prepares=%d reads=%d", runner.configures, runner.prepares, runner.reads)
+	}
+	if w := request("POST", "/api/chats/"+chat.ID+"/agent", `{}`, caps); w.Code != 200 || runner.prepares != 1 || runner.configures != 1 || runner.reads != 0 {
+		t.Fatal("explicit preparation did not use its own entry point", w.Code, w.Body.String())
 	}
 	meta, _ := s.getSession(chat.ID)
 	if meta.NativeSessionID != "session:opaque/one" {

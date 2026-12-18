@@ -1,0 +1,238 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"spool/internal/agent"
+	chatmodel "spool/internal/model"
+)
+
+// 原生命令与 Skills 不使用 Library 资源，也不复用 CLI 的控制执行路径。
+type dshCommandRunner interface {
+	DSHCommands(context.Context, agent.AgentRequest) ([]chatmodel.SlashCommand, bool, error)
+	DSHCommand(context.Context, agent.AgentRequest, string) (agent.DSHCommandResult, error)
+	DSHValidateSkill(context.Context, agent.AgentRequest, string) error
+}
+
+func (a *App) dshCommandChat(chat chatmodel.Session) bool {
+	return chat.Backend == chatmodel.BackendDSH && !chat.LocalSession && chat.OriginKind != "local" && chat.OriginKind != localAgentOrigin && !chat.AutomationChat && chat.ProjectPlugin == "" && !a.store.isRemoteDelegatedChat(chat.ID)
+}
+
+// 同时钉住 Spool 授权、来源 home 与真实原生会话；目录缓存不能替代此检查。
+func (a *App) dshCommandRequest(chat chatmodel.Session, identity *authIdentity, idle bool) (agent.AgentRequest, error) {
+	if !a.dshCommandChat(chat) || !a.enabled(chat.Backend) || a.store.nativeSessionArchived(chat.Backend, chat.NativeSessionID) {
+		return agent.AgentRequest{}, errors.New("DeepSeek Harness command or Skill is unavailable")
+	}
+	if err := a.store.checkDSHBinding(chat); err != nil {
+		return agent.AgentRequest{}, err
+	}
+	directory, err := a.store.sessionDirectory(chat)
+	if err != nil {
+		return agent.AgentRequest{}, err
+	}
+	source := a.store.dshSourceEnvironment()
+	request := agent.AgentRequest{ChatID: chat.ID, Backend: chat.Backend, NativeSessionID: chat.NativeSessionID, WorkingDirectory: directory}
+	request.BeforeTranscript = func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		latest, exists := a.store.getSession(chat.ID)
+		if !exists || !a.dshCommandChat(latest) || latest.ProjectID != chat.ProjectID || latest.NativeSessionID != chat.NativeSessionID || !a.enabled(latest.Backend) || a.store.dshSourceEnvironment() != source || a.store.nativeSessionArchived(latest.Backend, latest.NativeSessionID) {
+			return errors.New("DeepSeek Harness conversation changed")
+		}
+		if identity != nil {
+			current, err := a.store.authenticateHash(identity.TokenHash)
+			if err != nil || current.User.ID != identity.User.ID || !a.store.CanControlChat(identity.User.ID, latest.ID) {
+				return errors.New("Conversation access denied")
+			}
+		}
+		if err := a.store.checkDSHBinding(latest); err != nil {
+			return err
+		}
+		currentDirectory, err := a.store.sessionDirectory(latest)
+		if err != nil || !sameCleanPath(directory, currentDirectory) || idle && (latest.Status == chatmodel.StatusRunning || len(a.queuedMessages(chat.ID)) > 0) {
+			return errors.New("DeepSeek Harness conversation changed")
+		}
+		return nil
+	}
+	return request, nil
+}
+
+// GET 只读原生 Skills 和已有命令快照，不准备、恢复或建立原生会话。
+func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, projectID, plugin string) {
+	catalog := func(commands []chatmodel.SlashCommand, ready bool) {
+		if commands == nil {
+			commands = []chatmodel.SlashCommand{}
+		}
+		apiJSON(w, http.StatusOK, map[string]any{"backend": chatmodel.BackendDSH, "modes": []chatmodel.PermissionMode{}, "commands": commands, "commandSource": "native", "commands_ready": ready})
+	}
+	if plugin != "" {
+		apiError(w, http.StatusForbidden, "Chat is read-only")
+		return
+	}
+	id := r.URL.Query().Get("chat_id")
+	if id == "" {
+		if !a.store.CanCreateChat(user, projectID) {
+			apiError(w, http.StatusNotFound, "聊天不存在")
+			return
+		}
+		catalog(nil, false)
+		return
+	}
+	chat, ok := a.accessibleChat(user, id)
+	if !ok || chat.ProjectID != projectID || !a.dshCommandChat(chat) || !a.store.CanControlChat(user, id) {
+		apiError(w, http.StatusNotFound, "聊天不存在")
+		return
+	}
+	identity, err := a.identity(r)
+	if err != nil || identity.User.ID != user {
+		apiError(w, http.StatusUnauthorized, "请先登录")
+		return
+	}
+	request, err := a.dshCommandRequest(chat, &identity, false)
+	if err != nil {
+		apiError(w, http.StatusConflict, "DeepSeek Harness command or Skill is unavailable")
+		return
+	}
+	if chat.NativeSessionID == "" {
+		catalog(nil, false)
+		return
+	}
+	runner, ok := a.store.dshRunner().(dshCommandRunner)
+	if !ok {
+		permissionDiscoveryUnavailable(w)
+		return
+	}
+	a.turnMu.Lock()
+	if a.closing || a.updating {
+		a.turnMu.Unlock()
+		apiError(w, http.StatusServiceUnavailable, "agent service is stopping")
+		return
+	}
+	release, err := a.acquireNativeSessionLease(chat)
+	if err != nil {
+		a.turnMu.Unlock()
+		apiError(w, http.StatusConflict, "DeepSeek Harness native session is busy")
+		return
+	}
+	a.turns.Add(1)
+	a.turnMu.Unlock()
+	defer a.turns.Done()
+	defer release()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := request.BeforeTranscript(ctx); err != nil {
+		apiError(w, http.StatusForbidden, "Conversation access denied")
+		return
+	}
+	commands, ready, err := runner.DSHCommands(ctx, request)
+	if err != nil {
+		permissionDiscoveryUnavailable(w)
+		return
+	}
+	if err := request.BeforeTranscript(ctx); err != nil {
+		apiError(w, http.StatusForbidden, "Conversation access denied")
+		return
+	}
+	catalog(commands, ready)
+}
+
+func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, identity authIdentity) {
+	var input struct {
+		Command string `json:"command"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	slash := chatmodel.ParseSlashCommand(input.Command)
+	if slash == nil || len(input.Command) > chatmodel.MaxMessageBytes || slash.Arguments != "" && slash.Arguments != "off" {
+		apiError(w, http.StatusBadRequest, "Invalid native control command")
+		return
+	}
+	runner, ok := a.store.dshRunner().(dshCommandRunner)
+	if !ok {
+		apiError(w, http.StatusConflict, "DeepSeek Harness command or Skill is unavailable")
+		return
+	}
+	a.turnMu.Lock()
+	latest, exists := a.store.getSession(chat.ID)
+	if !exists || !a.dshCommandChat(latest) || latest.NativeSessionID == "" || !a.store.CanControlChat(identity.User.ID, chat.ID) || a.closing || a.updating || latest.Status == chatmodel.StatusRunning || a.activeTurns[chat.ID] != nil || len(a.queuedMessages(chat.ID)) > 0 {
+		a.turnMu.Unlock()
+		apiError(w, http.StatusConflict, "Wait for the running response before using agent commands")
+		return
+	}
+	chat = latest
+	release, err := a.acquireNativeSessionLease(chat)
+	if err != nil {
+		a.turnMu.Unlock()
+		apiError(w, http.StatusConflict, "DeepSeek Harness native session is busy")
+		return
+	}
+	defer release()
+	parent, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	ctx, control := a.registerTurn(parent, chat.ID, "command:"+chatmodel.NewID())
+	a.turns.Add(1)
+	a.turnMu.Unlock()
+	defer a.turns.Done()
+	defer a.releaseTurn(chat.ID, control)
+	request, err := a.dshCommandRequest(chat, &identity, true)
+	if err != nil {
+		apiError(w, http.StatusConflict, "DeepSeek Harness command or Skill is unavailable")
+		return
+	}
+	request.ConfigDefaults, err = a.store.agentConfigChoices(chat.ID)
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, "Could not read Agent configuration")
+		return
+	}
+	if err := request.BeforeTranscript(ctx); err != nil {
+		apiError(w, http.StatusForbidden, "Conversation access denied")
+		return
+	}
+	result, err := runner.DSHCommand(ctx, request, strings.TrimSpace(input.Command))
+	if err != nil {
+		// 原生写入可能已经发生，客户端不得把错误当作可自动重试的请求。
+		apiError(w, http.StatusConflict, "DeepSeek Harness command failed; the native session may have changed")
+		return
+	}
+	if err := request.BeforeTranscript(ctx); err != nil {
+		apiError(w, http.StatusForbidden, "Conversation access denied")
+		return
+	}
+	if err := a.store.touchSession(chat.ID); err != nil {
+		apiError(w, http.StatusInternalServerError, "Could not save Agent state")
+		return
+	}
+	apiJSON(w, http.StatusOK, map[string]any{"message": result.Text, "command_id": result.CommandID})
+}
+
+func (a *App) validateDSHSkill(ctx context.Context, chat chatmodel.Session, input messageInput) error {
+	if chatmodel.ParseSlashCommand(input.Message) == nil {
+		return nil
+	}
+	if len(input.files) != 0 {
+		return agentInputError{err: errors.New("Agent commands do not accept attachments")}
+	}
+	runner, ok := a.store.dshRunner().(dshCommandRunner)
+	if !ok || chat.NativeSessionID == "" {
+		return agentInputError{err: errors.New("Prepare DeepSeek Harness before using native Skills")}
+	}
+	request, err := a.dshCommandRequest(chat, input.agentIdentity, false)
+	if err != nil {
+		return agentInputError{err: errors.New("DeepSeek Harness command or Skill is unavailable")}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := request.BeforeTranscript(ctx); err != nil {
+		return agentInputError{err: errors.New("Conversation access denied")}
+	}
+	if err := runner.DSHValidateSkill(ctx, request, input.Message); err != nil {
+		return agentInputError{err: errors.New("DeepSeek Harness command or Skill is unavailable")}
+	}
+	return nil
+}

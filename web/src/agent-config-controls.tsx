@@ -7,7 +7,10 @@ import { ModelEffort } from "./model-effort";
 export type AgentConfigControls = {
   source: AgentConfigCatalog["source"];
   options: AgentConfigOption[];
+  displayCatalog?: AgentConfigCatalog;
+  permissionCatalog?: AgentConfigCatalog;
   choices: Record<string, string | boolean>;
+  applyingChoices?: Record<string, string | boolean>;
   editable: boolean;
   localBaseline?: boolean;
   loading?: boolean;
@@ -25,7 +28,7 @@ export type AgentConfigControls = {
   retry: () => void;
 };
 function optionValue(config: AgentConfigControls, option: AgentConfigOption) {
-  const pending = config.choices[option.id];
+  const pending = config.applyingChoices?.[option.id] ?? config.choices[option.id];
   const validPending = option.type === "boolean" ? typeof pending === "boolean" : option.options?.some(choice => choice.value === pending);
   return validPending ? pending : agentConfigValue(option, config.source);
 }
@@ -50,25 +53,38 @@ export function agentConfigDefaultLabel(backend: string, t: Translator) {
 }
 export function agentConfigModelLabel(config: AgentConfigControls | undefined, t: Translator, backend = "") {
   const fallback = agentConfigDefaultLabel(backend, t);
-  return config ? optionLabel(config, config.options.find(item => agentConfigCategory(backend, item) === "model"), t, fallback) : fallback;
+  return config ? optionLabel(config, (config.displayCatalog?.config_options ?? config.options).find(item => agentConfigCategory(backend, item) === "model"), t, fallback) : fallback;
+}
+export function agentConfigThinkingLabel(config: AgentConfigControls | undefined, t: Translator, backend: string) {
+  if (!config) return "";
+  // 目录刷新时仅沿用思考展示快照；执行始终使用 config.options 的当前 schema。
+  const option = (config.displayCatalog?.config_options ?? config.options).find(item => agentConfigCategory(backend, item) === "thought_level");
+  return option ? optionLabel({ ...config, source: config.displayCatalog?.source ?? config.source }, option, t, agentConfigDefaultLabel(backend, t)) : "";
+}
+export function agentConfigPermissionControls(config: AgentConfigControls) {
+  return config.permissionCatalog
+    ? { ...config, source: config.permissionCatalog.source, options: config.permissionCatalog.config_options }
+    : config;
 }
 export function agentConfigPermissionLabel(backend: string, config: AgentConfigControls | undefined, t: Translator) {
   if (!config) return t("Default");
+  config = agentConfigPermissionControls(config);
   const options = agentConfigOptions(backend, config.options, "permission");
   const pending = options.find(option => Object.hasOwn(config.choices, option.id) && (option.type === "boolean"
     ? typeof config.choices[option.id] === "boolean" : option.options?.some(choice => choice.value === config.choices[option.id])));
   return optionLabel(config, pending || options[0], t, t("Default"));
 }
 
-export function AgentConfigStatus({ config, empty, t }: {
-  config: AgentConfigControls; empty: boolean; t: Translator;
+export function AgentConfigStatus({ config, empty, stable = false, backgroundSave = false, t }: {
+  config: AgentConfigControls; empty: boolean; stable?: boolean; backgroundSave?: boolean; t: Translator;
 }) {
-  return <>
+  const status = <>
     {config.loading && <p role="status">{t("Loading agent settings…")}</p>}
     {empty && !config.loading && <p>{t("Configuration not discovered yet")}</p>}
     {config.error && <p role="alert">{config.error} <button type="button" onClick={config.retry}>{t("Retry")}</button></p>}
-    {config.saving && <p role="status">{t("Saving…")}</p>}
+    {config.saving && !backgroundSave && <p role="status">{t("Saving…")}</p>}
   </>;
+  return stable ? <div className="agent-config-status">{status}</div> : status;
 }
 
 // 复用原生行的几何样式，保留 Agent 的真实配置 ID、分类与 radio 语义。
@@ -78,8 +94,14 @@ export function AgentConfigOptions({ config, options = config.options, backend =
   rowStyle?: "permission" | "model"; disabled?: boolean; t: Translator;
   onError: (error: unknown) => void; onChoose?: () => void;
 }) {
-  const choose = (values: Record<string, string | boolean>) => { void config.change(values).then(success => { if (success) onChoose?.(); }).catch(onError); };
-  const reset = (id: string) => { config.resetDraft(id); onChoose?.(); };
+  const choose = (values: Record<string, string | boolean>) => {
+    if (disabled || !config.editable || config.saving) return;
+    void config.change(values).then(success => { if (success) onChoose?.(); }).catch(onError);
+  };
+  const reset = (id: string) => { if (disabled || config.saving) return; config.resetDraft(id); onChoose?.(); };
+  // 暂时不可操作时保留模型按钮焦点，执行仍由事件及当前 schema 双重校验。
+  const preserveFocus = rowStyle === "model" && backend === "deepseek-harness";
+  const unavailable = (blocked: boolean) => ({ disabled: preserveFocus ? undefined : blocked, "aria-disabled": preserveFocus ? blocked : undefined });
   const rowClass = (selected: boolean) => rowStyle === "model" ? "agent-model-option" + (selected ? " selected" : "") : "permission-option";
   const rowLabel = (name: string, description?: string) => rowStyle === "model" ? <span>{name}</span> : <span><strong>{name}</strong>{description && <small>{description}</small>}</span>;
   return <>
@@ -99,28 +121,31 @@ export function AgentConfigOptions({ config, options = config.options, backend =
         {config.invalidDraftIDs?.includes(option.id) && <p role="alert">{option.name}: {valueLabel(option, config.draftValues?.[option.id] ?? config.choices[option.id], t)}</p>}
         <div role="radiogroup" aria-label={option.name} onKeyDown={event => {
           if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-          const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:not(:disabled)')];
+          const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:not(:disabled):not([aria-disabled="true"])')];
           if (!rows.length) return;
           const index = rows.indexOf(document.activeElement as HTMLButtonElement);
           const next = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : (index + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length;
           event.preventDefault(); rows[next]?.focus();
         }}>
-          {allowDefault && config.source === "candidate" && <button type="button" role="radio" aria-checked={value === null}
-            className={rowClass(value === null)} disabled={disabled || !config.editable || config.saving}
-            onClick={() => reset(option.id)}>{rowLabel(agentConfigDefaultLabel(backend, t))}{value === null && <Check size={rowStyle === "model" ? 14 : 15} />}</button>}
+          {allowDefault && (config.source === "candidate" || preserveFocus) && <button type="button" role="radio" aria-checked={value === null}
+            className={rowClass(value === null)} {...unavailable(disabled || !config.editable || !!config.saving)}
+            onClick={() => { if (config.editable) reset(option.id); }}>{rowLabel(agentConfigDefaultLabel(backend, t))}{value === null && <Check size={rowStyle === "model" ? 14 : 15} />}</button>}
           {missingBaseline && <button type="button" role="radio" aria-checked={value === option.current_value}
-            className={rowClass(value === option.current_value)} disabled={!canReset}
-            onClick={() => reset(option.id)}>{rowLabel(t("Confirmed: {value}", { value: String(option.current_value) }))}
+            className={rowClass(value === option.current_value)} {...unavailable(!canReset)}
+            onClick={() => { if (canReset) reset(option.id); }}>{rowLabel(t("Confirmed: {value}", { value: String(option.current_value) }))}
             {value === option.current_value && <Check size={rowStyle === "model" ? 14 : 15} />}</button>}
           {groups.map(group => <div key={group} role={group ? "group" : undefined} aria-label={group || undefined}>
             {group && <h4>{group}</h4>}
-            {choices.filter(choice => (choice.group || "") === group).map(choice => <button key={String(choice.value)} type="button" role="radio"
-              aria-checked={value === choice.value} className={rowClass(value === choice.value)} disabled={localBaseline && choice.value === option.current_value
-                ? !canReset : disabled || !config.editable || config.saving}
-              title={choice.description || option.description} aria-description={rowStyle === "model" ? choice.description || option.description : undefined}
-              onClick={() => localBaseline && choice.value === option.current_value ? reset(option.id) : choose({ [option.id]: choice.value })}>
-              {rowLabel(choice.name, choice.description)}{value === choice.value && <Check size={rowStyle === "model" ? 14 : 15} />}
-            </button>)}
+            {choices.filter(choice => (choice.group || "") === group).map(choice => {
+              const blocked = localBaseline && choice.value === option.current_value
+                ? !canReset : disabled || !config.editable || !!config.saving;
+              return <button key={String(choice.value)} type="button" role="radio"
+                aria-checked={value === choice.value} className={rowClass(value === choice.value)} {...unavailable(blocked)}
+                title={choice.description || option.description} aria-description={rowStyle === "model" ? choice.description || option.description : undefined}
+                onClick={() => { if (!blocked) { if (localBaseline && choice.value === option.current_value) reset(option.id); else choose({ [option.id]: choice.value }); } }}>
+                {rowLabel(choice.name, choice.description)}{value === choice.value && <Check size={rowStyle === "model" ? 14 : 15} />}
+              </button>;
+            })}
           </div>)}
           {showUnknown && !missingBaseline && value !== null && !choices.some(choice => choice.value === value) && <p role="status">{valueLabel(option, value, t)}</p>}
         </div>
@@ -129,16 +154,17 @@ export function AgentConfigOptions({ config, options = config.options, backend =
   </>;
 }
 
-export function AgentModelControls({ config, backend = "", disabled = false, t, onError }: {
-  config: AgentConfigControls; backend?: string; disabled?: boolean; t: Translator; onError: (error: unknown) => void;
+export function AgentModelControls({ config, backend = "", disabled = false, showStatus = true, t, onError }: {
+  config: AgentConfigControls; backend?: string; disabled?: boolean; showStatus?: boolean; t: Translator; onError: (error: unknown) => void;
 }) {
   const options = agentConfigOptions(backend, config.options, "model");
-  const models = agentConfigModelOptions(backend, options);
+  const models = agentConfigModelOptions(backend, config.displayCatalog?.config_options ?? options);
+  const modelConfig = config.displayCatalog ? { ...config, source: config.displayCatalog.source } : config;
   const primary = options.filter(option => agentConfigSection(backend, option) === "model" && !["model", "thought_level"].includes(agentConfigCategory(backend, option)));
   const other = options.filter(option => agentConfigSection(backend, option) === "other" && (option.type === "select" || option.type === "boolean"));
   return <>
-    <AgentConfigStatus config={config} empty={!options.length} t={t} />
-    <AgentConfigOptions config={config} options={models} backend={backend} rowStyle="model" showHeading={models.length > 1} disabled={disabled} t={t} onError={onError} />
+    {showStatus && <AgentConfigStatus config={config} empty={!options.length && !models.length} stable={backend === "deepseek-harness"} backgroundSave={backend === "deepseek-harness"} t={t} />}
+    <AgentConfigOptions config={modelConfig} options={models} backend={backend} rowStyle="model" showHeading={models.length > 1} disabled={disabled} t={t} onError={onError} />
     <AgentConfigOptions config={config} options={primary} backend={backend} disabled={disabled} t={t} onError={onError} />
     {!!other.length && <div role="group" aria-label={t("Other settings")}>
       <h3>{t("Other settings")}</h3>
@@ -151,7 +177,10 @@ export function AgentModelControls({ config, backend = "", disabled = false, t, 
 export function AgentThinkingControls({ config, backend, disabled = false, t, onError }: {
   config: AgentConfigControls; backend: string; disabled?: boolean; t: Translator; onError: (error: unknown) => void;
 }) {
-  return <>{config.options.filter(option => agentConfigCategory(backend, option) === "thought_level").map(option => {
+  const options = config.displayCatalog?.config_options ?? config.options;
+  const displayOnly = !!config.displayCatalog && !config.options.some(option => agentConfigCategory(backend, option) === "thought_level");
+  if (displayOnly) config = { ...config, source: config.displayCatalog?.source ?? config.source, localBaseline: false, editable: false };
+  return <>{options.filter(option => agentConfigCategory(backend, option) === "thought_level").map(option => {
     if (option.type !== "select" && option.type !== "boolean") return null;
     const choices = option.options || [];
     const value = optionValue(config, option);
@@ -161,7 +190,7 @@ export function AgentThinkingControls({ config, backend, disabled = false, t, on
     const defaultLabel = agentConfigDefaultLabel(backend, t);
     const label = optionLabel(config, option, t, defaultLabel);
     const invalid = config.invalidDraftIDs?.includes(option.id);
-    return <div key={option.id} className="model-effort" data-config-id={option.id} data-category="thought_level">
+    return <div key={option.id} className="model-effort" data-config-id={option.id} data-category="thought_level" aria-busy={config.saving || displayOnly || undefined}>
       {option.type === "select" && choices.length > 1 && !grouped && (config.editable || !config.localBaseline || !Object.hasOwn(config.choices, option.id)) &&
         (candidate || choices.some(choice => choice.value === option.current_value)) && (index >= 0 || candidate && value === null) ? <>
         {invalid && <p role="alert">{option.name}: {valueLabel(option, config.draftValues?.[option.id] ?? config.choices[option.id], t)}</p>}

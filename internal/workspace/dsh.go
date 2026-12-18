@@ -21,6 +21,7 @@ import (
 // DSH 使用通用 AgentConfig 契约，协议、会话状态和历史由原生适配器管理。
 type dshHostRunner interface {
 	DSHPrepare(context.Context, agent.AgentRequest) (*chatmodel.AgentState, error)
+	DSHConfigure(context.Context, agent.AgentRequest) (*chatmodel.AgentState, error)
 	DSHSnapshot(string) *chatmodel.AgentState
 	DSHHistory(context.Context, string) (agent.DSHHistory, error)
 	DSHConfigCatalog(context.Context, string, ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error)
@@ -103,7 +104,7 @@ func (r *Registry) saveDSHDiscovery(info AgentInfo) error {
 }
 
 func dshSessionCapabilities() chatmodel.AgentCapabilities {
-	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Archive: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true}
+	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Archive: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Commands: true, NativeSkills: true}
 }
 
 func (s *Store) setDSHArchivedMetadata(chat *chatmodel.Session) {
@@ -325,7 +326,7 @@ func (s *Store) finishDSHTurnLocked(chat chatmodel.Session, turn chatmodel.Turn,
 	return nil
 }
 
-func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) error {
+func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions, parents ...context.Context) error {
 	if chat.Backend != chatmodel.BackendDSH {
 		return nil
 	}
@@ -341,9 +342,6 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin || len(input.writableDirectories) > 0 || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || len(input.MCPServers) > 0 || input.Delivery == "steer" {
 		return agentInputError{err: errors.New("DeepSeek Harness does not support this input or workflow")}
 	}
-	if chatmodel.ParseSlashCommand(input.Message) != nil {
-		return agentInputError{err: errors.New("DeepSeek Harness commands are unavailable")}
-	}
 	// Check selections before loading resources: disabled or missing entries are
 	// still selected and must not silently disappear from a DSH request.
 	tx, err := a.store.db.Begin()
@@ -358,7 +356,15 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 	if len(selection.SelectedMCPIDs) != 0 || len(bindings.Skills) != 0 {
 		return agentInputError{err: errors.New("DeepSeek Harness Library resources are unavailable")}
 	}
-	return nil
+	// 先释放数据库事务，再做有界原生目录校验，避免占用连接等待 Host。
+	if err := tx.Rollback(); err != nil {
+		return err
+	}
+	parent := context.Background()
+	if len(parents) > 0 && parents[0] != nil {
+		parent = parents[0]
+	}
+	return a.validateDSHSkill(parent, chat, input)
 }
 
 func (a *App) configureDSHRequest(ctx context.Context, request *agent.AgentRequest) error {
@@ -567,7 +573,11 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		}
 		return a.store.reconcileAgentConfigChoices(ctx, chat.ID, saved, input.ConfigOptions, invalid)
 	}
-	state, prepareErr := host.DSHPrepare(ctx, request)
+	prepare := host.DSHPrepare
+	if action == "agent/config" {
+		prepare = host.DSHConfigure
+	}
+	state, prepareErr := prepare(ctx, request)
 	if state == nil {
 		state = host.DSHSnapshot(chat.ID)
 	}

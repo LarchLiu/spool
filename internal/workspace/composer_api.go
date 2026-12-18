@@ -287,6 +287,14 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 		apiError(w, 409, "Use Agent configuration to change DeepSeek Harness permissions")
 		return
 	}
+	if chat.Backend == chatmodel.BackendDSH {
+		if !a.enabled(chat.Backend) {
+			apiError(w, 409, "agent 未启用或尚未安装")
+			return
+		}
+		a.dshCommandsResponse(w, r, user, projectID, plugin)
+		return
+	}
 	if id := r.URL.Query().Get("chat_id"); id != "" {
 		owned, ok := a.accessibleChat(user, id)
 		if !ok || owned.ProjectID != chat.ProjectID || (owned.ProjectPlugin != "" && owned.UserID != user) || (plugin != "" && (owned.UserID != user || owned.ProjectPlugin != plugin)) || !*owned.CanControl {

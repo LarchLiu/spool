@@ -30,6 +30,8 @@ type DSHRunner struct {
 	operations           sync.WaitGroup
 	connection           context.Context
 	cleanupErr           error
+	commandCatalog       map[string]dshCommandCache
+	commandClock         uint64
 }
 type dshChat struct {
 	state      chatmodel.AgentState
@@ -48,6 +50,9 @@ func NewDSHRunner() *DSHRunner {
 func (r *DSHRunner) ConfigureDSH(binary, home string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.binary != strings.TrimSpace(binary) || r.home != home {
+		r.commandCatalog = nil
+	}
 	r.binary, r.home = strings.TrimSpace(binary), home
 }
 func (r *DSHRunner) Binary() (string, error) {
@@ -284,7 +289,7 @@ func (r *DSHRunner) Snapshot(id string) *chatmodel.AgentState {
 	return state
 }
 func dshCapabilities() chatmodel.AgentCapabilities {
-	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Archive: true}
+	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Archive: true, Commands: true, NativeSkills: true}
 }
 func validateDSHRequest(q AgentRequest) error {
 	if q.Backend != chatmodel.BackendDSH || !chatmodel.ValidID(q.ChatID) {
@@ -407,7 +412,7 @@ func (r *DSHRunner) prepare(ctx context.Context, q AgentRequest, chat *dshChat, 
 		stream.close()
 		return nil, empty, err
 	}
-	if state.Running || len(state.Queue) != 0 || len(state.PendingInput) != 0 {
+	if state.Running || dshQueueHasWork(state.Queue) || len(state.PendingInput) != 0 {
 		stream.close()
 		return nil, empty, errors.New("DSH session already has pending work")
 	}
@@ -422,6 +427,15 @@ func (r *DSHRunner) prepare(ctx context.Context, q AgentRequest, chat *dshChat, 
 	return stream, opening, nil
 }
 func (r *DSHRunner) Prepare(ctx context.Context, q AgentRequest) (*chatmodel.AgentState, error) {
+	return r.prepareState(ctx, q, true)
+}
+
+// Configure retains preparation checks without rediscovering the command directory.
+func (r *DSHRunner) Configure(ctx context.Context, q AgentRequest) (*chatmodel.AgentState, error) {
+	return r.prepareState(ctx, q, false)
+}
+
+func (r *DSHRunner) prepareState(ctx context.Context, q AgentRequest, discoverCommands bool) (*chatmodel.AgentState, error) {
 	q.prepareOnly = true
 	chat, ctx, release, err := r.reserve(ctx, q)
 	if err != nil {
@@ -438,6 +452,10 @@ func (r *DSHRunner) Prepare(ctx context.Context, q AgentRequest) (*chatmodel.Age
 		return r.Snapshot(q.ChatID), err
 	}
 	stream.close()
+	if discoverCommands {
+		q.NativeSessionID = chat.session
+		_, _ = r.refreshCommands(ctx, q, h)
+	}
 	return r.Snapshot(q.ChatID), nil
 }
 func (r *DSHRunner) Stop(id string) {
@@ -489,15 +507,30 @@ func (r *DSHRunner) Rename(ctx context.Context, q AgentRequest, title string) er
 	return h.client.call(ctx, "session/rename", dshArgs(map[string]any{"sessionId": chat.session, "title": title}), nil)
 }
 
+type dshQueuedItem struct {
+	ID        string            `json:"id"`
+	RPCID     string            `json:"rpcId"`
+	Placement string            `json:"placement"`
+	Content   []json.RawMessage `json:"content"`
+}
+
+// context 是原生 inject 产生的非唤醒通知，留给下一次用户输入消费。
+// 用户 queued／steering 或未知条目仍视为待执行工作，不能跳过。
+func dshQueueHasWork(queue []dshQueuedItem) bool {
+	for _, item := range queue {
+		if item.Placement != "context" || !validDSHID(item.ID) || item.Content == nil || item.RPCID != "" {
+			return true
+		}
+	}
+	return false
+}
+
 type dshSessionState struct {
-	Cursor  int64 `json:"cursor"`
-	Active  bool  `json:"active"`
-	Running bool  `json:"running"`
-	Queue   []struct {
-		ID    string `json:"id"`
-		RPCID string `json:"rpcId"`
-	} `json:"queue"`
-	PendingInput []string `json:"pendingInput"`
+	Cursor       int64           `json:"cursor"`
+	Active       bool            `json:"active"`
+	Running      bool            `json:"running"`
+	Queue        []dshQueuedItem `json:"queue"`
+	PendingInput []string        `json:"pendingInput"`
 }
 
 func (r *DSHRunner) cancelSession(c *dshClient, id string) error {
@@ -602,6 +635,16 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	if err != nil {
 		return result, err
 	}
+	if err = q.checkBeforeTranscript(ctx); err != nil {
+		return result, err
+	}
+	q.NativeSessionID = id
+	if chatmodel.ParseSlashCommand(q.Prompt) != nil {
+		if err = r.validateLiveSkill(ctx, q, h); err != nil {
+			return result, err
+		}
+	}
+	// 普通输入不发现命令目录；可选发现不能阻塞 prompt，目录由显式准备或原生调用刷新。
 	if err = q.checkBeforeTranscript(ctx); err != nil {
 		return result, err
 	}
@@ -878,7 +921,7 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 			if err = c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
 				return result, err
 			}
-			if state.Running || len(state.Queue) != 0 || len(state.PendingInput) != 0 {
+			if state.Running || dshQueueHasWork(state.Queue) || len(state.PendingInput) != 0 {
 				continue
 			}
 			history, e := dshHistory(ctx, c, id)

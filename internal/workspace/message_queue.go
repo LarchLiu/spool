@@ -117,7 +117,7 @@ func (a *App) queueWhileRunningContext(ctx context.Context, chat chatmodel.Sessi
 	if err := validateGoalInput(input); err != nil {
 		return true, err
 	}
-	if err := a.validateAgentInput(chat, input, options); err != nil {
+	if err := a.validateAgentInput(chat, input, options, ctx); err != nil {
 		return true, err
 	}
 	command := runningMessageIsCommand(input.Message)
@@ -731,6 +731,13 @@ func (a *App) queuedSlashCommand(ctx context.Context, chat chatmodel.Session, pr
 	if slash == nil || !a.enabled(chat.Backend) {
 		return unavailable()
 	}
+	if chat.Backend == chatmodel.BackendDSH {
+		if err := a.validateDSHInput(chat, messageInput{Message: prompt}, chatmodel.CodexOptions{}, ctx); err != nil {
+			return unavailable()
+		}
+		// DSH 控制不能经排队消息进入 CLI；已验证 Skill 仍走正常原生回合。
+		return chatmodel.SlashCommand{Name: slash.Name, Kind: "skill", Scope: "native"}, nil
+	}
 	catalog, err := a.permissionCatalog(ctx, chat)
 	if err != nil {
 		return unavailable()
@@ -760,7 +767,7 @@ func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, i
 	if err := validateMessage(input.Message, len(input.files)); err != nil {
 		return true, err
 	}
-	if err := a.validateAgentInput(chat, input, options); err != nil {
+	if err := a.validateAgentInput(chat, input, options, ctx); err != nil {
 		return true, err
 	}
 	command := runningMessageIsCommand(input.Message)

@@ -36,13 +36,13 @@ func (r *draftDSHRunner) DSHConfigCatalog(_ context.Context, _ string, settings 
 	return options, nil
 }
 
-func (r *draftDSHRunner) DSHPrepare(ctx context.Context, request agent.AgentRequest) (*chatmodel.AgentState, error) {
+func (r *draftDSHRunner) DSHConfigure(ctx context.Context, request agent.AgentRequest) (*chatmodel.AgentState, error) {
 	r.prepared = request
 	if request.ReconcileConfig != nil {
 		callback := request.ReconcileConfig
 		request.ReconcileConfig = func(ctx context.Context, _ []string) error { return callback(ctx, r.invalid) }
 	}
-	return r.workspaceDSHRunner.DSHPrepare(ctx, request)
+	return r.workspaceDSHRunner.DSHConfigure(ctx, request)
 }
 
 func TestDSHCatalogDraftModelKeepsSourceScopeAndDoesNotPrepare(t *testing.T) {
@@ -118,7 +118,7 @@ func TestDSHConfigurePreservesDefaultsAndPersistsReconciledEffort(t *testing.T) 
 	if w.Code != 200 {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
-	if len(runner.prepared.ConfigOptions) != 1 || len(runner.prepared.ConfigDefaults) != 2 || runner.prepared.ReconcileConfig == nil {
+	if runner.configures != 1 || runner.prepares != 0 || len(runner.prepared.ConfigOptions) != 1 || len(runner.prepared.ConfigDefaults) != 2 || runner.prepared.ReconcileConfig == nil {
 		t.Fatalf("lost explicit/default boundary: %+v", runner.prepared)
 	}
 	got, err := s.agentConfigChoices(chat.ID)

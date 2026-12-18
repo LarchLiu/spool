@@ -3969,6 +3969,47 @@ a.attachment-open {
   max-height: min(540px, calc(100dvh - 230px));
   overflow: auto;
 }
+/* DSH 的状态与思考 schema 刷新不改变模型列表和浮层的几何位置。 */
+.model-popover[data-config-backend="deepseek-harness"] {
+  display: flex;
+  flex-direction: column;
+  height: min(420px, calc(100dvh - 230px));
+  overflow: hidden;
+}
+.model-popover[data-config-backend="deepseek-harness"] .agent-model-groups {
+  flex: 1 1 0;
+  max-height: none;
+}
+.agent-thinking-region {
+  flex: 0 0 auto;
+  min-height: 138px;
+}
+@media (height < 500px) {
+  /* 短屏通过外层滚动访问思考区域，模型内层仍保留可用的滚动高度。 */
+  .model-popover[data-config-backend="deepseek-harness"] {
+    overflow-y: auto;
+  }
+  .model-popover[data-config-backend="deepseek-harness"] .agent-model-groups {
+    flex: 0 0 160px;
+  }
+}
+.agent-config-status {
+  flex: 0 0 auto;
+  font-size: 11px;
+}
+.agent-config-status p {
+  margin: 3px 0;
+}
+.agent-model-option[aria-disabled="true"] {
+  cursor: default;
+}
+.model-popover[data-config-backend="deepseek-harness"] .agent-model-option[role="radio"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px;
+}
+.model-popover[data-config-backend="deepseek-harness"] .agent-model-option[role="radio"] > svg {
+  grid-column: 2;
+}
 .agent-model-groups {
   display: flex;
   align-items: stretch;
@@ -4158,6 +4199,9 @@ a.attachment-open {
 .effort-track > input:disabled {
   cursor: default;
   opacity: 0.5;
+}
+.model-popover[data-config-backend="deepseek-harness"] .model-effort[aria-busy="true"] input:disabled {
+  opacity: 1;
 }
 .effort-ticks {
   position: absolute;

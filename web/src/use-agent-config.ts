@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { supportsAgentConfig } from "./agent-presentation";
 import type { AgentConfigCatalog, AgentConfigSelection, Agent, AgentState, Backend } from "./types";
-import { agentConfigBaseScope as configBaseScope, agentConfigDraftSections, agentConfigScopesMatch, adoptAgentConfigSelection, invalidAgentConfigIDs, isAgentConfigCatalog, normalizeAgentConfigSelection, resolveAgentConfigSelection } from "./agent-config";
+import { agentConfigCategory, agentConfigBaseScope as configBaseScope, agentConfigDraftSections, agentConfigScopesMatch, adoptAgentConfigSelection, invalidAgentConfigIDs, isAgentConfigCatalog, normalizeAgentConfigSelection, resolveAgentConfigSelection } from "./agent-config";
 
 export type AgentConfigRequest = <T>(path: string, body?: unknown, signal?: AbortSignal) => Promise<T>;
 const configRequest: AgentConfigRequest = async (path, body, signal) => {
@@ -45,9 +45,14 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
   const advertised = agent?.capabilities?.config_catalog === true;
   const active = enabled && supportsAgentConfig(backend);
   const [result, setResult] = useState<{ key: string; catalog?: AgentConfigCatalog; loading?: boolean; error?: string }>({ key: "" });
+  // 模型行的展示快照不参与 schema 校验；模型草稿变化只刷新执行目录。
+  const modelDisplay = useRef<{ key: string; catalog: AgentConfigCatalog } | undefined>(undefined);
+  useEffect(() => {
+    if (!active || modelDisplay.current?.key !== key) modelDisplay.current = undefined;
+  }, [key, active]);
   const [revision, setRevision] = useState(0);
   const catalogGeneration = useRef(0);
-  const [save, setSave] = useState<{ key: string; pending: boolean; error: string; controller?: AbortController }>({ key: "", pending: false, error: "" });
+  const [save, setSave] = useState<{ key: string; pending: boolean; error: string; values?: Record<string, string | boolean>; controller?: AbortController }>({ key: "", pending: false, error: "" });
   const pending = useRef<AbortController | null>(null);
   const latestSelection = useRef(selection);
   useEffect(() => {
@@ -64,7 +69,10 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
       setResult(previous => previous.key === catalogKey && previous.catalog ? { key: catalogKey, catalog: previous.catalog } : { key: catalogKey, loading: true });
       void request<AgentConfigCatalog>("/agents/config?" + params, undefined, loading.signal).then(catalog => {
         if (!isAgentConfigCatalog(catalog)) throw new Error("Invalid Agent configuration catalog");
-        if (!loading.signal.aborted && currentCatalog.current === catalogKey && catalogGeneration.current === generation) setResult({ key: catalogKey, catalog });
+        if (!loading.signal.aborted && currentCatalog.current === catalogKey && catalogGeneration.current === generation) {
+          modelDisplay.current = { key, catalog };
+          setResult({ key: catalogKey, catalog });
+        }
       }).catch(error => {
         if (!cancelled && currentCatalog.current === catalogKey && catalogGeneration.current === generation) {
           const message = error instanceof Error ? error.message : String(error);
@@ -95,11 +103,17 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
     Array.isArray(state.config_options) && isAgentConfigCatalog({ source: "confirmed", config_options: state.config_options })
     ? { source: "confirmed", config_options: state.config_options } : undefined;
   const liveState = !!stateCatalog && state?.status === "ready" && state.connected === true;
-  const trustedCatalog = liveState ? stateCatalog : directory?.source !== "unavailable" ? directory : undefined;
-  const baseline = state?.capabilities?.config === true && stateCatalog?.config_options.length ? stateCatalog : undefined;
+  // 模型草稿的思考目录来自目标模型 GET；已连接会话仍属于发送前的旧模型。
+  const useLiveSchema = liveState && !catalogModel;
+  const trustedCatalog = useLiveSchema ? stateCatalog : directory?.source !== "unavailable" ? directory : undefined;
+  const baseline = !catalogModel && state?.capabilities?.config === true && stateCatalog?.config_options.length ? stateCatalog : undefined;
   const displayCatalog = trustedCatalog || baseline || directory;
   const source: AgentConfigCatalog["source"] = displayCatalog?.source || "unavailable";
   const options = displayCatalog?.config_options || [];
+  // 展示快照共用一个 catalog；目标模型 schema 与 session 已确认权限保持独立。
+  const modelDisplayCatalog = backend === "deepseek-harness"
+    ? displayCatalog ?? (active && modelDisplay.current?.key === key ? modelDisplay.current.catalog : undefined)
+    : undefined;
   const identity = configBaseScope(scope, projectID, backend, agent);
   const awaitingDirectory = active && advertised && (result.key !== catalogKey || !!result.loading);
   const resolveSelection = (value?: AgentConfigSelection) => {
@@ -110,7 +124,8 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
     const saved = resolved.pending ? resolved.selection : normalizeAgentConfigSelection(resolved.selection, backend, draftScope,
       trustedOptions, `${baseScope}\0`);
     const invalidIDs = !resolved.pending && saved?.backend === backend && trustedOptions ? invalidAgentConfigIDs(trustedOptions, saved.values) : [];
-    const pending = resolved.pending || !!saved && saved.backend === backend && Object.keys(saved.values).length > 0 && awaitingDirectory && !liveState;
+    const pending = resolved.pending || !!saved && saved.backend === backend && Object.keys(saved.values).length > 0 && !useLiveSchema &&
+      (awaitingDirectory || !!catalogModel && !trustedCatalog);
     const scopeStale = !pending && !!saved && saved.backend === backend && !!saved.scope && !agentConfigScopesMatch(saved.scope, draftScope);
     return { ...resolved, selection: saved, pending, scopeStale, invalidIDs, stale: scopeStale || invalidIDs.length > 0 };
   };
@@ -128,16 +143,18 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
     const controller = new AbortController(); pending.current = controller;
     const captured = key;
     const submittedDraft = latestSelection.current?.backend === backend ? latestSelection.current.values : undefined;
-    setSave({ key, pending: true, error: "", controller });
+    setSave({ key, pending: true, error: "", values, controller });
     try {
       const updated = await request<AgentState>("/chats/" + encodeURIComponent(chatID) + "/agent/config", { config_options: values }, controller.signal);
       if (!controller.signal.aborted && pending.current === controller && current.current === captured) {
         onState(updated);
         // 保存返回的实时 schema 比先前 GET 更新；迟到的旧 GET（含错误）不能覆盖它。
-        if (updated.status === "ready" && updated.connected === true && typeof updated.capabilities?.config === "boolean" &&
+        if (!catalogModel && updated.status === "ready" && updated.connected === true && typeof updated.capabilities?.config === "boolean" &&
           isAgentConfigCatalog({ source: "confirmed", config_options: updated.config_options })) {
           catalogGeneration.current++;
-          setResult({ key: currentCatalog.current, catalog: { source: "confirmed", scope: directory?.scope, config_options: updated.config_options! } });
+          const catalog: AgentConfigCatalog = { source: "confirmed", scope: directory?.scope, config_options: updated.config_options! };
+          modelDisplay.current = { key, catalog };
+          setResult({ key: currentCatalog.current, catalog });
         }
         const next = latestSelection.current?.backend === backend ? { ...latestSelection.current.values } : {};
         // 保存只清理本次确认的 ID；另一入口的草稿和保存期间的新选择仍须保留。
@@ -162,7 +179,11 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
   const change = async (values: Record<string, string | boolean>): Promise<boolean> => {
     if (!editable || resolved.pending || pending.current || current.current !== key) return false;
     if (!Object.keys(values).length) return clear();
-    if (source === "candidate" || !chatID || !liveState) {
+    const localModel = backend === "deepseek-harness" && Object.keys(values).every(id => {
+      const option = options.find(option => option.id === id);
+      return !!option && ["model", "thought_level"].includes(agentConfigCategory(backend, option));
+    });
+    if (localModel || !chatID || !liveState) {
       const saved = latestSelection.current;
       const before = saved?.backend === backend && !staleDraft && agentConfigScopesMatch(saved.scope, draftScope) ? saved.values : {};
       const next = { ...before, ...values };
@@ -186,7 +207,11 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
   };
 
   return {
-    source, options, choices, editable, localBaseline: !liveState, staleDraft, draftScope,
+    source, options, displayCatalog: modelDisplayCatalog,
+    permissionCatalog: backend === "deepseek-harness" ? stateCatalog : undefined,
+    // 仅展示正在应用的值；执行、归一化与提交继续使用已确认 schema 和真实草稿。
+    applyingChoices: backend === "deepseek-harness" && active && save.key === key && save.pending ? save.values : undefined,
+    choices, editable, localBaseline: !liveState, staleDraft, draftScope,
     draftSections: resolved.selection?.backend === backend ? resolved.selection.sections : selection?.backend === backend ? selection.sections : undefined,
     invalidDraftIDs: resolved.invalidIDs,
     draftValues: resolved.selection?.backend === backend ? resolved.selection.values : {},
@@ -227,6 +252,7 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
         for (const id of resetIDs || []) delete next[id];
         next = { ...next, ...values };
         // 预览与切换后的 Hook 使用同一目标作用域，首个目录响应不会使刚选的模型变成陈旧草稿。
+        modelDisplay.current = { key: targetBase + "\0", catalog };
         if (target.backend !== "deepseek-harness" || next.model === saved?.values.model)
           setResult({ key: targetBase + "\0\0" + (target.backend === "deepseek-harness" && typeof next.model === "string" ? next.model : ""), catalog });
         onDraft(Object.keys(next).length ? { backend: target.backend, scope: resetOnly && saved?.backend === target.backend ? saved.scope : targetScope, values: next,

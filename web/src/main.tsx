@@ -127,6 +127,8 @@ import { nativeHistoryMetadata } from "./native-history";
 import { NativeHistoryNotice } from "./native-history-notice";
 import { ArchivedChatsDialog } from "./archived-chats";
 import { useAgentLibrary } from "./use-agent-library";
+import { canReadDSHCommands, dshCatalogCommands, dshCommandAction, dshCommandsRefreshKey, executeDSHControl, useDSHCommands } from "./use-dsh-commands";
+import { canPrepareDSHCommands, prepareDSHCommands, type DSHPreparation } from "./dsh-preparation";
 import { useAgentConfig } from "./use-agent-config";
 import { agentConfigScopesMatch, isAgentConfigCatalog, normalizeAgentConfigSelection, optionalAgentConfigOptions, resolveAgentConfigSelection } from "./agent-config";
 import type { AgentConfigSelection } from "./types";
@@ -1683,17 +1685,120 @@ function App() {
   const composerWritable =
     composerReady && !!user && (chat ? canEditChat(chat, user.id) : canCreate);
   const composerStoppable = composerReady && !!user && !!chat && canStopChat(chat, user.id);
+  const dshPrepareBase = JSON.stringify([user?.id, serverSelection, desktopSelection, project, backend, draftVersion,
+    selectedAgent?.version, selectedAgent?.config_revision,
+    projects.find(value => value.id === project)?.directory_revision]);
+  const dshExecutionPath = chatID && fileChatID === chatID ? sessionWorkspace.selection?.latest.path : undefined;
+  const dshPreparationRef = useRef<{ base: string; id: string; source?: string; executionPath?: string; active: boolean; discovered?: boolean; job: DSHPreparation;
+    config?: AgentConfigSelection; configRevision: number } | null>(null);
+  const dshPrepareFrame = useRef<{ base: string; id: string; allowed: boolean; source?: string; executionPath?: string }>({ base: "", id: "", allowed: false });
+  const [dshPrepareStatus, setDSHPrepareStatus] = useState({ key: "", pending: false, error: "" });
+  const dshPrepareKey = dshPrepareBase + "\0" + chatID;
+  const dshPreparing = dshPrepareStatus.key === dshPrepareKey && dshPrepareStatus.pending;
+  const dshPrepareError = dshPrepareStatus.key === dshPrepareKey ? dshPrepareStatus.error : "";
+  async function prepareNativeCommands() {
+    if (!dshPrepareFrame.current.allowed || dshPreparing || posting || submission.current ||
+      agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || agentConfig.invalidDraftIDs.length) return;
+    const session = composerSession.current, owner = user?.id, origin = selection.current;
+    let operation = dshPreparationRef.current;
+    if (!operation || operation.base !== dshPrepareBase || operation.id !== chatID ||
+      operation.source && operation.source !== chat?.native_history?.source_id ||
+      operation.executionPath && operation.executionPath !== dshExecutionPath) {
+      operation = { base: dshPrepareBase, id: chatID, source: chat?.native_history?.source_id, executionPath: dshExecutionPath, active: false, job: {},
+        config: draftAgentConfig, configRevision: composerDrafts.current.get(draftKey)?.agentConfigRevision || 0 };
+      dshPreparationRef.current = operation;
+    }
+    if (operation.active) return;
+    if (dshCommands.catalog?.commands_ready === false && !dshPrepareError) operation.job = {};
+    if (!operation.job.state) {
+      // 准备尚未成功时允许显式重试采用最新有效模型草稿；身份读取重试不重放准备。
+      operation.config = draftAgentConfig;
+      operation.configRevision = composerDrafts.current.get(draftKey)?.agentConfigRevision || 0;
+    }
+    operation.active = true;
+    const current = (snapshot?: Chat) => {
+      const frame = dshPrepareFrame.current;
+      const matches = dshPreparationRef.current === operation && composerSession.current === session && activeUser.current === owner &&
+        frame.base === operation.base && frame.id === operation.id && frame.allowed &&
+        (!operation.source || frame.source === operation.source) &&
+        (!operation.executionPath || frame.executionPath === operation.executionPath) &&
+        (!snapshot || !frame.source || frame.source === snapshot.native_history?.source_id);
+      // 同一受管 chat 首次目录读取可补全路径；已确认路径的后续变更仍使操作失效。
+      if (matches && !operation.executionPath) operation.executionPath = frame.executionPath;
+      return matches;
+    };
+    const statusKey = () => operation.base + "\0" + operation.id;
+    setDSHPrepareStatus({ key: statusKey(), pending: true, error: "" });
+    setError("");
+    try {
+      await prepareDSHCommands(operation.job, { projectID: project, chat, selection: operation.config, current,
+        discoverCommands: true,
+        adopt: created => {
+          operation.id = created.id;
+          operation.config = agentConfig.adoptChat(created.id, agentComposerScope(created.id), operation.config);
+          const nextKey = composerKey(project, created.id, owner);
+          adoptComposer(draftKey, nextKey);
+          const cached = composerDrafts.current.get(nextKey);
+          if (cached && (cached.agentConfigRevision || 0) === operation.configRevision)
+            updateComposerDraft(nextKey, { ...cached, agentConfigSelection: operation.config }, nextKey);
+          permissions.adoptChat(created.id);
+          adoptedChatID.current = activeID.current = created.id;
+          selection.current = { ...origin, chatID: created.id };
+          dshPrepareFrame.current = { ...dshPrepareFrame.current, id: created.id };
+          setChats(values => [created, ...values.filter(value => value.id !== created.id)]);
+          setChat({ ...created, transcript: created.transcript || { parts: [] }, turns: created.turns || [] });
+          setChatID(created.id);
+          setDSHPrepareStatus({ key: statusKey(), pending: true, error: "" });
+        },
+        accept: ready => {
+          const nextKey = composerKey(project, ready.id, owner), cached = composerDrafts.current.get(nextKey);
+          if (cached && (cached.agentConfigRevision || 0) === operation.configRevision)
+            updateComposerDraft(nextKey, { ...cached, agentConfigSelection: undefined }, nextKey);
+          operation.source = ready.native_history?.source_id;
+          operation.discovered = true;
+          dshPrepareFrame.current = { ...dshPrepareFrame.current, source: operation.source };
+          setChat(ready);
+          setChats(values => values.map(value => value.id === ready.id ? ready : value));
+          setCommandDismissed(false);
+          dshCommands.retry();
+        },
+      });
+      if (current()) requestAnimationFrame(() => document.getElementById("chat-message")?.focus({ preventScroll: true }));
+    } catch (error) {
+      if (current()) {
+        const message = error instanceof Error ? error.message : t("Request failed");
+        setDSHPrepareStatus({ key: statusKey(), pending: false, error: message });
+        fail(error);
+      }
+    } finally {
+      operation.active = false;
+      // 作用域／权限撤销也必须结束所属 pending，不能使恢复权限后的同一草稿永久锁定。
+      setDSHPrepareStatus(value => value.key === statusKey() ? { ...value, pending: false } : value);
+    }
+  }
   async function prepareAgent() {
+    if (backend === "deepseek-harness" && (!chat?.native_history?.source_id || chat.agent_state?.connected !== true || dshPrepareError)) {
+      await prepareNativeCommands(); return;
+    }
     const owner = user?.id, selectedProject = project, session = composerSession.current, selectedBackend = backend;
     if (!owner || !composerWritable || !supportsAgentConfig(backend)) return;
     const id = chatID;
     if (!id || posting || chat?.status === "running") return;
-    const state = await api<AgentState>("/chats/" + encodeURIComponent(id) + "/agent", {});
+    if (agentConfig.selectionPending || agentConfig.staleDraft || agentConfig.invalidDraftIDs.length) return;
+    const submitted = composerDrafts.current.get(draftKey);
+    const state = await api<AgentState>("/chats/" + encodeURIComponent(id) + "/agent",
+      selectedBackend === "deepseek-harness" ? optionalAgentConfigOptions(backend, agentConfig.resolveSelection(draftAgentConfig).selection) : {});
     if (composerSession.current !== session || activeBackend.current !== selectedBackend || activeUser.current !== owner || activeID.current !== id || selection.current.project !== selectedProject) return;
+    if (selectedBackend === "deepseek-harness" && state.status === "ready" && state.connected) {
+      const cached = composerDrafts.current.get(draftKey);
+      if (cached && cached.agentConfigRevision === submitted?.agentConfigRevision)
+        updateComposerDraft(draftKey, { ...cached, agentConfigSelection: undefined });
+    }
     setChat(value => value?.id === id ? { ...value, agent_state: state } : value);
+    if (selectedBackend === "deepseek-harness") dshCommands.retry();
   }
-  const agentComposerScope = (id: string) => JSON.stringify([user?.id, serverSelection, desktopSelection, draftVersion, id,
-    projects.find(value => value.id === project)?.directory_revision, chat?.native_history?.source_id]);
+  const agentComposerScope = (id: string, nativeSource = chat?.native_history?.source_id) => JSON.stringify([user?.id, serverSelection, desktopSelection, draftVersion, id,
+    projects.find(value => value.id === project)?.directory_revision, nativeSource]);
   const agentConfigRevision = useRef(0);
   const agentConfig = useAgentConfig({
     scope: agentComposerScope(chatID),
@@ -1701,11 +1806,14 @@ function App() {
       chatID && fileChatID === chatID ? sessionWorkspace.selection?.latest.path : undefined,
       chat?.native_history?.source_id]),
     projectID: project, chatID: chat?.backend === backend ? chatID : "", backend, enabled: composerReady && !!user && selectedAvailable,
-    previewEnabled: composerWritable && !posting && !chatID,
+    previewEnabled: composerWritable && !posting && !dshPreparing && !chatID,
     agent: selectedAgent, state: chat?.backend === backend ? chat.agent_state : undefined,
     previewChat: chat ? { id: chat.id, backend: chat.backend } : undefined,
     selection: draftAgentConfig,
     onDraft: agentConfigSelection => {
+      // 只在最终身份确认后接管配置，避免首次 source 到达把准备中的草稿误清理。
+      const operation = dshPreparationRef.current;
+      if (operation?.active && operation.base === dshPrepareBase && operation.id === chatID) return;
       const current = composerDrafts.current.get(draftKey) || emptyComposer;
       updateComposerDraft(draftKey, { ...current, agentConfigSelection });
     },
@@ -1716,6 +1824,7 @@ function App() {
     onState: state => {
       setChat(value => value?.id === chatID && value.backend === backend ? { ...value, agent_state: state } : value);
       setChats(values => values.map(value => value.id === chatID && value.backend === backend ? { ...value, agent_state: state } : value));
+      if (backend === "deepseek-harness") dshCommands.retry();
     },
   });
   useEffect(() => {
@@ -1776,7 +1885,7 @@ function App() {
     updateComposerDraft(draftKey, { ...current, kanbanThreads: current.kanbanThreads?.filter(item => item.id !== id), contextThreads: current.contextThreads?.filter(item => item.id !== id) });
     requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
   }
-  const draftGoal = parseGoalCommand(draft);
+  const draftGoal = backend === "deepseek-harness" ? null : parseGoalCommand(draft);
   const hasDraft = !!draft.trim() || !!files.length;
   const activeTurn = runningTurn(chat);
   const activeSubmission =
@@ -1796,6 +1905,24 @@ function App() {
     !!user && composerWritable && selectedAvailable && !remote.target && !supportsAgentConfig(backend),
     chat?.backend === backend ? chat.permission_mode : undefined,
   );
+  const dshCapabilities = activeAgentState?.capabilities ?? selectedAgent?.capabilities;
+  dshPrepareFrame.current = { base: dshPrepareBase, id: chatID, source: chat?.native_history?.source_id, executionPath: dshExecutionPath,
+    allowed: !!user && composerWritable && selectedAvailable && !remote.target && !preparingFiles &&
+      canPrepareDSHCommands(chat, backend, dshCapabilities, canCreate) &&
+      (!chat || chat.status !== "running" && !hasRunningTurn(chat) && !chat.queued_messages?.length && !chatHasPendingApproval(chat)) };
+  const preparingOperation = dshPreparationRef.current;
+  if (preparingOperation?.active && preparingOperation.base === dshPrepareBase && preparingOperation.id === chatID && dshPrepareFrame.current.allowed) {
+    if (!preparingOperation.executionPath) preparingOperation.executionPath = dshExecutionPath;
+    if (!preparingOperation.source) preparingOperation.source = chat?.native_history?.source_id;
+  }
+  const dshCommands = useDSHCommands(JSON.stringify([draftKey, serverSelection, desktopSelection, backend, agentComposerScope(chatID),
+    selectedAgent?.version, selectedAgent?.config_revision, sessionWorkspace.selection?.latest.path]), project, chatID,
+    !!user && composerWritable && selectedAvailable && !remote.target && !dshPreparing && !!chat?.native_history?.source_id && canReadDSHCommands(chat, backend, dshCapabilities),
+    dshCommandsRefreshKey(chat));
+  const dshNeedsPreparation = dshPrepareFrame.current.allowed && (!chat?.native_history?.source_id ||
+    chat.agent_state?.connected !== true || chat.agent_state.status !== "ready" || !!dshPrepareError || dshCommands.catalog?.commands_ready === false);
+  const nativeDSHCommands = useMemo(() => chat?.native_history?.source_id ? dshCatalogCommands(dshCommands.catalog, dshCapabilities) : [],
+    [dshCommands.catalog, dshCapabilities, chat?.native_history?.source_id]);
   const libraryCaps = libraryCapabilities(chat?.agent_state, selectedAgent);
   const libraryMCPCapable = libraryMCPAvailable(backend, chat?.agent_state, selectedAgent);
   const librarySkillsSupported = supportsAgentConfig(backend) && libraryCaps?.library_skills === true;
@@ -1838,26 +1965,36 @@ function App() {
     mentions.open && commandFocused && !commandDismissed && !posting && !chatLibrary.open && slashCommandDraft(draft) === undefined;
   const agentCommands = useMemo(
     () => [
-      wikiCommand,
+      ...(backend === "deepseek-harness" ? [] : [wikiCommand]),
       ...(chatLibrary.available ? [mcpsCommand] : []),
-      ...(isACP(backend) ? agentSkillCommands : (supportsAgentConfig(backend) ? agentLibrary.catalog?.commands : permissions.catalog?.commands) || selectedAgent?.catalog.commands || [])
-        .filter(command => !["mcp", "wiki"].includes(command.name.toLowerCase()) &&
+      ...(backend === "deepseek-harness" ? nativeDSHCommands : isACP(backend) ? agentSkillCommands : (supportsAgentConfig(backend) ? agentLibrary.catalog?.commands : permissions.catalog?.commands) || selectedAgent?.catalog.commands || [])
+        .filter(command => backend === "deepseek-harness" || !["mcp", "wiki"].includes(command.name.toLowerCase()) &&
           !(chatLibrary.available && command.name.toLowerCase() === "mcps" && command.kind !== "skill")),
     ],
-    [backend, agentSkillCommands, agentLibrary.catalog?.commands, permissions.catalog?.commands, selectedAgent?.catalog.commands, chatLibrary.available],
+    [backend, nativeDSHCommands, agentSkillCommands, agentLibrary.catalog?.commands, permissions.catalog?.commands, selectedAgent?.catalog.commands, chatLibrary.available],
   );
   const suggestions = useMemo(
     () => chatLibrary.open ? libraryMCPCommands(chatLibrary.items, chatLibrary.slash ? draft : "/") : commandSuggestions(draft, posting
       ? agentCommands.filter(command => command.name === "mcps" && command.kind === "client")
-      : agentCommands),
-    [draft, agentCommands, chatLibrary.open, chatLibrary.slash, chatLibrary.items, posting, chat?.status],
+      : agentCommands, backend === "deepseek-harness"),
+    [draft, backend, agentCommands, chatLibrary.open, chatLibrary.slash, chatLibrary.items, posting, chat?.status],
   );
-  const commandSelectionKey = `${backend}\n${draft}\n${suggestions?.map((command) => command.name).join(",")}`;
+  const dshCommandDiscoveryIncomplete = dshCommands.catalog?.commands_ready === false &&
+    chat?.agent_state?.connected === true && chat.agent_state.status === "ready" &&
+    preparingOperation?.base === dshPrepareBase && preparingOperation.id === chatID &&
+    preparingOperation.source === chat.native_history?.source_id &&
+    preparingOperation.executionPath === dshExecutionPath && !!preparingOperation.discovered;
+  const dshPreparationRetry = dshNeedsPreparation && (!!dshPrepareError || dshCommandDiscoveryIncomplete);
+  const dshDirectoryRetry = !!dshCommands.error && !dshNeedsPreparation;
+  const dshCommandRetry = dshPreparationRetry || dshDirectoryRetry;
+  const retryDSHCommands = () => dshDirectoryRetry ? dshCommands.retry() : void prepareNativeCommands();
+  const commandOptionCount = (suggestions?.length || 0) + (dshCommandRetry ? 1 : 0);
+  const commandSelectionKey = `${backend}\n${draft}\n${suggestions?.map((command) => command.name).join(",")}\n${dshCommandRetry}`;
   const commandIndex =
     commandSelection.key === commandSelectionKey
       ? Math.min(
           commandSelection.index,
-          Math.max(0, (suggestions?.length || 0) - 1),
+          Math.max(0, commandOptionCount - 1),
         )
       : 0;
   const commandOpen =
@@ -1869,6 +2006,12 @@ function App() {
     (chatLibrary.open || !commandDismissed) &&
     selectedAvailable &&
     suggestions !== null;
+  useEffect(() => {
+    if (!commandOpen || !dshNeedsPreparation || dshPreparing || dshPreparationRetry || posting ||
+      agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || agentConfig.invalidDraftIDs.length) return;
+    void prepareNativeCommands();
+  }, [commandOpen, dshNeedsPreparation, dshPreparing, dshPreparationRetry, posting, agentConfig.saving,
+    agentConfig.selectionPending, agentConfig.staleDraft, agentConfig.invalidDraftIDs.length, dshPrepareKey]);
   useEffect(() => {
     const previous = authoritativeSelectionChat.current;
     if (!chat || !chat.turns.at(-1)?.id.startsWith("pending-")) authoritativeSelectionChat.current = chat;
@@ -2047,7 +2190,10 @@ function App() {
     if (focus) requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
   }
   function selectCommand(command = suggestions?.[commandIndex]) {
-    if (!command) return;
+    if (!command) {
+      if (dshCommandRetry && commandIndex === (suggestions?.length || 0)) retryDSHCommands();
+      return;
+    }
     if (chatLibrary.open) {
       if (command.pluginId) void chatLibrary.toggle(command.pluginId, !chatLibrary.ids.includes(command.pluginId));
       return;
@@ -2206,7 +2352,7 @@ function App() {
     let target = chat, acceptedSelection = origin;
     const session = composerSession.current;
     const current = () =>
-      composerSession.current === session && activeUser.current === owner &&
+      composerSession.current === session && activeUser.current === owner && activeBackend.current === backend &&
       selection.current.project === acceptedSelection.project &&
       selection.current.chatID === acceptedSelection.chatID &&
       selection.current.draftVersion === acceptedSelection.draftVersion;
@@ -2219,6 +2365,10 @@ function App() {
         throw new Error(
           t("Select this chat's current agent to run session commands"),
         );
+      if (backend === "deepseek-harness" && target && (hasRunningTurn(target) || target.queued_messages?.length || chatHasPendingApproval(target)))
+        throw new Error(t("Wait for the running response before using agent commands"));
+      if (backend === "deepseek-harness" && (dshCapabilities?.commands !== true || !target || !canReadDSHCommands(target, backend, dshCapabilities) || !target.native_history?.source_id))
+        throw new Error(t("Prepare this chat's Agent before using native commands."));
       if (!target) {
         const created = await api<Chat>("/chats", { project_id: projectID, backend, ...optionalLibraryMCPIDs(draftMCPSelection, backend, libraryMCPSupported) });
         target = {
@@ -2240,31 +2390,21 @@ function App() {
         setChatID(target.id);
         setChat(target);
       }
-      const result = await api<{
-        message: string;
-        model: string;
-        reasoning_effort: string;
-        permission_mode: string;
-      }>(`/chats/${target.id}/commands`, {
-        command,
-        model,
-        reasoning_effort: effort,
-        permission_mode: permissions.mode,
-      });
+      const result = target.backend === "deepseek-harness"
+        ? await executeDSHControl(target.id, command)
+        : await api<{ message: string; model: string; reasoning_effort: string; permission_mode: string }>(`/chats/${target.id}/commands`, {
+            command, model, reasoning_effort: effort, permission_mode: permissions.mode,
+          });
       if (!current()) return;
-      setModel(result.model);
-      setEffort(result.reasoning_effort);
-      setChat((old) =>
-        old?.id === target!.id
-          ? {
-              ...old,
-              model: result.model,
-              reasoning_effort: result.reasoning_effort,
-              permission_mode: result.permission_mode,
-            }
-          : old,
-      );
-      permissions.retry();
+      if (target.backend === "deepseek-harness") {
+        dshCommands.retry();
+      } else if ("model" in result && "reasoning_effort" in result && "permission_mode" in result) {
+        const config = result as { model: string; reasoning_effort: string; permission_mode: string };
+        setModel(config.model);
+        setEffort(config.reasoning_effort);
+        setChat((old) => old?.id === target!.id ? { ...old, model: config.model, reasoning_effort: config.reasoning_effort, permission_mode: config.permission_mode } : old);
+        permissions.retry();
+      }
       setCommandNotice({
         chatID: target.id,
         project: projectID,
@@ -2388,6 +2528,7 @@ function App() {
       !composerWritable ||
       (!draft.trim() && !files.length) ||
       posting ||
+      dshPreparing ||
       submission.current ||
       chat?.status === "running" ||
       !selectedAvailable ||
@@ -2403,8 +2544,13 @@ function App() {
     if (files.length && !mediaAvailable) {
       setError(t("This Agent does not support attachments.")); return;
     }
-    const command = parseGoalCommand(draft);
+    const command = backend === "deepseek-harness" ? null : parseGoalCommand(draft);
     const slash = parseSlashCommand(draft);
+    if (backend === "deepseek-harness" && slash) {
+      const action = dshCommandAction(draft, agentCommands, files.length > 0);
+      if (action.kind === "error") { setError(t(action.error)); return; }
+      if (action.kind === "control") { await runAgentControl(action.command); return; }
+    }
     if (chatLibrary.open) return;
     if (slash?.name.toLowerCase() === "mcps" && chatLibrary.available) { openMCPMenu(true); return; }
     if (slash?.name.toLowerCase() === "wiki" && !slash.arguments) {
@@ -2609,6 +2755,10 @@ function App() {
     }
     if (delivery === "steer" && !agentControl(chat.backend, chat.agent_state, "steering")) delivery = "queue";
     const slash = parseSlashCommand(draft);
+    if (chat.backend === "deepseek-harness" && slash) {
+      setError(t("Wait for the running response before using agent commands"));
+      return;
+    }
     if (slash?.name.toLowerCase() === "wiki" && !slash.arguments) {
       setDraft("/wiki ");
       setCommandDismissed(false);
@@ -3704,6 +3854,7 @@ function App() {
         {archivedProject && user && archivedChatsAvailable && <ArchivedChatsDialog
           key={`${serverSelection}:${user.id}:${archivedProject.id}`} project={archivedProject} t={t} onRestore={restoreChat} onClose={() => setArchivedProject(undefined)} />}
         {supportsAgentConfig(backend) && agentLibrary.error && <div role="alert" className="native-history-notice">{agentLibrary.error}<button onClick={agentLibrary.retry}>{t("Retry")}</button></div>}
+        {backend === "deepseek-harness" && dshCommands.error && <div role="alert" className="native-history-notice">{t("Could not load agent commands. Check project permissions and retry.")}<button onClick={dshCommands.retry}>{t("Retry")}</button></div>}
         {serverStart ? (
           <DesktopServerWelcome t={t} name={desktopServerName} state={desktopConnectionState} onConnect={connectServer} />
         ) : <>
@@ -4056,12 +4207,20 @@ function App() {
               <SlashCommandMenu
                 t={t}
                 commands={suggestions || []}
+                nativeControls={backend === "deepseek-harness"}
+                preparation={dshCommandRetry ? { pending: dshPreparing,
+                  disabled: posting || agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || !!agentConfig.invalidDraftIDs.length,
+                  onPrepare: retryDSHCommands } : undefined}
+                message={backend !== "deepseek-harness" ? undefined : dshPreparing || dshNeedsPreparation && !dshPreparationRetry || dshCommands.loading ? t("Loading agent commands…") :
+                  dshCommands.error || dshPreparationRetry ? t("Could not load agent commands. Check project permissions and retry.") :
+                  dshCapabilities?.commands !== true && dshCapabilities?.native_skills !== true ? t("This server does not provide an agent command catalog. Update Spool on the server.") :
+                  !chat?.native_history?.source_id ? t("Prepare this chat's Agent before using native commands.") : undefined}
                 activeIndex={commandIndex}
                 onActiveIndex={(index) =>
                   setCommandSelection({ key: commandSelectionKey, index })
                 }
                 onSelect={selectCommand}
-                wiki={!chatLibrary.open && wikiSubmenu(draft)}
+                wiki={backend !== "deepseek-harness" && !chatLibrary.open && wikiSubmenu(draft)}
                 mcps={chatLibrary.open ? { items: chatLibrary.items, selected: chatLibrary.ids, defaults: chatLibrary.catalog?.default_mcp_ids || [], pending: chatLibrary.pending, onRestore: () => void chatLibrary.restore(), onDone: () => closeMCPMenu() } : undefined}
                 onBack={() => chatLibrary.open ? closeMCPMenu(true) : setDraft("/")}
               />
@@ -4119,7 +4278,7 @@ function App() {
               aria-controls={recordedVoice ? undefined : itemMenuOpen ? "kanban-thread-menu" : remote.open ? "remote-target-menu" : commandOpen ? "slash-command-menu" : undefined}
               aria-expanded={!recordedVoice && (itemMenuOpen || remote.open || commandOpen)}
               aria-activedescendant={
-                recordedVoice ? undefined : itemMenuOpen && mentions.items.length ? `kanban-thread-${mentions.index}` : remote.open && remote.rows.length ? `remote-target-${remote.index}` : commandOpen && suggestions?.length
+                recordedVoice ? undefined : itemMenuOpen && mentions.items.length ? `kanban-thread-${mentions.index}` : remote.open && remote.rows.length ? `remote-target-${remote.index}` : commandOpen && commandOptionCount > 0
                   ? `slash-command-${commandIndex}`
                   : undefined
               }
@@ -4177,7 +4336,7 @@ function App() {
                 if (remote.onKeyDown(e)) return;
                 if (
                   commandOpen &&
-                  !!suggestions?.length &&
+                  commandOptionCount > 0 &&
                   (e.key === "Tab" ||
                     (e.key === "ArrowRight" && ["wiki", "mcps"].includes(suggestions[commandIndex]?.name || "")) ||
                     (e.key === "Enter" &&
@@ -4195,7 +4354,7 @@ function App() {
                   (e.key === "ArrowDown" || e.key === "ArrowUp")
                 ) {
                   e.preventDefault();
-                  const count = suggestions?.length || 0;
+                  const count = commandOptionCount;
                   if (count)
                     setCommandSelection({
                       key: commandSelectionKey,
@@ -4255,7 +4414,7 @@ function App() {
                   <PermissionPicker
                     backend={backend}
                     value={permissions}
-                    agentConfig={supportsAgentConfig(backend) ? agentConfig : undefined}
+                    agentConfig={supportsAgentConfig(backend) ? { ...agentConfig, saving: agentConfig.saving || dshPreparing } : undefined}
                     onConfigError={fail}
                     t={t}
                     disabled={
@@ -4283,7 +4442,7 @@ function App() {
                               )
                         }
                         selection={composerSelection}
-                        agentConfig={!remote.target && supportsAgentConfig(backend) ? agentConfig : undefined}
+                        agentConfig={!remote.target && supportsAgentConfig(backend) ? { ...agentConfig, saving: agentConfig.saving || dshPreparing } : undefined}
                         agentConfigPreview={!remote.target && canCreate && !chatID && composerWritable ? agentConfig.preview : undefined}
                         onConfigError={fail}
                         memory={remote.target ? remoteModelSelectionMemory : modelSelectionMemory}
@@ -4310,7 +4469,7 @@ function App() {
                   voiceCapture={voiceCapture}
                   t={t}
                   onStop={() => void stop()}
-                  disabled={
+                  disabled={dshPreparing || (
                     voiceAction ? !voiceSendReady && !voiceRecording.recording && !voiceRecording.starting :
                     showStop ? !composerStoppable || stopping :
                     !composerWritable || (remote.target
@@ -4318,7 +4477,7 @@ function App() {
                       : activeTurn
                         ? preparingFiles || delivering
                         : !selectedAvailable || !hasDraft || !permissions.ready || preparingFiles || posting || agentConfig.selectionPending)
-                  }
+                  )}
                 />
               </>}
             />

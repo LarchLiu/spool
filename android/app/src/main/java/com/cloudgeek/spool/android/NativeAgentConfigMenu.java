@@ -31,6 +31,21 @@ final class NativeAgentConfigMenu extends LinearLayout {
     LinearLayout modelChoicesHost;
     private String operationError = "", error = "", shown = "";
     private final Map<String, ThinkingSection> thinkingSections = new LinkedHashMap<>();
+    private record ModelRowKey(String id, Object value) {}
+    private final Map<ModelRowKey, LinearLayout> modelRows = new LinkedHashMap<>();
+    private final Map<String, TextView> modelHeadings = new LinkedHashMap<>();
+    private final Set<ModelRowKey> keptModels = new LinkedHashSet<>();
+    private final Set<String> keptHeadings = new LinkedHashSet<>();
+    private TextView status;
+
+    private boolean currentDirectory() { return !"deepseek-harness".equals(backend) || !loading && error.isEmpty(); }
+
+    private void placeModelView(LinearLayout target, View view) {
+        if (view.getParent() != target) {
+            if (view.getParent() instanceof android.view.ViewGroup parent) parent.removeView(view);
+            target.addView(view, new LinearLayout.LayoutParams(-1, -2));
+        } else target.bringChildToFront(view);
+    }
 
     private static final class ThinkingSection {
         final LinearLayout host, feedback;
@@ -56,7 +71,10 @@ final class NativeAgentConfigMenu extends LinearLayout {
     }
 
     void bind(JSONObject value, JSONObject directory, JSONObject draft, boolean loading, String error, boolean enabled) {
-        JSONObject normalized = NativeAgentConfig.normalizedChoices(value, loading || !error.isEmpty() ? null : directory, draft);
+        JSONObject schema = "deepseek-harness".equals(backend) && partition == NativeAgentConfig.Partition.MODEL
+                && draft != null && draft.has("model") ? null : value;
+        JSONObject normalized = "deepseek-harness".equals(backend) && (loading || !error.isEmpty()) ? NativeChatState.copy(draft)
+                : NativeAgentConfig.normalizedChoices(schema, loading || !error.isEmpty() ? null : directory, draft);
         String next = String.valueOf(value) + "|" + directory + "|" + loading + "|" + error + "|" + enabled + "|" + normalized;
         this.state = value; this.directory = directory; this.draft = normalized;
         this.loading = loading; this.error = error; this.enabled = enabled;
@@ -88,16 +106,21 @@ final class NativeAgentConfigMenu extends LinearLayout {
     /** 预览隐藏思考等级；模型、速度和其他设置均在右侧目录列。 */
     void modelChoicesOnly() { modelChoicesOnly = true; render(); }
 
-    private JSONArray options() { return NativeAgentConfig.partitionOptions(backend, partition, state, directory); }
+    private boolean modelDraft() { return "deepseek-harness".equals(backend) && partition == NativeAgentConfig.Partition.MODEL; }
+    private JSONObject schemaState() { return modelDraft() && draft.has("model") ? null : state; }
+    private JSONArray options() { return NativeAgentConfig.partitionOptions(backend, partition, schemaState(), directory); }
 
     private boolean candidate() {
-        return !NativeAgentConfig.schemaKnown(state, null) && directory != null && "candidate".equals(directory.optString("source"));
+        return !NativeAgentConfig.schemaKnown(schemaState(), null) && directory != null && "candidate".equals(directory.optString("source"));
     }
 
-    private boolean localDraft() { return candidate() || state == null || !state.optBoolean("connected"); }
+    private boolean localDraft() {
+        return modelDraft() || state == null || !state.optBoolean("connected")
+                || !"deepseek-harness".equals(backend) && candidate();
+    }
 
     private void invoke(boolean local, Consumer<Consumer<Exception>> operation) {
-        if (invoking || busy || !enabled) return;
+        if (invoking || busy || !enabled || !currentDirectory()) return;
         operationError = ""; invoking = true;
         // 整个过程按签名保留思考等级滑块挂载，避免触摸拖动或焦点被销毁。
         if (!local) { busy = true; render(); }
@@ -144,10 +167,11 @@ final class NativeAgentConfigMenu extends LinearLayout {
     private void render() {
         for (int i = getChildCount() - 1; i >= 0; i--) {
             View child = getChildAt(i);
-            if (thinkingSections.values().stream().noneMatch(section -> section.host == child)) removeViewAt(i);
+            if (child != status && !modelRows.containsValue(child) && !modelHeadings.containsValue(child)
+                    && thinkingSections.values().stream().noneMatch(section -> section.host == child)) removeViewAt(i);
         }
         Set<String> kept = new LinkedHashSet<>();
-        if (modelChoicesHost != null) modelChoicesHost.removeAllViews();
+        keptModels.clear(); keptHeadings.clear();
         JSONArray options = options();
         if (partition == NativeAgentConfig.Partition.PERMISSION) {
             LinearLayout heading = ui.row(); heading.setPadding(ui.dp(9), ui.dp(9), ui.dp(9), ui.dp(9));
@@ -158,8 +182,19 @@ final class NativeAgentConfigMenu extends LinearLayout {
             ui.normalFallbackLineSpacing(agent); ui.preciseText(agent, true); heading.addView(agent);
             addView(heading);
         }
-        if (loading) addView(ui.text(ui.t("Loading agent settings…"), 12, ui.muted));
-        if (busy) addView(ui.text(ui.t("Saving…"), 12, ui.muted));
+        if (partition == NativeAgentConfig.Partition.MODEL) {
+            // 状态留在模型目录外；DSH 后台保存不显示状态或预留空行。
+            if (status == null) {
+                status = ui.text("", 12, ui.muted); status.setSingleLine(true);
+                status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                addView(status, new LinearLayout.LayoutParams(-1, ui.dp(20)));
+            }
+            status.setText(ui.t(busy && !"deepseek-harness".equals(backend) ? "Saving…" : loading ? "Loading agent settings…" : ""));
+            status.setVisibility("deepseek-harness".equals(backend) && status.getText().length() == 0 ? View.GONE : View.VISIBLE);
+        } else {
+            if (loading) addView(ui.text(ui.t("Loading agent settings…"), 12, ui.muted));
+            if (busy && !"deepseek-harness".equals(backend)) addView(ui.text(ui.t("Saving…"), 12, ui.muted));
+        }
         if (!error.isEmpty()) {
             addView(ui.text(ui.t("Could not load agent settings") + " · " + error, 12, ui.error));
             row(ui.t("Retry"), "", false, actions::retry);
@@ -194,6 +229,17 @@ final class NativeAgentConfigMenu extends LinearLayout {
                 }
             }
         }
+        modelRows.entrySet().removeIf(entry -> {
+            if (keptModels.contains(entry.getKey())) return false;
+            if (entry.getValue().getParent() instanceof android.view.ViewGroup parent) parent.removeView(entry.getValue());
+            return true;
+        });
+        modelHeadings.entrySet().removeIf(entry -> {
+            if (keptHeadings.contains(entry.getKey())) return false;
+            if (entry.getValue().getParent() instanceof android.view.ViewGroup parent) parent.removeView(entry.getValue());
+            return true;
+        });
+        if (status != null) bringChildToFront(status);
         for (Iterator<Map.Entry<String, ThinkingSection>> it = thinkingSections.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<String, ThinkingSection> entry = it.next();
             if (!kept.contains(entry.getKey())) {
@@ -223,15 +269,43 @@ final class NativeAgentConfigMenu extends LinearLayout {
         boolean active = value == null ? !NativeAgentConfig.typed(option, current(option)) : value.equals(current(option));
         String detail = details(option, description);
         Runnable click = () -> { if (value == null || baseline && (localDraft() || !NativeAgentConfig.editable(state, directory) || !NativeAgentConfig.validChoice(option, value))) resetDraft(option.optString("id")); else choose(option.optString("id"), value); };
-        View row = model ? NativePopover.modelOptionRow(ui, name, detail, false, active, click)
-                : partition == NativeAgentConfig.Partition.PERMISSION ? popover.permissionOptionRow(name, description, active, click)
+        ModelRowKey key = new ModelRowKey(option.optString("id"), value);
+        String tag = "config:" + key.id() + ":" + (value == null ? "default" : model && "default".equals(value) ? "string:default" : value);
+        View row;
+        if (model) {
+            LinearLayout existing = modelRows.get(key);
+            if (existing == null) {
+                existing = NativePopover.modelOptionRow(ui, name, detail, false, true, click);
+                modelRows.put(key, existing);
+            }
+            // ID/value 保持行身份；选中图标预留宽度，焦点与触摸目标不卸载。
+            ((TextView) existing.getChildAt(0)).setText(name);
+            existing.getChildAt(1).setVisibility(active ? View.VISIBLE : View.INVISIBLE);
+            existing.setSelected(active);
+            existing.setBackground(ui.states(active ? ui.selected : 0, 7, 0, ui.selected, 0));
+            existing.setOnClickListener(view -> { if (view.isEnabled() && currentDirectory()) click.run(); });
+            keptModels.add(key); row = existing;
+        } else row = partition == NativeAgentConfig.Partition.PERMISSION ? popover.permissionOptionRow(name, description, active, click)
                 : popover.optionRow(name, description, active, click);
-        row.setTag("config:" + option.optString("id") + ":" + (value == null ? "default" : value));
+        row.setTag(tag);
         row.setTooltipText(detail.isEmpty() ? null : detail);
-        if (!detail.isEmpty()) row.setContentDescription(name + ", " + detail);
+        row.setContentDescription(detail.isEmpty() ? name : name + ", " + detail);
         NativePopover.checkableButtonAccessibility(row);
-        row.setEnabled(enabled && !busy && (baseline || NativeAgentConfig.editable(state, directory))); row.setAlpha(row.isEnabled() ? 1f : .45f);
-        target.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        boolean actionable = enabled && !busy && currentDirectory() && (baseline || NativeAgentConfig.editable(state, directory));
+        if (model && "deepseek-harness".equals(backend)) {
+            // 原生 setEnabled(false) 会清掉键盘焦点；保留焦点，用无障碍禁用语义和事件守卫阻止操作。
+            row.setFocusableInTouchMode(true); row.setEnabled(true);
+            row.setOnClickListener(view -> { if (actionable && currentDirectory()) click.run(); });
+            row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(view, info);
+                    info.setClassName("android.widget.Button"); info.setCheckable(true); info.setChecked(view.isSelected()); info.setEnabled(actionable);
+                    if (!actionable) info.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+                }
+            });
+        } else row.setEnabled(actionable);
+        row.setAlpha(model && "deepseek-harness".equals(backend) ? 1f : actionable ? 1f : .45f);
+        if (model) placeModelView(target, row); else target.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void choices(LinearLayout target, JSONObject option, boolean model, boolean generic) {
@@ -241,7 +315,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
         if (!candidate() && "select".equals(type) && option.opt("current_value") instanceof String
                 && NativeAgentConfig.choiceIndex(option, option.opt("current_value")) < 0)
             choice(target, option, ui.t("Confirmed: {value}", "value", option.optString("current_value")), "", option.opt("current_value"), model);
-        if (partition != NativeAgentConfig.Partition.PERMISSION && candidate())
+        if (partition != NativeAgentConfig.Partition.PERMISSION && (candidate() || modelDraft()))
             choice(target, option, NativeAgentConfig.defaultLabel(ui, backend), "", null, model);
         if ("boolean".equals(type)) {
             for (boolean value : new boolean[] {true, false}) choice(target, option, ui.t(value ? "On" : "Off"), "", value, model);
@@ -252,8 +326,12 @@ final class NativeAgentConfigMenu extends LinearLayout {
                 JSONObject choice = choices.optJSONObject(i);
                 String group = choice.optString("group");
                 if (!group.equals(previousGroup) && !group.isEmpty()) {
-                    TextView heading = ui.text(group, 11, ui.muted);
-                    heading.setPadding(ui.dp(model ? 10 : 8), ui.dp(10), ui.dp(8), ui.dp(6)); target.addView(heading);
+                    String key = option.optString("id") + "\u0000" + group;
+                    TextView heading = model ? modelHeadings.get(key) : null;
+                    if (heading == null) heading = ui.text(group, 11, ui.muted);
+                    heading.setPadding(ui.dp(model ? 10 : 8), ui.dp(10), ui.dp(8), ui.dp(6));
+                    if (model) { modelHeadings.put(key, heading); keptHeadings.add(key); placeModelView(target, heading); }
+                    else target.addView(heading);
                 }
                 previousGroup = group;
                 choice(target, option, choice.optString("name", choice.optString("value")), choice.optString("description"), choice.optString("value"), model);
@@ -284,7 +362,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
         String last = choices.optJSONObject(choices.length() - 1).optString("name", choices.optJSONObject(choices.length() - 1).optString("value"));
         String id = option.optString("id");
         String signature = candidate + "\u0000" + name + "\u0000" + first + "\u0000" + last + "\u0000" + choices;
-        boolean editable = enabled && !busy && NativeAgentConfig.editable(state, directory);
+        boolean editable = enabled && !busy && currentDirectory() && NativeAgentConfig.editable(state, directory);
         ThinkingSection section = thinkingSections.get(id);
         if (section == null || !section.signature.equals(signature) || section.host.getParent() != this) {
             if (section != null) removeView(section.host);

@@ -232,7 +232,7 @@ final class NativeAgentConfigController {
         void touchDraft();
         Object decodeResponse(String raw) throws Exception;
         void api(String path, JSONObject body, Consumer<Object> ok, Consumer<Exception> failed);
-        void acceptState(String chatID, int selectionEpoch, int authEpoch, Object state);
+        void acceptState(String chatID, int selectionEpoch, int authEpoch, Object state, boolean prepared);
         int selectionEpoch();
         int authEpoch();
         void updateComposer();
@@ -266,6 +266,7 @@ final class NativeAgentConfigController {
     private Client directoryOwner;
     private boolean directoryNeedsRefresh;
     private String directoryModel = "";
+    private String directoryReadyModel = "";
 
     String directoryModel() { return directoryModel; }
 
@@ -292,21 +293,31 @@ final class NativeAgentConfigController {
         return host.draft().retainedScope(new DraftScope(host.readScope().context(), catalogScope()));
     }
 
-    private JSONObject trustedDirectory() {
-        return !directoryLoading && directoryError.isEmpty() && host.readScope().equals(directoryScope) ? directory : null;
+    JSONObject trustedDirectory() {
+        return !directoryLoading && !directoryNeedsRefresh && directoryError.isEmpty() && host.readScope().equals(directoryScope)
+                && (!"deepseek-harness".equals(host.backend()) || directoryReadyModel.equals(catalogModel())
+                && NativeAgentConfig.schemaKnown(null, directory)) ? directory : null;
+    }
+
+    JSONObject schemaState() {
+        return "deepseek-harness".equals(host.backend()) && !catalogModel().isEmpty() ? null : host.currentState();
     }
 
     private void normalizeDraft() {
         DraftScope scope = new DraftScope(host.readScope().context(), catalogScope());
         JSONObject known = trustedDirectory();
-        if (host.draft().reconcile(scope, host.backend(), host.currentState(), known,
-                NativeAgentConfig.schemaKnown(host.currentState(), known))) host.touchDraft();
+        // 目标模型的 schema 只来自匹配的只读目录；旧会话不能裁剪目标模型草稿。
+        JSONObject state = "deepseek-harness".equals(host.backend()) && known == null ? null : schemaState();
+        if (host.draft().reconcile(scope, host.backend(), state, known,
+                NativeAgentConfig.schemaKnown(state, known))) host.touchDraft();
     }
 
     boolean pending() {
         if (!NativeAgentPresentation.supportsAgentConfig(host.backend())) return false;
         normalizeDraft();
-        return host.draft().pending(draftScope());
+        DraftScope scope = draftScope();
+        return host.draft().pending(scope) || "deepseek-harness".equals(host.backend())
+                && host.draft().get(scope).length() > 0 && trustedDirectory() == null;
     }
 
     boolean saving() {
@@ -326,7 +337,7 @@ final class NativeAgentConfigController {
 
     boolean invalidDraft() {
         return NativeAgentPresentation.supportsAgentConfig(host.backend())
-                && !NativeAgentConfig.invalidChoices(host.currentState(), trustedDirectory(), choices()).isEmpty();
+                && !NativeAgentConfig.invalidChoices(schemaState(), trustedDirectory(), choices()).isEmpty();
     }
 
     boolean stale() { return stale(null); }
@@ -350,11 +361,15 @@ final class NativeAgentConfigController {
     }
 
     boolean importPreview(ReadScope target, JSONObject catalog, JSONObject settings, String model) {
-        if (!target.equals(host.readScope()) || !canConfigure() || catalog == null
+        // DSH 可用当前预览目录接回旧草稿；模型专属 schema 仍需随后刷新，不能据此放行执行。
+        boolean canImport = canConfigure() || "deepseek-harness".equals(host.backend()) && host.canConfigureBase()
+                && !saving() && !host.draft().pending(draftScope());
+        if (!target.equals(host.readScope()) || !canImport || catalog == null
                 || !NativeAgentConfig.editable(host.currentState(), catalog)) return false;
         cancelDirectory();
         directory = NativeChatState.copy(catalog); directoryScope = target; directoryOwner = host.client();
         directoryModel = model == null ? "" : model;
+        directoryReadyModel = directoryModel;
         directoryNeedsRefresh = false; directoryError = "";
         clearDrafts(NativeAgentConfig.Partition.MODEL, true);
         saveDraft(settings);
@@ -426,7 +441,7 @@ final class NativeAgentConfigController {
                 host.main().post(() -> {
                     if (read != directoryRead || request != directoryRequest || !scope.equals(host.readScope())
                             || host.client() != captured || !host.canReadDirectory()) return;
-                    cancelDirectory(); directory = value; host.updateComposer();
+                    cancelDirectory(); directory = value; directoryReadyModel = directoryModel; host.updateComposer();
                 });
             } catch (Exception error) {
                 host.main().post(() -> {
@@ -442,12 +457,27 @@ final class NativeAgentConfigController {
     }
 
     void prepare(Consumer<Exception> done) {
-        if (!host.canConfigureBase() || saving() || host.chatID().isEmpty()) { done.accept(new IOException(host.t("Chat session changed. Try again."))); return; }
+        prepare("deepseek-harness".equals(host.backend()) ? NativeChatState.copy(choices()) : new JSONObject(), done);
+    }
+
+    void prepare(JSONObject settings, Consumer<Exception> done) {
+        JSONObject known = trustedDirectory();
+        if (!host.canConfigureBase() || saving() || "deepseek-harness".equals(host.backend()) && (pending() || stale()) || host.chatID().isEmpty()
+                || settings.length() > 0 && (known == null || !NativeAgentConfig.invalidChoices(null, known, settings).isEmpty())) {
+            done.accept(new IOException(host.t("Chat session changed. Try again."))); return;
+        }
+        final DraftScope submittedScope = draftScope();
+        final JSONObject before = NativeChatState.copy(choices());
         final ActiveSave active = new ActiveSave();
         save = active; host.updateComposer();
-        updateState("/agent", new JSONObject(), active, error -> {
+        JSONObject body = new JSONObject();
+        if (settings.length() > 0) NativeChatState.put(body, "config_options", NativeChatState.copy(settings));
+        updateState("/agent", body, active, error -> {
             boolean current = save == active && active.current();
             if (save == active) save = null;
+            if (error == null && current && "deepseek-harness".equals(host.backend())) {
+                host.draft().clearSubmitted(submittedScope, settings, before); host.touchDraft();
+            }
             host.updateComposer();
             done.accept(error == null && !current ? new IOException(host.t("Chat session changed. Try again.")) : error);
         });
@@ -455,11 +485,14 @@ final class NativeAgentConfigController {
 
     void configure(JSONObject settings, NativeAgentConfig.Partition partition, Consumer<Exception> done) {
         JSONObject state = host.currentState();
-        if (!canConfigure() || !NativeAgentConfig.editable(state, directory)) {
+        JSONObject known = "deepseek-harness".equals(host.backend()) ? trustedDirectory() : directory;
+        if (!canConfigure() || "deepseek-harness".equals(host.backend())
+                && (known == null || !NativeAgentConfig.invalidChoices(null, known, settings).isEmpty()) || !NativeAgentConfig.editable(state, known)) {
             done.accept(new IOException(host.t("Chat session changed. Try again."))); return;
         }
         boolean confirmed = NativeAgentConfig.confirmed(state) || directory != null && "confirmed".equals(directory.optString("source"));
-        if (host.chatID().isEmpty() || !confirmed || state == null || !state.optBoolean("connected")) {
+        if ("deepseek-harness".equals(host.backend()) && partition == NativeAgentConfig.Partition.MODEL
+                || host.chatID().isEmpty() || !confirmed || state == null || !state.optBoolean("connected")) {
             clearDrafts(partition, true); saveDraft(settings); host.updateComposer(); done.accept(null); return;
         }
         final JSONObject before = NativeChatState.copy(choices());
@@ -488,14 +521,14 @@ final class NativeAgentConfigController {
                 done.accept(new IOException(host.t("Chat session changed. Try again."))); return;
             }
             if (value instanceof JSONObject && NativeAgentConfig.schemaKnown((JSONObject) value, null)
-                    && active.scope.equals(directoryScope)) {
+                    && active.scope.equals(directoryScope) && !("deepseek-harness".equals(host.backend()) && !catalogModel().isEmpty())) {
                 // 完整成功状态刷新同作用域目录，防止断线后回退保存前的 schema；旧 GET 不得再覆盖它。
                 JSONObject fresh = directory == null ? new JSONObject() : NativeChatState.copy(directory);
                 NativeChatState.put(fresh, "source", "confirmed");
                 NativeChatState.put(fresh, "config_options", NativeChatState.copy((JSONObject) value).optJSONArray("config_options"));
                 cancelDirectory(); directory = fresh; directoryOwner = host.client(); directoryError = ""; directoryNeedsRefresh = false;
             }
-            host.acceptState(id, selected, session, value);
+            host.acceptState(id, selected, session, value, "/agent".equals(path));
             done.accept(null);
         }, done);
     }

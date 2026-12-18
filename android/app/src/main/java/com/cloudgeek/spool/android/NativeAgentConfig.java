@@ -159,6 +159,22 @@ final class NativeAgentConfig {
         return partition == Partition.PERMISSION ? ui.t("Default") : defaultLabel(ui, backend);
     }
 
+    static String modelSummary(NativeUi ui, String backend, JSONObject state, JSONObject directory, JSONObject choices) {
+        String model = label(ui, backend, Partition.MODEL, state, directory, choices);
+        if (!"deepseek-harness".equals(backend)) return model;
+        if (directory == null && state == null && choices != null && choices.opt("model") instanceof String)
+            model = choices.optString("model");
+        JSONArray options = allOptions(state, directory);
+        for (int i = 0; i < options.length(); i++) {
+            JSONObject option = options.optJSONObject(i);
+            if (option == null || !"thought_level".equals(category(backend, option))) continue;
+            Object value = choices == null ? null : choices.opt(option.optString("id"));
+            if (!validChoice(option, value)) value = option.opt("current_value");
+            if (typed(option, value)) return model + " · " + choiceLabel(ui, backend, option, value);
+        }
+        return model;
+    }
+
     static JSONObject validateDirectoryResponse(Object response) throws IOException {
         if (!(response instanceof JSONObject)) throw new IOException("Invalid agent configuration catalog");
         JSONObject value = (JSONObject) response;

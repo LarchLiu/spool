@@ -34,8 +34,13 @@ final class NativeAgentModelMenu extends LinearLayout {
     private boolean renderedAgentConfigOptions;
     private String activeBackend = "";
     private String renderedBackend = "";
+    private String renderedAgents = "";
+    private int renderVersion;
 
-    void bindAgentConfig(NativeAgentConfigMenu settings) { agentConfigSettings = settings; render(); }
+    void bindAgentConfig(NativeAgentConfigMenu settings) {
+        if (agentConfigSettings == settings) { refreshAgentConfig(); return; }
+        agentConfigSettings = settings; render();
+    }
     void previewAgentConfig(Consumer<String> callback) { preview = callback; notifyPreview(); }
     void bindAgentConfigPreview(String backend, NativeAgentConfigMenu settings) {
         if (backend.equals(previewBackend) && settings == previewSettings) { refreshAgentConfig(); return; }
@@ -161,7 +166,10 @@ final class NativeAgentModelMenu extends LinearLayout {
         render();
     }
 
-    void bindAgents(JSONArray value) { agents = value; render(); }
+    void bindAgents(JSONArray value) {
+        if (renderedAgents.equals(String.valueOf(value))) { agents = value; refreshAgentConfig(); return; }
+        agents = value; render();
+    }
 
     private boolean isAvailable(JSONObject agent) {
         String backend = agent.optString("backend");
@@ -189,6 +197,8 @@ final class NativeAgentModelMenu extends LinearLayout {
     }
 
     private void render() {
+        ++renderVersion;
+        renderedAgents = String.valueOf(agents);
         int railScrollY = agentRail.getScrollY();
         int listScrollY = catalog.getScrollY();
         JSONObject activeAgent = resolveActiveAgent();
@@ -329,11 +339,13 @@ final class NativeAgentModelMenu extends LinearLayout {
         }
         catalog.addView(modelsColumn);
         addView(browser, new LinearLayout.LayoutParams(-1, -2));
-        agentRail.post(() -> agentRail.scrollTo(0, railScrollY));
+        restoreScroll(agentRail, railScrollY);
         int nextListScrollY = switchedAgent ? 0 : listScrollY;
-        catalog.post(() -> catalog.scrollTo(0, nextListScrollY));
+        restoreScroll(catalog, nextListScrollY);
 
-        List<String> levels = NativeAgentPresentation.supportsAgentConfig(selection.backend)
+        // 预览 DSH 时，不能把尚未切换的旧 Agent 思考控件带入新目录。
+        boolean viewingDSH = "deepseek-harness".equals(activeBackend);
+        List<String> levels = NativeAgentPresentation.supportsAgentConfig(selection.backend) || viewingDSH
                 ? java.util.Collections.emptyList() : NativeModelSelection.levels(selection.backend, chosen);
         if (!levels.isEmpty()) {
             int selected = Math.max(0, levels.indexOf(selection.effort));
@@ -345,10 +357,16 @@ final class NativeAgentModelMenu extends LinearLayout {
                         change.accept(selection);
                         return effortLabel(ui, selection.effort);
                     });
-        } else if (!NativeAgentPresentation.supportsAgentConfig(selection.backend) && (!selection.backend.isEmpty() || !standalone)) note(ui.t("This model has no adjustable reasoning level."));
+        } else if (!viewingDSH && !NativeAgentPresentation.supportsAgentConfig(selection.backend) && (!selection.backend.isEmpty() || !standalone)) note(ui.t("This model has no adjustable reasoning level."));
         if (!standalone && NativeAgentPresentation.supportsAgentConfig(selection.backend) && agentConfigSettings != null)
             addView(agentConfigSettings, new LinearLayout.LayoutParams(-1, -2));
         notifyPreview();
+    }
+
+    private void restoreScroll(ScrollView scroll, int position) {
+        int beforeLayout = scroll.getScrollY(), version = renderVersion;
+        // 已排队的恢复不能覆盖之后的渲染、手势、键盘或调用者滚动。
+        scroll.post(() -> { if (version == renderVersion && scroll.getScrollY() == beforeLayout) scroll.scrollTo(0, position); });
     }
 
     private static void detach(View view) {

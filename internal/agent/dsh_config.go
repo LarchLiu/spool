@@ -319,13 +319,18 @@ type dshHeader struct {
 	ParentSession string `json:"parentSession"`
 }
 type dshFollowFrame struct {
-	Type    string          `json:"type"`
-	Header  dshHeader       `json:"header"`
-	Cursor  int64           `json:"cursor"`
-	Records []dshRecord     `json:"records"`
-	HasMore bool            `json:"hasMore"`
-	Event   dshEvent        `json:"event"`
-	Frame   json.RawMessage `json:"frame"`
+	Type        string          `json:"type"`
+	Header      dshHeader       `json:"header"`
+	Cursor      int64           `json:"cursor"`
+	Records     []dshRecord     `json:"records"`
+	HasMore     bool            `json:"hasMore"`
+	Event       dshEvent        `json:"event"`
+	Frame       json.RawMessage `json:"frame"`
+	Projections struct {
+		Values struct {
+			WorkingDirectory *string `json:"workingDirectory"`
+		} `json:"values"`
+	} `json:"projections"`
 }
 
 // dshHistoryRecords 只读取 opening 的固定快照；调用者决定是否继续订阅 follow。

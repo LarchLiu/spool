@@ -228,6 +228,53 @@ public final class MainActivity extends Activity {
     private Client agentConfigPreviewOwner;
     private final NativeAgentConfigController agentConfig = newAgentConfigController(false);
     private final NativeAgentConfigController agentConfigPreview = newAgentConfigController(true);
+    private DSHPreparation dshPreparation;
+    private DSHPreparationScope dshPreparationFailure, dshPreparationAttempt;
+    private boolean dshPreparationScheduled;
+    private final Runnable retryDSHCommandsAction = this::retryDSHCommands;
+
+    /** Prepare 和重试标记共用单向围栏；仅受管聊天的首次身份补全可钉入作用域。 */
+    private final class DSHPreparationScope {
+        final Client owner = client;
+        final Draft origin = draft();
+        private NativeAgentConfigController.ReadScope scope = agentConfigReadScope();
+        private boolean revoked;
+
+        private boolean revoke() { revoked = true; return false; }
+
+        synchronized boolean current() {
+            if (revoked) return false;
+            if (owner != client || origin != draft()) return revoke();
+            NativeAgentConfigController.ReadScope next = agentConfigReadScope();
+            if (scope.equals(next)) return true;
+            NativeAgentConfigController.Context before = scope.context(), after = next.context();
+            NativeAgentConfigController.Group group = before.group();
+            if (!scope.permissionScope().equals(next.permissionScope()) || !group.equals(after.group())
+                    || !before.agentVersion().equals(after.agentVersion()) || !before.profileID().equals(after.profileID())
+                    || !before.configRevision().equals(after.configRevision()) || !before.projectPath().equals(after.projectPath())
+                    || !before.directoryRevision().equals(after.directoryRevision())
+                    || group.chatID().isEmpty() || !"deepseek-harness".equals(group.backend()) || chat == null
+                    || !group.chatID().equals(chat.optString("id")) || !group.projectID().equals(chat.optString("project_id"))
+                    || !group.backend().equals(chat.optString("backend")) || chat.optBoolean("local_session")
+                    || chat.optBoolean("automation_chat") || !chat.optString("project_plugin").isEmpty()
+                    || !(chat.optString("origin_kind").isEmpty() || "user".equals(chat.optString("origin_kind")))) return revoke();
+            String[] known = {before.chatCwd(), before.worktreePath(), before.workspacePath(), before.historySourceID()};
+            String[] actual = {after.chatCwd(), after.worktreePath(), after.workspacePath(), after.historySourceID()};
+            for (int i = 0; i < known.length; i++) if (!known[i].isEmpty() && !known[i].equals(actual[i])) return revoke();
+            scope = next;
+            return true;
+        }
+    }
+
+    private final class DSHPreparation {
+        final Client owner = client;
+        final Draft origin = draft();
+        final JSONObject settings = NativeChatState.copy(agentConfig.choices());
+        NativeAgentConfigController.DraftScope draftScope = agentConfig.draftScope();
+        DSHPreparationScope scope = new DSHPreparationScope();
+        boolean pending, prepared;
+        int request;
+    }
 
     private NativeAgentConfigController newAgentConfigController(boolean preview) {
         return new NativeAgentConfigController(new NativeAgentConfigController.Host() {
@@ -246,7 +293,7 @@ public final class MainActivity extends Activity {
             return canReadAgentConfigDirectory(backend()) && (!preview || modelPopover != null && modelPopover.isShowing()
                     && canPreviewAgentConfig(backend()));
         }
-        @Override public boolean canConfigureBase() { return !preview && canConfigureAgentConfig(backend); }
+        @Override public boolean canConfigureBase() { return !preview && !dshPreparationPending() && canConfigureAgentConfig(backend); }
         @Override public NativeAgentConfigController.ReadScope readScope() { return agentConfigReadScope(backend()); }
         @Override public JSONObject currentState() { return currentAgentConfigState(backend()); }
         @Override public NativeAgentConfigController.DraftChoices draft() { return MainActivity.this.draft().agentConfig; }
@@ -255,9 +302,10 @@ public final class MainActivity extends Activity {
         @Override public void api(String path, JSONObject body, java.util.function.Consumer<Object> ok, java.util.function.Consumer<Exception> failed) {
             MainActivity.this.api(path, body, ok::accept, failed);
         }
-        @Override public void acceptState(String id, int selected, int session, Object state) {
+        @Override public void acceptState(String id, int selected, int session, Object state, boolean prepared) {
             if (chat == null || !id.equals(chatID)) return;
             NativeChatState.put(chat, "agent_state", state);
+            if (prepared && "deepseek-harness".equals(backend)) { invalidatePermissions(); if (!dshPreparationPending()) ensurePermissions(); }
             bindAgentConfigMenu();
             renderChat();
         }
@@ -3647,11 +3695,13 @@ public final class MainActivity extends Activity {
         if (composer == null || composerView == null) return;
         JSONObject activeTurn = NativeChatState.runningTurn(chat);
         boolean running = activeTurn != null || chat != null && chat.optString("status").equals("running");
+        boolean preparingDSH = dshPreparationPending();
+        boolean awaitingDSHIdentity = dshPreparation != null && dshPreparation.prepared;
         boolean stopping = activeTurn != null && (stoppingTurns.contains(activeTurn.optString("id"))
                 || activeSubmission(activeTurn) != null && pendingSend.stopRequested);
         if (remoteAgents != null) remoteAgents.bind(authEpoch + "\n" + serverProfiles.selected + "\n" + projectID + "\n" + draftVersion,
                 chatID, user != null && user.optString("source_server_id").isEmpty() && !routeLoginRequired,
-                foreground && !destroyed, writable(), busy, running, federationTargets);
+                foreground && !destroyed && !preparingDSH && !awaitingDSHIdentity, writable(), busy, running, federationTargets);
         boolean remote = writable() && remoteAgents != null && remoteAgents.targeted();
         boolean remoteBusy = remoteAgents != null && remoteAgents.busy();
         boolean showVoice = asrReady && !remote && writable() && !projectID.isEmpty();
@@ -3671,6 +3721,8 @@ public final class MainActivity extends Activity {
                 libraryMcpCatalog(), libraryMcpSelection(), canUseLibraryMcps() && !remote,
                 libraryMcpWrites.contains(libraryMcpWriteKey()) || chatID.isEmpty() && busy, this::toggleLibraryMcp, this::restoreLibraryMcpDefaults);
         composerView.commands.catalog(backend, agentCommands(), commandCatalogMessage());
+        composerView.commands.prepareAgent(canRetryDSHCommandCatalog() || canPrepareDSHCommands() && dshPreparationFailed(), preparingDSH, retryDSHCommandsAction);
+        scheduleDSHPreparation();
         composerView.commands.bind(writable(), busy || remoteBusy, running);
         if (commandResultsView != null) commandResultsView.bindResults(chat != null && chatID.equals(chat.optString("id"))
                 ? chat.optJSONArray("command_results") : null);
@@ -3689,8 +3741,8 @@ public final class MainActivity extends Activity {
         String hint = composerHint();
         if (!TextUtils.equals(composer.getHint(), hint)) composer.setHint(hint);
         composerView.add.setEnabled(canAddAttachments());
-        modelButton.setEnabled(!busy && !agentConfig.saving() && !remoteBusy && !running && writable());
-        permissionButton.setEnabled(!busy && !agentConfig.saving() && !remoteBusy && !remote && !running && writable());
+        modelButton.setEnabled(!preparingDSH && !busy && !agentConfig.saving() && !remoteBusy && !running && writable());
+        permissionButton.setEnabled(!preparingDSH && !busy && !agentConfig.saving() && !remoteBusy && !remote && !running && writable());
         modelButton.setVisibility(projectID.isEmpty() ? View.GONE : View.VISIBLE);
         permissionButton.setVisibility(projectID.isEmpty() || remote ? View.GONE : View.VISIBLE);
         boolean hasDraft = !NativeGoalCommand.trim(composer.getText().toString()).isEmpty() || !draft().files.isEmpty();
@@ -3718,10 +3770,12 @@ public final class MainActivity extends Activity {
             send.setKind(remoteBusy ? "spinner" : "send"); send.setContentDescription(ui.t("Send message"));
             send.setEnabled(voiceSend == null && !busy && !running && !remoteBusy && remoteAgents.ready() && hasDraft && draft().files.isEmpty());
         }
+        if (preparingDSH) { send.setKind("spinner"); send.setContentDescription(ui.t("Preparing Agent…")); send.setEnabled(false); }
         composerView.bindVoiceHoldAction();
         if (queuedView != null) queuedView.bind(writable() && chat != null ? deliveryQueue() : null, activeTurn != null, delivering(), NativeAgentPresentation.control(chat, "steering"));
         boolean usesAgentConfig = NativeAgentPresentation.supportsAgentConfig(backend);
-        String modelName = usesAgentConfig ? NativeAgentConfig.label(ui, backend, NativeAgentConfig.Partition.MODEL, currentAgentConfigState(), agentConfig.directory, agentConfig.choices())
+        String modelName = usesAgentConfig ? NativeAgentConfig.modelSummary(ui, backend, agentConfig.schemaState(),
+                "deepseek-harness".equals(backend) && agentConfig.choices().has("model") ? agentConfig.trustedDirectory() : agentConfig.directory, agentConfig.choices())
                 : model.isEmpty() ? tr("CLI default", "CLI 默认") : model;
         for (int i = 0; !usesAgentConfig && i < agents.length(); i++) {
             JSONObject agent = at(agents, i);
@@ -4181,7 +4235,7 @@ public final class MainActivity extends Activity {
                         ? NativeChatOperations.canRename(value, agentByBackend(value.optString("backend")))
                         : NativeAgentPresentation.control(value, agentByBackend(value.optString("backend")), "rename"));
             }
-            public boolean operationsEnabled() { return !busy && !delivering() && chatActionPending.isEmpty() && NativeChatOperations.idle(current()); }
+            public boolean operationsEnabled() { return !dshPreparationPending() && !busy && !delivering() && chatActionPending.isEmpty() && NativeChatOperations.idle(current()); }
             private boolean agentSettingsAvailable() {
                 JSONObject value = current();
                 return target.equals(chatID) && value != null && backend.equals(value.optString("backend"))
@@ -5080,6 +5134,7 @@ public final class MainActivity extends Activity {
     }
 
     private void ensureAgentConfigDirectory() {
+        if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared) return;
         agentConfig.ensureDirectory();
         if (!agentConfigPreviewBackend.isEmpty()) agentConfigPreview.ensureDirectory();
     }
@@ -5117,7 +5172,8 @@ public final class MainActivity extends Activity {
 
     private void bindAgentConfigMenu(NativeAgentConfigMenu menu, NativeAgentConfig.Partition partition) {
         menu.bind(currentAgentConfigState(), agentConfig.directory, agentConfig.choices(),
-                agentConfig.directoryLoading || agentConfig.pending(), agentConfig.directoryError, agentConfig.canConfigure());
+                agentConfig.directoryLoading || agentConfig.pending(), agentConfig.directoryError, agentConfig.canConfigure()
+                && (!"deepseek-harness".equals(backend) || agentConfig.trustedDirectory() != null));
     }
 
     private boolean canCreateInProject() {
@@ -5137,10 +5193,33 @@ public final class MainActivity extends Activity {
     }
 
     private JSONArray agentCommands() {
-        return NativeWikiCommands.catalog(nativeAgentCommands());
+        return "deepseek-harness".equals(backend) ? nativeAgentCommands() : NativeWikiCommands.catalog(nativeAgentCommands());
+    }
+
+    private boolean canReadDSHCommands() {
+        return "deepseek-harness".equals(backend) && chat != null && !chatID.isEmpty() && chatID.equals(chat.optString("id"))
+                && projectID.equals(chat.optString("project_id")) && backend.equals(chat.optString("backend")) && writable()
+                && Boolean.TRUE.equals(chat.opt("can_control")) && !chat.optBoolean("archived") && !chat.optBoolean("local_session")
+                && !chat.optBoolean("automation_chat") && chat.optString("project_plugin").isEmpty()
+                && (chat.optString("origin_kind").isEmpty() || "user".equals(chat.optString("origin_kind")))
+                && (agentCapability(backend, "commands") || agentCapability(backend, "native_skills"));
     }
 
     private JSONArray nativeAgentCommands() {
+        if ("deepseek-harness".equals(backend)) {
+            if (!canReadDSHCommands()) return new JSONArray();
+            JSONArray commands = permissionCatalog == null ? null : permissionCatalog.optJSONArray("commands");
+            if (commands == null) return null;
+            JSONObject history = chat.optJSONObject("native_history");
+            if (history == null || history.optString("source_id").isEmpty()) return new JSONArray();
+            JSONArray filtered = new JSONArray();
+            for (int i = 0; i < commands.length(); i++) {
+                JSONObject command = commands.optJSONObject(i);
+                if (command != null && (nativeDSHControl(command) && agentCapability(backend, "commands")
+                        || nativeDSHSkill(command) && agentCapability(backend, "native_skills"))) filtered.put(command);
+            }
+            return filtered;
+        }
         if (NativeAgentPresentation.isACP(backend)) return NativeLibraryMcps.skills(permissionCatalog, librarySkillsSupported());
         JSONArray commands = permissionCatalog == null ? null : permissionCatalog.optJSONArray("commands");
         if (commands != null) return commands;
@@ -5154,7 +5233,251 @@ public final class MainActivity extends Activity {
         return null;
     }
 
+    private boolean dshPreparationEligible() {
+        return "deepseek-harness".equals(backend) && foreground && !destroyed && !routeLoginRequired && user != null && client != null
+                && canConfigureAgentConfig(backend) && !agentConfig.saving() && !permissionSaving
+                && (remoteAgents == null || !remoteAgents.targeted())
+                && (agentCapability(backend, "commands") || agentCapability(backend, "native_skills"))
+                && (chatID.isEmpty() ? chat == null && canCreateInProject() : canReadDSHCommands() && NativeChatOperations.idle(chat));
+    }
+
+    private boolean dshPreparationOwnsScope(DSHPreparation operation) {
+        return operation != null && operation == dshPreparation && operation.owner == client
+                && operation.origin == draft() && operation.scope.current();
+    }
+
+    private boolean dshPreparationCurrent(DSHPreparation operation) {
+        return dshPreparationOwnsScope(operation) && dshPreparationEligible();
+    }
+
+    private void cancelDSHPreparation(DSHPreparation operation) {
+        if (operation != dshPreparation) return;
+        operation.pending = false; ++operation.request;
+        dshPreparationFailure = new DSHPreparationScope();
+        // 权限暂时撤销时保留已成功 Prepare 的事实，恢复后只重试身份 GET。
+        if (!operation.prepared || !dshPreparationOwnsScope(operation)) dshPreparation = null;
+        updateComposer();
+    }
+
+    private boolean dshPreparationPending() {
+        if (dshPreparation != null && !dshPreparationOwnsScope(dshPreparation)) {
+            dshPreparationFailure = new DSHPreparationScope(); dshPreparation = null;
+        }
+        else if (dshPreparation != null && !dshPreparationEligible()) {
+            if (dshPreparation.pending) { dshPreparation.pending = false; ++dshPreparation.request; }
+            if (!dshPreparation.prepared) dshPreparation = null;
+        }
+        return dshPreparation != null && dshPreparation.pending;
+    }
+
+    private boolean dshAgentReady() {
+        JSONObject state = currentAgentConfigState();
+        return state != null && state.optBoolean("connected") && "ready".equals(state.optString("status"));
+    }
+
+    private boolean canPrepareDSHCommands() {
+        boolean pending = dshPreparationPending();
+        if (!dshPreparationEligible()) return false;
+        JSONObject history = chat == null ? null : chat.optJSONObject("native_history");
+        return pending || dshPreparation != null && dshPreparation.prepared || !dshAgentReady()
+                || history == null || history.optString("source_id").isEmpty()
+                || permissionCatalog != null && Boolean.FALSE.equals(permissionCatalog.opt("commands_ready"));
+    }
+
+    private boolean dshPreparationFailed() {
+        return dshPreparationFailure != null && dshPreparationFailure.current()
+                || dshPreparation == null && dshPreparationAttempted() && permissionCatalog != null
+                && Boolean.FALSE.equals(permissionCatalog.opt("commands_ready"));
+    }
+
+    private boolean dshPreparationAttempted() {
+        // ready 时防止慢目录形成自动循环；同来源的真实断线可启动新一轮 Prepare。
+        return dshPreparationAttempt != null && dshPreparationAttempt.current() && dshAgentReady();
+    }
+
+    private boolean needsDSHCommands() {
+        return composer != null && composer.hasFocus() && composer.getVisibility() == View.VISIBLE
+                && NativeGoalCommand.trim(composer.getText().toString()).startsWith("/");
+    }
+
+    private void scheduleDSHPreparation() {
+        if (dshPreparationScheduled || !needsDSHCommands() || !canPrepareDSHCommands() || dshPreparationPending()
+                || dshPreparationFailed() || dshPreparationAttempted()
+                || agentConfig.pending() || agentConfig.stale() || agentConfig.invalidDraft()) return;
+        final DSHPreparationScope scope = new DSHPreparationScope();
+        final Client owner = client;
+        dshPreparationScheduled = true;
+        main.post(() -> {
+            dshPreparationScheduled = false;
+            if (owner == client && scope.current() && needsDSHCommands() && !dshPreparationFailed()) prepareDSHCommands();
+        });
+    }
+
+    private boolean canRetryDSHCommandCatalog() {
+        return "deepseek-harness".equals(backend) && permissionFailed && canReadPermissions();
+    }
+
+    private void retryDSHCommands() {
+        if (canRetryDSHCommandCatalog()) loadPermissions();
+        else prepareDSHCommands();
+    }
+
+    private void prepareDSHCommands() {
+        if (!canPrepareDSHCommands() || dshPreparationPending()) return;
+        dshPreparationFailure = null;
+        dshPreparationAttempt = new DSHPreparationScope();
+        if (dshPreparation == null) {
+            JSONObject choices = agentConfig.choices(), known = agentConfig.trustedDirectory();
+            if (agentConfig.pending() || agentConfig.stale() || choices.length() > 0
+                    && (known == null || !NativeAgentConfig.invalidChoices(null, known, choices).isEmpty())) {
+                goalError = ui.t("Agent settings changed. Choose settings again or use Agent default."); updateComposer(); return;
+            }
+            captureDraft(); dshPreparation = new DSHPreparation();
+        }
+        DSHPreparation operation = dshPreparation;
+        dshPreparationAttempt = operation.scope;
+        operation.pending = true; goalError = "";
+        // 编排期间不把全局 busy 设为 true；只阻止发送、设置与重复动作，保留输入和 IME。
+        stopChat(); agentConfig.suspendDirectory(); invalidatePermissions(); updateComposer();
+        if (chatID.isEmpty()) {
+            String previousKey = selectionKey();
+            dshPreparationAPI(operation, "/chats", createChatPayload(projectID, backend, operation.origin), value -> {
+                if (!dshPreparationCurrent(operation)) return;
+                if (!(value instanceof JSONObject created) || created.optString("id").isEmpty()
+                        || !projectID.equals(created.optString("project_id")) || !backend.equals(created.optString("backend"))
+                        || !NativeChatState.canEdit(created) || !Boolean.TRUE.equals(created.opt("can_control"))
+                        || created.optBoolean("local_session") || created.optBoolean("automation_chat")
+                        || !created.optString("project_plugin").isEmpty()
+                        || !(created.optString("origin_kind").isEmpty() || "user".equals(created.optString("origin_kind")))) {
+                    failDSHPreparation(operation, new IOException(ui.t("The server returned an invalid response"))); return;
+                }
+                captureDraft();
+                drafts.remove(previousKey); chatID = created.optString("id"); chat = created;
+                drafts.put(chatID, operation.origin); ++selectionEpoch;
+                operation.scope = new DSHPreparationScope(); dshPreparationAttempt = operation.scope;
+                if (operation.settings.length() > 0) operation.origin.agentConfig.adopt(operation.draftScope, agentConfig.draftScope(), operation.settings);
+                operation.draftScope = agentConfig.draftScope();
+                chats = NativeChatState.prependList(chats, created);
+                if (remoteAgents != null) remoteAgents.adoptChat(chatID);
+                renderChat(); prepareDSHAgent(operation);
+            });
+        } else prepareDSHAgent(operation);
+    }
+
+    private void dshPreparationAPI(DSHPreparation operation, String path, JSONObject body, java.util.function.Consumer<Object> done) {
+        final DSHPreparationScope scope = operation.scope;
+        final Client captured = operation.owner;
+        final int token = generation, session = authEpoch, request = ++operation.request;
+        final String auth = csrf, loc = locale();
+        io.execute(() -> {
+            // 队列中的阶段尚未执行时切换作用域，不能继续发送旧请求。
+            if (operation != dshPreparation || request != operation.request || !operation.pending || captured != client || token != generation || session != authEpoch
+                    || !scope.current() || !foreground || destroyed || routeLoginRequired || user == null
+                    || !canConfigureAgentConfig(backend) || permissionSaving
+                    || (chatID.isEmpty() ? !canCreateInProject() : !canReadDSHCommands() || !NativeChatOperations.idle(chat))) {
+                main.post(() -> { if (request == operation.request) cancelDSHPreparation(operation); }); return;
+            }
+            try {
+                Object value = request(captured, path, body, auth, loc);
+                main.post(() -> {
+                    if (request != operation.request || !operation.pending) return;
+                    if (dshPreparationCurrent(operation)) done.accept(value); else cancelDSHPreparation(operation);
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (request != operation.request || !operation.pending) return;
+                    if (!dshPreparationCurrent(operation)) { cancelDSHPreparation(operation); return; }
+                    if (error instanceof ApiFailure && ((ApiFailure) error).status == 401) expire();
+                    else failDSHPreparation(operation, error);
+                });
+            }
+        });
+    }
+
+    private void prepareDSHAgent(DSHPreparation operation) {
+        if (!dshPreparationCurrent(operation)) return;
+        if (operation.prepared) { readPreparedDSHChat(operation); return; }
+        JSONObject body = new JSONObject();
+        if (operation.settings.length() > 0) NativeChatState.put(body, "config_options", NativeChatState.copy(operation.settings));
+        dshPreparationAPI(operation, "/chats/" + Uri.encode(chatID) + "/agent", body, value -> {
+            if (!dshPreparationCurrent(operation)) return;
+            if (!(value instanceof JSONObject)) { failDSHPreparation(operation, new IOException(ui.t("The server returned an invalid response"))); return; }
+            operation.prepared = true;
+            NativeChatState.put(chat, "agent_state", value);
+            // Prepare 不提供原生身份；只有完整 chat GET 确认后才恢复命令目录读取。
+            readPreparedDSHChat(operation);
+        });
+    }
+
+    private void readPreparedDSHChat(DSHPreparation operation) {
+        if (!dshPreparationCurrent(operation)) return;
+        dshPreparationAPI(operation, "/chats/" + Uri.encode(chatID), null, value -> {
+            if (!dshPreparationCurrent(operation)) return;
+            if (!(value instanceof JSONObject fresh) || !NativeChatState.isChatSnapshot(fresh)
+                    || !chatID.equals(fresh.optString("id")) || !projectID.equals(fresh.optString("project_id"))
+                    || !backend.equals(fresh.optString("backend")) || !NativeChatState.canEdit(fresh)
+                    || !Boolean.TRUE.equals(fresh.opt("can_control")) || fresh.optBoolean("local_session")
+                    || fresh.optBoolean("automation_chat") || !fresh.optString("project_plugin").isEmpty()
+                    || !(fresh.optString("origin_kind").isEmpty() || "user".equals(fresh.optString("origin_kind")))
+                    || fresh.optJSONObject("native_history") == null || fresh.optJSONObject("native_history").optString("source_id").isEmpty()) {
+                failDSHPreparation(operation, new IOException(ui.t("The server returned an invalid response"))); return;
+            }
+            // 仅接受本操作首次身份；已有的 cwd/worktree 与 native ID 不允许悄悄替换。
+            for (String key : new String[] {"cwd", "worktree_path"}) {
+                if (!chat.optString(key).isEmpty() && !chat.optString(key).equals(fresh.optString(key))) {
+                    failDSHPreparation(operation, new IOException(ui.t("Chat session changed. Try again."))); return;
+                }
+            }
+            JSONObject history = chat.optJSONObject("native_history");
+            if (history != null && !history.optString("source_id").isEmpty()
+                    && !history.optString("source_id").equals(fresh.optJSONObject("native_history").optString("source_id"))) {
+                failDSHPreparation(operation, new IOException(ui.t("Chat session changed. Try again."))); return;
+            }
+            captureDraft();
+            operation.origin.agentConfig.clearSubmitted(operation.draftScope, operation.settings);
+            JSONObject retained = NativeChatState.copy(operation.origin.agentConfig.get(operation.draftScope));
+            chat = fresh; operation.scope = new DSHPreparationScope(); dshPreparationAttempt = operation.scope;
+            if (retained.length() > 0) operation.origin.agentConfig.adopt(operation.draftScope, agentConfig.draftScope(), retained);
+            chats = NativeChatState.reconcileList(chats, fresh);
+            dshPreparation = null; dshPreparationFailure = null; invalidatePermissions(); renderChat(); startChat(); ensurePermissions(); updateComposer();
+        });
+    }
+
+    private void failDSHPreparation(DSHPreparation operation, Exception error) {
+        if (!dshPreparationCurrent(operation)) return;
+        operation.pending = false; dshPreparationFailure = operation.scope;
+        if (!operation.prepared) dshPreparation = null;
+        // 身份 GET 失败不撤销 Prepare；普通订阅和历史继续观察，目录仍由 prepared 围栏阻止。
+        startChat(); updateHistoryLoading();
+        goalError = error.getMessage() == null ? error.toString() : error.getMessage(); updateComposer();
+    }
+
+    private boolean nativeDSHControl(JSONObject command) {
+        return "control".equals(command.optString("kind")) && "native".equals(command.optString("scope")) && Boolean.TRUE.equals(command.opt("builtin"));
+    }
+
+    private boolean nativeDSHSkill(JSONObject command) {
+        if (!"skill".equals(command.optString("kind")) || !"native".equals(command.optString("scope"))) return false;
+        java.util.Set<String> reserved = java.util.Set.of("wiki", "mcp", "mcps", "goal", "plan");
+        if (reserved.contains(command.optString("name").toLowerCase(java.util.Locale.ROOT))) return false;
+        JSONArray aliases = command.optJSONArray("aliases");
+        if (aliases != null) for (int i = 0; i < aliases.length(); i++)
+            if (reserved.contains(aliases.optString(i).toLowerCase(java.util.Locale.ROOT))) return false;
+        return true;
+    }
+
     private String commandCatalogMessage() {
+        if ("deepseek-harness".equals(backend)) {
+            if (!agentCapability(backend, "commands") && !agentCapability(backend, "native_skills"))
+                return ui.t("This server does not provide an agent command catalog. Update Spool on the server.");
+            if (!canReadDSHCommands()) return "";
+            if (permissionLoading) return ui.t("Loading agent commands…");
+            if (permissionFailed) return ui.t("Could not load agent commands. Check project permissions and retry.");
+            JSONObject history = chat.optJSONObject("native_history");
+            if (history == null || history.optString("source_id").isEmpty())
+                return ui.t("Prepare this chat's Agent before using native commands.");
+            return "";
+        }
         if (nativeAgentCommands() != null) return "";
         if (permissionLoading) return ui.t("Loading agent commands…");
         if (permissionFailed) return ui.t("Could not load agent commands. Check project permissions and retry.");
@@ -5379,15 +5702,20 @@ public final class MainActivity extends Activity {
     }
 
     private String permissionScope() {
-        return generation + "\n" + authEpoch + "\n" + selectionEpoch + "\n" + projectID + "\n" + chatID + "\n" + backend;
+        return generation + "\n" + authEpoch + "\n" + selectionEpoch + "\n" + projectID + "\n" + chatID + "\n" + backend
+                + ("deepseek-harness".equals(backend) ? "\n" + agentConfigReadScope().context() : "");
     }
 
     private boolean canReadPermissions() {
+        if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared) return false;
+        if ("deepseek-harness".equals(backend)) return canReadDSHCommands() && foreground && !destroyed && !routeLoginRequired
+                && user != null && client != null && selectedAgentAvailable() && (remoteAgents == null || !remoteAgents.targeted());
         return (!NativeAgentPresentation.supportsAgentConfig(backend) || libraryMcpSupported(backend) || librarySkillsSupported()) && foreground && !destroyed && !routeLoginRequired && user != null && client != null
                 && !projectID.isEmpty() && (writable() || canUseLibraryMcps()) && selectedAgentAvailable();
     }
 
     private void ensurePermissions() {
+        if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared) return;
         if (!permissionReadScope.isEmpty() && !permissionReadScope.equals(permissionScope())) invalidatePermissions();
         if (!canReadPermissions()) { suspendPermissionReads(); return; }
         // 失败后的自动重试由有界定时器负责，不因普通渲染或不可用模式反复请求。
@@ -5431,8 +5759,10 @@ public final class MainActivity extends Activity {
                     if (permissionRead != read || !currentPermissionRead(request, scope)) return;
                     cancelPermissionRead();
                     permissionCatalog = value;
-                    permission = permissionCatalog.optString("current");
-                    if (permission.isEmpty()) permission = permissionCatalog.optString("default");
+                    if (!"deepseek-harness".equals(backend)) {
+                        permission = permissionCatalog.optString("current");
+                        if (permission.isEmpty()) permission = permissionCatalog.optString("default");
+                    }
                     permissionLoading = permissionFailed = false;
                     updatePermissionMenu();
                     updateComposer();
@@ -5450,6 +5780,30 @@ public final class MainActivity extends Activity {
         if (!(value instanceof JSONObject)) throw new IOException("Invalid permission catalog");
         JSONObject catalog = (JSONObject) value;
         JSONArray modes = catalog.optJSONArray("modes");
+        if ("deepseek-harness".equals(backend)) {
+            JSONArray commands = catalog.optJSONArray("commands");
+            if (!backend.equals(catalog.optString("backend")) || !"native".equals(catalog.optString("commandSource"))
+                    || modes == null || modes.length() != 0 || commands == null || catalog.has("library"))
+                throw new IOException("Invalid DSH command catalog");
+            java.util.Set<String> tokens = new java.util.HashSet<>();
+            for (int i = 0; i < commands.length(); i++) {
+                JSONObject command = commands.optJSONObject(i);
+                if (command == null || !(command.opt("name") instanceof String) || command.optString("name").isEmpty()
+                        || !(command.opt("description") instanceof String) || !(nativeDSHControl(command)
+                        || "skill".equals(command.optString("kind")) && "native".equals(command.optString("scope"))))
+                    throw new IOException("Invalid DSH command catalog");
+                JSONArray aliases = command.optJSONArray("aliases");
+                if (command.has("aliases") && aliases == null) throw new IOException("Invalid DSH command catalog");
+                java.util.Set<String> claimed = new java.util.HashSet<>();
+                claimed.add(command.optString("name").toLowerCase(java.util.Locale.ROOT));
+                if (aliases != null) for (int j = 0; j < aliases.length(); j++) {
+                    if (!(aliases.opt(j) instanceof String)) throw new IOException("Invalid DSH command catalog");
+                    claimed.add(aliases.optString(j).toLowerCase(java.util.Locale.ROOT));
+                }
+                for (String token : claimed) if (!tokens.add(token)) throw new IOException("Invalid DSH command catalog");
+            }
+            return catalog;
+        }
         if (NativeAgentPresentation.supportsAgentConfig(backend)) {
             if (!backend.equals(catalog.optString("backend")) || modes == null || modes.length() != 0 || NativeLibraryMcps.catalog(catalog) == null)
                 throw new IOException("Invalid Agent Library catalog");
@@ -5670,6 +6024,7 @@ public final class MainActivity extends Activity {
 
     /** Queue the draft behind the running turn, or steer it into that turn. */
     private void deliver(boolean steer) {
+        if (dshPreparationPending()) return;
         if (handleLibraryMcpCommand()) return;
         JSONObject activeTurn = NativeChatState.runningTurn(chat);
         if (!writable() || delivering() || activeTurn == null || pendingSend != null) return;
@@ -5693,6 +6048,9 @@ public final class MainActivity extends Activity {
         captureDraft();
         final Draft submitted = draft();
         NativeSlashCommand.Input slash = NativeSlashCommand.parse(submitted.text);
+        if ("deepseek-harness".equals(chat.optString("backend")) && slash != null) {
+            goalError = ui.t("Wait for the running response before using agent commands"); updateComposer(); return;
+        }
         if (slash == null && !NativeSlashCommand.supportsSteer(submitted.text)) {
             goalError = ui.t("No matching agent commands"); updateComposer(); return;
         }
@@ -5702,7 +6060,7 @@ public final class MainActivity extends Activity {
             }
             String wikiError = NativeWikiCommands.error(submitted.text);
             if (!wikiError.isEmpty()) { goalError = ui.t(wikiError); updateComposer(); return; }
-            NativeSlashCommand definition = NativeSlashCommand.find(NativeSlashCommand.catalog(agentCommands()), slash.name);
+            NativeSlashCommand definition = NativeSlashCommand.find(NativeSlashCommand.catalog(agentCommands(), "deepseek-harness".equals(backend)), slash.name);
             if (definition == null) {
                 goalError = ui.t("No matching agent commands"); updateComposer(); return;
             }
@@ -5813,6 +6171,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canSendVoice() {
+        if (dshPreparationPending()) return false;
         if (meetingCapture.busyOnDevice() || !asrReady || !foreground || destroyed || settingsOpen || routeLoginRequired || client == null || composer == null
                 || !writable() || busy || delivering() || voiceSend != null || voiceConfigRead != null || voiceRecorder != null || projectID.isEmpty()) return false;
         if (remoteAgents != null && remoteAgents.targeted()) return false;
@@ -6070,7 +6429,8 @@ public final class MainActivity extends Activity {
         boolean changedFingerprint = retryCatalog != null && !voice.configScope.catalogScope().isEmpty()
                 && !retryCatalog.optString("scope").isEmpty() && !voice.configScope.catalogScope().equals(retryCatalog.optString("scope"));
         final JSONObject configChoices = changedFingerprint ? new JSONObject()
-                : NativeAgentConfig.normalizedChoices(retry ? null : currentAgentConfigState(targetBackend), retryCatalog, selectedConfig);
+                : NativeAgentConfig.normalizedChoices(retry ? null : agentConfig.schemaState(),
+                        retry ? retryCatalog : "deepseek-harness".equals(targetBackend) ? agentConfig.trustedDirectory() : null, selectedConfig);
         final VoiceOptions options = new VoiceOptions(targetBackend, voice.options.model(), voice.options.effort(), voice.options.permission(), configChoices);
         if (!retry && !voice.queued && !guardModelBackend(options.backend())) return false;
         final Client captured = client;
@@ -6473,6 +6833,7 @@ public final class MainActivity extends Activity {
     }
 
     private void sendOrStop() {
+        if (dshPreparationPending()) return;
         JSONObject activeTurn = NativeChatState.runningTurn(chat);
         if (!writable()) {
             if (activeTurn != null) stopResponse(activeTurn);
@@ -6532,17 +6893,17 @@ public final class MainActivity extends Activity {
             loadPermissions();
             return;
         }
-        NativeGoalCommand command = NativeGoalCommand.parse(submitted.text);
+        NativeGoalCommand command = "deepseek-harness".equals(backend) ? null : NativeGoalCommand.parse(submitted.text);
         NativeSlashCommand.Input slash = NativeSlashCommand.parse(submitted.text);
         if (slash == null && !NativeSlashCommand.supportsSteer(submitted.text)) {
             goalError = ui.t("No matching agent commands"); updateComposer(); return;
         }
-        if (slash != null && slash.name.equalsIgnoreCase("wiki") && slash.arguments.isEmpty()) {
+        if (!"deepseek-harness".equals(backend) && slash != null && slash.name.equalsIgnoreCase("wiki") && slash.arguments.isEmpty()) {
             composer.setText("/wiki "); updateComposer(); return;
         }
-        String wikiError = NativeWikiCommands.error(submitted.text);
+        String wikiError = "deepseek-harness".equals(backend) ? "" : NativeWikiCommands.error(submitted.text);
         if (!wikiError.isEmpty()) { goalError = ui.t(wikiError); updateComposer(); return; }
-        NativeSlashCommand definition = slash == null ? null : NativeSlashCommand.find(NativeSlashCommand.catalog(agentCommands()), slash.name);
+        NativeSlashCommand definition = slash == null ? null : NativeSlashCommand.find(NativeSlashCommand.catalog(agentCommands(), "deepseek-harness".equals(backend)), slash.name);
         if (slash != null && !submitted.files.isEmpty()) {
             goalError = ui.t("Agent commands do not accept attachments"); updateComposer(); return;
         }
@@ -6554,6 +6915,12 @@ public final class MainActivity extends Activity {
             String issue = command.validationError(!submitted.files.isEmpty());
             if (!issue.isEmpty()) { goalError = ui.t(issue); updateComposer(); return; }
             if (!command.action.equals("set")) { runGoalControl(command.action, submitted); return; }
+        }
+        if ("deepseek-harness".equals(backend) && definition != null && definition.kind.equals("control")) {
+            if (!slash.arguments.isEmpty() && !slash.arguments.equals("off")) {
+                goalError = ui.t("DSH plan mode only supports no argument or off."); updateComposer(); return;
+            }
+            runAgentControl(submitted.text, submitted); return;
         }
         if (definition != null && definition.kind.equals("client")) {
             runSessionCommand(definition.name, slash.arguments, submitted); return;
@@ -6783,6 +7150,15 @@ public final class MainActivity extends Activity {
         if (chat != null && !backend.equals(chat.optString("backend"))) {
             goalError = ui.t("Select this chat's current agent to run session commands"); updateComposer(); return;
         }
+        if ("deepseek-harness".equals(backend)) {
+            if (chat != null && !NativeChatOperations.idle(chat)) {
+                goalError = ui.t("Wait for the running response before using agent commands"); updateComposer(); return;
+            }
+            JSONObject history = chat == null ? null : chat.optJSONObject("native_history");
+            if (!agentCapability(backend, "commands") || !canReadDSHCommands() || history == null || history.optString("source_id").isEmpty()) {
+                goalError = ui.t("Prepare this chat's Agent before using native commands."); updateComposer(); return;
+            }
+        }
         NativeGoalRequest origin = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), submitted.text);
         JSONObject options = composerOptions(backend, object("command", command, "model", model, "reasoning_effort", effort, "permission_mode", permission));
         goalNotice = goalError = ""; busy = true; updateComposer();
@@ -6808,17 +7184,22 @@ public final class MainActivity extends Activity {
     }
 
     private void sendAgentControl(JSONObject options, Draft submitted, NativeGoalRequest origin) {
+        final String commandBackend = backend;
         api("/chats/" + Uri.encode(chatID) + "/commands", options, value -> {
             busy = false;
-            if (!origin.current(authEpoch, selectionEpoch, selectionKey())) { updateComposer(); return; }
+            if (!commandBackend.equals(backend) || !origin.current(authEpoch, selectionEpoch, selectionKey())) { updateComposer(); return; }
             JSONObject result = (JSONObject) value;
-            model = result.optString("model"); effort = result.optString("reasoning_effort"); permission = result.optString("permission_mode");
-            NativeChatState.put(chat, "model", model); NativeChatState.put(chat, "reasoning_effort", effort); NativeChatState.put(chat, "permission_mode", permission);
+            if ("deepseek-harness".equals(backend)) {
+                if (!(result.opt("message") instanceof String)) { commandFailed(new IOException(ui.t("The server returned an invalid response"))); return; }
+            } else {
+                model = result.optString("model"); effort = result.optString("reasoning_effort"); permission = result.optString("permission_mode");
+                NativeChatState.put(chat, "model", model); NativeChatState.put(chat, "reasoning_effort", effort); NativeChatState.put(chat, "permission_mode", permission);
+            }
             goalNotice = result.optString("message"); clearCommandDraft(submitted, origin);
             renderChat(); loadPermissions();
         }, failure -> {
             busy = false;
-            if (origin.current(authEpoch, selectionEpoch, selectionKey())) commandFailed(failure); else updateComposer();
+            if (commandBackend.equals(backend) && origin.current(authEpoch, selectionEpoch, selectionKey())) commandFailed(failure); else updateComposer();
         });
     }
 
@@ -6956,7 +7337,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canAddAttachments() {
-        return writable() && !busy && !(delivering() && editingQueue)
+        return !dshPreparationPending() && writable() && !busy && !(delivering() && editingQueue)
                 && selectedAgentControl("media")
                 && (remoteAgents == null || !remoteAgents.busy() && !remoteAgents.targeted());
     }
@@ -7315,6 +7696,7 @@ public final class MainActivity extends Activity {
             // 不直接采用会话模式，重新发现以保留服务端的项目默认值优先规则。
             if (followedBackend || !previousPermission.equals(nextPermission)) invalidatePermissions();
         }
+        if ("deepseek-harness".equals(backend) && NativeChatState.hasRunningTurn(previous) && !NativeChatState.hasRunningTurn(chat)) invalidatePermissions();
         ensurePermissions();
         if (!merge.unchanged) { pendingRebinds = merge.changedTurns; renderChat(); }
         else updateChatRefresh();

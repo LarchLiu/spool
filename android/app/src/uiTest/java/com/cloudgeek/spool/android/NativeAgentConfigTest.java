@@ -39,6 +39,10 @@ public class NativeAgentConfigTest {
         return view.isFocusable() && (label.equals(name) || name.startsWith(label + ", "));
     }
     private View row(View root, String label) { return rows(root).stream().filter(view -> named(view, label)).findFirst().orElseThrow(); }
+    private boolean accessibilityEnabled(View view) {
+        android.view.accessibility.AccessibilityNodeInfo node = view.createAccessibilityNodeInfo();
+        try { return node.isEnabled(); } finally { node.recycle(); }
+    }
     private boolean hasRow(View root, String label) { return rows(root).stream().anyMatch(view -> named(view, label)); }
 
     @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
@@ -1742,6 +1746,35 @@ public class NativeAgentConfigTest {
         }
     }
 
+    @Test public void candidateDefaultAndLiteralDefaultModelKeepIndependentRowsActionsAndRefreshIdentity() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        List<JSONObject> changes = new ArrayList<>(); List<String> resets = new ArrayList<>();
+        NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:test", NativeAgentConfig.Partition.MODEL, null, true,
+                new NativeAgentConfigMenu.Actions() {
+                    public void change(JSONObject settings, Consumer<Exception> done) { changes.add(NativeChatState.copy(settings)); done.accept(null); }
+                    public void resetDraft(String id, Consumer<Exception> done) { resets.add(id); done.accept(null); }
+                }, error -> fail(error.toString()));
+        JSONObject directory = new JSONObject("{source:'candidate',config_options:[{id:'actual/model',category:'model',type:'select',current_value:null,options:[{value:'default',name:'Literal default model'},{value:'other',name:'Other model'}]}]}");
+        menu.bind(null, directory, new JSONObject(), false, "", true);
+        View baseline = row(menu, "Agent default"), literal = row(menu, "Literal default model"), other = row(menu, "Other model");
+        assertNotSame(baseline, literal); assertTrue(baseline.isSelected()); assertFalse(literal.isSelected());
+        assertSame(baseline, menu.findViewWithTag("config:actual/model:default"));
+        assertSame(literal, menu.findViewWithTag("config:actual/model:string:default"));
+        assertSame(other, menu.findViewWithTag("config:actual/model:other"));
+        literal.performClick(); assertEquals("default", changes.get(0).getString("actual/model")); assertTrue(resets.isEmpty());
+        JSONObject selected = new JSONObject("{'actual/model':'default'}");
+        menu.bind(null, directory, selected, false, "", true);
+        assertTrue(literal.isSelected()); assertFalse(baseline.isSelected());
+        directory.getJSONArray("config_options").getJSONObject(0).getJSONArray("options").getJSONObject(0).put("name", "Refreshed literal model");
+        menu.bind(null, directory, selected, false, "", true);
+        assertSame(literal, row(menu, "Refreshed literal model")); assertSame(baseline, row(menu, "Agent default")); assertSame(other, row(menu, "Other model"));
+        baseline.performClick(); assertEquals(List.of("actual/model"), resets); assertEquals(1, changes.size());
+        menu.bind(null, directory, new JSONObject(), false, "", true);
+        assertTrue(baseline.isSelected()); assertFalse(literal.isSelected());
+        literal.performClick(); assertEquals(2, changes.size()); assertEquals("default", changes.get(1).getString("actual/model"));
+        assertEquals(List.of("actual/model"), resets);
+    }
+
     @Test public void candidateDefaultKeepsReentrancyDisabledAndFailureGuards() throws Exception {
         NativeUi ui=new NativeUi(RuntimeEnvironment.getApplication(),false,"en");
         List<String> resets=new ArrayList<>();
@@ -2104,6 +2137,107 @@ public class NativeAgentConfigTest {
             assertTrue(h.<NativePopover>get("modelPopover").isShowing());
             JSONObject payload = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
             assertEquals("teal", payload.getJSONObject("config_options").getString("actual/thought"));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void dshModelRowsStayMountedAndScrollStableDuringModelCatalogRefresh() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONArray models = new JSONArray();
+            for (int i = 0; i < 30; i++) models.put(new JSONObject().put("value", "model-" + i).put("name", "DSH " + i).put("group", "Provider"));
+            JSONObject directory = new JSONObject("{source:'candidate',scope:'dsh-stable',config_options:[{id:'model',name:'Model',category:'model',type:'select',current_value:null},{id:'thought',name:'Thinking',category:'thought_level',type:'select',current_value:null,options:[{value:'brief',name:'Brief'},{value:'deep',name:'Deep'}]}]}");
+            directory.getJSONArray("config_options").getJSONObject(0).put("options", models);
+            h.set("backend", "deepseek-harness"); h.set("permissionCatalog", null);
+            h.set("agents", new JSONArray("[{backend:'deepseek-harness',version:'one',enabled:true,installed:true,capabilities:{config_catalog:true}}]"));
+            h.<JSONObject>get("chat").put("backend", "deepseek-harness").remove("agent_state");
+            h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run(); h.call("showModelMenu");
+            NativeAgentModelMenu menu = h.get("modelMenu"); layout(menu, 320); menu.catalog.scrollTo(0, 500);
+            View selected = row(menu, "DSH 20"), other = row(menu, "DSH 21"); android.view.ViewParent parent = selected.getParent();
+            NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0);
+            assertTrue(selected.requestFocus()); int scroll = menu.catalog.getScrollY(); int[] detached = {0};
+            selected.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                public void onViewAttachedToWindow(View view) {}
+                public void onViewDetachedFromWindow(View view) { detached[0]++; }
+            });
+            selected.performClick();
+            assertSame(selected, row(menu, "DSH 20")); assertSame(other, row(menu, "DSH 21")); assertSame(parent, selected.getParent());
+            assertSame(slider, views(menu, NativeReasoningSlider.class).get(0)); assertEquals(scroll, menu.catalog.getScrollY());
+            assertTrue(selected.isSelected()); assertFalse(accessibilityEnabled(selected)); assertTrue(selected.hasFocus());
+            selected.performClick(); other.performClick();
+            assertEquals(1, h.io.jobs.size()); assertNull(agentConfig(h).trustedDirectory());
+            List<Exception> changes = new ArrayList<>();
+            agentConfig(h).configure(new JSONObject("{model:'model-21'}"), NativeAgentConfig.Partition.MODEL, changes::add);
+            assertEquals(1, changes.size()); assertNotNull(changes.get(0)); assertEquals(1, h.io.jobs.size());
+            MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run(); layout(menu, 320);
+            assertSame(selected, row(menu, "DSH 20")); assertSame(other, row(menu, "DSH 21")); assertSame(parent, selected.getParent());
+            assertSame(slider, views(menu, NativeReasoningSlider.class).get(0)); assertEquals(0, detached[0]); assertEquals(scroll, menu.catalog.getScrollY());
+            assertTrue(selected.isEnabled()); assertEquals("model-20", choices(h).getString("model"));
+        }
+    }
+
+    @Test public void dshPreviewDoesNotShowThePreviousCodexThinkingFooter() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        JSONArray agents = new JSONArray("[{backend:'codex',enabled:true,installed:true,catalog:{models:[{model:'cli',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'high'}]}]}},{backend:'deepseek-harness',enabled:true,installed:true}]");
+        NativeAgentModelMenu menu = new NativeAgentModelMenu(ui, agents, new NativeModelSelection("codex", "cli", "high"), "", selected -> fail("Preview must not switch the Agent"));
+        assertEquals(1, views(menu, NativeReasoningSlider.class).size());
+        JSONObject directory = new JSONObject("{source:'candidate',config_options:[{id:'model',name:'Model',category:'model',type:'select',current_value:null,options:[{value:'dsh',name:'DSH model'}]}]}");
+        NativeAgentConfigMenu preview = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "deepseek-harness", NativeAgentConfig.Partition.MODEL, null, true,
+                (settings, done) -> done.accept(null), error -> fail(error.toString()));
+        preview.modelChoicesOnly(); preview.bind(null, directory, new JSONObject(), false, "", true);
+        menu.bindAgentConfigPreview("deepseek-harness", preview);
+        menu.agentRail.findViewWithTag("agent-tab:deepseek-harness").performClick();
+        assertEquals(0, views(menu, NativeReasoningSlider.class).size());
+        assertFalse(texts(menu).contains("This model has no adjustable reasoning level.")); assertTrue(hasRow(menu, "DSH model"));
+        menu.bindAgents(agents); assertEquals(0, views(menu, NativeReasoningSlider.class).size());
+    }
+
+    @Test public void dshModelRowsKeepIdentityThroughLocalSelectionFailureAndRealChoiceChanges() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true},config_options:[{id:'model',name:'Model',category:'model',type:'select',current_value:'a',options:[{value:'a',name:'A'},{value:'b',name:'B'}]}]}");
+        List<java.util.function.Consumer<Exception>> pending = new ArrayList<>();
+        NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "deepseek-harness", NativeAgentConfig.Partition.MODEL, state, true,
+                (settings, done) -> pending.add(done), error -> {});
+        View a = row(menu, "A"), b = row(menu, "B"); assertTrue(b.requestFocus()); b.performClick();
+        assertSame(a, row(menu, "A")); assertSame(b, row(menu, "B")); assertTrue(b.hasFocus());
+        assertTrue(a.isSelected()); assertFalse(b.isSelected());
+        b.performClick(); a.performClick(); assertEquals(1, pending.size());
+        assertEquals(1f, a.getAlpha(), 0f); assertEquals(1f, b.getAlpha(), 0f);
+        assertEquals("a", state.getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+        assertFalse(texts(menu).contains("Saving…")); pending.remove(0).accept(new Exception("Save failed"));
+        assertSame(b, row(menu, "B")); assertTrue(b.isEnabled()); assertTrue(texts(menu).contains("Save failed"));
+        assertTrue(a.isSelected()); assertFalse(b.isSelected());
+        JSONObject updated = NativeChatState.copy(state); updated.getJSONArray("config_options").getJSONObject(0).put("current_value", "b");
+        menu.bind(updated, null, new JSONObject(), false, "", true);
+        assertSame(a, row(menu, "A")); assertSame(b, row(menu, "B")); assertTrue(b.isSelected()); assertFalse(a.isSelected());
+        updated.getJSONArray("config_options").getJSONObject(0).put("options", new JSONArray("[{value:'b',name:'B renamed'},{value:'c',name:'C'}]"));
+        menu.bind(updated, null, new JSONObject(), false, "", true);
+        assertFalse(hasRow(menu, "A")); assertSame(b, row(menu, "B renamed")); assertTrue(hasRow(menu, "C"));
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void dshPrepareActionSendsOnlyVerifiedNonemptyConfigOptions() throws Exception {
+        for (boolean verified : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject directory = new JSONObject("{source:'candidate',scope:'prepare-config',config_options:[{id:'model',name:'Model',category:'model',type:'select',current_value:null,options:[{value:'dsh-model',name:'DSH model'}]}]}");
+            h.set("backend", "deepseek-harness"); h.set("permissionCatalog", null);
+            h.set("agents", new JSONArray("[{backend:'deepseek-harness',enabled:true,installed:true,capabilities:{config_catalog:true,commands:true}}]"));
+            h.<JSONObject>get("chat").put("project_id", "project-one").put("backend", "deepseek-harness").put("can_edit", true).put("origin_kind", "user").remove("agent_state");
+            h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run();
+            agentConfig(h).saveDraft(new JSONObject("{model:'dsh-model'}"));
+            if (verified) { h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run(); }
+            MainActivityGoalTest.ShadowClient.calls.clear(); h.composer().input.requestFocus(); h.composer().input.setText("/"); h.call("updateComposer");
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            if (!verified) {
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertNull(h.composer().commands.prepareRow);
+            } else {
+                MainActivityGoalTest.ShadowClient.response = response(new JSONObject("{status:'ready',connected:true,capabilities:{commands:true}}"));
+                h.io.jobs.remove(0).run(); Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                JSONObject body = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+                assertEquals("/api/chats/chat-one/agent", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
+                assertEquals(1, body.length()); assertEquals("dsh-model", body.getJSONObject("config_options").getString("model"));
+                assertEquals("/", h.composer().input.getText().toString());
+            }
         }
     }
 

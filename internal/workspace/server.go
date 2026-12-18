@@ -1180,7 +1180,11 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		return
 	}
 	if action == "commands" && r.Method == "POST" {
-		a.agentCommandResponse(w, r, chat, id)
+		if chat.Backend == chatmodel.BackendDSH {
+			a.dshCommandResponse(w, r, chat, id)
+		} else {
+			a.agentCommandResponse(w, r, chat, id)
+		}
 		return
 	}
 	if action != "messages" || r.Method != "POST" {
@@ -1320,6 +1324,12 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		a.turns.Add(1)
 		a.turnMu.Unlock()
 		defer a.turns.Done()
+	}
+	if chat.Backend == chatmodel.BackendDSH {
+		if err := a.validateDSHInput(chat, input, options, r.Context()); err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if input.kanbanReferences {
 		if err := a.store.validateKanbanReferences(r.Context(), source.ProjectID, source.ID, input.KanbanThreadIDs); err != nil {
@@ -1647,7 +1657,7 @@ func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.Ag
 		if len(options) > 0 {
 			opts = options[0]
 		}
-		if err := a.validateDSHInput(chat, messageInput{Message: prompt}, opts); err != nil {
+		if err := a.validateDSHInput(chat, messageInput{Message: prompt}, opts, ctx); err != nil {
 			return agent.AgentResult{}, err
 		}
 	}
@@ -1859,7 +1869,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		}
 	}
 	if chat.Backend == chatmodel.BackendDSH {
-		if err := a.validateDSHInput(chat, messageInput{Message: prompt, files: files, writableDirectories: writableDirectories}, chatmodel.CodexOptions{Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort, ConfigOptions: turn.ConfigOptions}); err != nil {
+		if err := a.validateDSHInput(chat, messageInput{Message: prompt, files: files, writableDirectories: writableDirectories}, chatmodel.CodexOptions{Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort, ConfigOptions: turn.ConfigOptions}, ctx); err != nil {
 			return finish(agent.AgentResult{}, err)
 		}
 		if request.SystemPrompt != "" {

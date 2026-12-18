@@ -25,6 +25,8 @@ type AgentCapabilities struct {
 	LibrarySSE    bool `json:"library_sse,omitempty"`
 	LibrarySkills bool `json:"library_skills,omitempty"`
 	HistoryBind   bool `json:"history_bind,omitempty"`
+	Commands      bool `json:"commands,omitempty"`
+	NativeSkills  bool `json:"native_skills,omitempty"`
 }
 
 // AgentConfigOption 发布可编辑字段的公共投影，不包含 provider 私有元数据。

@@ -1,6 +1,9 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
+  useState,
+  type CSSProperties,
   type ComponentProps,
   type ComponentPropsWithRef,
   type ReactNode,
@@ -9,7 +12,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import { AutosizeTextarea } from "./autosize-textarea";
 import { ComposerScreenshot } from "./composer-screenshot";
 import { AgentModelMenu } from "./agent-model-menu";
-import { agentConfigModelLabel } from "./agent-config-controls";
+import { agentConfigModelLabel, agentConfigThinkingLabel } from "./agent-config-controls";
 import { AgentIcon } from "./agent-icon";
 import { supportsAgentConfig } from "./agent-presentation";
 import { effortLabel, type Translator } from "./i18n";
@@ -133,6 +136,23 @@ export function ComposerModelPicker({
   disabled: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>();
+  // 浮层位置在打开时确定，摘要仍按内容自然测宽；改名或改思考等级不移动浮层。
+  useLayoutEffect(() => {
+    if (!open) { setMenuStyle(undefined); return; }
+    const position = () => {
+      const anchor = root.current?.getBoundingClientRect();
+      const menu = root.current?.querySelector<HTMLElement>(".model-popover");
+      if (!anchor || !menu) return;
+      const width = menu.getBoundingClientRect().width;
+      setMenuStyle({ position: "fixed", right: "auto", left: Math.max(16, Math.min(anchor.right - width, window.innerWidth - width - 16)),
+        bottom: window.innerHeight - anchor.top + 13 });
+    };
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position);
+    return () => { window.removeEventListener("resize", position); window.removeEventListener("scroll", position); };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const click = (event: PointerEvent) => {
@@ -154,16 +174,17 @@ export function ComposerModelPicker({
     .find((a) => a.backend === selection.backend)
     ?.catalog.models?.find((m) => m.model === selection.model) : undefined;
   const name = usesAgentConfig ? agentConfigModelLabel(props.agentConfig, t, selection.backend) : model?.displayName || selection.model || t("CLI default");
-  const effort = !usesAgentConfig && selection.effort ? effortLabel(selection.effort, t) : "";
+  const effort = selection.backend === "deepseek-harness" ? agentConfigThinkingLabel(props.agentConfig, t, selection.backend)
+    : !usesAgentConfig && selection.effort ? effortLabel(selection.effort, t) : "";
   return (
-    <div className="model-picker" ref={root}>
+    <div className="model-picker" data-config-backend={selection.backend} ref={root}>
       <button
         className="picker-summary"
         type="button"
         aria-label={t("Choose agent and model")}
         title={`${name}${effort ? ` · ${effort}` : ""}`}
         aria-expanded={open}
-        disabled={disabled || props.agentConfig?.saving}
+        disabled={disabled || selection.backend !== "deepseek-harness" && props.agentConfig?.saving}
         onClick={() => onOpen(!open)}
       >
         <AgentIcon backend={selection.backend} size={14} />
@@ -171,7 +192,7 @@ export function ComposerModelPicker({
         {effort && <span>· {effort}</span>}
         <ChevronDown size={12} />
       </button>
-      {open && <AgentModelMenu {...props} />}
+      {open && <AgentModelMenu {...props} style={menuStyle} />}
     </div>
   );
 }

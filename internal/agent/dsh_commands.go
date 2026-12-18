@@ -1,0 +1,660 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	chatmodel "spool/internal/model"
+)
+
+const dshPlanDefinition = "@deepseek-ai/dsh-plan-mode"
+const dshCommandCacheLimit = 128
+
+var dshSkillName = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+var dshNativeCommandName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+// DSHCommandResult 是已由真实原生日志确认的控制结果，不创建模型回合。
+type DSHCommandResult struct {
+	Text      string
+	CommandID string
+}
+
+type dshCommandDescriptor struct {
+	DefinitionID string `json:"definitionId,omitempty"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Input        *struct {
+		Hint        string          `json:"hint"`
+		Attachments json.RawMessage `json:"attachments,omitempty"`
+	} `json:"input,omitempty"`
+}
+
+type dshSkillDescriptor struct {
+	Name           string `json:"name"`
+	Description    string `json:"description"`
+	WhenToUse      string `json:"whenToUse,omitempty"`
+	ModelInvocable *bool  `json:"modelInvocable"`
+}
+
+type dshCommandScope struct {
+	chat, native, home, cwd, generation string
+	host                                *dshHost
+	client                              *dshClient
+}
+
+type dshCommandCache struct {
+	scope       dshCommandScope
+	descriptors []dshCommandDescriptor
+	used        uint64
+}
+
+func (r *DSHRunner) commandScope(q AgentRequest, h *dshHost) (dshCommandScope, error) {
+	cwd, err := WorkingDirectory(q.WorkingDirectory)
+	if err != nil {
+		return dshCommandScope{}, err
+	}
+	return dshCommandScope{chat: q.ChatID, native: q.NativeSessionID, cwd: cwd, home: h.home, generation: h.clientID, host: h, client: h.client}, nil
+}
+
+func (r *DSHRunner) forgetCommands(id string) {
+	r.mu.Lock()
+	delete(r.commandCatalog, id)
+	r.mu.Unlock()
+}
+
+func (r *DSHRunner) cachedCommands(scope dshCommandScope) []dshCommandDescriptor {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.commandCatalog[scope.chat]
+	if !ok || entry.scope != scope {
+		delete(r.commandCatalog, scope.chat)
+		return nil
+	}
+	r.commandClock++
+	entry.used = r.commandClock
+	r.commandCatalog[scope.chat] = entry
+	return append([]dshCommandDescriptor{}, entry.descriptors...)
+}
+
+// 缓存仅用于展示；每次实际执行都重新读取生效目录。
+func (r *DSHRunner) refreshCommands(ctx context.Context, q AgentRequest, h *dshHost) (descriptors []dshCommandDescriptor, err error) {
+	defer func() {
+		if err != nil {
+			r.forgetCommands(q.ChatID)
+		}
+	}()
+	check := r.metadataHostCheck(h)
+	if err = q.checkBeforeTranscript(ctx); err != nil {
+		return nil, err
+	}
+	if err = check(ctx); err != nil {
+		return nil, err
+	}
+	if err = h.client.call(ctx, "commands/list", map[string]any{"agentId": q.NativeSessionID}, &descriptors); err != nil {
+		return nil, err
+	}
+	if descriptors == nil || len(descriptors) > 1024 {
+		return nil, errors.New("DSH command directory is unavailable")
+	}
+	seen := map[string]bool{}
+	for _, descriptor := range descriptors {
+		if !dshCommandToken(descriptor.Name) || seen[descriptor.Name] || len(descriptor.Description) > 65536 {
+			return nil, errors.New("DSH command directory has invalid or conflicting names")
+		}
+		seen[descriptor.Name] = true
+	}
+	if err = q.checkBeforeTranscript(ctx); err != nil {
+		return nil, err
+	}
+	if err = check(ctx); err != nil {
+		return nil, err
+	}
+	scope, err := r.commandScope(q, h)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.commandCatalog == nil {
+		r.commandCatalog = map[string]dshCommandCache{}
+	}
+	if _, exists := r.commandCatalog[q.ChatID]; !exists && len(r.commandCatalog) >= dshCommandCacheLimit {
+		oldest, used := "", ^uint64(0)
+		for id, entry := range r.commandCatalog {
+			if entry.used < used {
+				oldest, used = id, entry.used
+			}
+		}
+		delete(r.commandCatalog, oldest)
+	}
+	r.commandClock++
+	r.commandCatalog[q.ChatID] = dshCommandCache{scope: scope, descriptors: append([]dshCommandDescriptor{}, descriptors...), used: r.commandClock}
+	return descriptors, nil
+}
+
+func dshCommandToken(name string) bool {
+	return name != "" && len(name) <= 512 && utf8.ValidString(name) && !strings.ContainsAny(name, "/\\`\"\x00") && strings.IndexFunc(name, unicode.IsSpace) < 0
+}
+
+func dshReadSkills(ctx context.Context, c *dshClient, id string) ([]dshSkillDescriptor, error) {
+	var result struct {
+		Skills []dshSkillDescriptor `json:"skills"`
+	}
+	if err := c.call(ctx, "skills/list", dshArgs(map[string]any{"sessionId": id}), &result); err != nil {
+		return nil, err
+	}
+	if result.Skills == nil || len(result.Skills) > 1024 {
+		return nil, errors.New("DSH Skill directory is unavailable")
+	}
+	seen := map[string]bool{}
+	for _, skill := range result.Skills {
+		if len(skill.Name) > 512 || !dshSkillName.MatchString(skill.Name) || seen[skill.Name] || skill.ModelInvocable == nil || len(skill.Description)+len(skill.WhenToUse) > 65536 {
+			return nil, errors.New("DSH Skill directory has invalid or conflicting names")
+		}
+		seen[skill.Name] = true
+	}
+	return result.Skills, nil
+}
+
+// 别名只映射固定内置身份；任何 exact scoped name 都优先于别名。
+func dshResolveCommand(descriptors []dshCommandDescriptor, name string) (*dshCommandDescriptor, error) {
+	for i := range descriptors {
+		if descriptors[i].Name == name {
+			return &descriptors[i], nil
+		}
+	}
+	if name != "plan" && name != "计划" {
+		return nil, nil
+	}
+	var found *dshCommandDescriptor
+	for i := range descriptors {
+		if descriptors[i].DefinitionID == dshPlanDefinition {
+			if found != nil {
+				return nil, errors.New("DSH builtin command alias is ambiguous")
+			}
+			found = &descriptors[i]
+		}
+	}
+	return found, nil
+}
+
+// 这些 token 属于 Spool 本地入口或控制命令，不能被原生 Skill 抢占。
+func dshReservedSkill(name string) bool {
+	switch name {
+	case "wiki", "mcp", "mcps", "goal", "plan":
+		return true
+	default:
+		return false
+	}
+}
+
+func dshDirectory(descriptors []dshCommandDescriptor, skills []dshSkillDescriptor) []chatmodel.SlashCommand {
+	commands := []chatmodel.SlashCommand{}
+	for _, descriptor := range descriptors {
+		if descriptor.DefinitionID != dshPlanDefinition || !dshNativeCommandName.MatchString(descriptor.Name) {
+			continue
+		}
+		ambiguous := false
+		for _, skill := range skills {
+			ambiguous = ambiguous || skill.Name == descriptor.Name
+		}
+		if ambiguous {
+			continue
+		}
+		command := chatmodel.SlashCommand{Name: descriptor.Name, NativeName: descriptor.Name, Description: descriptor.Description, ArgumentHint: "[off]", Builtin: true, Kind: "control", Scope: "native"}
+		for _, alias := range []string{"plan", "计划"} {
+			resolved, err := dshResolveCommand(descriptors, alias)
+			conflict := false
+			for _, skill := range skills {
+				conflict = conflict || skill.Name == alias
+			}
+			if err == nil && resolved != nil && resolved.Name == descriptor.Name && alias != descriptor.Name && !conflict {
+				command.Aliases = append(command.Aliases, alias)
+			}
+		}
+		commands = append(commands, command)
+	}
+	for _, skill := range skills {
+		if dshReservedSkill(skill.Name) {
+			continue
+		}
+		resolved, err := dshResolveCommand(descriptors, skill.Name)
+		if err != nil || resolved != nil {
+			continue
+		}
+		commands = append(commands, chatmodel.SlashCommand{Name: skill.Name, NativeName: skill.Name, Description: skill.Description, Kind: "skill", Scope: "native"})
+	}
+	return commands
+}
+
+type dshDirectoryLease struct {
+	ctx     context.Context
+	host    *dshHost
+	chat    *dshChat
+	opening dshFollowFrame
+	check   func(context.Context, bool) error
+	release func()
+}
+
+// 目录 lease 允许明确 inactive 且 queue=null；不放宽旧 metadata lease。
+func (r *DSHRunner) directorySession(ctx context.Context, q AgentRequest) (_ *dshDirectoryLease, err error) {
+	if !validDSHID(q.NativeSessionID) || q.Prompt != "" || len(q.Attachments) != 0 || len(q.Files) != 0 {
+		return nil, errors.New("DSH command directory requires an existing source session and no input")
+	}
+	cwd, err := WorkingDirectory(q.WorkingDirectory)
+	if err != nil {
+		return nil, err
+	}
+	chat, ctx, release, err := r.reserve(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			release()
+			r.forgetCommands(q.ChatID)
+		}
+	}()
+	r.mu.Lock()
+	mismatch := chat.session != "" && chat.session != q.NativeSessionID
+	r.mu.Unlock()
+	if mismatch {
+		return nil, errors.New("DSH command source differs from the authorized chat")
+	}
+	if err = r.bind(q, chat, q.NativeSessionID); err != nil {
+		return nil, err
+	}
+	if err = q.checkBeforeTranscript(ctx); err != nil {
+		return nil, err
+	}
+	h, unref, err := r.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	previous := release
+	release = func() { unref(); previous() }
+	checkHost := r.metadataHostCheck(h)
+	opening, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false)
+	if err != nil {
+		return nil, err
+	}
+	check := func(ctx context.Context, unchanged bool) error {
+		if err := q.checkBeforeTranscript(ctx); err != nil {
+			return err
+		}
+		if err := checkHost(ctx); err != nil {
+			return err
+		}
+		r.mu.Lock()
+		bound := chat.session == q.NativeSessionID
+		r.mu.Unlock()
+		if !bound {
+			return errors.New("DSH command source binding changed")
+		}
+		current, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false)
+		if err != nil {
+			return err
+		}
+		if unchanged && current.Cursor != opening.Cursor {
+			return errors.New("DSH command directory source history changed")
+		}
+		var expected []int64
+		if unchanged {
+			expected = []int64{opening.Cursor}
+		}
+		if err := dshCommandIdle(ctx, h.client, q.NativeSessionID, false, expected...); err != nil {
+			return err
+		}
+		if err := q.checkBeforeTranscript(ctx); err != nil {
+			return err
+		}
+		return checkHost(ctx)
+	}
+	if err = check(ctx, true); err != nil {
+		return nil, err
+	}
+	return &dshDirectoryLease{ctx: ctx, host: h, chat: chat, opening: opening, check: check, release: release}, nil
+}
+
+func dshCommandIdle(ctx context.Context, c *dshClient, id string, requireActive bool, expectedCursor ...int64) error {
+	var state struct {
+		Cursor       *int64            `json:"cursor"`
+		Active       *bool             `json:"active"`
+		Running      *bool             `json:"running"`
+		Queue        []dshQueuedItem   `json:"queue"`
+		PendingInput []json.RawMessage `json:"pendingInput"`
+	}
+	if err := c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
+		return err
+	}
+	if state.Cursor == nil || *state.Cursor < -1 || *state.Cursor > dshMaxSafeInteger || state.Active == nil || state.Running == nil || state.PendingInput == nil || *state.Active && state.Queue == nil || requireActive && !*state.Active {
+		return errors.New("DSH command idle state is unknown")
+	}
+	if len(expectedCursor) != 0 && *state.Cursor != expectedCursor[0] {
+		return errors.New("DSH command directory source history changed")
+	}
+	if *state.Running || dshQueueHasWork(state.Queue) || len(state.PendingInput) != 0 {
+		return errors.New("DSH session already has pending work")
+	}
+	return nil
+}
+
+// Commands 同时报告有效命令目录是否已经发现，真实空目录也视为就绪。
+// 会话 ready 不代表命令缓存存在；GET 不能因此恢复 Agent。
+func (r *DSHRunner) Commands(ctx context.Context, q AgentRequest) ([]chatmodel.SlashCommand, bool, error) {
+	if err := validateDSHRequest(q); err != nil {
+		return nil, false, err
+	}
+	if q.Prompt != "" || len(q.Attachments) != 0 || len(q.Files) != 0 {
+		return nil, false, errors.New("DSH command directory does not accept input")
+	}
+	if err := q.checkBeforeTranscript(ctx); err != nil {
+		return nil, false, err
+	}
+	if q.NativeSessionID == "" {
+		r.forgetCommands(q.ChatID)
+		return []chatmodel.SlashCommand{}, false, nil
+	}
+	lease, err := r.directorySession(ctx, q)
+	if err != nil {
+		return nil, false, err
+	}
+	defer lease.release()
+	skills, err := dshReadSkills(lease.ctx, lease.host.client, q.NativeSessionID)
+	if err != nil {
+		r.forgetCommands(q.ChatID)
+		return nil, false, err
+	}
+	if err := lease.check(lease.ctx, true); err != nil {
+		r.forgetCommands(q.ChatID)
+		return nil, false, err
+	}
+	scope, err := r.commandScope(q, lease.host)
+	if err != nil {
+		return nil, false, err
+	}
+	descriptors := r.cachedCommands(scope)
+	return dshDirectory(descriptors, skills), descriptors != nil, nil
+}
+
+func dshValidateSkillPrompt(prompt string, descriptors []dshCommandDescriptor, skills []dshSkillDescriptor) error {
+	input := chatmodel.ParseSlashCommand(prompt)
+	if input == nil {
+		return nil
+	}
+	if !dshSkillName.MatchString(input.Name) || dshReservedSkill(input.Name) {
+		return errors.New("DSH requires an unreserved native kebab-case Skill name")
+	}
+	command, err := dshResolveCommand(descriptors, input.Name)
+	if err != nil {
+		return err
+	}
+	if command != nil {
+		return errors.New("DSH slash command is not an unambiguous native Skill")
+	}
+	for _, skill := range skills {
+		if skill.Name == input.Name {
+			return nil
+		}
+	}
+	return errors.New("DSH native Skill is unknown or no longer available")
+}
+
+func (r *DSHRunner) ValidateSkill(ctx context.Context, q AgentRequest, prompt string) error {
+	if chatmodel.ParseSlashCommand(prompt) == nil {
+		return q.checkBeforeTranscript(ctx)
+	}
+	if err := validateDSHRequest(q); err != nil {
+		return err
+	}
+	q.Prompt, q.Attachments, q.Files = "", nil, nil
+	lease, err := r.directorySession(ctx, q)
+	if err != nil {
+		return err
+	}
+	defer lease.release()
+	skills, err := dshReadSkills(lease.ctx, lease.host.client, q.NativeSessionID)
+	if err != nil {
+		return err
+	}
+	if err := lease.check(lease.ctx, true); err != nil {
+		return err
+	}
+	scope, err := r.commandScope(q, lease.host)
+	if err != nil {
+		return err
+	}
+	return dshValidateSkillPrompt(prompt, r.cachedCommands(scope), skills)
+}
+
+func (r *DSHRunner) validateLiveSkill(ctx context.Context, q AgentRequest, h *dshHost) error {
+	cwd, err := WorkingDirectory(q.WorkingDirectory)
+	if err != nil {
+		return err
+	}
+	if _, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false); err != nil {
+		return err
+	}
+	descriptors, err := r.refreshCommands(ctx, q, h)
+	if err != nil {
+		return err
+	}
+	skills, err := dshReadSkills(ctx, h.client, q.NativeSessionID)
+	if err != nil {
+		return err
+	}
+	if err := dshValidateSkillPrompt(q.Prompt, descriptors, skills); err != nil {
+		return err
+	}
+	if _, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false); err != nil {
+		return err
+	}
+	if err := dshCommandIdle(ctx, h.client, q.NativeSessionID, true); err != nil {
+		return err
+	}
+	if err := q.checkBeforeTranscript(ctx); err != nil {
+		return err
+	}
+	return r.metadataHostCheck(h)(ctx)
+}
+
+type dshNativeCommandResult struct {
+	Kind           string  `json:"kind"`
+	Text           *string `json:"text,omitempty"`
+	SourceEventSeq *int64  `json:"sourceEventSeq,omitempty"`
+}
+
+func dshControlLine(line string, descriptors []dshCommandDescriptor, skills []dshSkillDescriptor) (string, string, error) {
+	input := chatmodel.ParseSlashCommand(line)
+	if input == nil || len(line) > 8192 || !utf8.ValidString(line) || strings.ContainsAny(line, "\x00\r\n") || line != strings.TrimSpace(line) || input.Arguments != "" && input.Arguments != "off" {
+		return "", "", errors.New("DSH supports only /plan or /plan off without attachments")
+	}
+	rawInput := line[len(input.Name)+1:]
+	if rawInput != "" && strings.TrimLeft(rawInput, " \t") != "off" {
+		return "", "", errors.New("DSH requires native command separators and the exact off argument")
+	}
+	descriptor, err := dshResolveCommand(descriptors, input.Name)
+	if err != nil {
+		return "", "", err
+	}
+	if descriptor == nil || descriptor.DefinitionID != dshPlanDefinition {
+		return "", "", errors.New("DSH command producer is unsupported or no longer available")
+	}
+	for _, skill := range skills {
+		if skill.Name == input.Name || skill.Name == descriptor.Name {
+			return "", "", errors.New("DSH command and native Skill names are ambiguous")
+		}
+	}
+	// 原生 parser 仅接受 ASCII 名称，别名替换只改 token，保留参数原文。
+	if !dshNativeCommandName.MatchString(descriptor.Name) {
+		return "", "", errors.New("DSH command has an unsupported native name")
+	}
+	return "/" + descriptor.Name + line[len(input.Name)+1:], descriptor.Name, nil
+}
+
+func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string) (result DSHCommandResult, err error) {
+	lease, err := r.directorySession(ctx, q)
+	if err != nil {
+		return result, err
+	}
+	defer lease.release()
+	ctx, h := lease.ctx, lease.host
+	stream, _, err := r.prepare(ctx, q, lease.chat, h.client)
+	if err != nil {
+		return result, err
+	}
+	defer stream.close()
+	if err = lease.check(ctx, false); err != nil {
+		return result, err
+	}
+	descriptors, err := r.refreshCommands(ctx, q, h)
+	if err != nil {
+		return result, err
+	}
+	skills, err := dshReadSkills(ctx, h.client, q.NativeSessionID)
+	if err != nil {
+		return result, err
+	}
+	line, name, err := dshControlLine(command, descriptors, skills)
+	if err != nil {
+		return result, err
+	}
+	if err = lease.check(ctx, false); err != nil {
+		return result, err
+	}
+	if err = dshCommandIdle(ctx, h.client, q.NativeSessionID, true); err != nil {
+		return result, err
+	}
+	before, err := dshPassiveSnapshot(ctx, h.client, q.NativeSessionID, 1)
+	if err != nil {
+		return result, err
+	}
+	if err = q.checkBeforeTranscript(ctx); err != nil {
+		return result, err
+	}
+	var receipt struct {
+		CommandID string                 `json:"commandId"`
+		Result    dshNativeCommandResult `json:"result"`
+	}
+	// 写请求没有重试；HTTP 错误与结果未知都不能退回普通 prompt。
+	if err = h.client.call(ctx, "commands/execute", map[string]any{"agentId": q.NativeSessionID, "line": line, "submittedAttachments": []any{}}, &receipt); err != nil {
+		return result, err
+	}
+	result.CommandID = receipt.CommandID
+	if !validDSHID(receipt.CommandID) || receipt.Result.Kind != "success" && receipt.Result.Kind != "error" || receipt.Result.Kind == "error" && receipt.Result.Text == nil || receipt.Result.SourceEventSeq != nil && (*receipt.Result.SourceEventSeq < 0 || *receipt.Result.SourceEventSeq > dshMaxSafeInteger) {
+		return result, errors.New("DSH command result is unconfirmed; command was not retried")
+	}
+	if err = dshConfirmCommand(ctx, h.client, q.NativeSessionID, before.Cursor, name, line, receipt.CommandID, receipt.Result); err != nil {
+		return result, err
+	}
+	if err = lease.check(ctx, false); err != nil {
+		return result, err
+	}
+	if receipt.Result.Text != nil {
+		result.Text = *receipt.Result.Text
+	}
+	if receipt.Result.Kind == "error" {
+		return result, fmt.Errorf("DSH command failed: %s", result.Text)
+	}
+	return result, nil
+}
+
+// appendLogOnly 可能延迟落盘；有限回读关联真实 run/done，不使用旧游标相等检查。
+func dshConfirmCommand(ctx context.Context, c *dshClient, id string, before int64, name, line, commandID string, expected dshNativeCommandResult) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		opening, err := dshPassiveSnapshot(ctx, c, id, 256)
+		if err != nil {
+			return err
+		}
+		records, err := dshCommandRecords(ctx, c, id, opening, before)
+		if err != nil {
+			return err
+		}
+		run, done := int64(-1), int64(-1)
+		for _, record := range records {
+			if record.Event.Seq <= before || record.Event.Type != "command/run" && record.Event.Type != "command/done" {
+				continue
+			}
+			var data struct {
+				CommandID string  `json:"commandId"`
+				Name      string  `json:"name"`
+				Args      *string `json:"args"`
+				dshNativeCommandResult
+			}
+			if json.Unmarshal(record.Event.Data, &data) != nil {
+				return errors.New("DSH command log is invalid")
+			}
+			if data.CommandID != commandID {
+				continue
+			}
+			if record.Event.Type == "command/run" {
+				if run >= 0 || data.Name != name || data.Args != nil && *data.Args != line[len(name)+1:] {
+					return errors.New("DSH command run does not match the submitted command")
+				}
+				run = record.Event.Seq
+			} else {
+				if done >= 0 || !reflect.DeepEqual(data.dshNativeCommandResult, expected) {
+					return errors.New("DSH command completion does not match its result")
+				}
+				done = record.Event.Seq
+			}
+		}
+		if run >= 0 && done > run {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("DSH command completion is unconfirmed; command was not retried")
+		case <-ticker.C:
+		}
+	}
+}
+
+func dshCommandRecords(ctx context.Context, c *dshClient, id string, opening dshFollowFrame, before int64) ([]dshRecord, error) {
+	if opening.Cursor < before || opening.Cursor > dshMaxSafeInteger {
+		return nil, errors.New("DSH command history cursor is invalid")
+	}
+	records, more := opening.Records, opening.HasMore
+	for page := 0; ; page++ {
+		previous := int64(-1)
+		for _, record := range records {
+			if record.Type != "event" || record.Event.Seq <= previous || record.Event.Seq < 0 || record.Event.Seq > opening.Cursor {
+				return nil, errors.New("DSH command history is invalid")
+			}
+			previous = record.Event.Seq
+		}
+		if len(records) > 4096 || page >= 8 {
+			return nil, errors.New("DSH command history readback limit exceeded")
+		}
+		if !more || len(records) != 0 && records[0].Event.Seq <= before {
+			return records, nil
+		}
+		if len(records) == 0 {
+			return nil, errors.New("DSH command history page did not advance")
+		}
+		oldest := records[0].Event.Seq
+		var next struct {
+			Records []dshRecord `json:"records"`
+			HasMore bool        `json:"hasMore"`
+		}
+		if err := c.call(ctx, "session/events", dshArgs(map[string]any{"address": map[string]any{"kind": "session", "sessionId": id}, "throughSeq": opening.Cursor, "beforeSeq": oldest, "maxMessages": 256}), &next); err != nil {
+			return nil, err
+		}
+		if len(next.Records) == 0 || next.Records[len(next.Records)-1].Event.Seq >= oldest {
+			return nil, errors.New("DSH command history page did not advance")
+		}
+		records, more = append(next.Records, records...), next.HasMore
+	}
+}

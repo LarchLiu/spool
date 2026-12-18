@@ -222,6 +222,57 @@ func (r *DSHRunner) ListSessions(ctx context.Context, opts ListSessionsOptions) 
 	return append(ordinary[start:end], archives...), nil
 }
 
+// dshSourceSnapshot 只证明原来源，不激活会话；归档许可由具体操作决定。
+func dshSourceSnapshot(ctx context.Context, c *dshClient, id, cwd string, maxMessages int, allowArchive bool) (dshFollowFrame, error) {
+	var opening dshFollowFrame
+	items, err := dshSessionSummaries(ctx, c)
+	if err != nil {
+		return opening, err
+	}
+	found := false
+	for _, item := range items {
+		if item.SessionID != id {
+			continue
+		}
+		found = true
+		if !dshRootSession(item.Origin, item.ParentSessionID) || item.FormatStatus != "" && item.FormatStatus != "current" {
+			return opening, errors.New("DSH metadata source is not an ordinary current-format session")
+		}
+	}
+	if !found || !allowArchive {
+		// 冷归档可不在普通目录中，但只能由明确允许归档的操作读取。
+		archived, err := dshArchives(ctx, c)
+		if err != nil {
+			return opening, err
+		}
+		if !allowArchive && archived[id] {
+			return opening, errors.New("DSH session is archived")
+		}
+		if !found && (!allowArchive || !archived[id]) {
+			return opening, errors.New("DSH metadata source is unknown")
+		}
+	}
+	opening, err = dshPassiveSnapshot(ctx, c, id, maxMessages)
+	if err != nil {
+		return opening, err
+	}
+	actual, err := WorkingDirectory(opening.Header.CWD)
+	if err != nil || actual != cwd || !dshRootSession(opening.Header.Origin, opening.Header.ParentSession) {
+		return opening, errors.New("DSH session belongs to a different working directory or origin")
+	}
+	// Skills 目录优先使用投影 cwd，不能只验证不变的 header 而跨项目读取。
+	if projected := opening.Projections.Values.WorkingDirectory; projected != nil {
+		if !filepath.IsAbs(*projected) {
+			return opening, errors.New("DSH projected working directory is invalid")
+		}
+		actual, err := WorkingDirectory(*projected)
+		if err != nil || actual != cwd {
+			return opening, errors.New("DSH projected working directory differs from the authorized source")
+		}
+	}
+	return opening, nil
+}
+
 type dshMetadataLease struct {
 	ctx     context.Context
 	host    *dshHost
@@ -294,39 +345,9 @@ func (r *DSHRunner) metadataSession(ctx context.Context, q AgentRequest, maxMess
 		}
 		return checkHost(ctx)
 	}
-	items, err := dshSessionSummaries(ctx, h.client)
+	opening, err = dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, maxMessages, true)
 	if err != nil {
 		return nil, err
-	}
-	found := false
-	for _, item := range items {
-		if item.SessionID != q.NativeSessionID {
-			continue
-		}
-		found = true
-		if !dshRootSession(item.Origin, item.ParentSessionID) || item.FormatStatus != "" && item.FormatStatus != "current" {
-			return nil, errors.New("DSH metadata source is not an ordinary current-format session")
-		}
-	}
-	if !found {
-		// 未加载的归档来源可能不在 session/list 中；完整原生归档集合
-		// 配合被动读取的 header 仍可证明其身份。
-		// 两份目录均不包含的身份绝不视为已知会话。
-		archived, archiveErr := dshArchives(ctx, h.client)
-		if archiveErr != nil {
-			return nil, archiveErr
-		}
-		if !archived[q.NativeSessionID] {
-			return nil, errors.New("DSH metadata source is unknown")
-		}
-	}
-	opening, err = dshPassiveSnapshot(ctx, h.client, q.NativeSessionID, maxMessages)
-	if err != nil {
-		return nil, err
-	}
-	actual, err := WorkingDirectory(opening.Header.CWD)
-	if err != nil || actual != cwd || !dshRootSession(opening.Header.Origin, opening.Header.ParentSession) {
-		return nil, errors.New("DSH session belongs to a different working directory or origin")
 	}
 	if err = check(ctx); err != nil {
 		return nil, err

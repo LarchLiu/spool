@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { effortLabel, type Translator } from "./i18n";
 import type { Agent } from "./types";
 import {
@@ -10,7 +10,7 @@ import {
 } from "./model-selection";
 import { AgentIcon } from "./agent-icon";
 import { agentName, availableAgent, supportsAgentConfig } from "./agent-presentation";
-import { AgentModelControls, AgentThinkingControls, agentConfigModelOptions, agentConfigDefaultLabel, type AgentConfigControls } from "./agent-config-controls";
+import { AgentConfigStatus, AgentModelControls, AgentThinkingControls, agentConfigModelOptions, agentConfigDefaultLabel, type AgentConfigControls } from "./agent-config-controls";
 import { ModelEffort } from "./model-effort";
 import { useAgentConfigPreview, type AgentConfigPreview } from "./use-agent-config";
 import { agentConfigSection } from "./agent-config";
@@ -29,6 +29,7 @@ export function AgentModelMenu({
   t,
   onChange,
   inline = false,
+  style,
   agentConfig,
   agentConfigPreview,
   onConfigError = () => {},
@@ -36,6 +37,7 @@ export function AgentModelMenu({
   agents: AgentMenuItem[];
   selection?: ModelSelection;
   inline?: boolean;
+  style?: CSSProperties;
   currentBackend?: ModelSelection["backend"];
   memory?: ModelSelectionMemory;
   t: Translator;
@@ -121,6 +123,8 @@ export function AgentModelMenu({
     <div
       className={inline ? "model-popover model-menu-inline" : "model-popover"}
       role="region"
+      style={style}
+      data-config-backend={activeConfigurableAgent ? activeAgent?.backend : undefined}
       aria-label={t("Choose agent and model")}
     >
       <div className="agent-model-groups">
@@ -191,7 +195,7 @@ export function AgentModelMenu({
               </h3>
               {(activeConfigurableAgent &&
                 visibleConfig &&
-                agentConfigModelOptions(activeAgent.backend, visibleConfig.options).length > 0
+                agentConfigModelOptions(activeAgent.backend, visibleConfig.displayCatalog?.config_options ?? visibleConfig.options).length > 0
                 ? []
                 : activeModels.length
                 ? activeModels
@@ -254,6 +258,7 @@ export function AgentModelMenu({
               {activeConfigurableAgent && visibleConfig && (
                 <AgentModelControls
                   config={visibleConfig}
+                  showStatus={activeAgent.backend !== "deepseek-harness"}
                   backend={activeAgent.backend}
                   disabled={!activeAvailable}
                   t={t}
@@ -264,9 +269,18 @@ export function AgentModelMenu({
           )}
         </div>
       </div>
-      {selection && supportsAgentConfig(selection.backend) && agentConfig && <AgentThinkingControls config={agentConfig} backend={selection.backend}
+      {activeAgent?.backend === "deepseek-harness" ? <div className="agent-thinking-region">
+        {visibleConfig && (visibleConfig.error || visibleConfig.loading && !visibleConfig.displayCatalog?.config_options.some(option => option.category === "model")) && (
+          <AgentConfigStatus config={visibleConfig} empty={false} backgroundSave t={t} />
+        )}
+        {visibleConfig && <AgentThinkingControls config={visibleConfig} backend={activeAgent.backend}
+          disabled={activeAgent.backend !== selection?.backend || !activeAvailable} t={t} onError={onConfigError} />}
+        {visibleConfig && !visibleConfig.loading && !(visibleConfig.displayCatalog?.config_options ?? visibleConfig.options)
+          .some(option => agentConfigSection(activeAgent.backend, option) === "model" && option.category === "thought_level") &&
+          <p>{t("This model has no adjustable reasoning level.")}</p>}
+      </div> : selection && supportsAgentConfig(selection.backend) && agentConfig && <AgentThinkingControls config={agentConfig} backend={selection.backend}
         disabled={!agent || !availableAgent(agent) || !!currentBackend && currentBackend !== selection.backend} t={t} onError={onConfigError} />}
-      {selection && !supportsAgentConfig(selection.backend) && (levels.length ? (
+      {selection && !supportsAgentConfig(selection.backend) && activeAgent?.backend !== "deepseek-harness" && (levels.length ? (
         <div className="model-effort">
           <ModelEffort label={effortLabel(selection.effort, t)} ariaLabel={t("Reasoning level")}
             names={levels.map(level => effortLabel(level.reasoningEffort, t))} index={levelIndex}

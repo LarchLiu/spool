@@ -109,10 +109,10 @@ export function canSteerMessage(message: string) {
   return parseSlashCommand(message) === null && !message.trimStart().startsWith("/library:");
 }
 
-export function commandSuggestions(message: string, commands: AgentCommand[]) {
+export function commandSuggestions(message: string, commands: AgentCommand[], nativeControls = false) {
   if (slashCommandDraft(message) !== undefined) message = "/";
   if (
-    commands.some((command) => command.name === "wiki") &&
+    !nativeControls && commands.some((command) => command.name === "wiki") &&
     wikiSubmenu(message)
   ) {
     const query = message.trim().slice(5).trim().toLowerCase();

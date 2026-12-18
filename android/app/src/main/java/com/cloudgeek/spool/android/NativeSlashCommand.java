@@ -11,12 +11,16 @@ import org.json.JSONObject;
 final class NativeSlashCommand {
     final String name, displayName, description, argumentHint, kind, scope, pluginId;
     final boolean local, enabled, next;
+    private final boolean nativePlan;
     private final String localIcon;
     private String localSource = "";
     final List<String> aliases = new ArrayList<>();
 
-    NativeSlashCommand(JSONObject value) {
-        local = false; enabled = true; next = value.optString("name").equals("wiki"); localIcon = "";
+    NativeSlashCommand(JSONObject value) { this(value, false); }
+
+    private NativeSlashCommand(JSONObject value, boolean nativeControls) {
+        nativePlan = nativeControls && "control".equals(value.optString("kind")) && "native".equals(value.optString("scope")) && value.optBoolean("builtin");
+        local = false; enabled = true; next = !nativePlan && value.optString("name").equals("wiki"); localIcon = "";
         name = value.optString("name"); displayName = value.optString("displayName");
         description = value.optString("description"); argumentHint = value.optString("argumentHint");
         kind = value.optString("kind"); scope = value.optString("scope"); pluginId = value.optString("pluginId");
@@ -26,7 +30,7 @@ final class NativeSlashCommand {
 
     NativeSlashCommand(String name, String title, String detail, String icon, boolean enabled, boolean next) {
         this.name = name; displayName = title; description = detail; localIcon = icon;
-        this.enabled = enabled; this.next = next; local = true;
+        this.enabled = enabled; this.next = next; local = true; nativePlan = false;
         argumentHint = scope = pluginId = ""; kind = "client";
     }
 
@@ -34,13 +38,16 @@ final class NativeSlashCommand {
         this(name, title, detail, icon, enabled, next); localSource = source;
     }
 
-    static List<NativeSlashCommand> catalog(JSONArray values) {
+    static List<NativeSlashCommand> catalog(JSONArray values) { return catalog(values, false); }
+
+    static List<NativeSlashCommand> catalog(JSONArray values, boolean nativeControls) {
         List<NativeSlashCommand> commands = new ArrayList<>();
         if (values != null) for (int i = 0; i < values.length(); i++) {
             JSONObject value = values.optJSONObject(i);
             if (value == null) continue;
             String name = value.optString("name");
-            if (!name.isEmpty() && !name.equalsIgnoreCase("mcp")) commands.add(new NativeSlashCommand(value));
+            NativeSlashCommand command = new NativeSlashCommand(value, nativeControls);
+            if (!name.isEmpty() && (command.nativePlan || !name.equalsIgnoreCase("mcp"))) commands.add(command);
         }
         return commands;
     }
@@ -108,6 +115,7 @@ final class NativeSlashCommand {
 
     String title(NativeUi ui) {
         if (local) return displayName;
+        if (nativePlan) return ui.t("Plan mode");
         if (NativeWikiCommands.wiki(name)) return ui.t(displayName);
         if (skill()) return displayName.isEmpty() ? name : displayName;
         switch (name) {
@@ -121,6 +129,7 @@ final class NativeSlashCommand {
     }
     String detail(NativeUi ui) {
         if (local) return description;
+        if (nativePlan) return "/" + name + (argumentHint.isEmpty() ? "" : " " + argumentHint) + " · " + ui.t("Turn plan mode on");
         if (NativeWikiCommands.wiki(name)) return ui.t(description);
         if (!skill()) switch (name) {
             case "goal": return ui.t("Set a goal to keep pursuing");
@@ -140,12 +149,14 @@ final class NativeSlashCommand {
             case "repo": source = ui.t("Project"); break;
             case "library": source = ui.t("Library"); break;
             case "admin": source = ui.t("Administrator"); break;
+            case "native": source = ui.t("Native"); break;
             default: source = ui.t("System");
         }
         return source + (source.isEmpty() || pluginId.isEmpty() ? "" : " · ") + (pluginId.isEmpty() ? "" : ui.t("From {plugin}", "plugin", pluginId));
     }
     String icon() {
         if (local) return localIcon;
+        if (nativePlan) return "lightbulb";
         if (NativeWikiCommands.wiki(name)) return "book-open";
         if (skill()) return "package";
         switch (name) {

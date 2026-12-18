@@ -5,7 +5,7 @@ import type { Backend, PermissionCatalog } from "./types";
 import type { MessageKey, Translator } from "./i18n";
 import { agentName, supportsAgentConfig } from "./agent-presentation";
 import { agentConfigOptions } from "./agent-config";
-import { AgentConfigOptions, AgentConfigStatus, agentConfigPermissionLabel, type AgentConfigControls } from "./agent-config-controls";
+import { AgentConfigOptions, AgentConfigStatus, agentConfigPermissionControls, agentConfigPermissionLabel, type AgentConfigControls } from "./agent-config-controls";
 
 export { ApprovalCard } from "./approval-card";
 
@@ -254,7 +254,9 @@ export function PermissionPicker({
     };
   }, [open]);
   const usesAgentConfig = supportsAgentConfig(backend);
-  const options = agentConfig ? agentConfigOptions(backend, agentConfig.options, "permission") : [];
+  // 本地目标模型的 candidate 目录不能替换当前会话的已确认权限展示。
+  const permissionConfig = agentConfig ? agentConfigPermissionControls(agentConfig) : undefined;
+  const options = permissionConfig ? agentConfigOptions(backend, permissionConfig.options, "permission") : [];
   const closeConfig = () => {
     focusConfig.current = true;
     onOpen(false);
@@ -289,9 +291,9 @@ export function PermissionPicker({
             {t("Permissions")}
             <small>{agentName(backend)}</small>
           </h3>
-          {usesAgentConfig ? agentConfig ? <>
-            <AgentConfigStatus config={agentConfig} empty={!options.length} t={t} />
-            <AgentConfigOptions config={agentConfig} options={options} backend={backend} showHeading={options.length > 1} allowDefault={false} disabled={disabled} t={t} onError={onConfigError} onChoose={closeConfig} />
+          {usesAgentConfig ? permissionConfig ? <>
+            <AgentConfigStatus config={permissionConfig} empty={!options.length} t={t} />
+            <AgentConfigOptions config={permissionConfig} options={options} backend={backend} showHeading={options.length > 1} allowDefault={false} disabled={disabled} t={t} onError={onConfigError} onChoose={closeConfig} />
           </>
             : <p>{t("Configuration not discovered yet")}</p> : <>
           {value.loading && <p>{t("Checking project permissions…")}</p>}

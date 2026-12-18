@@ -21,6 +21,7 @@ type dshSessionFixture struct {
 	archived          map[string]bool
 	children          map[string]bool
 	cwd               map[string]string
+	projectedCWD      map[string]string
 	queue             map[string]bool
 	pendingInput      map[string]bool
 	missingState      bool
@@ -84,6 +85,9 @@ func (m *dshSessionFixture) follow(id string, opening map[string]any) map[string
 	header := opening["header"].(map[string]any)
 	if cwd, ok := m.cwd[id]; ok {
 		header["cwd"] = cwd
+	}
+	if cwd, ok := m.projectedCWD[id]; ok {
+		opening["projections"] = map[string]any{"kind": "baseline", "values": map[string]any{"workingDirectory": cwd}}
 	}
 	for _, item := range m.items {
 		if item.SessionID == id {
