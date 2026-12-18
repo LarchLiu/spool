@@ -2180,5 +2180,21 @@
   "No related chats": "暂无关联会话",
   "Open chat": "打开聊天",
   "Remove reference to {thread}": "移除对 {thread} 的引用",
-  "Unable to load threads": "无法加载 Thread"
+  "Unable to load threads": "无法加载 Thread",
+  "[clear|pause]": "[clear|pause]",
+  "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.": "DSH 目标目前支持查看、清除和暂停。创建、编辑或恢复模型工作尚不可用。",
+  "Preparing goal control…": "正在准备目标控制…",
+  "Running goal control…": "正在执行目标控制…",
+  "Stopping goal control…": "正在停止目标控制…",
+  "Goal control completed.": "目标控制已完成。",
+  "Goal control failed.": "目标控制失败。",
+  "Goal control stopped before execution.": "目标控制已在执行前停止。",
+  "Goal control outcome is unknown. Reload this chat before trying again.": "目标控制结果未知。再次尝试前请重新加载此聊天。",
+  "Goal history could not be confirmed. Reload this chat to check its native history.": "无法确认目标历史。请重新加载此聊天以检查原生历史。",
+  "Preparing native command…": "正在准备原生命令…",
+  "Native command may have started. Reload this chat to check before trying again.": "原生命令可能已开始。再次尝试前，请重新加载此聊天以确认。",
+  "Native command outcome is unknown.": "原生命令结果未知。",
+  "Native history could not be confirmed. Reload this chat to check its native history.": "无法确认原生历史。请重新加载此聊天以检查。",
+  "Set or view the goal for a long-running task": "查看、暂停或清除原生目标",
+  "Use the native DSH command endpoint for goal controls": "请通过 DSH 原生命令入口操作目标"
 }

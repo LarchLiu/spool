@@ -2180,5 +2180,21 @@
   "No related chats": "関連チャットはありません",
   "Open chat": "チャットを開く",
   "Remove reference to {thread}": "{thread} の参照を削除",
-  "Unable to load threads": "Thread を読み込めません"
+  "Unable to load threads": "Thread を読み込めません",
+  "[clear|pause]": "[clear|pause]",
+  "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.": "DSH の目標は現在、表示・解除・一時停止に対応しています。モデル作業の作成・編集・再開はまだ利用できません。",
+  "Preparing goal control…": "目標の操作を準備中…",
+  "Running goal control…": "目標を操作中…",
+  "Stopping goal control…": "目標の操作を停止中…",
+  "Goal control completed.": "目標の操作が完了しました。",
+  "Goal control failed.": "目標の操作に失敗しました。",
+  "Goal control stopped before execution.": "目標の操作を実行前に停止しました。",
+  "Goal control outcome is unknown. Reload this chat before trying again.": "目標の操作結果が不明です。再試行する前にチャットを再読み込みしてください。",
+  "Goal history could not be confirmed. Reload this chat to check its native history.": "目標の履歴を確認できません。チャットを再読み込みしてネイティブ履歴を確認してください。",
+  "Preparing native command…": "ネイティブコマンドを準備中…",
+  "Native command may have started. Reload this chat to check before trying again.": "ネイティブコマンドが開始された可能性があります。再試行する前にチャットを再読み込みして確認してください。",
+  "Native command outcome is unknown.": "ネイティブコマンドの結果が不明です。",
+  "Native history could not be confirmed. Reload this chat to check its native history.": "ネイティブ履歴を確認できません。チャットを再読み込みして確認してください。",
+  "Set or view the goal for a long-running task": "ネイティブの目標を表示・一時停止・解除",
+  "Use the native DSH command endpoint for goal controls": "DSH のネイティブコマンドから目標を操作してください"
 }

@@ -2409,7 +2409,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	cachedTitle := chat.Title
 	cachedCapabilities := chatCapabilities{control: *chat.CanControl, edit: *chat.CanEdit, stop: *chat.CanStop, delete: *chat.CanDelete}
 	cachedAgentCaps := initialAgentCaps[chat.Backend]
-	previousMetadata, _ := json.Marshal(sessionMetadata(chat))
+	previousMetadata, _ := json.Marshal(sessionMetadata(dshCommandsForClient(r, chat)))
 	for {
 		// Poll only indexed metadata. Never decode an entire conversation on every
 		// streaming frame; live replies are already available in memory.
@@ -2471,7 +2471,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			streamTurns = latest.Turns
 			streamHistory = latest.History
 			streamNativeHistory = latest.NativeHistory
-			metadata := sessionMetadata(latest)
+			metadata := sessionMetadata(dshCommandsForClient(r, latest))
 			encoded, _ := json.Marshal(metadata)
 			if string(encoded) != string(previousMetadata) {
 				// Task metadata can change even when no turn is running or present.
@@ -2539,6 +2539,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			if signature != previous {
 				commandState := chatmodel.Session{ID: id}
 				a.setCommandSnapshot(&commandState)
+				commandState = dshCommandsForClient(r, commandState)
 				value := struct {
 					Turn          chatmodel.Turn                 `json:"turn"`
 					Turns         []chatmodel.Turn               `json:"turns"`

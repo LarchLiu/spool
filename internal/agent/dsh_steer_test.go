@@ -70,6 +70,8 @@ func (m *dshSteerFixture) serve(w http.ResponseWriter, r *http.Request) {
 	id := q.Session
 	var value any = map[string]any{"accepted": true}
 	switch raw.Method {
+	case "goals/get":
+		value = map[string]any{"id": "goal", "revision": 1, "objective": "owned elsewhere", "phase": "active", "activation": "armed", "maxGoalRounds": 10, "roundsStarted": 0, "createdAt": 1, "updatedAt": 1}
 	case "session/prompt":
 		m.mu.Lock()
 		if m.rejectRoot && q.Mode == "queue" {
@@ -374,6 +376,22 @@ func TestDSHSteerControlsAndStaleTurnAreNotPosted(t *testing.T) {
 	}
 	m.finish(q.NativeSessionID, false, false)
 	<-done
+}
+
+func TestDSHSteerRunDoesNotWakeArmedGoal(t *testing.T) {
+	m := newDSHSteerFixture(t)
+	r := m.f.runner(t)
+	id := "goal-session"
+	m.f.records[id] = []dshRecord{dshTestRecord(0, "goal/change", "{}")}
+	_, err := r.Run(t.Context(), AgentRequest{ChatID: chatmodel.NewID(), TurnID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, NativeSessionID: id, WorkingDirectory: m.f.cwd, Prompt: "must not wake goal"}, nil)
+	if err == nil {
+		t.Fatal("ordinary Run woke an armed goal")
+	}
+	m.f.mu.Lock()
+	defer m.f.mu.Unlock()
+	if len(m.f.records[id]) != 1 {
+		t.Fatal("goal gate wrote a prompt")
+	}
 }
 
 func TestDSHSteerClaimWithoutEchoDoesNotBecomeConsumedOrHang(t *testing.T) {

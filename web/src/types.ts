@@ -403,12 +403,14 @@ export type Chat = {
   command_operation?: CommandOperation | null;
 };
 export type CommandOperation = {
+  kind?: "goal";
   id: string;
   command: string;
   status: "preparing" | "running" | "cancelling";
   started_at: number;
 };
 export type CommandResult = {
+  kind?: "goal";
   id: string;
   status?: "completed" | "failed" | "stopped" | "unknown";
   history_status?: "confirmed" | "unverified";

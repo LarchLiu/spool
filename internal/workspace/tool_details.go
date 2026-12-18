@@ -28,6 +28,7 @@ func lazyToolDetails(r *http.Request) bool {
 }
 
 func transportSession(r *http.Request, chat chatmodel.Session) chatmodel.Session {
+	chat = dshCommandsForClient(r, chat)
 	chat.UpdatedAt = max(chat.UpdatedAt, chat.SnapshotUpdatedAt)
 	if chat.Turns == nil {
 		chat.Turns = []chatmodel.Turn{}

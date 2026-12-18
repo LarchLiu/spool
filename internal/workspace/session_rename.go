@@ -82,5 +82,5 @@ func (a *App) renameChatResponse(w http.ResponseWriter, r *http.Request, user st
 	chat, _ = a.store.getSession(chat.ID)
 	a.store.setChatCapabilities(&chat, user)
 	chat.CommandResults = a.chatCommandResults(chat.ID)
-	apiJSON(w, 200, sessionMetadata(chat))
+	apiJSON(w, 200, sessionMetadata(dshCommandsForClient(r, chat)))
 }

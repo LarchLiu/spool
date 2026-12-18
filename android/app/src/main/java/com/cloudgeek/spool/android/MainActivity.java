@@ -3667,7 +3667,15 @@ public final class MainActivity extends Activity {
         JSONArray presented = new JSONArray();
         for (int i = 0; i < results.length(); i++) {
             JSONObject result = results.optJSONObject(i);
-            if (result != null && (result.has("history_status") || "/compact".equals(result.optString("command")))) {
+            if (result != null && "goal".equals(result.optString("kind"))) {
+                JSONObject copy = NativeChatState.copy(result);
+                String message = ui.t(result.optString("message"));
+                if ("unverified".equals(result.optString("history_status"))) {
+                    message += "\n" + ui.t("Goal history could not be confirmed. Reload this chat to check its native history.");
+                }
+                NativeChatState.put(copy, "message", message);
+                presented.put(copy);
+            } else if (result != null && (result.has("history_status") || "/compact".equals(result.optString("command")))) {
                 JSONObject copy = NativeChatState.copy(result);
                 String statusKey = NativeChatState.commandOperationStatusKey(result);
                 String historyKey = "Compacted history could not be confirmed. Reload this chat to check its native history.";
@@ -3769,7 +3777,7 @@ public final class MainActivity extends Activity {
         composerView.commands.bind(writable(), busy || remoteBusy, running);
         if (commandResultsView != null) commandResultsView.bindResults(commandResultsPresentation());
         String operationNotice = activeOperation != null ? ui.t(NativeChatState.commandOperationStatusKey(activeOperation))
-                : operationBlocked ? ui.t(busy ? "Preparing to compact context…" : "Context compaction may have started. Reload this chat to check before trying again.") : "";
+                : operationBlocked ? ui.t(busy ? "Preparing native command…" : "Native command may have started. Reload this chat to check before trying again.") : "";
         composerView.commands.notice(operationNotice.isEmpty() ? goalNotice : operationNotice, () -> { goalNotice = ""; updateComposer(); });
         composerView.commands.error(goalError, () -> { goalError = ""; updateComposer(); });
         updateFailedSends();
@@ -3820,8 +3828,8 @@ public final class MainActivity extends Activity {
                     || stoppingCommandOperations.contains(activeOperation.optString("id")));
             send.setVisibility(View.VISIBLE);
             send.setKind(activeOperation == null || operationStopping ? "spinner" : "stop");
-            send.setContentDescription(ui.t(operationStopping ? "Stopping context compaction…"
-                    : activeOperation == null ? busy ? "Preparing to compact context…" : "Context compaction may have started. Reload this chat to check before trying again." : "Stop response"));
+            send.setContentDescription(ui.t(operationStopping ? "goal".equals(activeOperation.optString("kind")) ? "Stopping goal control…" : "Stopping context compaction…"
+                    : activeOperation == null ? busy ? "Preparing native command…" : "Native command may have started. Reload this chat to check before trying again." : "Stop response"));
             send.setEnabled(activeOperation != null && stoppable() && !operationStopping);
             composerView.add.setEnabled(false);
         }
@@ -5862,7 +5870,7 @@ public final class MainActivity extends Activity {
                             || !NativeSlashCommand.supportedPolicy(command.optString("argumentPolicy")))
                         || command.has("executionMode") && (!(command.opt("executionMode") instanceof String)
                             || !NativeSlashCommand.supportedExecutionMode(command.optString("executionMode")))
-                        || "operation".equals(command.optString("executionMode")) && (!nativeDSHControl(command) || !"none".equals(command.optString("argumentPolicy")))
+                        || "operation".equals(command.optString("executionMode")) && (!nativeDSHControl(command) || !("none".equals(command.optString("argumentPolicy")) || "goal_control".equals(command.optString("argumentPolicy"))))
                         || !(nativeDSHControl(command)
                         || "skill".equals(command.optString("kind")) && "native".equals(command.optString("scope"))))
                     throw new IOException("Invalid DSH command catalog");
@@ -7338,7 +7346,7 @@ public final class MainActivity extends Activity {
             JSONObject operation = result == null ? null : result.optJSONObject("operation");
             if (result == null || !(result.opt("message") instanceof String) || !NativeChatState.validCommandOperation(operation)
                     || !NativeGoalCommand.trim(options.optString("command")).equals(operation.optString("command"))) {
-                commandFailed(new IOException(ui.t("Context compaction may have started. Reload this chat to check before trying again.")));
+                commandFailed(new IOException(ui.t("Native command may have started. Reload this chat to check before trying again.")));
                 updateChatRefresh(); return;
             }
             uncertainCompactRequests.remove(scope);
@@ -7354,7 +7362,7 @@ public final class MainActivity extends Activity {
             if (!commandBackend.equals(backend) || !target.equals(chatID) || !origin.current(authEpoch, selectionEpoch, selectionKey())) { updateComposer(); return; }
             // 没有本次 POST 返回的 UUID，其他客户端的操作或结果均不能证明归属。
             commandFailed(uncertainCompactRequests.contains(scope)
-                    ? new IOException(ui.t("Context compaction may have started. Reload this chat to check before trying again.")) : failure);
+                    ? new IOException(ui.t("Native command may have started. Reload this chat to check before trying again.")) : failure);
             // 恢复只执行读取，绝不重放操作 POST。
             updateChatRefresh();
         });

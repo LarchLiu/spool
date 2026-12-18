@@ -100,6 +100,46 @@ public class MainActivityCompactTest {
         }
     }
 
+    @Test public void renamedGoalUsesNativeOperationAndStopWithoutLocalFallback() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject initial = seed(h);
+            JSONObject goalCatalog = catalog();
+            JSONObject definition = goalCatalog.getJSONArray("commands").getJSONObject(0)
+                    .put("name", "native-goal").put("displayName", "Goal").put("argumentPolicy", "goal_control")
+                    .put("argumentHint", "[clear|pause]").put("description", "Set or view the goal for a long-running task");
+            h.set("permissionCatalog", goalCatalog); h.call("updateComposer");
+            JSONObject active = operation("running").put("kind", "goal").put("command", "/native-goal pause");
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try { return response(call.get(1).endsWith("/commands") ? 202 : 200, call.get(1).endsWith("/commands")
+                        ? new JSONObject().put("message", "Accepted").put("operation", active)
+                        : call.get(1).endsWith("/stop") ? NativeChatState.copy(initial).put("command_operation",
+                                NativeChatState.copy(active).put("status", "cancelling")) : goalCatalog); }
+                catch (Exception error) { throw new AssertionError(error); }
+            };
+            h.send("/native-goal pause"); complete(h);
+            assertEquals("", h.composer().input.getText().toString());
+            assertEquals("Running goal control…", h.composer().commands.notice.text.getText().toString());
+            assertNull(NativeChatState.runningTurn(h.get("chat")));
+            List<String> command = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/commands")).findFirst().orElseThrow();
+            JSONObject body = new JSONObject(command.get(2));
+            assertEquals(Set.of("command", "execution_mode"), keys(body));
+            assertEquals("/native-goal pause", body.getString("command"));
+            assertEquals("operation", body.getString("execution_mode"));
+            h.call("sendOrStop"); complete(h);
+            List<String> stop = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/stop")).findFirst().orElseThrow();
+            JSONObject stopBody = new JSONObject(stop.get(2));
+            assertEquals(Set.of("operation_id"), keys(stopBody)); assertEquals(ID, stopBody.getString("operation_id"));
+            JSONObject completed = terminal(initial, "completed", "confirmed");
+            completed.getJSONArray("command_results").getJSONObject(0).put("kind", "goal")
+                    .put("command", active.getString("command")).put("message", "Goal control completed.");
+            receive(h, "snapshot", completed);
+            assertTrue(h.<NativeCommandNotice>get("commandResultsView").text.getText().toString().contains("Goal control completed."));
+            assertFalse(NativeChatState.hasCommandOperation(h.get("chat")));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/goal") || call.get(1).endsWith("/messages")));
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/commands")).count());
+        }
+    }
+
     @Test public void allTerminalSnapshotsAtomicallyReplacePagesAndShowHistoryConfidence() throws Exception {
         for (String status : List.of("completed", "failed", "stopped", "unknown")) for (String confidence : List.of("confirmed", "unverified"))
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {

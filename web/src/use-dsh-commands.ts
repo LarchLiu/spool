@@ -12,9 +12,9 @@ export function canReadDSHCommands(chat: Chat | null | undefined, backend: Backe
 }
 
 const reservedSkills = new Set(["wiki", "mcp", "mcps", "goal", "plan"]);
-const supportedPolicies = new Set(["none", "optional_off", "optional_token", "required_text"]);
-const supportedExecution = (command: AgentCommand) => command.executionMode === undefined && command.argumentPolicy !== "none" ||
-  command.executionMode === "operation" && nativeControl(command) && command.argumentPolicy === "none";
+const supportedPolicies = new Set(["none", "optional_off", "optional_token", "required_text", "goal_control"]);
+const supportedExecution = (command: AgentCommand) => command.executionMode === undefined && !["none", "goal_control"].includes(command.argumentPolicy || "") ||
+  command.executionMode === "operation" && nativeControl(command) && ["none", "goal_control"].includes(command.argumentPolicy || "");
 const nativeControl = (command: AgentCommand) => command.kind === "control" && command.scope === "native" && command.builtin === true;
 const nativeSkill = (command: AgentCommand) => command.kind === "skill" && command.scope === "native" &&
   [command.name, ...(command.aliases || [])].every(token => !reservedSkills.has(token.toLowerCase()));
@@ -38,6 +38,12 @@ export function dshCommandAction(message: string, commands: AgentCommand[], atta
     const trimmed = message.trim();
     const rawInput = trimmed.slice(slash.name.length + 1);
     const policy = definition.argumentPolicy ?? "optional_off";
+    if (policy === "goal_control") {
+      if (definition.executionMode !== "operation") return { kind: "error" as const, error: "This command's execution mode is unsupported." as const };
+      if (rawInput !== "" && !/^[ \t]/.test(rawInput) || !/^(?:clear|pause)?$/i.test(slash.arguments))
+        return { kind: "error" as const, error: "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable." as const };
+      return { kind: "control" as const, command: message, executionMode: "operation" as const };
+    }
     if (policy === "none") {
       if (rawInput !== "") return { kind: "error" as const, error: "This command does not accept arguments." as const };
       return definition.executionMode === "operation"
@@ -128,6 +134,7 @@ export function isCommandOperation(value: unknown): value is CommandOperation {
   if (!value || typeof value !== "object") return false;
   const operation = value as CommandOperation;
   return typeof operation.id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(operation.id) &&
+    (operation.kind === undefined || operation.kind === "goal") &&
     typeof operation.command === "string" && operation.command.trim() !== "" &&
     ["preparing", "running", "cancelling"].includes(operation.status) &&
     typeof operation.started_at === "number" && Number.isSafeInteger(operation.started_at) && operation.started_at >= 0;
@@ -170,6 +177,8 @@ export async function stopDSHOperation(chatID: string, operationID: string, requ
 }
 
 export function dshOperationStatus(operation: CommandOperation): MessageKey {
+  if (operation.kind === "goal") return (operation.status === "preparing" ? "Preparing goal control…" : operation.status === "cancelling"
+    ? "Stopping goal control…" : "Running goal control…") as MessageKey;
   return operation.status === "preparing" ? "Preparing to compact context…" : operation.status === "cancelling"
     ? "Stopping context compaction…" : "Compacting context…";
 }
@@ -177,6 +186,10 @@ export function dshOperationStatus(operation: CommandOperation): MessageKey {
 export function dshResultNotices(results: CommandResult[] | undefined, t: Translator) {
   return results?.map(result => {
     if (!result.status) return result;
+    if (result.kind === "goal") {
+      const history = "Goal history could not be confirmed. Reload this chat to check its native history." as MessageKey;
+      return { ...result, message: [t(result.message as MessageKey), result.history_status === "unverified" ? t(history) : ""].filter(Boolean).join("\n") };
+    }
     const status: MessageKey = result.status === "completed" ? "Context compaction completed." : result.status === "failed"
       ? "Context compaction failed." : result.status === "stopped" ? "Context compaction stopped." : "Context compaction outcome is unknown.";
     // 服务端固定状态由客户端本地化一次，额外的原生说明仍保留原文。

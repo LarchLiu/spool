@@ -13,14 +13,14 @@ import (
 
 func TestAgentProfilesHTTPAndSSEAdvertiseWithoutJSONChanges(t *testing.T) {
 	client := nativeFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Spool-Client-Capabilities") != "agent-profiles-v1, dsh-native-v1, dsh-compact-v1" {
+		if r.Header.Get("X-Spool-Client-Capabilities") != "agent-profiles-v1, dsh-native-v1, dsh-compact-v1, dsh-goal-v1" {
 			t.Errorf("缺少公共 Agent 格式协商：%v", r.Header)
 		}
 		if r.URL.Path == "/api/chats/chat/events" {
 			if r.URL.Query().Get("tool_details") != "lazy" {
 				t.Error("缺少按需工具详情")
 			}
-			if r.URL.Query().Get("agent_profiles") != "1" || r.URL.Query().Get("dsh_native") != "1" || r.URL.Query().Get("dsh_compact") != "1" {
+			if r.URL.Query().Get("agent_profiles") != "1" || r.URL.Query().Get("dsh_native") != "1" || r.URL.Query().Get("dsh_compact") != "1" || r.URL.Query().Get("dsh_goal") != "1" {
 				t.Error("SSE 缺少显式 Agent 格式协商")
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -59,10 +59,10 @@ func TestAgentProfilesHTTPAndSSEAdvertiseWithoutJSONChanges(t *testing.T) {
 func TestAgentProfilesWorkspaceAdvertisesWithoutExtendingStrictHello(t *testing.T) {
 	checked := make(chan struct{}, 1)
 	client := nativeFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Spool-Client-Capabilities") != "agent-profiles-v1, dsh-native-v1, dsh-compact-v1" {
+		if r.Header.Get("X-Spool-Client-Capabilities") != "agent-profiles-v1, dsh-native-v1, dsh-compact-v1, dsh-goal-v1" {
 			t.Error("WebSocket 缺少公共 Agent 格式协商")
 		}
-		if r.URL.Query().Get("agent_profiles") != "1" || r.URL.Query().Get("dsh_native") != "1" || r.URL.Query().Get("dsh_compact") != "1" {
+		if r.URL.Query().Get("agent_profiles") != "1" || r.URL.Query().Get("dsh_native") != "1" || r.URL.Query().Get("dsh_compact") != "1" || r.URL.Query().Get("dsh_goal") != "1" {
 			t.Error("WebSocket 缺少显式 Agent 格式协商")
 		}
 		conn, err := websocket.Accept(w, r, nil)

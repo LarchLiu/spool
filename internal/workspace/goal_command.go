@@ -30,6 +30,10 @@ func validateGoalInput(input messageInput) error {
 }
 
 func (a *App) goalCommandResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, identity authIdentity) {
+	if chat.Backend == chatmodel.BackendDSH {
+		apiError(w, http.StatusConflict, "Use the native DSH command endpoint for goal controls")
+		return
+	}
 	var input struct {
 		Action string `json:"action"`
 	}

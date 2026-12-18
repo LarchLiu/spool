@@ -21,6 +21,8 @@ const (
 	dshPermissionDefinition = "@deepseek-ai/dsh-permission-presets"
 	dshFeedbackDefinition   = "@deepseek-ai/dsh-command-feedback"
 	dshCompactDefinition    = "@deepseek-ai/dsh-command-compact"
+	dshGoalDefinition       = "@deepseek-ai/dsh-command-goal"
+	dshArgPolicyGoalControl = "goal_control"
 	dshArgPolicyNone        = "none"
 	dshCommandCacheLimit    = 128
 
@@ -56,6 +58,14 @@ type dshCommandSpec struct {
 }
 
 var dshVerifiedCommands = []dshCommandSpec{
+	{
+		definitionID:   dshGoalDefinition,
+		displayName:    "Goal",
+		argumentHint:   "[clear|pause]",
+		argumentPolicy: dshArgPolicyGoalControl,
+		executionMode:  "operation",
+		recordInput:    true,
+	},
 	{
 		definitionID:   dshCompactDefinition,
 		displayName:    "Compact context",
@@ -590,6 +600,9 @@ type dshNativeCommandResult struct {
 
 func dshValidateControlArgs(spec dshCommandSpec, rawInput string) (bool, error) {
 	switch spec.argumentPolicy {
+	case dshArgPolicyGoalControl:
+		_, err := dshGoalAction(rawInput)
+		return strings.TrimSpace(rawInput) != "", err
 	case dshArgPolicyNone:
 		if strings.TrimSpace(rawInput) != "" {
 			return false, fmt.Errorf("%w: DSH compact accepts no arguments", ErrDSHCommandRejected)
@@ -705,11 +718,24 @@ func dshPublicCommandText(spec dshCommandSpec, nativeSessionID string, receipt d
 }
 
 func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string) (result DSHCommandResult, err error) {
+	return r.controlCommand(ctx, q, command, false, nil)
+}
+
+func (r *DSHRunner) controlCommand(ctx context.Context, q AgentRequest, command string, goalOperation bool, started func()) (result DSHCommandResult, err error) {
 	lease, err := r.directorySession(ctx, q)
 	if err != nil {
 		return result, err
 	}
 	defer lease.release()
+	defer func() {
+		if goalOperation && result.Status == "unknown" {
+			result.Text = ""
+			r.mu.Lock()
+			lease.chat.cleanupErr = errors.New("DSH goal control outcome is unconfirmed")
+			lease.chat.state.Cleanup, lease.chat.state.Status = "cleanup_unverified", "unavailable"
+			r.mu.Unlock()
+		}
+	}()
 	ctx, h := lease.ctx, lease.host
 	stream, _, err := r.activateSession(ctx, q, lease.chat, h.client)
 	if err != nil {
@@ -735,8 +761,15 @@ func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string)
 	if err != nil {
 		return result, err
 	}
-	if spec.executionMode != "" {
+	if spec.executionMode != "" && !(goalOperation && spec.definitionID == dshGoalDefinition) || goalOperation && spec.definitionID != dshGoalDefinition {
 		return result, fmt.Errorf("%w: maintenance requires an operation", ErrDSHCommandRejected)
+	}
+	var goalBefore *dshGoalView
+	if goalOperation {
+		goalBefore, err = dshReadGoal(ctx, h.client, q.NativeSessionID)
+		if err != nil {
+			return result, err
+		}
 	}
 	permissionWrite := spec.definitionID == dshPermissionDefinition && hasArgs
 	if permissionWrite {
@@ -782,6 +815,19 @@ func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string)
 		Result    dshNativeCommandResult `json:"result"`
 	}
 	// 写请求没有重试；HTTP 错误与结果未知都不能退回普通 prompt。
+	if goalOperation {
+		if started != nil {
+			started()
+		}
+		// 发布 running 时 Stop 或授权／来源变化可能已发生。此处尚未
+		// 调用 execute，复核失败不能被归为未知写入；进入 transport 后
+		// 的模糊失败仍保留 unknown，不能据取消错误推断未发送。
+		if err = lease.check(ctx, false); err != nil {
+			return result, err
+		}
+		result.Status = "unknown"
+		result.HistoryStatus = "unverified"
+	}
 	if err = h.client.call(ctx, "commands/execute", map[string]any{"agentId": q.NativeSessionID, "line": line, "submittedAttachments": []any{}}, &receipt); err != nil {
 		return result, err
 	}
@@ -791,6 +837,11 @@ func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string)
 	}
 	if err = dshConfirmCommand(ctx, h.client, q.NativeSessionID, before.Cursor, name, line, receipt.CommandID, spec.recordInput, receipt.Result); err != nil {
 		return result, err
+	}
+	if goalOperation {
+		if err = dshConfirmGoalControl(ctx, h.client, q.NativeSessionID, line[len(name)+1:], goalBefore, receipt.Result); err != nil {
+			return result, err
+		}
 	}
 	result.Text = dshPublicCommandText(spec, q.NativeSessionID, receipt.Result)
 	if spec.refreshState {
@@ -810,6 +861,12 @@ func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string)
 	}
 	if err = lease.check(ctx, false); err != nil {
 		return result, err
+	}
+	if goalOperation {
+		result.Status, result.HistoryStatus = "completed", "confirmed"
+		if receipt.Result.Kind == "error" {
+			result.Status = "failed"
+		}
 	}
 	if receipt.Result.Kind == "error" {
 		return result, fmt.Errorf("DSH command failed: %s", result.Text)

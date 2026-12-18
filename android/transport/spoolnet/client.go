@@ -205,7 +205,7 @@ func (c *Client) requestWithHTTP(ctx context.Context, client *http.Client, metho
 	}
 	req.Header.Set("Origin", c.origin.String())
 	req.Header.Set("X-UI-Language", language)
-	req.Header.Set("X-Spool-Client-Capabilities", "agent-profiles-v1, dsh-native-v1, dsh-compact-v1")
+	req.Header.Set("X-Spool-Client-Capabilities", "agent-profiles-v1, dsh-native-v1, dsh-compact-v1, dsh-goal-v1")
 	req.Header.Set("Accept", "application/json")
 	if strings.HasPrefix(path, "/api/chats/") {
 		req.Header.Set("X-Tool-Details", "lazy")

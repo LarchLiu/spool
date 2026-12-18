@@ -14,6 +14,8 @@ type dshCompactRunner interface {
 	DSHCompact(context.Context, agent.AgentRequest, string, func()) (agent.DSHCommandResult, error)
 }
 
+type dshOperationRun func(context.Context, agent.AgentRequest, string, func()) (agent.DSHCommandResult, error)
+
 // 回执和活动身份从同一锁保护的状态读取，避免完成时出现两者都缺失的快照。
 func (a *App) setCommandSnapshot(chat *chatmodel.Session) {
 	a.queueMu.Lock()
@@ -33,10 +35,11 @@ func (a *App) notifyCommandChange(chatID string) {
 	}
 }
 
-func (a *App) dshCompactResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, identity authIdentity, command string) {
-	runner, ok := a.store.dshRunner().(dshCompactRunner)
+// Operation admission, ownership, publication and Stop are shared. Native
+// completion/cancellation remains specific to the command's runner.
+func (a *App) dshOperationResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, identity authIdentity, command string) {
 	directory, directoryOK := a.store.dshRunner().(dshCommandRunner)
-	if !ok || !directoryOK {
+	if !directoryOK {
 		apiError(w, http.StatusConflict, "DeepSeek Harness maintenance is unavailable")
 		return
 	}
@@ -54,19 +57,31 @@ func (a *App) dshCompactResponse(w http.ResponseWriter, r *http.Request, chat ch
 		return
 	}
 	input := chatmodel.ParseSlashCommand(command)
-	matched := false
-	for _, definition := range commands {
-		if definition.Name == input.Name {
-			matched = definition.ExecutionMode == "operation" && definition.ArgumentPolicy == "none"
-		}
-		for _, alias := range definition.Aliases {
-			if alias == input.Name {
-				matched = definition.ExecutionMode == "operation" && definition.ArgumentPolicy == "none"
-			}
-		}
+	definition, matched := chatmodel.FindSlashCommand(commands, input.Name)
+	if !matched || definition.ExecutionMode != "operation" || definition.Kind != "control" || definition.Scope != "native" || !definition.Builtin {
+		apiError(w, http.StatusBadRequest, "Unsupported native command operation")
+		return
 	}
-	if !matched || input.Arguments != "" {
-		apiError(w, http.StatusBadRequest, "This command accepts no arguments and requires an operation")
+	var run dshOperationRun
+	kind, accepted, fallback := "", "Context compaction accepted.", "Context compaction result is unknown; the native history may have changed."
+	switch definition.ArgumentPolicy {
+	case "none":
+		runner, ok := a.store.dshRunner().(dshCompactRunner)
+		if !ok || !clientDSHCompact(r) || input.Arguments != "" {
+			apiError(w, http.StatusBadRequest, "This command accepts no arguments and requires an operation")
+			return
+		}
+		run = runner.DSHCompact
+	case "goal_control":
+		runner, ok := a.store.dshRunner().(dshGoalRunner)
+		if !ok || !clientDSHGoal(r) || agent.ValidateDSHGoalControl(command) != nil {
+			apiError(w, http.StatusBadRequest, agent.DSHGoalControlOnly)
+			return
+		}
+		kind, accepted, fallback = "goal", "Goal control accepted.", "Goal control outcome is unknown. Reload this chat before trying again."
+		run = runner.DSHGoal
+	default:
+		apiError(w, http.StatusBadRequest, "Unsupported native command operation")
 		return
 	}
 	a.turnMu.Lock()
@@ -82,7 +97,7 @@ func (a *App) dshCompactResponse(w http.ResponseWriter, r *http.Request, chat ch
 		apiError(w, http.StatusConflict, "DeepSeek Harness native session is busy")
 		return
 	}
-	operation := chatmodel.CommandOperation{ID: chatmodel.NewID(), Command: command, Status: "preparing", StartedAt: time.Now().UnixMilli()}
+	operation := chatmodel.CommandOperation{ID: chatmodel.NewID(), Kind: kind, Command: command, Status: "preparing", StartedAt: time.Now().UnixMilli()}
 	parent, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	ctx, control := a.registerTurn(parent, chat.ID, "command:"+operation.ID)
 	a.queueMu.Lock()
@@ -94,11 +109,11 @@ func (a *App) dshCompactResponse(w http.ResponseWriter, r *http.Request, chat ch
 	a.turns.Add(1)
 	a.turnMu.Unlock()
 	a.notifyCommandChange(chat.ID)
-	go a.runDSHCompact(ctx, cancel, control, release, request, runner, operation)
-	apiJSON(w, http.StatusAccepted, map[string]any{"message": "Context compaction accepted.", "operation": operation})
+	go a.runDSHOperation(ctx, cancel, control, release, request, run, operation, fallback)
+	apiJSON(w, http.StatusAccepted, map[string]any{"message": accepted, "operation": operation})
 }
 
-func (a *App) runDSHCompact(ctx context.Context, cancel context.CancelFunc, control *turnControl, release func(), request agent.AgentRequest, runner dshCompactRunner, operation chatmodel.CommandOperation) {
+func (a *App) runDSHOperation(ctx context.Context, cancel context.CancelFunc, control *turnControl, release func(), request agent.AgentRequest, run dshOperationRun, operation chatmodel.CommandOperation, fallback string) {
 	defer a.turns.Done()
 	defer cancel()
 	defer a.releaseTurn(request.ChatID, control)
@@ -122,7 +137,7 @@ func (a *App) runDSHCompact(ctx context.Context, cancel context.CancelFunc, cont
 			}
 		}
 	}()
-	result, err := runner.DSHCompact(ctx, request, operation.Command, func() {
+	result, err := run(ctx, request, operation.Command, func() {
 		a.turnMu.Lock()
 		a.queueMu.Lock()
 		if current, exists := a.commandOperations[request.ChatID]; exists && current.ID == operation.ID && current.Status == "preparing" && a.activeTurns[request.ChatID] == control {
@@ -147,13 +162,13 @@ func (a *App) runDSHCompact(ctx context.Context, cancel context.CancelFunc, cont
 		result.HistoryStatus = "unverified"
 	}
 	if result.Text == "" {
-		result.Text = "Context compaction result is unknown; the native history may have changed."
+		result.Text = fallback
 	}
 	// 同一临界区发布终态并清除活动身份；操作槽仍保留到所有收尾完成。
 	a.turnMu.Lock()
 	a.queueMu.Lock()
 	if current, exists := a.commandOperations[request.ChatID]; exists && current.ID == operation.ID && a.activeTurns[request.ChatID] == control {
-		a.appendCommandResultLocked(request.ChatID, chatmodel.CommandResult{ID: operation.ID, Command: operation.Command, Message: result.Text, Status: result.Status, HistoryStatus: result.HistoryStatus, CreatedAt: time.Now().UnixMilli()})
+		a.appendCommandResultLocked(request.ChatID, chatmodel.CommandResult{ID: operation.ID, Kind: operation.Kind, Command: operation.Command, Message: result.Text, Status: result.Status, HistoryStatus: result.HistoryStatus, CreatedAt: time.Now().UnixMilli()})
 		delete(a.commandOperations, request.ChatID)
 	}
 	a.queueMu.Unlock()
@@ -171,6 +186,12 @@ func (a *App) stopCommandOperation(w http.ResponseWriter, r *http.Request, chat 
 	control := a.activeTurns[chat.ID]
 	a.queueMu.Lock()
 	operation, exists := a.commandOperations[chat.ID]
+	if exists && operation.ID == id && (operation.Kind == "goal" && !clientDSHGoal(r) || operation.Kind == "" && !clientDSHCompact(r)) {
+		a.queueMu.Unlock()
+		a.turnMu.Unlock()
+		apiError(w, http.StatusBadRequest, "Unsupported native command operation")
+		return
+	}
 	if control == nil || control.id != "command:"+id || !exists || operation.ID != id {
 		finished := false
 		for _, result := range a.commandResults[chat.ID] {

@@ -69,15 +69,13 @@ func (a *App) dshCommandRequest(chat chatmodel.Session, identity *authIdentity, 
 func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, projectID, plugin string) {
 	varyAgentProfiles(w)
 	catalog := func(commands []chatmodel.SlashCommand, ready bool) {
-		if !clientDSHCompact(r) {
-			filtered := make([]chatmodel.SlashCommand, 0, len(commands))
-			for _, command := range commands {
-				if command.ExecutionMode != "operation" {
-					filtered = append(filtered, command)
-				}
+		filtered := make([]chatmodel.SlashCommand, 0, len(commands))
+		for _, command := range commands {
+			if command.ExecutionMode == "" || command.ExecutionMode == "operation" && (command.ArgumentPolicy == "none" && clientDSHCompact(r) || command.ArgumentPolicy == "goal_control" && clientDSHGoal(r)) {
+				filtered = append(filtered, command)
 			}
-			commands = filtered
 		}
+		commands = filtered
 		if commands == nil {
 			commands = []chatmodel.SlashCommand{}
 		}
@@ -179,11 +177,11 @@ func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat ch
 		return
 	}
 	if input.ExecutionMode != "" {
-		if input.ExecutionMode != "operation" || !clientDSHCompact(r) {
+		if input.ExecutionMode != "operation" || !(clientDSHCompact(r) || clientDSHGoal(r)) {
 			apiError(w, http.StatusBadRequest, "Unsupported native command execution mode")
 			return
 		}
-		a.dshCompactResponse(w, r, chat, identity, strings.TrimSpace(input.Command))
+		a.dshOperationResponse(w, r, chat, identity, strings.TrimSpace(input.Command))
 		return
 	}
 	runner, ok := a.store.dshRunner().(dshCommandRunner)

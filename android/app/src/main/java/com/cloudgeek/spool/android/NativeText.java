@@ -251,6 +251,7 @@ final class NativeText {
             case "Current document": return "当前文档";
             case "Current source file. It may differ from the Wiki source baseline.": return "当前源码文件，可能与 Wiki 的源码基线不同。";
             case "Current version: {version}": return "当前版本：{version}";
+            case "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.": return "DSH 目标目前支持查看、清除和暂停。创建、编辑或恢复模型工作尚不可用。";
             case "DSH history is incomplete": return "DSH 历史不完整";
             case "DSH history is unavailable": return "DSH 历史不可用";
             case "DSH history source is incomplete": return "DSH 历史来源不完整";
@@ -394,6 +395,11 @@ final class NativeText {
             case "Goal": return "目标";
             case "Goal commands do not accept attachments": return "目标指令不支持附件";
             case "Goal conditions must be at most 4000 characters": return "目标条件最多 4000 个字符";
+            case "Goal control completed.": return "目标控制已完成。";
+            case "Goal control failed.": return "目标控制失败。";
+            case "Goal control outcome is unknown. Reload this chat before trying again.": return "目标控制结果未知。再次尝试前请重新加载此聊天。";
+            case "Goal control stopped before execution.": return "目标控制已在执行前停止。";
+            case "Goal history could not be confirmed. Reload this chat to check its native history.": return "无法确认目标历史。请重新加载此聊天以检查原生历史。";
             case "Group by": return "分组依据";
             case "Group chat": return "群聊";
             case "Group message": return "群聊消息";
@@ -419,18 +425,18 @@ final class NativeText {
             case "Information": return "信息";
             case "Install ASR locally before enabling voice input.": return "请先在本机安装语音识别组件后再启用语音输入。";
             case "Install plugin": return "安装插件";
-            case "Install speech recognition before installing dialogue resources.": return "请先安装语音识别组件，再安装对话稿资源。";
-            case "Install update": return "安装更新";
-            case "Install voxl locally before enabling remote desktop.": return "请先在服务本机安装 voxl，再启用远程桌面。";
-            case "Interrupted": return "已中断";
-            case "Invalid Agent Library catalog": return "Agent 资源库目录无效";
-            case "Invalid DSH session ID": return "DSH 会话标识无效";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Install speech recognition before installing dialogue resources.": return "请先安装语音识别组件，再安装对话稿资源。";
+            case "Install update": return "安装更新";
+            case "Install voxl locally before enabling remote desktop.": return "请先在服务本机安装 voxl，再启用远程桌面。";
+            case "Interrupted": return "已中断";
+            case "Invalid Agent Library catalog": return "Agent 资源库目录无效";
+            case "Invalid DSH session ID": return "DSH 会话标识无效";
             case "Invalid dialogue speaker names": return "对话稿人物姓名无效";
             case "Invalid file upload": return "无效的文件上传";
             case "Invalid history cursor": return "历史分页位置无效";
@@ -516,7 +522,10 @@ final class NativeText {
             case "Move up": return "上移";
             case "Name": return "名称";
             case "Native": return "原生";
+            case "Native command may have started. Reload this chat to check before trying again.": return "原生命令可能已开始。再次尝试前，请重新加载此聊天以确认。";
+            case "Native command outcome is unknown.": return "原生命令结果未知。";
             case "Native history": return "原生历史";
+            case "Native history could not be confirmed. Reload this chat to check its native history.": return "无法确认原生历史。请重新加载此聊天以检查。";
             case "Native history is unavailable": return "原生历史不可用";
             case "Native history is waiting to sync": return "原生历史等待同步";
             case "Native history · Read only": return "原生历史 · 只读";
@@ -622,21 +631,23 @@ final class NativeText {
             case "Prepare a project first.": return "先准备一个项目。";
             case "Prepare agent": return "准备 Agent";
             case "Prepare creates or resumes an agent session.": return "准备会创建或恢复 Agent 会话。";
-            case "Prepare this chat's Agent before using native commands.": return "请先准备此聊天的 Agent，再使用原生命令。";
-            case "Preparing Agent…": return "正在准备 Agent…";
-            case "Preparing device identity…": return "正在生成设备身份…";
-            case "Preparing to compact context…": return "正在准备压缩上下文…";
-            case "Preview": return "预览";
-            case "Preview truncated. Download the full file to see all content.": return "预览内容已截断，下载文件可查看完整内容。";
-            case "Preview {name}": return "预览 {name}";
-            case "Previous page": return "上一页";
-            case "Previous revision in this task": return "上次修订版本";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Prepare this chat's Agent before using native commands.": return "请先准备此聊天的 Agent，再使用原生命令。";
+            case "Preparing Agent…": return "正在准备 Agent…";
+            case "Preparing device identity…": return "正在生成设备身份…";
+            case "Preparing goal control…": return "正在准备目标控制…";
+            case "Preparing native command…": return "正在准备原生命令…";
+            case "Preparing to compact context…": return "正在准备压缩上下文…";
+            case "Preview": return "预览";
+            case "Preview truncated. Download the full file to see all content.": return "预览内容已截断，下载文件可查看完整内容。";
+            case "Preview {name}": return "预览 {name}";
+            case "Previous page": return "上一页";
+            case "Previous revision in this task": return "上次修订版本";
             case "Previous rows": return "上一组行";
             case "Priority": return "优先级";
             case "Private message": return "私聊消息";
@@ -739,6 +750,7 @@ final class NativeText {
             case "Rules to remove": return "要移除的规则";
             case "Run locally. Pick up anytime.": return "本地执行，随时继续";
             case "Running": return "运行中";
+            case "Running goal control…": return "正在执行目标控制…";
             case "Save": return "保存";
             case "Save avatar": return "保存头像";
             case "Save current view": return "保存当前视图";
@@ -779,6 +791,7 @@ final class NativeText {
             case "Session directory": return "会话目录";
             case "Session directory is unavailable": return "会话目录已不可用";
             case "Set a goal to keep pursuing": return "设置一个持续推进的目标";
+            case "Set or view the goal for a long-running task": return "查看、暂停或清除原生目标";
             case "Settings": return "设置";
             case "Share this phone": return "共享这部手机";
             case "Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone.": return "通过无线调试把这部手机共享给服务器上的 adb，让那里的 agent 可以在手机上安装和调试应用。共享期间，服务器及其上的所有 agent 和程序都能控制这部手机。";
@@ -824,9 +837,16 @@ final class NativeText {
             case "Stop response": return "停止回复";
             case "Stop sharing": return "停止共享";
             case "Stop turn": return "停止本轮";
+            default: return null;
+        }
+    }
+
+    private static String chinese4(String key) {
+        switch (key) {
             case "Stopped": return "已停止";
             case "Stopped by {name}": return "{name} 停止了响应";
             case "Stopping context compaction…": return "正在停止上下文压缩…";
+            case "Stopping goal control…": return "正在停止目标控制…";
             case "Stopping…": return "正在停止…";
             case "Superseded": return "已被后续要求替代";
             case "Switch directory": return "切换目录";
@@ -837,12 +857,6 @@ final class NativeText {
             case "System": return "系统";
             case "System: delegated tasks finished; continuing the assignment": return "系统：委派任务已完成，继续处理原任务";
             case "Table": return "表格";
-            default: return null;
-        }
-    }
-
-    private static String chinese4(String key) {
-        switch (key) {
             case "Tailscale": return "Tailscale";
             case "Tailscale HTTPS address": return "Tailscale HTTPS 地址";
             case "Text preview unavailable": return "无法预览文本";
@@ -948,6 +962,7 @@ final class NativeText {
             case "Use my name": return "根据名字自动生成";
             case "Use result as context": return "将结果用作上下文";
             case "Use the account created by your desktop administrator.": return "使用桌面管理员为你创建的账号。";
+            case "Use the native DSH command endpoint for goal controls": return "请通过 DSH 原生命令入口操作目标";
             case "Used tool": return "使用工具";
             case "Used tools": return "使用工具";
             case "Used {tool}": return "使用 {tool}";
@@ -1008,6 +1023,7 @@ final class NativeText {
             case "Your project, documented.": return "从文档，理解整个项目。";
             case "Zoom in": return "放大";
             case "Zoom out": return "缩小";
+            case "[clear|pause]": return "[clear|pause]";
             case "[preset]": return "[预设]";
             case "adb is not installed on the server.": return "服务器上没有安装 adb。";
             case "agent service is stopping": return "agent 服务正在停止";
@@ -1027,6 +1043,12 @@ final class NativeText {
             case "meetings.approvalSpeakerCount": return "请求的说话人数：{value}";
             case "meetings.approvalSpeakerNames": return "显示名称（按首次发言顺序）：{value}";
             case "meetings.archive": return "会议档案";
+            default: return null;
+        }
+    }
+
+    private static String chinese5(String key) {
+        switch (key) {
             case "meetings.asrUnavailable": return "开始录音需要服务器语音识别可用。";
             case "meetings.audioError": return "无法播放该录音。";
             case "meetings.captureResumeLimit": return "本地录音空间不足，录音保持暂停。释放空间后可继续录音。";
@@ -1043,12 +1065,6 @@ final class NativeText {
             case "meetings.dialogueEmpty": return "未生成对话片段。";
             case "meetings.dialogueFailed": return "无法生成对话稿。";
             case "meetings.dialogueGenerate": return "生成对话稿";
-            default: return null;
-        }
-    }
-
-    private static String chinese5(String key) {
-        switch (key) {
             case "meetings.dialogueIdle": return "生成一份独立标注说话人的对话稿，不会修改原始转录。";
             case "meetings.dialogueLoadMore": return "加载更多对话片段";
             case "meetings.dialogueOverlap": return "多人同时说话";
@@ -1410,6 +1426,7 @@ final class NativeText {
             case "Current document": return "現在のドキュメント";
             case "Current source file. It may differ from the Wiki source baseline.": return "現在のソースファイルです。Wiki のソース基準とは異なる場合があります。";
             case "Current version: {version}": return "バージョン：{version}";
+            case "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.": return "DSH の目標は現在、表示・解除・一時停止に対応しています。モデル作業の作成・編集・再開はまだ利用できません。";
             case "DSH history is incomplete": return "DSH の履歴が不完全です";
             case "DSH history is unavailable": return "DSH の履歴を利用できません";
             case "DSH history source is incomplete": return "DSH の履歴の参照元が不完全です";
@@ -1553,6 +1570,11 @@ final class NativeText {
             case "Goal": return "目標";
             case "Goal commands do not accept attachments": return "目標コマンドに添付ファイルは使用できません";
             case "Goal conditions must be at most 4000 characters": return "目標条件は 4000 文字以内で入力してください";
+            case "Goal control completed.": return "目標の操作が完了しました。";
+            case "Goal control failed.": return "目標の操作に失敗しました。";
+            case "Goal control outcome is unknown. Reload this chat before trying again.": return "目標の操作結果が不明です。再試行する前にチャットを再読み込みしてください。";
+            case "Goal control stopped before execution.": return "目標の操作を実行前に停止しました。";
+            case "Goal history could not be confirmed. Reload this chat to check its native history.": return "目標の履歴を確認できません。チャットを再読み込みしてネイティブ履歴を確認してください。";
             case "Group by": return "グループ化";
             case "Group chat": return "グループチャット";
             case "Group message": return "グループメッセージ";
@@ -1578,18 +1600,18 @@ final class NativeText {
             case "Information": return "情報";
             case "Install ASR locally before enabling voice input.": return "音声入力を有効にする前に、ローカルに音声認識をインストールしてください。";
             case "Install plugin": return "プラグインをインストール";
-            case "Install speech recognition before installing dialogue resources.": return "対話稿用リソースをインストールする前に、音声認識をインストールしてください。";
-            case "Install update": return "更新をインストール";
-            case "Install voxl locally before enabling remote desktop.": return "リモートデスクトップを有効にする前に、ホストに voxl をインストールしてください。";
-            case "Interrupted": return "中断";
-            case "Invalid Agent Library catalog": return "Agent ライブラリのカタログが無効です";
-            case "Invalid DSH session ID": return "DSH のセッション ID が無効です";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Install speech recognition before installing dialogue resources.": return "対話稿用リソースをインストールする前に、音声認識をインストールしてください。";
+            case "Install update": return "更新をインストール";
+            case "Install voxl locally before enabling remote desktop.": return "リモートデスクトップを有効にする前に、ホストに voxl をインストールしてください。";
+            case "Interrupted": return "中断";
+            case "Invalid Agent Library catalog": return "Agent ライブラリのカタログが無効です";
+            case "Invalid DSH session ID": return "DSH のセッション ID が無効です";
             case "Invalid dialogue speaker names": return "対話稿の話者名が無効です";
             case "Invalid file upload": return "無効なファイルアップロードです";
             case "Invalid history cursor": return "履歴のページ位置が無効です";
@@ -1675,7 +1697,10 @@ final class NativeText {
             case "Move up": return "上へ移動";
             case "Name": return "名前";
             case "Native": return "ネイティブ";
+            case "Native command may have started. Reload this chat to check before trying again.": return "ネイティブコマンドが開始された可能性があります。再試行する前にチャットを再読み込みして確認してください。";
+            case "Native command outcome is unknown.": return "ネイティブコマンドの結果が不明です。";
             case "Native history": return "ネイティブ履歴";
+            case "Native history could not be confirmed. Reload this chat to check its native history.": return "ネイティブ履歴を確認できません。チャットを再読み込みして確認してください。";
             case "Native history is unavailable": return "ネイティブ履歴を利用できません";
             case "Native history is waiting to sync": return "ネイティブ履歴の同期待ちです";
             case "Native history · Read only": return "ネイティブ履歴 · 読み取り専用";
@@ -1781,21 +1806,23 @@ final class NativeText {
             case "Prepare a project first.": return "まずプロジェクトを準備しましょう。";
             case "Prepare agent": return "Agent を準備";
             case "Prepare creates or resumes an agent session.": return "準備すると Agent セッションを作成または再開します。";
-            case "Prepare this chat's Agent before using native commands.": return "ネイティブコマンドを使う前に、このチャットの Agent を準備してください。";
-            case "Preparing Agent…": return "Agent を準備中…";
-            case "Preparing device identity…": return "端末の識別情報を準備中…";
-            case "Preparing to compact context…": return "コンテキストの圧縮を準備中…";
-            case "Preview": return "プレビュー";
-            case "Preview truncated. Download the full file to see all content.": return "プレビューは省略されています。全体はダウンロードして確認してください。";
-            case "Preview {name}": return "{name}をプレビュー";
-            case "Previous page": return "前のページ";
-            case "Previous revision in this task": return "このタスクの前回の改訂バージョン";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Prepare this chat's Agent before using native commands.": return "ネイティブコマンドを使う前に、このチャットの Agent を準備してください。";
+            case "Preparing Agent…": return "Agent を準備中…";
+            case "Preparing device identity…": return "端末の識別情報を準備中…";
+            case "Preparing goal control…": return "目標の操作を準備中…";
+            case "Preparing native command…": return "ネイティブコマンドを準備中…";
+            case "Preparing to compact context…": return "コンテキストの圧縮を準備中…";
+            case "Preview": return "プレビュー";
+            case "Preview truncated. Download the full file to see all content.": return "プレビューは省略されています。全体はダウンロードして確認してください。";
+            case "Preview {name}": return "{name}をプレビュー";
+            case "Previous page": return "前のページ";
+            case "Previous revision in this task": return "このタスクの前回の改訂バージョン";
             case "Previous rows": return "前の行";
             case "Priority": return "優先度";
             case "Private message": return "プライベートメッセージを入力";
@@ -1898,6 +1925,7 @@ final class NativeText {
             case "Rules to remove": return "削除するルール";
             case "Run locally. Pick up anytime.": return "ローカルで実行、いつでも再開";
             case "Running": return "実行中";
+            case "Running goal control…": return "目標を操作中…";
             case "Save": return "保存";
             case "Save avatar": return "アバターを保存";
             case "Save current view": return "現在のビューを保存";
@@ -1938,6 +1966,7 @@ final class NativeText {
             case "Session directory": return "セッションディレクトリ";
             case "Session directory is unavailable": return "セッションディレクトリを利用できません";
             case "Set a goal to keep pursuing": return "継続して取り組む目標を設定";
+            case "Set or view the goal for a long-running task": return "ネイティブの目標を表示・一時停止・解除";
             case "Settings": return "設定";
             case "Share this phone": return "このスマートフォンを共有";
             case "Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone.": return "ワイヤレスデバッグを使ってこのスマートフォンをサーバーの adb と共有し、サーバー上のエージェントがアプリをインストール・デバッグできるようにします。共有中は、サーバーとその上のすべてのエージェントやプログラムがこのスマートフォンを操作できます。";
@@ -1983,9 +2012,16 @@ final class NativeText {
             case "Stop response": return "応答を停止";
             case "Stop sharing": return "共有を停止";
             case "Stop turn": return "ターンを停止";
+            default: return null;
+        }
+    }
+
+    private static String japanese4(String key) {
+        switch (key) {
             case "Stopped": return "停止中";
             case "Stopped by {name}": return "{name} が応答を停止しました";
             case "Stopping context compaction…": return "コンテキストの圧縮を停止中…";
+            case "Stopping goal control…": return "目標の操作を停止中…";
             case "Stopping…": return "停止しています…";
             case "Superseded": return "後続の要望で置き換え";
             case "Switch directory": return "ディレクトリを切り替え";
@@ -1996,12 +2032,6 @@ final class NativeText {
             case "System": return "システム";
             case "System: delegated tasks finished; continuing the assignment": return "システム：委任タスクが完了し、元の作業を続行します";
             case "Table": return "テーブル";
-            default: return null;
-        }
-    }
-
-    private static String japanese4(String key) {
-        switch (key) {
             case "Tailscale": return "Tailscale";
             case "Tailscale HTTPS address": return "Tailscale HTTPSアドレス";
             case "Text preview unavailable": return "テキストをプレビューできません";
@@ -2107,6 +2137,7 @@ final class NativeText {
             case "Use my name": return "名前から自動生成";
             case "Use result as context": return "結果をコンテキストに使用";
             case "Use the account created by your desktop administrator.": return "デスクトップ管理者が作成したアカウントを使用します。";
+            case "Use the native DSH command endpoint for goal controls": return "DSH のネイティブコマンドから目標を操作してください";
             case "Used tool": return "ツールを使用";
             case "Used tools": return "ツールを使用";
             case "Used {tool}": return "{tool} を使用";
@@ -2167,6 +2198,7 @@ final class NativeText {
             case "Your project, documented.": return "ドキュメントから、プロジェクトを理解する。";
             case "Zoom in": return "拡大";
             case "Zoom out": return "縮小";
+            case "[clear|pause]": return "[clear|pause]";
             case "[preset]": return "[プリセット]";
             case "adb is not installed on the server.": return "サーバーに adb がインストールされていません。";
             case "agent service is stopping": return "エージェントサービスを停止中です";
@@ -2186,6 +2218,12 @@ final class NativeText {
             case "meetings.approvalSpeakerCount": return "指定した話者数：{value}";
             case "meetings.approvalSpeakerNames": return "表示名（最初に発言した順）：{value}";
             case "meetings.archive": return "会議アーカイブ";
+            default: return null;
+        }
+    }
+
+    private static String japanese5(String key) {
+        switch (key) {
             case "meetings.asrUnavailable": return "録音の開始にはサーバーの文字起こし機能が必要です。";
             case "meetings.audioError": return "録音を再生できませんでした。";
             case "meetings.captureResumeLimit": return "端末の空き容量が足りないため、録音は一時停止したままです。空きができたら再開できます。";
@@ -2202,12 +2240,6 @@ final class NativeText {
             case "meetings.dialogueEmpty": return "対話の区間は生成されませんでした。";
             case "meetings.dialogueFailed": return "対話稿を生成できませんでした。";
             case "meetings.dialogueGenerate": return "対話稿を生成";
-            default: return null;
-        }
-    }
-
-    private static String japanese5(String key) {
-        switch (key) {
             case "meetings.dialogueIdle": return "話者を区別した対話稿を別に生成します。元の文字起こしは変更されません。";
             case "meetings.dialogueLoadMore": return "さらに対話の区間を読み込む";
             case "meetings.dialogueOverlap": return "発話の重なり";
@@ -2333,6 +2365,7 @@ final class NativeText {
     private static String english0(String key) {
         switch (key) {
             case "Host administration request: {details}": return "Host administration request:\n{details}";
+            case "Set or view the goal for a long-running task": return "View, pause or clear the native goal";
             case "Switch the permission preset (sandbox mode + approval policy)": return "View or switch the permission preset (sandbox mode + approval policy)";
             case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "The complete transcript exceeded the notes processing limit and was not sent";
             case "The server rejected this meeting recording": return "The server rejected this meeting recording.";

@@ -175,6 +175,7 @@ type Session struct {
 
 // CommandOperation 是进程内维护操作，不属于模型回合或原生历史。
 type CommandOperation struct {
+	Kind      string `json:"kind,omitempty"`
 	ID        string `json:"id"`
 	Command   string `json:"command"`
 	Status    string `json:"status"`
@@ -182,6 +183,7 @@ type CommandOperation struct {
 }
 
 type CommandResult struct {
+	Kind            string `json:"kind,omitempty"`
 	Status          string `json:"status,omitempty"`
 	HistoryStatus   string `json:"history_status,omitempty"`
 	ID              string `json:"id"`

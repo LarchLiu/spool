@@ -1721,7 +1721,7 @@ function App() {
       (!latest || latest.id === id && snapshot.updated_at >= latest.updated_at) &&
       !activeCommandOperation(reconcile(latest?.id === id ? latest : null, snapshot))) {
       setPendingCompact(previous => previous?.key === dshPrepareKey && previous.unknown ? null : previous);
-      setCommandNotice({ chatID: id, project, text: t("Context compaction outcome is unknown.") });
+      setCommandNotice({ chatID: id, project, text: t("Native command outcome is unknown.") });
     }
   }
   const dshPreparing = dshPrepareStatus.key === dshPrepareKey && dshPrepareStatus.pending;
@@ -4242,12 +4242,12 @@ function App() {
           )}
           {commandOperation && <CommandNotice text={`${commandOperation.command}\n${t(dshOperationStatus(commandOperation))}`} />}
           {compactPending?.unknown && <div role="status" className="native-history-notice">
-            {t("Context compaction may have started. Reload this chat to check before trying again.")}
+            {t("Native command may have started. Reload this chat to check before trying again.")}
             <button type="button" onClick={() => void reloadCommandChat(undefined, true).catch(fail)}>{t("Reload")}</button>
           </div>}
           {compactHistoryError?.key === dshPrepareKey && compactHistoryError.results === compactResultKey &&
             <div role="status" className="native-history-notice">
-              {t("Compacted history could not be confirmed. Reload this chat to check its native history.")}
+              {t("Native history could not be confirmed. Reload this chat to check its native history.")}
               <button type="button" onClick={() => void reloadCommandChat().catch(fail)}>{t("Reload")}</button>
             </div>}
           <CommandResults results={chat?.id === chatID ? chat.backend === "deepseek-harness"
@@ -4314,7 +4314,7 @@ function App() {
                   disabled: compactBusy || posting || agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || !!agentConfig.invalidDraftIDs.length,
                   onPrepare: retryDSHCommands } : undefined}
                 message={backend !== "deepseek-harness" ? undefined : commandOperation ? t(dshOperationStatus(commandOperation)) : compactPending ?
-                  t("Context compaction may have started. Reload this chat to check before trying again.") : dshPreparing || dshNeedsPreparation && !dshPreparationRetry || dshCommands.loading ? t("Loading agent commands…") :
+                  t("Native command may have started. Reload this chat to check before trying again.") : dshPreparing || dshNeedsPreparation && !dshPreparationRetry || dshCommands.loading ? t("Loading agent commands…") :
                   dshCommands.error || dshPreparationRetry ? t("Could not load agent commands. Please retry.") :
                   dshCapabilities?.commands !== true && dshCapabilities?.native_skills !== true ? t("This server does not provide an agent command catalog. Update Spool on the server.") :
                   !chat?.native_history?.source_id ? t("Prepare this chat's Agent before using native commands.") : undefined}

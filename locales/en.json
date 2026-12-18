@@ -2180,5 +2180,21 @@
   "No related chats": "No related chats",
   "Open chat": "Open chat",
   "Remove reference to {thread}": "Remove reference to {thread}",
-  "Unable to load threads": "Unable to load threads"
+  "Unable to load threads": "Unable to load threads",
+  "[clear|pause]": "[clear|pause]",
+  "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.": "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.",
+  "Preparing goal control…": "Preparing goal control…",
+  "Running goal control…": "Running goal control…",
+  "Stopping goal control…": "Stopping goal control…",
+  "Goal control completed.": "Goal control completed.",
+  "Goal control failed.": "Goal control failed.",
+  "Goal control stopped before execution.": "Goal control stopped before execution.",
+  "Goal control outcome is unknown. Reload this chat before trying again.": "Goal control outcome is unknown. Reload this chat before trying again.",
+  "Goal history could not be confirmed. Reload this chat to check its native history.": "Goal history could not be confirmed. Reload this chat to check its native history.",
+  "Preparing native command…": "Preparing native command…",
+  "Native command may have started. Reload this chat to check before trying again.": "Native command may have started. Reload this chat to check before trying again.",
+  "Native command outcome is unknown.": "Native command outcome is unknown.",
+  "Native history could not be confirmed. Reload this chat to check its native history.": "Native history could not be confirmed. Reload this chat to check its native history.",
+  "Set or view the goal for a long-running task": "View, pause or clear the native goal",
+  "Use the native DSH command endpoint for goal controls": "Use the native DSH command endpoint for goal controls"
 }

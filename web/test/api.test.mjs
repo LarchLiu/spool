@@ -10,13 +10,14 @@ test("API 通过 header 协商公共 Agent 身份，不向旧 JSON 请求注入�
   globalThis.fetch = async (url, options) => { requests.push(options); return Response.json({}); };
   await api("/chats", { project_id: "project", backend: "codex" });
   await api("/chats/chat/agent/config", { config_options: { thinking: false } });
-  assert.equal(requests[0].headers["X-Spool-Client-Capabilities"], "agent-profiles-v1, dsh-native-v1, dsh-compact-v1");
+  assert.equal(requests[0].headers["X-Spool-Client-Capabilities"], "agent-profiles-v1, dsh-native-v1, dsh-compact-v1, dsh-goal-v1");
   assert.deepEqual(JSON.parse(requests[0].body), { project_id: "project", backend: "codex" });
   assert.deepEqual(JSON.parse(requests[1].body), { config_options: { thinking: false } });
   for (const path of ["https://fixture.invalid/api/chats/chat/events?agent_profiles=1&dsh_native=1&tool_details=lazy",
     "wss://fixture.invalid/api/events?agent_profiles=1&dsh_native=1"]) {
     const url = dshCompactEventsURL(new URL(path));
     assert.equal(url.searchParams.get("dsh_compact"), "1");
+    assert.equal(url.searchParams.get("dsh_goal"), "1");
     assert.equal(url.searchParams.get("agent_profiles"), "1");
     assert.equal(url.searchParams.get("dsh_native"), "1");
     assert.equal(dshCompactEventsURL(url).searchParams.getAll("dsh_compact").length, 1);

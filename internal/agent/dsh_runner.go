@@ -664,6 +664,22 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	if _, _, err = projectDSHHistory(id, records); err != nil {
 		return result, err
 	}
+	// Goal work can continue without another user input. This ordinary Run
+	// does not own a goal tree, so never wake an already armed native goal.
+	// Goal state is durable; a session with no goal/change has no goal to read.
+	for _, record := range records {
+		if record.Event.Type != "goal/change" {
+			continue
+		}
+		goal, goalErr := dshReadGoal(ctx, c, id)
+		if goalErr != nil {
+			return result, goalErr
+		}
+		if goal != nil && goal.Phase == "active" && goal.Activation == "armed" {
+			return result, errors.New("DSH armed goal work requires an owned native operation")
+		}
+		break
+	}
 	if err = q.checkBeforeTranscript(ctx); err != nil {
 		return result, err
 	}

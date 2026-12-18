@@ -153,7 +153,7 @@ func (a *App) stopTurnResponse(w http.ResponseWriter, r *http.Request, chat chat
 		return
 	}
 	if input.OperationID != "" {
-		if input.TurnID != "" || !clientDSHCompact(r) {
+		if input.TurnID != "" || !(clientDSHCompact(r) || clientDSHGoal(r)) {
 			apiError(w, http.StatusBadRequest, "Specify exactly one stop target")
 			return
 		}

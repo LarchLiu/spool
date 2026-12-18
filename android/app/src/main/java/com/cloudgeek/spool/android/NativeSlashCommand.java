@@ -54,7 +54,7 @@ final class NativeSlashCommand {
     }
 
     static boolean supportedPolicy(String policy) {
-        return "none".equals(policy) || "optional_off".equals(policy) || "optional_token".equals(policy) || "required_text".equals(policy);
+        return "none".equals(policy) || "optional_off".equals(policy) || "optional_token".equals(policy) || "required_text".equals(policy) || "goal_control".equals(policy);
     }
 
     static boolean supportedExecutionMode(String mode) { return "operation".equals(mode); }
@@ -75,8 +75,15 @@ final class NativeSlashCommand {
         String trimmed = NativeGoalCommand.trim(message);
         String rawInput = trimmed.length() > slash.name.length() + 1 ? trimmed.substring(slash.name.length() + 1) : "";
         if (executionModeDeclared && (!supportedExecutionMode(executionMode) || !nativeControl)
-                || operation() && !"none".equals(argumentPolicy)) return "This command's execution mode is unsupported.";
+                || operation() && !"none".equals(argumentPolicy) && !"goal_control".equals(argumentPolicy)) return "This command's execution mode is unsupported.";
         String policy = argumentPolicy.isEmpty() ? "optional_off" : argumentPolicy;
+        if ("goal_control".equals(policy)) {
+            if (!operation()) return "This command's execution mode is unsupported.";
+            if (!rawInput.isEmpty() && rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t'
+                    || !slash.arguments.isEmpty() && !"clear".equalsIgnoreCase(slash.arguments) && !"pause".equalsIgnoreCase(slash.arguments))
+                return "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.";
+            return "";
+        }
         if ("none".equals(policy)) return slash.arguments.isEmpty() ? "" : "This command does not accept arguments.";
         if ("optional_off".equals(policy)) {
             if (!rawInput.isEmpty() && ((rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t')
@@ -222,6 +229,7 @@ final class NativeSlashCommand {
     String icon() {
         if (local) return localIcon;
         if (nativeControl) {
+            if ("goal_control".equals(argumentPolicy)) return "goal";
             if (operation()) return "minimize-2";
             if (isNativePlan()) return "lightbulb";
             return "optional_token".equals(argumentPolicy) ? "shield-check" : "command-terminal";

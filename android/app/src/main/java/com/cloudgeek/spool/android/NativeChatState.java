@@ -74,6 +74,7 @@ final class NativeChatState {
 
     static boolean validCommandOperation(JSONObject operation) {
         return operation != null && operation.optString("id").matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+                && (!operation.has("kind") || "goal".equals(operation.opt("kind")))
                 && operation.opt("command") instanceof String && !operation.optString("command").isEmpty()
                 && operation.opt("started_at") instanceof Number && operation.optLong("started_at") > 0
                 && ("preparing".equals(operation.optString("status")) || "running".equals(operation.optString("status"))
@@ -149,7 +150,18 @@ final class NativeChatState {
     }
 
     static String commandOperationStatusKey(JSONObject operation) {
-        if (operation == null) return "Context compaction outcome is unknown.";
+        if (operation == null) return "Native command outcome is unknown.";
+        if ("goal".equals(operation.optString("kind"))) {
+            switch (operation.optString("status")) {
+                case "preparing": return "Preparing goal control…";
+                case "running": return "Running goal control…";
+                case "cancelling": return "Stopping goal control…";
+                case "completed": return "Goal control completed.";
+                case "failed": return "Goal control failed.";
+                case "stopped": return "Goal control stopped before execution.";
+                default: return "Goal control outcome is unknown. Reload this chat before trying again.";
+            }
+        }
         switch (operation.optString("status")) {
             case "preparing": return "Preparing to compact context…";
             case "running": return "Compacting context…";
