@@ -14,7 +14,7 @@
 | 普通整会话 fork、指定回复 fork | 已接线 | 不包含 side fork；原生历史是正文权威 |
 | 归档／取消归档、外部会话发现／只读浏览／显式导入 | 已接线 | 不包含永久删除；Local 导入后才能继续 |
 | DSH 原生 Skills 发现与调用 | 已接线 | 原生 slash 随普通消息发送，提交前重验；不等于 Spool Library Skills |
-| DSH 原生命令 | 框架＋`/plan`、`/permission`、`/feedback` 已接线 | 无附件、无模型回合；`/compact`、`/goal`、带正文 `/plan`、`/export`、`/timeline` 尚未开放 |
+| DSH 原生命令 | 框架＋`/plan`、`/permission`、`/feedback`、`/compact` 已接线 | 均无附件；前三项为短控制，compact 为可调用摘要模型的独立维护操作；`/goal`、带正文 `/plan`、`/export`、`/timeline` 尚未开放 |
 | 运行中 steering、DSH 原生队列编辑、side fork | 未接线 | 不能据已有普通消息排队或普通 fork 宣称已支持 |
 | Spool 内置 MCP／Code Mode、Library MCP／Skills | 未接线 | 显式资源选择仍在发送前拒绝 |
 | DSH 工作流、子 Agent 产品接线、federation 委派 | 未开放完整支持 | 分项实现后再开放，不能合并解除门控 |
@@ -62,39 +62,41 @@
 | 6 | 活跃回合恢复与 pending 交互重建 | 稳定的会话、队列、交互状态机 | 不重放副作用，能够确认缺口与所有权 |
 | 独立候选 | 永久删除、原生音频、CUA、OAuth／连接器、远端 Host 等 | 各自独立契约 | 不计入当前可承诺的交付范围 |
 
-建议下一次先完成 **1A 的通用路由与低依赖命令**，再推进 2A／2B；MCP 先做批次 3 的最小隔离原型，验证通过后再接 4A／4B。1A 中会启动长任务的 goal 操作与 2A／后续生命周期工作协调，不能因共用 `commands/execute` 就全部按无模型控制处理。
+1A 的通用路由、permission／feedback 与 compact 已完成；下一次可接 **1A 剩余独立命令** 或推进 2A／2B。MCP 先做批次 3 的最小隔离原型，验证通过后再接 4A／4B。1A 中会启动长任务的 goal 操作与 2A／后续生命周期工作协调，不能因共用 `commands/execute` 就全部按无模型控制处理。
 
 ## 3. 批次 1A：补全原生命令
 
 ### 交付与拆分
 
-批次 1A 第一子批已落地按已核实 producer（`definitionId`）驱动的通用路由表、`SlashCommand.argumentPolicy` 增量响应契约、三端按命令名称／参数提示／描述／图标展示与本地参数策略校验，以及 `/plan`、`/permission`、`/feedback` 三项无模型回合控制命令。其余候选仍保持白名单门控，需逐项核实后再开放，不能移除白名单将所有注册命令原样执行。
+批次 1A 已落地按已核实 producer（`definitionId`）驱动的通用路由表、`SlashCommand.argumentPolicy` 增量响应契约、三端命令展示及参数预检，以及 `/plan`、`/permission`、`/feedback` 三项短控制命令。随后完成 `/compact` 独立子批：`executionMode="operation"`、202 接管、公开操作身份与 Stop、原生 maintenance 收敛、全终态历史刷新和三语菜单；不创建普通模型 Turn，不重放模型／权限配置。其余候选仍保持白名单门控，不能将所有注册命令原样执行。
 
 命令菜单名称、说明与参数占位提示已支持中文／英文／日文；服务端通过既有 `displayName` 发布稳定展示名，三端本地化，实际命令 token 不变。未知原生说明及 Skill 自定义名称／说明保留原文；Android 生成器显式纳入动态命令词条。补充验证通过 Agent 无过滤测试与 vet、Workspace 命令回归、Web 30 例与真实 Chrome 三语菜单，以及 Android API 26／35 两类共 108 例和 170 项生成资源一致检查。
 
-以下候选在 rc.3 发布包源码中存在注册；其中前两项已随第一子批完成接线与真实安装包验收，其余候选**仍未通过 Spool 验收**：
+以下候选在 rc.3 发布包源码中存在注册；permission／feedback 已随第一子批完成，compact 随后完成独立接线及隔离真实安装包验收，其余候选**仍未通过 Spool 验收**：
 
 | 候选 | 上游 producer／依据 | 当前状态与实施要点 |
 | --- | --- | --- |
 | `/permission [preset]` | `@deepseek-ai/dsh-permission-presets` | **已完成**（`optional_token`，`refreshState=true`）：无参数读当前预设且不重放配置；完整单行目录 key 可含内部空白；写入前 CAS 清除旧权限覆盖，失败不恢复；成功确认后回读真实权限并同步可持久化选择，三端通过完整 chat GET 与 `updated_at` 协调刷新权限按钮 |
 | `/feedback <text>` | `@deepseek-ai/dsh-command-feedback` | **已完成**（`required_text`，`recordInput=false`）：仅写本地 `feedback/record` 日志，无模型回合；确认阶段强制校验 `command/run` 无 `args`；公共回执脱敏原生 `session.id` 与 `Anonymous user` ID |
-| `/compact` | `@deepseek-ai/dsh-command-compact` | **待实施**：会调用 compaction，可能调用模型；核对耗时、取消、历史 revision、部分成功和原生摘要，不能沿用当前无模型控制的统一假设 |
+| `/compact` | `@deepseek-ai/dsh-command-compact` | **已完成**：无参数／附件，独立 202 operation 与公开 Stop 身份；原生调用仍 blocking，maintenance 可调用摘要模型；10 分钟执行与独立 10 秒取消确认；成功／失败／取消／未知均刷新权威历史，清理未确认保持写入门控；`dsh-compact-v1` 仅门控该目录项，旧端保留既有命令 |
 | `/goal` 及各子操作 | `@deepseek-ai/dsh-command-goal` | **待实施**：先区分查看、清除、编辑、暂停、恢复和目标创建；核对是否唤醒后续轮次、预算和终态；与 Spool `/goal` 路由冲突必须明确消解 |
 | `/plan <message>` 及附件 | `@deepseek-ai/dsh-plan-mode` | **待实施**：当前仅开放空参数／off；正文或附件可能改变投递行为，须独立验证并更新契约 |
 | `/export` | `@deepseek-ai/dsh-session-log-export` | **待实施**：命令回执与实际文件下载是两步；需受控下载代理、所属 chat 校验、大小限制及三端保存／分享，不把文本成功回执当成下载完成 |
 | `/timeline …` | `@deepseek-ai/dsh-timeline` 的命令注册 | **待实施（依赖门控）**：涉及文件读取和任务树导入／继续；先记录契约与依赖，放到子树／恢复能力具备后再开放，不能按无副作用控制执行 |
 
-后续子批继续按“compact”“goal／带正文的 plan”“export”独立审阅和验收；timeline 保留依赖门控。每项只有在有效目录实际存在且验证通过时才展示。
+后续子批继续按“goal／带正文的 plan”“export”独立审阅和验收；timeline 保留依赖门控。compact 已完成，但只有客户端声明专属能力、有效目录实际存在且授权／来源／空闲复核通过时才执行。202 不是完成；丢失回执只读恢复，不自动重放，操作状态不承诺跨 Spool 重启持久化。
+
+compact 子批验证通过：受影响三包 Go 普通测试、最终 Agent 全包与 Workspace DSH 定向检查／race／vet；真实 rc.3 在隔离 home 和 loopback 模型中验证空历史、超过 30 秒的摘要、原生 surface 替换、取消收敛和历史重新打开；Web 相关行为测试、typecheck、build 与 Chrome 的提交／Stop／零 Turn 历史刷新；Android transport、重新生成 AAR、相关 API 26／35 UI 与生成资产一致性。两端语音模式下 Stop 均保留可用且不丢录音／草稿。未验收外部真实模型、Desktop 原生包装或 Android 真机／APK，未替换运行中的服务；完整范围见设计文档第 13 节。
 
 ### 改动入口
 
 | 位置 | 后续子批需处理的边界 |
 | --- | --- |
-| [internal/agent/dsh_commands.go](../internal/agent/dsh_commands.go) | 已具备 `dshVerifiedCommands` 路由表与 `dshArgPolicy*`／`recordInput`／`refreshState`；`DSHCommandResult` 与 `dshConfirmCommand` 目前仍针对同步无模型控制，新增异步／模型／下载类需扩展结果与取消边界 |
-| [internal/workspace/dsh_commands.go](../internal/workspace/dsh_commands.go) | 已改为通用边界校验、透传可选 `agent_state` 与同步权限持久化；保留严格解析、授权、租约、执行前后复核和结果未知不重试 |
+| [internal/agent/dsh_commands.go](../internal/agent/dsh_commands.go)、[dsh_compact.go](../internal/agent/dsh_compact.go) | 已具备 producer 路由、短控制确认与独立 compact 执行／日志关联／maintenance 取消；后续 producer 不得绕过实时目录、来源租约和结果未知不重试 |
+| [internal/workspace/dsh_commands.go](../internal/workspace/dsh_commands.go)、[dsh_compact.go](../internal/workspace/dsh_compact.go) | 短控制保留同步权限持久化；compact 独立接管租约／执行槽／shutdown 等待，通过 Chat／SSE 发布操作和有界终态；保留严格解析、授权复核、旧端过滤与结果未知不重试 |
 | [web/src/use-dsh-commands.ts](../web/src/use-dsh-commands.ts)、[web/src/slash-command-menu.tsx](../web/src/slash-command-menu.tsx)、[web/src/main.tsx](../web/src/main.tsx) | 已消费服务端 `argumentPolicy`、安全展示原生文本，并在命令成功后 GET 完整 chat 按 `updated_at` 协调状态；后续引入新策略或下载／异步结果时按增量契约扩展 |
 | [Android NativeSlashCommand](../android/app/src/main/java/com/cloudgeek/spool/android/NativeSlashCommand.java)、[MainActivity](../android/app/src/main/java/com/cloudgeek/spool/android/MainActivity.java) | 已同步完整预设参数校验、按命令展示图标／名称／描述，并在命令成功后 GET 完整 chat 按 `updated_at` 协调状态；后续新命令类别同步保持三端一致 |
-| [internal/model/slash_command.go](../internal/model/slash_command.go)、[web/src/types.ts](../web/src/types.ts) | 已增量发布可选 `argumentPolicy`（旧服务端缺失回退 `optional_off`，未知值 fail-closed）；后续若新增异步／下载执行类别须先定义增量响应字段 |
+| [internal/model/slash_command.go](../internal/model/slash_command.go)、[web/src/types.ts](../web/src/types.ts) | 已增量发布 `argumentPolicy`、compact 的 `executionMode` 和独立 operation／终态字段；旧服务端短命令缺 policy 回退 `optional_off`，未知 policy／mode fail-closed；新请求字段仅在实际使用功能时发送 |
 
 ### 原生命令出口条件
 
@@ -252,8 +254,8 @@ git diff --check
 
 ## 12. 下一次实施的起点
 
-批次 1A 第一子批（通用命令路由框架＋`/permission`、`/feedback`）已完成。下一次默认接手项为 **1A 剩余子批（`/compact`、`/goal`／带正文 `/plan`、`/export`）** 或 **批次 2A（steering 与原生队列）**：
-- 若继续 1A：按第 3 节逐项核实 `/compact`（模型调用、耗时、取消与历史 revision）、`/goal`（子操作与 Spool `/goal` 冲突消解）或 `/export`（受控下载代理与三端保存／分享）；`/timeline` 继续保留依赖门控。
+批次 1A 第一子批（通用命令路由框架＋`/permission`、`/feedback`）及 `/compact` 独立子批已完成。下一次默认接手项为 **1A 剩余子批（`/goal`／带正文 `/plan`、`/export`）** 或 **批次 2A（steering 与原生队列）**：
+- 若继续 1A：按第 3 节逐项核实 `/goal`（子操作、长任务与 Spool `/goal` 冲突消解）或 `/export`（受控下载代理与三端保存／分享），复用 compact 已建立的操作身份／取消边界但不假设原生执行语义相同；`/timeline` 继续保留依赖门控。
 - 若转向 2A／2B：先核对 `session/prompt` 与 `session/updateQueue` 的真实投递／消费状态表（2A），或补齐 `origin:'side'` 的身份与父子关系验收（2B）。
 
 若接手目标明确为 MCP，则从批次 3 的 session 隔离原型开始，先证明隔离和撤销，再改变产品能力。本文提供后续实施范围与顺序，不要求一次执行所有批次，也不授权发布、安装插件、修改真实 Host 配置或调用外部模型。

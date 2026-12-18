@@ -84,7 +84,7 @@ func (a *App) stopTurn(chat chatmodel.Session, turnID string, user string) (chat
 		a.liveMu.Unlock()
 		latest.NativeSessionID = ""
 		latest.Queued = a.queuedMessages(chat.ID)
-		latest.CommandResults = a.chatCommandResults(chat.ID)
+		a.setCommandSnapshot(&latest)
 		a.store.setChatCapabilities(&latest, user)
 		return latest, nil
 	}
@@ -139,16 +139,25 @@ func (a *App) stopTurn(chat chatmodel.Session, turnID string, user string) (chat
 	}
 	latest.NativeSessionID = ""
 	latest.Queued = a.queuedMessages(chat.ID)
-	latest.CommandResults = a.chatCommandResults(chat.ID)
+	a.setCommandSnapshot(&latest)
 	a.store.setChatCapabilities(&latest, user)
 	return latest, nil
 }
 
 func (a *App) stopTurnResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, user string) {
 	var input struct {
-		TurnID string `json:"turn_id"`
+		TurnID      string `json:"turn_id"`
+		OperationID string `json:"operation_id,omitempty"`
 	}
 	if !decodeJSON(w, r, &input) {
+		return
+	}
+	if input.OperationID != "" {
+		if input.TurnID != "" || !clientDSHCompact(r) {
+			apiError(w, http.StatusBadRequest, "Specify exactly one stop target")
+			return
+		}
+		a.stopCommandOperation(w, r, chat, user, input.OperationID)
 		return
 	}
 	if !chatmodel.ValidID(input.TurnID) {

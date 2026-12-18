@@ -105,6 +105,7 @@ export type AgentCommand = {
   description: string;
   argumentHint?: string;
   argumentPolicy?: string;
+  executionMode?: string;
   aliases?: string[];
   builtin: boolean;
   kind: "control" | "prompt" | "client" | "skill";
@@ -399,9 +400,18 @@ export type Chat = {
   updated_at: number;
   queued_messages?: QueuedMessage[];
   command_results?: CommandResult[];
+  command_operation?: CommandOperation | null;
+};
+export type CommandOperation = {
+  id: string;
+  command: string;
+  status: "preparing" | "running" | "cancelling";
+  started_at: number;
 };
 export type CommandResult = {
   id: string;
+  status?: "completed" | "failed" | "stopped" | "unknown";
+  history_status?: "confirmed" | "unverified";
   client_message_id?: string;
   command: string;
   message: string;
@@ -436,6 +446,7 @@ export type ChatMetadata = Pick<
   | "can_delete"
   | "library_mcp_selection"
   | "command_results"
+  | "command_operation"
   | "agent_state"
   | "native_history"
   | "archived"

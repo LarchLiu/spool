@@ -66,7 +66,17 @@ func (a *App) dshCommandRequest(chat chatmodel.Session, identity *authIdentity, 
 
 // GET 只读原生 Skills 和已有命令快照，不准备、恢复或建立原生会话。
 func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, projectID, plugin string) {
+	varyAgentProfiles(w)
 	catalog := func(commands []chatmodel.SlashCommand, ready bool) {
+		if !clientDSHCompact(r) {
+			filtered := make([]chatmodel.SlashCommand, 0, len(commands))
+			for _, command := range commands {
+				if command.ExecutionMode != "operation" {
+					filtered = append(filtered, command)
+				}
+			}
+			commands = filtered
+		}
 		if commands == nil {
 			commands = []chatmodel.SlashCommand{}
 		}
@@ -145,7 +155,8 @@ func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, 
 
 func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, identity authIdentity) {
 	var input struct {
-		Command string `json:"command"`
+		Command       string `json:"command"`
+		ExecutionMode string `json:"execution_mode,omitempty"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -153,6 +164,14 @@ func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat ch
 	slash := chatmodel.ParseSlashCommand(input.Command)
 	if slash == nil || len(input.Command) > chatmodel.MaxMessageBytes || !utf8.ValidString(input.Command) || strings.ContainsRune(input.Command, '\x00') {
 		apiError(w, http.StatusBadRequest, "Invalid native control command")
+		return
+	}
+	if input.ExecutionMode != "" {
+		if input.ExecutionMode != "operation" || !clientDSHCompact(r) {
+			apiError(w, http.StatusBadRequest, "Unsupported native command execution mode")
+			return
+		}
+		a.dshCompactResponse(w, r, chat, identity, strings.TrimSpace(input.Command))
 		return
 	}
 	runner, ok := a.store.dshRunner().(dshCommandRunner)

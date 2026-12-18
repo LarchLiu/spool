@@ -109,6 +109,7 @@ final class NativeIcons {
             case "arrow_up_right": resource = R.drawable.web_icon_arrow_up_right; break;
             case "goal": resource = R.drawable.web_icon_goal; break;
             case "lightbulb": resource = R.drawable.web_icon_lightbulb; break;
+            case "minimize_2": resource = R.drawable.web_icon_minimize_2; break;
             case "bug": resource = R.drawable.web_icon_bug; break;
             case "repeat_2": resource = R.drawable.web_icon_repeat_2; break;
             case "scan_search": resource = R.drawable.web_icon_scan_search; break;

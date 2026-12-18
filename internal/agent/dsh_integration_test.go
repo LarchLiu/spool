@@ -50,6 +50,7 @@ type dshFixture struct {
 	eventResults   chan map[string]json.RawMessage
 	opens          []dshFixtureOpen
 	metadata       *dshSessionFixture
+	followSnapshot func(string, map[string]any)
 }
 
 func newDSHFixture(t *testing.T) *dshFixture {
@@ -238,6 +239,9 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 			opening := map[string]any{"type": "snapshot", "header": map[string]any{"id": s.session, "version": 1, "cwd": f.cwd}, "cursor": cursor, "records": records, "hasMore": false}
 			if f.metadata != nil {
 				opening = f.metadata.follow(s.session, opening)
+			}
+			if f.followSnapshot != nil {
+				f.followSnapshot(s.session, opening)
 			}
 			f.send(s, opening)
 		}

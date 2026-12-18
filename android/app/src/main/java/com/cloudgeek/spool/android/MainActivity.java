@@ -189,6 +189,10 @@ public final class MainActivity extends Activity {
     private NativeKanbanMentions kanbanMentions;
     private NativeQueuedMessages queuedView;
     private NativeCommandNotice commandResultsView;
+    private final java.util.Set<String> uncertainCompactRequests = new java.util.HashSet<>();
+    private final java.util.Set<String> pendingCompactRequests = new java.util.HashSet<>();
+    private final java.util.Set<String> stoppingCommandOperations = new java.util.HashSet<>();
+    private final Map<String, Double> pendingCompactHistorySnapshots = new HashMap<>();
     // A queue request answers only over the connection and sign-in it was made with. Once either
     // changes, its answer is dropped, so it must not go on counting as in flight.
     private boolean delivering, deliveringDraft, editingQueue;
@@ -3649,6 +3653,42 @@ public final class MainActivity extends Activity {
         return project != null && (chat == null ? project.optBoolean("can_create", true) : NativeChatState.canEdit(chat));
     }
 
+    private String compactRequestScope() {
+        return authEpoch + "\n" + serverProfiles.selected + "\n" + (user == null ? "" : user.optString("id")) + "\n" + chatID;
+    }
+
+    private boolean compactBlocked() {
+        return NativeChatState.hasCommandOperation(chat) || uncertainCompactRequests.contains(compactRequestScope());
+    }
+
+    private JSONArray commandResultsPresentation() {
+        JSONArray results = chat != null && chatID.equals(chat.optString("id")) ? chat.optJSONArray("command_results") : null;
+        if (results == null) return null;
+        JSONArray presented = new JSONArray();
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject result = results.optJSONObject(i);
+            if (result != null && (result.has("history_status") || "/compact".equals(result.optString("command")))) {
+                JSONObject copy = NativeChatState.copy(result);
+                String statusKey = NativeChatState.commandOperationStatusKey(result);
+                String historyKey = "Compacted history could not be confirmed. Reload this chat to check its native history.";
+                String status = ui.t(statusKey);
+                if ("unverified".equals(result.optString("history_status"))) status += "\n" + ui.t(historyKey);
+                java.util.Set<String> known = java.util.Set.of(statusKey, historyKey,
+                        "Context compaction failed; the native history may have changed.",
+                        "Context compaction result is unknown; the native history may have changed.");
+                StringBuilder message = new StringBuilder(status);
+                for (String line : result.optString("message").split("\\R")) {
+                    String trimmed = line.trim();
+                    if (trimmed.isEmpty() || known.stream().anyMatch(key -> trimmed.equals(key) || trimmed.equals(ui.t(key)))) continue;
+                    message.append('\n').append(line);
+                }
+                NativeChatState.put(copy, "message", message.toString());
+                presented.put(copy);
+            } else presented.put(results.opt(i));
+        }
+        return presented;
+    }
+
     private boolean stoppable() {
         return chatProject() != null && NativeChatState.canStop(chat);
     }
@@ -3694,7 +3734,9 @@ public final class MainActivity extends Activity {
         bindAgentConfigMenu();
         if (composer == null || composerView == null) return;
         JSONObject activeTurn = NativeChatState.runningTurn(chat);
-        boolean running = activeTurn != null || chat != null && chat.optString("status").equals("running");
+        JSONObject activeOperation = NativeChatState.commandOperation(chat);
+        boolean operationBlocked = compactBlocked();
+        boolean running = operationBlocked || activeTurn != null || chat != null && chat.optString("status").equals("running");
         boolean preparingDSH = dshPreparationPending();
         boolean awaitingDSHIdentity = dshPreparation != null && dshPreparation.prepared;
         boolean stopping = activeTurn != null && (stoppingTurns.contains(activeTurn.optString("id"))
@@ -3705,13 +3747,14 @@ public final class MainActivity extends Activity {
         boolean remote = writable() && remoteAgents != null && remoteAgents.targeted();
         boolean remoteBusy = remoteAgents != null && remoteAgents.busy();
         boolean showVoice = asrReady && !remote && writable() && !projectID.isEmpty();
-        if (!showVoice || (voiceInputScope != null && !voiceInputCurrent())) resetVoiceInput();
+        if (!operationBlocked && (!showVoice || (voiceInputScope != null && !voiceInputCurrent()))) resetVoiceInput();
         if (voiceMode && composer.hasFocus()) {
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(composer.getWindowToken(), 0);
             composer.clearFocus();
         }
-        composerView.bindVoice(showVoice, voiceMode, voiceRecording, voiceClip);
+        // Operation Stop owns the button; voice capture and its draft stay in Activity state.
+        composerView.bindVoice(showVoice, !operationBlocked && voiceMode, !operationBlocked && voiceRecording, operationBlocked ? null : voiceClip);
         if (composerView.voice != null) composerView.voice.setEnabled(writable());
         if(kanbanMentions!=null)kanbanMentions.bind(authEpoch+"\n"+serverProfiles.selected,projectID,foreground&&!destroyed&&writable()&&!remote,draft().kanbanThreads,draft().contextThreads);
         if(kanbanMentions!=null)kanbanMentions.bindConversation(authEpoch+"\n"+serverProfiles.selected,projectID,chatID,
@@ -3724,9 +3767,10 @@ public final class MainActivity extends Activity {
         composerView.commands.prepareAgent(canRetryDSHCommandCatalog() || canPrepareDSHCommands() && dshPreparationFailed(), preparingDSH, retryDSHCommandsAction);
         scheduleDSHPreparation();
         composerView.commands.bind(writable(), busy || remoteBusy, running);
-        if (commandResultsView != null) commandResultsView.bindResults(chat != null && chatID.equals(chat.optString("id"))
-                ? chat.optJSONArray("command_results") : null);
-        composerView.commands.notice(goalNotice, () -> { goalNotice = ""; updateComposer(); });
+        if (commandResultsView != null) commandResultsView.bindResults(commandResultsPresentation());
+        String operationNotice = activeOperation != null ? ui.t(NativeChatState.commandOperationStatusKey(activeOperation))
+                : operationBlocked ? ui.t(busy ? "Preparing to compact context…" : "Context compaction may have started. Reload this chat to check before trying again.") : "";
+        composerView.commands.notice(operationNotice.isEmpty() ? goalNotice : operationNotice, () -> { goalNotice = ""; updateComposer(); });
         composerView.commands.error(goalError, () -> { goalError = ""; updateComposer(); });
         updateFailedSends();
         boolean editing = delivering() && editingQueue;
@@ -3771,6 +3815,16 @@ public final class MainActivity extends Activity {
             send.setEnabled(voiceSend == null && !busy && !running && !remoteBusy && remoteAgents.ready() && hasDraft && draft().files.isEmpty());
         }
         if (preparingDSH) { send.setKind("spinner"); send.setContentDescription(ui.t("Preparing Agent…")); send.setEnabled(false); }
+        if (operationBlocked) {
+            boolean operationStopping = activeOperation != null && ("cancelling".equals(activeOperation.optString("status"))
+                    || stoppingCommandOperations.contains(activeOperation.optString("id")));
+            send.setVisibility(View.VISIBLE);
+            send.setKind(activeOperation == null || operationStopping ? "spinner" : "stop");
+            send.setContentDescription(ui.t(operationStopping ? "Stopping context compaction…"
+                    : activeOperation == null ? busy ? "Preparing to compact context…" : "Context compaction may have started. Reload this chat to check before trying again." : "Stop response"));
+            send.setEnabled(activeOperation != null && stoppable() && !operationStopping);
+            composerView.add.setEnabled(false);
+        }
         composerView.bindVoiceHoldAction();
         if (queuedView != null) queuedView.bind(writable() && chat != null ? deliveryQueue() : null, activeTurn != null, delivering(), NativeAgentPresentation.control(chat, "steering"));
         boolean usesAgentConfig = NativeAgentPresentation.supportsAgentConfig(backend);
@@ -5117,7 +5171,7 @@ public final class MainActivity extends Activity {
 
     private boolean canConfigureAgentConfig(String targetBackend) {
         return NativeAgentPresentation.supportsAgentConfig(targetBackend) && writable() && agentByBackend(targetBackend) != null && NativeAgentPresentation.available(agentByBackend(targetBackend))
-                && !busy && !delivering() && NativeChatState.runningTurn(chat) == null;
+                && !compactBlocked() && !busy && !delivering() && NativeChatState.runningTurn(chat) == null;
     }
 
     private boolean canPreviewAgentConfig(String targetBackend) {
@@ -5793,6 +5847,9 @@ public final class MainActivity extends Activity {
                         || !(command.opt("description") instanceof String)
                         || command.has("argumentPolicy") && (!(command.opt("argumentPolicy") instanceof String)
                             || !NativeSlashCommand.supportedPolicy(command.optString("argumentPolicy")))
+                        || command.has("executionMode") && (!(command.opt("executionMode") instanceof String)
+                            || !NativeSlashCommand.supportedExecutionMode(command.optString("executionMode")))
+                        || "operation".equals(command.optString("executionMode")) && (!nativeDSHControl(command) || !"none".equals(command.optString("argumentPolicy")))
                         || !(nativeDSHControl(command)
                         || "skill".equals(command.optString("kind")) && "native".equals(command.optString("scope"))))
                     throw new IOException("Invalid DSH command catalog");
@@ -6837,6 +6894,11 @@ public final class MainActivity extends Activity {
     }
 
     private void sendOrStop() {
+        if (compactBlocked()) {
+            JSONObject operation = NativeChatState.commandOperation(chat);
+            if (operation != null) stopCommandOperation(operation);
+            return;
+        }
         if (dshPreparationPending()) return;
         JSONObject activeTurn = NativeChatState.runningTurn(chat);
         if (!writable()) {
@@ -7113,6 +7175,24 @@ public final class MainActivity extends Activity {
         return pendingSend != null && (pendingSend.turnID.equals(turn.optString("id")) || pendingSend.chatID.equals(chatID)) ? pendingSend : null;
     }
 
+    private void stopCommandOperation(JSONObject operation) {
+        if (!stoppable() || !NativeChatState.validCommandOperation(operation) || "cancelling".equals(operation.optString("status"))) return;
+        final String id = operation.optString("id"), target = chatID;
+        if (!stoppingCommandOperations.add(id)) return;
+        goalError = ""; updateComposer();
+        api("/chats/" + Uri.encode(target) + "/stop", object("operation_id", id), value -> {
+            stoppingCommandOperations.remove(id);
+            if (value instanceof JSONObject snapshot && NativeChatState.isChatSnapshot(snapshot)) {
+                chats = NativeChatState.reconcileList(chats, snapshot);
+                if (target.equals(chatID)) reconcileChatUpdate("snapshot", snapshot, false);
+            }
+            updateComposer();
+        }, failure -> {
+            stoppingCommandOperations.remove(id);
+            if (target.equals(chatID)) commandFailed(failure); else updateComposer();
+        });
+    }
+
     private void stopResponse(JSONObject turn) {
         if (!stoppable()) return;
         String id = turn.optString("id");
@@ -7152,6 +7232,7 @@ public final class MainActivity extends Activity {
     }
 
     private void runAgentControl(String command, Draft submitted) {
+        if (compactBlocked()) return;
         if (chat != null && !backend.equals(chat.optString("backend"))) {
             goalError = ui.t("Select this chat's current agent to run session commands"); updateComposer(); return;
         }
@@ -7165,7 +7246,15 @@ public final class MainActivity extends Activity {
             }
         }
         NativeGoalRequest origin = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), submitted.text);
-        JSONObject options = composerOptions(backend, object("command", command, "model", model, "reasoning_effort", effort, "permission_mode", permission));
+        NativeSlashCommand.Input controlInput = NativeSlashCommand.parse(command);
+        NativeSlashCommand control = controlInput == null ? null : NativeSlashCommand.find(
+                NativeSlashCommand.catalog(agentCommands(), "deepseek-harness".equals(backend)), controlInput.name);
+        if ("deepseek-harness".equals(backend) && control != null) {
+            String issue = control.validateNativeControl(command, controlInput);
+            if (!issue.isEmpty()) { goalError = ui.t(issue); updateComposer(); return; }
+        }
+        JSONObject options = control != null && control.operation() ? object("command", command, "execution_mode", "operation")
+                : composerOptions(backend, object("command", command, "model", model, "reasoning_effort", effort, "permission_mode", permission));
         goalNotice = goalError = ""; busy = true; updateComposer();
         if (!chatID.isEmpty()) { sendAgentControl(options, submitted, origin); return; }
         final String pid = projectID, draftKey = selectionKey(), message = submitted.text;
@@ -7189,6 +7278,7 @@ public final class MainActivity extends Activity {
     }
 
     private void sendAgentControl(JSONObject options, Draft submitted, NativeGoalRequest origin) {
+        if ("operation".equals(options.optString("execution_mode"))) { sendCommandOperation(options, submitted, origin); return; }
         final String commandBackend = backend, targetID = chatID;
         api("/chats/" + Uri.encode(targetID) + "/commands", options, value -> {
             busy = false;
@@ -7217,6 +7307,38 @@ public final class MainActivity extends Activity {
             busy = false;
             if (commandBackend.equals(backend) && targetID.equals(chatID)
                     && origin.current(authEpoch, selectionEpoch, selectionKey())) commandFailed(failure); else updateComposer();
+        });
+    }
+
+    private void sendCommandOperation(JSONObject options, Draft submitted, NativeGoalRequest origin) {
+        final String scope = compactRequestScope(), target = chatID, commandBackend = backend;
+        uncertainCompactRequests.add(scope); pendingCompactRequests.add(scope);
+        api("/chats/" + Uri.encode(target) + "/commands", options, value -> {
+            pendingCompactRequests.remove(scope); busy = false;
+            if (!commandBackend.equals(backend) || !target.equals(chatID) || !origin.current(authEpoch, selectionEpoch, selectionKey())) { updateComposer(); return; }
+            JSONObject result = value instanceof JSONObject ? (JSONObject) value : null;
+            JSONObject operation = result == null ? null : result.optJSONObject("operation");
+            if (result == null || !(result.opt("message") instanceof String) || !NativeChatState.validCommandOperation(operation)
+                    || !NativeGoalCommand.trim(options.optString("command")).equals(operation.optString("command"))) {
+                commandFailed(new IOException(ui.t("Context compaction may have started. Reload this chat to check before trying again.")));
+                updateChatRefresh(); return;
+            }
+            uncertainCompactRequests.remove(scope);
+            // 同一 UUID 的终态结果优先；无关的新元数据不能证明本次操作已受理。
+            chat = NativeChatState.acceptCommandOperation(chat, operation);
+            chats = NativeChatState.reconcileList(chats, chat);
+            clearCommandDraft(submitted, origin); goalNotice = "";
+            renderChat(); startChat(); updateChatRefresh();
+        }, failure -> {
+            pendingCompactRequests.remove(scope); busy = false;
+            if (failure instanceof ApiFailure && ((ApiFailure) failure).status >= 400 && ((ApiFailure) failure).status < 500
+                    && ((ApiFailure) failure).status != 408) uncertainCompactRequests.remove(scope);
+            if (!commandBackend.equals(backend) || !target.equals(chatID) || !origin.current(authEpoch, selectionEpoch, selectionKey())) { updateComposer(); return; }
+            // 没有本次 POST 返回的 UUID，其他客户端的操作或结果均不能证明归属。
+            commandFailed(uncertainCompactRequests.contains(scope)
+                    ? new IOException(ui.t("Context compaction may have started. Reload this chat to check before trying again.")) : failure);
+            // 恢复只执行读取，绝不重放操作 POST。
+            updateChatRefresh();
         });
     }
 
@@ -7682,6 +7804,30 @@ public final class MainActivity extends Activity {
         NativeChatState.Merge merge = NativeChatState.eventTracked(chat, kind, data);
         // 快照不变时保留聊天记录视图和原生文本选区。
         chat = merge.unchanged ? chat : merge.chat;
+        if (chat != null && "deepseek-harness".equals(chat.optString("backend"))
+                && chatID.equals(data.optString("id")) && data.optDouble("updated_at") >= previousRevision) {
+            String scope = compactRequestScope();
+            // 空闲完整快照只解除重试围栏，保留草稿与结果未知提示。
+            // 请求未结束时的读取以及其他客户端的活动操作都不能证明本次 POST 已受理。
+            if (!pendingCompactRequests.contains(scope) && kind.equals("snapshot") && data.has("command_operation")
+                    && data.isNull("command_operation") && !NativeChatState.hasCommandOperation(chat)
+                    && !NativeChatState.hasRunningTurn(chat) && uncertainCompactRequests.remove(scope)) updateComposer();
+            JSONObject beforeHistory = previous == null ? null : previous.optJSONObject("native_history"), suppliedHistory = data.optJSONObject("native_history");
+            String oldVersion = beforeHistory == null ? "" : beforeHistory.optString("version");
+            String suppliedVersion = suppliedHistory == null ? "" : suppliedHistory.optString("version");
+            String oldSource = beforeHistory == null ? "" : beforeHistory.optString("source_id");
+            String suppliedSource = suppliedHistory == null ? "" : suppliedHistory.optString("source_id");
+            boolean historyChanged = !oldVersion.equals(suppliedVersion) || !oldSource.equals(suppliedSource);
+            if (kind.equals("metadata") && suppliedHistory != null && historyChanged)
+                pendingCompactHistorySnapshots.put(scope, data.optDouble("updated_at"));
+            if (kind.equals("snapshot")) {
+                Double expectedRevision = pendingCompactHistorySnapshots.get(scope);
+                // 历史版本不可排序；相同或更新修订的权威正文可能直接跳过已宣告的版本。
+                if (expectedRevision != null && data.optDouble("updated_at") >= expectedRevision && suppliedHistory != null
+                        && NativeChatState.equivalent(chat.opt("native_history"), suppliedHistory)) pendingCompactHistorySnapshots.remove(scope);
+                if (historyChanged) stopHistory();
+            }
+        }
         if (fileBrowser != null && chat != null && previousRevision != chat.optDouble("updated_at", 0)) fileBrowser.refreshWorkspace();
         if (streamed) chats = NativeChatState.eventList(chats, chatID, kind, data);
         else chats = NativeChatState.reconcileList(chats, data);
@@ -7713,7 +7859,9 @@ public final class MainActivity extends Activity {
             // 不直接采用会话模式，重新发现以保留服务端的项目默认值优先规则。
             if (followedBackend || !previousPermission.equals(nextPermission)) invalidatePermissions();
         }
-        if ("deepseek-harness".equals(backend) && NativeChatState.hasRunningTurn(previous) && !NativeChatState.hasRunningTurn(chat)) invalidatePermissions();
+        if ("deepseek-harness".equals(backend) && (NativeChatState.hasRunningTurn(previous) && !NativeChatState.hasRunningTurn(chat)
+                || NativeChatState.hasCommandOperation(previous) && !NativeChatState.hasCommandOperation(chat)
+                || NativeChatState.newTerminalCommandResult(previous, chat))) invalidatePermissions();
         ensurePermissions();
         if (!merge.unchanged) { pendingRebinds = merge.changedTurns; renderChat(); }
         else updateChatRefresh();
@@ -7722,7 +7870,8 @@ public final class MainActivity extends Activity {
 
     private boolean needsChatRefresh() {
         JSONObject loaded = chat != null && chatID.equals(chat.optString("id")) ? chat : null;
-        if (NativeChatState.hasRunningTurn(loaded)) return true;
+        if (NativeChatState.hasCommandOperation(loaded) || uncertainCompactRequests.contains(compactRequestScope())
+                || pendingCompactHistorySnapshots.containsKey(compactRequestScope()) || NativeChatState.hasRunningTurn(loaded)) return true;
         // 导航数据可能早于当前会话的事件流得知新一轮已开始。
         for (int i = 0; i < chats.length(); i++) {
             JSONObject summary = at(chats, i);

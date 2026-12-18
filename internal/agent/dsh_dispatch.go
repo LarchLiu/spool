@@ -67,6 +67,18 @@ func (r *Runner) DSHCommand(ctx context.Context, q AgentRequest, command string)
 	defer release()
 	return r.DSH.Command(ctx, q, command)
 }
+func (r *Runner) DSHCompact(ctx context.Context, q AgentRequest, command string, started func()) (DSHCommandResult, error) {
+	if r.DSH == nil {
+		return DSHCommandResult{}, errors.New("DSH adapter is unavailable")
+	}
+	ctx, release, err := r.admit(ctx, q)
+	if err != nil {
+		return DSHCommandResult{}, err
+	}
+	defer release()
+	return r.DSH.Compact(ctx, q, command, started)
+}
+
 func (r *Runner) DSHValidateSkill(ctx context.Context, q AgentRequest, prompt string) error {
 	if r.DSH == nil {
 		return errors.New("DSH adapter is unavailable")

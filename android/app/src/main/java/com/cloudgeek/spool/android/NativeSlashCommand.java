@@ -9,9 +9,9 @@ import org.json.JSONObject;
 
 /** The same catalog, parsing and suggestion order as Web slash-commands.ts. */
 final class NativeSlashCommand {
-    final String name, displayName, description, argumentHint, argumentPolicy, kind, scope, pluginId;
+    final String name, displayName, description, argumentHint, argumentPolicy, executionMode, kind, scope, pluginId;
     final boolean local, enabled, next;
-    private final boolean nativeControl;
+    private final boolean nativeControl, executionModeDeclared;
     private final String localIcon;
     private String localSource = "";
     final List<String> aliases = new ArrayList<>();
@@ -23,7 +23,7 @@ final class NativeSlashCommand {
         local = false; enabled = true; next = !nativeControl && value.optString("name").equals("wiki"); localIcon = "";
         name = value.optString("name"); displayName = value.optString("displayName");
         description = value.optString("description"); argumentHint = value.optString("argumentHint");
-        argumentPolicy = value.optString("argumentPolicy");
+        argumentPolicy = value.optString("argumentPolicy"); executionMode = value.optString("executionMode"); executionModeDeclared = value.has("executionMode");
         kind = value.optString("kind"); scope = value.optString("scope"); pluginId = value.optString("pluginId");
         JSONArray values = value.optJSONArray("aliases");
         if (values != null) for (int i = 0; i < values.length(); i++) aliases.add(values.optString(i));
@@ -31,8 +31,8 @@ final class NativeSlashCommand {
 
     NativeSlashCommand(String name, String title, String detail, String icon, boolean enabled, boolean next) {
         this.name = name; displayName = title; description = detail; localIcon = icon;
-        this.enabled = enabled; this.next = next; local = true; nativeControl = false;
-        argumentHint = argumentPolicy = scope = pluginId = ""; kind = "client";
+        this.enabled = enabled; this.next = next; local = true; nativeControl = executionModeDeclared = false;
+        argumentHint = argumentPolicy = executionMode = scope = pluginId = ""; kind = "client";
     }
 
     NativeSlashCommand(String name, String title, String detail, String icon, boolean enabled, boolean next, String source) {
@@ -54,11 +54,15 @@ final class NativeSlashCommand {
     }
 
     static boolean supportedPolicy(String policy) {
-        return "optional_off".equals(policy) || "optional_token".equals(policy) || "required_text".equals(policy);
+        return "none".equals(policy) || "optional_off".equals(policy) || "optional_token".equals(policy) || "required_text".equals(policy);
     }
 
+    static boolean supportedExecutionMode(String mode) { return "operation".equals(mode); }
+
+    boolean operation() { return nativeControl && "operation".equals(executionMode); }
+
     private boolean isNativePlan() {
-        return nativeControl && (argumentPolicy.isEmpty() || "optional_off".equals(argumentPolicy));
+        return nativeControl && !operation() && (argumentPolicy.isEmpty() || "optional_off".equals(argumentPolicy));
     }
 
     private static String stripLeadingHorizontalSpace(String value) {
@@ -70,7 +74,10 @@ final class NativeSlashCommand {
     String validateNativeControl(String message, Input slash) {
         String trimmed = NativeGoalCommand.trim(message);
         String rawInput = trimmed.length() > slash.name.length() + 1 ? trimmed.substring(slash.name.length() + 1) : "";
+        if (executionModeDeclared && (!supportedExecutionMode(executionMode) || !nativeControl)
+                || operation() && !"none".equals(argumentPolicy)) return "This command's execution mode is unsupported.";
         String policy = argumentPolicy.isEmpty() ? "optional_off" : argumentPolicy;
+        if ("none".equals(policy)) return slash.arguments.isEmpty() ? "" : "This command does not accept arguments.";
         if ("optional_off".equals(policy)) {
             if (!rawInput.isEmpty() && ((rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t')
                     || !stripLeadingHorizontalSpace(rawInput).equals("off"))) {
@@ -215,6 +222,7 @@ final class NativeSlashCommand {
     String icon() {
         if (local) return localIcon;
         if (nativeControl) {
+            if (operation()) return "minimize-2";
             if (isNativePlan()) return "lightbulb";
             return "optional_token".equals(argumentPolicy) ? "shield-check" : "command-terminal";
         }

@@ -1,6 +1,7 @@
 import type {
   Chat,
   ChatMetadata,
+  CommandOperation,
   Transcript,
   TranscriptPart,
   Turn,
@@ -57,6 +58,39 @@ export function chatCapabilities(chat: Chat) {
   return { can_control: chat.can_control, can_edit: chat.can_edit, can_stop: chat.can_stop, can_delete: chat.can_delete };
 }
 
+// Command operations are independent of Turns. A terminal public ID is a
+// tombstone for late acknowledgements and out-of-order active snapshots.
+function commandLifecycle(previous: Chat, next: Pick<Chat, "command_operation" | "command_results">) {
+  let results = next.command_results ?? previous.command_results;
+  if (next.command_results && previous.command_results) results = next.command_results.map(result => {
+    const old = previous.command_results?.find(value => value.id === result.id && value.status !== undefined);
+    if (!old) return result;
+    if (old.status !== result.status) return old;
+    return old.history_status === "confirmed" && result.history_status !== "confirmed"
+      ? { ...result, history_status: old.history_status } : result;
+  });
+  if (next.command_results && results?.every((result, index) => result === next.command_results![index])) results = next.command_results;
+  let operation = Object.hasOwn(next, "command_operation") ? next.command_operation : previous.command_operation;
+  const terminal = operation && (results?.find(result => result.id === operation!.id && result.status !== undefined) ||
+    previous.command_results?.find(result => result.id === operation!.id && result.status !== undefined));
+  if (terminal) {
+    operation = null;
+    if (!results?.some(result => result.id === terminal.id)) results = [...(results || []), terminal];
+  } else if (operation && previous.command_operation) {
+    const old = previous.command_operation;
+    const rank = { preparing: 0, running: 1, cancelling: 2 };
+    if (operation.started_at < old.started_at || operation.id === old.id && rank[operation.status] < rank[old.status]) operation = old;
+  }
+  return {
+    ...(results !== undefined && { command_results: results }),
+    ...(operation !== undefined && { command_operation: operation }),
+  };
+}
+
+export function acceptCommandOperation(previous: Chat | null, operation: CommandOperation): Chat | null {
+  return previous ? { ...previous, ...commandLifecycle(previous, { command_operation: operation }) } : previous;
+}
+
 export function reconcileMetadata(
   previous: Chat | null,
   next: ChatMetadata,
@@ -84,7 +118,7 @@ export function reconcileMetadata(
     ...(next.model !== undefined && { model: next.model }),
     ...(next.reasoning_effort !== undefined && { reasoning_effort: next.reasoning_effort }),
     ...(next.permission_mode !== undefined && { permission_mode: next.permission_mode }),
-    ...(next.command_results !== undefined && { command_results: next.command_results }),
+    ...commandLifecycle(previous, next),
     ...(next.agent_state !== undefined && { agent_state: next.agent_state }),
     ...libraryMCPMetadata(next),
     // Metadata has no replacement body. Keep DSH's rendered history version
@@ -221,6 +255,9 @@ function sameSnapshotValue(a: unknown, b: unknown): boolean {
 export function reconcile(previous: Chat | null, next: Chat): Chat {
   if (previous?.id !== next.id) return next;
   if (previous.updated_at > next.updated_at) return previous;
+  const lifecycle = commandLifecycle(previous, next);
+  if (lifecycle.command_results !== next.command_results || lifecycle.command_operation !== next.command_operation)
+    next = { ...next, ...lifecycle };
   if (!Object.hasOwn(next, "native_history") && Object.hasOwn(previous, "native_history")) next = { ...next, native_history: previous.native_history };
   const sameRevision = previous.updated_at === next.updated_at;
   if (sameRevision && sameSnapshotValue(previous, next)) return previous;

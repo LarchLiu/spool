@@ -304,12 +304,16 @@ func (a *App) executeQueuedNativeCommand(ctx context.Context, latest, chat chatm
 func (a *App) publishCommandResult(chatID string, entry *queuedMessage, message string) {
 	a.queueMu.Lock()
 	defer a.queueMu.Unlock()
+	a.appendCommandResultLocked(chatID, chatmodel.CommandResult{
+		ID: entry.id, ClientMessageID: entry.input.ClientMessageID, Command: entry.input.Message, Message: message, CreatedAt: time.Now().UnixMilli(),
+	})
+}
+
+func (a *App) appendCommandResultLocked(chatID string, result chatmodel.CommandResult) {
 	if a.commandResults == nil {
 		a.commandResults = make(map[string][]chatmodel.CommandResult)
 	}
-	results := append(a.commandResults[chatID], chatmodel.CommandResult{
-		ID: entry.id, ClientMessageID: entry.input.ClientMessageID, Command: entry.input.Message, Message: message, CreatedAt: time.Now().UnixMilli(),
-	})
+	results := append(a.commandResults[chatID], result)
 	if len(results) > maxQueuedMessages {
 		results = slices.Clone(results[len(results)-maxQueuedMessages:])
 	}

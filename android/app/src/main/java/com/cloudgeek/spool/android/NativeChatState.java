@@ -11,6 +11,8 @@ import org.json.JSONObject;
 /** Web chat-state/turn-control semantics shared by optimistic sends, REST and SSE. */
 final class NativeChatState {
     private NativeChatState() {}
+    // 仅保存在客户端的终态身份不受服务端 command_results 窗口裁剪影响。
+    private static final String COMMAND_OPERATION_TOMBSTONES = "_command_operation_tombstones";
     static JSONObject copy(JSONObject value) {
         return (JSONObject) snapshot(value);
     }
@@ -68,6 +70,95 @@ final class NativeChatState {
     static String renderKey(JSONObject turn) {
         String key = turn.optString("render_key");
         return key.isEmpty() ? turn.optString("id") : key;
+    }
+
+    static boolean validCommandOperation(JSONObject operation) {
+        return operation != null && operation.optString("id").matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+                && operation.opt("command") instanceof String && !operation.optString("command").isEmpty()
+                && operation.opt("started_at") instanceof Number && operation.optLong("started_at") > 0
+                && ("preparing".equals(operation.optString("status")) || "running".equals(operation.optString("status"))
+                    || "cancelling".equals(operation.optString("status")));
+    }
+
+    static JSONObject terminalCommandResult(JSONObject chat, String id) {
+        JSONArray results = array(chat, "command_results");
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject result = results.optJSONObject(i);
+            if (result != null && id.equals(result.optString("id")) && terminalCommandStatus(result.optString("status"))) return result;
+        }
+        JSONObject tombstones = chat == null ? null : chat.optJSONObject(COMMAND_OPERATION_TOMBSTONES);
+        return tombstones == null ? null : tombstones.optJSONObject(id);
+    }
+
+    private static void rememberTerminalCommandResults(JSONObject target, JSONObject previous) {
+        JSONObject remembered = previous == null ? null : previous.optJSONObject(COMMAND_OPERATION_TOMBSTONES);
+        JSONObject tombstones = remembered == null ? new JSONObject() : shallow(remembered);
+        for (JSONObject source : new JSONObject[] {previous, target}) {
+            JSONArray results = array(source, "command_results");
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject result = results.optJSONObject(i);
+                if (result != null && !result.optString("id").isEmpty() && terminalCommandStatus(result.optString("status")))
+                    put(tombstones, result.optString("id"), result);
+            }
+        }
+        if (tombstones.length() > 0) put(target, COMMAND_OPERATION_TOMBSTONES, tombstones);
+    }
+
+    static boolean newTerminalCommandResult(JSONObject previous, JSONObject next) {
+        JSONArray results = array(next, "command_results");
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject result = results.optJSONObject(i);
+            if (result != null && !result.optString("id").isEmpty() && terminalCommandStatus(result.optString("status"))
+                    && terminalCommandResult(previous, result.optString("id")) == null) return true;
+        }
+        return false;
+    }
+
+    private static boolean terminalCommandStatus(String status) {
+        return "completed".equals(status) || "failed".equals(status) || "stopped".equals(status) || "unknown".equals(status);
+    }
+
+    static JSONObject commandOperation(JSONObject chat) {
+        JSONObject operation = chat == null ? null : chat.optJSONObject("command_operation");
+        return validCommandOperation(operation) && terminalCommandResult(chat, operation.optString("id")) == null ? operation : null;
+    }
+
+    static boolean hasCommandOperation(JSONObject chat) {
+        if (chat == null || !chat.has("command_operation") || chat.isNull("command_operation")) return false;
+        JSONObject operation = chat.optJSONObject("command_operation");
+        return operation == null || terminalCommandResult(chat, operation.optString("id")) == null;
+    }
+
+    /** 迟到的 POST 受理回复不是状态修订，不能复活已结束的操作。 */
+    static JSONObject acceptCommandOperation(JSONObject chat, JSONObject operation) {
+        if (chat == null || !validCommandOperation(operation) || terminalCommandResult(chat, operation.optString("id")) != null) return chat;
+        JSONObject current = commandOperation(chat);
+        if (current != null && (!current.optString("id").equals(operation.optString("id"))
+                || "cancelling".equals(current.optString("status"))
+                || "running".equals(current.optString("status")) && "preparing".equals(operation.optString("status")))) return chat;
+        return put(shallow(chat), "command_operation", operation);
+    }
+
+    private static void copyCommandOperation(JSONObject target, JSONObject source, JSONObject previous) {
+        rememberTerminalCommandResults(target, previous);
+        if (source.has("command_operation")) nullable(target, source, "command_operation");
+        else if (previous != null && previous.has("command_operation")) nullable(target, previous, "command_operation");
+        JSONObject operation = target.optJSONObject("command_operation");
+        if (operation != null && (terminalCommandResult(target, operation.optString("id")) != null
+                || terminalCommandResult(previous, operation.optString("id")) != null)) put(target, "command_operation", JSONObject.NULL);
+    }
+
+    static String commandOperationStatusKey(JSONObject operation) {
+        if (operation == null) return "Context compaction outcome is unknown.";
+        switch (operation.optString("status")) {
+            case "preparing": return "Preparing to compact context…";
+            case "running": return "Compacting context…";
+            case "cancelling": return "Stopping context compaction…";
+            case "completed": return "Context compaction completed.";
+            case "failed": return "Context compaction failed.";
+            case "stopped": return "Context compaction stopped.";
+            default: return "Context compaction outcome is unknown.";
+        }
     }
 
     static boolean hasRunningTurn(JSONObject chat) {
@@ -166,6 +257,7 @@ final class NativeChatState {
         // Missing means legacy server; explicit null restores project inheritance.
         if (next.has("library_mcp_selection")) nullable(result, next, "library_mcp_selection");
         if (next.has("command_results")) nullable(result, next, "command_results");
+        copyCommandOperation(result, next, previous);
         if (next.has("agent_state")) nullable(result, next, "agent_state");
         if (next.has("archived")) nullable(result, next, "archived");
         copyNativeHistoryMetadata(result, next);
@@ -197,6 +289,7 @@ final class NativeChatState {
         // Older servers do not send the queue; keep whatever the snapshot held.
         if (data.has("queued_messages")) nullable(next, data, "queued_messages");
         if (data.has("command_results")) nullable(next, data, "command_results");
+        copyCommandOperation(next, data, previous);
         if (data.has("agent_state")) nullable(next, data, "agent_state");
         if (data.has("native_history")) nullable(next, data, "native_history");
         if (data.has("library_mcp_selection")) nullable(next, data, "library_mcp_selection");
@@ -232,6 +325,8 @@ final class NativeChatState {
                 if (data.has("native_history")) nullable(next, data, "native_history");
                 if (data.has("archived")) nullable(next, data, "archived");
                 copyCapabilities(next, data);
+                if (data.has("command_results")) nullable(next, data, "command_results");
+                copyCommandOperation(next, data, previous);
             } else if (kind.equals("turn") && previous.optString("id").equals(chatID)
                     && previous.optDouble("updated_at", 0) <= data.optDouble("updated_at", 0)) {
                 next = shallow(previous);
@@ -305,8 +400,19 @@ final class NativeChatState {
     private static Merge reconcileTracked(JSONObject previous, JSONObject next, boolean tailWindow) {
         if (previous == null || !previous.optString("id").equals(next.optString("id"))) return Merge.all(next);
         if (previous.optDouble("updated_at") > next.optDouble("updated_at")) return Merge.same(previous);
-        if (!next.has("native_history") && previous.has("native_history")) {
-            next = shallow(next); nullable(next, previous, "native_history");
+        JSONObject operation = next.optJSONObject("command_operation");
+        boolean inheritHistory = !next.has("native_history") && previous.has("native_history");
+        boolean inheritResults = !next.has("command_results") && previous.has("command_results");
+        boolean inheritOperation = !next.has("command_operation") && previous.has("command_operation");
+        boolean settledOperation = operation != null && (terminalCommandResult(next, operation.optString("id")) != null
+                || terminalCommandResult(previous, operation.optString("id")) != null);
+        boolean rememberTerminals = previous.has(COMMAND_OPERATION_TOMBSTONES)
+                || array(previous, "command_results").length() > 0 || array(next, "command_results").length() > 0;
+        if (inheritHistory || inheritResults || inheritOperation || settledOperation || rememberTerminals) {
+            next = shallow(next);
+            if (inheritHistory) nullable(next, previous, "native_history");
+            if (inheritResults) nullable(next, previous, "command_results");
+            copyCommandOperation(next, next, previous);
         }
         if (transcriptSourceChanged(previous, next)) return Merge.all(reconcileSourceRenderKeys(previous, next));
         // With no turn ranges, the transcript cannot be rebased; render it as a single row.

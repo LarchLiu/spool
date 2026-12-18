@@ -210,6 +210,11 @@ func (c *dshClient) open(ctx context.Context, endpoint string, args any) (*dshSt
 	return s, nil
 }
 func (c *dshClient) call(ctx context.Context, method string, args any, out any) error {
+	return c.callWithTimeout(ctx, method, args, out, 30*time.Second)
+}
+
+// 只有已核实的长维护调用使用专用期限，普通 RPC 保持原有上限。
+func (c *dshClient) callWithTimeout(ctx context.Context, method string, args any, out any, limit time.Duration) error {
 	if c.ctx.Err() != nil {
 		return c.failure()
 	}
@@ -221,7 +226,7 @@ func (c *dshClient) call(ctx context.Context, method string, args any, out any) 
 	if len(body) > dshMaxMessage {
 		return errors.New("DSH request is too large")
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	requestCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	stop := context.AfterFunc(c.ctx, cancel)
 	defer stop()

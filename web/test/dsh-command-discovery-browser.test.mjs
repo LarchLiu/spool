@@ -159,3 +159,130 @@ test("已连接 DSH 缺失命令缓存时自动发现 slash，真实空目录不
     assert.ok(writes.every(write => write.path === "/api/chats/chat/agent" && Object.keys(write.body).length === 0));
   });
 });
+
+test("真实 Main compact 提交后可 Stop，终态 metadata 触发零 turn 原生版本刷新且不重发", {
+  timeout: 45_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
+}, async context => {
+  const server = await createTestViteServer(context, { root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
+    logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" } });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  context.after(() => browser.close());
+  const page = await browser.newPage({ locale: "en" });
+  page.setDefaultTimeout(6000);
+  context.after(() => page.close());
+  await page.addInitScript(() => {
+    const Original = window.EventSource;
+    window.chatSources = [];
+    window.EventSource = class extends Original {
+      constructor(...args) { super(...args); window.chatSources.push(this); }
+    };
+    window.injectMetadata = metadata => window.chatSources.filter(source => source.url.includes("/chats/chat/events"))
+      .forEach(source => source.dispatchEvent(new MessageEvent("metadata", { data: JSON.stringify(metadata) })));
+  });
+  const compact = { name: "shrink-context", displayName: "Compact context", description: "Compact older conversation history",
+    builtin: true, kind: "control", scope: "native", argumentPolicy: "none", executionMode: "operation" };
+  const operation = { id: "11111111-2222-4333-8444-555555555555", command: "/shrink-context", status: "preparing", started_at: 1700000000000 };
+  const state = { status: "ready", connected: true, capabilities: caps, config_options: options };
+  let chat = { id: "chat", project_id: "project", backend, title: "Compact flow", status: "ready", updated_at: 1,
+    origin_kind: "user", can_control: true, can_edit: true, can_stop: true, command_operation: null, command_results: [], agent_state: state,
+    turns: [{ id: "older-turn", backend, part_start: 0, input_end: 1, part_end: 2, status: "completed", started_at: 1 }],
+    transcript: { source: "dsh-native", source_id: "native", parts: [
+      { role: "user", kind: "text", text: "Earlier request" }, { role: "assistant", kind: "text", text: "Older history before compaction" }] },
+    native_history: { source_id: "native", status: "available", version: "v1" }, history: { has_more: false } };
+  const initialChat = structuredClone(chat), writes = [], errors = [], eventURLs = [], directoryCapabilities = [];
+  let identityReads = 0, directoryReads = 0, releaseHistory;
+  const historyGate = new Promise(resolve => { releaseHistory = resolve; });
+  context.after(() => releaseHistory());
+  page.on("pageerror", error => errors.push(error.message));
+  await page.routeWebSocket("**/api/events?*", () => {});
+  await page.route("**/api/**", async route => {
+    const request = route.request(), url = new URL(request.url()), path = url.pathname;
+    const body = request.method() === "POST" ? request.postDataJSON() : undefined;
+    let value = {};
+    if (path === "/api/federation/agents") value = [];
+    else if (body) {
+      writes.push({ path, body });
+      if (path === "/api/chats/chat/commands") {
+        chat = { ...chat, command_operation: operation };
+        return route.fulfill({ status: 202, json: { message: "Accepted", operation } });
+      }
+      if (path !== "/api/chats/chat/stop") return route.fulfill({ status: 400, json: { error: "Unexpected write" } });
+      chat = { ...chat, updated_at: 2, command_operation: { ...operation, status: "cancelling" } };
+      value = chat;
+    } else if (path.endsWith("/events")) {
+      eventURLs.push(url);
+      return route.fulfill({ contentType: "text/event-stream", body: "event: snapshot\ndata: " + JSON.stringify(initialChat) + "\n\n" });
+    } else if (path === "/api/version") value = { version: "test" };
+    else if (path === "/api/asr") value = { enabled: true, installed: true, ready: true, max_duration_ms: 60_000, max_bytes: 2_000_000 };
+    else if (path === "/api/me") value = { user: { id: "owner", nickname: "Owner" }, csrf: "fixture" };
+    else if (path === "/api/navigation") value = { projects: [{ id: "project", name: "Project" }], chats: [chat], sidebar: {} };
+    else if (path === "/api/agents") value = [{ backend, enabled: true, installed: true, version: "test", capabilities: caps, catalog: { models: [] } }];
+    else if (path === "/api/profiles") value = { revision: 1, people: [] };
+    else if (path === "/api/agents/config") value = { source: "confirmed", scope: "source", config_options: options };
+    else if (path === "/api/chats/chat") {
+      identityReads++;
+      if (chat.native_history.version === "v2") await historyGate;
+      value = chat;
+    } else if (path === "/api/permissions") {
+      directoryReads++;
+      const supported = (request.headers()["x-spool-client-capabilities"] || "").split(",").map(value => value.trim());
+      directoryCapabilities.push(supported);
+      value = { backend, commandSource: "native", modes: [], commands_ready: true, commands: supported.includes("dsh-compact-v1") ? [compact, plan, skill] : [plan, skill] };
+    } else if (path.endsWith("/workspace")) value = { path: "/fixture", available: true, kind: "main", branch: "main", workspaces: [] };
+    else if (path.endsWith("/files")) value = { path: ".", entries: [] };
+    else if (/\/(online|people|commands|kanban-items)$/.test(path)) value = [];
+    await route.fulfill({ json: value }).catch(() => {});
+  });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?project=project&chat=chat`);
+  await page.getByText("Older history before compaction", { exact: true }).waitFor();
+  const editor = page.locator("#chat-message");
+  await editor.fill("/shrink");
+  const row = page.getByRole("listbox", { name: "Chat commands", exact: true }).locator('[data-command="shrink-context"]');
+  await row.waitFor();
+  assert.equal(await row.locator("strong").innerText(), "Compact context");
+  assert.equal(await row.locator("small").innerText(), "/shrink-context · Compact older conversation history");
+  await row.click();
+  const submitted = await editor.inputValue();
+  assert.equal(submitted.trim(), operation.command);
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByText(/Preparing to compact context…/).waitFor();
+  const stop = page.getByRole("button", { name: "Stop response", exact: true });
+  await stop.waitFor();
+  assert.equal(await stop.isEnabled(), true);
+  assert.equal(await page.locator("article.turn").count(), 1, "compact 不伪造模型 Turn");
+  await editor.fill("/shrink-context");
+  await editor.press("Enter");
+  assert.equal(writes.filter(write => write.path.endsWith("/commands")).length, 1, "活动 operation 不重复提交");
+  await page.getByRole("button", { name: "Switch to voice input", exact: true }).click();
+  await page.getByRole("button", { name: "Switch to text input", exact: true }).waitFor();
+  assert.equal(await stop.isEnabled(), true, "operation Stop 优先于语音按钮呈现");
+  assert.equal(await page.getByRole("button", { name: "Start voice recording", exact: true }).count(), 0);
+  await stop.click();
+  await page.getByText(/Stopping context compaction…/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Stopping…", exact: true }).isDisabled(), true);
+  const beforeIdentity = identityReads, beforeDirectory = directoryReads;
+  const result = { id: operation.id, command: operation.command, status: "stopped", history_status: "confirmed", message: "Native compaction stopped", created_at: 3 };
+  chat = { ...chat, updated_at: 3, command_operation: null, command_results: [result],
+    native_history: { ...chat.native_history, version: "v2" }, transcript: { ...chat.transcript, parts: [] }, turns: [] };
+  await page.evaluate(metadata => window.injectMetadata(metadata), { id: chat.id, updated_at: chat.updated_at,
+    command_operation: null, command_results: [result], native_history: chat.native_history });
+  await page.getByText(/Context compaction stopped\./).waitFor();
+  assert.equal(await page.getByText("Older history before compaction", { exact: true }).isVisible(), true, "metadata 不提前替换正文版本");
+  assert.ok(identityReads > beforeIdentity, "终态重读已有 Chat GET");
+  releaseHistory();
+  await page.getByText("Older history before compaction", { exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await page.locator("article.turn").count(), 0, "零 turn 新原生 revision 移除旧正文而非追加");
+  await page.getByText(/Native compaction stopped/).waitFor();
+  assert.ok(directoryReads > beforeDirectory, "终态重读原生命令目录");
+  assert.deepEqual(writes, [
+    { path: "/api/chats/chat/commands", body: { command: submitted, execution_mode: "operation" } },
+    { path: "/api/chats/chat/stop", body: { operation_id: operation.id } },
+  ]);
+  assert.ok(directoryCapabilities.every(value => value.includes("dsh-compact-v1")));
+  assert.ok(eventURLs.length > 0 && eventURLs.every(url => url.searchParams.get("dsh_compact") === "1"));
+  await page.getByRole("button", { name: "Switch to text input", exact: true }).click();
+  assert.equal(await editor.inputValue(), "/shrink-context", "仅切换按钮呈现，不清除已有输入草稿");
+  assert.deepEqual(errors, []);
+});

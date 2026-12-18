@@ -31,31 +31,32 @@ import (
 )
 
 type App struct {
-	relayWebPrefix  string
-	relayWebOrigin  string
-	store           *Store
-	runner          agent.AgentRunner
-	settings        Settings
-	configMu        sync.RWMutex
-	webProxyMu      sync.Mutex
-	webProxyProbe   *webProxyProbe
-	streamHeartbeat time.Duration
-	realtimePing    time.Duration
-	realtimeTimeout time.Duration
-	turnMu          sync.Mutex
-	metadataMu      sync.Mutex
-	queueMu         sync.Mutex
-	queues          map[string][]*queuedMessage
-	commandResults  map[string][]chatmodel.CommandResult // guarded by queueMu
-	closing         bool
-	updating        bool
-	runningTurns    int
-	turns           sync.WaitGroup
-	streams         sync.WaitGroup
-	activeTurns     map[string]*turnControl
-	directMessages  directMessageHub
-	liveMu          sync.Mutex
-	live            map[string]chatmodel.Turn
+	relayWebPrefix    string
+	relayWebOrigin    string
+	store             *Store
+	runner            agent.AgentRunner
+	settings          Settings
+	configMu          sync.RWMutex
+	webProxyMu        sync.Mutex
+	webProxyProbe     *webProxyProbe
+	streamHeartbeat   time.Duration
+	realtimePing      time.Duration
+	realtimeTimeout   time.Duration
+	turnMu            sync.Mutex
+	metadataMu        sync.Mutex
+	queueMu           sync.Mutex
+	queues            map[string][]*queuedMessage
+	commandResults    map[string][]chatmodel.CommandResult  // guarded by queueMu
+	commandOperations map[string]chatmodel.CommandOperation // guarded by queueMu
+	closing           bool
+	updating          bool
+	runningTurns      int
+	turns             sync.WaitGroup
+	streams           sync.WaitGroup
+	activeTurns       map[string]*turnControl
+	directMessages    directMessageHub
+	liveMu            sync.Mutex
+	live              map[string]chatmodel.Turn
 	// liveBase keeps the hydrated provider transcript that existed before the
 	// current turn. SQLite intentionally omits transcript bodies, so a running
 	// resumed chat needs this base while its provider is streaming new parts.
@@ -125,6 +126,7 @@ type completedTurn struct {
 }
 
 type chatMetadata struct {
+	CommandOperation    *chatmodel.CommandOperation    `json:"command_operation"`
 	CommandResults      []chatmodel.CommandResult      `json:"command_results"`
 	LibraryMCPSelection *chatmodel.LibraryMCPSelection `json:"library_mcp_selection"`
 	// Always send the complete list so deleting the last item clears clients.
@@ -158,6 +160,7 @@ type chatMetadata struct {
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
 	return chatMetadata{
 		CommandResults:      append([]chatmodel.CommandResult{}, chat.CommandResults...),
+		CommandOperation:    chat.CommandOperation,
 		LibraryMCPSelection: chat.LibraryMCPSelection,
 		CanControl:          chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
 		Participants: chat.Participants, ID: chat.ID, ProjectID: chat.ProjectID, LocalSession: chat.LocalSession, Archived: chat.Archived, Status: chat.Status, Title: chat.Title, UpdatedAt: max(chat.UpdatedAt, chat.SnapshotUpdatedAt),
@@ -707,7 +710,7 @@ func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprova
 		chat = a.acpSnapshotLocked(chat, viewer)
 		chat.NativeSessionID = ""
 		chat.Queued = a.queuedMessages(chat.ID)
-		chat.CommandResults = a.chatCommandResults(chat.ID)
+		a.setCommandSnapshot(&chat)
 		return chat
 	}
 	if t, ok := a.live[chat.ID]; ok && chat.Status == chatmodel.StatusRunning {
@@ -741,7 +744,7 @@ func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprova
 	}
 	chat.NativeSessionID = ""
 	chat.Queued = a.queuedMessages(chat.ID)
-	chat.CommandResults = a.chatCommandResults(chat.ID)
+	a.setCommandSnapshot(&chat)
 	return chat
 }
 
@@ -2331,6 +2334,8 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	sub := a.store.changes.subscribe()
 	defer sub.close()
 	initialAgentCaps := a.store.acpAgentCapabilitiesMap()
+	initialCommandState := chatmodel.Session{ID: id}
+	a.setCommandSnapshot(&initialCommandState)
 	chat, ok := a.accessibleChatContext(r.Context(), user, id)
 	if !ok {
 		apiError(w, 404, "聊天不存在")
@@ -2368,6 +2373,10 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	if cached.ID != "" {
 		previous = chatStreamSignature(chatStreamTurn(initial), initial.Turns, initial.Status, initial.Transcript, initial.NativeHistory, max(initial.UpdatedAt, initial.SnapshotUpdatedAt), initial.Queued...)
 	}
+	// 缓存历史读取前的命令状态；若读取期间操作完成，即使数据库版本未变，
+	// 下一次检查仍会重读历史。
+	cachedCommandResults := initialCommandState.CommandResults
+	cachedCommandOperation := initialCommandState.CommandOperation
 	cachedUpdated := chat.UpdatedAt
 	cachedPath := chat.NativeSessionPath
 	var nextTranscriptProbe time.Time
@@ -2407,9 +2416,14 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		currentAgentCaps := a.store.acpAgentCapabilities(meta.Backend)
 		agentCapsChanged := meta.Backend.HasAgentConfig() && cachedAgentCaps != currentAgentCaps
 		forkModesChanged := false
-		// Shared histories can become unavailable without a metadata update.
-		// Recheck at the heartbeat so a connected client also drops that view.
-		if revisionChanged || pathChanged || agentCapsChanged || meta.LocalSession || cachedTitle != meta.Title || cachedCapabilities != capabilities {
+		commandState := chatmodel.Session{ID: id}
+		a.setCommandSnapshot(&commandState)
+		commandChanged := !slices.Equal(cachedCommandResults, commandState.CommandResults) ||
+			(cachedCommandOperation == nil) != (commandState.CommandOperation == nil) ||
+			cachedCommandOperation != nil && commandState.CommandOperation != nil && *cachedCommandOperation != *commandState.CommandOperation
+		// 命令状态保存在内存中，即使 SQLite 版本更新失败，也必须刷新原生历史。
+		// 共享历史也可能在元数据未变时失效，心跳时仍需复查。
+		if revisionChanged || pathChanged || agentCapsChanged || commandChanged || meta.LocalSession || cachedTitle != meta.Title || cachedCapabilities != capabilities {
 			latest, ok := a.store.getContext(r.Context(), id)
 			if !ok {
 				return
@@ -2443,6 +2457,8 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			transcriptSnapshot = latest.Transcript
 			baseTranscript = latest.Transcript
 			cached = chatStreamTurn(latest)
+			cachedCommandResults = commandState.CommandResults
+			cachedCommandOperation = commandState.CommandOperation
 			cachedUpdated = meta.UpdatedAt
 			cachedPath = meta.NativeSessionPath
 			cachedTitle = meta.Title
@@ -2495,6 +2511,8 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			updatedAt := max(meta.UpdatedAt, meta.SnapshotUpdatedAt)
 			signature := chatStreamSignature(current, window.Turns, status, window.Transcript, window.NativeHistory, updatedAt, queued...)
 			if signature != previous {
+				commandState := chatmodel.Session{ID: id}
+				a.setCommandSnapshot(&commandState)
 				value := struct {
 					Turn          chatmodel.Turn                 `json:"turn"`
 					Turns         []chatmodel.Turn               `json:"turns"`
@@ -2509,9 +2527,10 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 					Effort        string                         `json:"reasoning_effort,omitempty"`
 					Permission    string                         `json:"permission_mode,omitempty"`
 					// Always present, so an emptied queue clears the copy a client holds.
-					Queued         []chatmodel.QueuedMessage `json:"queued_messages"`
-					CommandResults []chatmodel.CommandResult `json:"command_results"`
-				}{current, window.Turns, window.History, window.NativeHistory, window.Transcript, status, meta.Title, updatedAt, meta.Backend, meta.Model, meta.ReasoningEffort, meta.PermissionMode, queued, a.chatCommandResults(id)}
+					Queued           []chatmodel.QueuedMessage   `json:"queued_messages"`
+					CommandResults   []chatmodel.CommandResult   `json:"command_results"`
+					CommandOperation *chatmodel.CommandOperation `json:"command_operation"`
+				}{current, window.Turns, window.History, window.NativeHistory, window.Transcript, status, meta.Title, updatedAt, meta.Backend, meta.Model, meta.ReasoningEffort, meta.PermissionMode, queued, commandState.CommandResults, commandState.CommandOperation}
 				if err := writeSSE(w, "turn", value); err != nil {
 					return
 				}

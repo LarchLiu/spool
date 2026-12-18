@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   adoptCreatedChat,
+  acceptCommandOperation,
   canControlChat,
   canDeleteChat,
   canEditChat,
@@ -431,6 +432,62 @@ test("DSH metadata preserves the rendered native source until its body arrives",
   assert.equal(metadata.native_history, previous.native_history);
   const next = { ...previous, updated_at: 11, native_history, turns: [], transcript: { parts: [] } };
   assert.equal(reconcile(metadata, next), next);
+});
+
+const compactOperation = { id: "11111111-2222-4333-8444-555555555555", command: "/shrink-context", status: "preparing", started_at: 1700000000000 };
+
+test("command operation metadata restores real lifecycle independently of Turns, preserving legacy omissions", () => {
+  const previous = { ...chat([], 10), backend: "deepseek-harness", command_operation: null };
+  const restored = reconcileMetadata(previous, { id: previous.id, updated_at: 11, command_operation: compactOperation });
+  assert.deepEqual(restored.command_operation, compactOperation);
+  assert.equal(restored.transcript, previous.transcript);
+  assert.deepEqual(restored.turns, []);
+  assert.equal(restored.status, "ready");
+  assert.deepEqual(reconcileMetadata(restored, { id: previous.id, updated_at: 12 }).command_operation, compactOperation);
+  assert.equal(reconcileMetadata(restored, { id: previous.id, updated_at: 12, command_operation: null }).command_operation, null);
+  const cancelling = reconcile(restored, { ...restored, command_operation: { ...compactOperation, status: "cancelling" } });
+  assert.equal(reconcile(cancelling, { ...cancelling, command_operation: compactOperation }).command_operation.status, "cancelling");
+  assert.equal(acceptCommandOperation(cancelling, compactOperation).command_operation.status, "cancelling");
+});
+
+test("terminal public UUIDs defeat late 202 acknowledgements and active metadata/full snapshots", () => {
+  const previous = { ...chat([], 10), backend: "deepseek-harness", command_operation: compactOperation };
+  for (const status of ["completed", "failed", "stopped", "unknown"]) {
+    const result = { id: compactOperation.id, command: compactOperation.command, status, history_status: "unverified", message: "Native result", created_at: 11 };
+    const terminal = reconcileMetadata(previous, { id: previous.id, updated_at: 11, command_operation: null, command_results: [result] });
+    assert.equal(acceptCommandOperation(terminal, compactOperation).command_operation, null);
+    const late = reconcile(terminal, { ...terminal, command_operation: compactOperation, command_results: [] });
+    assert.equal(late.command_operation, null);
+    assert.deepEqual(late.command_results, [result]);
+    const repeated = reconcile(late, { ...late, command_operation: compactOperation, command_results: [] });
+    assert.equal(repeated.command_operation, null, "连续迟到快照不能复活已完成的 operation");
+    assert.deepEqual(repeated.command_results, [result]);
+    assert.equal(acceptCommandOperation(repeated, compactOperation).command_operation, null, "迟到 202 仍受终态 tombstone 保护");
+    const lateMetadata = reconcileMetadata(terminal, { id: previous.id, updated_at: 11, command_operation: { ...compactOperation, status: "running" } });
+    assert.equal(lateMetadata.command_operation, null);
+    assert.deepEqual(lateMetadata.turns, []);
+    assert.equal(reconcile(terminal, { ...previous, updated_at: 10 }), terminal);
+  }
+  const newer = { ...previous, command_operation: { ...compactOperation, id: "66666666-2222-4333-8444-555555555555", started_at: compactOperation.started_at + 1 } };
+  assert.equal(acceptCommandOperation(newer, compactOperation).command_operation, newer.command_operation);
+});
+
+test("terminal compact metadata cannot advance body versions; native revision GET replaces compacted turns and pages", () => {
+  const previous = { ...chat([{ ...running, status: "completed" }], 10, helloTranscript), backend: "deepseek-harness",
+    command_operation: compactOperation, native_history: { source_id: "same-native", version: "old", status: "complete" },
+    history: { before: "old-page", has_more: true } };
+  const result = { id: compactOperation.id, command: compactOperation.command, status: "completed", history_status: "confirmed", message: "Compacted", created_at: 11 };
+  const native_history = { ...previous.native_history, version: "new" };
+  const metadata = reconcileMetadata(previous, { id: previous.id, updated_at: 11, native_history, command_operation: null, command_results: [result] });
+  assert.equal(metadata.native_history, previous.native_history);
+  assert.equal(metadata.transcript, previous.transcript);
+  const snapshot = { ...metadata, native_history, transcript: { source: "dsh-native", source_id: "same-native", parts: [{ ...answerPart, text: "summary" }] },
+    turns: [], history: { has_more: false } };
+  const compacted = reconcile(metadata, snapshot);
+  assert.equal(compacted, snapshot);
+  assert.deepEqual(compacted.transcript.parts.map(part => part.text), ["summary"]);
+  assert.deepEqual(compacted.turns, []);
+  assert.equal(prependHistory(compacted, previous), compacted);
 });
 
 test("late final phase metadata survives reconciliation with a longer streamed message", () => {

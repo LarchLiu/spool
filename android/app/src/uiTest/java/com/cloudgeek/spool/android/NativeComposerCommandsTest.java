@@ -90,6 +90,43 @@ public class NativeComposerCommandsTest {
         }
     }
 
+    @Test public void compactMenuLocalizesOperationSemanticsAndRejectsArguments() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            JSONObject definition = command("compact", "control").put("scope", "native").put("builtin", true)
+                    .put("argumentPolicy", "none").put("executionMode", "operation").put("displayName", "Compact context")
+                    .put("description", "Compact older conversation history");
+            NativeSlashCommand compact = NativeSlashCommand.catalog(new JSONArray().put(definition), true).get(0);
+            String[][] expected = {{"en", "Compact context"}, {"zh-CN", "压缩上下文"}, {"ja", "コンテキストを圧縮"}};
+            for (String[] language : expected) {
+                NativeUi ui = new NativeUi(controller.get(), false, language[0]);
+                NativeSlashCommandMenu row = new NativeSlashCommandMenu(ui, compact, false, () -> {});
+                assertEquals(language[1], row.title.getText().toString());
+                assertEquals("/compact · " + NativeText.translate("Compact older conversation history", language[0]), row.detail.getText().toString());
+                assertTrue(row.getContentDescription().toString().contains("/compact"));
+                assertTrue(row.getContentDescription().toString().contains(language[1]));
+                assertEquals("minimize-2", compact.icon()); assertTrue(compact.operation());
+            }
+            for (String text : java.util.List.of("/compact", " /compact  ", "/compact\n"))
+                assertEquals(text, "", compact.validateNativeControl(text, NativeSlashCommand.parse(text)));
+            for (String text : java.util.List.of("/compact extra", "/compact\nextra", "/compact　extra"))
+                assertEquals(text, "This command does not accept arguments.", compact.validateNativeControl(text, NativeSlashCommand.parse(text)));
+            for (Object mode : java.util.List.of("immediate", "short", "", JSONObject.NULL)) {
+                NativeSlashCommand unknown = NativeSlashCommand.catalog(new JSONArray().put(NativeChatState.copy(definition).put("executionMode", mode)), true).get(0);
+                assertEquals("This command's execution mode is unsupported.", unknown.validateNativeControl("/compact", NativeSlashCommand.parse("/compact")));
+            }
+            NativeSlashCommand renamed = NativeSlashCommand.catalog(new JSONArray().put(NativeChatState.copy(definition).put("name", "shrink")), true).get(0);
+            assertTrue(renamed.operation()); assertEquals("", renamed.validateNativeControl("/shrink", NativeSlashCommand.parse("/shrink")));
+            assertEquals("This command does not accept arguments.", renamed.validateNativeControl("/shrink extra", NativeSlashCommand.parse("/shrink extra")));
+            JSONObject shortDefinition = NativeChatState.copy(definition); shortDefinition.remove("executionMode");
+            NativeSlashCommand shortControl = NativeSlashCommand.catalog(new JSONArray().put(shortDefinition), true).get(0);
+            assertFalse(shortControl.operation()); assertEquals("", shortControl.validateNativeControl("/compact", NativeSlashCommand.parse("/compact")));
+            NativeSlashCommand skill = NativeSlashCommand.catalog(new JSONArray().put(command("compact", "skill").put("scope", "native")), true).get(0);
+            assertTrue(skill.skill()); assertFalse(skill.operation()); assertEquals("package", skill.icon());
+            NativeSlashCommand badSkill = NativeSlashCommand.catalog(new JSONArray().put(command("compact", "skill").put("scope", "native").put("executionMode", "operation")), true).get(0);
+            assertEquals("This command's execution mode is unsupported.", badSkill.validateNativeControl("/compact", NativeSlashCommand.parse("/compact")));
+        }
+    }
+
     @Test public void nativeControlsLocalizeNamesDescriptionsAndHintsWithoutChangingCommandTokens() throws Exception {
         String[][] expected = {
                 {"zh-CN", "权限预设", "反馈", "[预设]", "<内容>", "查看或切换权限预设（沙箱模式与审批策略）", "记录当前会话的反馈"},

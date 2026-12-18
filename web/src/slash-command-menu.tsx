@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   Check,
   RefreshCw,
+  Minimize2,
 } from "lucide-react";
 import type { MessageKey, Translator } from "./i18n";
 import type { AgentCommand, LibrarySummary } from "./types";
@@ -23,6 +24,7 @@ function isNativePlanCommand(command: AgentCommand) {
 }
 
 function nativeControlTitle(command: AgentCommand, t: Translator) {
+  if (command.executionMode === "operation") return t((command.displayName || "Compact context") as MessageKey);
   if (isNativePlanCommand(command)) return t("Plan mode");
   // 旧服务端没有展示名时，仍本地化已知命令；改名 producer 使用服务端的稳定展示名。
   const fallback = command.name === "permission" ? "Permission preset" : command.name === "feedback" ? "Feedback" : `/${command.name}`;
@@ -30,7 +32,7 @@ function nativeControlTitle(command: AgentCommand, t: Translator) {
 }
 
 function nativeControlUsage(command: AgentCommand, t: Translator) {
-  return `/${command.name}${command.argumentHint ? ` ${t(command.argumentHint as MessageKey)}` : ""}`;
+  return `/${command.name}${command.argumentPolicy !== "none" && command.argumentHint ? ` ${t(command.argumentHint as MessageKey)}` : ""}`;
 }
 
 function nativeControlDescription(command: AgentCommand, t: Translator) {
@@ -137,7 +139,9 @@ export function SlashCommandMenu({
             onClick={() => onSelect(command)}
           >
             {nativeControls && command.kind === "control" ? (
-              isNativePlanCommand(command) ? (
+              command.executionMode === "operation" ? (
+                <Minimize2 size={18} aria-hidden="true" />
+              ) : isNativePlanCommand(command) ? (
                 <Lightbulb size={18} aria-hidden="true" />
               ) : command.argumentPolicy === "optional_token" ? (
                 <ShieldCheck size={18} aria-hidden="true" />

@@ -21,6 +21,9 @@ func clientCapability(r *http.Request, token, query string) bool {
 func clientAgentProfiles(r *http.Request) bool {
 	return clientCapability(r, "agent-profiles-v1", "agent_profiles")
 }
+func clientDSHCompact(r *http.Request) bool {
+	return clientCapability(r, "dsh-compact-v1", "dsh_compact")
+}
 func clientDSHNative(r *http.Request) bool {
 	return clientAgentProfiles(r) && clientCapability(r, "dsh-native-v1", "dsh_native")
 }

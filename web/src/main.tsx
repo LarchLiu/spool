@@ -33,7 +33,7 @@ import {
   MessageCircle,
   ListTodo,
 } from "lucide-react";
-import { api, APIError, getCSRF, setCSRF } from "./api";
+import { api, APIError, dshCompactEventsURL, getCSRF, setCSRF } from "./api";
 import { ADBPairingInvitations } from "./adb-pairing-dialog";
 import type { ADBPairingInvitation } from "./adb-pairing";
 import {
@@ -77,6 +77,7 @@ import {
 } from "./workspace-stream";
 import {
   adoptCreatedChat,
+  acceptCommandOperation,
   canEditChat,
   canDeleteChat,
   canStopChat,
@@ -127,7 +128,7 @@ import { nativeHistoryMetadata } from "./native-history";
 import { NativeHistoryNotice } from "./native-history-notice";
 import { ArchivedChatsDialog } from "./archived-chats";
 import { useAgentLibrary } from "./use-agent-library";
-import { canReadDSHCommands, dshCatalogCommands, dshCommandAction, dshCommandsRefreshKey, executeDSHControl, refreshDSHControlChat, useDSHCommands } from "./use-dsh-commands";
+import { activeCommandOperation, canReadDSHCommands, dshCatalogCommands, dshCommandAction, dshCommandsRefreshKey, dshOperationStatus, dshResultNotices, executeDSHControl, refreshDSHControlChat, stopDSHOperation, useDSHCommands } from "./use-dsh-commands";
 import { canPrepareDSHCommands, prepareDSHCommands, type DSHPreparation } from "./dsh-preparation";
 import { useAgentConfig } from "./use-agent-config";
 import { agentConfigScopesMatch, isAgentConfigCatalog, normalizeAgentConfigSelection, optionalAgentConfigOptions, resolveAgentConfigSelection } from "./agent-config";
@@ -802,6 +803,10 @@ function App() {
     project: string;
     text: string;
   } | null>(null);
+  const [pendingCompact, setPendingCompact] = useState<{
+    key: string; unknown: boolean;
+  } | null>(null);
+  const [compactHistoryError, setCompactHistoryError] = useState<{ key: string; results: string } | null>(null);
   const [preparingFiles, setPreparingFiles] = useState(false);
   const [editingQueue, setEditingQueue] = useState(false);
   const editedQueueDrafts = useRef(
@@ -1471,7 +1476,7 @@ function App() {
       },
       {
         open: () => {
-          const url = new URL(appURL("/api/events"), window.location.href);
+          const url = dshCompactEventsURL(new URL(appURL("/api/events"), window.location.href));
           url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
           url.searchParams.set("agent_profiles", "1");
           url.searchParams.set("dsh_native", "1");
@@ -1618,7 +1623,10 @@ function App() {
         error: fail,
       },
       {
-        open: (path) => new EventSource(appURL(path)),
+        open: (path) => {
+          const url = dshCompactEventsURL(new URL(appURL(path), window.location.href));
+          return new EventSource(url.toString());
+        },
         snapshot: (signal) => api<Chat>("/chats/" + chatID, undefined, signal),
         checkAuth: (signal) => api("/me", undefined, signal),
       },
@@ -1694,6 +1702,28 @@ function App() {
   const dshPrepareFrame = useRef<{ base: string; id: string; allowed: boolean; source?: string; executionPath?: string }>({ base: "", id: "", allowed: false });
   const [dshPrepareStatus, setDSHPrepareStatus] = useState({ key: "", pending: false, error: "" });
   const dshPrepareKey = dshPrepareBase + "\0" + chatID;
+  const commandOperation = activeCommandOperation(chat?.id === chatID && chat.backend === "deepseek-harness" ? chat : null);
+  const compactPending = pendingCompact?.key === dshPrepareKey ? pendingCompact : null;
+  const compactBusy = chat?.backend === "deepseek-harness" && (!!compactPending || !!chat.command_operation &&
+    !chat.command_results?.some(result => result.id === chat.command_operation?.id && result.status !== undefined));
+  async function reloadCommandChat(signal?: AbortSignal, releaseUnknown = false) {
+    const id = chatID, owner = user?.id, session = composerSession.current;
+    const snapshot = await api<Chat>("/chats/" + encodeURIComponent(id), undefined, signal);
+    if (snapshot?.id !== id) throw new Error(t("The server returned an invalid response"));
+    if (signal?.aborted || composerSession.current !== session || activeUser.current !== owner || activeID.current !== id) return;
+    const latest = chatSnapshot.current;
+    setChat(previous => reconcile(previous, snapshot));
+    setChats(values => values.map(previous => previous.id === id ? reconcile(previous, snapshot) : previous));
+    if (!latest || latest.id === id && snapshot.updated_at >= latest.updated_at)
+      setCompactHistoryError(previous => previous?.key === dshPrepareKey ? null : previous);
+    // 显式 Reload 的权威空闲快照可以解除未知围栏，但不证明提交成功，也不清草稿。
+    if (releaseUnknown && compactPending?.unknown && snapshot.command_operation === null &&
+      (!latest || latest.id === id && snapshot.updated_at >= latest.updated_at) &&
+      !activeCommandOperation(reconcile(latest?.id === id ? latest : null, snapshot))) {
+      setPendingCompact(previous => previous?.key === dshPrepareKey && previous.unknown ? null : previous);
+      setCommandNotice({ chatID: id, project, text: t("Context compaction outcome is unknown.") });
+    }
+  }
   const dshPreparing = dshPrepareStatus.key === dshPrepareKey && dshPrepareStatus.pending;
   const dshPrepareError = dshPrepareStatus.key === dshPrepareKey ? dshPrepareStatus.error : "";
   async function prepareNativeCommands() {
@@ -1783,7 +1813,7 @@ function App() {
     const owner = user?.id, selectedProject = project, session = composerSession.current, selectedBackend = backend;
     if (!owner || !composerWritable || !supportsAgentConfig(backend)) return;
     const id = chatID;
-    if (!id || posting || chat?.status === "running") return;
+    if (!id || posting || compactBusy || chat?.status === "running") return;
     if (agentConfig.selectionPending || agentConfig.staleDraft || agentConfig.invalidDraftIDs.length) return;
     const submitted = composerDrafts.current.get(draftKey);
     const state = await api<AgentState>("/chats/" + encodeURIComponent(id) + "/agent",
@@ -1909,7 +1939,7 @@ function App() {
   dshPrepareFrame.current = { base: dshPrepareBase, id: chatID, source: chat?.native_history?.source_id, executionPath: dshExecutionPath,
     allowed: !!user && composerWritable && selectedAvailable && !remote.target && !preparingFiles &&
       canPrepareDSHCommands(chat, backend, dshCapabilities, canCreate) &&
-      (!chat || chat.status !== "running" && !hasRunningTurn(chat) && !chat.queued_messages?.length && !chatHasPendingApproval(chat)) };
+      !compactBusy && (!chat || chat.status !== "running" && !hasRunningTurn(chat) && !chat.queued_messages?.length && !chatHasPendingApproval(chat)) };
   const preparingOperation = dshPreparationRef.current;
   if (preparingOperation?.active && preparingOperation.base === dshPrepareBase && preparingOperation.id === chatID && dshPrepareFrame.current.allowed) {
     if (!preparingOperation.executionPath) preparingOperation.executionPath = dshExecutionPath;
@@ -1919,6 +1949,18 @@ function App() {
     selectedAgent?.version, selectedAgent?.config_revision, sessionWorkspace.selection?.latest.path]), project, chatID,
     !!user && composerWritable && selectedAvailable && !remote.target && !dshPreparing && !!chat?.native_history?.source_id && canReadDSHCommands(chat, backend, dshCapabilities),
     dshCommandsRefreshKey(chat));
+  const compactResultKey = JSON.stringify((chat?.command_results || []).filter(result => result.status !== undefined)
+    .map(result => [result.id, result.status, result.history_status]));
+  useEffect(() => {
+    if (chat?.backend !== "deepseek-harness" || !chatID || compactResultKey === "[]") return;
+    // Metadata 不能替换历史正文。失败时保留可见的只读 Reload 入口，不重发 compact。
+    const controller = new AbortController();
+    setCompactHistoryError(null);
+    void reloadCommandChat(controller.signal).catch(() => {
+      if (!controller.signal.aborted) setCompactHistoryError({ key: dshPrepareKey, results: compactResultKey });
+    });
+    return () => controller.abort();
+  }, [dshPrepareKey, compactResultKey]);
   const dshNeedsPreparation = dshPrepareFrame.current.allowed && (!chat?.native_history?.source_id ||
     chat.agent_state?.connected !== true || chat.agent_state.status !== "ready" || !!dshPrepareError || dshCommands.catalog?.commands_ready === false);
   const nativeDSHCommands = useMemo(() => chat?.native_history?.source_id ? dshCatalogCommands(dshCommands.catalog, dshCapabilities) : [],
@@ -1974,10 +2016,10 @@ function App() {
     [backend, nativeDSHCommands, agentSkillCommands, agentLibrary.catalog?.commands, permissions.catalog?.commands, selectedAgent?.catalog.commands, chatLibrary.available],
   );
   const suggestions = useMemo(
-    () => chatLibrary.open ? libraryMCPCommands(chatLibrary.items, chatLibrary.slash ? draft : "/") : commandSuggestions(draft, posting
+    () => compactBusy ? commandSuggestions(draft, [], true) : chatLibrary.open ? libraryMCPCommands(chatLibrary.items, chatLibrary.slash ? draft : "/") : commandSuggestions(draft, posting
       ? agentCommands.filter(command => command.name === "mcps" && command.kind === "client")
       : agentCommands, backend === "deepseek-harness"),
-    [draft, backend, agentCommands, chatLibrary.open, chatLibrary.slash, chatLibrary.items, posting, chat?.status],
+    [draft, backend, agentCommands, chatLibrary.open, chatLibrary.slash, chatLibrary.items, posting, chat?.status, compactBusy],
   );
   const dshCommandDiscoveryIncomplete = dshCommands.catalog?.commands_ready === false &&
     chat?.agent_state?.connected === true && chat.agent_state.status === "ready" &&
@@ -2007,11 +2049,11 @@ function App() {
     selectedAvailable &&
     suggestions !== null;
   useEffect(() => {
-    if (!commandOpen || !dshNeedsPreparation || dshPreparing || dshPreparationRetry || posting ||
+    if (!commandOpen || compactBusy || !dshNeedsPreparation || dshPreparing || dshPreparationRetry || posting ||
       agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || agentConfig.invalidDraftIDs.length) return;
     void prepareNativeCommands();
   }, [commandOpen, dshNeedsPreparation, dshPreparing, dshPreparationRetry, posting, agentConfig.saving,
-    agentConfig.selectionPending, agentConfig.staleDraft, agentConfig.invalidDraftIDs.length, dshPrepareKey]);
+    agentConfig.selectionPending, agentConfig.staleDraft, agentConfig.invalidDraftIDs.length, dshPrepareKey, compactBusy]);
   useEffect(() => {
     const previous = authoritativeSelectionChat.current;
     if (!chat || !chat.turns.at(-1)?.id.startsWith("pending-")) authoritativeSelectionChat.current = chat;
@@ -2062,13 +2104,17 @@ function App() {
   }, [chat?.turns]);
   const navigationChat = chats.find(item => item.id === chatID);
   const loadedChat = chat?.id === chatID ? chat : null;
-  const pollRunning = hasRunningTurn(loadedChat) ||
+  const pollRunning = hasRunningTurn(loadedChat) || !!commandOperation || !!compactPending ||
+    !!activeCommandOperation(navigationChat) ||
     (navigationChat?.status === "running" && (!loadedChat || navigationChat.updated_at > loadedChat.updated_at));
   useLayoutEffect(() => {
     if (!user || !chatID || !pollRunning) return;
     // 导航能先于会话流看到一个新轮次；完整快照也能补回同一轮漏掉的审批和进度。
     const stop = watchChatSnapshots(chatID, next => {
       if (activeID.current !== chatID) return;
+      const latest = chatSnapshot.current;
+      if (!latest || latest.id === chatID && next.updated_at >= latest.updated_at)
+        setCompactHistoryError(previous => previous?.key === dshPrepareKey ? null : previous);
       setChat(old => reconcile(old?.id === chatID ? old : null, next));
       setChats(old => {
         const index = old.findIndex(item => item.id === chatID);
@@ -2344,7 +2390,8 @@ function App() {
       setPosting(false);
     }
   }
-  async function runAgentControl(command: string) {
+  async function runAgentControl(command: string, executionMode?: "operation") {
+    if (compactBusy || submission.current) return;
     const owner = user?.id,
       projectID = project,
       message = draft,
@@ -2390,18 +2437,28 @@ function App() {
         setChatID(target.id);
         setChat(target);
       }
+      if (executionMode === "operation") setPendingCompact({ key: dshPrepareKey, unknown: false });
       const result = target.backend === "deepseek-harness"
-        ? await executeDSHControl(target.id, command)
+        ? await executeDSHControl(target.id, command, executionMode)
         : await api<{ message: string; model: string; reasoning_effort: string; permission_mode: string }>(`/chats/${target.id}/commands`, {
             command, model, reasoning_effort: effort, permission_mode: permissions.mode,
           });
       if (!current()) return;
       if (target.backend === "deepseek-harness") {
-        void refreshDSHControlChat(target.id, voiceSessionRequests.current.signal, current, snapshot => {
-          setChat(previous => current() ? reconcile(previous, snapshot) : previous);
-          setChats(values => current() ? values.map(previous => reconcileMetadata(previous, snapshot) || previous) : values);
-        });
-        dshCommands.retry();
+        if ("operation" in result && result.operation) {
+          const operation = result.operation;
+          setChat(previous => previous?.id === target!.id ? acceptCommandOperation(previous, operation) : previous);
+          setChats(values => values.map(previous => previous.id === target!.id ? acceptCommandOperation(previous, operation)! : previous));
+          // 本次成功 POST 的 UUID acknowledgement 是唯一提交成功证据。
+          setPendingCompact(previous => previous?.key === dshPrepareKey ? null : previous);
+        }
+        if (executionMode !== "operation") {
+          void refreshDSHControlChat(target.id, voiceSessionRequests.current.signal, current, snapshot => {
+            setChat(previous => current() ? reconcile(previous, snapshot) : previous);
+            setChats(values => current() ? values.map(previous => reconcileMetadata(previous, snapshot) || previous) : values);
+          });
+          dshCommands.retry();
+        }
       } else if ("model" in result && "reasoning_effort" in result && "permission_mode" in result) {
         const config = result as { model: string; reasoning_effort: string; permission_mode: string };
         setModel(config.model);
@@ -2409,7 +2466,7 @@ function App() {
         setChat((old) => old?.id === target!.id ? { ...old, model: config.model, reasoning_effort: config.reasoning_effort, permission_mode: config.permission_mode } : old);
         permissions.retry();
       }
-      setCommandNotice({
+      if (executionMode !== "operation") setCommandNotice({
         chatID: target.id,
         project: projectID,
         text: result.message,
@@ -2418,7 +2475,16 @@ function App() {
       const cached = composerDrafts.current.get(key);
       if (cached?.text === message) updateComposerDraft(key, { ...cached, text: "" }, key);
     } catch (error) {
-      if (current()) fail(error);
+      if (current()) {
+        if (executionMode === "operation") {
+          const rejected = error instanceof APIError && error.status >= 400 && error.status < 500 && error.status !== 408;
+          setPendingCompact(previous => previous?.key !== dshPrepareKey ? previous : rejected ? null : { ...previous, unknown: true });
+          // Never replay a request whose acknowledgement was lost. GET/SSE can
+          // recover its operation or terminal result using the server's UUID.
+          void reloadCommandChat().catch(() => {});
+        }
+        fail(error);
+      }
     } finally {
       submission.current = false;
       setPosting(false);
@@ -2533,6 +2599,7 @@ function App() {
       (!draft.trim() && !files.length) ||
       posting ||
       dshPreparing ||
+      compactBusy ||
       submission.current ||
       chat?.status === "running" ||
       !selectedAvailable ||
@@ -2553,7 +2620,7 @@ function App() {
     if (backend === "deepseek-harness" && slash) {
       const action = dshCommandAction(draft, agentCommands, files.length > 0);
       if (action.kind === "error") { setError(t(action.error)); return; }
-      if (action.kind === "control") { await runAgentControl(action.command); return; }
+      if (action.kind === "control") { await runAgentControl(action.command, "executionMode" in action ? action.executionMode : undefined); return; }
     }
     if (chatLibrary.open) return;
     if (slash?.name.toLowerCase() === "mcps" && chatLibrary.available) { openMCPMenu(true); return; }
@@ -3210,7 +3277,7 @@ function App() {
     void voiceRecording.start();
   }
   function submitDraft(steer = false) {
-    if (chatLibrary.open) return;
+    if (compactBusy || chatLibrary.open) return;
     if (!remote.target && chatLibrary.available && parseSlashCommand(draft)?.name.toLowerCase() === "mcps") { openMCPMenu(true); return; }
     if (voiceRecording.recording || voiceRecording.starting) return;
     if (recordingRef.current) {
@@ -3336,6 +3403,25 @@ function App() {
     }
   }
   async function stop() {
+    if (chat && commandOperation && composerStoppable) {
+      const id = chat.id, operationID = commandOperation.id, owner = user?.id, session = composerSession.current;
+      if (commandOperation.status === "cancelling" || stopRequests.current.has(operationID)) return;
+      stopRequests.current.add(operationID);
+      setStoppingTurns(new Set(stopRequests.current));
+      setError("");
+      try {
+        const snapshot = await stopDSHOperation(id, operationID);
+        if (activeUser.current !== owner || composerSession.current !== session) return;
+        if (activeID.current === id) setChat(previous => reconcile(previous, snapshot));
+        setChats(values => values.map(previous => previous.id === id ? reconcile(previous, snapshot) : previous));
+      } catch (error) {
+        if (activeUser.current === owner && composerSession.current === session && activeID.current === id) fail(error);
+      } finally {
+        stopRequests.current.delete(operationID);
+        setStoppingTurns(new Set(stopRequests.current));
+      }
+      return;
+    }
     if (!chat || !activeTurn || !composerStoppable) return;
     const target = chat;
     const owner = user?.id;
@@ -3485,7 +3571,8 @@ function App() {
     waiting.postMessage({ type: "SKIP_WAITING" });
   }
   const composerSelection = remote.target ? remote.selection : { backend, model, effort };
-  const showStop = !!activeTurn && (!composerWritable || !remote.target && !hasDraft);
+  const showStop = !!commandOperation || !!activeTurn && (!composerWritable || !remote.target && !hasDraft);
+  const compactStopping = !!commandOperation && (commandOperation.status === "cancelling" || stoppingTurns.has(commandOperation.id));
   const voiceAction = composerWritable && (voiceMode || !!recordedVoice);
   const voiceCapture = voiceAction && !recordedVoice ? {
     active: voiceRecording.recording || voiceRecording.starting,
@@ -4153,7 +4240,18 @@ function App() {
               }}
             />
           )}
-          <CommandResults results={chat?.id === chatID ? chat.command_results : undefined} />
+          {commandOperation && <CommandNotice text={`${commandOperation.command}\n${t(dshOperationStatus(commandOperation))}`} />}
+          {compactPending?.unknown && <div role="status" className="native-history-notice">
+            {t("Context compaction may have started. Reload this chat to check before trying again.")}
+            <button type="button" onClick={() => void reloadCommandChat(undefined, true).catch(fail)}>{t("Reload")}</button>
+          </div>}
+          {compactHistoryError?.key === dshPrepareKey && compactHistoryError.results === compactResultKey &&
+            <div role="status" className="native-history-notice">
+              {t("Compacted history could not be confirmed. Reload this chat to check its native history.")}
+              <button type="button" onClick={() => void reloadCommandChat().catch(fail)}>{t("Reload")}</button>
+            </div>}
+          <CommandResults results={chat?.id === chatID ? chat.backend === "deepseek-harness"
+            ? dshResultNotices(chat.command_results, t) : chat.command_results : undefined} />
           {commandNotice?.chatID === chatID &&
             commandNotice.project === project && (
               <CommandNotice text={commandNotice.text} dismiss={{ label: t("Dismiss"), onClick: () => setCommandNotice(null) }} />
@@ -4213,9 +4311,10 @@ function App() {
                 commands={suggestions || []}
                 nativeControls={backend === "deepseek-harness"}
                 preparation={dshCommandRetry ? { pending: dshPreparing,
-                  disabled: posting || agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || !!agentConfig.invalidDraftIDs.length,
+                  disabled: compactBusy || posting || agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || !!agentConfig.invalidDraftIDs.length,
                   onPrepare: retryDSHCommands } : undefined}
-                message={backend !== "deepseek-harness" ? undefined : dshPreparing || dshNeedsPreparation && !dshPreparationRetry || dshCommands.loading ? t("Loading agent commands…") :
+                message={backend !== "deepseek-harness" ? undefined : commandOperation ? t(dshOperationStatus(commandOperation)) : compactPending ?
+                  t("Context compaction may have started. Reload this chat to check before trying again.") : dshPreparing || dshNeedsPreparation && !dshPreparationRetry || dshCommands.loading ? t("Loading agent commands…") :
                   dshCommands.error || dshPreparationRetry ? t("Could not load agent commands. Check project permissions and retry.") :
                   dshCapabilities?.commands !== true && dshCapabilities?.native_skills !== true ? t("This server does not provide an agent command catalog. Update Spool on the server.") :
                   !chat?.native_history?.source_id ? t("Prepare this chat's Agent before using native commands.") : undefined}
@@ -4468,14 +4567,14 @@ function App() {
                 )}
                 <ComposerSendButton
                   active={showStop}
-                  stopping={showStop && stopping}
-                  recordedVoice={voiceAction && !!recordedVoice}
-                  voiceCapture={voiceCapture}
+                  stopping={showStop && (stopping || compactStopping)}
+                  recordedVoice={!commandOperation && voiceAction && !!recordedVoice}
+                  voiceCapture={commandOperation ? undefined : voiceCapture}
                   t={t}
                   onStop={() => void stop()}
-                  disabled={dshPreparing || (
+                  disabled={dshPreparing || !showStop && compactBusy || (
+                    showStop ? !composerStoppable || stopping || compactStopping :
                     voiceAction ? !voiceSendReady && !voiceRecording.recording && !voiceRecording.starting :
-                    showStop ? !composerStoppable || stopping :
                     !composerWritable || (remote.target
                       ? !remote.ready || !draft.trim() || !!files.length || posting || remote.busy || preparingFiles
                       : activeTurn

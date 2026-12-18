@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import type { MessageKey, Translator } from "./i18n";
 import { parseSlashCommand, findSlashCommand } from "./slash-commands";
-import type { AgentCapabilities, AgentCommand, AgentState, Backend, Chat, PermissionCatalog } from "./types";
+import type { AgentCapabilities, AgentCommand, AgentState, Backend, Chat, CommandOperation, CommandResult, PermissionCatalog } from "./types";
 
 export function canReadDSHCommands(chat: Chat | null | undefined, backend: Backend, capabilities?: AgentCapabilities) {
   return backend === "deepseek-harness" && chat?.backend === backend && chat.can_control === true &&
@@ -11,7 +12,9 @@ export function canReadDSHCommands(chat: Chat | null | undefined, backend: Backe
 }
 
 const reservedSkills = new Set(["wiki", "mcp", "mcps", "goal", "plan"]);
-const supportedPolicies = new Set(["optional_off", "optional_token", "required_text"]);
+const supportedPolicies = new Set(["none", "optional_off", "optional_token", "required_text"]);
+const supportedExecution = (command: AgentCommand) => command.executionMode === undefined && command.argumentPolicy !== "none" ||
+  command.executionMode === "operation" && nativeControl(command) && command.argumentPolicy === "none";
 const nativeControl = (command: AgentCommand) => command.kind === "control" && command.scope === "native" && command.builtin === true;
 const nativeSkill = (command: AgentCommand) => command.kind === "skill" && command.scope === "native" &&
   [command.name, ...(command.aliases || [])].every(token => !reservedSkills.has(token.toLowerCase()));
@@ -19,7 +22,7 @@ const nativeSkill = (command: AgentCommand) => command.kind === "skill" && comma
 export function dshCatalogCommands(catalog: PermissionCatalog | undefined, capabilities?: AgentCapabilities): AgentCommand[] {
   return (catalog?.commands || []).filter(command =>
     command.kind === "control" ? capabilities?.commands === true && nativeControl(command) :
-      nativeSkill(command) && capabilities?.native_skills === true);
+      nativeSkill(command) && capabilities?.native_skills === true).filter(supportedExecution);
 }
 
 export function dshCommandAction(message: string, commands: AgentCommand[], attachments = false) {
@@ -29,11 +32,18 @@ export function dshCommandAction(message: string, commands: AgentCommand[], atta
   const matches = commands.filter(command => command.name === slash.name || command.aliases?.includes(slash.name));
   const definition = matches.length === 1 ? findSlashCommand(commands, slash.name) : undefined;
   if (!definition) return { kind: "error" as const, error: "No matching agent commands" as const };
+  if (!supportedExecution(definition)) return { kind: "error" as const, error: "This command's execution mode is unsupported." as const };
   if (definition.kind === "control") {
     if (!nativeControl(definition)) return { kind: "error" as const, error: "No matching agent commands" as const };
     const trimmed = message.trim();
     const rawInput = trimmed.slice(slash.name.length + 1);
-    const policy = definition.argumentPolicy || "optional_off";
+    const policy = definition.argumentPolicy ?? "optional_off";
+    if (policy === "none") {
+      if (rawInput !== "") return { kind: "error" as const, error: "This command does not accept arguments." as const };
+      return definition.executionMode === "operation"
+        ? { kind: "control" as const, command: message, executionMode: "operation" as const }
+        : { kind: "control" as const, command: message };
+    }
     if (policy === "optional_off") {
       if (rawInput !== "" && (rawInput[0] !== " " && rawInput[0] !== "\t" || rawInput.replace(/^[ \t]+/, "") !== "off"))
         return { kind: "error" as const, error: "DSH plan mode only supports no argument or off." as const };
@@ -58,7 +68,8 @@ export function dshCommandAction(message: string, commands: AgentCommand[], atta
 
 export function dshCommandsRefreshKey(chat: Chat | null | undefined) {
   const turn = [...(chat?.turns || [])].reverse().find(value => value.status !== "running" && !value.id.startsWith("pending-"));
-  return JSON.stringify([chat?.native_history?.source_id, turn?.id, turn?.status]);
+  const result = [...(chat?.command_results || [])].reverse().find(value => value.status !== undefined);
+  return JSON.stringify([chat?.native_history?.source_id, turn?.id, turn?.status, result?.id, result?.status, result?.history_status]);
 }
 
 export async function readDSHCommands(projectID: string, chatID: string, signal: AbortSignal,
@@ -71,6 +82,7 @@ export async function readDSHCommands(projectID: string, chatID: string, signal:
     catalog.commands.some(command => !command || typeof command.name !== "string" || !command.name ||
       typeof command.description !== "string" || command.aliases !== undefined && (!Array.isArray(command.aliases) || command.aliases.some(alias => typeof alias !== "string")) ||
       command.argumentPolicy !== undefined && (typeof command.argumentPolicy !== "string" || !supportedPolicies.has(command.argumentPolicy)) ||
+      !supportedExecution(command) ||
       !(nativeControl(command) || command.kind === "skill" && command.scope === "native")))
     throw new Error("Invalid DSH command catalog");
   if (catalog.commands_ready !== undefined && typeof catalog.commands_ready !== "boolean") throw new Error("Invalid DSH command catalog");
@@ -84,9 +96,30 @@ export async function readDSHCommands(projectID: string, chatID: string, signal:
   accept(catalog);
 }
 
-export async function executeDSHControl(chatID: string, command: string, request = api<{ message: string; agent_state?: AgentState }>) {
-  const result = await request("/chats/" + encodeURIComponent(chatID) + "/commands", { command });
-  if (typeof result.message !== "string") throw new Error("The server returned an invalid response");
+export function isCommandOperation(value: unknown): value is CommandOperation {
+  if (!value || typeof value !== "object") return false;
+  const operation = value as CommandOperation;
+  return typeof operation.id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(operation.id) &&
+    typeof operation.command === "string" && operation.command.trim() !== "" &&
+    ["preparing", "running", "cancelling"].includes(operation.status) &&
+    typeof operation.started_at === "number" && Number.isSafeInteger(operation.started_at) && operation.started_at >= 0;
+}
+
+export function activeCommandOperation(chat: Chat | null | undefined) {
+  const operation = chat?.command_operation;
+  return isCommandOperation(operation) && !chat?.command_results?.some(result => result.id === operation.id && result.status !== undefined)
+    ? operation : undefined;
+}
+
+export type DSHControlResult = { message: string; agent_state?: AgentState; operation?: CommandOperation };
+export async function executeDSHControl(chatID: string, command: string, executionMode?: "operation", request = api<DSHControlResult>) {
+  if (executionMode !== undefined && executionMode !== "operation") throw new Error("This command's execution mode is unsupported.");
+  const result = await request("/chats/" + encodeURIComponent(chatID) + "/commands", {
+    command, ...(executionMode === "operation" && { execution_mode: executionMode }),
+  });
+  if (!result || typeof result.message !== "string" || (executionMode === "operation"
+    ? !isCommandOperation(result.operation) : result.operation !== undefined))
+    throw new Error("The server returned an invalid response");
   return result;
 }
 
@@ -102,6 +135,31 @@ export async function refreshDSHControlChat(chatID: string, signal: AbortSignal,
   }
   if (signal.aborted || !current() || snapshot?.id !== chatID) return;
   accept(snapshot);
+}
+
+export async function stopDSHOperation(chatID: string, operationID: string, request = api<Chat>) {
+  return request("/chats/" + encodeURIComponent(chatID) + "/stop", { operation_id: operationID });
+}
+
+export function dshOperationStatus(operation: CommandOperation): MessageKey {
+  return operation.status === "preparing" ? "Preparing to compact context…" : operation.status === "cancelling"
+    ? "Stopping context compaction…" : "Compacting context…";
+}
+
+export function dshResultNotices(results: CommandResult[] | undefined, t: Translator) {
+  return results?.map(result => {
+    if (!result.status) return result;
+    const status: MessageKey = result.status === "completed" ? "Context compaction completed." : result.status === "failed"
+      ? "Context compaction failed." : result.status === "stopped" ? "Context compaction stopped." : "Context compaction outcome is unknown.";
+    // 服务端固定状态由客户端本地化一次，额外的原生说明仍保留原文。
+    const history: MessageKey = "Compacted history could not be confirmed. Reload this chat to check its native history.";
+    const known = new Set([status, t(status), history, t(history),
+      "Context compaction failed; the native history may have changed.",
+      "Context compaction result is unknown; the native history may have changed."]);
+    const detail = result.message.split(/\r?\n/).filter(line => !known.has(line.trim())).join("\n");
+    return { ...result, message: [t(status), detail, result.history_status === "unverified"
+      ? t(history) : ""].filter(Boolean).join("\n") };
+  });
 }
 
 // 原生目录独立于 Library，只读请求不准备或恢复 Agent。

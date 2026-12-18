@@ -19,6 +19,8 @@ const (
 	dshPlanDefinition       = "@deepseek-ai/dsh-plan-mode"
 	dshPermissionDefinition = "@deepseek-ai/dsh-permission-presets"
 	dshFeedbackDefinition   = "@deepseek-ai/dsh-command-feedback"
+	dshCompactDefinition    = "@deepseek-ai/dsh-command-compact"
+	dshArgPolicyNone        = "none"
 	dshCommandCacheLimit    = 128
 
 	dshArgPolicyOptionalOff   = "optional_off"
@@ -31,6 +33,8 @@ var dshNativeCommandName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
 // DSHCommandResult 是已由真实原生日志确认的控制结果，不创建模型回合。
 type DSHCommandResult struct {
+	Status                string
+	HistoryStatus         string
 	Text                  string
 	CommandID             string
 	AgentState            *chatmodel.AgentState
@@ -47,9 +51,17 @@ type dshCommandSpec struct {
 	aliases        []string
 	recordInput    bool
 	refreshState   bool
+	executionMode  string
 }
 
 var dshVerifiedCommands = []dshCommandSpec{
+	{
+		definitionID:   dshCompactDefinition,
+		displayName:    "Compact context",
+		argumentPolicy: dshArgPolicyNone,
+		executionMode:  "operation",
+		recordInput:    true,
+	},
 	{
 		definitionID:   dshPlanDefinition,
 		argumentHint:   "[off]",
@@ -288,6 +300,7 @@ func dshDirectory(descriptors []dshCommandDescriptor, skills []dshSkillDescripto
 			Description:    descriptor.Description,
 			ArgumentHint:   spec.argumentHint,
 			ArgumentPolicy: spec.argumentPolicy,
+			ExecutionMode:  spec.executionMode,
 			Builtin:        true,
 			Kind:           "control",
 			Scope:          "native",
@@ -556,6 +569,11 @@ type dshNativeCommandResult struct {
 
 func dshValidateControlArgs(spec dshCommandSpec, rawInput string) (bool, error) {
 	switch spec.argumentPolicy {
+	case dshArgPolicyNone:
+		if strings.TrimSpace(rawInput) != "" {
+			return false, fmt.Errorf("%w: DSH compact accepts no arguments", ErrDSHCommandRejected)
+		}
+		return false, nil
 	case dshArgPolicyOptionalOff:
 		if strings.ContainsAny(rawInput, "\r\n") {
 			return false, fmt.Errorf("%w: DSH supports only /plan or /plan off without attachments", ErrDSHCommandRejected)
@@ -695,6 +713,9 @@ func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string)
 	line, name, spec, hasArgs, err := dshControlLine(command, descriptors, skills)
 	if err != nil {
 		return result, err
+	}
+	if spec.executionMode != "" {
+		return result, fmt.Errorf("%w: maintenance requires an operation", ErrDSHCommandRejected)
 	}
 	permissionWrite := spec.definitionID == dshPermissionDefinition && hasArgs
 	if permissionWrite {

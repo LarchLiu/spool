@@ -18,6 +18,11 @@ export function getCSRF() {
   return csrf;
 }
 
+export function dshCompactEventsURL(url: URL) {
+  url.searchParams.set("dsh_compact", "1");
+  return url;
+}
+
 export class APIError extends Error {
   constructor(
     message: string,
@@ -45,7 +50,7 @@ export async function api<T>(
     signal,
     headers: {
       "X-UI-Language": language,
-      "X-Spool-Client-Capabilities": "agent-profiles-v1, dsh-native-v1",
+      "X-Spool-Client-Capabilities": "agent-profiles-v1, dsh-native-v1, dsh-compact-v1",
       ...(body === undefined
         ? {}
         : {

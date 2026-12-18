@@ -407,3 +407,122 @@ test("未知原生说明保留原文，Skill 自定义名称和说明不套用�
   assert.ok(html.includes(feedback.description));
   assert.ok(!html.includes("记录当前会话的反馈"));
 });
+
+const compact = { name: "shrink-context", aliases: ["圧縮"], displayName: "Compact context", description: "Compact older conversation history",
+  builtin: true, kind: "control", scope: "native", argumentPolicy: "none", executionMode: "operation" };
+const operation = { id: "11111111-2222-4333-8444-555555555555", command: "/shrink-context", status: "preparing", started_at: 1700000000000 };
+
+test("compact uses the verified producer's actual token/alias and no arguments, never legacy plan semantics", async context => {
+  const { dshCatalogCommands, dshCommandAction, readDSHCommands } = await client(context);
+  const native = { ...catalog, commands: [compact, plan, skill] }, accepted = [];
+  await readDSHCommands("project", "chat", new AbortController().signal, () => true, value => accepted.push(value), async () => native);
+  assert.deepEqual(accepted, [native]);
+  assert.deepEqual(dshCatalogCommands(native, capabilities), native.commands);
+  for (const text of ["/shrink-context", "/圧縮", "  /圧縮  "])
+    assert.deepEqual(dshCommandAction(text, native.commands), { kind: "control", command: text, executionMode: "operation" });
+  for (const text of ["/shrink-context off", "/shrink-context text", "/shrink-context\ntext", "/圧縮\targ", "/圧縮 arg"])
+    assert.deepEqual(dshCommandAction(text, native.commands), { kind: "error", error: "This command does not accept arguments." });
+  assert.deepEqual(dshCommandAction("/compact", native.commands), { kind: "error", error: "No matching agent commands" });
+  assert.deepEqual(dshCommandAction("/圧縮", native.commands, true), { kind: "error", error: "Agent commands do not accept attachments" });
+  assert.deepEqual(dshCommandAction("/plan", native.commands), { kind: "control", command: "/plan" });
+  assert.deepEqual(dshCommandAction("/inspect-project unchanged", native.commands), { kind: "message" });
+});
+
+test("compact producer 改名或禁用时合法同名 Skill 不被误判为 operation", async context => {
+  const { dshCatalogCommands, dshCommandAction, readDSHCommands } = await client(context);
+  const compactSkill = { ...skill, name: "compact" };
+  for (const commands of [[compactSkill], [compact, compactSkill]]) {
+    const native = { ...catalog, commands }, accepted = [];
+    await readDSHCommands("project", "chat", new AbortController().signal, () => true,
+      value => accepted.push(value), async () => native);
+    assert.deepEqual(accepted, [native]);
+    assert.deepEqual(dshCatalogCommands(native, capabilities), commands);
+    assert.deepEqual(dshCommandAction("/compact instructions", commands), { kind: "message" });
+  }
+});
+
+test("unknown execution modes and operation-policy mismatches fail closed before POST", async context => {
+  const { dshCommandAction, dshCatalogCommands, readDSHCommands, executeDSHControl } = await client(context);
+  for (const invalid of [{ ...compact, executionMode: "short" }, { ...compact, executionMode: "immediate" },
+    { ...compact, executionMode: "future" }, { ...compact, executionMode: undefined },
+    { ...compact, argumentPolicy: "optional_off" }, { ...compact, argumentPolicy: "future" }]) {
+    assert.equal(dshCommandAction("/shrink-context", [invalid]).kind, "error");
+    assert.deepEqual(dshCatalogCommands({ ...catalog, commands: [invalid] }, capabilities), []);
+    await assert.rejects(readDSHCommands("project", "chat", new AbortController().signal, () => true, () => assert.fail("accepted invalid mode"),
+      async () => ({ ...catalog, commands: [invalid] })), /Invalid DSH command catalog/);
+  }
+  let calls = 0;
+  await assert.rejects(executeDSHControl("chat", "/shrink-context", "future", async () => { calls++; return {}; }), /execution mode is unsupported/);
+  assert.equal(calls, 0);
+});
+
+test("compact POST sends operation mode only, accepts UUID operations, and never retries a lost or malformed acknowledgement", async context => {
+  const { executeDSHControl } = await client(context);
+  const calls = captureFetch({ message: "Accepted", operation });
+  const response = await executeDSHControl("chat / one", "/shrink-context", "operation");
+  assert.deepEqual(response.operation, operation);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0].body), { command: "/shrink-context", execution_mode: "operation" });
+  for (const status of ["preparing", "running", "cancelling"])
+    assert.equal((await executeDSHControl("chat", "/圧縮", "operation", async () => ({ message: "Accepted", operation: { ...operation, status } }))).operation.status, status);
+  for (const value of [undefined, null, { ...operation, id: "native-internal-id" }, { ...operation, status: "completed" },
+    { ...operation, started_at: "1700000000000" }, { ...operation, command: "" }]) {
+    let count = 0;
+    await assert.rejects(executeDSHControl("chat", "/shrink-context", "operation", async () => { count++; return { message: "Accepted", operation: value }; }), /invalid response/);
+    assert.equal(count, 1);
+  }
+  let attempts = 0;
+  await assert.rejects(executeDSHControl("chat", "/shrink-context", "operation", async () => { attempts++; throw new TypeError("connection lost"); }), /connection lost/);
+  assert.equal(attempts, 1);
+});
+
+test("GET/SSE operation recovery and stop requests never invent a Turn or replay compact", async context => {
+  const { activeCommandOperation, stopDSHOperation, dshCommandsRefreshKey } = await client(context);
+  const active = { ...chat, command_operation: operation, command_results: [] };
+  assert.deepEqual(activeCommandOperation(active), operation);
+  const result = { ...operation, status: "unknown", history_status: "unverified", message: "Lost result", created_at: 2 };
+  const terminal = { ...active, command_results: [result] };
+  assert.equal(activeCommandOperation(terminal), undefined);
+  assert.notEqual(dshCommandsRefreshKey(active), dshCommandsRefreshKey(terminal));
+  assert.deepEqual(active.turns, []);
+  const requests = [];
+  await stopDSHOperation("chat / one", operation.id, async (path, body) => { requests.push({ path, body }); return active; });
+  assert.deepEqual(requests, [{ path: "/chats/chat%20%2F%20one/stop", body: { operation_id: operation.id } }]);
+});
+
+test("compact names, descriptions, operation states and unverified terminal notices are localized without changing Skills", async context => {
+  const { dshOperationStatus, dshResultNotices } = await client(context);
+  const expected = { en: ["Compact context", "Compact older conversation history", "Context compaction outcome is unknown."],
+    "zh-CN": ["压缩上下文", "压缩较早的对话历史", "上下文压缩结果未知。"],
+    ja: ["コンテキストを圧縮", "古い会話履歴を圧縮", "コンテキストの圧縮結果は不明です。"] };
+  const result = { id: operation.id, command: operation.command, status: "unknown", history_status: "unverified", message: "Native literal <output>", created_at: 2 };
+  for (const [locale, [title, description, terminal]] of Object.entries(expected)) {
+    const t = translator(locale), html = renderMenu([compact, skill], undefined, locale);
+    assert.ok(html.includes(`<strong>${title}</strong>`));
+    assert.ok(html.includes(`/shrink-context · ${description}`));
+    assert.ok(html.includes('title="/shrink-context"'));
+    assert.ok(!html.includes("Turn plan mode on"));
+    assert.ok(html.includes("Inspect project health"));
+    for (const status of ["preparing", "running", "cancelling"])
+      assert.ok(t(dshOperationStatus({ ...operation, status })).length > 0);
+    const notices = dshResultNotices([result], t);
+    assert.ok(notices[0].message.includes(terminal));
+    assert.ok(notices[0].message.includes(t("Compacted history could not be confirmed. Reload this chat to check its native history.")));
+    assert.ok(notices[0].message.includes(result.message));
+    assert.equal(result.message, "Native literal <output>");
+    for (const [status, message] of Object.entries({ completed: "Context compaction completed.", failed: "Context compaction failed.",
+      stopped: "Context compaction stopped.", unknown: "Context compaction outcome is unknown." })) {
+      const fixed = { ...result, status, history_status: "confirmed", message };
+      assert.equal(dshResultNotices([fixed], t)[0].message, t(message));
+      assert.equal(dshResultNotices([{ ...fixed, message: message + "\nNative detail" }], t)[0].message,
+        t(message) + "\nNative detail");
+      if (status === "failed" || status === "unknown") {
+        const native = status === "failed" ? "Context compaction failed; the native history may have changed."
+          : "Context compaction result is unknown; the native history may have changed.";
+        assert.equal(dshResultNotices([{ ...fixed, message: native }], t)[0].message, t(message));
+      }
+    }
+    const legacy = { id: "legacy", command: "/plan", message: "Plan enabled", created_at: 1 };
+    assert.equal(dshResultNotices([legacy], t)[0], legacy);
+  }
+});

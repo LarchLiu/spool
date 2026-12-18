@@ -160,10 +160,21 @@ type Session struct {
 	// Messages waiting for the running turn to end, oldest first.
 	Queued []QueuedMessage `json:"queued_messages,omitempty"`
 	// 进程内原生控制反馈，不属于模型回合或提供方历史。
-	CommandResults []CommandResult `json:"command_results"`
+	CommandResults   []CommandResult   `json:"command_results"`
+	CommandOperation *CommandOperation `json:"command_operation"`
+}
+
+// CommandOperation 是进程内维护操作，不属于模型回合或原生历史。
+type CommandOperation struct {
+	ID        string `json:"id"`
+	Command   string `json:"command"`
+	Status    string `json:"status"`
+	StartedAt int64  `json:"started_at"`
 }
 
 type CommandResult struct {
+	Status          string `json:"status,omitempty"`
+	HistoryStatus   string `json:"history_status,omitempty"`
 	ID              string `json:"id"`
 	ClientMessageID string `json:"client_message_id,omitempty"`
 	Command         string `json:"command"`

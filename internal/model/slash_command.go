@@ -15,6 +15,7 @@ type SlashCommand struct {
 	Description    string   `json:"description"`
 	ArgumentHint   string   `json:"argumentHint,omitempty"`
 	ArgumentPolicy string   `json:"argumentPolicy,omitempty"`
+	ExecutionMode  string   `json:"executionMode,omitempty"`
 	Aliases        []string `json:"aliases,omitempty"`
 	Builtin        bool     `json:"builtin"`
 	Kind           string   `json:"kind"` // control, prompt, client, or skill

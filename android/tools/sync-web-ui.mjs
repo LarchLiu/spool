@@ -16,9 +16,13 @@ const postcss = require('postcss');
 const check = process.argv.includes('--check');
 // Text-only tasks can avoid rewriting unrelated shared icon/style assets.
 const textOnly = process.argv.includes('--text-only');
+// A text task may also add one shared icon without rewriting other assets.
+const textIcon = process.argv.find(arg => arg.startsWith('--icon='))?.slice('--icon='.length);
 const generated = [];
 function write(relative, contents) {
-  if (textOnly && relative !== 'android/app/src/main/java/com/cloudgeek/spool/android/NativeText.java') return;
+  if (textOnly && relative !== 'android/app/src/main/java/com/cloudgeek/spool/android/NativeText.java'
+      && !(textIcon && (relative === 'android/app/src/main/java/com/cloudgeek/spool/android/NativeIcons.java'
+        || relative === `android/app/src/main/res/drawable/web_icon_${textIcon}.xml`))) return;
   const target = path.join(root, relative);
   generated.push(relative);
   if (check) {
@@ -45,7 +49,7 @@ const icons = {
   message:'MessageCircle', search:'Search', refresh:'RefreshCw', repeat:'Repeat', spinner:'LoaderCircle', plug:'Plug',
   brain:'Brain', wrench:'Wrench', workflow:'Workflow', bot:'Bot', terminal:'Terminal', globe:'Globe', list:'List', image:'Image',
   book_open:'BookOpen', history:'History', file_pen:'FilePenLine', file_plus:'FilePlus2', file_x:'FileX2', crosshair:'Crosshair', arrow_up_right:'ArrowUpRight',
-  goal:'Goal', lightbulb:'Lightbulb', bug:'Bug', repeat_2:'Repeat2', scan_search:'ScanSearch', package:'Package', command_terminal:'Terminal',
+  goal:'Goal', lightbulb:'Lightbulb', minimize_2:'Minimize2', bug:'Bug', repeat_2:'Repeat2', scan_search:'ScanSearch', package:'Package', command_terminal:'Terminal',
   keyboard:'Keyboard', pan:'Move', minus:'Minus', fit:'Scan', maximize_2:'Maximize2', fullscreen:'Maximize', fullscreen_exit:'Minimize',
   escape:'CornerUpLeft', tab:'ArrowRightToLine', alt:'Option', shift:'ArrowBigUp', arrow_right:'ArrowRight', external_link:'ExternalLink', github:'Github',
 };
@@ -200,6 +204,19 @@ for (const key of [
 for (const key of [
  'Permission preset',
  'Feedback',
+ 'Compact context',
+ 'Compact older conversation history',
+ 'This command does not accept arguments.',
+ "This command's execution mode is unsupported.",
+ 'Preparing to compact context…',
+ 'Compacting context…',
+ 'Stopping context compaction…',
+ 'Context compaction completed.',
+ 'Context compaction failed.',
+ 'Context compaction stopped.',
+ 'Context compaction outcome is unknown.',
+ 'Compacted history could not be confirmed. Reload this chat to check its native history.',
+ 'Context compaction may have started. Reload this chat to check before trying again.',
  'Switch the permission preset (sandbox mode + approval policy)',
  'Record feedback about this session',
  '[preset]',

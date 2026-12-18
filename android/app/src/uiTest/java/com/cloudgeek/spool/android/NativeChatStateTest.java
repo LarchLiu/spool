@@ -35,6 +35,49 @@ public class NativeChatStateTest {
         else assertEquals(label, expected == JSONObject.NULL ? null : expected, actual == JSONObject.NULL ? null : actual);
     }
 
+    @Test public void commandOperationsRemainSeparateFromTurnsAndLateReceiptsCannotReviveTerminalResults() throws Exception {
+        String id = "12345678-1234-4234-8234-123456789abc";
+        JSONObject operation = new JSONObject().put("id", id).put("command", "/compact").put("status", "running").put("started_at", 1000);
+        JSONObject original = new JSONObject("{id:'chat',backend:'deepseek-harness',updated_at:1,turns:[],command_operation:null}");
+        JSONObject active = NativeChatState.acceptCommandOperation(original, operation);
+        assertTrue(original.isNull("command_operation")); assertTrue(NativeChatState.hasCommandOperation(active));
+        assertNull(NativeChatState.runningTurn(active)); assertFalse(NativeChatState.hasRunningTurn(active));
+        JSONObject metadata = new JSONObject().put("id", "chat").put("updated_at", 2).put("command_operation", operation);
+        assertTrue(NativeChatState.hasCommandOperation(NativeChatState.metadata(original, metadata)));
+        assertTrue(NativeChatState.hasCommandOperation(NativeChatState.metadata(active, new JSONObject("{id:'chat',updated_at:2}"))));
+        assertTrue(NativeChatState.metadata(active, new JSONObject("{id:'chat',updated_at:3,command_operation:null}")).isNull("command_operation"));
+        for (String status : java.util.List.of("completed", "failed", "stopped", "unknown")) {
+            JSONObject terminal = NativeChatState.copy(active).put("updated_at", 3).put("command_operation", JSONObject.NULL)
+                    .put("command_results", new JSONArray().put(new JSONObject().put("id", id).put("status", status).put("history_status", "unverified")));
+            JSONObject settled = NativeChatState.reconcile(active, terminal);
+            assertFalse(NativeChatState.hasCommandOperation(settled)); assertSame(settled, NativeChatState.acceptCommandOperation(settled, operation));
+            JSONObject staleActive = NativeChatState.copy(active).put("command_results", new JSONArray());
+            for (int revision = 4; revision < 7; revision++) {
+                staleActive.put("updated_at", revision);
+                settled = NativeChatState.reconcile(settled, staleActive);
+                assertTrue(settled.isNull("command_operation"));
+                assertEquals(0, settled.getJSONArray("command_results").length());
+                assertNotNull(NativeChatState.terminalCommandResult(settled, id));
+                assertSame(settled, NativeChatState.acceptCommandOperation(settled, operation));
+            }
+            settled = NativeChatState.metadata(settled, staleActive.put("updated_at", 7));
+            assertTrue(settled.isNull("command_operation"));
+            assertSame(settled, NativeChatState.acceptCommandOperation(settled, operation));
+            JSONArray summaries = NativeChatState.eventList(new JSONArray().put(terminal), "chat", "snapshot", staleActive);
+            summaries = NativeChatState.eventList(summaries, "chat", "snapshot", NativeChatState.copy(staleActive).put("updated_at", 8));
+            assertTrue(summaries.getJSONObject(0).isNull("command_operation"));
+            assertNotNull(NativeChatState.terminalCommandResult(summaries.getJSONObject(0), id));
+            JSONObject newer = NativeChatState.copy(operation).put("id", "22345678-1234-4234-8234-123456789abc");
+            assertTrue(NativeChatState.hasCommandOperation(NativeChatState.acceptCommandOperation(settled, newer)));
+        }
+        assertFalse(NativeChatState.validCommandOperation(NativeChatState.copy(operation).put("id", "not-a-uuid")));
+        assertFalse(NativeChatState.validCommandOperation(NativeChatState.copy(operation).put("status", "completed")));
+        assertFalse(NativeChatState.validCommandOperation(NativeChatState.copy(operation).put("started_at", "1000")));
+        JSONObject malformed = NativeChatState.copy(original).put("command_operation", "unsupported");
+        assertTrue(NativeChatState.hasCommandOperation(malformed)); assertNull(NativeChatState.commandOperation(malformed));
+        assertNull(NativeChatState.runningTurn(malformed));
+    }
+
     @Test public void libraryMcpMetadataDistinguishesAbsentNullAndExplicitEmptySelection() throws Exception {
         JSONObject previous = new JSONObject("{id:'chat',updated_at:1,turns:[],library_mcp_selection:{ids:['one']}}");
         JSONObject legacy = new JSONObject("{id:'chat',updated_at:2}");
