@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,6 +122,8 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 	notifications.SetView(hello.Focused && hello.Visible, hello.Chat)
 	messageTokens, messageRefill := 10.0, time.Now()
 	last := make(map[string][]byte)
+	var profileIDs string
+	var profilesLoaded, profilesDirty bool
 	send := func(kind string, value any) error {
 		data, err := json.Marshal(value)
 		if err != nil || bytes.Equal(last[kind], data) {
@@ -177,11 +180,16 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 			}
 		}
 		var people []PresenceUser
-		if changes&(changeNavigation|changeProfiles|changePresence) != 0 {
+		if changes&(changeNavigation|changeProfiles|changePresence) != 0 || profilesDirty {
 			people = a.presence.List(a.store)
-			profiles, err := a.store.userProfiles(identity.User.ID, people)
-			if err != nil || send("profiles", profiles) != nil {
-				return false
+			ids := realtimeProfileIDs(people)
+			// heartbeat 仍校验身份和在线状态，但相同成员不重复查询历史操作者。
+			if !profilesLoaded || profilesDirty || changes&(changeNavigation|changeProfiles) != 0 || ids != profileIDs {
+				profiles, err := a.store.userProfiles(current.User.ID, people)
+				if err != nil || send("profiles", profiles) != nil {
+					return false
+				}
+				profileIDs, profilesLoaded, profilesDirty = ids, true, false
 			}
 		}
 		if changes&changeNavigation != 0 {
@@ -289,7 +297,12 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 				return
 			}
 		case <-sub.wake:
-			if !syncState(sub.take()) {
+			changes := sub.take()
+			// 真实授权通知必须刷新；heartbeat 的 changeAuth 仅用于身份校验。
+			if changes&(changeAuth|changeNavigation|changeProfiles) != 0 {
+				profilesDirty = true
+			}
+			if !syncState(changes) {
 				return
 			}
 		case input := <-incoming:
@@ -362,6 +375,15 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 			}
 		}
 	}
+}
+
+func realtimeProfileIDs(people []PresenceUser) string {
+	ids := make([]string, len(people))
+	for i, person := range people {
+		ids[i] = person.ID
+	}
+	slices.Sort(ids)
+	return strings.Join(slices.Compact(ids), "\x00")
 }
 
 func readRealtime(ctx context.Context, conn *websocket.Conn, input *realtimeInput) error {

@@ -42,6 +42,92 @@ test("Go timing reports retain failure output and support verbose output", () =>
   }
 });
 
+test("包级失败输出未完成用例，且与子包隔离、不重复已输出失败", () => {
+  let output = "";
+  const reporter = new GoTestReporter({ write: text => { output += text; } });
+  reporter.accept({ Action: "output", Package: "pkg", Test: "TestFailed", Output: "reported failure\n" });
+  reporter.accept({ Action: "fail", Package: "pkg", Test: "TestFailed", Elapsed: 1 });
+  reporter.accept({ Action: "output", Package: "pkg/child", Test: "TestPending", Output: "child context\n" });
+  reporter.accept({ Action: "output", Package: "pkg", Test: "TestPending/step", Output: "unfinished context\n" });
+  reporter.accept({ Action: "fail", Package: "pkg", Elapsed: 600 });
+  assert.equal(output.match(/reported failure/g)?.length, 1);
+  assert.match(output, /unfinished context/);
+  assert.doesNotMatch(output, /child context/);
+  assert.equal(reporter.output.size, 1);
+  reporter.accept({ Action: "pass", Package: "pkg/child", Elapsed: 1 });
+  assert.equal(reporter.output.size, 0);
+  assert.equal(reporter.outputPackages.size, 0);
+});
+
+test("panic 长堆栈实时输出，包级失败和 verbose 不重复回放", () => {
+  for (const verbose of [false, true]) {
+    let output = "";
+    const reporter = new GoTestReporter({ verbose, write: text => { output += text; } });
+    reporter.accept({ Action: "output", Package: "pkg", Test: "TestPending", Output: "before panic\n" });
+    const panic = "panic: test timed out after 10m0s\n" + "x".repeat(70_000) + "\nrunning tests:\n\tTestPending\n";
+    reporter.accept({ Action: "output", Package: "pkg", Test: "TestPending", Output: panic });
+    assert.match(output, /before panic/);
+    assert.ok(output.endsWith(panic));
+    const stack = "goroutine 1 [chan receive]:\n" + "y".repeat(70_000) + "\nstack tail\n";
+    reporter.accept({ Action: "output", Package: "pkg", Test: "TestPending", Output: stack });
+    assert.ok(output.endsWith(stack));
+    const printed = output;
+    reporter.accept({ Action: "fail", Package: "pkg", Elapsed: 600 });
+    reporter.finish(1);
+    assert.equal(output, printed);
+    assert.equal(reporter.output.size, 0);
+    assert.equal(reporter.streaming.size, 0);
+  }
+});
+
+test("fatal error 也保留完整输出，正常通过和跳过不会输出剩余缓存", () => {
+  let output = "";
+  const reporter = new GoTestReporter({ write: text => { output += text; } });
+  reporter.accept({ Action: "output", Package: "passed", Test: "TestPending", Output: "silent success\n" });
+  reporter.accept({ Action: "pass", Package: "passed" });
+  reporter.accept({ Action: "output", Package: "skipped", Test: "TestPending", Output: "silent skip\n" });
+  reporter.accept({ Action: "skip", Package: "skipped" });
+  assert.equal(output, "");
+  reporter.accept({ Action: "output", Package: "failed", Test: "TestPending", Output: "fatal error: concurrent map writes\n" });
+  assert.match(output, /fatal error: concurrent map writes/);
+  reporter.finish(1);
+  assert.equal(output.match(/fatal error/g)?.length, 1);
+  assert.equal(reporter.output.size, 0);
+});
+
+test("无 terminal event 的非零退出保留未完成日志，verbose 只输出一次", () => {
+  for (const verbose of [false, true]) {
+    let output = "";
+    const reporter = new GoTestReporter({ verbose, write: text => { output += text; } });
+    reporter.accept({ Action: "output", Package: "pkg", Test: "TestPending", Output: "interrupted context\n" });
+    reporter.finish(7);
+    reporter.finish(7);
+    assert.equal(output, "interrupted context\n");
+    assert.equal(reporter.outputPackages.size, 0);
+  }
+});
+
+test("Go timing CLI 保留包级 panic 和异常退出上下文", { skip: process.platform === "win32" }, t => {
+  const root = mkdtempSync(join(tmpdir(), "spool-go-panic-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const cases = [
+    [{ Action: "output", Package: "fixture", Test: "TestHung", Output: "panic: test timed out after 10m0s\nrunning tests:\n TestHung\n" }, { Action: "fail", Package: "fixture", Elapsed: 600 }],
+    [{ Action: "output", Package: "fixture", Test: "TestHung", Output: "interrupted context\n" }],
+  ];
+  for (const events of cases) {
+    const lines = events.map(event => "'" + JSON.stringify(event) + "'").join(" ");
+    writeFileSync(join(bin, "go"), `#!/bin/sh\nprintf '%s\\n' ${lines}\nexit 7\n`, { mode: 0o755 });
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("./go-test.mjs", import.meta.url)), "./fixture"], {
+      env: { ...process.env, PATH: bin + ":" + process.env.PATH, NO_COLOR: "1" }, encoding: "utf8", timeout: 10_000,
+    });
+    assert.equal(result.status, 7, result.stderr);
+    assert.ok(result.stdout.includes(events[0].Output));
+    assert.match(result.stderr, /exit 7/);
+  }
+});
+
 test("Go timing CLI preserves flags, streaming output, exit status and summary colors", { skip: process.platform === "win32" }, (t) => {
   const root = mkdtempSync(join(tmpdir(), "spool-go-timing-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

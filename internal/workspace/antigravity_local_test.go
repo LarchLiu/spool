@@ -60,7 +60,11 @@ func localAgyRequest(t *testing.T, a *App, username string) func(string, string,
 }
 
 func TestAntigravityLocalHTTPContinuesOriginalWithoutPrepare(t *testing.T) {
-	s, a, user, project, source, path, fixture := localAgyApp(t, 1)
+	// 完整结束 thinking，避免随机 MCP 凭据前缀遮蔽尾字符而干扰原生接管。
+	// 固定 g 前缀覆盖原失败边界，仍使用生产脱敏和接管校验。
+	const thinkingText = "thinking\n"
+	s, a, user, project, source, path, fixture := localAgyApp(t, 1,
+		"SPOOL_TEST_ACP_THINKING="+thinkingText, "SPOOL_TEST_PROVIDER_API_KEY=g-private-handoff-key")
 	request := localAgyRequest(t, a, "agy-history-owner")
 	for _, url := range []string{"/api/chats/" + source.ID, "/api/chats/" + source.ID + "/agent", "/api/permissions?project_id=" + project.ID + "&backend=acp:antigravity&chat_id=" + source.ID} {
 		w := request("GET", url, "")
@@ -80,6 +84,15 @@ func TestAntigravityLocalHTTPContinuesOriginalWithoutPrepare(t *testing.T) {
 		t.Fatal("original identity or live body lost", got)
 	}
 	turn := got.Turns[1]
+	var thinking strings.Builder
+	for _, part := range turn.Parts {
+		if part.Role == "assistant" && part.Kind == "thinking" {
+			thinking.WriteString(part.Text)
+		}
+	}
+	if thinking.String() != thinkingText {
+		t.Fatalf("实时 thinking 未完整保留: %q", thinking.String())
+	}
 	if got.AgentState == nil || !got.AgentState.Connected || got.AgentState.Status == "native_history" || len(got.AgentState.ConfigOptions) == 0 {
 		t.Fatal("local projection overwrote confirmed connection configuration", got.AgentState)
 	}
@@ -93,13 +106,13 @@ func TestAntigravityLocalHTTPContinuesOriginalWithoutPrepare(t *testing.T) {
 	call := nativeAgyField(1, []byte("tool:step-13"))
 	call = append(call, nativeAgyField(2, []byte("Run tests"))...)
 	call = append(call, nativeAgyField(3, []byte(`{"command":"echo hello"}`))...)
-	planner := append(nativeAgyField(3, []byte("thinking")), nativeAgyField(7, call)...)
+	planner := append(nativeAgyField(3, []byte(thinkingText)), nativeAgyField(7, call)...)
 	tool := nativeAgyField(5, nativeAgyField(4, call))
 	tool = append(tool, nativeAgyField(28, nativeAgyField(4, []byte("output")))...)
 	nativeSyncWrite(t, path, map[int64][]byte{10: nativeAgyStep(19, "first"), 11: nativeAgyField(20, planner), 12: append(tool, 4<<3, 3), 13: append(nativeAgyStep(20, turn.Reply), 4<<3, 3)})
 	got, _ = s.Get(source.ID)
 	if len(got.Turns) != 2 || got.Turns[1].ID != turn.ID || got.Turns[1].UserID != user.ID || got.Transcript.Source != "antigravity-native" {
-		t.Fatal("local native handoff duplicated or lost attribution", got.Turns)
+		t.Fatalf("原生接管未保留会话归属: source=%q history=%+v turns=%d", got.Transcript.Source, got.NativeHistory, len(got.Turns))
 	}
 	if _, exists := s.runtimeTurn(source.ID); exists {
 		t.Fatal("local native handoff retained runtime")

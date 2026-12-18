@@ -12,6 +12,8 @@ export class GoTestReporter {
     this.packages = new Map();
     this.tests = [];
     this.output = new Map();
+    this.outputPackages = new Map();
+    this.streaming = new Set();
     this.cached = new Set();
   }
 
@@ -19,22 +21,50 @@ export class GoTestReporter {
     const { Package: pkg, Test: test, Action: action, Output: output, Elapsed: elapsed = 0 } = event;
     const key = `${pkg}/${test}`;
     if (typeof output === "string") {
-      if (!test || this.verbose) this.write(output);
+      if (!this.verbose && !this.streaming.has(pkg) && /^(?:panic:|fatal error:)/m.test(output)) {
+        // panic 不一定产生用例 fail；立即输出，保留完整标题和堆栈。
+        this.flushPackage(pkg, true);
+        this.streaming.add(pkg);
+      }
+      if (!test || this.verbose || this.streaming.has(pkg)) this.write(output);
       else {
-        // Keep useful failure context without retaining successful histories.
+        // 普通成功日志保持静默，并限制每个用例的缓存大小。
         this.output.set(key, ((this.output.get(key) ?? "") + output).slice(-32768));
+        this.outputPackages.set(key, pkg);
       }
       if (!test && output.includes("(cached)")) this.cached.add(pkg);
     }
     if (!["pass", "fail", "skip"].includes(action)) return;
     if (!test) {
+      this.flushPackage(pkg, action === "fail" && !this.verbose);
+      this.streaming.delete(pkg);
       this.packages.set(pkg, { name: pkg, result: action, seconds: elapsed });
       return;
     }
     if (action === "fail" && !this.verbose) this.write(this.output.get(key) ?? "");
     this.output.delete(key);
+    this.outputPackages.delete(key);
     // Parent test elapsed time already includes its subtests.
     if (!test.includes("/")) this.tests.push({ package: pkg, name: test, result: action, seconds: elapsed });
+  }
+
+  flushPackage(pkg, print) {
+    for (const [key, owner] of this.outputPackages) {
+      if (owner !== pkg) continue;
+      if (print) this.write(this.output.get(key) ?? "");
+      this.output.delete(key);
+      this.outputPackages.delete(key);
+    }
+  }
+
+  finish(exitCode) {
+    // 被信号终止时可能没有任何 terminal JSON event。
+    if (exitCode !== 0 && !this.verbose) {
+      for (const output of this.output.values()) this.write(output);
+    }
+    this.output.clear();
+    this.outputPackages.clear();
+    this.streaming.clear();
   }
 
   summary() {
@@ -72,6 +102,7 @@ if (import.meta.main) {
       reporter.accept(event);
     }
     process.exitCode = await completed;
+    reporter.finish(process.exitCode);
     const summary = reporter.summary();
     printStatus(`[go-test] ${((performance.now() - started) / 1000).toFixed(2)}s; ${summary.packages.length} packages; ${summary.cachedPackages.length} cached; exit ${process.exitCode}`, process.exitCode === 0);
     for (const pkg of summary.slowestPackages) printStatus(`  package ${pkg.seconds.toFixed(3)}s ${pkg.name} (${pkg.result})`, pkg.result === "pass");
