@@ -1641,7 +1641,7 @@
   "Could not copy SHA": "Could not copy SHA",
   "No matching agent commands": "No matching agent commands",
   "Loading agent commands…": "Loading agent commands…",
-  "Could not load agent commands. Check project permissions and retry.": "Could not load agent commands. Check project permissions and retry.",
+  "Could not load agent commands. Please retry.": "Could not load agent commands. Please retry.",
   "This server does not provide an agent command catalog. Update Spool on the server.": "This server does not provide an agent command catalog. Update Spool on the server.",
   "Wait for the running response before using agent commands": "Wait for the running response before using agent commands",
   "Agent commands do not accept attachments": "Agent commands do not accept attachments",

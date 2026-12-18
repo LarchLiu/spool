@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"reflect"
 	"regexp"
 	"strings"
@@ -167,15 +168,15 @@ func (r *DSHRunner) refreshCommands(ctx context.Context, q AgentRequest, h *dshH
 		return nil, err
 	}
 	if err = h.client.call(ctx, "commands/list", map[string]any{"agentId": q.NativeSessionID}, &descriptors); err != nil {
-		return nil, err
+		return nil, dshCommandReadFailure(err)
 	}
 	if descriptors == nil || len(descriptors) > 1024 {
-		return nil, errors.New("DSH command directory is unavailable")
+		return nil, &dshCommandReadError{kind: ErrDSHCommandCatalogInvalid, cause: errors.New("DSH command directory is unavailable")}
 	}
 	seen := map[string]bool{}
 	for _, descriptor := range descriptors {
 		if !dshCommandToken(descriptor.Name) || seen[descriptor.Name] || len(descriptor.Description) > 65536 {
-			return nil, errors.New("DSH command directory has invalid or conflicting names")
+			return nil, &dshCommandReadError{kind: ErrDSHCommandCatalogInvalid, cause: errors.New("DSH command directory has invalid or conflicting names")}
 		}
 		seen[descriptor.Name] = true
 	}
@@ -217,15 +218,15 @@ func dshReadSkills(ctx context.Context, c *dshClient, id string) ([]dshSkillDesc
 		Skills []dshSkillDescriptor `json:"skills"`
 	}
 	if err := c.call(ctx, "skills/list", dshArgs(map[string]any{"sessionId": id}), &result); err != nil {
-		return nil, err
+		return nil, dshCommandReadFailure(err)
 	}
 	if result.Skills == nil || len(result.Skills) > 1024 {
-		return nil, errors.New("DSH Skill directory is unavailable")
+		return nil, &dshCommandReadError{kind: ErrDSHCommandCatalogInvalid, cause: errors.New("DSH Skill directory is unavailable")}
 	}
 	seen := map[string]bool{}
 	for _, skill := range result.Skills {
 		if len(skill.Name) > 512 || !dshSkillName.MatchString(skill.Name) || seen[skill.Name] || skill.ModelInvocable == nil || len(skill.Description)+len(skill.WhenToUse) > 65536 {
-			return nil, errors.New("DSH Skill directory has invalid or conflicting names")
+			return nil, &dshCommandReadError{kind: ErrDSHCommandCatalogInvalid, cause: errors.New("DSH Skill directory has invalid or conflicting names")}
 		}
 		seen[skill.Name] = true
 	}
@@ -346,7 +347,7 @@ func (r *DSHRunner) directorySession(ctx context.Context, q AgentRequest) (_ *ds
 	}
 	cwd, err := WorkingDirectory(q.WorkingDirectory)
 	if err != nil {
-		return nil, err
+		return nil, dshCommandSourceError(err)
 	}
 	chat, ctx, release, err := r.reserve(ctx, q)
 	if err != nil {
@@ -362,7 +363,7 @@ func (r *DSHRunner) directorySession(ctx context.Context, q AgentRequest) (_ *ds
 	mismatch := chat.session != "" && chat.session != q.NativeSessionID
 	r.mu.Unlock()
 	if mismatch {
-		return nil, errors.New("DSH command source differs from the authorized chat")
+		return nil, dshCommandSourceError(errors.New("DSH command source differs from the authorized chat"))
 	}
 	if err = r.bind(q, chat, q.NativeSessionID); err != nil {
 		return nil, err
@@ -392,7 +393,7 @@ func (r *DSHRunner) directorySession(ctx context.Context, q AgentRequest) (_ *ds
 		bound := chat.session == q.NativeSessionID
 		r.mu.Unlock()
 		if !bound {
-			return errors.New("DSH command source binding changed")
+			return dshCommandSourceError(errors.New("DSH command source binding changed"))
 		}
 		current, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false)
 		if err != nil {
@@ -419,6 +420,8 @@ func (r *DSHRunner) directorySession(ctx context.Context, q AgentRequest) (_ *ds
 	return &dshDirectoryLease{ctx: ctx, host: h, chat: chat, opening: opening, check: check, release: release}, nil
 }
 
+var errDSHCommandInactive = errors.New("DSH command source is inactive")
+
 func dshCommandIdle(ctx context.Context, c *dshClient, id string, requireActive bool, expectedCursor ...int64) error {
 	var state struct {
 		Cursor       *int64            `json:"cursor"`
@@ -430,8 +433,11 @@ func dshCommandIdle(ctx context.Context, c *dshClient, id string, requireActive 
 	if err := c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
 		return err
 	}
-	if state.Cursor == nil || *state.Cursor < -1 || *state.Cursor > dshMaxSafeInteger || state.Active == nil || state.Running == nil || state.PendingInput == nil || *state.Active && state.Queue == nil || requireActive && !*state.Active {
+	if state.Cursor == nil || *state.Cursor < -1 || *state.Cursor > dshMaxSafeInteger || state.Active == nil || state.Running == nil || state.PendingInput == nil || *state.Active && state.Queue == nil {
 		return errors.New("DSH command idle state is unknown")
+	}
+	if requireActive && !*state.Active {
+		return errDSHCommandInactive
 	}
 	if len(expectedCursor) != 0 && *state.Cursor != expectedCursor[0] {
 		return errors.New("DSH command directory source history changed")
@@ -444,13 +450,22 @@ func dshCommandIdle(ctx context.Context, c *dshClient, id string, requireActive 
 
 // Commands 同时报告有效命令目录是否已经发现，真实空目录也视为就绪。
 // 会话 ready 不代表命令缓存存在；GET 不能因此恢复 Agent。
-func (r *DSHRunner) Commands(ctx context.Context, q AgentRequest) ([]chatmodel.SlashCommand, bool, error) {
+func (r *DSHRunner) Commands(ctx context.Context, q AgentRequest) (_ []chatmodel.SlashCommand, _ bool, err error) {
+	stage := "request"
+	defer func() {
+		if err != nil {
+			err = dshCommandReadFailure(err)
+			// 不记录原生身份、路径或上游原始错误；目录失败仍保持原有拒绝语义。
+			log.Printf("event=dsh_command_discovery_failed stage=%s reason=%q", stage, dshCommandDiscoveryReason(err))
+		}
+	}()
 	if err := validateDSHRequest(q); err != nil {
 		return nil, false, err
 	}
 	if q.Prompt != "" || len(q.Attachments) != 0 || len(q.Files) != 0 {
 		return nil, false, errors.New("DSH command directory does not accept input")
 	}
+	stage = "authorization"
 	if err := q.checkBeforeTranscript(ctx); err != nil {
 		return nil, false, err
 	}
@@ -458,24 +473,30 @@ func (r *DSHRunner) Commands(ctx context.Context, q AgentRequest) ([]chatmodel.S
 		r.forgetCommands(q.ChatID)
 		return []chatmodel.SlashCommand{}, false, nil
 	}
+	stage = "source_session"
 	lease, err := r.directorySession(ctx, q)
 	if err != nil {
 		return nil, false, err
 	}
 	defer lease.release()
+	stage = "skills_list"
 	skills, err := dshReadSkills(lease.ctx, lease.host.client, q.NativeSessionID)
 	if err != nil {
 		r.forgetCommands(q.ChatID)
 		return nil, false, err
 	}
+	stage = "source_recheck"
 	if err := lease.check(lease.ctx, true); err != nil {
 		r.forgetCommands(q.ChatID)
 		return nil, false, err
 	}
+	stage = "command_scope"
 	scope, err := r.commandScope(q, lease.host)
 	if err != nil {
 		return nil, false, err
 	}
+	// rc.3 的 commands/list 会恢复 Agent，active 预检无法阻止原生客户端随后停用。
+	// GET 只读取作用域匹配的缓存，缓存缺失须由显式准备或命令执行重新发现。
 	descriptors := r.cachedCommands(scope)
 	return dshDirectory(descriptors, skills), descriptors != nil, nil
 }

@@ -132,6 +132,100 @@ test("legacy permission or Library catalogs and unsupported native commands fail
   }
 });
 
+test("busy and transient directory failures retry only GET with a bounded backoff", async context => {
+  const { readDSHCommands } = await client(context);
+  const { APIError } = await import("../src/api.ts");
+  for (const error of [new APIError("Busy", 409, "dsh_session_busy"), new APIError("Unavailable", 503), new TypeError("Offline")]) {
+    const calls = [], delays = [], accepted = [];
+    await readDSHCommands("project", "chat", new AbortController().signal, () => true, value => accepted.push(value),
+      async (path, body, signal) => {
+        calls.push({ path, body, signal });
+        if (calls.length < 3) throw error;
+        return catalog;
+      }, async delay => { delays.push(delay); });
+    assert.deepEqual(delays, [1000, 3000]);
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every(call => call.path.startsWith("/permissions?") && call.body === undefined));
+    assert.deepEqual(accepted, [catalog]);
+
+    let failures = 0;
+    await assert.rejects(readDSHCommands("project", "chat", new AbortController().signal, () => true, () => assert.fail("Failed catalog accepted"),
+      async () => { failures++; throw error; }, async () => {}), value => value === error);
+    assert.equal(failures, 3, "持续失败在第三次读取后结束");
+  }
+});
+
+test("permission and non-busy conflicts or invalid catalogs do not automatically retry", async context => {
+  const { readDSHCommands } = await client(context);
+  const { APIError } = await import("../src/api.ts");
+  for (const error of [new APIError("Forbidden", 403), new APIError("Missing", 404), new APIError("Archived", 409),
+    new APIError("Other conflict", 409, "dsh_source_changed"), new APIError("Invalid JSON", 200), new Error("Invalid response")]) {
+    let calls = 0;
+    await assert.rejects(readDSHCommands("project", "chat", new AbortController().signal, () => true, () => assert.fail("Failed catalog accepted"),
+      async () => { calls++; throw error; }, async () => assert.fail("Non-transient failure scheduled retry")), value => value === error);
+    assert.equal(calls, 1);
+  }
+  let invalidReads = 0;
+  await assert.rejects(readDSHCommands("project", "chat", new AbortController().signal, () => true, () => assert.fail("Invalid catalog accepted"),
+    async () => { invalidReads++; return { ...catalog, commandSource: "library" }; }, async () => assert.fail("Invalid catalog scheduled retry")), /Invalid DSH command catalog/);
+  assert.equal(invalidReads, 1);
+});
+
+test("确定性目录与来源错误即使返回 5xx 也不自动重读，显式 Retry 只发 GET", async context => {
+  const { readDSHCommands } = await client(context);
+  const { APIError } = await import("../src/api.ts");
+  for (const code of ["invalid_permission_catalog", "dsh_source_rejected"]) for (const status of [409, 500, 502, 503]) {
+    const calls = [], accepted = [];
+    let rejected = true;
+    globalThis.fetch = async (path, options) => {
+      calls.push({ path, ...options });
+      return rejected ? Response.json({ error: "Directory rejected", code }, { status }) : Response.json(catalog);
+    };
+    const read = () => readDSHCommands("project", "chat", new AbortController().signal, () => true,
+      value => accepted.push(value), undefined, async () => assert.fail("确定性错误不能安排退避重读"));
+    await assert.rejects(read(), error => error instanceof APIError && error.status === status && error.code === code);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(accepted, []);
+    rejected = false;
+    await read();
+    assert.equal(calls.length, 2, "显式重读仅增加一次目录 GET");
+    assert.deepEqual(accepted, [catalog]);
+    assert.ok(calls.every(call => call.method === "GET" && call.body === undefined && call.path.startsWith("/api/permissions?")));
+  }
+});
+
+test("HTTP 200 损坏 JSON 经真实 API 解码后不自动重读目录", async context => {
+  const { readDSHCommands } = await client(context);
+  const { APIError } = await import("../src/api.ts");
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return new Response('{"commands":[', { status: 200 }); };
+  await assert.rejects(readDSHCommands("project", "chat", new AbortController().signal, () => true,
+    () => assert.fail("损坏目录不能发布"), undefined, async () => assert.fail("损坏 JSON 不能安排退避重读")),
+  error => error instanceof APIError && error.status === 200);
+  assert.equal(calls, 1);
+});
+
+test("cancellation or a changed chat/account scope stops scheduled directory recovery", async context => {
+  const { readDSHCommands } = await client(context);
+  const { APIError } = await import("../src/api.ts");
+  for (const cancel of [false, true]) {
+    const controller = new AbortController();
+    let current = true, calls = 0, release;
+    const pending = readDSHCommands("project", "chat", controller.signal, () => current, () => assert.fail("Stale catalog accepted"),
+      async () => { calls++; throw new APIError("Busy", 409, "dsh_session_busy"); }, () => new Promise(resolve => { release = resolve; }));
+    await Promise.resolve();
+    if (cancel) controller.abort(); else current = false;
+    release(); await pending;
+    assert.equal(calls, 1);
+  }
+  const controller = new AbortController();
+  let calls = 0;
+  const pending = readDSHCommands("project", "chat", controller.signal, () => true, () => assert.fail("Canceled catalog accepted"),
+    async () => { calls++; throw new TypeError("Offline"); });
+  await Promise.resolve(); controller.abort(); await pending;
+  assert.equal(calls, 1, "取消会清理真实退避定时器");
+});
+
 test("only the two plan forms use control; native Skills retain the original message gesture", async context => {
   const { dshCommandAction } = await client(context);
   for (const text of ["/plan", "/plan off", "  /plan off  "])

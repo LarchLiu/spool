@@ -215,6 +215,7 @@ func TestDSHCompactProtocol(t *testing.T) {
 	for _, scenario := range []string{"normal", "no history", "failure after replacement"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, r := newCompactProtocolFixture(t)
+			f.commands.metadata.listFailure = true
 			f.noHistory = scenario == "no history"
 			f.failed = scenario == "failure after replacement"
 			q := dshMetadataRequest(f.commands.f)
@@ -232,6 +233,9 @@ func TestDSHCompactProtocol(t *testing.T) {
 			}
 			if strings.Contains(result.Text, "private summary") || strings.Contains(result.Text, q.NativeSessionID) {
 				t.Fatal("private data in receipt")
+			}
+			if dshCountRPC(f.commands.f, "session/list") != 0 {
+				t.Fatal("compact 依赖全局会话目录")
 			}
 			if dshCountRPC(f.commands.f, "session/prompt") != 0 || dshCountRPC(f.commands.f, "session/selectModel") != 0 || dshCountRPC(f.commands.f, "permissionPresets/set") != 0 {
 				t.Fatal("compact changed config or made ordinary turn")

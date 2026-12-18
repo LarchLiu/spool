@@ -3945,7 +3945,7 @@ function App() {
         {archivedProject && user && archivedChatsAvailable && <ArchivedChatsDialog
           key={`${serverSelection}:${user.id}:${archivedProject.id}`} project={archivedProject} t={t} onRestore={restoreChat} onClose={() => setArchivedProject(undefined)} />}
         {supportsAgentConfig(backend) && agentLibrary.error && <div role="alert" className="native-history-notice">{agentLibrary.error}<button onClick={agentLibrary.retry}>{t("Retry")}</button></div>}
-        {backend === "deepseek-harness" && dshCommands.error && <div role="alert" className="native-history-notice">{t("Could not load agent commands. Check project permissions and retry.")}<button onClick={dshCommands.retry}>{t("Retry")}</button></div>}
+        {backend === "deepseek-harness" && dshCommands.error && <div role="alert" className="native-history-notice">{t("Could not load agent commands. Please retry.")}<button onClick={dshCommands.retry}>{t("Retry")}</button></div>}
         {serverStart ? (
           <DesktopServerWelcome t={t} name={desktopServerName} state={desktopConnectionState} onConnect={connectServer} />
         ) : <>
@@ -4315,7 +4315,7 @@ function App() {
                   onPrepare: retryDSHCommands } : undefined}
                 message={backend !== "deepseek-harness" ? undefined : commandOperation ? t(dshOperationStatus(commandOperation)) : compactPending ?
                   t("Context compaction may have started. Reload this chat to check before trying again.") : dshPreparing || dshNeedsPreparation && !dshPreparationRetry || dshCommands.loading ? t("Loading agent commands…") :
-                  dshCommands.error || dshPreparationRetry ? t("Could not load agent commands. Check project permissions and retry.") :
+                  dshCommands.error || dshPreparationRetry ? t("Could not load agent commands. Please retry.") :
                   dshCapabilities?.commands !== true && dshCapabilities?.native_skills !== true ? t("This server does not provide an agent command catalog. Update Spool on the server.") :
                   !chat?.native_history?.source_id ? t("Prepare this chat's Agent before using native commands.") : undefined}
                 activeIndex={commandIndex}

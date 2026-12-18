@@ -716,7 +716,7 @@ public class MainActivityCommandsTest {
             h.composer().input.requestFocus(); h.composer().input.setText("/");
             MainActivityGoalTest.ShadowClient.response = response(503, new JSONObject().put("error", "Discovery unavailable"));
             h.call("loadPermissions"); complete(h);
-            assertEquals("Could not load agent commands. Check project permissions and retry.", emptyMessage(h));
+            assertEquals("Could not load agent commands. Please retry.", emptyMessage(h));
             catalog.put("commands", saved); h.call("updateComposer");
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertEquals(3, agentOptions(h).size());

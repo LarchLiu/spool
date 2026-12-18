@@ -194,21 +194,13 @@ func (s *Store) localSessionSources() (map[chatmodel.Backend]agent.SessionLister
 	return sources, nil
 }
 
-func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error {
-	// Discovery may start a provider CLI and take seconds. Only one runs at a
-	// time, and a page request never queues behind another caller's discovery:
-	// it serves the last projection and a navigation event follows any change.
-	if force {
-		s.localScanMu.Lock()
-	} else if !s.localScanMu.TryLock() {
-		return nil
-	}
-	defer s.localScanMu.Unlock()
+// 调用者持有 localScanMu；单条原生观察和全局发现共用来源失效边界。
+func (s *Store) syncDSHDiscoverySource(ctx context.Context) (string, error) {
 	dshSource := s.dshSourceEnvironment()
 	if s.dshDiscoverySource != dshSource {
 		s.localIndex.ResetBackend(chatmodel.BackendDSH)
 		if _, err := s.db.ExecContext(ctx, `UPDATE local_sessions SET visible=0 WHERE session_id IN (SELECT id FROM sessions WHERE backend=?)`, chatmodel.BackendDSH); err != nil {
-			return err
+			return "", err
 		}
 		s.dshDiscoverySource = dshSource
 		s.changes.publish(changeNavigation)
@@ -223,6 +215,74 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 		s.localScanAt = time.Time{}
 		s.localMu.Unlock()
 	}
+	return dshSource, nil
+}
+
+// 未分享外部 Local 时，仅从完整归档集合刷新已绑定聊天，避免为归档状态枚举原生会话。
+func (s *Store) dshBoundSessionMetadata(ctx context.Context, _ agent.ListSessionsOptions) ([]agent.LocalSession, error) {
+	source := s.dshSourceEnvironment()
+	provider, ok := s.dshRunner().(interface {
+		DSHArchivedSessionIDs(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil, errors.New("DeepSeek Harness archive directory is unavailable")
+	}
+	ids, err := provider.DSHArchivedSessionIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ids == nil || source != s.dshSourceEnvironment() {
+		return nil, errors.New("DeepSeek Harness archive directory is unavailable")
+	}
+	archived := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !dshNativeID(id) || archived[id] {
+			return nil, errors.New("DeepSeek Harness archive directory is invalid")
+		}
+		archived[id] = true
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT s.native_session_id,s.title,s.updated_at,COALESCE(w.directory,p.path,'') FROM sessions s JOIN dsh_chat_bindings b ON b.chat_id=s.id AND b.source=? LEFT JOIN projects p ON p.id=s.project_id LEFT JOIN session_workspaces w ON w.session_id=s.id WHERE s.backend=? AND s.native_session_id<>'' AND NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id)`, source, chatmodel.BackendDSH)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sessions := []agent.LocalSession{}
+	for rows.Next() {
+		var row agent.LocalSession
+		if err := rows.Scan(&row.ID, &row.Title, &row.UpdatedAt, &row.Directory); err != nil {
+			return nil, err
+		}
+		row.Backend, row.Archived = chatmodel.BackendDSH, archived[row.ID]
+		// 归档集合没有格式信息，保留已有预检结果，未知身份保持未知。
+		s.nativeMu.RLock()
+		previous := s.nativeSessions[string(row.Backend)+":"+row.ID]
+		s.nativeMu.RUnlock()
+		row.RequiresMigration, row.FormatKnown = previous.RequiresMigration, previous.FormatKnown
+		sessions = append(sessions, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if source != s.dshSourceEnvironment() {
+		return nil, errors.New("DeepSeek Harness native source changed or is unavailable")
+	}
+	return sessions, nil
+}
+
+func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error {
+	// Discovery may start a provider CLI and take seconds. Only one runs at a
+	// time, and a page request never queues behind another caller's discovery:
+	// it serves the last projection and a navigation event follows any change.
+	if force {
+		s.localScanMu.Lock()
+	} else if !s.localScanMu.TryLock() {
+		return nil
+	}
+	defer s.localScanMu.Unlock()
+	dshSource, err := s.syncDSHDiscoverySource(ctx)
+	if err != nil {
+		return err
+	}
 	s.localMu.Lock()
 	fresh := !force && time.Since(s.localScanAt) < localSessionInterval
 	s.localMu.Unlock()
@@ -233,7 +293,8 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	if err != nil {
 		return err
 	}
-	if !sharesLocalSessions(projects) {
+	shareLocal := sharesLocalSessions(projects)
+	if !shareLocal {
 		var hasNative bool
 		if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sessions WHERE native_session_id<>'')`).Scan(&hasNative); err != nil || !hasNative {
 			return err
@@ -243,6 +304,15 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	if err != nil {
 		return err
 	}
+	if !shareLocal && sources[chatmodel.BackendDSH] != nil {
+		// localSources 可以由调用者复用；分支替换不能修改共享 source map。
+		boundSources := make(map[chatmodel.Backend]agent.SessionLister, len(sources))
+		for backend, source := range sources {
+			boundSources[backend] = source
+		}
+		boundSources[chatmodel.BackendDSH] = agent.SessionListerFunc(s.dshBoundSessionMetadata)
+		sources = boundSources
+	}
 	if force {
 		s.localIndex.RetryNow()
 	}
@@ -251,6 +321,19 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	if err != nil {
 		return err
 	}
+	// 发现模式决定目录是否完整；分享切换后不能发布旧模式的部分结果。
+	projects, err = s.Projects()
+	if err != nil {
+		return err
+	}
+	if sharesLocalSessions(projects) != shareLocal {
+		s.localIndex.ResetBackend(chatmodel.BackendDSH)
+		s.localIndex.RetryNow()
+		s.localMu.Lock()
+		s.localScanAt = time.Time{}
+		s.localMu.Unlock()
+		return nil
+	}
 	if err = s.associateAntigravitySources(ctx); err != nil {
 		return err
 	}
@@ -258,7 +341,7 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	for _, session := range s.localIndex.Snapshot() {
 		native[string(session.Backend)+":"+session.ID] = session
 		// 归档来源仍可在受授权的归档列表中恢复；普通导航会按原生集合过滤。
-		if session.Backend == chatmodel.BackendDSH && session.Archived {
+		if session.Backend == chatmodel.BackendDSH && session.Archived && session.FormatKnown && !session.RequiresMigration {
 			local = append(local, session)
 		}
 	}
@@ -279,10 +362,20 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	}
 	s.localMu.Lock()
 	defer s.localMu.Unlock()
-	s.localScanAt = time.Now()
-	// Sharing may have changed while providers were listed.
-	if projects, err = s.Projects(); err != nil || !sharesLocalSessions(projects) {
+	// 与 SaveProject 串行复核，避免检查后再次切换导致清空其他 Local。
+	projects, err = s.Projects()
+	if err != nil {
 		return err
+	}
+	if sharesLocalSessions(projects) != shareLocal {
+		s.localIndex.ResetBackend(chatmodel.BackendDSH)
+		s.localIndex.RetryNow()
+		s.localScanAt = time.Time{}
+		return nil
+	}
+	s.localScanAt = time.Now()
+	if !shareLocal {
+		return nil
 	}
 	titleCleaners := map[string]func(string) string{}
 	if sources[chatmodel.BackendAntigravity] != nil {

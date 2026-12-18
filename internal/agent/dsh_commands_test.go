@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 
 	chatmodel "spool/internal/model"
 )
@@ -68,6 +71,43 @@ func TestDSHInstalledCommands(t *testing.T) {
 		found["feedback"].ArgumentHint != "<text>" || found["feedback"].ArgumentPolicy != dshArgPolicyRequiredText {
 		t.Fatalf("真实命令目录缺少已核实命令: ready=%t commands=%+v", ready, commands)
 	}
+	r.forgetCommands(q.ChatID)
+	commands, ready, err = r.Commands(ctx, q)
+	if err != nil || ready {
+		t.Fatalf("缓存缺失时 GET 不应恢复控制目录: ready=%t err=%v", ready, err)
+	}
+	if _, err := r.Prepare(ctx, q); err != nil {
+		t.Fatalf("显式准备未恢复控制目录: %v", err)
+	}
+	// 空会话在 Host 重开后仍应可被动发现 Skills，再显式准备控制目录。
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r = NewDSHRunner()
+	r.ConfigureDSH(binary, "")
+	defer r.Close()
+	commands, ready, err = r.Commands(ctx, q)
+	if err != nil || ready {
+		t.Fatalf("重开空会话的被动命令目录失败: ready=%t err=%v commands=%+v", ready, err, commands)
+	}
+	state, err = r.Prepare(ctx, q)
+	if err != nil || state.NativeSessionID != q.NativeSessionID {
+		t.Fatalf("重开空会话准备失败或改变原生身份: state=%+v err=%v", state, err)
+	}
+	commands, ready, err = r.Commands(ctx, q)
+	if err != nil || !ready {
+		t.Fatalf("重开空会话准备后目录未就绪: ready=%t err=%v commands=%+v", ready, err, commands)
+	}
+	if err := r.ArchiveSession(ctx, q); err != nil {
+		t.Fatalf("真实空会话归档收尾失败: %v", err)
+	}
+	rows, err := r.ListSessions(ctx, ListSessionsOptions{})
+	if err != nil || len(rows) != 1 || rows[0].ID != q.NativeSessionID || !rows[0].Archived {
+		t.Fatalf("真实空会话归档后目录不匹配: rows=%+v err=%v", rows, err)
+	}
+	if err := r.UnarchiveSession(ctx, q); err != nil {
+		t.Fatalf("真实空会话恢复失败: %v", err)
+	}
 	for _, line := range []string{"/plan", "/plan off"} {
 		result, err := r.Command(ctx, q, line)
 		if err != nil || result.CommandID == "" || result.Text == "" {
@@ -97,6 +137,52 @@ func TestDSHInstalledCommands(t *testing.T) {
 	fb, err := r.Command(ctx, q, "/feedback isolated test note\nsecond line")
 	if err != nil || fb.CommandID == "" || fb.Text != "Feedback recorded for this session." {
 		t.Fatalf("真实命令 /feedback 失败: %+v, %v", fb, err)
+	}
+	// 在同一个隔离存储中加入最小旧格式日志，检验真实 Host 的目标预检。
+	oldID := "session-11111111-1111-4111-8111-111111111111"
+	var sessionDir string
+	if err := filepath.WalkDir(filepath.Join(root, "dsh"), func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() && entry.Name() == q.NativeSessionID {
+			sessionDir = path
+		}
+		return nil
+	}); err != nil || sessionDir == "" {
+		t.Fatalf("无法定位隔离原生存储: %v", err)
+	}
+	oldDir := filepath.Join(filepath.Dir(sessionDir), oldID)
+	if err := os.Mkdir(oldDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	header, err := json.Marshal(map[string]any{"type": "session", "version": 3, "id": oldID, "cwd": q.WorkingDirectory, "createdAt": 1, "isSeeded": false, "delegationDepth": 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoder, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldData := encoder.EncodeAll(append(header, '\n'), nil)
+	encoder.Close()
+	oldPath := filepath.Join(oldDir, "session.v3.jsonl.zstd")
+	if err := os.WriteFile(oldPath, oldData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := q
+	old.ChatID, old.NativeSessionID = chatmodel.NewID(), oldID
+	if err := r.ValidateSession(ctx, old); err == nil || err.Error() != "DSH metadata source is not an ordinary current-format session" {
+		t.Fatalf("真实旧格式来源未被预检拒绝: %v", err)
+	}
+	if entries, err := os.ReadDir(oldDir); err != nil || len(entries) != 1 || entries[0].Name() != "session.v3.jsonl.zstd" {
+		t.Fatalf("旧格式预检改变了原生文件: %v %v", entries, err)
+	}
+	if after, err := os.ReadFile(oldPath); err != nil || !bytes.Equal(after, oldData) {
+		t.Fatalf("旧格式预检改写了日志: %v", err)
+	}
+	if _, ready, err := r.Commands(ctx, q); err != nil || !ready {
+		t.Fatalf("其他旧格式来源阻断当前目标: ready=%t err=%v", ready, err)
 	}
 	if strings.Contains(fb.Text, q.NativeSessionID) || strings.Contains(strings.ToLower(fb.Text), "anonymous user") {
 		t.Fatalf("真实命令 /feedback 泄露原生宿主身份: %q", fb.Text)
@@ -130,6 +216,7 @@ type dshCommandsFixture struct {
 	permissionPresets  []string
 	modelsFailure      bool
 	projectionOverride json.RawMessage
+	directoryOverride  map[string]json.RawMessage
 	commandResult      func(id, line string, input *chatmodel.SlashCommandInput) (text, kind string, recordInput bool)
 }
 
@@ -309,6 +396,9 @@ func (m *dshCommandsFixture) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if override := m.directoryOverride[method]; override != nil {
+		value = override
+	}
 	m.f.mu.Unlock()
 	result := map[string]any{"ok": failure == nil, "value": value}
 	if failure != nil {
@@ -394,19 +484,33 @@ func TestDSHCommandsReadinessTracksDiscoveryAndScope(t *testing.T) {
 		}
 	}
 	f.listFailure = true
-	// Prepare 保留尽力发现契约；目录通过就绪状态暴露发现失败。
+	// Prepare 已成功激活，不因目录发现失败而重放配置写入；GET 不恢复 Agent。
 	if _, err := r.Prepare(t.Context(), q); err != nil {
 		t.Fatal(err)
 	}
+	f.f.mu.Lock()
+	f.f.opens, f.f.requests, f.f.args = nil, nil, nil
+	f.f.mu.Unlock()
 	before := dshCountRPC(f.f, "commands/list")
 	commands, ready, err := r.Commands(t.Context(), q)
-	if err != nil || ready || len(commands) != 1 || dshCountRPC(f.f, "commands/list") != before {
-		t.Fatalf("failed discovery was ready or retried by GET: commands=%+v ready=%t err=%v", commands, ready, err)
+	if err != nil || ready || len(commands) != 1 || commands[0].Kind != "skill" || dshCountRPC(f.f, "commands/list") != before {
+		t.Fatalf("GET 不应重读缺失的控制目录: commands=%+v ready=%t err=%v", commands, ready, err)
 	}
+	f.f.mu.Lock()
 	f.listFailure = false
 	f.descriptors = []dshCommandDescriptor{{DefinitionID: dshPlanDefinition, Name: "plan"}}
+	f.f.mu.Unlock()
+	commands, ready, err = r.Commands(t.Context(), q)
+	if err != nil || ready || len(commands) != 1 || dshCountRPC(f.f, "commands/list") != before {
+		t.Fatalf("上游恢复后 GET 仍须保持被动: commands=%+v ready=%t err=%v", commands, ready, err)
+	}
+	assertDSHMetadataPassive(t, f.f)
 	if _, err := r.Prepare(t.Context(), q); err != nil {
 		t.Fatal(err)
+	}
+	commands, ready, err = r.Commands(t.Context(), q)
+	if err != nil || !ready || len(commands) != 2 || commands[0].Name != "plan" || dshCountRPC(f.f, "commands/list") != before+1 {
+		t.Fatalf("显式准备未恢复目录: commands=%+v ready=%t err=%v", commands, ready, err)
 	}
 	r.mu.Lock()
 	r.host.clientID = "replacement-generation"
@@ -415,6 +519,25 @@ func TestDSHCommandsReadinessTracksDiscoveryAndScope(t *testing.T) {
 	if err != nil || ready || len(commands) != 1 {
 		t.Fatalf("stale scope was ready: commands=%+v ready=%t err=%v", commands, ready, err)
 	}
+}
+
+func TestDSHCommandsRediscoveryDoesNotReactivateInactiveSource(t *testing.T) {
+	f, r := newDSHCommandsFixture(t)
+	q := dshMetadataRequest(f.f)
+	if _, err := r.Prepare(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	r.forgetCommands(q.ChatID)
+	f.f.mu.Lock()
+	f.cold[q.NativeSessionID] = true
+	f.f.opens = nil
+	f.f.mu.Unlock()
+	before := dshCountRPC(f.f, "commands/list")
+	commands, ready, err := r.Commands(t.Context(), q)
+	if err != nil || ready || len(commands) != 1 || commands[0].Kind != "skill" || dshCountRPC(f.f, "commands/list") != before {
+		t.Fatalf("目录恢复激活了冷来源: commands=%+v ready=%t err=%v", commands, ready, err)
+	}
+	assertDSHMetadataPassive(t, f.f)
 }
 
 func TestDSHCommandsConfigureSkipsDiscovery(t *testing.T) {
@@ -743,6 +866,28 @@ func TestDSHCommandsControlRejectsProducerArgumentsAndAmbiguity(t *testing.T) {
 	}
 }
 
+func TestDSHCommandsBoundSourceDoesNotListSessions(t *testing.T) {
+	for _, operation := range []string{"directory", "command", "skill"} {
+		t.Run(operation, func(t *testing.T) {
+			f, r := newDSHCommandsFixture(t)
+			f.metadata.listFailure = true
+			q := dshMetadataRequest(f.f)
+			var err error
+			switch operation {
+			case "directory":
+				_, _, err = r.Commands(t.Context(), q)
+			case "command":
+				_, err = r.Command(t.Context(), q, "/plan")
+			case "skill":
+				err = r.ValidateSkill(t.Context(), q, "/review-code inspect")
+			}
+			if err != nil || dshCountRPC(f.f, "session/list") != 0 {
+				t.Fatalf("已绑定来源依赖全局目录: %v", err)
+			}
+		})
+	}
+}
+
 func TestDSHCommandsSourceAndIdleBoundaries(t *testing.T) {
 	for _, boundary := range []string{"cwd", "projected-cwd", "empty-projected-cwd", "origin", "format", "archived", "queue", "pending", "running", "unknown-state", "unknown-source", "revoked"} {
 		t.Run(boundary, func(t *testing.T) {
@@ -770,7 +915,7 @@ func TestDSHCommandsSourceAndIdleBoundaries(t *testing.T) {
 			case "unknown-state":
 				f.metadata.missingState = true
 			case "unknown-source":
-				f.metadata.items = []dshSessionSummary{}
+				delete(f.f.records, q.NativeSessionID)
 			case "revoked":
 				q.BeforeTranscript = func(context.Context) error { return errors.New("control revoked") }
 			}

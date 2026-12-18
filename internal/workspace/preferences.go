@@ -100,6 +100,11 @@ func (s *Store) UserNavigation(user string) (Navigation, error) {
 	if err := s.syncLocalSessions(false); err != nil {
 		return Navigation{}, err
 	}
+	return s.userNavigationProjection(user)
+}
+
+// 单会话写操作直接返回现有索引投影，不能为响应导航触发全局原生发现。
+func (s *Store) userNavigationProjection(user string) (Navigation, error) {
 	projects, err := s.UserProjects(user)
 	if err != nil {
 		return Navigation{}, err

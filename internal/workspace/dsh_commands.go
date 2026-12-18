@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"spool/internal/agent"
+	"spool/internal/i18n"
 	chatmodel "spool/internal/model"
 )
 
@@ -128,7 +129,7 @@ func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, 
 	release, err := a.acquireNativeSessionLease(chat)
 	if err != nil {
 		a.turnMu.Unlock()
-		apiError(w, http.StatusConflict, "DeepSeek Harness native session is busy")
+		apiJSON(w, http.StatusConflict, map[string]string{"code": "dsh_session_busy", "error": "DeepSeek Harness native session is busy"})
 		return
 	}
 	a.turns.Add(1)
@@ -143,7 +144,18 @@ func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, 
 	}
 	commands, ready, err := runner.DSHCommands(ctx, request)
 	if err != nil {
-		permissionDiscoveryUnavailable(w)
+		// 确定性目录与来源拒绝保留错误码，客户端只能显式重读，不能按 5xx 自动恢复。
+		status, code := http.StatusBadGateway, "invalid_permission_catalog"
+		if errors.Is(err, agent.ErrDSHCommandSourceRejected) {
+			status, code = http.StatusConflict, "dsh_source_rejected"
+		} else if !errors.Is(err, agent.ErrDSHCommandCatalogInvalid) {
+			permissionDiscoveryUnavailable(w)
+			return
+		}
+		apiJSON(w, status, map[string]string{
+			"error": i18n.Translate(w.Header().Get("Content-Language"), "Permission discovery is unavailable"),
+			"code":  code,
+		})
 		return
 	}
 	if err := request.BeforeTranscript(ctx); err != nil {

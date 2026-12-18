@@ -158,6 +158,107 @@ public class MainActivityDSHCommandsTest {
             }
     }
 
+    @Test public void transientNativeLeaseBusyAutomaticallyRecoversOnlyTheDirectoryGet() throws Exception {
+        for (boolean succeeds : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.<JSONObject>get("user").put("source_server_id", "fixture-home");
+            seed(h, true); directory(h);
+            MainActivityGoalTest.ShadowClient.response = response(409, new JSONObject().put("error", "Native session busy").put("code", "dsh_session_busy"));
+            h.io.run(); assertTrue(h.<Boolean>get("permissionFailed")); assertNotNull(h.get("permissionRetry"));
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)); h.io.run();
+            assertEquals(2, MainActivityGoalTest.ShadowClient.reads.size());
+            if (succeeds) MainActivityGoalTest.ShadowClient.response = response(200, catalog());
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(3)); h.io.run();
+            assertEquals(3, MainActivityGoalTest.ShadowClient.reads.size());
+            assertEquals(!succeeds, h.<Boolean>get("permissionFailed"));
+            assertEquals(succeeds, h.get("permissionCatalog") != null);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10));
+            assertTrue(h.io.jobs.isEmpty()); assertNull(h.get("permissionRetry"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET") && call.get(1).startsWith("/api/permissions?")));
+        }
+    }
+
+    private MainActivityGoalTest.Queue watchHealthChecks(MainActivityGoalTest.Harness h) {
+        MainActivityGoalTest.Queue checks = new MainActivityGoalTest.Queue();
+        android.os.Handler main = new android.os.Handler(Looper.getMainLooper());
+        ConnectionRecovery recovery = new ConnectionRecovery(checks, new ConnectionRecovery.Scheduler() {
+            public void post(Runnable task) { main.post(task); }
+            public void postDelayed(Runnable task, long millis) { main.postDelayed(task, millis); }
+            public void remove(Runnable task) { main.removeCallbacks(task); }
+            public long now() { return android.os.SystemClock.uptimeMillis(); }
+        });
+        h.<ConnectionRecovery>get("recovery").stop(); h.set("recovery", recovery);
+        recovery.setActive(true);
+        recovery.start(new ConnectionRecovery.Source() {
+            public boolean online() { return true; }
+            public ConnectionRecovery.Snapshot check() { return new ConnectionRecovery.Snapshot("Running", "Verified", "", "", ""); }
+            public void refreshNetwork() { fail("目录错误不能触发网络恢复"); }
+            public void reconnect() { fail("目录错误不能触发重新连接"); }
+            public void login() { fail("目录错误不能触发登录"); }
+        }, (value, available) -> {});
+        checks.run();
+        return checks;
+    }
+
+    @Test public void malformedJsonAndDeterministicDirectoryErrorsKeepExplicitRetryWithoutHealthChecks() throws Exception {
+        for (String scenario : List.of("malformed-json", "invalid-catalog", "invalid-502", "invalid-503", "source-409", "source-503"))
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                h.<JSONObject>get("user").put("source_server_id", "fixture-home");
+                seed(h, true);
+                MainActivityGoalTest.Queue health = watchHealthChecks(h);
+                directory(h);
+                if (scenario.equals("malformed-json"))
+                    MainActivityGoalTest.ShadowClient.response = new JSONObject().put("status", 200).put("body", "{\"commands\":[").toString();
+                else if (scenario.equals("invalid-catalog")) MainActivityGoalTest.ShadowClient.response = response(200, catalog().put("commandSource", "library"));
+                else MainActivityGoalTest.ShadowClient.response = response(Integer.parseInt(scenario.substring(scenario.indexOf('-') + 1)),
+                        new JSONObject().put("error", "Directory rejected").put("code", scenario.startsWith("invalid") ? "invalid_permission_catalog" : "dsh_source_rejected"));
+                h.io.run();
+                h.composer().input.requestFocus(); h.composer().input.setText("/"); h.call("updateComposer");
+                assertTrue(scenario, h.<Boolean>get("permissionFailed")); assertFalse(scenario, h.<Boolean>get("permissionLoading"));
+                assertNull(scenario, h.get("permissionCatalog")); assertNull(scenario, h.get("permissionRetry"));
+                assertNotNull(scenario, h.composer().commands.prepareRow); assertTrue(scenario, h.composer().commands.prepareRow.isEnabled());
+                assertTrue(scenario, health.jobs.isEmpty());
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10));
+                assertTrue(scenario, h.io.jobs.isEmpty()); assertTrue(scenario, health.jobs.isEmpty());
+                assertEquals(scenario, 1, MainActivityGoalTest.ShadowClient.calls.size());
+
+                // 显式 Retry 仅重读目录；不准备、不执行命令，也不丢失输入。
+                MainActivityGoalTest.ShadowClient.response = response(200, catalog());
+                h.composer().commands.prepareRow.performClick(); h.io.run();
+                assertFalse(scenario, h.<Boolean>get("permissionFailed")); assertNotNull(scenario, h.get("permissionCatalog"));
+                assertNull(scenario, h.composer().commands.prepareRow); assertEquals(scenario, 2, options(h).size());
+                assertEquals(scenario, 2, MainActivityGoalTest.ShadowClient.calls.size());
+                assertTrue(scenario, MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET") && call.get(1).startsWith("/api/permissions?") && call.get(2).isEmpty()));
+                assertTrue(scenario, health.jobs.isEmpty()); assertEquals(scenario, "/", h.composer().input.getText().toString());
+            }
+    }
+
+    @Test public void nonBusyConflictsAndInvalidNativeCatalogsNeverAutomaticallyRetry() throws Exception {
+        for (String scenario : List.of("conflict", "other-code", "invalid-catalog")) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.<JSONObject>get("user").put("source_server_id", "fixture-home");
+            seed(h, true); directory(h);
+            JSONObject body = scenario.equals("invalid-catalog") ? catalog().put("commandSource", "library")
+                    : new JSONObject().put("error", "Unavailable").put("code", scenario.equals("other-code") ? "dsh_source_changed" : "");
+            MainActivityGoalTest.ShadowClient.response = response(scenario.equals("invalid-catalog") ? 200 : 409, body); h.io.run();
+            assertTrue(h.<Boolean>get("permissionFailed")); assertNull(h.get("permissionCatalog")); assertNull(h.get("permissionRetry"));
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10));
+            assertTrue(h.io.jobs.isEmpty()); assertEquals(1, MainActivityGoalTest.ShadowClient.reads.size());
+        }
+    }
+
+    @Test public void busyRetryCannotCrossChatAccountOrStoppedActivityBoundaries() throws Exception {
+        for (String boundary : List.of("chat", "account", "stop")) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.<JSONObject>get("user").put("source_server_id", "fixture-home");
+            seed(h, true); directory(h);
+            MainActivityGoalTest.ShadowClient.response = response(409, new JSONObject().put("error", "Busy").put("code", "dsh_session_busy")); h.io.run();
+            if (boundary.equals("chat")) { h.set("chatID", "chat-two"); h.set("chat", h.chat("chat-two").put("backend", "deepseek-harness")); }
+            else if (boundary.equals("account")) h.set("authEpoch", h.<Integer>get("authEpoch") + 1);
+            else h.controller.pause().stop();
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5));
+            assertTrue(boundary, h.io.jobs.isEmpty()); assertNull(boundary, h.get("permissionCatalog"));
+            assertEquals(boundary, 1, MainActivityGoalTest.ShadowClient.reads.size());
+        }
+    }
+
     @Test public void oldServerLocalArchiveAndNonCanonicalChatsDoNotReadOrUseAgentCatalogFallback() throws Exception {
         for (String kind : List.of("old", "local", "archive", "plugin", "automation", "delegated", "read-only"))
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {

@@ -23,20 +23,33 @@ func (s *Store) dshMetadataPermission(user string, chat chatmodel.Session) (bool
 	return err == nil && access, err == nil && access && control
 }
 
-func (s *Store) refreshDSHDirectory(ctx context.Context) error {
-	if err := s.syncLocalSessionsContext(ctx, true); err != nil {
-		return err
-	}
+// 这里只合并 Agent 已从完整原生归档集合回读确认的目标，不写本地归档 flag。
+// 扫描与单条观察使用同一把锁，避免旧快照在成功响应后恢复已归档的聊天。
+func (s *Store) observeDSHArchive(ctx context.Context, chat chatmodel.Session, directory string, archived bool) error {
 	s.localScanMu.Lock()
 	defer s.localScanMu.Unlock()
-	for _, backend := range s.localIndex.Failing() {
-		if backend == chatmodel.BackendDSH {
-			return errors.New("DeepSeek Harness directory is unavailable")
-		}
+	if _, err := s.syncDSHDiscoverySource(ctx); err != nil {
+		return err
 	}
-	if !s.agentEnabled(chatmodel.BackendDSH) {
-		return errors.New("DeepSeek Harness is unavailable")
+	if err := s.checkDSHBinding(chat); err != nil {
+		return err
 	}
+	row := agent.LocalSession{ID: chat.NativeSessionID, Backend: chat.Backend, Directory: directory,
+		Title: chat.Title, UpdatedAt: chat.UpdatedAt, Archived: archived, FormatKnown: true}
+	s.localIndex.ObserveArchive(row)
+	s.nativeMu.Lock()
+	if s.nativeSessions == nil {
+		s.nativeSessions = make(map[string]agent.LocalSession)
+	}
+	key := string(chat.Backend) + ":" + chat.NativeSessionID
+	if previous, ok := s.nativeSessions[key]; ok {
+		row = previous
+		row.Archived, row.RequiresMigration, row.FormatKnown = archived, false, true
+		row.Directory = directory
+	}
+	s.nativeSessions[key] = row
+	s.nativeMu.Unlock()
+	s.changes.publish(changeNavigation)
 	return nil
 }
 
@@ -55,10 +68,51 @@ func (a *App) dshArchivedChatsResponse(w http.ResponseWriter, r *http.Request, i
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	if err := a.store.refreshDSHDirectory(ctx); err != nil {
+	// 完整集合读取与缓存合并和扫描串行，不能让旧快照覆盖本次确认。
+	a.store.localScanMu.Lock()
+	defer a.store.localScanMu.Unlock()
+	source, err := a.store.syncDSHDiscoverySource(ctx)
+	provider, available := a.store.dshRunner().(interface {
+		DSHArchivedSessionIDs(context.Context) ([]string, error)
+	})
+	if err != nil || !available || !a.store.agentEnabled(chatmodel.BackendDSH) {
 		apiError(w, 503, "DeepSeek Harness directory is unavailable")
 		return
 	}
+	nativeIDs, err := provider.DSHArchivedSessionIDs(ctx)
+	if err != nil || nativeIDs == nil || source != a.store.dshSourceEnvironment() {
+		apiError(w, 503, "DeepSeek Harness directory is unavailable")
+		return
+	}
+	archivedIDs := make(map[string]bool, len(nativeIDs))
+	for _, id := range nativeIDs {
+		if !dshNativeID(id) || archivedIDs[id] {
+			apiError(w, 503, "DeepSeek Harness directory is unavailable")
+			return
+		}
+		archivedIDs[id] = true
+	}
+	a.store.localIndex.ObserveArchiveSet(chatmodel.BackendDSH, archivedIDs)
+	a.store.nativeMu.Lock()
+	if a.store.nativeSessions == nil {
+		a.store.nativeSessions = make(map[string]agent.LocalSession)
+	}
+	for key, native := range a.store.nativeSessions {
+		if native.Backend == chatmodel.BackendDSH {
+			native.Archived = archivedIDs[native.ID]
+			a.store.nativeSessions[key] = native
+		}
+	}
+	for _, native := range a.store.localIndex.Snapshot() {
+		if native.Backend == chatmodel.BackendDSH {
+			key := string(native.Backend) + ":" + native.ID
+			if _, known := a.store.nativeSessions[key]; !known {
+				a.store.nativeSessions[key] = native
+			}
+		}
+	}
+	a.store.nativeMu.Unlock()
+	a.store.changes.publish(changeNavigation)
 	rows, err := a.store.db.QueryContext(ctx, `SELECT id FROM sessions WHERE project_id=? AND backend=? ORDER BY updated_at DESC,id`, project, chatmodel.BackendDSH)
 	if err != nil {
 		apiError(w, 500, "读取会话失败")
@@ -83,7 +137,10 @@ func (a *App) dshArchivedChatsResponse(w http.ResponseWriter, r *http.Request, i
 	result := []chatMetadata{}
 	for _, id := range ids {
 		chat, ok := a.store.getSession(id)
-		if !ok || !a.store.nativeSessionArchived(chat.Backend, chat.NativeSessionID) {
+		a.store.nativeMu.RLock()
+		native := a.store.nativeSessions[string(chat.Backend)+":"+chat.NativeSessionID]
+		a.store.nativeMu.RUnlock()
+		if !ok || !archivedIDs[chat.NativeSessionID] || !native.FormatKnown || native.RequiresMigration {
 			continue
 		}
 		access, control := a.store.dshMetadataPermission(identity.User.ID, chat)
@@ -96,6 +153,10 @@ func (a *App) dshArchivedChatsResponse(w http.ResponseWriter, r *http.Request, i
 		a.store.setChatCapabilities(&chat, identity.User.ID)
 		chat.CanControl = &control
 		result = append(result, sessionMetadata(chat))
+	}
+	if source != a.store.dshSourceEnvironment() {
+		apiError(w, 503, "DeepSeek Harness directory is unavailable")
+		return
 	}
 	varyAgentProfiles(w)
 	apiJSON(w, 200, result)
@@ -198,15 +259,15 @@ func (a *App) dshArchiveResponse(w http.ResponseWriter, r *http.Request, identit
 		apiError(w, 403, "Archive operation completed; conversation access changed")
 		return
 	}
-	err = a.store.refreshDSHDirectory(ctx)
-	a.store.nativeMu.RLock()
-	confirmed, known := a.store.nativeSessions[string(chat.Backend)+":"+chat.NativeSessionID]
-	a.store.nativeMu.RUnlock()
-	if err != nil || !known || confirmed.Archived == restore {
-		apiError(w, 502, "Archive operation completed, but the native directory could not be verified")
+	if err := a.store.observeDSHArchive(ctx, chat, directory, !restore); err != nil {
+		apiError(w, 409, "Archive operation completed; conversation access changed")
 		return
 	}
-	navigation, err := a.store.UserNavigation(identity.User.ID)
+	if err := admission(ctx); err != nil {
+		apiError(w, 403, "Archive operation completed; conversation access changed")
+		return
+	}
+	navigation, err := a.store.userNavigationProjection(identity.User.ID)
 	if err != nil {
 		apiError(w, 502, "Archive operation completed, but navigation could not be refreshed")
 		return

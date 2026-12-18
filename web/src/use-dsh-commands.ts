@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, APIError } from "./api";
 import type { MessageKey, Translator } from "./i18n";
 import { parseSlashCommand, findSlashCommand } from "./slash-commands";
 import type { AgentCapabilities, AgentCommand, AgentState, Backend, Chat, CommandOperation, CommandResult, PermissionCatalog } from "./types";
@@ -72,10 +72,38 @@ export function dshCommandsRefreshKey(chat: Chat | null | undefined) {
   return JSON.stringify([chat?.native_history?.source_id, turn?.id, turn?.status, result?.id, result?.status, result?.history_status]);
 }
 
+function waitForDSHCommands(delay: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delay);
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
 export async function readDSHCommands(projectID: string, chatID: string, signal: AbortSignal,
-  current: () => boolean, accept: (catalog: PermissionCatalog) => void, request = api<PermissionCatalog>) {
+  current: () => boolean, accept: (catalog: PermissionCatalog) => void, request = api<PermissionCatalog>, wait = waitForDSHCommands) {
   const params = new URLSearchParams({ project_id: projectID, backend: "deepseek-harness", chat_id: chatID });
-  const catalog = await request("/permissions?" + params, undefined, signal);
+  let catalog: PermissionCatalog;
+  for (let attempt = 0; ; attempt++) {
+    if (signal.aborted || !current()) return;
+    try {
+      catalog = await request("/permissions?" + params, undefined, signal);
+      break;
+    } catch (error) {
+      if (signal.aborted || !current()) return;
+      // 确定性目录与来源错误即使返回 5xx 也不能自动重读，保留显式 Retry。
+      const transient = error instanceof APIError ? !["invalid_permission_catalog", "dsh_source_rejected"].includes(error.code) &&
+        (error.status >= 500 || error.status === 409 && error.code === "dsh_session_busy") : error instanceof TypeError;
+      const delay = [1_000, 3_000][attempt];
+      if (!transient || delay === undefined) throw error;
+      await wait(delay, signal);
+    }
+  }
   if (signal.aborted || !current()) return;
   if (catalog.backend !== "deepseek-harness" || catalog.commandSource !== "native" || !Array.isArray(catalog.modes) ||
     catalog.modes.length !== 0 || !Array.isArray(catalog.commands) || catalog.library !== undefined ||

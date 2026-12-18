@@ -114,6 +114,26 @@ func TestDSHInstalledCommandsHTTP(t *testing.T) {
 		t.Fatalf("真实 HTTP 目录未发布已核实命令: ready=%v commands=%+v", catalog.CommandsReady, catalog.Commands)
 	}
 	t.Log("真实 /permissions 已返回 ready=true 及 /plan、/permission、/feedback")
+	var navigation Navigation
+	request("POST", "/api/chats/"+chat.ID+"/archive", `{}`, &navigation)
+	for _, visible := range navigation.Chats {
+		if visible.ID == chat.ID {
+			t.Fatal("真实归档响应仍显示目标聊天")
+		}
+	}
+	var archives []chatMetadata
+	request("GET", "/api/projects/"+chat.ProjectID+"/archived-chats", "", &archives)
+	if len(archives) != 1 || archives[0].ID != chat.ID {
+		t.Fatalf("真实归档元信息未返回目标: %+v", archives)
+	}
+	request("POST", "/api/chats/"+chat.ID+"/unarchive", `{}`, &navigation)
+	restored := false
+	for _, visible := range navigation.Chats {
+		restored = restored || visible.ID == chat.ID
+	}
+	if !restored {
+		t.Fatal("真实恢复响应缺少目标聊天")
+	}
 	for _, line := range []string{"/plan", "/plan off"} {
 		body, err := json.Marshal(map[string]string{"command": line})
 		if err != nil {
@@ -487,6 +507,9 @@ func TestDSHCommandsBusyAndUnavailableDirectory(t *testing.T) {
 			w := request(operation.method, operation.path, operation.body)
 			if w.Code != 409 || runner.catalogReads != 0 || len(runner.commands) != 0 {
 				t.Fatal(w.Code, w.Body.String())
+			}
+			if operation.method == "GET" && !strings.Contains(w.Body.String(), `"code":"dsh_session_busy"`) {
+				t.Fatal("读取占用缺少可恢复错误码", w.Body.String())
 			}
 		}
 	})

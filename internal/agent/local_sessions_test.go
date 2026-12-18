@@ -159,6 +159,56 @@ func TestSessionIndexDSHOpaqueIDsDoNotRelaxOtherProviders(t *testing.T) {
 	}
 }
 
+func TestSessionIndexKeepsMigrationMetadataOutOfDiscovery(t *testing.T) {
+	directory := t.TempDir()
+	source := SessionListerFunc(func(context.Context, ListSessionsOptions) ([]LocalSession, error) {
+		return []LocalSession{
+			{ID: "current", Directory: directory},
+			{ID: "old", Directory: directory, RequiresMigration: true},
+			{ID: "old-archive", Directory: directory, RequiresMigration: true, Archived: true},
+		}, nil
+	})
+	var index LocalSessionIndex
+	rows, err := index.Discover(t.Context(), map[chatmodel.Backend]SessionLister{chatmodel.BackendDSH: source})
+	if err != nil || len(rows) != 1 || rows[0].ID != "current" || len(index.Snapshot()) != 3 || len(index.Failing()) != 0 {
+		t.Fatalf("旧格式进入可用列表或归档真值丢失: rows=%+v err=%v", rows, err)
+	}
+}
+
+func TestSessionIndexArchiveObservationHasIndependentStaleBound(t *testing.T) {
+	now := time.Unix(1000, 0)
+	index := LocalSessionIndex{now: func() time.Time { return now }}
+	directory := t.TempDir()
+	failure := false
+	sources := map[chatmodel.Backend]SessionLister{chatmodel.BackendDSH: SessionListerFunc(func(context.Context, ListSessionsOptions) ([]LocalSession, error) {
+		if failure {
+			return nil, errors.New("unrelated directory failure")
+		}
+		return []LocalSession{{ID: "native", Directory: directory}}, nil
+	})}
+	if _, err := index.Discover(t.Context(), sources); err != nil {
+		t.Fatal(err)
+	}
+	failure = true
+	if _, err := index.Discover(t.Context(), sources); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(localSessionStaleAfter)
+	index.ObserveArchive(LocalSession{ID: "native", Directory: directory, Backend: chatmodel.BackendDSH, Archived: true})
+	if _, err := index.Discover(t.Context(), sources); err != nil || len(index.Snapshot()) != 1 || !index.Snapshot()[0].Archived || len(index.Failing()) != 1 {
+		t.Fatalf("新确认归档被旧故障时间撤回: rows=%+v err=%v", index.Snapshot(), err)
+	}
+	now = now.Add(localSessionStaleAfter)
+	if _, err := index.Discover(t.Context(), sources); err != nil || len(index.Snapshot()) != 0 {
+		t.Fatalf("归档观察无限保留: rows=%+v err=%v", index.Snapshot(), err)
+	}
+	failure = false
+	index.RetryNow()
+	if _, err := index.Discover(t.Context(), sources); err != nil || len(index.Snapshot()) != 1 || index.Snapshot()[0].Archived {
+		t.Fatalf("完整原生列表未替代归档观察: rows=%+v err=%v", index.Snapshot(), err)
+	}
+}
+
 func TestSessionIndexCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

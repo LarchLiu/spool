@@ -90,6 +90,12 @@ func (r *Runner) DSHValidateSkill(ctx context.Context, q AgentRequest, prompt st
 	defer release()
 	return r.DSH.ValidateSkill(ctx, q, prompt)
 }
+func (r *Runner) DSHArchivedSessionIDs(ctx context.Context) ([]string, error) {
+	if r.DSH == nil {
+		return nil, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.ArchivedSessionIDs(ctx)
+}
 func (r *Runner) DSHListSessions(ctx context.Context, opts ListSessionsOptions) ([]LocalSession, error) {
 	if r.DSH == nil {
 		return nil, errors.New("DSH adapter is unavailable")

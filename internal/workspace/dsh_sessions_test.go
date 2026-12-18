@@ -20,14 +20,18 @@ import (
 
 type workspaceDSHSessionsRunner struct {
 	workspaceDSHRunner
-	mu            sync.Mutex
-	histories     map[string]agent.DSHHistory
-	archived      map[string]bool
-	forks         []agent.AgentRequest
-	forkErr       error
-	validationErr error
-	historyHook   func(context.Context, string) error
-	validateHook  func(context.Context, agent.AgentRequest) error
+	mu              sync.Mutex
+	histories       map[string]agent.DSHHistory
+	archived        map[string]bool
+	forks           []agent.AgentRequest
+	forkErr         error
+	validationErr   error
+	historyHook     func(context.Context, string) error
+	validateHook    func(context.Context, agent.AgentRequest) error
+	archiveIDsErr   error
+	archiveIDsHook  func(context.Context) error
+	listCalls       int
+	archiveIDsCalls int
 }
 
 func (r *workspaceDSHSessionsRunner) DSHHistory(ctx context.Context, id string) (agent.DSHHistory, error) {
@@ -67,12 +71,34 @@ func (r *workspaceDSHSessionsRunner) DSHValidateSession(ctx context.Context, q a
 	return nil
 }
 
+func (r *workspaceDSHSessionsRunner) DSHArchivedSessionIDs(ctx context.Context) ([]string, error) {
+	if r.archiveIDsHook != nil {
+		if err := r.archiveIDsHook(ctx); err != nil {
+			return nil, err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.archiveIDsCalls++
+	if r.archiveIDsErr != nil {
+		return nil, r.archiveIDsErr
+	}
+	ids := []string{}
+	for id, archived := range r.archived {
+		if archived {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 func (r *workspaceDSHSessionsRunner) DSHListSessions(_ context.Context, _ agent.ListSessionsOptions) ([]agent.LocalSession, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.listCalls++
 	rows := []agent.LocalSession{}
 	for id, h := range r.histories {
-		rows = append(rows, agent.LocalSession{ID: id, Directory: h.WorkingDirectory, Title: h.Title, TitleAuthoritative: true, Generation: h.Version, Backend: chatmodel.BackendDSH, UpdatedAt: 1, Archived: r.archived[id]})
+		rows = append(rows, agent.LocalSession{ID: id, Directory: h.WorkingDirectory, Title: h.Title, TitleAuthoritative: true, Generation: h.Version, Backend: chatmodel.BackendDSH, UpdatedAt: 1, Archived: r.archived[id], FormatKnown: true})
 	}
 	return rows, nil
 }

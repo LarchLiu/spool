@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -81,6 +82,32 @@ func dshArchives(ctx context.Context, c *dshClient) (map[string]bool, error) {
 	return dshArchiveSet(frame.Value.ArchivedSessionIDs)
 }
 
+// ArchivedSessionIDs 只读取完整原生归档集合，不扫描会话目录或打开正文。
+func (r *DSHRunner) ArchivedSessionIDs(ctx context.Context) ([]string, error) {
+	h, release, err := r.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	check := r.metadataHostCheck(h)
+	if err := check(ctx); err != nil {
+		return nil, err
+	}
+	archived, err := dshArchives(ctx, h.client)
+	if err != nil {
+		return nil, err
+	}
+	if err := check(ctx); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(archived))
+	for id := range archived {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
 func dshPassiveSnapshot(ctx context.Context, c *dshClient, id string, maxMessages int) (dshFollowFrame, error) {
 	var opening dshFollowFrame
 	stream, err := c.open(ctx, "session/follow", dshArgs(map[string]any{"address": map[string]any{"kind": "session", "sessionId": id}, "maxMessages": maxMessages}))
@@ -91,8 +118,8 @@ func dshPassiveSnapshot(ctx context.Context, c *dshClient, id string, maxMessage
 	if err := stream.next(ctx, &opening); err != nil {
 		return opening, err
 	}
-	if opening.Type != "snapshot" || opening.Header.ID != id || opening.Header.Version <= 0 || !filepath.IsAbs(opening.Header.CWD) {
-		return opening, errors.New("DSH passive session source is unavailable or requires migration")
+	if opening.Type != "snapshot" || opening.Header.ID != id || opening.Header.Version != 4 || !filepath.IsAbs(opening.Header.CWD) {
+		return opening, dshCommandSourceError(errors.New("DSH passive session source is unavailable or requires migration"))
 	}
 	return opening, nil
 }
@@ -122,12 +149,16 @@ func (r *DSHRunner) metadataHostCheck(h *dshHost) func(context.Context) error {
 // ListSessions 不激活或迁移会话，不提交 prompt，也不写入配置。
 // Limit 和 Offset 只限制普通会话；归档元数据完整返回，
 // 使 LocalSessionIndex 无需再次调用归档列表 RPC。
-func (r *DSHRunner) ListSessions(ctx context.Context, opts ListSessionsOptions) ([]LocalSession, error) {
+func (r *DSHRunner) ListSessions(ctx context.Context, opts ListSessionsOptions) (_ []LocalSession, err error) {
+	defer func() {
+		if err != nil {
+			log.Printf("event=dsh_session_discovery_failed reason=%q", dshCommandDiscoveryReason(err))
+		}
+	}()
 	if opts.Offset < 0 {
 		return nil, errors.New("invalid DSH directory offset")
 	}
 	cwd := ""
-	var err error
 	if opts.Directory != "" {
 		cwd, err = WorkingDirectory(opts.Directory)
 		if err != nil {
@@ -165,14 +196,20 @@ func (r *DSHRunner) ListSessions(ctx context.Context, opts ListSessionsOptions) 
 		items = append(items, dshSessionSummary{SessionID: id, CWD: opening.Header.CWD, UpdatedAt: opening.Header.CreatedAt, Origin: opening.Header.Origin, ParentSessionID: opening.Header.ParentSession})
 	}
 	var ordinary, archives []LocalSession
+	skippedMigration := 0
 	for _, item := range items {
 		if !dshRootSession(item.Origin, item.ParentSessionID) {
 			continue
 		}
-		if item.FormatStatus != "" && item.FormatStatus != "current" {
+		migration := item.FormatStatus == "migration-required"
+		if item.FormatStatus != "" && item.FormatStatus != "current" && !migration {
 			return nil, errors.New("DSH session directory contains a migration-required or unknown format; no migration was performed")
 		}
-		if item.CWD == "" {
+		if migration {
+			skippedMigration++
+			// 旧格式只使用已解码的头部；cwd 缺失也要保留身份和归档真值。
+		}
+		if !migration && item.CWD == "" {
 			opening, err := dshPassiveSnapshot(ctx, h.client, item.SessionID, 1)
 			if err != nil {
 				return nil, err
@@ -182,20 +219,29 @@ func (r *DSHRunner) ListSessions(ctx context.Context, opts ListSessionsOptions) 
 			}
 			item.CWD = opening.Header.CWD
 		}
-		directory, err := WorkingDirectory(item.CWD)
-		if err != nil || !filepath.IsAbs(item.CWD) {
-			return nil, errors.New("DSH session directory has an invalid working directory")
+		directory := item.CWD
+		if filepath.IsAbs(item.CWD) {
+			directory, err = WorkingDirectory(item.CWD)
+			if err != nil && migration {
+				// 旧项目目录可能已删除；这条元信息不会成为可打开的来源。
+				directory, err = filepath.Clean(item.CWD), nil
+			}
+		} else if !migration {
+			err = errors.New("DSH session directory has an invalid working directory")
+		}
+		if err != nil {
+			return nil, err
 		}
 		if cwd != "" && directory != cwd {
 			continue
 		}
-		row := LocalSession{ID: item.SessionID, Directory: directory, Backend: chatmodel.BackendDSH, UpdatedAt: item.UpdatedAt, Archived: archived[item.SessionID]}
+		row := LocalSession{ID: item.SessionID, Directory: directory, Backend: chatmodel.BackendDSH, UpdatedAt: item.UpdatedAt, Archived: archived[item.SessionID], RequiresMigration: migration, FormatKnown: true}
 		if item.Projections != nil && item.Projections.Values.Title != nil {
 			row.Title, row.CustomTitle, row.TitleAuthoritative = *item.Projections.Values.Title, *item.Projections.Values.Title, true
 		}
 		metadata, _ := json.Marshal(item)
 		row.Generation = fmt.Sprintf("dsh:%x", sha256.Sum256(append([]byte(h.home+"\x00"), metadata...)))
-		if row.Archived {
+		if row.Archived || row.RequiresMigration {
 			archives = append(archives, row)
 		} else {
 			ordinary = append(ordinary, row)
@@ -219,55 +265,52 @@ func (r *DSHRunner) ListSessions(ctx context.Context, opts ListSessionsOptions) 
 	if err := check(ctx); err != nil {
 		return nil, err
 	}
+	if skippedMigration > 0 {
+		log.Printf("event=dsh_session_migration_required count=%d", skippedMigration)
+	}
 	return append(ordinary[start:end], archives...), nil
 }
 
-// dshSourceSnapshot 只证明原来源，不激活会话；归档许可由具体操作决定。
+// dshSourceSnapshot 只读取目标来源，不激活会话；归档许可由具体操作决定。
 func dshSourceSnapshot(ctx context.Context, c *dshClient, id, cwd string, maxMessages int, allowArchive bool) (dshFollowFrame, error) {
 	var opening dshFollowFrame
-	items, err := dshSessionSummaries(ctx, c)
-	if err != nil {
+	// rc.3 的 projections 先 stat 目标，旧格式仅返回 migration-required，
+	// 不进入可能在内存准备迁移的 follow。完整 session/list 只供外部发现使用。
+	var projection struct {
+		Kind    string `json:"kind"`
+		AsOfSeq *int64 `json:"asOfSeq"`
+	}
+	if err := c.call(ctx, "session/projections", dshArgs(map[string]any{"sessionId": id}), &projection); err != nil {
 		return opening, err
 	}
-	found := false
-	for _, item := range items {
-		if item.SessionID != id {
-			continue
-		}
-		found = true
-		if !dshRootSession(item.Origin, item.ParentSessionID) || item.FormatStatus != "" && item.FormatStatus != "current" {
-			return opening, errors.New("DSH metadata source is not an ordinary current-format session")
-		}
+	if projection.Kind != "sequenced" || projection.AsOfSeq == nil || *projection.AsOfSeq < -1 || *projection.AsOfSeq > dshMaxSafeInteger {
+		return opening, dshCommandSourceError(errors.New("DSH metadata source is not an ordinary current-format session"))
 	}
-	if !found || !allowArchive {
-		// 冷归档可不在普通目录中，但只能由明确允许归档的操作读取。
+	if !allowArchive {
 		archived, err := dshArchives(ctx, c)
 		if err != nil {
 			return opening, err
 		}
-		if !allowArchive && archived[id] {
-			return opening, errors.New("DSH session is archived")
-		}
-		if !found && (!allowArchive || !archived[id]) {
-			return opening, errors.New("DSH metadata source is unknown")
+		if archived[id] {
+			return opening, dshCommandSourceError(errors.New("DSH session is archived"))
 		}
 	}
-	opening, err = dshPassiveSnapshot(ctx, c, id, maxMessages)
+	opening, err := dshPassiveSnapshot(ctx, c, id, maxMessages)
 	if err != nil {
 		return opening, err
 	}
 	actual, err := WorkingDirectory(opening.Header.CWD)
 	if err != nil || actual != cwd || !dshRootSession(opening.Header.Origin, opening.Header.ParentSession) {
-		return opening, errors.New("DSH session belongs to a different working directory or origin")
+		return opening, dshCommandSourceError(errors.New("DSH session belongs to a different working directory or origin"))
 	}
 	// Skills 目录优先使用投影 cwd，不能只验证不变的 header 而跨项目读取。
 	if projected := opening.Projections.Values.WorkingDirectory; projected != nil {
 		if !filepath.IsAbs(*projected) {
-			return opening, errors.New("DSH projected working directory is invalid")
+			return opening, dshCommandSourceError(errors.New("DSH projected working directory is invalid"))
 		}
 		actual, err := WorkingDirectory(*projected)
 		if err != nil || actual != cwd {
-			return opening, errors.New("DSH projected working directory differs from the authorized source")
+			return opening, dshCommandSourceError(errors.New("DSH projected working directory differs from the authorized source"))
 		}
 	}
 	return opening, nil

@@ -236,7 +236,7 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 			if len(records) > 0 {
 				cursor = records[len(records)-1].Event.Seq
 			}
-			opening := map[string]any{"type": "snapshot", "header": map[string]any{"id": s.session, "version": 1, "cwd": f.cwd}, "cursor": cursor, "records": records, "hasMore": false}
+			opening := map[string]any{"type": "snapshot", "header": map[string]any{"id": s.session, "version": 4, "cwd": f.cwd}, "cursor": cursor, "records": records, "hasMore": false}
 			if f.metadata != nil {
 				opening = f.metadata.follow(s.session, opening)
 			}
@@ -286,6 +286,9 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 		value = map[string]any{"options": []any{map[string]any{"value": "read-only", "name": "Read only"}, map[string]any{"value": "workspace-write", "name": "Workspace write"}, map[string]any{"value": "auto", "name": "Auto"}}, "defaultPreset": "workspace-write"}
 	case "session/projections":
 		value = map[string]any{"kind": "sequenced", "asOfSeq": 0, "values": map[string]any{"workingDirectory": f.cwd, "permissions": map[string]any{"currentValue": "workspace-write"}, "modelSelection": map[string]any{"lastUsed": nil, "next": nil}}}
+		if f.metadata != nil {
+			value = f.metadata.projections(id, value)
+		}
 	case "session/create":
 		f.mu.Lock()
 		id = fmt.Sprintf("session-%d", len(f.records))
@@ -562,7 +565,7 @@ func TestDSHRunnerCompletesNativeTurnAndHistory(t *testing.T) {
 	if err != nil || history.Status != "available" || len(history.Turns) != 1 || len(history.Parts) != 3 {
 		t.Fatalf("history=%+v err=%v", history, err)
 	}
-	if history.Turns[0].Prompt != "hello" || strings.Contains(history.Turns[0].Prompt, "system-reminder") || history.Version != "1:4:projection:"+dshHistoryProjectionVersion {
+	if history.Turns[0].Prompt != "hello" || strings.Contains(history.Turns[0].Prompt, "system-reminder") || history.Version != "4:4:projection:"+dshHistoryProjectionVersion {
 		t.Fatalf("history includes context or has a stale projection version: %+v", history)
 	}
 	if len(events) < 3 || events[0].Type != "session" {

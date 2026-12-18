@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"reflect"
 	"strings"
 	"sync"
@@ -193,6 +194,9 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 	}
 	r.mu.Lock()
 	r.host = h
+	if r.connection != h.client.ctx {
+		r.commandCatalog = nil
+	}
 	r.connection = h.client.ctx
 	r.hostBinary, r.hostHome = resolved, home
 	r.refs++
@@ -222,6 +226,7 @@ func (r *DSHRunner) retire(h *dshHost) {
 		return
 	}
 	r.host = nil
+	r.commandCatalog = nil
 	for _, chat := range r.chats {
 		chat.state.Connected = false
 		chat.state.Status = "disconnected"
@@ -252,6 +257,7 @@ func (r *DSHRunner) Close() error {
 	r.mu.Lock()
 	h := r.host
 	r.host = nil
+	r.commandCatalog = nil
 	cleanupErr := r.cleanupErr
 	r.mu.Unlock()
 	if h != nil {
@@ -465,7 +471,11 @@ func (r *DSHRunner) prepareState(ctx context.Context, q AgentRequest, discoverCo
 	stream.close()
 	if discoverCommands {
 		q.NativeSessionID = chat.session
-		_, _ = r.refreshCommands(ctx, q, h)
+		if _, err := r.refreshCommands(ctx, q, h); err != nil {
+			// Prepare 已完成，包括工作目录复核在内的可选发现失败只影响目录。
+			// GET 不恢复 Agent；后续显式准备或命令执行才重新发现控制目录。
+			log.Printf("event=dsh_command_discovery_failed stage=prepare_commands_list reason=%q", dshCommandDiscoveryReason(err))
+		}
 	}
 	return r.Snapshot(q.ChatID), nil
 }

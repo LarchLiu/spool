@@ -102,14 +102,220 @@ func TestDSHArchivedLocalCanRestoreButCannotWrite(t *testing.T) {
 	}
 }
 
-func TestDSHDirectoryFailureIsNotEmptySuccess(t *testing.T) {
-	s, _, chat, _, request := dshSessionsHarness(t)
-	s.localSources[chatmodel.BackendDSH] = agent.SessionListerFunc(func(context.Context, agent.ListSessionsOptions) ([]agent.LocalSession, error) {
-		return nil, errDSHSourceChanged
-	})
+func TestDSHArchiveSetFailureIsNotEmptySuccess(t *testing.T) {
+	_, _, chat, runner, request := dshSessionsHarness(t)
+	runner.archiveIDsErr = errDSHSourceChanged
 	w := request("GET", "/api/projects/"+chat.ProjectID+"/archived-chats", "")
 	if w.Code != 503 {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestDSHArchiveSuccessSurvivesUnrelatedDirectoryFailure(t *testing.T) {
+	for _, restore := range []bool{false, true} {
+		t.Run(map[bool]string{false: "archive", true: "unarchive"}[restore], func(t *testing.T) {
+			s, _, chat, runner, request := dshSessionsHarness(t)
+			runner.archived[chat.NativeSessionID] = restore
+			// 首次扫描前直接归档；包括响应导航在内，不得调用全局目录。
+			var listings atomic.Int32
+			s.localSources[chatmodel.BackendDSH] = agent.SessionListerFunc(func(context.Context, agent.ListSessionsOptions) ([]agent.LocalSession, error) {
+				listings.Add(1)
+				return nil, errDSHSourceChanged
+			})
+			action := "archive"
+			if restore {
+				action = "unarchive"
+			}
+			w := request("POST", "/api/chats/"+chat.ID+"/"+action, `{}`)
+			if w.Code != 200 || s.nativeSessionArchived(chat.Backend, chat.NativeSessionID) == restore {
+				t.Fatal("已确认的原生归档被无关目录故障覆盖", w.Code, w.Body.String())
+			}
+			if listings.Load() != 0 {
+				t.Fatal("单会话归档或响应导航触发了全局发现", listings.Load())
+			}
+			var navigation Navigation
+			if err := json.Unmarshal(w.Body.Bytes(), &navigation); err != nil || len(navigation.Chats) != map[bool]int{false: 0, true: 1}[restore] {
+				t.Fatal("归档响应的导航未更新", w.Body.String(), err)
+			}
+			// 下一次失败扫描保留已确认的目标观察，不能复活旧归档状态。
+			if err := s.syncLocalSessionsContext(t.Context(), true); err != nil {
+				t.Fatal(err)
+			}
+			if s.nativeSessionArchived(chat.Backend, chat.NativeSessionID) == restore {
+				t.Fatal("失败扫描恢复了陈旧归档状态")
+			}
+			s.localSources[chatmodel.BackendDSH] = agent.SessionListerFunc(runner.DSHListSessions)
+			if err := s.syncLocalSessionsContext(t.Context(), true); err != nil {
+				t.Fatal(err)
+			}
+			w = request("GET", "/api/projects/"+chat.ProjectID+"/archived-chats", "")
+			var archives []chatMetadata
+			if err := json.Unmarshal(w.Body.Bytes(), &archives); err != nil || w.Code != 200 || len(archives) != map[bool]int{false: 1, true: 0}[restore] {
+				t.Fatal("目录恢复后归档列表不匹配", w.Code, w.Body.String(), err)
+			}
+		})
+	}
+}
+
+func TestDSHArchivedListUsesOnlyArchiveSetAndBoundMetadata(t *testing.T) {
+	s, _, chat, runner, request := dshSessionsHarness(t)
+	// 先确认当前格式；归档列表本身只读取归档集合，不推断未知格式。
+	if err := s.syncLocalSessionsContext(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	runner.listCalls = 0
+	runner.archived[chat.NativeSessionID] = true
+	runner.archived["unbound:other-project"] = true
+	other := testUser(t, s, "archive-other-owner")
+	project := testProject(t, s, other)
+	foreign, err := s.CreateChat(other.ID, project.ID, chatmodel.BackendDSH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetNativeSession(foreign.ID, "foreign:private"); err != nil {
+		t.Fatal(err)
+	}
+	runner.archived["foreign:private"] = true
+	var listings atomic.Int32
+	s.localSources[chatmodel.BackendDSH] = agent.SessionListerFunc(func(context.Context, agent.ListSessionsOptions) ([]agent.LocalSession, error) {
+		listings.Add(1)
+		return nil, errDSHSourceChanged
+	})
+	runner.historyHook = func(context.Context, string) error {
+		t.Error("归档元信息列表读取了原生正文")
+		return errDSHSourceChanged
+	}
+	w := request("GET", "/api/projects/"+chat.ProjectID+"/archived-chats", "")
+	var rows []chatMetadata
+	if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil || w.Code != 200 || len(rows) != 1 || rows[0].ID != chat.ID {
+		t.Fatal(w.Code, w.Body.String(), err)
+	}
+	if listings.Load() != 0 || runner.listCalls != 0 || runner.archiveIDsCalls != 1 || strings.Contains(w.Body.String(), chat.NativeSessionID) || strings.Contains(w.Body.String(), "foreign:private") {
+		t.Fatal("归档列表触发了全局发现或泄漏原生身份", listings.Load(), runner.listCalls, runner.archiveIDsCalls, w.Body.String())
+	}
+	w = request("GET", "/api/projects/"+project.ID+"/archived-chats", "")
+	if w.Code != 404 || runner.archiveIDsCalls != 1 {
+		t.Fatal("跨项目权限校验晚于原生读取", w.Code, runner.archiveIDsCalls)
+	}
+}
+
+func TestDSHArchiveObservationInvalidatesOnHomeChange(t *testing.T) {
+	s, _, chat, runner, request := dshSessionsHarness(t)
+	if w := request("POST", "/api/chats/"+chat.ID+"/archive", `{}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	t.Setenv("DSH_HOME", t.TempDir())
+	runner.archived = map[string]bool{}
+	w := request("GET", "/api/projects/"+chat.ProjectID+"/archived-chats", "")
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" || s.nativeSessionArchived(chat.Backend, chat.NativeSessionID) || len(s.localIndex.Snapshot()) != 0 || runner.listCalls != 0 {
+		t.Fatal("home 变化保留了旧归档观察或触发了全局发现", w.Code, w.Body.String(), runner.listCalls)
+	}
+	if err := s.observeDSHArchive(t.Context(), chat, "", true); err == nil {
+		t.Fatal("旧 source 的观察进入了新 home")
+	}
+}
+
+func TestDSHArchivedListRejectsHomeChangeDuringRead(t *testing.T) {
+	s, _, chat, runner, request := dshSessionsHarness(t)
+	runner.archived[chat.NativeSessionID] = true
+	otherHome := t.TempDir()
+	runner.archiveIDsHook = func(context.Context) error {
+		t.Setenv("DSH_HOME", otherHome)
+		return nil
+	}
+	w := request("GET", "/api/projects/"+chat.ProjectID+"/archived-chats", "")
+	if w.Code != 503 || strings.Contains(w.Body.String(), chat.ID) || len(s.localIndex.Snapshot()) != 0 {
+		t.Fatal("旧 home 的归档集合跨来源返回", w.Code, w.Body.String())
+	}
+}
+
+func TestDSHBoundDiscoveryAvoidsGlobalDirectoryWithoutLocalSharing(t *testing.T) {
+	s, _, chat, runner, request := dshSessionsHarness(t)
+	project, err := s.Project(chat.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Members = []string{chat.UserID}
+	project.SharedLocalChats = false
+	if _, err = s.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	var listings atomic.Int32
+	s.localSources[chatmodel.BackendDSH] = agent.SessionListerFunc(func(ctx context.Context, options agent.ListSessionsOptions) ([]agent.LocalSession, error) {
+		listings.Add(1)
+		return runner.DSHListSessions(ctx, options)
+	})
+	runner.archived["unknown:outside-project"] = true
+	for _, archived := range []bool{true, false} {
+		runner.archived[chat.NativeSessionID] = archived
+		if err := s.syncLocalSessionsContext(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		if s.nativeSessionArchived(chat.Backend, chat.NativeSessionID) != archived || len(s.localIndex.Snapshot()) != 1 {
+			t.Fatal("已绑定归档集合未同步或混入未知条目", archived, s.localIndex.Snapshot())
+		}
+		w := request("GET", "/api/navigation", "")
+		var nav Navigation
+		want := 1
+		if archived {
+			want = 0
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &nav); err != nil || w.Code != 200 || len(nav.Chats) != want {
+			t.Fatal(w.Code, w.Body.String(), err)
+		}
+	}
+	if listings.Load() != 0 || runner.archiveIDsCalls != 2 {
+		t.Fatal("未分享 Local 时读取了全局目录", listings.Load(), runner.archiveIDsCalls)
+	}
+	// 开启 Local 分享后恢复集中目录发现，临时 source 替换不能污染配置。
+	project.SharedLocalChats = true
+	if _, err := s.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.syncLocalSessionsContext(t.Context(), true); err != nil || listings.Load() != 1 {
+		t.Fatal("开启 Local 分享后未恢复全局发现", listings.Load(), err)
+	}
+}
+
+func TestDSHBoundDiscoveryPreservesObservationWhenArchiveSetFails(t *testing.T) {
+	s, _, chat, runner, request := dshSessionsHarness(t)
+	project, err := s.Project(chat.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Members = []string{chat.UserID}
+	project.SharedLocalChats = false
+	if _, err = s.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	if w := request("POST", "/api/chats/"+chat.ID+"/archive", `{}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	runner.archiveIDsErr = errDSHSourceChanged
+	if err := s.syncLocalSessionsContext(t.Context(), true); err != nil || !s.nativeSessionArchived(chat.Backend, chat.NativeSessionID) {
+		t.Fatal("归档集合读取失败覆盖了最近目标观察", err)
+	}
+	if runner.listCalls != 0 || runner.archiveIDsCalls != 1 {
+		t.Fatal("归档集合失败回退到了全局目录", runner.listCalls, runner.archiveIDsCalls)
+	}
+}
+
+func TestDSHDirectoryMigrationMetadataIsNotImportable(t *testing.T) {
+	s, _, chat, runner, request := dshSessionsHarness(t)
+	s.localSources[chatmodel.BackendDSH] = agent.SessionListerFunc(func(ctx context.Context, opts agent.ListSessionsOptions) ([]agent.LocalSession, error) {
+		rows, err := runner.DSHListSessions(ctx, opts)
+		return append(rows, agent.LocalSession{ID: "old-native", Directory: runner.histories[chat.NativeSessionID].WorkingDirectory, Backend: chatmodel.BackendDSH, Archived: true, RequiresMigration: true}), err
+	})
+	if err := s.syncLocalSessionsContext(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sessions WHERE native_session_id='old-native'`).Scan(&count); err != nil || count != 0 {
+		t.Fatal("旧格式创建了可操作 Local 会话", count, err)
+	}
+	w := request("GET", "/api/projects/"+chat.ProjectID+"/archived-chats", "")
+	if w.Code != 200 || strings.Contains(w.Body.String(), "old-native") {
+		t.Fatal("旧格式污染了可恢复归档目录", w.Code, w.Body.String())
 	}
 }
 

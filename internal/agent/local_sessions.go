@@ -22,7 +22,11 @@ type LocalSession struct {
 	CreatedAt, UpdatedAt       int64
 	TitleAuthoritative         bool
 	Archived                   bool
-	Pinned, PinsKnown          bool
+	// 旧格式仅保留目录身份与归档真值，不进入可打开或导入的会话列表。
+	RequiresMigration bool
+	// DSH 的归档集合只确认归档状态，不能据此推断会话格式。
+	FormatKnown       bool
+	Pinned, PinsKnown bool
 }
 
 type ListSessionsOptions struct {
@@ -80,6 +84,7 @@ const (
 
 type localSessionProvider struct {
 	sessions          []LocalSession
+	archiveObservedAt map[string]time.Time
 	failedAt, retryAt time.Time
 	pins              []LocalSession
 	pinsKnown         bool
@@ -170,6 +175,7 @@ func (index *LocalSessionIndex) Discover(ctx context.Context, sources map[chatmo
 			}
 			if err == nil {
 				provider.sessions = sessions
+				provider.archiveObservedAt = nil
 				provider.failedAt, provider.retryAt = time.Time{}, time.Time{}
 			} else {
 				if provider.failedAt.IsZero() {
@@ -179,7 +185,16 @@ func (index *LocalSessionIndex) Discover(ctx context.Context, sources map[chatmo
 			}
 		}
 		if !provider.failedAt.IsZero() && now.Sub(provider.failedAt) >= localSessionStaleAfter {
-			provider.sessions = nil
+			// 长期目录故障期间新确认的归档观察，单独遵守相同过期上限。
+			var recent []LocalSession
+			for _, session := range provider.sessions {
+				if observed, ok := provider.archiveObservedAt[session.ID]; ok && now.Sub(observed) < localSessionStaleAfter {
+					recent = append(recent, session)
+				} else {
+					delete(provider.archiveObservedAt, session.ID)
+				}
+			}
+			provider.sessions = recent
 		}
 		provider.pinsKnown = false
 		if pins, ok := source.(NativeSessionPinner); !ok {
@@ -211,7 +226,7 @@ func (index *LocalSessionIndex) Discover(ctx context.Context, sources map[chatmo
 			if backend == chatmodel.BackendDSH {
 				validID = validDSHID(v.ID)
 			}
-			if v.Archived || !validID || !filepath.IsAbs(v.Directory) || (v.Path != "" && !filepath.IsAbs(v.Path)) {
+			if v.Archived || v.RequiresMigration || !validID || !filepath.IsAbs(v.Directory) || (v.Path != "" && !filepath.IsAbs(v.Path)) {
 				continue
 			}
 			if v.Title == "" {
@@ -297,6 +312,7 @@ func (index *LocalSessionIndex) RetryNow() {
 func (index *LocalSessionIndex) Forget(backend chatmodel.Backend, id string) {
 	delete(index.files, string(backend)+":"+id)
 	if provider := index.providers[backend]; provider != nil {
+		delete(provider.archiveObservedAt, id)
 		keep := func(rows []LocalSession) []LocalSession {
 			kept := make([]LocalSession, 0, len(rows))
 			for _, session := range rows {
@@ -307,6 +323,75 @@ func (index *LocalSessionIndex) Forget(backend chatmodel.Backend, id string) {
 			return kept
 		}
 		provider.sessions, provider.pins = keep(provider.sessions), keep(provider.pins)
+	}
+}
+
+// ObserveArchive 合并已由原生写操作完整回读确认的单条元信息。
+// 不清除全局列表的失败状态，也不将该观察持久化为另一份归档真值。
+// 调用者与 Discover、Snapshot 串行。
+func (index *LocalSessionIndex) ObserveArchive(session LocalSession) {
+	// 单条成功写操作已通过当前格式预检，旧迁移标记不再成立。
+	if session.Backend == chatmodel.BackendDSH {
+		session.RequiresMigration, session.FormatKnown = false, true
+	}
+	if index.providers == nil {
+		index.providers = make(map[chatmodel.Backend]*localSessionProvider)
+	}
+	provider := index.providers[session.Backend]
+	if provider == nil {
+		provider = &localSessionProvider{}
+		index.providers[session.Backend] = provider
+	}
+	if provider.archiveObservedAt == nil {
+		provider.archiveObservedAt = make(map[string]time.Time)
+	}
+	now := time.Now()
+	if index.now != nil {
+		now = index.now()
+	}
+	provider.archiveObservedAt[session.ID] = now
+	for i, previous := range provider.sessions {
+		if previous.ID == session.ID {
+			provider.sessions[i].Archived = session.Archived
+			if session.Backend == chatmodel.BackendDSH {
+				provider.sessions[i].RequiresMigration, provider.sessions[i].FormatKnown = false, true
+				provider.sessions[i].Directory = session.Directory
+			}
+			return
+		}
+	}
+	provider.sessions = append(provider.sessions, session)
+}
+
+// ObserveArchiveSet 合并同来源的完整归档集合，不改变格式判断或全局发现失败状态。
+// 调用者与 Discover、Snapshot 串行；不在集合中的已知身份也确认未归档。
+func (index *LocalSessionIndex) ObserveArchiveSet(backend chatmodel.Backend, archived map[string]bool) {
+	if index.providers == nil {
+		index.providers = make(map[chatmodel.Backend]*localSessionProvider)
+	}
+	provider := index.providers[backend]
+	if provider == nil {
+		provider = &localSessionProvider{}
+		index.providers[backend] = provider
+	}
+	if provider.archiveObservedAt == nil {
+		provider.archiveObservedAt = make(map[string]time.Time)
+	}
+	now := time.Now()
+	if index.now != nil {
+		now = index.now()
+	}
+	seen := make(map[string]bool, len(provider.sessions))
+	for i, session := range provider.sessions {
+		provider.sessions[i].Archived = archived[session.ID]
+		provider.archiveObservedAt[session.ID] = now
+		seen[session.ID] = true
+	}
+	for id := range archived {
+		if !seen[id] {
+			provider.sessions = append(provider.sessions, LocalSession{ID: id, Backend: backend, Archived: true})
+			provider.archiveObservedAt[id] = now
+		}
 	}
 }
 

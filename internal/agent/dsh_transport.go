@@ -21,6 +21,12 @@ import (
 
 const dshMaxMessage = 16 << 20
 
+var (
+	errDSHResponseEnvelopeInvalid = errors.New("DSH invalid response envelope")
+	errDSHResponseResultMissing   = errors.New("DSH response has no result")
+	errDSHResponseValueMissing    = errors.New("DSH response value is missing")
+)
+
 // dshRemoteError 保留上游错误码；业务失败不能被 HTTP 200 掩盖。
 type dshRemoteError struct {
 	Code    string          `json:"code"`
@@ -262,19 +268,19 @@ func (c *dshClient) callWithTimeout(ctx context.Context, method string, args any
 		} `json:"result"`
 	}
 	if err = json.Unmarshal(data, &envelope); err != nil || envelope.Type != "server-response" || envelope.RPCID != id {
-		return errors.New("DSH invalid response envelope")
+		return errDSHResponseEnvelopeInvalid
 	}
 	if !envelope.Result.OK {
 		if envelope.Result.Error != nil {
 			return envelope.Result.Error
 		}
-		return errors.New("DSH response has no result")
+		return errDSHResponseResultMissing
 	}
 	if out == nil {
 		return nil
 	}
 	if len(envelope.Result.Value) == 0 {
-		return errors.New("DSH response value is missing")
+		return errDSHResponseValueMissing
 	}
 	return json.Unmarshal(envelope.Result.Value, out)
 }

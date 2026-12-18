@@ -5526,7 +5526,7 @@ public final class MainActivity extends Activity {
                 return ui.t("This server does not provide an agent command catalog. Update Spool on the server.");
             if (!canReadDSHCommands()) return "";
             if (permissionLoading) return ui.t("Loading agent commands…");
-            if (permissionFailed) return ui.t("Could not load agent commands. Check project permissions and retry.");
+            if (permissionFailed) return ui.t("Could not load agent commands. Please retry.");
             JSONObject history = chat.optJSONObject("native_history");
             if (history == null || history.optString("source_id").isEmpty())
                 return ui.t("Prepare this chat's Agent before using native commands.");
@@ -5534,7 +5534,7 @@ public final class MainActivity extends Activity {
         }
         if (nativeAgentCommands() != null) return "";
         if (permissionLoading) return ui.t("Loading agent commands…");
-        if (permissionFailed) return ui.t("Could not load agent commands. Check project permissions and retry.");
+        if (permissionFailed) return ui.t("Could not load agent commands. Please retry.");
         if (permissionCatalog != null) return ui.t("This server does not provide an agent command catalog. Update Spool on the server.");
         return ui.t("Loading agent commands…");
     }
@@ -5792,6 +5792,7 @@ public final class MainActivity extends Activity {
         int request = ++permissionRequest;
         String scope = permissionReadScope;
         Client captured = client;
+        boolean nativeDirectory = "deepseek-harness".equals(backend);
         spoolnet.ReadRequest read = captured.newRead("/api" + permissionPath(), csrf, locale());
         permissionRead = read;
         permissionCatalog = null;
@@ -5808,7 +5809,19 @@ public final class MainActivity extends Activity {
         io.execute(() -> {
             // 后台只使用已捕获的请求；撤销由原生取消句柄负责，UI 作用域仅在主线程检查。
             try {
-                JSONObject value = permissionResponse(decodeResponse(read.run()));
+                Object response;
+                try { response = decodeResponse(read.run()); }
+                catch (ApiFailure invalid) {
+                    // HTTP 成功但 JSON 损坏属于无效目录，不是连接故障；网络读取异常保持原分类。
+                    if (!nativeDirectory || invalid.status < 200 || invalid.status >= 300) throw invalid;
+                    throw new ApiFailure(invalid.status, invalid.getMessage(), "invalid_permission_catalog");
+                }
+                JSONObject value;
+                try { value = permissionResponse(response); }
+                catch (IOException invalid) {
+                    if (!nativeDirectory) throw invalid;
+                    throw new ApiFailure(200, invalid.getMessage(), "invalid_permission_catalog");
+                }
                 main.post(() -> {
                     if (permissionRead != read || !currentPermissionRead(request, scope)) return;
                     cancelPermissionRead();
@@ -5893,9 +5906,14 @@ public final class MainActivity extends Activity {
         permissionFailed = true;
         updatePermissionMenu();
         updateComposer();
-        boolean transientFailure = !(error instanceof ApiFailure) || ((ApiFailure) error).status < 400
-                || ((ApiFailure) error).status >= 500;
-        if (transientFailure && attempt < 2) {
+        ApiFailure failure = error instanceof ApiFailure ? (ApiFailure) error : null;
+        // 确定性目录与来源拒绝不能因 5xx 状态进入重试或连接健康检查。
+        boolean deterministicFailure = failure != null && ("invalid_permission_catalog".equals(failure.code)
+                || "dsh_source_rejected".equals(failure.code));
+        boolean transientFailure = !deterministicFailure && (failure == null || failure.status < 400 || failure.status >= 500);
+        boolean busy = "deepseek-harness".equals(backend) && failure != null
+                && failure.status == 409 && "dsh_session_busy".equals(failure.code);
+        if ((transientFailure || busy) && attempt < 2) {
             permissionRetry = () -> {
                 permissionRetry = null;
                 if (currentPermissionRead(request, scope)) readPermissions(attempt + 1);

@@ -1,6 +1,6 @@
 # DSH 剩余批次交接
 
-更新日期：2026-12-18。基线提交：`22144cb2`（`feat(dsh): add native commands, skills, and local model drafts`）。
+更新日期：2026-12-19。基线提交：`22144cb2`（`feat(dsh): add native commands, skills, and local model drafts`）。
 
 本文将剩余工作拆成可单独交付、验证和回退的批次，供下一次实施直接接手。协议、授权与数据设计以 [DSH 原生 API 集成设计](dsh-integration-design.zh-CN.md) 为准；测试、缓存和临时目录规则以 [AGENTS.md](../AGENTS.md) 为准。下文的“拟议”接口和方案尚未实现，不能当成已有协议使用。
 
@@ -27,7 +27,8 @@
 - DSH 仅精确放行 `0.3.0-rc.3`；上游固定 tag 为 `dsh-v0.3.0-rc.3`，commit 为 `181d6850adc0aee018af2e4d66def7f42f23e3be`。版本扩展须单独验证，不改成未来版本通配。
 - 模型／思考选择不立即 POST `/agent/config`，不显示 Saving 或留下顶部占位；摘要显示模型名与实际思考等级，按内容自然测宽。目标模型 schema 未就绪时不能用旧模型 schema 放行执行。
 - 新聊天或命令缓存缺失时，首次 `/` 按需自动准备；普通文本输入不提前创建会话。失败才提供 Retry，不能恢复成要求用户先点击“准备 Agent”。
-- `commands_ready=false` 表示目录尚未发现；成功发现的空目录为 true。旧服务端缺字段不触发额外自动准备。一次发现后仍 false 不循环；目录 GET 失败只重 GET；准备成功后身份 GET 失败不重放 Prepare。普通 prompt 不同步等待可选命令目录发现，保留 `TestDSHCommandsOrdinaryPromptDoesNotWaitForDiscovery` 回归。
+- `commands_ready=false` 表示目录尚未发现；成功发现的空目录为 true。旧服务端缺字段不触发额外自动准备。GET 仅读取同作用域缓存，不调用可能恢复冷会话的 `commands/list`，独立 active 预检不能消除外部停用竞态。缓存缺失仅返回 Skills 与 false，由显式准备或原生命令执行重新发现；一次发现后仍 false 不循环。目录 GET 对网络、5xx、`409 + dsh_session_busy` 以 1 秒／3 秒有界重读两次，权限／其他冲突／无效目录不自动重试，`invalid_permission_catalog` 与 `dsh_source_rejected` 均优先按错误码排除重读及 Android 连接健康检查；准备成功后身份 GET 或可选目录复核失败不重放 Prepare。Host 关闭时清除目录缓存，不保留逐聊天的 Host 准备引用。普通 prompt 不同步等待可选命令目录发现，保留 `TestDSHCommandsOrdinaryPromptDoesNotWaitForDiscovery` 回归。
+- 已绑定会话的校验与操作不依赖全局 `session/list`：目标 `session/projections` 先拒绝迁移、缺失及未知结果，再被动 follow 验证 v4／root／cwd／投影；执行前仍重验权限、generation、归档与空闲状态。全局列表只由外部会话的集中发现使用，复用现有缓存。已识别的 `migration-required` 仅保留头部与归档元信息，不进入可打开、导入或恢复的 Local 列表，不阻断当前格式会话，也不自动迁移。未知格式及不完整归档集合仍失败。归档写操作独立回读完整集合后合并同来源的单条内存观察，响应直接读导航投影；归档列表只读原生归档 ID 集合与受授权的已绑定元信息，并在同来源的串行缓存边界合并完整归档真值，不因全局发现失败沿用旧的未归档状态。两条 HTTP 路径均不触发全局发现。仅已确认当前格式的条目进入可恢复列表，未知格式不以零值当作可恢复；成功归档观察同步清除已被目标格式预检否定的迁移标记。缺少绝对 cwd 的旧格式条目仍保留身份与归档状态，但不用于 Local 展示。Local 分享模式若在发现期间变化，不发布不完整的可见性重建。完整发现替代观察，失败缓存保留有界上限，home 变化撤销旧观察。
 - 原生命令的真实 wire 字段是 `agentId`：`commands/list` 使用 `{agentId}`，`commands/execute` 使用 `{agentId,line,submittedAttachments:[]}`。源码形参 `agent` 不能当成 wire 字段，`signal` 由 transport 注入。
 - plan 留下的合法 `placement=context` 通知不会唤醒模型。准备、命令空闲检查和完成检查不能把它一律判为用户待执行消息；queued／steering／未知或损坏条目仍必须拦截。Stop 仍清空并确认全部队列。
 - 命令缓存仅用于展示。执行前重读真实目录并检查 producer、来源、权限与空闲状态；结果未知不能自动重试或降为普通 prompt。

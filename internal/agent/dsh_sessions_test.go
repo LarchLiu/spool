@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -108,6 +109,20 @@ func (m *dshSessionFixture) follow(id string, opening map[string]any) map[string
 		}
 	}
 	return opening
+}
+
+func (m *dshSessionFixture) projections(id string, value any) any {
+	m.f.mu.Lock()
+	defer m.f.mu.Unlock()
+	if _, exists := m.f.records[id]; !exists {
+		return nil
+	}
+	for _, item := range m.items {
+		if item.SessionID == id && item.FormatStatus != "" && item.FormatStatus != "current" {
+			return map[string]any{"kind": item.FormatStatus, "values": map[string]any{}}
+		}
+	}
+	return value
 }
 
 func (m *dshSessionFixture) state(id string, value any) any {
@@ -742,7 +757,7 @@ func TestDSHNativeValidateSessionPassivelyChecksBindingBoundary(t *testing.T) {
 }
 
 func TestDSHNativeListFailsClosed(t *testing.T) {
-	for _, mode := range []string{"list-rpc", "archives", "migration", "unknown-format", "invalid-cwd", "duplicate"} {
+	for _, mode := range []string{"list-rpc", "archives", "unknown-format", "invalid-cwd", "duplicate"} {
 		t.Run(mode, func(t *testing.T) {
 			f, m, r := newDSHSessionFixture(t)
 			m.add("source-session", 1, nil)
@@ -751,8 +766,6 @@ func TestDSHNativeListFailsClosed(t *testing.T) {
 				m.listFailure = true
 			case "archives":
 				m.missingArchives = true
-			case "migration":
-				m.items[0].FormatStatus = "migration-required"
 			case "unknown-format":
 				m.items[0].FormatStatus = "future"
 			case "invalid-cwd":
@@ -764,6 +777,112 @@ func TestDSHNativeListFailsClosed(t *testing.T) {
 				t.Fatalf("incomplete directory reported success: %v %v", rows, err)
 			}
 			assertDSHMetadataPassive(t, f)
+		})
+	}
+}
+
+func TestDSHNativeListIsolatesMigrationRequiredMetadata(t *testing.T) {
+	f, m, r := newDSHSessionFixture(t)
+	m.add("current-session", 10, nil)
+	m.add("old-session", 20, nil)
+	m.items[1].FormatStatus = "migration-required"
+	m.items[1].CWD = t.TempDir()
+	m.archived["old-session"] = true
+	rows, err := r.ListSessions(t.Context(), ListSessionsOptions{})
+	if err != nil || len(rows) != 2 || rows[0].ID != "current-session" || rows[1].ID != "old-session" || !rows[1].RequiresMigration || !rows[1].Archived {
+		t.Fatalf("旧格式阻断了当前目录或丢失归档元信息: rows=%+v err=%v", rows, err)
+	}
+	rows, err = r.ListSessions(t.Context(), ListSessionsOptions{Directory: f.cwd})
+	if err != nil || len(rows) != 1 || rows[0].ID != "current-session" {
+		t.Fatalf("其他项目旧格式阻断了目录: rows=%+v err=%v", rows, err)
+	}
+	if dshCountRPC(f, "session/follow") != 0 {
+		t.Fatal("目录读取访问了旧格式历史")
+	}
+	q := dshMetadataRequest(f)
+	q.NativeSessionID, q.WorkingDirectory = "old-session", m.items[1].CWD
+	if err := r.ValidateSession(t.Context(), q); err == nil {
+		t.Fatal("旧格式来源可被导入")
+	}
+	m.items[1].CWD = filepath.Join(t.TempDir(), "removed-project")
+	rows, err = r.ListSessions(t.Context(), ListSessionsOptions{})
+	if err != nil || len(rows) != 2 || !rows[1].RequiresMigration || !rows[1].Archived {
+		t.Fatalf("已移除的旧项目阻断了当前目录: rows=%+v err=%v", rows, err)
+	}
+	assertDSHMetadataPassive(t, f)
+}
+
+func TestDSHNativeBoundOperationsDoNotListSessions(t *testing.T) {
+	for _, operation := range []string{"validate", "fork", "archive", "unarchive", "archive-ids"} {
+		t.Run(operation, func(t *testing.T) {
+			f, m, r := newDSHSessionFixture(t)
+			m.add("source-session", 10, dshForkFixtureRecords())
+			m.listFailure = true
+			q := dshMetadataRequest(f)
+			var err error
+			switch operation {
+			case "validate":
+				err = r.ValidateSession(t.Context(), q)
+			case "fork":
+				_, err = r.ForkNativeSession(t.Context(), q)
+			case "archive":
+				err = r.ArchiveSession(t.Context(), q)
+			case "unarchive":
+				m.archived[q.NativeSessionID] = true
+				err = r.UnarchiveSession(t.Context(), q)
+			case "archive-ids":
+				m.archived["unrelated-session"] = true
+				dispatch := NewRunner(nil, nil)
+				dispatch.DSH = r
+				var ids []string
+				ids, err = dispatch.DSHArchivedSessionIDs(t.Context())
+				if err == nil && !reflect.DeepEqual(ids, []string{"unrelated-session"}) {
+					t.Fatalf("归档集合不完整: %v", ids)
+				}
+			}
+			if err != nil || dshCountRPC(f, "session/list") != 0 {
+				t.Fatalf("目标操作依赖全局目录: %v", err)
+			}
+			assertDSHMetadataPassive(t, f)
+		})
+	}
+}
+
+func TestDSHNativeTargetFormatPreflightRejectsBeforeFollow(t *testing.T) {
+	for _, format := range []string{"migration-required", "future"} {
+		t.Run(format, func(t *testing.T) {
+			f, m, r := newDSHSessionFixture(t)
+			m.add("source-session", 10, nil)
+			m.items[0].FormatStatus = format
+			m.listFailure = true
+			if err := r.ValidateSession(t.Context(), dshMetadataRequest(f)); err == nil {
+				t.Fatal("非当前格式通过目标预检")
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			for _, open := range f.opens {
+				if open.Endpoint == "session/follow" {
+					t.Fatal("格式拒绝前打开了会话历史")
+				}
+			}
+		})
+	}
+}
+
+func TestDSHNativeTargetRejectsNonCurrentSnapshotHeader(t *testing.T) {
+	for _, version := range []int{0, 3, 5} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			f, m, r := newDSHSessionFixture(t)
+			m.add("source-session", 10, nil)
+			f.followSnapshot = func(_ string, opening map[string]any) {
+				opening["header"].(map[string]any)["version"] = version
+			}
+			if err := r.ArchiveSession(t.Context(), dshMetadataRequest(f)); err == nil {
+				t.Fatal("非 v4 快照通过来源校验")
+			}
+			if dshCountRPC(f, "workspace/archiveSession") != 0 {
+				t.Fatal("来源校验失败后写入归档")
+			}
 		})
 	}
 }

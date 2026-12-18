@@ -218,7 +218,7 @@ final class NativeText {
             case "Could not download or verify the update. Try again.": return "更新下载或验证失败，请重试。";
             case "Could not download {name}: {error}": return "下载 {name} 失败：{error}";
             case "Could not import chat": return "无法导入会话";
-            case "Could not load agent commands. Check project permissions and retry.": return "无法加载 Agent 命令，请检查项目权限后重试。";
+            case "Could not load agent commands. Please retry.": return "无法加载 Agent 命令，请重试。";
             default: return null;
         }
     }
@@ -1377,7 +1377,7 @@ final class NativeText {
             case "Could not download or verify the update. Try again.": return "更新のダウンロードまたは検証に失敗しました。もう一度お試しください。";
             case "Could not download {name}: {error}": return "{name} をダウンロードできませんでした：{error}";
             case "Could not import chat": return "会話をインポートできませんでした";
-            case "Could not load agent commands. Check project permissions and retry.": return "エージェントコマンドを読み込めませんでした。プロジェクトの権限を確認して再試行してください。";
+            case "Could not load agent commands. Please retry.": return "エージェントコマンドを読み込めませんでした。再試行してください。";
             default: return null;
         }
     }

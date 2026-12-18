@@ -63,7 +63,7 @@ export async function prepareDSHCommands(operation: DSHPreparation, options: {
   const snapshot = await request<Chat>("/chats/" + encodeURIComponent(chat.id));
   validate(snapshot, chat.id);
   if (!snapshot.native_history?.source_id || snapshot.native_history.status !== "available")
-    throw new Error("Could not load agent commands. Check project permissions and retry.");
+    throw new Error("Could not load agent commands. Please retry.");
   check(snapshot);
   const ready = { ...snapshot, agent_state: snapshot.agent_state ?? operation.state };
   options.accept(ready);
