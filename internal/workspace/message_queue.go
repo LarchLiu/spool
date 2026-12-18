@@ -64,13 +64,19 @@ type steeringMessage struct {
 	// An acknowledgement still outstanding when the HTTP request returned.
 	// Only consumption can retire this message; completion alone cannot.
 	unconfirmed bool
+	// DSH requires native identity evidence for every terminal input outcome.
+	evidenceOnly, settled bool
+	restored              bool
 }
 
 // The steering of one running turn, guarded by liveMu.
 type turnSteering struct {
-	turn    string
-	pending []*steeringMessage
-	taken   int
+	evidenceOnly bool
+	nativeTurn   string
+	turn         string
+	pending      []*steeringMessage
+	order        []*steeringMessage // stable DSH submission order, including settlements
+	taken        int
 }
 
 func (a *App) queuedMessages(chatID string) []chatmodel.QueuedMessage {
@@ -460,7 +466,7 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 	if err != nil {
 		return err
 	}
-	steer := &steeringMessage{id: agent.NewSteerID(), entry: entry, asking: true, parts: steeringParts(entry.input, files, time.Now().UnixMilli())}
+	steer := &steeringMessage{id: agent.NewSteerID(), entry: entry, asking: true, parts: steeringParts(entry.input, files, time.Now().UnixMilli()), evidenceOnly: chat.Backend == chatmodel.BackendDSH}
 	if sender != nil {
 		steer.senderKey = agentMCPGrantKey(*sender, chat.ID)
 	}
@@ -472,7 +478,7 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 	}
 	state := a.steering[chat.ID]
 	if state == nil || state.turn != current.ID {
-		state = &turnSteering{turn: current.ID}
+		state = &turnSteering{turn: current.ID, nativeTurn: current.NativeTurnID, evidenceOnly: steer.evidenceOnly}
 		if a.steering == nil {
 			a.steering = make(map[string]*turnSteering)
 		}
@@ -505,6 +511,14 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 		a.liveMu.Unlock()
 		return err
 	}
+	if steer.evidenceOnly {
+		if err := a.store.saveDSHSteeringReceipt(chat.ID, user, steer.id, entry.input); err != nil {
+			a.discardSteeringActor(chat.ID, steer.id)
+			a.liveMu.Unlock()
+			return err
+		}
+		state.order = append(state.order, steer)
+	}
 	// Registered first: the turn may report the message taken before the
 	// provider's answer to this request is read.
 	state.pending = append(state.pending, steer)
@@ -520,22 +534,28 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 	if errors.Is(err, agent.ErrSteerPending) {
 		steer.unconfirmed = true
 		err = nil
-		if steer.ended && !steer.requeue {
+		if steer.ended && !steer.requeue && !steer.evidenceOnly {
 			// The turn ended before acknowledgement. Its request can now
 			// queue or start the message through the ordinary idle path.
 			err = agent.ErrNoActiveTurn
 		}
 	}
 	switch {
+	case steer.settled:
+		// The native echo/removal beat the acknowledgement. Its settlement owns
+		// the actor, voice receipt and queue position; never settle twice.
 	case err != nil:
 		state.pending = slices.DeleteFunc(state.pending, func(pending *steeringMessage) bool { return pending == steer })
+		if steer.evidenceOnly {
+			a.store.releaseDSHSteeringReceipt(chat.ID, steer)
+		}
 		a.discardSteeringActor(chat.ID, steer.id)
 	case steer.ended && steer.requeue:
 		// The turn stopped or failed with the message still unseen.
 		a.restoreQueued(chat.ID, entry)
 		a.discardSteeringActor(chat.ID, steer.id)
 		requeued = true
-	case steer.ended:
+	case steer.ended && !steer.evidenceOnly:
 		if persistErr := a.store.settleInputActor(chat.ID, steer.id, "", true, 0); persistErr != nil {
 			log.Printf("chat %s: settle steering actor: %v", chat.ID, persistErr)
 		}
@@ -616,13 +636,10 @@ func (a *App) withSteeringLocked(chatID string, turn chatmodel.Turn) chatmodel.T
 // model is about to see it, so it joins the turn where the turn now stands,
 // or no turn will take it, so it returns to the head of the queue. It
 // reports whether the queue changed. The caller holds liveMu.
-func (a *App) settleSteeringLocked(chatID string, turn *chatmodel.Turn, id, nativeID string, taken bool) (bool, error) {
+func (a *App) settleSteeringLocked(chatID string, turn *chatmodel.Turn, id, nativeID string, taken bool, nativeTurns ...string) (bool, error) {
 	state := a.steering[chatID]
 	if state == nil || state.turn != turn.ID {
 		return false, nil
-	}
-	if taken {
-		state.taken++
 	}
 	at := slices.IndexFunc(state.pending, func(pending *steeringMessage) bool { return pending.id == id })
 	if at < 0 {
@@ -639,17 +656,74 @@ func (a *App) settleSteeringLocked(chatID string, turn *chatmodel.Turn, id, nati
 		a.settleSteeringReceipt(chatID, turn.ID, steer)
 	} else {
 		a.store.unbindVoiceSteer(chatID, id)
+		if steer.evidenceOnly {
+			a.store.releaseDSHSteeringReceipt(chatID, steer)
+		}
+	}
+	steer.settled = true
+	if taken {
+		state.taken++
 	}
 	state.pending = slices.Delete(state.pending, at, at+1)
 	if taken {
+		if state.evidenceOnly && len(nativeTurns) > 0 && nativeTurns[0] != "" {
+			for i := range steer.parts {
+				steer.parts[i].NativeInputID, steer.parts[i].NativeTurnID = nativeID, nativeTurns[0]
+			}
+			if !slices.Contains(turn.NativeTurnIDs, nativeTurns[0]) {
+				turn.NativeTurnIDs = append(slices.Clone(turn.NativeTurnIDs), nativeTurns[0])
+			}
+		}
 		turn.Parts = appendSteering(turn.Parts, steer.parts, turn.StartedAt)
 		return false, nil
 	}
-	a.restoreQueued(chatID, steer.entry)
+	if steer.evidenceOnly {
+		a.restoreDSHSteeringLocked(chatID, state, steer)
+	} else {
+		a.restoreQueued(chatID, steer.entry)
+	}
 	return true, nil
 }
 
+// Stop can make the live callback reject events that were proven during native
+// cleanup. Settle the same stable IDs before ending Workspace steering.
+func (a *App) settleDSHRunSteeringLocked(chatID string, turn chatmodel.Turn, result agent.AgentResult) (bool, error) {
+	current := turn
+	if live, ok := a.live[chatID]; ok && live.ID == turn.ID {
+		current = live
+	}
+	if result.TurnID != "" {
+		current.NativeTurnID = result.TurnID
+	}
+	state := a.steering[chatID]
+	if state != nil && state.turn == turn.ID {
+		state.nativeTurn = current.NativeTurnID
+	}
+	requeued := false
+	for _, event := range result.SteeringEvents {
+		if event.Type != "steered" && event.Type != "unsteered" {
+			continue
+		}
+		nativeID, nativeTurn := "", ""
+		if event.Part != nil {
+			nativeID, nativeTurn = event.Part.InputID, event.Part.NativeTurnID
+		}
+		changed, err := a.settleSteeringLocked(chatID, &current, event.SteerID, nativeID, event.Type == "steered", nativeTurn)
+		if err != nil {
+			return requeued, err
+		}
+		requeued = requeued || changed
+	}
+	if live, ok := a.live[chatID]; ok && live.ID == turn.ID {
+		a.live[chatID] = current
+	}
+	return requeued, nil
+}
+
 func (a *App) settleSteeringReceipt(chatID, turnID string, steer *steeringMessage) {
+	if steer.evidenceOnly && steer.entry.input.ClientMessageID != "" && (steer.entry.input.voiceReceipt == nil || steer.entry.input.voiceReceipt.clientID == steer.entry.input.ClientMessageID) {
+		return // Durable input-scoped DSH receipt was reserved at admission.
+	}
 	if err := a.store.settleSilentVoiceReceipt(steer.entry.input, chatID, turnID); err != nil {
 		log.Printf("chat %s: settle voice receipt: %v", chatID, err)
 	}
@@ -677,6 +751,15 @@ func (a *App) steeredLocked(chatID, turnID string) int {
 func (a *App) endSteeringLocked(chatID, turnID string, requeue bool) bool {
 	state := a.steering[chatID]
 	if state == nil || state.turn != turnID {
+		return false
+	}
+	if state.evidenceOnly && len(state.pending) > 0 {
+		// An ended Run cannot prove an accepted or unknown native input was
+		// consumed. Keep its actor/voice and pending presentation; the adapter
+		// gates writes when cleanup cannot establish an explicit outcome.
+		for _, steer := range state.pending {
+			steer.ended, steer.requeue = true, false
+		}
 		return false
 	}
 	delete(a.steering, chatID)

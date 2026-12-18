@@ -385,7 +385,14 @@ func (r *Runner) Steer(ctx context.Context, q SteerRequest) error {
 	r.mu.Lock()
 	c := r.chats[q.ChatID]
 	acp := c != nil && !c.backend.Native()
+	dsh := c != nil && c.backend == chatmodel.BackendDSH
 	r.mu.Unlock()
+	if dsh {
+		if r.DSH == nil {
+			return ErrNoActiveTurn
+		}
+		return r.DSH.Steer(ctx, q)
+	}
 	if acp {
 		return ErrNoActiveTurn
 	}

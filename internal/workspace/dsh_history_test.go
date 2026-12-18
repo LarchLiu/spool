@@ -94,10 +94,26 @@ func TestLiveToolProjectionReplayIsIdempotent(t *testing.T) {
 	}
 }
 
+type dshHistoryIdentityRunner struct{ *workspaceDSHRunner }
+
+func (r *dshHistoryIdentityRunner) Run(ctx context.Context, q agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	for _, event := range r.events {
+		if event.History == nil {
+			continue
+		}
+		for i := range event.History.Parts {
+			if event.History.Parts[i].ID == "input" {
+				event.History.Parts[i].ClientMessageID = "spool-" + q.TurnID
+			}
+		}
+	}
+	return r.workspaceDSHRunner.Run(ctx, q, emit)
+}
+
 func TestDSHHistoryReplacementRebasesLiveSnapshot(t *testing.T) {
 	store := testStore(t)
 	chat := dshWorkspaceChat(t, store)
-	runner := &workspaceDSHRunner{}
+	runner := &dshHistoryIdentityRunner{workspaceDSHRunner: &workspaceDSHRunner{}}
 	app := NewApp(store, runner, "", "")
 	t.Cleanup(func() { app.Close() })
 	directory, err := store.sessionDirectory(chat)

@@ -737,6 +737,7 @@ func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprova
 			delete(a.completed, chat.ID)
 		}
 	}
+	chat = a.withDSHPendingSteeringLocked(chat)
 	if projectApprovals {
 		for i, turn := range chat.Turns {
 			chat.Turns[i] = a.projectApprovalLocked(chat.ID, viewer, turn)
@@ -781,6 +782,9 @@ func (a *App) refreshLiveBaseLocked(chat chatmodel.Session, live chatmodel.Turn)
 // response stays in memory only; once native history catches up, callers use
 // that source of truth instead.
 func mergeCompletedTurn(chat chatmodel.Session, finished completedTurn) (chatmodel.Session, bool) {
+	if chat.Backend == chatmodel.BackendDSH && len(finished.turn.NativeTurnIDs) > 0 {
+		return mergeDSHCompletedTurns(chat, finished)
+	}
 	if chat.Backend == chatmodel.BackendDSH && chat.NativeHistory != nil && chat.NativeHistory.Status == "available" && nativeHistoryRevisionChanged(finished.nativeHistory, chat.NativeHistory) {
 		return chat, false
 	}
@@ -1722,7 +1726,19 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				runErr = errors.New("Meeting notes generation failed. Check the configured Agent.")
 			}
 		}
+		settledQueue := false
 		a.liveMu.Lock()
+		if chat.Backend == chatmodel.BackendDSH {
+			var settleErr error
+			settledQueue, settleErr = a.settleDSHRunSteeringLocked(id, turn, result)
+			if settleErr == nil {
+				result.Parts = ownedParts(result.Parts)
+				settleErr = a.store.hydrateDSHSteeringReceipts(id, result.SessionID, result.Parts)
+			}
+			if settleErr != nil {
+				runErr = errors.Join(runErr, settleErr)
+			}
+		}
 		if current, ok := a.live[id]; ok && current.ID == turn.ID {
 			if runErr != nil {
 				status := chatmodel.ToolFailed
@@ -1741,7 +1757,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		err := a.store.FinishTurn(id, turn.ID, result, runErr, statusForAgentError(runErr))
 		pushStatus := chatmodel.StatusFailed
 		a.liveMu.Lock()
-		requeued := a.endSteeringLocked(id, turn.ID, runErr != nil)
+		requeued := a.endSteeringLocked(id, turn.ID, runErr != nil) || settledQueue
 		if err == nil {
 			terminal := turn
 			spans := 1 + result.Steered
@@ -1752,6 +1768,9 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			}
 			if persisted, ok := a.store.runtimeTurn(id); ok && persisted.ID == turn.ID {
 				terminal.NativeTurnID = persisted.NativeTurnID
+			}
+			if chat.Backend == chatmodel.BackendDSH {
+				terminal.NativeTurnIDs = append([]string(nil), result.NativeTurnIDs...)
 			}
 			terminal.Status = statusForAgentError(runErr)
 			terminal.Compacting = false
@@ -1790,7 +1809,11 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				}
 				terminal.Reply = result.Text
 			}
-			a.completed[id] = completedTurn{turn: terminal, spans: spans, nativeHistory: a.liveNativeHistory[id]}
+			nativeHistory := a.liveNativeHistory[id]
+			if chat.Backend == chatmodel.BackendDSH {
+				nativeHistory = a.store.dshCompletionHistory(id, result, nativeHistory)
+			}
+			a.completed[id] = completedTurn{turn: terminal, spans: spans, nativeHistory: nativeHistory}
 			pushStatus = terminal.Status
 			delete(a.live, id)
 			delete(a.liveBase, id)
@@ -2070,12 +2093,12 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				}
 			}
 		case "steered", "unsteered":
-			nativeID := ""
+			nativeID, nativeTurn := "", ""
 			if event.Part != nil {
-				nativeID = event.Part.InputID
+				nativeID, nativeTurn = event.Part.InputID, event.Part.NativeTurnID
 			}
 			var err error
-			requeued, err = a.settleSteeringLocked(id, &current, event.SteerID, nativeID, event.Type == "steered")
+			requeued, err = a.settleSteeringLocked(id, &current, event.SteerID, nativeID, event.Type == "steered", nativeTurn)
 			if err != nil {
 				a.liveMu.Unlock()
 				return err
@@ -2086,6 +2109,9 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			current.Compacting = event.Compacting
 		case "turn":
 			current.NativeTurnID = event.TurnID
+			if chat.Backend == chatmodel.BackendDSH && !slices.Contains(current.NativeTurnIDs, event.TurnID) {
+				current.NativeTurnIDs = append(append([]string(nil), current.NativeTurnIDs...), event.TurnID)
+			}
 		case "delta":
 			current.Reply += event.Text
 			part := chatmodel.Part{Role: "assistant", Kind: "text", Model: current.Model, Text: event.Text}

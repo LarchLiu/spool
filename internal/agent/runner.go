@@ -149,6 +149,13 @@ type AgentEvent struct {
 }
 
 type AgentResult struct {
+	// Final DSH journal evidence also survives cancellation of live callbacks.
+	DSHHistoryState *chatmodel.DSHHistoryState `json:"-"`
+	// NativeTurnIDs is the ordered set proven to belong to this operation.
+	NativeTurnIDs []string `json:"-"`
+	// SteeringEvents retains definitive input settlements even if cancellation
+	// made the live callback reject them. Apply idempotently by SteerID.
+	SteeringEvents  []AgentEvent `json:"-"`
 	TurnID          string
 	SessionID       string
 	Model           string

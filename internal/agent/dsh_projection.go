@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+
 	chatmodel "spool/internal/model"
 )
 
@@ -36,7 +38,7 @@ var errDSHPartialStream = errors.New("partial DeepSeek Harness assistant stream"
 const dshMaxSafeInteger int64 = 1<<53 - 1
 
 // 同一原生日志的可见正文发生变化时递增，使客户端丢弃旧视图。
-const dshHistoryProjectionVersion = "3"
+const dshHistoryProjectionVersion = "4"
 
 type dshMessage struct {
 	ID         string            `json:"id"`
@@ -84,6 +86,12 @@ func dshIdentity(sessionID, kind string, position int64) string {
 // after an earlier replacement. System/developer nodes participate even though
 // they have no reader-visible parts. Failed attempts do not become messages.
 func projectDSHHistory(sessionID string, records []dshRecord) ([]chatmodel.Turn, []chatmodel.Part, error) {
+	turns, parts, _, err := projectDSHHistoryState(sessionID, records)
+	return turns, parts, err
+}
+
+func projectDSHHistoryState(sessionID string, records []dshRecord) ([]chatmodel.Turn, []chatmodel.Part, *chatmodel.DSHHistoryState, error) {
+	state := &chatmodel.DSHHistoryState{SessionID: sessionID, Cursor: -1, ReplacedTurns: map[string]int64{}}
 	var nodes []dshProjectionNode
 	turns := make(map[string]*dshProjectionTurn)
 	current := ""
@@ -241,6 +249,9 @@ func projectDSHHistory(sessionID string, records []dshRecord) ([]chatmodel.Turn,
 			replacement = append(replacement, nodes[:start]...)
 			replacement = append(replacement, node)
 			for _, previous := range nodes[start : end+1] {
+				if previous.surface && len(previous.parts) > 0 {
+					state.ReplacedTurns[previous.owner] = event.Seq
+				}
 				if !previous.surface {
 					replacement = append(replacement, previous)
 				}
@@ -251,7 +262,11 @@ func projectDSHHistory(sessionID string, records []dshRecord) ([]chatmodel.Turn,
 		}
 	}
 	projectedTurns, parts := dshFinishHistory(nodes, turns, callOwners, callNames)
-	return projectedTurns, parts, projectionErr
+	if projectionErr != nil {
+		return projectedTurns, parts, nil, projectionErr
+	}
+	state.Cursor = lastSeq
+	return projectedTurns, parts, state, nil
 }
 
 func dshSafeNumber(value int64) bool { return value >= 0 && value <= dshMaxSafeInteger }
@@ -383,6 +398,14 @@ func dshMessageParts(sessionID string, event dshEvent, message dshMessage) ([]ch
 		}
 		if message.Role == "user" {
 			part.InputID, part.NativeInputID, part.ClientMessageID = message.ID, message.ID, message.Source.RPCID
+			// The application input identity travels durably in requestId. Native
+			// message identity remains separate, including across later turns and
+			// history reloads; identical text is never an attribution key.
+			if id, ok := strings.CutPrefix(message.Source.RPCID, "spool-steer-"); ok {
+				if parsed, err := uuid.Parse(id); err == nil && parsed.String() == id {
+					part.InputID = id
+				}
+			}
 		}
 		if part.Text != "" || part.Kind == "tool_use" {
 			parts = append(parts, part)

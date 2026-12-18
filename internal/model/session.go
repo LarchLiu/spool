@@ -113,12 +113,21 @@ type LibraryMCPSelection struct {
 	IDs []string `json:"ids"`
 }
 
+// DSHHistoryState is internal journal evidence, never a transcript body or API field.
+type DSHHistoryState struct {
+	SessionID string
+	Cursor    int64
+	// ReplacedTurns records the last validated replacement of visible owner parts.
+	ReplacedTurns map[string]int64
+}
+
 // NativeHistorySource 标识只读来源，不向客户端暴露宿主路径。
 type NativeHistorySource struct {
-	SourceID     string `json:"source_id"`
-	Version      string `json:"version"`
-	Status       string `json:"status"`
-	SkippedSteps int    `json:"skipped_steps,omitempty"`
+	DSHState     *DSHHistoryState `json:"-"`
+	SourceID     string           `json:"source_id"`
+	Version      string           `json:"version"`
+	Status       string           `json:"status"`
+	SkippedSteps int              `json:"skipped_steps,omitempty"`
 }
 
 type Session struct {

@@ -208,6 +208,59 @@ public class MainActivityQueueTest {
         }
     }
 
+    @Test public void dshSteeringUsesAdvertisedCapabilityAndStopKeepsOneSafeQueueItem() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject caps = new JSONObject().put("steering", true).put("config", true);
+            h.set("backend", "deepseek-harness");
+            h.set("agents", new JSONArray().put(new JSONObject().put("backend", "deepseek-harness")
+                    .put("enabled", true).put("installed", true).put("capabilities", caps)));
+            JSONObject initial = running(0).put("backend", "deepseek-harness").put("can_edit", true).put("can_stop", true)
+                    .put("origin_kind", "user").put("agent_state", new JSONObject().put("status", "ready").put("connected", true)
+                            .put("capabilities", caps).put("config_options", new JSONArray()))
+                    .put("native_history", new JSONObject().put("source_id", "native").put("version", "v1").put("status", "available"));
+            initial.getJSONArray("turns").getJSONObject(0).put("backend", "deepseek-harness");
+            show(h, initial);
+            final JSONObject[] latest = { initial };
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try {
+                    if (call.get(1).endsWith("/messages")) {
+                        JSONObject body = new JSONObject(call.get(2));
+                        assertEquals("steer", body.getString("delivery"));
+                        assertEquals("same steering", body.getString("message"));
+                        assertFalse(body.optString("client_message_id").isEmpty());
+                        latest[0] = NativeChatState.copy(initial).put("updated_at", 21);
+                        latest[0].getJSONObject("transcript").getJSONArray("parts").put(new JSONObject().put("role", "user").put("kind", "text")
+                                .put("text", body.getString("message")).put("input_id", "steer-input")
+                                .put("client_message_id", body.getString("client_message_id")).put("pending", true));
+                        latest[0].getJSONArray("turns").getJSONObject(0).put("part_end", 3);
+                    } else if (call.get(1).endsWith("/stop")) {
+                        JSONObject body = new JSONObject(call.get(2));
+                        assertEquals(1, body.length()); assertEquals("server-turn", body.getString("turn_id"));
+                        String clientID = latest[0].getJSONObject("transcript").getJSONArray("parts").getJSONObject(2).getString("client_message_id");
+                        latest[0] = NativeChatState.copy(initial).put("status", "stopped").put("updated_at", 22)
+                                .put("queued_messages", new JSONArray().put(new JSONObject().put("id", "steer-input").put("message", "same steering")
+                                        .put("client_message_id", clientID).put("backend", "deepseek-harness").put("created_at", 22)));
+                        latest[0].getJSONArray("turns").getJSONObject(0).put("status", "stopped");
+                        latest[0].getJSONObject("native_history").put("version", "v2");
+                    }
+                    return envelope(latest[0]);
+                } catch (Exception error) { throw new AssertionError(error); }
+            };
+            h.composer().input.setText("same steering"); h.composer().commands.steer.run(); h.io.run();
+            assertEquals("", h.composer().input.getText().toString());
+            assertEquals(0, h.<NativeQueuedMessages>get("queuedView").rows());
+            assertNotNull(text(h.get("root"), "same steering"));
+            h.call("sendOrStop");
+            while (!h.io.jobs.isEmpty()) { h.io.jobs.remove(0).run(); Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); }
+            assertNull(NativeChatState.runningTurn(h.get("chat")));
+            assertEquals(1, h.<NativeQueuedMessages>get("queuedView").rows());
+            show(h, NativeChatState.copy(latest[0]));
+            assertEquals(1, h.<NativeQueuedMessages>get("queuedView").rows());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).count());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/stop")).count());
+        }
+    }
+
     @Test public void failedDeliveriesRetainTheirTextAndAttachmentForEditing() throws Exception {
         for (boolean steer : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             show(h, running(0));

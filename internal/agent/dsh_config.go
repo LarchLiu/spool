@@ -328,6 +328,7 @@ func dshConfigureSession(ctx context.Context, c *dshClient, id string, request A
 }
 
 type DSHHistory struct {
+	State                              *chatmodel.DSHHistoryState `json:"-"` // internal validated journal evidence; no bodies
 	SessionID, WorkingDirectory, Title string
 	Turns                              []chatmodel.Turn
 	Parts                              []chatmodel.Part
@@ -427,7 +428,7 @@ func dshHistory(ctx context.Context, c *dshClient, id string) (DSHHistory, error
 	}
 	result.WorkingDirectory = opening.Header.CWD
 	result.Version = strconv.Itoa(opening.Header.Version) + ":" + strconv.FormatInt(opening.Cursor, 10) + ":projection:" + dshHistoryProjectionVersion
-	result.Turns, result.Parts, err = projectDSHHistory(id, records)
+	result.Turns, result.Parts, result.State, err = projectDSHHistoryState(id, records)
 	if err != nil {
 		result.Status = "partial"
 		return result, err

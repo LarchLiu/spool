@@ -35,6 +35,7 @@ type DSHRunner struct {
 	commandClock         uint64
 }
 type dshChat struct {
+	run        *dshActiveRun
 	state      chatmodel.AgentState
 	session    string
 	busy       bool
@@ -246,6 +247,9 @@ func (r *DSHRunner) Close() error {
 	}
 	for _, chat := range r.chats {
 		if chat.cancel != nil {
+			if chat.run != nil {
+				chat.run.closed = true
+			}
 			chat.cancel()
 		}
 	}
@@ -295,7 +299,7 @@ func (r *DSHRunner) Snapshot(id string) *chatmodel.AgentState {
 	return state
 }
 func dshCapabilities() chatmodel.AgentCapabilities {
-	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Archive: true, Commands: true, NativeSkills: true}
+	return chatmodel.AgentCapabilities{Steering: true, Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Archive: true, Commands: true, NativeSkills: true}
 }
 func validateDSHRequest(q AgentRequest) error {
 	if q.Backend != chatmodel.BackendDSH || !chatmodel.ValidID(q.ChatID) {
@@ -349,6 +353,7 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 		chat.cancel = nil
 		chat.approve = nil
 		chat.turnCtx = nil
+		chat.run = nil
 		close(chat.done)
 		r.mu.Unlock()
 		r.wg.Done()
@@ -483,6 +488,9 @@ func (r *DSHRunner) Stop(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if chat := r.chats[id]; chat != nil && chat.cancel != nil {
+		if chat.run != nil {
+			chat.run.closed = true
+		}
 		chat.cancel()
 	}
 }
@@ -491,6 +499,9 @@ func (r *DSHRunner) StopAndWait(ctx context.Context, id string) error {
 	chat := r.chats[id]
 	var done chan struct{}
 	if chat != nil && chat.busy {
+		if chat.run != nil {
+			chat.run.closed = true
+		}
 		chat.cancel()
 		done = chat.done
 	}
@@ -555,6 +566,10 @@ type dshSessionState struct {
 }
 
 func (r *DSHRunner) cancelSession(c *dshClient, id string) error {
+	return r.cancelRunSession(c, id, nil)
+}
+
+func (r *DSHRunner) cancelRunSession(c *dshClient, id string, run *dshActiveRun) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	// cancel 本身不清空 inbox；逐项移除后重复检查，避免已接受输入在 Stop 后运行。
@@ -569,9 +584,34 @@ func (r *DSHRunner) cancelSession(c *dshClient, id string) error {
 			return errors.New("DSH cancellation is unconfirmed")
 		}
 		for _, item := range state.Queue {
-			_ = c.call(ctx, "session/updateQueue", dshArgs(map[string]any{"sessionId": id, "itemId": item.ID, "action": map[string]any{"kind": "remove"}}), nil)
+			if item.Placement == "context" && item.RPCID == "" {
+				continue
+			}
+			if !validDSHID(item.ID) {
+				return errors.New("DSH cancellation is unconfirmed")
+			}
+			if run != nil {
+				r.mu.Lock()
+				owned := run.inputs[item.RPCID] != nil
+				r.mu.Unlock()
+				if !owned {
+					return errors.New("DSH cancellation found unowned input")
+				}
+			}
+			var receipt struct {
+				Accepted bool `json:"accepted"`
+			}
+			err := c.call(ctx, "session/updateQueue", dshArgs(map[string]any{"sessionId": id, "itemId": item.ID, "action": map[string]any{"kind": "remove"}}), &receipt)
+			if err == nil && receipt.Accepted && run != nil {
+				r.mu.Lock()
+				input := run.inputs[item.RPCID]
+				if input.state != "consumed" {
+					input.native, input.state = item.ID, "removed"
+				}
+				r.mu.Unlock()
+			}
 		}
-		if !state.Running && len(state.Queue) == 0 && len(state.PendingInput) == 0 {
+		if !state.Running && !dshQueueHasWork(state.Queue) && len(state.PendingInput) == 0 {
 			return nil
 		}
 		select {
@@ -631,11 +671,70 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	if q.TurnID == "" {
 		requestID = "spool-" + chatmodel.NewID()
 	}
+	run := newDSHActiveRun(q, c, ctx, id, requestID)
+	run.closed = true // no mid-turn admission before the root prompt is accepted
+	runCursor := opening.Cursor
+	for _, record := range records {
+		if err = run.observe(id, record.Event); err != nil {
+			return result, err
+		}
+	}
+	r.mu.Lock()
+	chat.run = run
+	r.mu.Unlock()
 	attempted := false
 	completed := false
 	defer func() {
+		r.mu.Lock()
+		run.closed = true
+		r.mu.Unlock()
+		run.deliveries.Wait()
 		if attempted && !completed {
-			cleanupErr := r.cancelSession(c, id)
+			cleanupErr := r.cancelRunSession(c, id, run)
+			// Re-read the durable suffix after cancellation; queued/claimed work
+			// may have been consumed while Stop was closing admission.
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			historyRecords, historyErr := dshReadRunRecords(cleanupCtx, c, id)
+			cancel()
+			if historyErr == nil {
+				r.mu.Lock()
+				for _, record := range historyRecords {
+					if record.Event.Seq > runCursor {
+						if e := run.observe(id, record.Event); e != nil {
+							historyErr = e
+							break
+						}
+						runCursor = record.Event.Seq
+					}
+				}
+				r.mu.Unlock()
+				if turns, _, historyState, projectionErr := projectDSHHistoryState(id, historyRecords); projectionErr != nil {
+					historyErr = projectionErr
+				} else {
+					r.mu.Lock()
+					if len(run.ownedTurns()) > 0 {
+						result, _ = run.result(turns)
+						result.DSHHistoryState = historyState
+					}
+					r.mu.Unlock()
+				}
+			}
+			cleanupErr = errors.Join(cleanupErr, historyErr)
+			r.mu.Lock()
+			if run.unknownWrite {
+				cleanupErr = errors.Join(cleanupErr, errors.New("DSH delivery outcome is unknown"))
+			}
+			for _, input := range run.inputs {
+				if input.state != "consumed" && input.state != "removed" && input.state != "rejected" {
+					cleanupErr = errors.Join(cleanupErr, errors.New("DSH input cleanup has no identity evidence"))
+					break
+				}
+			}
+			settlements := run.settlements()
+			r.mu.Unlock()
+			for _, event := range settlements {
+				_ = emit(event)
+			}
 			if cleanupErr == nil {
 				r.mu.Lock()
 				chat.state.Status = "ready"
@@ -651,6 +750,9 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 			}
 		}
 		result.AgentState = r.Snapshot(q.ChatID)
+		r.mu.Lock()
+		result.SteeringEvents = run.inputSettlements(true)
+		r.mu.Unlock()
 	}()
 	content, err := dshPromptContent(ctx, c, id, q.Prompt, uploads)
 	if err != nil {
@@ -674,13 +776,34 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	var receipt struct {
 		Accepted bool `json:"accepted"`
 	}
-	if err = c.call(ctx, "session/prompt", dshArgs(map[string]any{"requestId": requestID, "sessionId": id, "mode": "queue", "content": content}), &receipt); err != nil {
+	// Once submitted, this Run owns admission even if its caller cancels. The
+	// native endpoint only observes caller cancellation before admission begins.
+	promptCtx, promptCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	err = c.call(promptCtx, "session/prompt", dshArgs(map[string]any{"requestId": requestID, "sessionId": id, "mode": "queue", "content": content}), &receipt)
+	promptCancel()
+	if err != nil {
+		r.mu.Lock()
+		var remote *dshRemoteError
+		if !errors.As(err, &remote) {
+			run.unknownWrite = true
+			run.inputs[requestID].uncertain = true
+		} else {
+			run.inputs[requestID].state = "rejected"
+		}
+		r.mu.Unlock()
 		return result, err
 	}
 	if !receipt.Accepted {
+		r.mu.Lock()
+		run.inputs[requestID].state = "rejected"
+		r.mu.Unlock()
 		return result, errors.New("DSH did not accept the prompt")
 	}
 	r.mu.Lock()
+	if run.inputs[requestID].state == "submitting" {
+		run.inputs[requestID].state = "accepted"
+	}
+	run.closed = ctx.Err() != nil || chatmodel.ParseSlashCommand(q.Prompt) != nil
 	chat.state.Status = "running"
 	r.mu.Unlock()
 	// 一个读取者维护持久事件顺序；状态采样只用于确认队列与运行都已结束。
@@ -711,8 +834,6 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	cursor := opening.Cursor
-	observed := false
-	ended := false
 	var streamAttempt string
 	var streamProjection *dshStreamProjection
 	streamIDs := map[string]bool{}
@@ -748,6 +869,13 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	lastStreamEmit := time.Time{}
 	flushStream := func() error {
 		if !streamDirty || streamProjection == nil {
+			return nil
+		}
+		r.mu.Lock()
+		ownedStream := run.ownedTurns()[run.current]
+		r.mu.Unlock()
+		if !ownedStream {
+			streamDirty = false
 			return nil
 		}
 		parts := streamProjection.parts()
@@ -794,26 +922,27 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 				if len(records) > 100000 {
 					return result, errors.New("DSH live history limit exceeded")
 				}
-				if f.Event.Type == "user/message" {
-					var data struct {
-						Source struct {
-							Kind  string `json:"kind"`
-							RPCID string `json:"rpcId"`
-						} `json:"source"`
-					}
-					if json.Unmarshal(f.Event.Data, &data) == nil && data.Source.Kind == "user" && data.Source.RPCID == requestID {
-						observed = true
-					}
+				r.mu.Lock()
+				err = run.observe(id, f.Event)
+				runCursor = f.Event.Seq
+				observed := run.inputs[requestID].state == "consumed"
+				owned := run.ownedTurns()
+				settlements := run.settlements()
+				r.mu.Unlock()
+				if err != nil {
+					return result, err
 				}
-				if observed && f.Event.Type == "turn/end" {
-					ended = true
+				for _, event := range settlements {
+					if err = emit(event); err != nil {
+						return result, err
+					}
 				}
 				var surfaceOp struct {
 					Op string `json:"op"`
 				}
 				replaced := json.Unmarshal(f.Event.SurfaceOp, &surfaceOp) == nil && surfaceOp.Op == "replace"
 				if observed || replaced {
-					turns, parts, e := projectDSHHistory(id, records)
+					turns, parts, historyState, e := projectDSHHistoryState(id, records)
 					if e != nil {
 						return result, e
 					}
@@ -831,17 +960,18 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 						}
 					}
 					if replaced {
-						history := DSHHistory{SessionID: id, WorkingDirectory: opening.Header.CWD, Status: "available", Version: fmt.Sprintf("%d:%d:projection:%s", opening.Header.Version, cursor, dshHistoryProjectionVersion), Turns: turns, Parts: parts}
+						history := DSHHistory{SessionID: id, WorkingDirectory: opening.Header.CWD, Status: "available", Version: fmt.Sprintf("%d:%d:projection:%s", opening.Header.Version, cursor, dshHistoryProjectionVersion), Turns: turns, Parts: parts, State: historyState}
 						if e = emit(AgentEvent{Type: "history", TurnID: result.TurnID, History: &history}); e != nil {
 							return result, e
 						}
 						emittedParts = map[[3]string]chatmodel.Part{}
 					}
 					if observed {
+						result.DSHHistoryState = historyState
 						result.Parts, result.Text = []chatmodel.Part{}, ""
 						result.PartsFinal = true
 						for _, turn := range turns {
-							if turn.NativeTurnID != result.TurnID {
+							if !owned[turn.NativeTurnID] {
 								continue
 							}
 							for _, part := range turn.Parts {
@@ -853,12 +983,13 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 							if e = emitParts(turn.Parts); e != nil {
 								return result, e
 							}
-							result.Parts = dshOutputParts(turn.Parts)
-							result.Text = turn.Reply
+							r.mu.Lock()
+							result.Parts = append(result.Parts, run.outputParts(turn.Parts)...)
+							r.mu.Unlock()
+							result.Text += turn.Reply
 							if turn.Model != "" {
 								result.Model = turn.Model
 							}
-							break
 						}
 					}
 				}
@@ -935,46 +1066,62 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 				return result, errors.New("DSH follow frame is unsupported")
 			}
 		case <-ticker.C:
-			if !observed || !ended {
+			r.mu.Lock()
+			settlements := run.settlements()
+			ready, unknown := run.ready(), run.unknownWrite
+			root := run.inputs[requestID]
+			_, claimEnded := run.ended[root.claimTurn]
+			_, rootEnded := run.ended[root.turn]
+			mayBeIdle := ready || claimEnded || rootEnded || root.state == "removed" || root.state == "rejected"
+			r.mu.Unlock()
+			for _, event := range settlements {
+				if err = emit(event); err != nil {
+					return result, err
+				}
+			}
+			if unknown {
+				return result, errors.New("DSH delivery outcome is unknown")
+			}
+			if !mayBeIdle {
 				continue
 			}
 			var state dshSessionState
 			if err = c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
 				return result, err
 			}
-			if state.Running || dshQueueHasWork(state.Queue) || len(state.PendingInput) != 0 {
+			if state.Running || dshQueueHasWork(state.Queue) || len(state.PendingInput) != 0 || state.Cursor > cursor {
 				continue
+			}
+			// A state sample cannot see a delivery still uploading. Recheck after
+			// the RPC as admission may also race with the sample itself.
+			r.mu.Lock()
+			sending := run.sending
+			ready = run.ready()
+			r.mu.Unlock()
+			if sending != 0 {
+				continue
+			}
+			if !ready {
+				return result, errors.New("DSH accepted input has no confirmed consumption")
 			}
 			history, e := dshHistory(ctx, c, id)
 			if e != nil {
 				return result, e
 			}
-			if len(history.Turns) == 0 {
-				return result, errors.New("DSH completed turn is missing from history")
+			r.mu.Lock()
+			if !run.ready() {
+				r.mu.Unlock()
+				continue
 			}
-			last := history.Turns[len(history.Turns)-1]
-			result.TurnID = last.NativeTurnID
-			if result.TurnID == "" {
-				result.TurnID = last.ID
-			}
-			result.Text = last.Reply
-			result.Parts = dshOutputParts(history.Parts[last.PartStart:last.PartEnd])
-			result.PartsFinal = true
-			result.Model = last.Model
+			run.closed = true
+			result, err = run.result(history.Turns)
+			result.DSHHistoryState = history.State
+			r.mu.Unlock()
 			completed = true
 			r.mu.Lock()
 			chat.state.Status = "ready"
 			r.mu.Unlock()
-			if last.Status == chatmodel.StatusStopped {
-				return result, fmt.Errorf("DSH native turn stopped: %w", context.Canceled)
-			}
-			if last.Status == chatmodel.StatusFailed {
-				return result, errors.New("DSH native turn failed")
-			}
-			if last.Status == chatmodel.StatusInterrupted {
-				return result, errors.New("DSH native turn was interrupted")
-			}
-			return result, nil
+			return result, err
 		}
 	}
 }

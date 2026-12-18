@@ -1,0 +1,377 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	chatmodel "spool/internal/model"
+)
+
+// All fields except deliveries are guarded by DSHRunner.mu. A Run owns every
+// admitted delivery until its RPC finishes, independently of the HTTP caller.
+type dshActiveRun struct {
+	turn, session string
+	client        *dshClient
+	ctx           context.Context
+	closed        bool
+	sending       int
+	deliveries    sync.WaitGroup
+	inputs        map[string]*dshRunInput // requestId, never message text
+	order         []string
+	current       string
+	queues        map[string][]dshMessage
+	ended         map[string]chatmodel.SessionStatus
+	ownedOrder    []string // first durable consumption, including surface-hidden turns
+	unknownWrite  bool
+}
+
+type dshRunInput struct {
+	id, request, native, turn string
+	claimTurn                 string
+	state                     string // submitting, accepted, claimed, consumed, removed, rejected, unknown
+	announced                 bool
+	uncertain                 bool
+}
+
+func dshReadRunRecords(ctx context.Context, c *dshClient, id string) ([]dshRecord, error) {
+	stream, err := c.open(ctx, "session/follow", dshArgs(map[string]any{"address": map[string]any{"kind": "session", "sessionId": id}, "maxMessages": 1000}))
+	if err != nil {
+		return nil, err
+	}
+	defer stream.close()
+	var opening dshFollowFrame
+	if err = stream.next(ctx, &opening); err != nil {
+		return nil, err
+	}
+	if opening.Type != "snapshot" || opening.Header.ID != id {
+		return nil, errors.New("DSH history source changed")
+	}
+	return dshHistoryRecords(ctx, c, id, opening)
+}
+
+func newDSHActiveRun(q AgentRequest, c *dshClient, ctx context.Context, session, request string) *dshActiveRun {
+	return &dshActiveRun{turn: q.TurnID, session: session, client: c, ctx: ctx,
+		inputs: map[string]*dshRunInput{request: {request: request, state: "submitting"}}, order: []string{request},
+		queues: map[string][]dshMessage{"next-step": {}, "next-turn": {}}, ended: map[string]chatmodel.SessionStatus{}}
+}
+
+// Steer only admits plain input to an existing ordinary Run. Commands and
+// Skills must be resolved again at an idle boundary by the normal queue.
+func (r *DSHRunner) Steer(ctx context.Context, q SteerRequest) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if chatmodel.ParseSlashCommand(q.Prompt) != nil || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/library:") {
+		return ErrNoActiveTurn
+	}
+	if (strings.TrimSpace(q.Prompt) == "" && len(q.Attachments) == 0) || len(q.Prompt) > chatmodel.MaxMessageBytes {
+		return errors.New("invalid steering input")
+	}
+	if q.ID == "" {
+		q.ID = NewSteerID()
+	}
+	if parsed, err := uuid.Parse(q.ID); err != nil || parsed.String() != q.ID {
+		return errors.New("invalid steering identity")
+	}
+	input := AgentRequest{Prompt: q.Prompt, Attachments: q.Attachments, Files: q.Files}
+	uploads, err := readDSHAttachments(input)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	chat := r.chats[q.ChatID]
+	var run *dshActiveRun
+	if chat != nil {
+		run = chat.run
+	}
+	if r.closed || run == nil || run.closed || run.ctx.Err() != nil || run.turn != q.TurnID {
+		r.mu.Unlock()
+		return ErrNoActiveTurn
+	}
+	request := "spool-steer-" + q.ID
+	if _, exists := run.inputs[request]; exists {
+		r.mu.Unlock()
+		return ErrSteerPending
+	}
+	run.inputs[request] = &dshRunInput{id: q.ID, request: request, state: "submitting"}
+	run.order = append(run.order, request)
+	run.deliveries.Add(1)
+	run.sending++
+	r.mu.Unlock()
+	// Register before sending; logs may arrive before the acknowledgement. The
+	// caller can leave, but Stop still waits for this delivery before cleaning.
+	go func() {
+		defer func() { r.mu.Lock(); run.sending--; r.mu.Unlock(); run.deliveries.Done() }()
+		deliveryCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		content, e := dshPromptContent(deliveryCtx, run.client, run.session, q.Prompt, uploads)
+		if e != nil {
+			r.mu.Lock()
+			run.inputs[request].state = "rejected"
+			r.mu.Unlock()
+			return
+		}
+		r.mu.Lock()
+		if run.closed || run.ctx.Err() != nil {
+			run.inputs[request].state = "rejected"
+			r.mu.Unlock()
+			return
+		}
+		r.mu.Unlock()
+		var receipt struct {
+			Accepted bool `json:"accepted"`
+		}
+		e = run.client.call(deliveryCtx, "session/prompt", dshArgs(map[string]any{"sessionId": run.session, "requestId": request, "mode": "steer", "content": content}), &receipt)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		item := run.inputs[request]
+		var remote *dshRemoteError
+		switch {
+		case e == nil && receipt.Accepted:
+			if item.state == "submitting" {
+				item.state = "accepted"
+			}
+		case errors.As(e, &remote), e == nil:
+			if item.state == "submitting" {
+				item.state = "rejected"
+			}
+		default:
+			// A failed HTTP read cannot retract admission still running in the
+			// Host. Never replay or claim that an idle sample proved cleanup.
+			item.uncertain = item.native == ""
+			run.unknownWrite = run.unknownWrite || item.uncertain
+			if item.state == "submitting" {
+				item.state = "unknown"
+			}
+		}
+	}()
+	return ErrSteerPending
+}
+
+// observe folds durable inbox identities, then binds consumption only on a
+// user/message in its native turn. Claims and successful RPCs are not echoes.
+func (run *dshActiveRun) observe(session string, event dshEvent) error {
+	switch event.Type {
+	case "turn/start", "turn/end":
+		var data dshHistoryData
+		if json.Unmarshal(event.Data, &data) != nil || data.Turn == nil {
+			return errors.New("DSH turn identity is missing")
+		}
+		turn := dshIdentity(session, "turn", *data.Turn)
+		if event.Type == "turn/start" {
+			run.current = turn
+		} else {
+			status, _, err := dshTurnEnd(data.Reason)
+			if err != nil {
+				return err
+			}
+			run.ended[turn] = status
+			run.current = ""
+		}
+	case "agent/inbox/spliced":
+		var data struct {
+			Target   string       `json:"target"`
+			Start    int          `json:"start"`
+			Removed  int          `json:"removedCount"`
+			Inserted []dshMessage `json:"inserted"`
+			Outcome  string       `json:"outcome"`
+		}
+		if json.Unmarshal(event.Data, &data) != nil {
+			return errors.New("DSH inbox splice is invalid")
+		}
+		queue, ok := run.queues[data.Target]
+		if !ok || data.Start < 0 || data.Removed < 0 || data.Start > len(queue) || data.Removed > len(queue)-data.Start {
+			return errors.New("DSH inbox splice identity is incomplete")
+		}
+		for _, message := range queue[data.Start : data.Start+data.Removed] {
+			item := run.inputs[message.Source.RPCID]
+			if item == nil || item.state == "consumed" {
+				continue
+			}
+			reinserted := false
+			for _, replacement := range data.Inserted {
+				if replacement.ID == message.ID {
+					reinserted = true
+				}
+			}
+			if data.Outcome == "canceled" && !reinserted {
+				item.state = "removed"
+			} else if !reinserted {
+				item.state = "claimed"
+				item.claimTurn = run.current
+			}
+		}
+		for _, message := range data.Inserted {
+			if item := run.inputs[message.Source.RPCID]; item != nil && message.Source.Kind == "user" {
+				if item.native != "" && item.native != message.ID {
+					return errors.New("DSH input changed native identity")
+				}
+				item.native = message.ID
+				item.uncertain = false
+				if item.state != "consumed" {
+					item.state = "accepted"
+				}
+			}
+		}
+		next := append([]dshMessage{}, queue[:data.Start]...)
+		next = append(next, data.Inserted...)
+		run.queues[data.Target] = append(next, queue[data.Start+data.Removed:]...)
+	case "user/message":
+		var message dshMessage
+		if json.Unmarshal(event.Data, &message) != nil {
+			return errors.New("DSH input echo is invalid")
+		}
+		item := run.inputs[message.Source.RPCID]
+		if item == nil || message.Source.Kind != "user" {
+			return nil
+		}
+		var surface struct {
+			Op string `json:"op"`
+		}
+		_ = json.Unmarshal(event.SurfaceOp, &surface)
+		if surface.Op == "replace" {
+			return nil
+		}
+		if run.current == "" || !validDSHID(message.ID) || item.native != "" && item.native != message.ID {
+			return errors.New("DSH consumption identity is incomplete")
+		}
+		if item.turn != "" && item.turn != run.current {
+			return errors.New("DSH input consumed in multiple turns")
+		}
+		item.native, item.turn, item.state = message.ID, run.current, "consumed"
+		item.uncertain = false
+		known := false
+		for _, turn := range run.ownedOrder {
+			known = known || turn == run.current
+		}
+		if !known {
+			run.ownedOrder = append(run.ownedOrder, run.current)
+		}
+	}
+	run.unknownWrite = false
+	for _, item := range run.inputs {
+		run.unknownWrite = run.unknownWrite || item.uncertain
+	}
+	return nil
+}
+
+func (run *dshActiveRun) settlements() []AgentEvent {
+	return run.inputSettlements(false)
+}
+
+func (run *dshActiveRun) inputSettlements(all bool) []AgentEvent {
+	var events []AgentEvent
+	for _, request := range run.order {
+		item := run.inputs[request]
+		if item.id == "" || item.announced && !all {
+			continue
+		}
+		event := AgentEvent{SteerID: item.id}
+		switch item.state {
+		case "consumed":
+			event.Type = "steered"
+			event.TurnID = item.turn
+			event.Part = &chatmodel.Part{InputID: item.native, NativeInputID: item.native, NativeTurnID: item.turn, ClientMessageID: item.request}
+		case "removed", "rejected":
+			event.Type = "unsteered"
+		default:
+			continue
+		}
+		if !all {
+			item.announced = true
+		}
+		events = append(events, event)
+	}
+	return events
+}
+
+func (run *dshActiveRun) ownedTurns() map[string]bool {
+	owned := map[string]bool{}
+	for _, item := range run.inputs {
+		if item.state == "consumed" {
+			owned[item.turn] = true
+		}
+	}
+	return owned
+}
+
+// Keep native steering inputs in the final output suffix. The root input is
+// already owned by the caller's live turn and must not be duplicated there.
+func (run *dshActiveRun) outputParts(parts []chatmodel.Part) []chatmodel.Part {
+	result := []chatmodel.Part{}
+	for _, part := range parts {
+		if part.Role == "user" {
+			item := run.inputs[part.ClientMessageID]
+			if item == nil || item.id == "" || item.state != "consumed" {
+				continue
+			}
+		}
+		result = append(result, part)
+	}
+	return result
+}
+
+func (run *dshActiveRun) ready() bool {
+	if run.sending != 0 {
+		return false
+	}
+	for _, item := range run.inputs {
+		switch item.state {
+		case "consumed":
+			if _, ok := run.ended[item.turn]; !ok {
+				return false
+			}
+		case "removed", "rejected":
+		default:
+			return false
+		}
+	}
+	return run.inputs[run.order[0]].state == "consumed" && !run.unknownWrite
+}
+
+// Root identity stays stable; outputs from every proven owned native turn are
+// retained. An unrelated history tail never decides this operation's result.
+func (run *dshActiveRun) result(turns []chatmodel.Turn) (AgentResult, error) {
+	root := run.inputs[run.order[0]]
+	result := AgentResult{TurnID: root.turn, SessionID: run.session, Parts: []chatmodel.Part{}, PartsFinal: true}
+	owned := run.ownedTurns()
+	var terminal error
+	for _, id := range run.ownedOrder {
+		result.NativeTurnIDs = append(result.NativeTurnIDs, id)
+		switch run.ended[id] {
+		case chatmodel.StatusCompleted:
+		case chatmodel.StatusStopped:
+			terminal = errors.Join(terminal, fmt.Errorf("DSH native turn stopped: %w", context.Canceled))
+		case chatmodel.StatusFailed:
+			terminal = errors.Join(terminal, errors.New("DSH native turn failed"))
+		default:
+			terminal = errors.Join(terminal, errors.New("DSH native turn is incomplete"))
+		}
+	}
+	for _, turn := range turns {
+		if !owned[turn.NativeTurnID] {
+			continue
+		}
+		result.Parts = append(result.Parts, run.outputParts(turn.Parts)...)
+		result.Text += turn.Reply
+		if turn.Model != "" {
+			result.Model = turn.Model
+		}
+	}
+	if len(owned) == 0 {
+		return result, errors.New("DSH has no confirmed owned turn")
+	}
+	for _, input := range run.inputs {
+		if input.id != "" && input.state == "consumed" {
+			result.Steered++
+		}
+	}
+	return result, terminal
+}

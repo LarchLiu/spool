@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -104,7 +105,180 @@ func (r *Registry) saveDSHDiscovery(info AgentInfo) error {
 }
 
 func dshSessionCapabilities() chatmodel.AgentCapabilities {
-	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Archive: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Commands: true, NativeSkills: true}
+	return chatmodel.AgentCapabilities{Steering: true, Config: true, ConfigCatalog: true, Resume: true, Rename: true, Archive: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Commands: true, NativeSkills: true}
+}
+
+// An unknown native delivery remains visible after the Run stops. It is not
+// placed in the editable Spool queue, and never becomes input to a later Run.
+// Called from snapshotForViewer while liveMu is held, after the live overlay.
+func (a *App) withDSHPendingSteeringLocked(chat chatmodel.Session) chatmodel.Session {
+	state := a.steering[chat.ID]
+	if chat.Backend != chatmodel.BackendDSH || chat.Status == chatmodel.StatusRunning || state == nil || !state.evidenceOnly || len(state.pending) == 0 {
+		return chat
+	}
+	// A later authoritative history read can resolve a delivery whose original
+	// follow/HTTP connection failed. Match the durable request/input identity.
+	for _, part := range chat.Transcript.Parts {
+		if part.Role != "user" || part.NativeInputID == "" {
+			continue
+		}
+		pending := false
+		for _, input := range state.pending {
+			pending = pending || input.id == part.InputID
+		}
+		if !pending {
+			continue
+		}
+		if part.ClientMessageID != "spool-steer-"+part.InputID {
+			// Voice hydration restores the original client correlation. Its
+			// consumed actor still carries the proven native item identity.
+			var native string
+			if err := a.store.db.QueryRow("SELECT native_input_id FROM turn_input_actors WHERE session_id=? AND input_id=? AND consumed=1", chat.ID, part.InputID).Scan(&native); err != nil || native != part.NativeInputID {
+				continue
+			}
+		}
+		turn := chatmodel.Turn{ID: state.turn, NativeTurnID: state.nativeTurn}
+		if _, err := a.settleSteeringLocked(chat.ID, &turn, part.InputID, part.NativeInputID, true, part.NativeTurnID); err != nil {
+			log.Printf("chat %s: reconcile DSH steering: %v", chat.ID, err)
+		}
+	}
+	if len(state.pending) == 0 {
+		delete(a.steering, chat.ID)
+		return chat
+	}
+	turns := append([]chatmodel.Turn(nil), chat.Turns...)
+	parts := []chatmodel.Part{}
+	found := false
+	for i := range turns {
+		turn := &turns[i]
+		inputCount := turn.InputEnd - turn.PartStart
+		content := ownedParts(turn.Parts)
+		if turn.ID == state.turn || state.nativeTurn != "" && turn.NativeTurnID == state.nativeTurn {
+			at := len(content)
+			for _, steer := range state.pending {
+				content = appendSteering(content, steer.parts, turn.StartedAt)
+			}
+			for j := at; j < len(content); j++ {
+				content[j].Pending = true
+			}
+			found = true
+		}
+		turn.PartStart = len(parts)
+		turn.InputEnd = turn.PartStart + inputCount
+		turn.Parts = content
+		parts = append(parts, content...)
+		turn.PartEnd = len(parts)
+	}
+	if !found {
+		// A presentation anchor owns no native work and is never replayable.
+		anchor := chatmodel.Turn{ID: state.turn, Backend: chatmodel.BackendDSH, Status: chatmodel.StatusInterrupted, PartStart: len(parts), InputEnd: len(parts)}
+		for _, steer := range state.pending {
+			anchor.Parts = appendSteering(anchor.Parts, steer.parts, 0)
+		}
+		for i := range anchor.Parts {
+			anchor.Parts[i].Pending = true
+		}
+		parts = append(parts, anchor.Parts...)
+		anchor.PartEnd = len(parts)
+		turns = append(turns, anchor)
+	}
+	chat.Turns = turns
+	chat.Transcript.Parts = parts
+	chat.Transcript.Captured = len(parts)
+	return chat
+}
+
+// Recover actor/voice acknowledgement after a disconnect or crash using the
+// native request identity. No body comparison or unconsumed-input replay.
+func (s *Store) reconcileDSHSteeringActors(chat chatmodel.Session) error {
+	rows, err := s.db.Query(`SELECT i.input_id FROM turn_input_actors i
+	 JOIN turn_actors t ON t.session_id=i.session_id AND t.turn_id=i.turn_id
+	 WHERE i.session_id=? AND i.consumed=0 AND t.native_session_id IN ('',?)`, chat.ID, chat.NativeSessionID)
+	if err != nil {
+		return err
+	}
+	pending := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		pending[id] = true
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, part := range chat.Transcript.Parts {
+		if !pending[part.InputID] || part.Role != "user" || part.NativeInputID == "" || part.ClientMessageID != "spool-steer-"+part.InputID {
+			continue
+		}
+		if err = s.settleInputActor(chat.ID, part.InputID, part.NativeInputID, true, 0); err != nil {
+			return err
+		}
+		s.settleVoiceInput(chat.ID, part.InputID, part.NativeInputID, 0)
+		delete(pending, part.InputID)
+	}
+	return nil
+}
+
+// A DSH completion has an exact set of native owners, rather than a guessed
+// number of trailing turns. Native history wins as soon as those owners close.
+func mergeDSHCompletedTurns(chat chatmodel.Session, finished completedTurn) (chatmodel.Session, bool) {
+	if dshCompletionInvalidated(chat, finished) {
+		return chat, false
+	}
+	owned := map[string]bool{}
+	for _, id := range finished.turn.NativeTurnIDs {
+		owned[id] = true
+	}
+	closed := 0
+	var nativeParts []chatmodel.Part
+	var nativeReply string
+	first := -1
+	for i, turn := range chat.Turns {
+		if !owned[turn.NativeTurnID] {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		nativeParts = append(nativeParts, turn.Parts...)
+		nativeReply += turn.Reply
+		if turn.Status != chatmodel.StatusRunning && turn.FinishedAt > 0 {
+			closed++
+		}
+	}
+	if first < 0 {
+		// Absence alone proves neither compaction nor consumption. Keep the
+		// bounded bridge without inserting unanchored text into this snapshot.
+		return chat, true
+	}
+	if closed == len(owned) && dshCompletedCovered(nativeParts, nativeReply, finished.turn) {
+		return chat, false
+	}
+	turns := []chatmodel.Turn{}
+	parts := []chatmodel.Part{}
+	for i, native := range chat.Turns {
+		if owned[native.NativeTurnID] && i != first {
+			continue
+		}
+		turn := native
+		if i == first {
+			turn = finished.turn
+		}
+		inputs := max(0, min(turn.InputEnd-turn.PartStart, len(turn.Parts)))
+		turn.PartStart, turn.InputEnd = len(parts), len(parts)+inputs
+		turn.Parts = ownedParts(turn.Parts)
+		parts = append(parts, turn.Parts...)
+		turn.PartEnd = len(parts)
+		turns = append(turns, turn)
+	}
+	chat.Turns, chat.Transcript.Parts = turns, parts
+	chat.Transcript.Captured = len(parts)
+	return chat, true
 }
 
 func (s *Store) setDSHArchivedMetadata(chat *chatmodel.Session) {
@@ -208,8 +382,7 @@ func (s *Store) projectDSHHistory(chat chatmodel.Session, native agent.DSHHistor
 	if err := s.checkDSHBinding(chat); err != nil {
 		return chat, err
 	}
-	source := sha256.Sum256([]byte(chat.ID + "\x00" + s.dshSourceEnvironment() + "\x00" + chat.NativeSessionID))
-	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "dsh-native", SourceID: fmt.Sprintf("%x", source[:16])}
+	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "dsh-native", SourceID: s.dshHistorySourceID(chat.ID, chat.NativeSessionID)}
 	chat.Turns, chat.History = []chatmodel.Turn{}, nil
 	directory, err := s.sessionDirectory(chat)
 	if err != nil || native.SessionID != chat.NativeSessionID || !sameCleanPath(native.WorkingDirectory, directory) {
@@ -251,7 +424,13 @@ func (s *Store) projectDSHHistory(chat chatmodel.Session, native agent.DSHHistor
 	chat.Transcript.Parts = native.Parts
 	chat.Transcript.Captured = len(native.Parts)
 	chat.Turns = native.Turns
-	chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.Transcript.SourceID, Version: native.Version, Status: "available"}
+	chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.Transcript.SourceID, Version: native.Version, Status: "available", DSHState: native.State}
+	if err := s.reconcileDSHSteeringActors(chat); err != nil {
+		return chat, err
+	}
+	if err := s.hydrateDSHSteeringReceipts(chat.ID, chat.NativeSessionID, chat.Transcript.Parts); err != nil {
+		return chat, err
+	}
 	s.setDSHArchivedMetadata(&chat)
 	if chat.AgentState == nil {
 		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
@@ -336,10 +515,15 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 	if err := a.store.checkDSHBinding(chat); err != nil {
 		return agentInputError{err: err}
 	}
+	if host := a.store.dshRunner(); host != nil {
+		if state := host.DSHSnapshot(chat.ID); state != nil && state.Cleanup == "cleanup_unverified" {
+			return errors.New("DeepSeek Harness cleanup is unverified; native input is unavailable")
+		}
+	}
 	if err := chatmodel.ValidateAgentConfigOptions(options); err != nil {
 		return agentInputError{err: err}
 	}
-	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin || len(input.writableDirectories) > 0 || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || len(input.MCPServers) > 0 || input.Delivery == "steer" {
+	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin || len(input.writableDirectories) > 0 || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || len(input.MCPServers) > 0 {
 		return agentInputError{err: errors.New("DeepSeek Harness does not support this input or workflow")}
 	}
 	// Check selections before loading resources: disabled or missing entries are
