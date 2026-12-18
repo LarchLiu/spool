@@ -58,7 +58,7 @@ jobs:
         run: |
           go run ./tools/branding.go
           bun run --bun --cwd web build
-          bun run --bun --cwd web test
+          make test-web
       - name: Test browser integration
         id: browser
         env:

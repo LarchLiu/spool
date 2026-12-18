@@ -79,7 +79,8 @@ test("浏览器显式准备和 boolean false 配置，后台审批只在真实�
   ]);
   await page.waitForFunction(() => document.querySelector('[data-config-id="thinking"] [role="radio"][aria-checked="true"]')?.textContent === "Off");
   assert.deepEqual(requests[0].body, { config_options: { thinking: false } });
-  assert.equal(requests[0].capability, "agent-profiles-v1, dsh-native-v1");
+  const capabilities = requests[0].capability.split(",").map(capability => capability.trim());
+  assert.ok(capabilities.includes("agent-profiles-v1"), "ACP 请求协商 Agent 身份，允许其他 capability 扩展");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Chat options: ACP chat", exact: true }).click();
   await page.getByText("Prepare creates or resumes an agent session.", { exact: true }).waitFor();

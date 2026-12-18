@@ -17,6 +17,36 @@ function microphone() {
   };
 }
 
+async function refreshAgentCatalog(page, backend, chatID, scope) {
+  const matches = value => {
+    const url = new URL(value.url());
+    return url.pathname === '/api/agents/config' && url.searchParams.get('backend') === backend && url.searchParams.get('chat_id') === chatID;
+  };
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  let active = true;
+  // focus 可能与旧请求合并；旧响应完成后再刷新，只接受目标聊天的新 scope。
+  const finished = request => {
+    if (!matches(request)) return;
+    void (async () => {
+      const response = await request.response();
+      if (!response || !active) return;
+      const catalog = await response.json();
+      if (active && catalog.scope !== scope) await refresh();
+    })().catch(() => {});
+  };
+  page.on('requestfinished', finished);
+  try {
+    const [response] = await Promise.all([
+      page.waitForResponse(async response => matches(response) && response.status() === 200 && (await response.json()).scope === scope),
+      refresh(),
+    ]);
+    await response.finished();
+  } finally {
+    active = false;
+    page.off('requestfinished', finished);
+  }
+}
+
 test("真实 ACP 失败录音按原目标归一化，明确新选择和无覆盖可直接重试", {
   timeout: 90_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
 }, async context => {
@@ -34,7 +64,7 @@ test("真实 ACP 失败录音按原目标归一化，明确新选择和无覆盖
     await page.addInitScript(microphone);
     await page.addInitScript(() => {
       const original = window.setTimeout;
-      window.setTimeout = (callback, delay, ...args) => original(callback, delay === 25_000 ? 300 : delay, ...args);
+      window.setTimeout = (callback, delay, ...args) => original(callback, window.voiceTestTimeouts && delay === 25_000 ? 300 : delay, ...args);
     });
     const errors = [], messages = [], writes = [], reads = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -43,7 +73,9 @@ test("真实 ACP 失败录音按原目标归一化，明确新选择和无覆盖
     const queued = ['queue', 'queue-ended'].includes(scenario);
     const existing = queued || ['hydrated-choice', 'known-source-change'].includes(scenario);
     let directoryRevision = scenario === 'known-source-change' ? 'revision-a' : scenario === 'hydrated-choice' ? '' : undefined;
-    let timeoutPending = false;
+    let timeoutPending = false, reportTimeoutRequest;
+    const timeoutRequest = new Promise(resolve => { reportTimeoutRequest = resolve; });
+    let staleCatalog;
     let scope = 'same';
     let releaseCreation;
     const creation = new Promise(resolve => { releaseCreation = resolve; });
@@ -84,7 +116,7 @@ test("真实 ACP 失败录音按原目标归一化，明确新选择和无覆盖
       else if (path === "/api/asr") result = { enabled: true, installed: true, ready: true, max_duration_ms: 120000, max_bytes: 4194304 };
       else if (path === "/api/agents/config") {
         reads.push(url.searchParams.get("chat_id"));
-        if (failed && timeoutPending && scenario === 'catalog-timeout') { timeoutPending = false; await hold(); }
+        if (failed && timeoutPending && scenario === 'catalog-timeout') { reportTimeoutRequest(); await hold(); }
         result = failed && !catalogAvailable ? { source: "unavailable", config_options: [] } : {
           source: "candidate", ...(scenario === 'legacy-scope' && failed ? {} : { scope: failed && scenario === "fingerprint" ? "changed" : scope }),
           config_options: failed && (scenario === 'narrowed' || queued) ? options.map(option => option.id === "model"
@@ -100,7 +132,7 @@ test("真实 ACP 失败录音按原目标归一化，明确新选择和无覆盖
         current = { ...current, updated_at: Date.now(), status: 'ready', turns: queued ? current.turns : [{ id: 'completed-voice-turn', backend, status: 'completed', user_id: 'owner', started_at: 1, finished_at: 2, part_start: 0, input_end: 0, part_end: 0 }] };
         result = current;
       } else if (path === "/api/chats/voice-chat") {
-        if (failed && timeoutPending && scenario === 'target-timeout') { timeoutPending = false; await hold(); }
+        if (failed && timeoutPending && scenario === 'target-timeout') { reportTimeoutRequest(); await hold(); }
         result = current;
       }
       else if (path === '/api/chats/native-chat') result = nativeChat;
@@ -108,6 +140,11 @@ test("真实 ACP 失败录音按原目标归一化，明确新选择和无覆盖
       else if (path.endsWith("/workspace")) result = { path: "/fixture", branch: "main", kind: "main", available: true, workspaces: [] };
       else if (path.endsWith("/files")) result = { path: ".", entries: [] };
       else if (path === "/api/federation/agents" || /\/(?:online|people|federation|remote-agents|commands|kanban-items)$/.test(path)) result = [];
+      if (path === '/api/agents/config' && staleCatalog && url.searchParams.get('backend') === backend && url.searchParams.get('chat_id') === 'voice-chat') {
+        const pending = staleCatalog; staleCatalog = undefined;
+        pending.started(result.scope);
+        await pending.release;
+      }
       await route.fulfill({ contentType: "application/json", body: JSON.stringify(result) }).catch(() => {});
     });
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
@@ -169,8 +206,19 @@ test("真实 ACP 失败录音按原目标归一化，明确新选择和无覆盖
       await page.waitForFunction(() => document.querySelector('button[aria-label="Choose agent and model"]')?.disabled === false, undefined, { timeout: 10000 });
     }
     if (scenario === 'foreign-choice') {
+      await refreshAgentCatalog(page, backend, 'voice-chat', scope);
+      let reportStarted, releaseCatalog;
+      const started = new Promise(resolve => { reportStarted = resolve; });
+      const release = new Promise(resolve => { releaseCatalog = resolve; });
+      check.after(() => releaseCatalog());
+      staleCatalog = { started: reportStarted, release };
+      const [previousScope] = await Promise.all([started, page.evaluate(() => window.dispatchEvent(new Event('focus')))]);
+      assert.equal(previousScope, 'same', '新 scope 到达前，已有旧目录请求在途');
       scope = 'foreign';
-      await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === '/api/agents/config'), page.evaluate(() => window.dispatchEvent(new Event('focus')))]);
+      const refreshed = refreshAgentCatalog(page, backend, 'voice-chat', scope);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      releaseCatalog();
+      await refreshed;
       await model.click();
       await page.waitForFunction(() => document.querySelector('[data-config-id="model"] [role="radio"][aria-checked="true"]')?.textContent === 'Agent default');
       await page.getByRole('radiogroup', { name: 'Agent model', exact: true }).getByRole('radio', { name: 'Foreign Alpha', exact: true }).click();
@@ -184,9 +232,17 @@ test("真实 ACP 失败录音按原目标归一化，明确新选择和无覆盖
       await page.keyboard.press('Escape');
     }
     if (scenario.endsWith('timeout')) {
+      // 并发读先命中故障，整个超时阶段仍须阻塞重试的目标请求。
       timeoutPending = true;
+      await page.evaluate(() => { window.voiceTestTimeouts = true; });
+      const target = scenario === 'catalog-timeout'
+        ? '/api/agents/config?project_id=project&backend=acp%3Aantigravity&chat_id=voice-chat'
+        : '/api/chats/voice-chat';
+      await Promise.all([timeoutRequest, page.evaluate(path => { void fetch(path).catch(() => {}); }, target)]);
       await retry.click();
       await page.locator('.voice-retry-draft').getByText('Request timed out', { exact: true }).waitFor();
+      timeoutPending = false;
+      await page.evaluate(() => { window.voiceTestTimeouts = false; });
       assert.equal(messages.length, 1, 'preflight超时不上传也不丢录音');
       assert.equal(await retry.isEnabled(), true, '25秒边界后pendingVoice/submission/deliver均已释放');
     }
