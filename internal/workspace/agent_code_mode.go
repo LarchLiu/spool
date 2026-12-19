@@ -387,6 +387,12 @@ func (a *App) callCodeModeCapability(ctx context.Context, grant agentMCPGrant, i
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	current, err := a.agentMCP.currentGrant(grant)
+	if err != nil {
+		return nil, err
+	}
+	// 每个 api.call 独立获取写许可；脚本发现或后续审批不能重签该快照。
+	grant = current
 	capabilities, err := a.codeModeCapabilities(grant)
 	if err != nil {
 		return nil, err
@@ -400,8 +406,13 @@ func (a *App) callCodeModeCapability(ctx context.Context, grant agentMCPGrant, i
 			if err != nil {
 				return nil, err
 			}
-			if current.messageTask == nil && current.plan && cap.Access != "read" {
-				return nil, errors.New("This turn is read-only")
+			if cap.Access != "read" {
+				if current.writeEpoch != grant.writeEpoch {
+					return nil, errAgentMCPWriteRestricted
+				}
+				if current.messageTask == nil && current.plan {
+					return nil, errors.New("This turn is read-only")
+				}
 			}
 			return cap.Call(context.WithValue(ctx, codeModeApprovalGrantKey{}, grant), args)
 		}

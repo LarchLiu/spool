@@ -14,9 +14,12 @@ func (p *agentProcess) codexPlan(ctx context.Context, request AgentRequest) erro
 			"settings": map[string]any{"model": model, "reasoning_effort": nil, "developer_instructions": nil},
 		},
 	}
+	planningEpoch := p.codexPlanningEpoch
 	_, err := p.codexRPC(ctx, "thread/settings/update", settings)
-	if err == nil {
+	// RPC 仅确认本次设置；等待期间的后续原生通知拥有更新的状态。
+	if err == nil && p.codexPlanningEpoch == planningEpoch {
 		p.codexPlanning = true
+		request.setHostPlanning(true)
 	}
 	return err
 }

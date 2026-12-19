@@ -208,6 +208,12 @@ func RestrictHostWritesForCommand(backend chatmodel.Backend, prompt string) bool
 	return command != nil && restrictHostWritesForCommandName(backend, command.Name)
 }
 
+// HostPlanningForCommand 区分可由原生退出解除的 plan 与固定 review 限制。
+func HostPlanningForCommand(backend chatmodel.Backend, prompt string) bool {
+	command := chatmodel.ParseSlashCommand(prompt)
+	return command != nil && command.Name == "plan" && (backend == chatmodel.BackendClaude || backend == chatmodel.BackendCodex)
+}
+
 func restrictHostWritesForCommandName(backend chatmodel.Backend, name string) bool {
 	switch backend {
 	case chatmodel.BackendCodex:

@@ -65,6 +65,10 @@ func (p *agentProcess) codexRPC(ctx context.Context, method string, params map[s
 	p.nextID++
 	id := p.nextID
 	startsWork := method == "turn/start" || method == "review/start" || method == "thread/compact/start"
+	if method == "thread/resume" && p.codexResumePlanning != nil {
+		// 重试的响应快照不应被前一次失败握手的通知覆盖。
+		p.codexResumePlanning.mode = ""
+	}
 	if err := p.write(map[string]any{"id": id, "method": method, "params": params}); err != nil {
 		return nil, err
 	}
@@ -106,21 +110,35 @@ func (p *agentProcess) codexRPC(ctx context.Context, method string, params map[s
 	}
 }
 
+type codexPlanningState struct {
+	threadID, mode string
+}
+
 // A settings notification may arrive during RPC or while an approval is open.
-// Track the native mode for future turns, but never reopen host writes in the
-// current turn once the provider has reported plan mode.
+// 只同步当前原生 thread 的规划状态；固定只读约束由独立回调保持。
 func (p *agentProcess) observeCodexPlanning(value map[string]any) {
-	if value["method"] != "thread/settings/updated" || p.sessionID == "" || nestedString(value, "params", "threadId") != p.sessionID {
+	threadID := p.sessionID
+	if threadID == "" && p.codexResumePlanning != nil {
+		threadID = p.codexResumePlanning.threadID
+	}
+	if value["method"] != "thread/settings/updated" || threadID == "" || nestedString(value, "params", "threadId") != threadID {
 		return
 	}
-	switch nestedString(value, "params", "threadSettings", "collaborationMode", "mode") {
-	case "plan":
-		p.codexPlanning = true
-		if p.codexRestrictWrites != nil {
-			p.codexRestrictWrites()
-		}
-	case "default":
-		p.codexPlanning = false
+	mode := nestedString(value, "params", "threadSettings", "collaborationMode", "mode")
+	if mode != "plan" && mode != "default" {
+		return
+	}
+	if p.sessionID == "" {
+		// 身份验证前仅保留最新状态，不重放过时的退出通知来暂时开放写权限。
+		p.codexResumePlanning.mode = mode
+		return
+	}
+	p.codexPlanningEpoch++
+	p.codexPlanning = mode == "plan"
+	if p.codexHostPlanning != nil {
+		p.codexHostPlanning(p.codexPlanning)
+	} else if p.codexPlanning && p.codexRestrictWrites != nil {
+		p.codexRestrictWrites()
 	}
 }
 
@@ -260,7 +278,8 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 	}
 	emit = compactionEvents(emit)
 	p.approve, p.codexNotesOnly, p.codexRestrictWrites = request.Approve, request.NotesOnly, request.RestrictHostWrites
-	defer func() { p.approve, p.codexNotesOnly, p.codexRestrictWrites = nil, false, nil }()
+	p.codexHostPlanning = request.setHostPlanning
+	defer func() { p.approve, p.codexNotesOnly, p.codexRestrictWrites, p.codexHostPlanning = nil, false, nil, nil }()
 	permissions := codexPermissionMode(request.PermissionMode)
 	if request.SummaryOnly || request.StageReadOnly {
 		permissions.policy, permissions.sandbox = "never", "read-only"
@@ -378,8 +397,11 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		}
 		var response map[string]any
 		var err error
+		resumePlanning := codexPlanningState{threadID: request.NativeSessionID}
 		if method == "thread/resume" {
+			p.codexResumePlanning = &resumePlanning
 			response, err = p.resumeCodex(ctx, params)
+			p.codexResumePlanning = nil
 		} else {
 			response, err = p.codexRPC(ctx, method, params)
 		}
@@ -405,6 +427,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		}
 		p.sessionID = id
 		p.codexPlanning = nestedString(response, "collaborationMode", "mode") == "plan" || nestedString(response, "thread", "collaborationMode", "mode") == "plan"
+		if resumePlanning.mode != "" {
+			p.codexPlanning = resumePlanning.mode == "plan"
+		}
 		p.model = stringValue(response["model"])
 		p.effort = stringValue(response["reasoningEffort"])
 	} else if request.NativeSessionID != "" && request.NativeSessionID != p.sessionID {
@@ -508,7 +533,8 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			request.Prompt = slash.Arguments
 		}
 	}
-	if p.codexPlanning || reviewTarget != nil {
+	request.setHostPlanning(p.codexPlanning)
+	if reviewTarget != nil {
 		request.restrictHostWrites()
 	}
 	input := codexUserInput(request)

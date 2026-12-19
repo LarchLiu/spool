@@ -2036,6 +2036,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		request.MCP = mcp
 		if mcp != nil {
 			request.RestrictHostWrites = func() { a.restrictAgentMCPWrites(mcp, turn.ID) }
+			request.SetHostPlanning = a.agentMCPPlanningCallback(mcp, turn.ID)
 		}
 	}
 	if isNotes {

@@ -449,7 +449,10 @@ type agentProcess struct {
 	codexNotesOnly      bool
 	codexModelReceiver  string // verified once when this native thread is opened
 	codexPlanning       bool
+	codexPlanningEpoch  uint64
+	codexResumePlanning *codexPlanningState
 	codexRestrictWrites func()
+	codexHostPlanning   func(bool)
 	claudeCommands      []chatmodel.SlashCommand
 	library             *agentLibrary
 	sessionID           string

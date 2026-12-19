@@ -187,6 +187,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		}
 	}
 	started := false
+	hostPlanning, hostPlanningKnown := false, false
 	setPermissionMode := func(mode string) {
 		if mode == "" {
 			return
@@ -194,15 +195,28 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		p.permissionMode = mode
 		if started {
 			result.PermissionMode = mode
-			if mode == "plan" {
-				restrictHostWrites()
+			planning := mode == "plan"
+			if !hostPlanningKnown || planning != hostPlanning {
+				hostPlanning, hostPlanningKnown = planning, true
+				if request.SetHostPlanning != nil {
+					request.setHostPlanning(planning)
+				} else if planning {
+					restrictHostWrites()
+				}
 			}
 		}
 	}
+	type permissionModeObserved struct{}
 	observePermissionMode := func(value map[string]any) {
 		if value["type"] != "system" || (value["subtype"] != "init" && value["subtype"] != "status") {
 			return
 		}
+		// 审批等待时已观察的状态不能在队列重放时再次更新权限。
+		// 私有类型标记不能由原生 JSON 伪造，其他事件语义仍正常处理。
+		if _, observed := value["spoolPermissionModeObserved"].(permissionModeObserved); observed {
+			return
+		}
+		value["spoolPermissionModeObserved"] = permissionModeObserved{}
 		id := stringValue(value["session_id"])
 		if stringValue(value["parent_tool_use_id"]) == "" && (p.sessionID == "" || id == "" || id == p.sessionID) {
 			setPermissionMode(claudePermissionMode(value["permissionMode"]))
@@ -270,7 +284,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				request.Prompt += " " + slash.Arguments
 			}
 		}
-		if restrictHostWritesForCommandName(chatmodel.BackendClaude, command.Name) {
+		if command.Name != "plan" && restrictHostWritesForCommandName(chatmodel.BackendClaude, command.Name) {
 			restrictHostWrites()
 		}
 		if command.Name == "plan" {

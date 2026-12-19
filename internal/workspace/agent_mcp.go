@@ -33,11 +33,14 @@ type agentMCPRuntime struct {
 }
 
 type agentMCPGrant struct {
-	token, key  string
-	identity    authIdentity
-	chat, turn  string
-	plan        bool
-	messageTask *agentTaskMessageScope
+	token, key     string
+	identity       authIdentity
+	chat, turn     string
+	plan           bool // fixedReadOnly 与 nativePlanning 的有效并集
+	fixedReadOnly  bool
+	nativePlanning bool
+	writeEpoch     uint64 // 写调用保留入口快照，不能跨规划状态变化复用
+	messageTask    *agentTaskMessageScope
 	// nil between turns
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -64,7 +67,10 @@ func (a *App) agentMCPGrant(ctx context.Context, identity authIdentity, chat, tu
 	if current.ID != turn || current.UserID != identity.User.ID || current.Status != chatmodel.StatusRunning {
 		return nil, func() {}, nil
 	}
-	grantContext.plan = current.PermissionMode == "plan" || agent.RestrictHostWritesForCommand(session.Backend, current.Prompt)
+	planCommand := agent.HostPlanningForCommand(session.Backend, current.Prompt)
+	grantContext.nativePlanning = current.PermissionMode == "plan" || planCommand
+	grantContext.fixedReadOnly = agent.RestrictHostWritesForCommand(session.Backend, current.Prompt) && !planCommand
+	grantContext.plan = grantContext.nativePlanning || grantContext.fixedReadOnly
 	runtime := &a.agentMCP
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
@@ -242,14 +248,15 @@ func (runtime *agentMCPRuntime) currentGrantLocked(grant agentMCPGrant) (agentMC
 	if current == nil || current.ctx == nil || current.ctx != grant.ctx || current.turn != grant.turn || len(current.steers) != 0 || current.ctx.Err() != nil {
 		return agentMCPGrant{}, context.Canceled
 	}
-	// Return only scalar turn state, not the mutable steering map.
-	grant.plan = grant.plan || current.plan
+	// 返回实时规划状态，不能把已退出的旧 plan 快照锁存到整个回合。
+	// 调用者仍保留原始写入快照，writesAllowed/commitWrite 比较其 epoch。
+	grant.plan, grant.fixedReadOnly, grant.nativePlanning, grant.writeEpoch = current.plan, current.fixedReadOnly, current.nativePlanning, current.writeEpoch
 	return grant, nil
 }
 
 func (runtime *agentMCPRuntime) writesAllowed(grant agentMCPGrant) bool {
 	current, err := runtime.currentGrant(grant)
-	return grant.token != "" && err == nil && !current.plan && current.messageTask == nil
+	return grant.token != "" && err == nil && grant.writeEpoch == current.writeEpoch && !current.plan && current.messageTask == nil
 }
 
 var errAgentMCPWriteRestricted = errors.New("The current turn no longer allows this write")
@@ -264,7 +271,7 @@ func (runtime *agentMCPRuntime) commitWrite(ctx context.Context, grant agentMCPG
 		return err
 	}
 	current, err := runtime.currentGrantLocked(grant)
-	if grant.token == "" || err != nil || current.plan || current.messageTask != nil {
+	if grant.token == "" || err != nil || grant.writeEpoch != current.writeEpoch || current.plan || current.messageTask != nil {
 		return errAgentMCPWriteRestricted
 	}
 	return commit()
@@ -273,8 +280,31 @@ func (runtime *agentMCPRuntime) commitWrite(ctx context.Context, grant agentMCPG
 func (a *App) restrictAgentMCPWrites(config *agent.MCPServer, turn string) {
 	a.agentMCP.mu.Lock()
 	defer a.agentMCP.mu.Unlock()
-	if grant := a.agentMCP.grants[tokenHash(config.Token)]; grant != nil && grant.turn == turn && grant.ctx != nil {
-		grant.plan = true
+	if grant := a.agentMCP.grants[tokenHash(config.Token)]; grant != nil && grant.turn == turn && grant.ctx != nil && !grant.fixedReadOnly {
+		grant.fixedReadOnly, grant.plan = true, true
+		grant.writeEpoch++
+	}
+}
+
+// 回调绑定原始 grant context；常驻 CLI 的旧回合不能解除后续回合的限制。
+func (a *App) agentMCPPlanningCallback(config *agent.MCPServer, turn string) func(bool) {
+	hash := tokenHash(config.Token)
+	a.agentMCP.mu.Lock()
+	var original context.Context
+	if grant := a.agentMCP.grants[hash]; grant != nil && grant.turn == turn {
+		original = grant.ctx
+	}
+	a.agentMCP.mu.Unlock()
+	return func(planning bool) {
+		a.agentMCP.mu.Lock()
+		defer a.agentMCP.mu.Unlock()
+		grant := a.agentMCP.grants[hash]
+		if original == nil || grant == nil || grant.turn != turn || grant.ctx != original || original.Err() != nil || grant.nativePlanning == planning {
+			return
+		}
+		grant.nativePlanning = planning
+		grant.plan = planning || grant.fixedReadOnly
+		grant.writeEpoch++
 	}
 }
 

@@ -71,14 +71,28 @@ type AgentRequest struct {
 	MCP           *MCPServer
 	// Library 只在普通项目会话中启用，不安装到原生配置。
 	Library library.Runtime
-	// RestrictHostWrites limits application capabilities for the rest of this
-	// turn when the provider plans or reviews. It never enables writes.
+	// RestrictHostWrites 在整个回合内收紧固定只读约束，不能解除。
 	RestrictHostWrites func()
+	// SetHostPlanning 仅由受信 connector 的当前原生会话状态调用。
+	// 退出 plan 只解除动态规划限制，不授予额外权限或解除固定只读约束。
+	SetHostPlanning func(bool)
 }
 
 func (request AgentRequest) restrictHostWrites() {
 	if request.RestrictHostWrites != nil {
 		request.RestrictHostWrites()
+	}
+}
+
+func (request AgentRequest) setHostPlanning(planning bool) {
+	if request.StageReadOnly || request.SummaryOnly || request.NotesOnly {
+		request.restrictHostWrites()
+	}
+	if request.SetHostPlanning != nil {
+		request.SetHostPlanning(planning)
+	} else if planning {
+		// 保留没有动态状态回调的调用者原有单向限制。
+		request.restrictHostWrites()
 	}
 }
 

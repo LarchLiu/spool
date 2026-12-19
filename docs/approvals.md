@@ -84,6 +84,37 @@ resumed chats and native reviews; switching back restores the project sandbox.
 When starting or resuming a native thread, Spool checks the returned permissions
 before sending a message and reports an error if Full access was not acknowledged.
 
+## Claude Plan Mode automatic review
+
+Claude's native `useAutoModeDuringPlan` setting controls automatic review during
+planning, independently of Spool's project permission preference. It defaults to
+`true` when the native classifier is available. An effective `false` in user,
+local, managed or command-line settings disables it; a `true` from another source
+does not override that opt-out. Spool does not rewrite these settings.
+
+Spool runs Claude through `-p`, where real Plan Mode retains its permission
+boundaries even if the turn started with `bypassPermissions`. This differs from
+bypass-capable interactive terminal sessions. The setting does not authorize
+Spool to approve every pending request: user questions, explicit ask rules,
+native interaction and classifier handoffs still require their normal decisions.
+Spool's own business approvals and planning write restrictions remain separate.
+
+Native automatic review also depends on CLI support and classifier availability.
+Enabling the setting does not guarantee that every tool call can proceed without
+human review. Spool forwards requests that the native CLI leaves for confirmation;
+it does not emulate the classifier or infer approval from the absence of a prompt.
+
+See Claude's [setting reference](https://code.claude.com/docs/en/settings-reference#useautomodeduringplan)
+and [Plan Mode permission behavior](https://code.claude.com/docs/en/agent-sdk/permissions#plan-mode-plan).
+
+## 退出原生 Plan Mode 后的宿主能力
+
+Spool 将动态原生规划状态与固定只读任务分开管理。Claude 当前根会话的合法权限状态，以及 Codex 当前 thread 的 `plan`/`default` 状态通知，会同步更新本回合的 MCP 授权。确认真正退出后，新的能力发现和业务调用可在同一回合恢复委派，无需停止再继续；委派本身仍需满足原有登录、项目权限与业务确认。
+
+仅调用或批准 `ExitPlanMode`、助手声称已退出、子会话状态或未知状态，都不会解除限制。`review`/`code-review` 等固定只读任务、消息子任务的独立作用域、插话暂停与已取消回合也不因退出 Plan 而恢复权限。跨越规划状态变化的旧写入或待审批请求必须重新发起，之后退出不会使旧批准重新生效。
+
+这一服务端行为由 Desktop、Web/PWA 和 Android 共用，不改变项目权限偏好或 Claude 的 `useAutoModeDuringPlan` 设置，也不代替原生工具审核。
+
 ## Permission discovery failures
 
 Spool checks the selected CLI's permissions in the chat's working directory
