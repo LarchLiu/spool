@@ -20,13 +20,22 @@ func clientDSHGoalWork(r *http.Request) bool {
 	return clientCapability(r, "dsh-goal-work-v1", "dsh_goal_work")
 }
 
+func clientDSHPlanWork(r *http.Request) bool {
+	return clientCapability(r, "dsh-plan-work-v1", "dsh_plan_work")
+}
+
 // Negotiate the native DSH slash catalog per client capability. Legacy
 // dsh-goal-v1 clients only validate argumentPolicy="goal_control" and
-// short-control hints, so downgrade the full goal policy for them.
+// short-control hints, and clients without dsh-plan-work-v1 only validate
+// argumentPolicy="optional_off" for /plan, so downgrade accordingly.
 func dshCatalogForClient(r *http.Request, commands []chatmodel.SlashCommand) []chatmodel.SlashCommand {
 	filtered := make([]chatmodel.SlashCommand, 0, len(commands))
 	for _, command := range commands {
 		if command.ExecutionMode == "" {
+			if command.ArgumentPolicy == "plan" && !clientDSHPlanWork(r) {
+				command.ArgumentPolicy = "optional_off"
+				command.ArgumentHint = "[off]"
+			}
 			filtered = append(filtered, command)
 			continue
 		}

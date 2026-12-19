@@ -20,7 +20,7 @@ import type { MessageKey, Translator } from "./i18n";
 import type { AgentCommand, LibrarySummary } from "./types";
 
 function isNativePlanCommand(command: AgentCommand) {
-  return command.argumentPolicy === "optional_off" || !command.argumentPolicy;
+  return command.argumentPolicy === "plan" || command.argumentPolicy === "optional_off" || !command.argumentPolicy;
 }
 
 function nativeControlTitle(command: AgentCommand, t: Translator) {

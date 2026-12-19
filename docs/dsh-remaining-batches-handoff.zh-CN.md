@@ -1,6 +1,6 @@
 # DSH 剩余批次交接
 
-更新日期：2026-12-19。历史基础提交：`22144cb2`；完整 `/goal`（查看／clear／pause／create／edit／resume）与 steering 的源码状态已更新，是否已提交或发布须核对当前 checkout 与安装版本。
+更新日期：2026-12-19。历史基础提交：`22144cb2`（完整 `/goal` 提交于 `2f1beb6b`）；完整 `/goal`、完整 `/plan <message>` 与附件、以及 steering 的源码状态已更新，是否已提交或发布须核对当前 checkout 与安装版本。
 
 本文将剩余工作拆成可单独交付、验证和回退的批次，供下一次实施直接接手。协议、授权与数据设计以 [DSH 原生 API 集成设计](dsh-integration-design.zh-CN.md) 为准；测试、缓存和临时目录规则以 [AGENTS.md](../AGENTS.md) 为准。下文的“拟议”接口和方案尚未实现，不能当成已有协议使用。
 
@@ -14,7 +14,7 @@
 | 普通整会话 fork、指定回复 fork | 已接线 | 不包含 side fork；原生历史是正文权威 |
 | 归档／取消归档、外部会话发现／只读浏览／显式导入 | 已接线 | 不包含永久删除；Local 导入后才能继续 |
 | DSH 原生 Skills 发现与调用 | 已接线 | 原生 slash 随普通消息发送，提交前重验；不等于 Spool Library Skills |
-| DSH 原生命令 | 框架＋`/plan`、`/permission`、`/feedback`、`/compact`、完整 `/goal`（短控制＋长工作）已接线 | 均无附件；带正文 `/plan`、`/export`、`/timeline` 尚未开放 |
+| DSH 原生命令 | 框架＋完整 `/plan`（短控制＋长工作／附件）、`/permission`、`/feedback`、`/compact`、完整 `/goal`（短控制＋长工作）已接线 | 仅 `/plan` 长工作接受图片／文件附件；`/export`、`/timeline` 尚未开放 |
 | 运行中 steering | 已接线 | 精确输入／原生 turn 归属，accepted 不等于 consumed，未知不重放；Stop 仅清理所属 Run |
 | DSH 原生队列编辑、side fork | 未接线 | 普通 Spool 队列和普通 fork 不等于这些能力 |
 | Spool 内置 MCP／Code Mode、Library MCP／Skills | 未接线 | 显式资源选择仍在发送前拒绝 |
@@ -82,11 +82,11 @@
 | `/feedback <text>` | `@deepseek-ai/dsh-command-feedback` | **已完成**（`required_text`，`recordInput=false`）：仅写本地 `feedback/record` 日志，无模型回合；确认阶段强制校验 `command/run` 无 `args`；公共回执脱敏原生 `session.id` 与 `Anonymous user` ID |
 | `/compact` | `@deepseek-ai/dsh-command-compact` | **已完成**：无参数／附件，独立 202 operation 与公开 Stop 身份；原生调用仍 blocking，maintenance 可调用摘要模型；10 分钟执行与独立 10 秒取消确认；成功／失败／取消／未知均刷新权威历史，清理未确认保持写入门控；`dsh-compact-v1` 仅门控该目录项，旧端保留既有命令 |
 | `/goal` 及各子操作 | `@deepseek-ai/dsh-command-goal` | **已完成**：查看／`clear`／`pause` 走 `POST /commands` (`execution_mode="operation"`)；`<objective>`／`edit <objective>`／`resume` 走 `POST /messages` 完整原生 Goal Run，支持多轮自动续跑归属、实时流式／审批、mid-turn steering、Stop 暂停与队列清理收敛、无原生 Turn 编辑回执；独立协商 `dsh-goal-work-v1`（仅带 `dsh-goal-v1` 的旧端自动降级为 `goal_control`）；DSH 不回退 Spool 本地 goal |
-| `/plan <message>` 及附件 | `@deepseek-ai/dsh-plan-mode` | **待实施**：当前仅开放空参数／off；正文或附件可能改变投递行为，须独立验证并更新契约 |
+| `/plan <message>` 及附件 | `@deepseek-ai/dsh-plan-mode` | **已完成**：无附件空参数／精确 `off`（区分大小写）继续走 `POST /commands` 短控制，`/plan off` 拒绝附件；带正文（非 `off`）或带附件走 `POST /messages` 原生 Plan Work Run，核验实时 `input.attachments===true`，按原顺序提交内联 base64 图片与 `uploadFileBinary` 文件 receipt，确认 `plan/mode {active:true}` 与唯一 `agent/inbox/spliced` 用户输入 ID，支持流式输出／审批／mid-turn steering 与 Stop 清理；独立协商 `dsh-plan-work-v1`（旧端自动降级回 `optional_off`／`[off]`） |
 | `/export` | `@deepseek-ai/dsh-session-log-export` | **待实施**：命令回执与实际文件下载是两步；需受控下载代理、所属 chat 校验、大小限制及三端保存／分享，不把文本成功回执当成下载完成 |
 | `/timeline …` | `@deepseek-ai/dsh-timeline` 的命令注册 | **待实施（依赖门控）**：涉及文件读取和任务树导入／继续；先记录契约与依赖，放到子树／恢复能力具备后再开放，不能按无副作用控制执行 |
 
-后续子批继续按“goal／带正文的 plan”“export”独立审阅和验收；timeline 保留依赖门控。compact 已完成，但只有客户端声明专属能力、有效目录实际存在且授权／来源／空闲复核通过时才执行。202 不是完成；丢失回执只读恢复，不自动重放，操作状态不承诺跨 Spool 重启持久化。
+后续子批继续按“export”独立审阅和验收；timeline 保留依赖门控。compact 与 goal／plan 长工作已完成，但只有客户端声明对应专属能力、有效目录实际存在且授权／来源／空闲复核通过时才执行。202 不是完成；丢失回执只读恢复，不自动重放，操作状态不承诺跨 Spool 重启持久化。
 
 compact 子批验证通过：受影响三包 Go 普通测试、最终 Agent 全包与 Workspace DSH 定向检查／race／vet；真实 rc.3 在隔离 home 和 loopback 模型中验证空历史、超过 30 秒的摘要、原生 surface 替换、取消收敛和历史重新打开；Web 相关行为测试、typecheck、build 与 Chrome 的提交／Stop／零 Turn 历史刷新；Android transport、重新生成 AAR、相关 API 26／35 UI 与生成资产一致性。两端语音模式下 Stop 均保留可用且不丢录音／草稿。未验收外部真实模型、Desktop 原生包装或 Android 真机／APK，未替换运行中的服务；完整范围见设计文档第 13 节。
 
@@ -121,6 +121,17 @@ compact 子批验证通过：受影响三包 Go 普通测试、最终 Agent 全�
   - **Stop 收敛**：`cancelRunSession` 对 Goal Run 先调用 `goals/pause {agentId, ref:{id,revision}}` 解除自动武装，再取消当前 session 并清理本 Run 归属的 user/goal 队列项（必要时补读持久日志确认无 `rpcId` 队列项归属），最终确认 `session/state` 空闲且目标非 `active+armed`；未确认则保持该 chat 的 `cleanup_unverified` 写入门控且不自动重放。
 
 能力协商保持完全向后兼容：服务端对同时声明 `dsh-goal-v1` 与 `dsh-goal-work-v1`（流参数 `dsh_goal_work=1`）的新端返回 `argumentPolicy="goal"` 与完整提示；对仅声明 `dsh-goal-v1` 的旧端降级返回 `argumentPolicy="goal_control"` 与 `[clear|pause]`，防止旧端目录校验失败；对无 `dsh-goal-v1` 的旧端继续隐藏 goal 目录项与状态。三端（Desktop/Web/PWA 共享前端源与 Android `NativeSlashCommand`／`MainActivity`／`spoolnet`／`NativeText`）已全部对齐。
+
+### 完整 `/plan <message>` 与附件子批的最终边界
+
+固定 rc.3 的 producer 为 `@deepseek-ai/dsh-plan-mode`；上游 `parseCommand` 与 `dsh-plan-mode` 对 `off` 区分大小写：
+
+- **短控制（无附件空参数／无附件精确 `off`）**：继续走 `POST /chats/{id}/commands`，零模型 Turn。`/plan off` 携带任何附件时前后端与原生 handler 一致拒绝。
+- **长工作（带正文且非 `off`，或无正文但带附件）**：走 `POST /chats/{id}/messages` → `DSHRunner.Run` 原生 Plan Work 分支，享有实时流式输出、`ApprovalHandler` 审批／问答、配置选项应用与运行中 mid-turn `Steer`。
+  - **附件契约（与 `session/prompt` 区分）**：提交前先复核实时 `commands/list` 返回的 `input.attachments===true`。`submittedAttachments` 保持原提交顺序：图片编码为内联 base64 `{type:"image",mediaType,data,name?}`（rc.3 命令 file-receipt resolver 拒绝 image receipt），普通文件走 `POST /api/session/uploadFileBinary`（省略 `mediaType`）获取 receipt 后提交 `{type:"file",receiptId}`。其他原生命令与 Skill 继续拒绝附件。
+  - **日志确认与归属**：校验 `command/run` 与 `command/done` 之间持久化的 `plan/mode {active:true}` 与 `agent/inbox/spliced (target:"next-step")`，提取唯一插入的 `user` 消息 ID（`planRootID`，`source:{kind:"user"}` 无 `rpcId`），统一接入 `dshActiveRun.inputForMessage` 与多轮归属。
+  - **Stop 收敛与门控**：`cancelRunSession` 在 `commands/execute` 返回前发生取消时通过持久日志恢复唯一归属 `planRootID` 并精准清理，保留合法 `placement=context` 通知；若存在未知写入或清理未确认，chat 保持 `cleanup_unverified` 门控且不自动重试。
+- **能力协商与旧端兼容**：新端声明 `dsh-plan-work-v1`（流参数 `dsh_plan_work=1`）时，服务端发布 `argumentPolicy="plan"` 与 `argumentHint="[off|<message>]"`；未声明的旧端自动降级返回 `argumentPolicy="optional_off"` 与 `[off]`。三端（Desktop/Web/PWA 共享前端与 Android `NativeSlashCommand`／`MainActivity`／`spoolnet`／`NativeText`）及三语本地化已对齐。
 
 ## 4. 批次 2A：steering 与队列
 
@@ -272,8 +283,8 @@ git diff --check
 
 ## 12. 下一次实施的起点
 
-批次 1A 的通用命令、`/permission`、`/feedback`、`/compact` 与 goal 短控制，以及运行中 steering 已接线。下一次默认接手项为 **1A 剩余子批（goal 创建／编辑／恢复、带正文 `/plan`、`/export`）** 或 **2A 原生 inbox 编辑／2B side fork**：
-- 若继续 1A：goal 长工作先建立自动模型轮次／子树的归属、观察和完整 Stop 契约；不能因为 steering 已接线就解除其门控。`/export` 需受控下载代理与三端保存／分享；`/timeline` 继续保留依赖门控。
+批次 1A 的通用命令、完整 `/plan`（含正文与附件）、`/permission`、`/feedback`、`/compact`、完整 `/goal`（短控制＋长工作），以及运行中 steering 已接线。下一次默认接手项为 **1A 剩余独立命令（`/export`）** 或 **2A 原生 inbox 编辑／2B side fork**：
+- 若继续 1A：`/export` 需受控下载代理、所属 chat 校验、大小限制与三端保存／分享，不把文本成功回执当成下载完成；`/timeline` 继续保留依赖门控，放到子树／恢复能力具备后再开放。
 - 若转向 2A／2B：复用已验证的 steering 身份和取消状态机，单独核实 `session/updateQueue` 的原生编辑／删除及消费竞态；或补齐 `origin:'side'` 的身份与父子关系验收。
 
 若接手目标明确为 MCP，则从批次 3 的 session 隔离原型开始，先证明隔离和撤销，再改变产品能力。本文提供后续实施范围与顺序，不要求一次执行所有批次，也不授权发布、安装插件、修改真实 Host 配置或调用外部模型。

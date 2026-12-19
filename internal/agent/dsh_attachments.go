@@ -25,6 +25,9 @@ import (
 // session/attachment 通过 HTTP 返回 base64；为 16 MiB 原始图片及有界 JSON 元数据预留空间。
 const dshMaxAttachmentResponse = (maxAgentTotalAttachmentBytes+2)/3*4 + 65536
 
+// commands/execute 携带内联 base64 图片附件与用户命令正文；为总附件上限、最大消息正文及 JSON 元数据预留空间。
+const dshMaxCommandRequest = dshMaxAttachmentResponse + chatmodel.MaxMessageBytes*6
+
 type dshUpload struct {
 	file chatmodel.AgentAttachment
 	data []byte
@@ -34,8 +37,8 @@ func validateDSHAttachments(q AgentRequest) error {
 	if len(q.Files) == 0 && len(q.Attachments) == 0 {
 		return nil
 	}
-	if q.prepareOnly || chatmodel.ParseSlashCommand(q.Prompt) != nil {
-		return errors.New("DeepSeek Harness commands and preparation do not accept attachments")
+	if q.prepareOnly {
+		return errors.New("DeepSeek Harness preparation does not accept attachments")
 	}
 	if len(q.Files) == 0 || len(q.Files) > maxAgentAttachments || len(q.Attachments) > maxAgentAttachments {
 		return errors.New("Invalid DeepSeek Harness attachment count; no message was sent")
@@ -222,6 +225,42 @@ func dshPromptContent(ctx context.Context, c *dshClient, id, text string, upload
 		return nil, errors.New("DeepSeek Harness input is empty; no message was sent")
 	}
 	return content, nil
+}
+
+// dshCommandAttachments builds the native commands/execute submittedAttachments
+// array in original submission order. In rc.3, commands accept inline encoded
+// images and staged file upload receipts (image receipts are rejected by the
+// command file-receipt resolver).
+func dshCommandAttachments(ctx context.Context, c *dshClient, id string, uploads []dshUpload) ([]any, error) {
+	if len(uploads) == 0 {
+		return []any{}, nil
+	}
+	submitted := make([]any, 0, len(uploads))
+	seenReceipts := make(map[string]bool, len(uploads))
+	for _, upload := range uploads {
+		if upload.file.Image() {
+			item := map[string]any{
+				"type":      "image",
+				"mediaType": upload.file.MediaType,
+				"data":      base64.StdEncoding.EncodeToString(upload.data),
+			}
+			if upload.file.Name != "" {
+				item["name"] = upload.file.Name
+			}
+			submitted = append(submitted, item)
+			continue
+		}
+		receipt, err := c.uploadAttachment(ctx, id, upload)
+		if err != nil {
+			return nil, err
+		}
+		if seenReceipts[receipt] {
+			return nil, errors.New("DSH returned a duplicate attachment receipt")
+		}
+		seenReceipts[receipt] = true
+		submitted = append(submitted, map[string]any{"type": "file", "receiptId": receipt})
+	}
+	return submitted, nil
 }
 
 // Attachment 在同一 Host 内重新验证 session 与 part 归属，然后读取原生对象。

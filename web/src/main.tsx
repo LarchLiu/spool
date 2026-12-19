@@ -2623,6 +2623,18 @@ function App() {
     const command = backend === "deepseek-harness" ? null : parseGoalCommand(draft);
     const slash = parseSlashCommand(draft);
     if (backend === "deepseek-harness" && slash) {
+      if (dshPreparing || dshCommands.loading) {
+        setError(t("Loading agent commands…")); return;
+      }
+      if (dshCommands.error || dshPreparationRetry) {
+        setError(t("Could not load agent commands. Please retry.")); return;
+      }
+      if (dshCapabilities?.commands !== true && dshCapabilities?.native_skills !== true) {
+        setError(t("This server does not provide an agent command catalog. Update Spool on the server.")); return;
+      }
+      if (!chat?.native_history?.source_id) {
+        setError(t("Prepare this chat's Agent before using native commands.")); return;
+      }
       const action = dshCommandAction(draft, agentCommands, files.length > 0);
       if (action.kind === "error") { setError(t(action.error)); return; }
       if (action.kind === "control") { await runAgentControl(action.command, "executionMode" in action ? action.executionMode : undefined); return; }
@@ -2642,7 +2654,7 @@ function App() {
     const definition = slash
       ? findSlashCommand(agentCommands, slash.name)
       : undefined;
-    if (slash && files.length) {
+    if (slash && files.length && backend !== "deepseek-harness") {
       setError(t("Agent commands do not accept attachments"));
       return;
     }

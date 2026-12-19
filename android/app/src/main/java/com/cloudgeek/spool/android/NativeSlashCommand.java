@@ -54,21 +54,35 @@ final class NativeSlashCommand {
     }
 
     static boolean supportedPolicy(String policy) {
-        return "none".equals(policy) || "optional_off".equals(policy) || "optional_token".equals(policy) || "required_text".equals(policy) || "goal_control".equals(policy) || "goal".equals(policy);
+        return "none".equals(policy) || "optional_off".equals(policy) || "plan".equals(policy) || "optional_token".equals(policy) || "required_text".equals(policy) || "goal_control".equals(policy) || "goal".equals(policy);
     }
 
     static boolean supportedExecutionMode(String mode) { return "operation".equals(mode); }
 
     boolean operation() { return nativeControl && "operation".equals(executionMode); }
 
+    boolean isNativeControl() { return nativeControl; }
+
     boolean runsAsMessage(String message, Input slash) {
-        if (!nativeControl || !"goal".equals(argumentPolicy) || !operation()) return false;
-        if (!validateNativeControl(message, slash).isEmpty()) return false;
-        return !slash.arguments.isEmpty() && !"clear".equalsIgnoreCase(slash.arguments) && !"pause".equalsIgnoreCase(slash.arguments);
+        return runsAsMessage(message, slash, false);
+    }
+
+    boolean runsAsMessage(String message, Input slash, boolean hasAttachments) {
+        if (!nativeControl) return false;
+        if ("goal".equals(argumentPolicy) && operation()) {
+            if (!validateNativeControl(message, slash, hasAttachments).isEmpty()) return false;
+            return !slash.arguments.isEmpty() && !"clear".equalsIgnoreCase(slash.arguments) && !"pause".equalsIgnoreCase(slash.arguments);
+        }
+        if ("plan".equals(argumentPolicy) && !operation()) {
+            if (!validateNativeControl(message, slash, hasAttachments).isEmpty()) return false;
+            if (slash.arguments.isEmpty()) return hasAttachments;
+            return !"off".equals(slash.arguments);
+        }
+        return false;
     }
 
     private boolean isNativePlan() {
-        return nativeControl && !operation() && (argumentPolicy.isEmpty() || "optional_off".equals(argumentPolicy));
+        return nativeControl && !operation() && (argumentPolicy.isEmpty() || "optional_off".equals(argumentPolicy) || "plan".equals(argumentPolicy));
     }
 
     private static String stripLeadingHorizontalSpace(String value) {
@@ -78,11 +92,39 @@ final class NativeSlashCommand {
     }
 
     String validateNativeControl(String message, Input slash) {
+        return validateNativeControl(message, slash, false);
+    }
+
+    String validateNativeControl(String message, Input slash, boolean hasAttachments) {
         String trimmed = NativeGoalCommand.trim(message);
         String rawInput = trimmed.length() > slash.name.length() + 1 ? trimmed.substring(slash.name.length() + 1) : "";
         if (executionModeDeclared && (!supportedExecutionMode(executionMode) || !nativeControl)
                 || operation() && !"none".equals(argumentPolicy) && !"goal_control".equals(argumentPolicy) && !"goal".equals(argumentPolicy)) return "This command's execution mode is unsupported.";
+        if (!nativeControl) return "No matching agent commands";
         String policy = argumentPolicy.isEmpty() ? "optional_off" : argumentPolicy;
+        if ("plan".equals(policy)) {
+            if (operation()) return "This command's execution mode is unsupported.";
+            if (!rawInput.isEmpty()) {
+                char first = rawInput.charAt(0);
+                if (first != ' ' && first != '\t' && first != '\r' && first != '\n') return "Invalid native control command";
+            }
+            if ("off".equals(slash.arguments)) {
+                if (hasAttachments) return "Attachments cannot accompany /plan off.";
+                if (rawInput.isEmpty() || (rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t')
+                        || !stripLeadingHorizontalSpace(rawInput).equals("off"))
+                    return "Invalid native control command";
+                return "";
+            }
+            if (slash.arguments.isEmpty()) {
+                if (hasAttachments) return "";
+                if (!rawInput.isEmpty() && ((rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t')
+                        || !stripLeadingHorizontalSpace(rawInput).isEmpty()))
+                    return "Invalid native control command";
+                return "";
+            }
+            return "";
+        }
+        if (hasAttachments) return "Agent commands do not accept attachments";
         if ("goal".equals(policy)) {
             if (!operation()) return "This command's execution mode is unsupported.";
             if (!rawInput.isEmpty()) {

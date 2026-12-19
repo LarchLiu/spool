@@ -994,4 +994,130 @@ public class MainActivityDSHCommandsTest {
             assertNull(h.get("permissionCatalog"));
         }
     }
+
+    @Test public void planWorkRoutesControlsVsMessagesAndSupportsAttachments() throws Exception {
+        JSONObject planCatalog = new JSONObject(
+                "{backend:'deepseek-harness',modes:[],commandSource:'native',commands:["
+                        + "{name:'plan',aliases:['计划'],kind:'control',scope:'native',description:'Toggle native plan mode',builtin:true,argumentHint:'[off|<message>]',argumentPolicy:'plan'},"
+                        + "{name:'inspect-project',displayName:'Inspect project',kind:'skill',scope:'native',description:'Inspect project health',builtin:false}"
+                        + "]}");
+
+        // Menu displays Plan mode title and [off|<message>] hint across en, zh-CN, and ja locales.
+        String[][] localizedPlan = {
+                {"en", "Plan mode", "/plan [off|<message>] · Turn plan mode on", "Use the native DSH command endpoint for plan mode controls"},
+                {"zh-CN", "计划模式", "/plan [off|<消息>] · 开启计划模式", "请通过 DSH 原生命令入口操作计划模式"},
+                {"ja", "プランモード", "/plan [off|<メッセージ>] · プランモードを有効にする", "DSH のネイティブコマンドからプランモードを操作してください"},
+        };
+        for (String[] localeCase : localizedPlan) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                seed(h, true);
+                h.set("language", localeCase[0]);
+                h.set("ui", new NativeUi(h.activity, false, localeCase[0]));
+                h.set("permissionCatalog", planCatalog);
+                h.call("render"); Shadows.shadowOf(Looper.getMainLooper()).idle();
+                h.composer().input.requestFocus(); h.composer().input.setText("/"); h.call("updateComposer");
+                NativeSlashCommandMenu planRow = options(h).stream().filter(row -> row.title.getText().toString().equals(localeCase[1])).findFirst().orElseThrow();
+                assertEquals(localeCase[0], localeCase[2], planRow.detail.getText().toString());
+                assertEquals(localeCase[0], localeCase[3], NativeText.translate("Use the native DSH command endpoint for plan mode controls", localeCase[0]));
+            }
+        }
+
+        // Non-horizontal whitespace before off is rejected locally to match backend dshValidateControlArgs.
+        for (String badOff : List.of("/plan 　off", "/plan \u000boff", "/plan \u000coff", "/plan\noff")) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                seed(h, true);
+                h.set("permissionCatalog", planCatalog);
+                h.send(badOff);
+                assertEquals(badOff, "Invalid native control command", h.<String>get("goalError"));
+                assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            }
+        }
+
+        // Non-builtin plan control fails closed in validateNativeControl and never accepts attachments.
+        NativeSlashCommand nonBuiltinPlan = NativeSlashCommand.catalog(new JSONArray().put(
+                new JSONObject("{name:'plan',kind:'control',scope:'native',builtin:false,argumentPolicy:'plan'}")), true).get(0);
+        NativeSlashCommand.Input parsedPlan = NativeSlashCommand.parse("/plan test");
+        assertEquals("No matching agent commands", nonBuiltinPlan.validateNativeControl("/plan test", parsedPlan, true));
+        assertFalse(nonBuiltinPlan.runsAsMessage("/plan test", parsedPlan, true));
+
+        // /plan and /plan off without attachments route to /commands.
+        for (String control : List.of("/plan", "/plan off", "/计划 off")) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                seed(h, true);
+                h.set("permissionCatalog", planCatalog);
+                MainActivityGoalTest.ShadowClient.response = response(200, new JSONObject().put("message", "Plan toggled.").put("command_id", "cmd-plan"));
+                h.send(control); complete(h);
+                List<List<String>> writes = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("POST")).toList();
+                assertEquals(control, 1, writes.size());
+                assertEquals(control, "/api/chats/chat-one/commands", writes.get(0).get(1));
+                assertEquals(control, control, new JSONObject(writes.get(0).get(2)).getString("command"));
+            }
+        }
+
+        // /plan <message> and multiline /plan route to /messages.
+        for (String prompt : List.of("/plan design rollout", "/plan\nline 1\nline 2", "/计划 设计方案")) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                seed(h, true);
+                h.set("permissionCatalog", planCatalog);
+                MainActivityGoalTest.ShadowClient.response = response(409, new JSONObject().put("error", "Fixture message inspected"));
+                h.send(prompt); complete(h);
+                List<String> call = MainActivityGoalTest.ShadowClient.calls.get(0);
+                assertEquals(prompt, "/api/chats/chat-one/messages", call.get(1));
+                assertEquals(prompt, prompt, new JSONObject(call.get(2)).getString("message"));
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(v -> v.get(1).endsWith("/commands")));
+            }
+        }
+
+        // Attachments: /plan off rejects with native error; skill rejects with generic error; /plan and /plan <msg> route to /messages.
+        Class<?> attType = Class.forName(MainActivity.class.getName() + "$Attachment");
+        java.lang.reflect.Constructor<?> attCtor = attType.getDeclaredConstructor(String.class, String.class, byte[].class);
+        attCtor.setAccessible(true);
+
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            seed(h, true); h.set("permissionCatalog", planCatalog);
+            Object draft = ReflectionHelpers.callInstanceMethod(h.activity, "draft");
+            ReflectionHelpers.<List<Object>>getField(draft, "files").add(attCtor.newInstance("note.txt", "text/plain", new byte[] {65}));
+            h.send("/plan off");
+            assertEquals("Attachments cannot accompany /plan off.", h.<String>get("goalError"));
+            assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            seed(h, true); h.set("permissionCatalog", planCatalog);
+            Object draft = ReflectionHelpers.callInstanceMethod(h.activity, "draft");
+            ReflectionHelpers.<List<Object>>getField(draft, "files").add(attCtor.newInstance("note.txt", "text/plain", new byte[] {65}));
+            h.send("/inspect-project");
+            assertEquals("Agent commands do not accept attachments", h.<String>get("goalError"));
+            assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+
+        for (String attachedPlan : List.of("/plan", "/plan inspect note")) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                seed(h, true); h.set("permissionCatalog", planCatalog);
+                Object draft = ReflectionHelpers.callInstanceMethod(h.activity, "draft");
+                ReflectionHelpers.<List<Object>>getField(draft, "files").add(attCtor.newInstance("note.txt", "text/plain", new byte[] {65}));
+                MainActivityGoalTest.ShadowClient.response = response(409, new JSONObject().put("error", "Fixture message inspected"));
+                h.send(attachedPlan);
+                assertEquals(attachedPlan, "", h.<String>get("goalError"));
+                complete(h);
+                assertFalse(attachedPlan, MainActivityGoalTest.ShadowClient.calls.isEmpty());
+                List<String> uploadCall = MainActivityGoalTest.ShadowClient.calls.get(0);
+                assertEquals(attachedPlan, "/api/chats/chat-one/messages", uploadCall.get(1));
+                JSONObject uploadBody = new JSONObject(uploadCall.get(2));
+                assertEquals(attachedPlan, attachedPlan, uploadBody.getJSONObject("fields").getString("message"));
+                assertEquals(attachedPlan, "note.txt", uploadBody.getJSONArray("files").getJSONObject(0).getString("name"));
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(v -> v.get(1).endsWith("/commands")));
+            }
+        }
+
+        // Unprepared DSH chat with attachments prompts to prepare rather than rejecting attachments.
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            seed(h, false);
+            Object draft = ReflectionHelpers.callInstanceMethod(h.activity, "draft");
+            ReflectionHelpers.<List<Object>>getField(draft, "files").add(attCtor.newInstance("note.txt", "text/plain", new byte[] {65}));
+            h.send("/plan inspect note");
+            assertEquals("Prepare this chat's Agent before using native commands.", h.<String>get("goalError"));
+            assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+    }
 }

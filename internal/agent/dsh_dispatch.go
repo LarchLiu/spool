@@ -79,7 +79,7 @@ func (r *Runner) DSHCompact(ctx context.Context, q AgentRequest, command string,
 	return r.DSH.Compact(ctx, q, command, started)
 }
 
-func (r *Runner) DSHValidateSkill(ctx context.Context, q AgentRequest, prompt string) error {
+func (r *Runner) DSHValidateSkill(ctx context.Context, q AgentRequest, prompt string, hasAttachments ...bool) error {
 	if r.DSH == nil {
 		return errors.New("DSH adapter is unavailable")
 	}
@@ -88,7 +88,7 @@ func (r *Runner) DSHValidateSkill(ctx context.Context, q AgentRequest, prompt st
 		return err
 	}
 	defer release()
-	return r.DSH.ValidateSkill(ctx, q, prompt)
+	return r.DSH.ValidateSkill(ctx, q, prompt, hasAttachments...)
 }
 func (r *Runner) DSHArchivedSessionIDs(ctx context.Context) ([]string, error) {
 	if r.DSH == nil {

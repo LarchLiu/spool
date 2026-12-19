@@ -576,12 +576,22 @@ func (r *DSHRunner) cancelRunSession(c *dshClient, id string, run *dshActiveRun)
 	goalID := ""
 	var goalBefore *dshGoalView
 	var goalStartSeq int64
+	planMode := false
+	planName := ""
+	planRootRequest := ""
+	planRootID := ""
+	var planStartSeq int64
 	if run != nil {
 		r.mu.Lock()
 		goalMode = run.goalMode
 		goalID = run.goalID
 		goalBefore = run.goalBefore
 		goalStartSeq = run.goalStartSeq
+		planMode = run.planMode
+		planName = run.planName
+		planRootRequest = run.planRootRequest
+		planRootID = run.planRootID
+		planStartSeq = run.planStartSeq
 		r.mu.Unlock()
 	}
 	discoverGoalID := func(goal *dshGoalView) {
@@ -639,6 +649,7 @@ func (r *DSHRunner) cancelRunSession(c *dshClient, id string, run *dshActiveRun)
 		if err := c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
 			return errors.New("DSH cancellation is unconfirmed")
 		}
+		planRecordsRead := false
 		for _, item := range state.Queue {
 			if item.Placement == "context" && item.RPCID == "" {
 				continue
@@ -647,6 +658,7 @@ func (r *DSHRunner) cancelRunSession(c *dshClient, id string, run *dshActiveRun)
 				return errors.New("DSH cancellation is unconfirmed")
 			}
 			isGoalItem := false
+			isPlanRoot := false
 			if run != nil {
 				r.mu.Lock()
 				owned := item.RPCID != "" && run.inputs[item.RPCID] != nil
@@ -654,7 +666,37 @@ func (r *DSHRunner) cancelRunSession(c *dshClient, id string, run *dshActiveRun)
 					isGoalItem = run.goalItems[item.ID]
 					owned = isGoalItem
 				}
+				if !owned && item.RPCID == "" && planMode && planRootID != "" {
+					isPlanRoot = item.ID == planRootID
+					owned = isPlanRoot
+				}
 				r.mu.Unlock()
+				if !owned && item.RPCID == "" && planMode && planRootID == "" {
+					if !planRecordsRead {
+						planRecordsRead = true
+						if records, readErr := dshReadRunRecords(ctx, c, id); readErr == nil {
+							if recoveredID, ok := dshRecoverPlanRootID(records, planStartSeq, planName); ok {
+								planRootID = recoveredID
+								r.mu.Lock()
+								if run.planRootID == "" {
+									run.planRootID = recoveredID
+								}
+								if input := run.inputs[planRootRequest]; input != nil && input.native == "" {
+									input.native = recoveredID
+								}
+								r.mu.Unlock()
+							}
+						}
+					}
+					if planRootID != "" {
+						isPlanRoot = item.ID == planRootID
+						owned = isPlanRoot
+					} else {
+						// Persistent command/run and splice records may not have flushed yet
+						// or a single log read failed; retry on the next poll until ctx expires.
+						continue
+					}
+				}
 				if !owned && item.RPCID == "" && goalMode {
 					// A goal continuation may have been enqueued after live follow exited
 					// or during an unconfirmed commands/execute. Confirm ownership strictly
@@ -714,7 +756,11 @@ func (r *DSHRunner) cancelRunSession(c *dshClient, id string, run *dshActiveRun)
 			err := c.call(ctx, "session/updateQueue", dshArgs(map[string]any{"sessionId": id, "itemId": item.ID, "action": map[string]any{"kind": "remove"}}), &receipt)
 			if err == nil && receipt.Accepted && run != nil && !isGoalItem {
 				r.mu.Lock()
-				if input := run.inputs[item.RPCID]; input != nil && input.state != "consumed" {
+				input := run.inputs[item.RPCID]
+				if isPlanRoot {
+					input = run.inputs[planRootRequest]
+				}
+				if input != nil && input.state != "consumed" {
 					input.native, input.state = item.ID, "removed"
 				}
 				r.mu.Unlock()
@@ -756,6 +802,95 @@ func (r *DSHRunner) cancelRunSession(c *dshClient, id string, run *dshActiveRun)
 		case <-ticker.C:
 		}
 	}
+}
+
+type dshFollowIncoming struct {
+	frame dshFollowFrame
+	err   error
+}
+
+const dshMaxBufferedFollowFrames = 65536
+
+// startDSHFollowReader drains stream.next immediately into a bounded in-memory
+// queue so fast assistant-stream bursts during synchronous commands/execute or
+// confirmation polling cannot fill dshStream.frames and tear down the shared mux.
+func startDSHFollowReader(stream *dshStream) (<-chan dshFollowIncoming, func()) {
+	frames := make(chan dshFollowIncoming, 1)
+	readCtx, stopRead := context.WithCancel(context.Background())
+	var (
+		mu     sync.Mutex
+		cond   = sync.NewCond(&mu)
+		queue  []dshFollowIncoming
+		closed bool
+	)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		defer func() {
+			mu.Lock()
+			closed = true
+			cond.Broadcast()
+			mu.Unlock()
+		}()
+		for {
+			var f dshFollowFrame
+			e := stream.next(readCtx, &f)
+			mu.Lock()
+			if e == nil && len(queue) >= dshMaxBufferedFollowFrames {
+				queue = append(queue, dshFollowIncoming{err: errors.New("DSH live follow buffer exceeded")})
+				mu.Unlock()
+				return
+			}
+			queue = append(queue, dshFollowIncoming{f, e})
+			cond.Signal()
+			mu.Unlock()
+			if e != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for {
+			mu.Lock()
+			for len(queue) == 0 && !closed && readCtx.Err() == nil {
+				cond.Wait()
+			}
+			if readCtx.Err() != nil {
+				mu.Unlock()
+				return
+			}
+			if len(queue) == 0 {
+				mu.Unlock()
+				return
+			}
+			item := queue[0]
+			queue[0] = dshFollowIncoming{}
+			queue = queue[1:]
+			if len(queue) == 0 {
+				queue = nil
+			}
+			mu.Unlock()
+			select {
+			case frames <- item:
+			case <-readCtx.Done():
+				return
+			}
+			if item.err != nil {
+				return
+			}
+		}
+	}()
+	stop := func() {
+		stream.close()
+		stopRead()
+		mu.Lock()
+		cond.Broadcast()
+		mu.Unlock()
+		wg.Wait()
+	}
+	return frames, stop
 }
 
 func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEvent) error) (result AgentResult, runErr error) {
@@ -802,11 +937,9 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	}
 	q.NativeSessionID = id
 	var goalWork *dshLiveGoalWork
+	var planWork *dshLivePlanWork
 	if chatmodel.ParseSlashCommand(q.Prompt) != nil {
-		if len(uploads) != 0 {
-			return result, errors.New("Agent commands do not accept attachments")
-		}
-		goalWork, err = r.resolveLiveSlash(ctx, q, h)
+		goalWork, planWork, err = r.resolveLiveSlash(ctx, q, h, len(uploads) != 0)
 		if err != nil {
 			return result, err
 		}
@@ -839,6 +972,8 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	var run *dshActiveRun
 	if goalWork != nil {
 		run = newDSHGoalRun(q, c, ctx, id)
+	} else if planWork != nil {
+		run = newDSHPlanRun(q, c, ctx, id, requestID, planWork.name, opening.Cursor)
 	} else {
 		run = newDSHActiveRun(q, c, ctx, id, requestID)
 	}
@@ -868,6 +1003,14 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 			cancel()
 			if historyErr == nil {
 				r.mu.Lock()
+				if run.planMode && run.planRootID == "" {
+					if recoveredID, ok := dshRecoverPlanRootID(historyRecords, run.planStartSeq, run.planName); ok {
+						run.planRootID = recoveredID
+						if input := run.inputs[run.planRootRequest]; input != nil && input.native == "" {
+							input.native = recoveredID
+						}
+					}
+				}
 				for _, record := range historyRecords {
 					if record.Event.Seq > runCursor {
 						if e := run.observe(id, record.Event); e != nil {
@@ -924,6 +1067,8 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		result.SteeringEvents = run.inputSettlements(true)
 		r.mu.Unlock()
 	}()
+	frames, stopFollow := startDSHFollowReader(stream)
+	defer stopFollow()
 	goalCommandID := ""
 	if goalWork != nil {
 		goalBefore, goalErr := dshReadGoal(ctx, c, id)
@@ -948,7 +1093,8 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 			execCancel()
 			r.mu.Lock()
 			var remote *dshRemoteError
-			if !errors.As(err, &remote) {
+			var localErr dshLocalRequestError
+			if !errors.As(err, &remote) && !errors.As(err, &localErr) {
 				run.goalUnknownWrite = true
 				run.unknownWrite = true
 			}
@@ -1034,6 +1180,86 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		run.closed = ctx.Err() != nil
 		chat.state.Status = "running"
 		r.mu.Unlock()
+	} else if planWork != nil {
+		submitted, err := dshCommandAttachments(ctx, c, id, uploads)
+		if err != nil {
+			return result, err
+		}
+		if err = q.checkBeforeTranscript(ctx); err != nil {
+			return result, err
+		}
+		attempted = true
+		var execReceipt struct {
+			CommandID string                 `json:"commandId"`
+			Result    dshNativeCommandResult `json:"result"`
+		}
+		execCtx, execCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err = c.call(execCtx, "commands/execute", map[string]any{"agentId": id, "line": planWork.line, "submittedAttachments": submitted}, &execReceipt)
+		if err != nil {
+			execCancel()
+			r.mu.Lock()
+			var remote *dshRemoteError
+			var localErr dshLocalRequestError
+			if !errors.As(err, &remote) && !errors.As(err, &localErr) {
+				run.planUnknownWrite = true
+				run.unknownWrite = true
+				run.inputs[requestID].uncertain = true
+			} else {
+				run.inputs[requestID].state = "rejected"
+			}
+			r.mu.Unlock()
+			return result, err
+		}
+		if !validDSHID(execReceipt.CommandID) || execReceipt.Result.Kind != "success" && execReceipt.Result.Kind != "error" || execReceipt.Result.Kind == "error" && execReceipt.Result.Text == nil || execReceipt.Result.SourceEventSeq != nil && (*execReceipt.Result.SourceEventSeq < 0 || *execReceipt.Result.SourceEventSeq > dshMaxSafeInteger) {
+			execCancel()
+			r.mu.Lock()
+			run.planUnknownWrite = true
+			run.unknownWrite = true
+			run.inputs[requestID].uncertain = true
+			r.mu.Unlock()
+			return result, errors.New("DSH plan command result is unconfirmed; command was not retried")
+		}
+		runSeq, doneSeq, confirmRecords, confirmErr := dshConfirmCommandRecords(execCtx, c, id, opening.Cursor, planWork.name, planWork.line, execReceipt.CommandID, planWork.spec.recordInput, execReceipt.Result)
+		execCancel()
+		if confirmErr != nil {
+			r.mu.Lock()
+			run.planUnknownWrite = true
+			run.unknownWrite = true
+			run.inputs[requestID].uncertain = true
+			r.mu.Unlock()
+			return result, confirmErr
+		}
+		nativeMsgID, confirmErr := dshConfirmPlanWork(confirmRecords, runSeq, doneSeq, execReceipt.Result)
+		if confirmErr != nil {
+			r.mu.Lock()
+			run.planUnknownWrite = true
+			run.unknownWrite = true
+			run.inputs[requestID].uncertain = true
+			r.mu.Unlock()
+			return result, confirmErr
+		}
+		if execReceipt.Result.Kind == "error" {
+			completed = true
+			r.mu.Lock()
+			run.inputs[requestID].state = "rejected"
+			chat.state.Status = "ready"
+			r.mu.Unlock()
+			publicText := dshPublicCommandText(planWork.spec, id, execReceipt.Result)
+			if publicText == "" {
+				publicText = "Plan command failed."
+			}
+			return result, errors.New(publicText)
+		}
+		r.mu.Lock()
+		run.planRootID = nativeMsgID
+		item := run.inputs[requestID]
+		item.native = nativeMsgID
+		if item.state == "submitting" {
+			item.state = "accepted"
+		}
+		run.closed = ctx.Err() != nil
+		chat.state.Status = "running"
+		r.mu.Unlock()
 	} else {
 		content, err := dshPromptContent(ctx, c, id, q.Prompt, uploads)
 		if err != nil {
@@ -1056,7 +1282,8 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		if err != nil {
 			r.mu.Lock()
 			var remote *dshRemoteError
-			if !errors.As(err, &remote) {
+			var localErr dshLocalRequestError
+			if !errors.As(err, &remote) && !errors.As(err, &localErr) {
 				run.unknownWrite = true
 				run.inputs[requestID].uncertain = true
 			} else {
@@ -1080,30 +1307,6 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		r.mu.Unlock()
 	}
 	// 一个读取者维护持久事件顺序；状态采样只用于确认队列与运行都已结束。
-	type incoming struct {
-		frame dshFollowFrame
-		err   error
-	}
-	frames := make(chan incoming, 1)
-	readCtx, stopRead := context.WithCancel(ctx)
-	defer stopRead()
-	readDone := make(chan struct{})
-	go func() {
-		defer close(readDone)
-		for {
-			var f dshFollowFrame
-			e := stream.next(readCtx, &f)
-			select {
-			case frames <- incoming{f, e}:
-			case <-readCtx.Done():
-				return
-			}
-			if e != nil {
-				return
-			}
-		}
-	}()
-	defer func() { stopRead(); <-readDone }()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	cursor := opening.Cursor
@@ -1206,6 +1409,10 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 					observed = run.inputs[requestID].state == "consumed"
 				}
 				goalFirstTurn := run.goalFirstTurn
+				planRootTurn := ""
+				if planWork != nil {
+					planRootTurn = run.inputs[requestID].turn
+				}
 				settlements := run.settlements()
 				r.mu.Unlock()
 				if err != nil {
@@ -1228,6 +1435,8 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 					if observed && result.TurnID == "" {
 						if goalWork != nil {
 							result.TurnID = goalFirstTurn
+						} else if planWork != nil {
+							result.TurnID = planRootTurn
 						} else {
 							for _, part := range parts {
 								if part.ClientMessageID == requestID {

@@ -18,7 +18,7 @@ import (
 type dshCommandRunner interface {
 	DSHCommands(context.Context, agent.AgentRequest) ([]chatmodel.SlashCommand, bool, error)
 	DSHCommand(context.Context, agent.AgentRequest, string) (agent.DSHCommandResult, error)
-	DSHValidateSkill(context.Context, agent.AgentRequest, string) error
+	DSHValidateSkill(context.Context, agent.AgentRequest, string, ...bool) error
 }
 
 func (a *App) dshCommandChat(chat chatmodel.Session) bool {
@@ -290,9 +290,6 @@ func (a *App) validateDSHSkill(ctx context.Context, chat chatmodel.Session, inpu
 	if chatmodel.ParseSlashCommand(input.Message) == nil {
 		return nil
 	}
-	if len(input.files) != 0 {
-		return agentInputError{err: errors.New("Agent commands do not accept attachments")}
-	}
 	runner, ok := a.store.dshRunner().(dshCommandRunner)
 	if !ok || chat.NativeSessionID == "" {
 		return agentInputError{err: errors.New("Prepare DeepSeek Harness before using native Skills")}
@@ -306,13 +303,18 @@ func (a *App) validateDSHSkill(ctx context.Context, chat chatmodel.Session, inpu
 	if err := request.BeforeTranscript(ctx); err != nil {
 		return agentInputError{err: errors.New("Conversation access denied")}
 	}
-	if err := runner.DSHValidateSkill(ctx, request, input.Message); err != nil {
+	if err := runner.DSHValidateSkill(ctx, request, input.Message, len(input.files) != 0); err != nil {
 		if errors.Is(err, agent.ErrDSHCommandRejected) {
-			if strings.Contains(err.Error(), agent.DSHGoalEditRequiresObjective) {
-				return agentInputError{err: errors.New(agent.DSHGoalEditRequiresObjective)}
-			}
-			if strings.Contains(err.Error(), agent.DSHGoalControlUseEndpoint) {
-				return agentInputError{err: errors.New(agent.DSHGoalControlUseEndpoint)}
+			for _, message := range []string{
+				agent.DSHGoalEditRequiresObjective,
+				agent.DSHGoalControlUseEndpoint,
+				agent.DSHPlanOffNoAttachments,
+				agent.DSHPlanControlUseEndpoint,
+				agent.DSHPlanAttachmentsUnsupported,
+			} {
+				if strings.Contains(err.Error(), message) {
+					return agentInputError{err: errors.New(message)}
+				}
 			}
 		}
 		return agentInputError{err: errors.New("DeepSeek Harness command or Skill is unavailable")}

@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"sync"
 	"testing"
@@ -25,12 +26,15 @@ func (r *workspaceGoalRunner) DSHCommands(ctx context.Context, q agent.AgentRequ
 	return append(commands, chatmodel.SlashCommand{Name: "native-goal", DisplayName: "Goal", Description: "Set or view the goal for a long-running task", Kind: "control", Scope: "native", Builtin: true, ArgumentPolicy: "goal", ArgumentHint: "[<objective>|clear|edit <objective>|pause|resume]", ExecutionMode: "operation"}), true, err
 }
 
-func (r *workspaceGoalRunner) DSHValidateSkill(ctx context.Context, q agent.AgentRequest, message string) error {
+func (r *workspaceGoalRunner) DSHValidateSkill(ctx context.Context, q agent.AgentRequest, message string, hasAttachments ...bool) error {
+	if len(hasAttachments) > 0 && hasAttachments[0] {
+		return fmt.Errorf("%w: %s", agent.ErrDSHCommandRejected, agent.DSHPlanAttachmentsUnsupported)
+	}
 	slash := chatmodel.ParseSlashCommand(message)
 	if slash != nil && slash.Name == "native-goal" {
 		return agent.ValidateDSHGoalWork(message)
 	}
-	return r.workspaceDSHCommandRunner.DSHValidateSkill(ctx, q, message)
+	return r.workspaceDSHCommandRunner.DSHValidateSkill(ctx, q, message, hasAttachments...)
 }
 func (r *workspaceGoalRunner) DSHGoal(ctx context.Context, q agent.AgentRequest, line string, started func()) (agent.DSHCommandResult, error) {
 	if err := q.BeforeTranscript(ctx); err != nil {

@@ -7104,12 +7104,14 @@ public final class MainActivity extends Activity {
         String wikiError = "deepseek-harness".equals(backend) ? "" : NativeWikiCommands.error(submitted.text);
         if (!wikiError.isEmpty()) { goalError = ui.t(wikiError); updateComposer(); return; }
         NativeSlashCommand definition = slash == null ? null : NativeSlashCommand.find(NativeSlashCommand.catalog(agentCommands(), "deepseek-harness".equals(backend)), slash.name);
-        if (slash != null && !submitted.files.isEmpty()) {
-            goalError = ui.t("Agent commands do not accept attachments"); updateComposer(); return;
-        }
         if (slash != null && definition == null) {
             String unavailable = commandCatalogMessage();
             goalError = unavailable.isEmpty() ? ui.t("No matching agent commands") : unavailable; updateComposer(); return;
+        }
+        boolean dshPlanControl = "deepseek-harness".equals(backend) && definition != null
+                && definition.isNativeControl() && !definition.operation() && "plan".equals(definition.argumentPolicy);
+        if (slash != null && !submitted.files.isEmpty() && !dshPlanControl) {
+            goalError = ui.t("Agent commands do not accept attachments"); updateComposer(); return;
         }
         if (command != null) {
             String issue = command.validationError(!submitted.files.isEmpty());
@@ -7117,11 +7119,12 @@ public final class MainActivity extends Activity {
             if (!command.action.equals("set")) { runGoalControl(command.action, submitted); return; }
         }
         if ("deepseek-harness".equals(backend) && definition != null && definition.kind.equals("control")) {
-            String issue = definition.validateNativeControl(submitted.text, slash);
+            boolean hasAttachments = !submitted.files.isEmpty();
+            String issue = definition.validateNativeControl(submitted.text, slash, hasAttachments);
             if (!issue.isEmpty()) {
                 goalError = ui.t(issue); updateComposer(); return;
             }
-            if (!definition.runsAsMessage(submitted.text, slash)) {
+            if (!definition.runsAsMessage(submitted.text, slash, hasAttachments)) {
                 runAgentControl(submitted.text, submitted); return;
             }
         }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -243,9 +244,12 @@ func (r *workspaceDSHCommandRunner) DSHCommand(ctx context.Context, q agent.Agen
 	return agent.DSHCommandResult{Text: "Native plan mode changed", CommandID: "native-command:1"}, nil
 }
 
-func (r *workspaceDSHCommandRunner) DSHValidateSkill(ctx context.Context, q agent.AgentRequest, prompt string) error {
+func (r *workspaceDSHCommandRunner) DSHValidateSkill(ctx context.Context, q agent.AgentRequest, prompt string, hasAttachments ...bool) error {
 	if err := q.BeforeTranscript(ctx); err != nil {
 		return err
+	}
+	if len(hasAttachments) > 0 && hasAttachments[0] {
+		return fmt.Errorf("%w: %s", agent.ErrDSHCommandRejected, agent.DSHPlanAttachmentsUnsupported)
 	}
 	slash := chatmodel.ParseSlashCommand(prompt)
 	if slash == nil || slash.Name != "summarize" {

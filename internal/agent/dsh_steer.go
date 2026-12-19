@@ -40,6 +40,14 @@ type dshActiveRun struct {
 	goalItems        map[string]bool
 	goalTurns        map[string]bool
 	goalUnknownWrite bool
+
+	// Owned native /plan <message> work tracking.
+	planMode         bool
+	planName         string
+	planStartSeq     int64
+	planRootRequest  string
+	planRootID       string
+	planUnknownWrite bool
 }
 
 type dshRunInput struct {
@@ -80,6 +88,31 @@ func newDSHGoalRun(q AgentRequest, c *dshClient, ctx context.Context, session st
 		goalMode:  true,
 		goalItems: map[string]bool{},
 		goalTurns: map[string]bool{}}
+}
+
+func newDSHPlanRun(q AgentRequest, c *dshClient, ctx context.Context, session, request, planName string, startSeq int64) *dshActiveRun {
+	return &dshActiveRun{turn: q.TurnID, session: session, client: c, ctx: ctx,
+		inputs:          map[string]*dshRunInput{request: {request: request, state: "submitting"}},
+		order:           []string{request},
+		queues:          map[string][]dshMessage{"next-step": {}, "next-turn": {}},
+		ended:           map[string]chatmodel.SessionStatus{},
+		planMode:        true,
+		planName:        planName,
+		planStartSeq:    startSeq,
+		planRootRequest: request}
+}
+
+func (run *dshActiveRun) inputForMessage(message dshMessage) *dshRunInput {
+	if message.Source.Kind != "user" {
+		return nil
+	}
+	if message.Source.RPCID != "" {
+		return run.inputs[message.Source.RPCID]
+	}
+	if run.planMode && run.planRootID != "" && message.ID == run.planRootID {
+		return run.inputs[run.planRootRequest]
+	}
+	return nil
 }
 
 // Steer only admits plain input to an existing ordinary Run. Commands and
@@ -153,12 +186,13 @@ func (r *DSHRunner) Steer(ctx context.Context, q SteerRequest) error {
 		defer r.mu.Unlock()
 		item := run.inputs[request]
 		var remote *dshRemoteError
+		var localErr dshLocalRequestError
 		switch {
 		case e == nil && receipt.Accepted:
 			if item.state == "submitting" {
 				item.state = "accepted"
 			}
-		case errors.As(e, &remote), e == nil:
+		case errors.As(e, &remote), errors.As(e, &localErr), e == nil:
 			if item.state == "submitting" {
 				item.state = "rejected"
 			}
@@ -211,7 +245,7 @@ func (run *dshActiveRun) observe(session string, event dshEvent) error {
 			return errors.New("DSH inbox splice identity is incomplete")
 		}
 		for _, message := range queue[data.Start : data.Start+data.Removed] {
-			item := run.inputs[message.Source.RPCID]
+			item := run.inputForMessage(message)
 			if item == nil || item.state == "consumed" {
 				continue
 			}
@@ -232,7 +266,7 @@ func (run *dshActiveRun) observe(session string, event dshEvent) error {
 			if run.goalID != "" && message.Source.Kind == "goal" && message.Source.GoalID == run.goalID && validDSHID(message.ID) {
 				run.goalItems[message.ID] = true
 			}
-			if item := run.inputs[message.Source.RPCID]; item != nil && message.Source.Kind == "user" {
+			if item := run.inputForMessage(message); item != nil {
 				if item.native != "" && item.native != message.ID {
 					return errors.New("DSH input changed native identity")
 				}
@@ -275,8 +309,8 @@ func (run *dshActiveRun) observe(session string, event dshEvent) error {
 			}
 			return nil
 		}
-		item := run.inputs[message.Source.RPCID]
-		if item == nil || message.Source.Kind != "user" {
+		item := run.inputForMessage(message)
+		if item == nil {
 			return nil
 		}
 		if run.current == "" || !validDSHID(message.ID) || item.native != "" && item.native != message.ID {
@@ -295,7 +329,7 @@ func (run *dshActiveRun) observe(session string, event dshEvent) error {
 			run.ownedOrder = append(run.ownedOrder, run.current)
 		}
 	}
-	run.unknownWrite = run.goalUnknownWrite
+	run.unknownWrite = run.goalUnknownWrite || run.planUnknownWrite
 	for _, item := range run.inputs {
 		run.unknownWrite = run.unknownWrite || item.uncertain
 	}

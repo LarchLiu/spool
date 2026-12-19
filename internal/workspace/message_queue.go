@@ -129,12 +129,12 @@ func (a *App) queueWhileRunningContext(ctx context.Context, chat chatmodel.Sessi
 		return true, err
 	}
 	command := runningMessageIsCommand(input.Message)
-	if command && len(input.files) > 0 {
+	if command && len(input.files) > 0 && chat.Backend != chatmodel.BackendDSH {
 		return true, fmt.Errorf("Agent commands do not accept attachments")
 	}
 	available := false
 	if command {
-		_, err := a.queuedSlashCommand(ctx, chat, input.Message)
+		_, err := a.queuedSlashCommand(ctx, chat, input.Message, len(input.files) > 0)
 		available = err == nil
 		if input.Delivery == "" {
 			input.Delivery = "queue"
@@ -176,17 +176,17 @@ func (a *App) queueWhileRunningContext(ctx context.Context, chat chatmodel.Sessi
 	return true, nil
 }
 
-// queuedCommand 只读取命令文本，不提前取走队列项，
+// queuedCommand 只读取命令文本和附件标记，不提前取走队列项，
 // 避免目录发现期间当前回合结束后漏发这条消息。
-func (a *App) queuedCommand(chatID, id string) string {
+func (a *App) queuedCommand(chatID, id string) (string, bool) {
 	a.queueMu.Lock()
 	defer a.queueMu.Unlock()
 	for _, entry := range a.queues[chatID] {
 		if entry.id == id {
-			return entry.input.Message
+			return entry.input.Message, len(entry.input.files) > 0
 		}
 	}
-	return ""
+	return "", false
 }
 
 // takeQueued removes one message by ID, or the oldest deliverable entry.
@@ -808,7 +808,7 @@ func queuedCommandAdmissionError(err error) error {
 // 只有当前服务端与提供方目录能够确认真实命令是否可排队。
 // 保留原 token（包括别名），在空闲边界按最新资源重新解析；
 // 客户端会话操作和 MCP 配置入口不属于原生执行命令。
-func (a *App) queuedSlashCommand(ctx context.Context, chat chatmodel.Session, prompt string) (chatmodel.SlashCommand, error) {
+func (a *App) queuedSlashCommand(ctx context.Context, chat chatmodel.Session, prompt string, hasAttachments ...bool) (chatmodel.SlashCommand, error) {
 	unavailable := func() (chatmodel.SlashCommand, error) {
 		return chatmodel.SlashCommand{}, errQueuedCommandUnavailable
 	}
@@ -817,10 +817,14 @@ func (a *App) queuedSlashCommand(ctx context.Context, chat chatmodel.Session, pr
 		return unavailable()
 	}
 	if chat.Backend == chatmodel.BackendDSH {
-		if err := a.validateDSHInput(chat, messageInput{Message: prompt}, chatmodel.CodexOptions{}, ctx); err != nil {
+		input := messageInput{Message: prompt}
+		if len(hasAttachments) > 0 && hasAttachments[0] {
+			input.files = []uploadedAttachment{{}}
+		}
+		if err := a.validateDSHInput(chat, input, chatmodel.CodexOptions{}, ctx); err != nil {
 			return unavailable()
 		}
-		// DSH 控制不能经排队消息进入 CLI；已验证 Skill 仍走正常原生回合。
+		// DSH 控制不能经排队消息进入 CLI；已验证 Skill、/goal 或 /plan 长工作仍走正常原生回合。
 		return chatmodel.SlashCommand{Name: slash.Name, Kind: "skill", Scope: "native"}, nil
 	}
 	catalog, err := a.permissionCatalog(ctx, chat)
@@ -948,10 +952,10 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 		}
 		respond()
 	case "steer":
-		prompt := a.queuedCommand(chat.ID, input.ID)
+		prompt, hasFiles := a.queuedCommand(chat.ID, input.ID)
 		command := runningMessageIsCommand(prompt)
 		if command {
-			if _, err := a.queuedSlashCommand(r.Context(), chat, prompt); err != nil {
+			if _, err := a.queuedSlashCommand(r.Context(), chat, prompt, hasFiles); err != nil {
 				apiError(w, 409, err.Error())
 				return
 			}

@@ -1495,12 +1495,12 @@ func (a *App) startMessageWithQueue(chat chatmodel.Session, input messageInput, 
 				return queuedCommandAdmissionError(err)
 			}
 		}
-		if len(input.files) > 0 {
+		if len(input.files) > 0 && chat.Backend != chatmodel.BackendDSH {
 			return queuedCommandAdmissionError(fmt.Errorf("Agent commands do not accept attachments"))
 		}
 		// 目录发现不持有 turnMu；原生控制不能伪造模型回合，
 		// 但带任务的 plan、goal set 和 prompt/Skill 仍走真实回合。
-		command, err := a.queuedSlashCommand(context.Background(), chat, input.Message)
+		command, err := a.queuedSlashCommand(context.Background(), chat, input.Message, len(input.files) > 0)
 		if err != nil {
 			return err
 		}

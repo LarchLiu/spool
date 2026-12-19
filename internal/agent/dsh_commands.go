@@ -28,6 +28,7 @@ const (
 	dshCommandCacheLimit    = 128
 
 	dshArgPolicyOptionalOff   = "optional_off"
+	dshArgPolicyPlan          = "plan"
 	dshArgPolicyOptionalToken = "optional_token"
 	dshArgPolicyRequiredText  = "required_text"
 )
@@ -76,8 +77,8 @@ var dshVerifiedCommands = []dshCommandSpec{
 	},
 	{
 		definitionID:   dshPlanDefinition,
-		argumentHint:   "[off]",
-		argumentPolicy: dshArgPolicyOptionalOff,
+		argumentHint:   "[off|<message>]",
+		argumentPolicy: dshArgPolicyPlan,
 		aliases:        []string{"plan", "计划"},
 		recordInput:    true,
 	},
@@ -115,6 +116,14 @@ type dshCommandDescriptor struct {
 		Hint        string          `json:"hint"`
 		Attachments json.RawMessage `json:"attachments,omitempty"`
 	} `json:"input,omitempty"`
+}
+
+func (d dshCommandDescriptor) acceptsAttachments() bool {
+	if d.Input == nil || len(d.Input.Attachments) == 0 {
+		return false
+	}
+	var allowed bool
+	return json.Unmarshal(d.Input.Attachments, &allowed) == nil && allowed
 }
 
 type dshSkillDescriptor struct {
@@ -545,7 +554,8 @@ func dshGoalWorkLine(line string, descriptors []dshCommandDescriptor, skills []d
 	return "/" + descriptor.Name + rawInput, descriptor.Name, spec, cmd, nil
 }
 
-func dshValidateSkillPrompt(prompt string, descriptors []dshCommandDescriptor, skills []dshSkillDescriptor) error {
+func dshValidateSkillPrompt(prompt string, descriptors []dshCommandDescriptor, skills []dshSkillDescriptor, hasAttachments ...bool) error {
+	withAttachments := len(hasAttachments) > 0 && hasAttachments[0]
 	input := chatmodel.ParseSlashCommand(prompt)
 	if input == nil {
 		return nil
@@ -555,11 +565,21 @@ func dshValidateSkillPrompt(prompt string, descriptors []dshCommandDescriptor, s
 		return err
 	}
 	if command != nil {
+		if command.DefinitionID == dshPlanDefinition {
+			_, _, _, _, planErr := dshPlanWorkLine(prompt, withAttachments, descriptors, skills)
+			return planErr
+		}
+		if withAttachments {
+			return fmt.Errorf("%w: %s", ErrDSHCommandRejected, DSHPlanAttachmentsUnsupported)
+		}
 		if command.DefinitionID == dshGoalDefinition {
 			_, _, _, _, goalErr := dshGoalWorkLine(prompt, descriptors, skills)
 			return goalErr
 		}
 		return errors.New("DSH slash command is not an unambiguous native Skill")
+	}
+	if withAttachments {
+		return fmt.Errorf("%w: %s", ErrDSHCommandRejected, DSHPlanAttachmentsUnsupported)
 	}
 	if !dshSkillName.MatchString(input.Name) || dshReservedSkill(input.Name) {
 		return errors.New("DSH requires an unreserved native kebab-case Skill name")
@@ -572,7 +592,8 @@ func dshValidateSkillPrompt(prompt string, descriptors []dshCommandDescriptor, s
 	return errors.New("DSH native Skill is unknown or no longer available")
 }
 
-func (r *DSHRunner) ValidateSkill(ctx context.Context, q AgentRequest, prompt string) error {
+func (r *DSHRunner) ValidateSkill(ctx context.Context, q AgentRequest, prompt string, hasAttachments ...bool) error {
+	withAttachments := len(hasAttachments) > 0 && hasAttachments[0] || len(q.Files) != 0 || len(q.Attachments) != 0
 	if chatmodel.ParseSlashCommand(prompt) == nil {
 		return q.checkBeforeTranscript(ctx)
 	}
@@ -598,11 +619,13 @@ func (r *DSHRunner) ValidateSkill(ctx context.Context, q AgentRequest, prompt st
 	}
 	descriptors := r.cachedCommands(scope)
 	if descriptors == nil {
-		if err := dshValidateSkillPrompt(prompt, nil, skills); err == nil {
-			return nil
+		if !withAttachments {
+			if err := dshValidateSkillPrompt(prompt, nil, skills, false); err == nil {
+				return nil
+			}
 		}
 		input := chatmodel.ParseSlashCommand(prompt)
-		if input != nil && dshNativeCommandName.MatchString(input.Name) && (input.Name == "goal" || !dshReservedSkill(input.Name)) {
+		if input != nil && (input.Name == "goal" || input.Name == "plan" || input.Name == "计划" || dshNativeCommandName.MatchString(input.Name) && !dshReservedSkill(input.Name)) {
 			descriptors, err = r.refreshCommands(lease.ctx, q, lease.host)
 			if err != nil {
 				return err
@@ -612,7 +635,7 @@ func (r *DSHRunner) ValidateSkill(ctx context.Context, q AgentRequest, prompt st
 			}
 		}
 	}
-	return dshValidateSkillPrompt(prompt, descriptors, skills)
+	return dshValidateSkillPrompt(prompt, descriptors, skills, withAttachments)
 }
 
 type dshLiveGoalWork struct {
@@ -622,55 +645,65 @@ type dshLiveGoalWork struct {
 	cmd  dshGoalCommand
 }
 
-func (r *DSHRunner) resolveLiveSlash(ctx context.Context, q AgentRequest, h *dshHost) (*dshLiveGoalWork, error) {
+func (r *DSHRunner) resolveLiveSlash(ctx context.Context, q AgentRequest, h *dshHost, hasAttachments bool) (*dshLiveGoalWork, *dshLivePlanWork, error) {
 	cwd, err := WorkingDirectory(q.WorkingDirectory)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	descriptors, err := r.refreshCommands(ctx, q, h)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	skills, err := dshReadSkills(ctx, h.client, q.NativeSessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var goalWork *dshLiveGoalWork
+	var planWork *dshLivePlanWork
 	if input := chatmodel.ParseSlashCommand(q.Prompt); input != nil {
 		command, resolveErr := dshResolveCommand(descriptors, input.Name)
 		if resolveErr != nil {
-			return nil, resolveErr
+			return nil, nil, resolveErr
 		}
-		if command != nil && command.DefinitionID == dshGoalDefinition {
+		if command != nil && command.DefinitionID == dshPlanDefinition {
+			line, name, spec, cmd, planErr := dshPlanWorkLine(q.Prompt, hasAttachments, descriptors, skills)
+			if planErr != nil {
+				return nil, nil, planErr
+			}
+			planWork = &dshLivePlanWork{line: line, name: name, spec: spec, cmd: cmd}
+		} else if command != nil && command.DefinitionID == dshGoalDefinition {
+			if hasAttachments {
+				return nil, nil, fmt.Errorf("%w: %s", ErrDSHCommandRejected, DSHPlanAttachmentsUnsupported)
+			}
 			line, name, spec, cmd, goalErr := dshGoalWorkLine(q.Prompt, descriptors, skills)
 			if goalErr != nil {
-				return nil, goalErr
+				return nil, nil, goalErr
 			}
 			goalWork = &dshLiveGoalWork{line: line, name: name, spec: spec, cmd: cmd}
-		} else if err := dshValidateSkillPrompt(q.Prompt, descriptors, skills); err != nil {
-			return nil, err
+		} else if err := dshValidateSkillPrompt(q.Prompt, descriptors, skills, hasAttachments); err != nil {
+			return nil, nil, err
 		}
 	}
 	if _, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := dshCommandIdle(ctx, h.client, q.NativeSessionID, true); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := q.checkBeforeTranscript(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := r.metadataHostCheck(h)(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return goalWork, nil
+	return goalWork, planWork, nil
 }
 
 func (r *DSHRunner) validateLiveSkill(ctx context.Context, q AgentRequest, h *dshHost) error {
-	_, err := r.resolveLiveSlash(ctx, q, h)
+	_, _, err := r.resolveLiveSlash(ctx, q, h, len(q.Files) != 0 || len(q.Attachments) != 0)
 	return err
 }
 
@@ -690,7 +723,7 @@ func dshValidateControlArgs(spec dshCommandSpec, rawInput string) (bool, error) 
 			return false, fmt.Errorf("%w: DSH compact accepts no arguments", ErrDSHCommandRejected)
 		}
 		return false, nil
-	case dshArgPolicyOptionalOff:
+	case dshArgPolicyOptionalOff, dshArgPolicyPlan:
 		if strings.ContainsAny(rawInput, "\r\n") {
 			return false, fmt.Errorf("%w: DSH supports only /plan or /plan off without attachments", ErrDSHCommandRejected)
 		}

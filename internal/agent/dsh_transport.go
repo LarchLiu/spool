@@ -36,6 +36,12 @@ type dshRemoteError struct {
 
 func (e *dshRemoteError) Error() string { return "DSH " + e.Code + ": " + e.Message }
 
+// dshLocalRequestError 表示在发出任何 HTTP 字节前的本地序列化或体积校验失败，不可能产生远端写入。
+type dshLocalRequestError struct{ err error }
+
+func (e dshLocalRequestError) Error() string { return e.err.Error() }
+func (e dshLocalRequestError) Unwrap() error { return e.err }
+
 type dshWireFrame struct {
 	Type     string          `json:"type"`
 	StreamID string          `json:"streamId"`
@@ -227,10 +233,14 @@ func (c *dshClient) callWithTimeout(ctx context.Context, method string, args any
 	id := strconv.FormatUint(c.seq.Add(1), 10)
 	body, err := json.Marshal(map[string]any{"type": "client-request", "rpcId": id, "method": method, "payload": map[string]any{"args": args}})
 	if err != nil {
-		return err
+		return dshLocalRequestError{err: err}
 	}
-	if len(body) > dshMaxMessage {
-		return errors.New("DSH request is too large")
+	requestLimit := dshMaxMessage
+	if method == "commands/execute" {
+		requestLimit = dshMaxCommandRequest
+	}
+	if len(body) > requestLimit {
+		return dshLocalRequestError{err: errors.New("DSH request is too large")}
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -239,7 +249,7 @@ func (c *dshClient) callWithTimeout(ctx context.Context, method string, args any
 	endpoint := c.origin.ResolveReference(&url.URL{Path: "/api/" + method})
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, endpoint.String(), bytes.NewReader(body))
 	if err != nil {
-		return err
+		return dshLocalRequestError{err: err}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)

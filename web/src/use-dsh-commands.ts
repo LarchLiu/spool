@@ -12,7 +12,7 @@ export function canReadDSHCommands(chat: Chat | null | undefined, backend: Backe
 }
 
 const reservedSkills = new Set(["wiki", "mcp", "mcps", "goal", "plan"]);
-const supportedPolicies = new Set(["none", "optional_off", "optional_token", "required_text", "goal_control", "goal"]);
+const supportedPolicies = new Set(["none", "optional_off", "plan", "optional_token", "required_text", "goal_control", "goal"]);
 const supportedExecution = (command: AgentCommand) => command.executionMode === undefined && !["none", "goal_control", "goal"].includes(command.argumentPolicy || "") ||
   command.executionMode === "operation" && nativeControl(command) && ["none", "goal_control", "goal"].includes(command.argumentPolicy || "");
 const nativeControl = (command: AgentCommand) => command.kind === "control" && command.scope === "native" && command.builtin === true;
@@ -28,16 +28,35 @@ export function dshCatalogCommands(catalog: PermissionCatalog | undefined, capab
 export function dshCommandAction(message: string, commands: AgentCommand[], attachments = false) {
   const slash = parseSlashCommand(message);
   if (!slash) return { kind: "message" as const };
-  if (attachments) return { kind: "error" as const, error: "Agent commands do not accept attachments" as const };
   const matches = commands.filter(command => command.name === slash.name || command.aliases?.includes(slash.name));
   const definition = matches.length === 1 ? findSlashCommand(commands, slash.name) : undefined;
-  if (!definition) return { kind: "error" as const, error: "No matching agent commands" as const };
+  if (!definition) {
+    return { kind: "error" as const, error: "No matching agent commands" as const };
+  }
   if (!supportedExecution(definition)) return { kind: "error" as const, error: "This command's execution mode is unsupported." as const };
   if (definition.kind === "control") {
     if (!nativeControl(definition)) return { kind: "error" as const, error: "No matching agent commands" as const };
     const trimmed = message.trim();
     const rawInput = trimmed.slice(slash.name.length + 1);
     const policy = definition.argumentPolicy ?? "optional_off";
+    if (policy === "plan") {
+      if (rawInput !== "" && !/^[ \t\r\n]/.test(rawInput))
+        return { kind: "error" as const, error: "Invalid native control command" as const };
+      if (slash.arguments === "off") {
+        if (attachments) return { kind: "error" as const, error: "Attachments cannot accompany /plan off." as const };
+        if (rawInput === "" || (rawInput[0] !== " " && rawInput[0] !== "\t") || rawInput.replace(/^[ \t]+/, "") !== "off")
+          return { kind: "error" as const, error: "Invalid native control command" as const };
+        return { kind: "control" as const, command: message };
+      }
+      if (slash.arguments === "") {
+        if (attachments) return { kind: "message" as const };
+        if (rawInput !== "" && ((rawInput[0] !== " " && rawInput[0] !== "\t") || rawInput.replace(/^[ \t]+/, "") !== ""))
+          return { kind: "error" as const, error: "Invalid native control command" as const };
+        return { kind: "control" as const, command: message };
+      }
+      return { kind: "message" as const };
+    }
+    if (attachments) return { kind: "error" as const, error: "Agent commands do not accept attachments" as const };
     if (policy === "goal") {
       if (definition.executionMode !== "operation") return { kind: "error" as const, error: "This command's execution mode is unsupported." as const };
       if (rawInput !== "" && !/^[ \t\r\n]/.test(rawInput))
@@ -86,6 +105,7 @@ export function dshCommandAction(message: string, commands: AgentCommand[], atta
     }
     return { kind: "error" as const, error: "This command's argument policy is unsupported." as const };
   }
+  if (attachments) return { kind: "error" as const, error: "Agent commands do not accept attachments" as const };
   return nativeSkill(definition)
     ? { kind: "message" as const }
     : { kind: "error" as const, error: "No matching agent commands" as const };

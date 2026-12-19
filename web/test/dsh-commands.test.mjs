@@ -620,3 +620,72 @@ test("compact names, descriptions, operation states and unverified terminal noti
     assert.equal(dshResultNotices([legacy], t)[0], legacy);
   }
 });
+
+test("native /plan with policy=plan routes controls vs messages, supports attachments, and localizes hint", async context => {
+  const { dshCommandAction, dshCatalogCommands, readDSHCommands } = await client(context);
+  const planWork = {
+    name: "plan",
+    aliases: ["计划"],
+    description: "Toggle plan mode",
+    argumentHint: "[off|<message>]",
+    argumentPolicy: "plan",
+    kind: "control",
+    scope: "native",
+    builtin: true,
+  };
+  const goalWork = {
+    name: "goal",
+    displayName: "Goal",
+    description: "Goal",
+    argumentHint: "[<objective>|clear|edit <objective>|pause|resume]",
+    argumentPolicy: "goal",
+    executionMode: "operation",
+    kind: "control",
+    scope: "native",
+    builtin: true,
+  };
+  const catalog = { backend: "deepseek-harness", commandSource: "native", modes: [], commands: [planWork, goalWork, skill], commands_ready: true };
+  let accepted = null;
+  await readDSHCommands("proj", "chat", new AbortController().signal, () => true, value => { accepted = value; }, async () => catalog);
+  assert.deepEqual(accepted, catalog);
+  const visible = dshCatalogCommands(catalog, { commands: true, native_skills: true });
+  assert.equal(visible.length, 3);
+
+  // Controls without attachments
+  assert.deepEqual(dshCommandAction("/plan", visible, false), { kind: "control", command: "/plan" });
+  assert.deepEqual(dshCommandAction("/plan off", visible, false), { kind: "control", command: "/plan off" });
+  assert.deepEqual(dshCommandAction("/计划 off", visible, false), { kind: "control", command: "/计划 off" });
+
+  // Message work with and without attachments
+  assert.deepEqual(dshCommandAction("/plan design rollout", visible, false), { kind: "message" });
+  assert.deepEqual(dshCommandAction("/plan\nmultiline\nplan", visible, false), { kind: "message" });
+  assert.deepEqual(dshCommandAction("/plan design rollout", visible, true), { kind: "message" });
+  assert.deepEqual(dshCommandAction("/plan", visible, true), { kind: "message" });
+  assert.deepEqual(dshCommandAction("/计划 设计方案", visible, true), { kind: "message" });
+  assert.deepEqual(dshCommandAction("/plan OFF", visible, false), { kind: "message" });
+
+  // Non-horizontal whitespace before off must be rejected consistently with backend dshValidateControlArgs
+  for (const badOff of ["/plan 　off", "/plan \voff", "/plan \foff", "/plan\noff"]) {
+    assert.deepEqual(dshCommandAction(badOff, visible, false), { kind: "error", error: "Invalid native control command" });
+  }
+
+  // Empty/unmatched catalog with attachments should report missing command instead of misleading attachment error
+  assert.deepEqual(dshCommandAction("/plan inspect", [], true), { kind: "error", error: "No matching agent commands" });
+
+  // Attachment rejections
+  assert.deepEqual(dshCommandAction("/plan off", visible, true), { kind: "error", error: "Attachments cannot accompany /plan off." });
+  assert.deepEqual(dshCommandAction("/计划 off", visible, true), { kind: "error", error: "Attachments cannot accompany /plan off." });
+  assert.deepEqual(dshCommandAction("/goal ship it", visible, true), { kind: "error", error: "Agent commands do not accept attachments" });
+  assert.deepEqual(dshCommandAction("/inspect-project", visible, true), { kind: "error", error: "Agent commands do not accept attachments" });
+
+  // Menu renders localized plan title and [off|<message>] hint
+  for (const [locale, title, hint] of [
+    ["en", "Plan mode", "[off|<message>]"],
+    ["zh-CN", "计划模式", "[off|<消息>]"],
+    ["ja", "プランモード", "[off|<メッセージ>]"],
+  ]) {
+    const html = renderMenu([planWork], undefined, locale);
+    assert.ok(html.includes(`<strong>${title}</strong>`), `${locale}: missing title`);
+    assert.ok(html.includes(`/plan ${hint.replace(/</g, "&lt;").replace(/>/g, "&gt;")}`), `${locale}: missing hint in ${html}`);
+  }
+});

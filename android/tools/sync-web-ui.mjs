@@ -243,6 +243,9 @@ for (const key of [
  "Native history could not be confirmed. Reload this chat to check its native history.",
  "Set or view the goal for a long-running task",
  "Use the native DSH command endpoint for goal controls",
+ "[off|<message>]",
+ "Attachments cannot accompany /plan off.",
+ "Use the native DSH command endpoint for plan mode controls",
  '[preset]',
  '<text>',
 ]) textKeys.add(key);

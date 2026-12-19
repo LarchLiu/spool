@@ -97,6 +97,7 @@ final class NativeText {
             case "Assignee": return "负责人";
             case "Attach at most 6 files, up to 16 MB total": return "最多添加 6 个文件，总大小不超过 16 MB";
             case "Attachments": return "附件";
+            case "Attachments cannot accompany /plan off.": return "/plan off 不能附带附件。";
             case "Auto": return "自动审批";
             case "Automatic review billing notice": return "自动审核费用说明";
             case "Automatically confirm delegated tasks": return "自动确认委派任务";
@@ -218,13 +219,13 @@ final class NativeText {
             case "Copy thread": return "复制 Thread";
             case "Could not access meeting data": return "无法访问会议数据。";
             case "Could not check for updates. Try again.": return "检查更新失败，请重试。";
-            case "Could not copy SHA": return "无法复制 SHA";
             default: return null;
         }
     }
 
     private static String chinese1(String key) {
         switch (key) {
+            case "Could not copy SHA": return "无法复制 SHA";
             case "Could not copy code": return "无法复制代码";
             case "Could not copy message": return "无法复制消息";
             case "Could not download or verify the update. Try again.": return "更新下载或验证失败，请重试。";
@@ -424,13 +425,13 @@ final class NativeText {
             case "Handed off to human review by parent agent {agent} (authorized account: {name})": return "主 Agent {agent} 已转人工审核（授权账号：{name}）";
             case "Have the parent agent review native subagent actions": return "由主 Agent 审核子 Agent 原生操作";
             case "Hide secret": return "隐藏私密值";
-            case "Hide transcript": return "收起转录文字";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Hide transcript": return "收起转录文字";
             case "High": return "高";
             case "Historical remote call. Open the original server to refresh or continue.": return "这是历史调用记录。请打开原服务器刷新状态或继续对话。";
             case "History": return "历史";
@@ -630,13 +631,13 @@ final class NativeText {
             case "Partially applied": return "部分采纳";
             case "Password": return "密码";
             case "Pause voice message": return "暂停语音消息";
-            case "Pending": return "待处理";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Pending": return "待处理";
             case "People & groups": return "成员与群聊";
             case "People chat": return "成员聊天";
             case "Permission discovery is unavailable": return "暂时无法读取权限模式，请检查 CLI 安装和项目配置。";
@@ -836,13 +837,13 @@ final class NativeText {
             case "Showing recent calls; older calls may be omitted.": return "仅显示近期调用，更早的调用可能已省略。";
             case "Sign in": return "登录";
             case "Sign in to Tailscale": return "登录 Tailscale";
-            case "Sign in to view this server’s workspace.": return "登录后查看此服务器的工作空间。";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "Sign in to view this server’s workspace.": return "登录后查看此服务器的工作空间。";
             case "Sign in to your workspace": return "登录工作空间";
             case "Sign out": return "退出登录";
             case "Sign-in required": return "等待登录";
@@ -995,6 +996,7 @@ final class NativeText {
             case "Use result as context": return "将结果用作上下文";
             case "Use the account created by your desktop administrator.": return "使用桌面管理员为你创建的账号。";
             case "Use the native DSH command endpoint for goal controls": return "请通过 DSH 原生命令入口操作目标";
+            case "Use the native DSH command endpoint for plan mode controls": return "请通过 DSH 原生命令入口操作计划模式";
             case "Used tool": return "使用工具";
             case "Used tools": return "使用工具";
             case "Used {tool}": return "使用 {tool}";
@@ -1041,14 +1043,14 @@ final class NativeText {
             case "Working changes included": return "含工作区变更";
             case "Working for {minutes}m {seconds}s": return "工作中 {minutes} 分 {seconds} 秒";
             case "Working for {seconds}s": return "工作中 {seconds} 秒";
-            case "Working…": return "处理中…";
-            case "Worksheet": return "工作表";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "Working…": return "处理中…";
+            case "Worksheet": return "工作表";
             case "Workspace": return "工作空间";
             case "Workspace file changes": return "修改工作区文件";
             case "Worktree": return "Worktree";
@@ -1064,6 +1066,7 @@ final class NativeText {
             case "Zoom out": return "缩小";
             case "[<objective>|clear|edit <objective>|pause|resume]": return "[<目标>|clear|edit <目标>|pause|resume]";
             case "[clear|pause]": return "[clear|pause]";
+            case "[off|<message>]": return "[off|<消息>]";
             case "[preset]": return "[预设]";
             case "adb is not installed on the server.": return "服务器上没有安装 adb。";
             case "agent service is stopping": return "agent 服务正在停止";
@@ -1310,6 +1313,7 @@ final class NativeText {
             case "Assignee": return "担当者";
             case "Attach at most 6 files, up to 16 MB total": return "添付は最大6ファイル、合計16 MBまでです";
             case "Attachments": return "添付ファイル";
+            case "Attachments cannot accompany /plan off.": return "/plan off に添付ファイルは付けられません。";
             case "Auto": return "自動承認";
             case "Automatic review billing notice": return "自動審査の料金に関するお知らせ";
             case "Automatically confirm delegated tasks": return "委任タスクを自動確認";
@@ -1431,13 +1435,13 @@ final class NativeText {
             case "Copy thread": return "Thread を複製";
             case "Could not access meeting data": return "会議のデータにアクセスできませんでした。";
             case "Could not check for updates. Try again.": return "更新を確認できませんでした。もう一度お試しください。";
-            case "Could not copy SHA": return "SHA をコピーできませんでした";
             default: return null;
         }
     }
 
     private static String japanese1(String key) {
         switch (key) {
+            case "Could not copy SHA": return "SHA をコピーできませんでした";
             case "Could not copy code": return "コードをコピーできませんでした";
             case "Could not copy message": return "メッセージをコピーできませんでした";
             case "Could not download or verify the update. Try again.": return "更新のダウンロードまたは検証に失敗しました。もう一度お試しください。";
@@ -1637,13 +1641,13 @@ final class NativeText {
             case "Handed off to human review by parent agent {agent} (authorized account: {name})": return "主 Agent {agent} が人による確認へ引き継ぎ（権限を持つアカウント：{name}）";
             case "Have the parent agent review native subagent actions": return "主 Agent が子 Agent のネイティブ操作を審査";
             case "Hide secret": return "秘密の値を隠す";
-            case "Hide transcript": return "文字起こしを隠す";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Hide transcript": return "文字起こしを隠す";
             case "High": return "高";
             case "Historical remote call. Open the original server to refresh or continue.": return "過去の呼び出し記録です。状態の更新や会話の続行には元のサーバーを開いてください。";
             case "History": return "履歴";
@@ -1843,13 +1847,13 @@ final class NativeText {
             case "Partially applied": return "一部反映";
             case "Password": return "パスワード";
             case "Pause voice message": return "音声メッセージを一時停止";
-            case "Pending": return "対応待ち";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Pending": return "対応待ち";
             case "People & groups": return "メンバーとグループ";
             case "People chat": return "ユーザーチャット";
             case "Permission discovery is unavailable": return "権限モードを取得できません。CLIとプロジェクトの設定を確認してください。";
@@ -2049,13 +2053,13 @@ final class NativeText {
             case "Showing recent calls; older calls may be omitted.": return "最近の呼び出しを表示しています。古い呼び出しは省略される場合があります。";
             case "Sign in": return "ログイン";
             case "Sign in to Tailscale": return "Tailscale にログイン";
-            case "Sign in to view this server’s workspace.": return "ログインしてこのサーバーのワークスペースを表示します。";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "Sign in to view this server’s workspace.": return "ログインしてこのサーバーのワークスペースを表示します。";
             case "Sign in to your workspace": return "ワークスペースにサインイン";
             case "Sign out": return "サインアウト";
             case "Sign-in required": return "ログインが必要";
@@ -2208,6 +2212,7 @@ final class NativeText {
             case "Use result as context": return "結果をコンテキストに使用";
             case "Use the account created by your desktop administrator.": return "デスクトップ管理者が作成したアカウントを使用します。";
             case "Use the native DSH command endpoint for goal controls": return "DSH のネイティブコマンドから目標を操作してください";
+            case "Use the native DSH command endpoint for plan mode controls": return "DSH のネイティブコマンドからプランモードを操作してください";
             case "Used tool": return "ツールを使用";
             case "Used tools": return "ツールを使用";
             case "Used {tool}": return "{tool} を使用";
@@ -2254,14 +2259,14 @@ final class NativeText {
             case "Working changes included": return "作業中の変更を含む";
             case "Working for {minutes}m {seconds}s": return "実行中 {minutes} 分 {seconds} 秒";
             case "Working for {seconds}s": return "実行中 {seconds} 秒";
-            case "Working…": return "処理中…";
-            case "Worksheet": return "ワークシート";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "Working…": return "処理中…";
+            case "Worksheet": return "ワークシート";
             case "Workspace": return "ワークスペース";
             case "Workspace file changes": return "ワークスペースのファイル変更";
             case "Worktree": return "Worktree";
@@ -2277,6 +2282,7 @@ final class NativeText {
             case "Zoom out": return "縮小";
             case "[<objective>|clear|edit <objective>|pause|resume]": return "[<目標>|clear|edit <目標>|pause|resume]";
             case "[clear|pause]": return "[clear|pause]";
+            case "[off|<message>]": return "[off|<メッセージ>]";
             case "[preset]": return "[プリセット]";
             case "adb is not installed on the server.": return "サーバーに adb がインストールされていません。";
             case "agent service is stopping": return "エージェントサービスを停止中です";

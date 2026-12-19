@@ -66,7 +66,7 @@ func TestDSHInstalledCommands(t *testing.T) {
 			found[command.Name] = command
 		}
 	}
-	if !ready || found["plan"].ArgumentHint != "[off]" || found["plan"].ArgumentPolicy != dshArgPolicyOptionalOff ||
+	if !ready || found["plan"].ArgumentHint != "[off|<message>]" || found["plan"].ArgumentPolicy != dshArgPolicyPlan ||
 		found["permission"].ArgumentHint != "[preset]" || found["permission"].ArgumentPolicy != dshArgPolicyOptionalToken ||
 		found["feedback"].ArgumentHint != "<text>" || found["feedback"].ArgumentPolicy != dshArgPolicyRequiredText {
 		t.Fatalf("真实命令目录缺少已核实命令: ready=%t commands=%+v", ready, commands)
@@ -447,7 +447,7 @@ func TestDSHCommandsPrepareCachesOnlyScopedControls(t *testing.T) {
 	}
 	before := dshCountRPC(f.f, "commands/list")
 	commands, ready, err := r.Commands(context.Background(), q)
-	if err != nil || !ready || len(commands) != 2 || commands[0].Name != "plan" || commands[0].ArgumentHint != "[off]" || !reflect.DeepEqual(commands[0].Aliases, []string{"计划"}) {
+	if err != nil || !ready || len(commands) != 2 || commands[0].Name != "plan" || commands[0].ArgumentHint != "[off|<message>]" || commands[0].ArgumentPolicy != dshArgPolicyPlan || !reflect.DeepEqual(commands[0].Aliases, []string{"计划"}) {
 		t.Fatalf("prepared directory: %+v, %v", commands, err)
 	}
 	if dshCountRPC(f.f, "commands/list") != before {
@@ -801,7 +801,7 @@ func TestDSHCommandsNativeNameAndAliasPrecedence(t *testing.T) {
 		t.Fatalf("definition alias did not preserve native line: %q, %q, %+v, %v, %v", line, name, spec, hasArgs, err)
 	}
 	commands := dshDirectory(descriptors, nil)
-	if len(commands) != 1 || commands[0].ArgumentHint != "[off]" || commands[0].ArgumentPolicy != dshArgPolicyOptionalOff || !reflect.DeepEqual(commands[0].Aliases, []string{"计划"}) {
+	if len(commands) != 1 || commands[0].ArgumentHint != "[off|<message>]" || commands[0].ArgumentPolicy != dshArgPolicyPlan || !reflect.DeepEqual(commands[0].Aliases, []string{"计划"}) {
 		t.Fatalf("directory advertised unsupported prompt input/alias: %+v", commands)
 	}
 }
