@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import org.junit.Test;
 
 public class NativeChatRefreshTest {
@@ -66,15 +67,42 @@ public class NativeChatRefreshTest {
         worker.run(); ui.run(); assertEquals(List.of("terminal"), sink.values); assertTrue(ui.delayed.isEmpty());
     }
 
-    @Test public void slowReadsDoNotShiftTheWebIntervalAndMayCompleteOutOfOrder() {
+    @Test public void slowReadsAndPendingUiResultsKeepOnlyOneRequest() {
         Queue worker = new Queue(), ui = new Queue(); Sink sink = new Sink(); int[] count = {0};
         NativeChatRefresh<String> refresh = new NativeChatRefresh<>(worker, ui);
         refresh.bind("chat", () -> "snapshot-" + ++count[0], sink);
-        ui.tick(); ui.tick(); assertEquals(3, worker.immediate.size()); assertEquals(1, ui.delayed.size());
-        worker.run(); worker.run(); worker.run();
-        ui.immediate.remove(2).run(); ui.run(); ui.run();
-        assertEquals(List.of("snapshot-3", "snapshot-1", "snapshot-2"), sink.values);
+        for (int i = 0; i < 100; i++) ui.tick();
+        assertEquals(1, worker.immediate.size()); assertEquals(1, ui.delayed.size());
+        worker.run();
+        for (int i = 0; i < 100; i++) ui.tick();
+        assertTrue(worker.immediate.isEmpty()); assertEquals(1, ui.immediate.size());
+        ui.run(); assertEquals(List.of("snapshot-1"), sink.values);
+        ui.tick(); assertEquals(1, worker.immediate.size());
+        worker.run(); ui.run(); assertEquals(List.of("snapshot-1", "snapshot-2"), sink.values);
         refresh.stop(); assertTrue(ui.delayed.isEmpty());
+    }
+
+    @Test public void oldPostedResultsCannotReleaseTheNewScopesRequest() {
+        Queue worker = new Queue(), ui = new Queue(); Sink sink = new Sink();
+        NativeChatRefresh<String> refresh = new NativeChatRefresh<>(worker, ui);
+        refresh.bind("old", () -> "old", sink); worker.run();
+        refresh.bind("new", () -> "new", sink);
+        ui.run(); ui.tick(); ui.tick();
+        assertEquals(1, worker.immediate.size()); assertTrue(sink.values.isEmpty());
+        worker.run(); ui.run(); assertEquals(List.of("new"), sink.values);
+    }
+
+    @Test public void rejectedWorkerSubmissionDoesNotBlockTheNextTick() {
+        Queue worker = new Queue(), ui = new Queue(); Sink sink = new Sink(); int[] submissions = {0};
+        Executor rejecting = task -> {
+            if (submissions[0]++ == 0) throw new RejectedExecutionException("busy");
+            worker.execute(task);
+        };
+        NativeChatRefresh<String> refresh = new NativeChatRefresh<>(rejecting, ui);
+        refresh.bind("chat", () -> "recovered", sink);
+        assertEquals(List.of("busy"), sink.errors); assertEquals(1, ui.delayed.size());
+        ui.tick(); assertEquals(1, worker.immediate.size());
+        worker.run(); ui.run(); assertEquals(List.of("recovered"), sink.values);
     }
 
     @Test public void aScopeRevokedDuringTheReadCannotReportSuccessOrFailure() {

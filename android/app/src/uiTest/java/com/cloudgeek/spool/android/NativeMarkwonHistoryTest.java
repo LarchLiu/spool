@@ -13,8 +13,16 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.recyclerview.widget.RecyclerView;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.RunnableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -30,6 +38,58 @@ import org.robolectric.annotation.LooperMode;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class NativeMarkwonHistoryTest {
+    private static final class ControlledParser extends AbstractExecutorService implements AutoCloseable {
+        private final ArrayDeque<Runnable> queued = new ArrayDeque<>();
+        private final List<Runnable> submitted = new ArrayList<>();
+        private final boolean ignoreCancellation;
+        private boolean shutdown;
+        private int cancellationRequests;
+        ControlledParser() { this(false); }
+        ControlledParser(boolean ignoreCancellation) { this.ignoreCancellation = ignoreCancellation; }
+        int queued() { return queued.size(); }
+        int submitted() { return submitted.size(); }
+        long cancelled() { return submitted.stream().filter(task -> ((Future<?>) task).isCancelled()).count(); }
+        @Override protected <T> RunnableFuture<T> newTaskFor(Runnable task, T result) {
+            return new FutureTask<T>(task, result) {
+                @Override public boolean cancel(boolean mayInterrupt) {
+                    cancellationRequests++;
+                    // 可选地模拟未能及时终止的旧任务，必须依靠提交校验拒绝迟到结果。
+                    return !ignoreCancellation && super.cancel(mayInterrupt);
+                }
+            };
+        }
+        @Override public void execute(Runnable task) {
+            if (shutdown) throw new RejectedExecutionException();
+            queued.add(task); submitted.add(task);
+        }
+        void runNext() throws Exception {
+            assertFalse("必须有待执行的解析任务", queued.isEmpty());
+            Runnable task = queued.removeFirst();
+            // 在真实工作线程运行 Markwon，由测试决定解析与 UI 提交的先后，不依赖 sleep 或输入空档。
+            Thread worker = new Thread(task, "spool-markdown-test");
+            worker.start();
+            try {
+                worker.join(10_000);
+                assertFalse("受控解析任务必须完成", worker.isAlive());
+                Future<?> future = (Future<?>) task;
+                if (!future.isCancelled()) future.get();
+            } finally {
+                if (worker.isAlive()) { worker.interrupt(); worker.join(); }
+            }
+        }
+        @Override public void shutdown() { shutdown = true; }
+        @Override public List<Runnable> shutdownNow() {
+            shutdown = true;
+            List<Runnable> remaining = new ArrayList<>(queued); queued.clear();
+            for (Runnable task : remaining) ((Future<?>) task).cancel(true);
+            return remaining;
+        }
+        @Override public boolean isShutdown() { return shutdown; }
+        @Override public boolean isTerminated() { return shutdown && queued.isEmpty(); }
+        @Override public boolean awaitTermination(long timeout, TimeUnit unit) { return isTerminated(); }
+        @Override public void close() { shutdownNow(); }
+    }
+
     private static final class Fixture implements AutoCloseable {
         final ActivityController<Activity> controller;
         final NativeMarkwonHistory history;
@@ -37,15 +97,19 @@ public class NativeMarkwonHistoryTest {
         final NativeHistoryScroll.State state = new NativeHistoryScroll.State();
         final List<String> opened = new ArrayList<>();
         Fixture() { this("mdpi"); }
-        Fixture(String density) {
+        Fixture(String density) { this(density, null); }
+        Fixture(ExecutorService parser) { this("mdpi", parser); }
+        Fixture(String density, ExecutorService parser) {
             RuntimeEnvironment.setQualifiers("w360dp-h800dp-" + density);
             controller = Robolectric.buildActivity(Activity.class).setup();
             ui = new NativeUi(controller.get(), false, "zh-CN");
-            history = new NativeMarkwonHistory(ui, state, opened::add);
+            history = parser == null ? new NativeMarkwonHistory(ui, state, opened::add)
+                    : new NativeMarkwonHistory(ui, state, opened::add, parser);
             controller.get().setContentView(history);
         }
         void source(String source) { history.begin(); history.markdown("answer", source); history.end(); }
         void frame() { layout(history); }
+        void commit() { for (int i = 0; i < 4; i++) { Shadows.shadowOf(Looper.getMainLooper()).idle(); frame(); } }
         void ready() throws Exception { await(history); }
         @Override public void close() { history.dispose(); controller.close(); }
     }
@@ -299,6 +363,130 @@ public class NativeMarkwonHistoryTest {
             ClickableSpan[] links = ((Spanned) text.getText()).getSpans(0, text.length(), ClickableSpan.class);
             assertEquals(1, links.length); links[0].onClick(text);
             assertEquals(List.of("src/Main.java"), f.opened);
+        }
+    }
+
+    @Test public void continuousAppendsPublishCompletedPrefixesAndMergeQueuedSources() throws Exception {
+        try (ControlledParser parser = new ControlledParser(); Fixture f = new Fixture(parser)) {
+            String first = "First **progress**.\n\n";
+            f.source(first);
+            String latest = first + "Merged"; f.source(latest);
+            for (int i = 0; i < 12; i++) { latest += " part" + i; f.source(latest); }
+            assertEquals("持续追加只保留一个在途解析", 1, parser.queued());
+            assertEquals(1, parser.submitted()); assertEquals(1, f.history.pending());
+            parser.runNext();
+            latest += " before-ui"; f.source(latest);
+            assertEquals("工作完成但 UI 尚未提交时不能重复排队", 1, parser.submitted());
+            assertEquals(0, parser.queued()); assertEquals(0, f.history.blocks());
+            f.commit();
+            assertTrue("输入仍在持续时必须显示已完成的前缀", texts(f.history).stream()
+                    .anyMatch(text -> text.getText().toString().equals("First progress.")));
+            assertEquals("提交前缀后立即解析合并的最新值", 1, parser.queued());
+            assertEquals(2, parser.submitted()); assertEquals(1, f.history.pending());
+            String middle = latest;
+            for (int i = 12; i < 24; i++) { latest += " part" + i; f.source(latest); }
+            parser.runNext();
+            latest += " final"; f.source(latest);
+            assertEquals(2, parser.submitted());
+            f.commit();
+            String middleText = middle.substring(first.length());
+            assertTrue("第二次解析也能提交合法的中间正文", texts(f.history).stream()
+                    .anyMatch(text -> text.getText().toString().equals(middleText)));
+            assertFalse(texts(f.history).stream().anyMatch(text -> text.getText().toString().contains("final")));
+            assertEquals(1, parser.queued()); assertEquals(1, f.history.pending());
+            parser.runNext(); f.commit();
+            String finalText = latest.substring(first.length());
+            assertTrue("最终正文必须完整且不遗漏合并期间的输入", texts(f.history).stream()
+                    .anyMatch(text -> text.getText().toString().equals(finalText)));
+            assertEquals(2, f.history.blocks()); assertEquals(0, f.history.pending());
+            assertEquals(0, parser.queued()); assertEquals(3, parser.submitted());
+            assertEquals("纯追加不能请求取消解析", 0, parser.cancellationRequests);
+            assertTrue("中间提交继续复用未变化的块", f.history.metrics().getLong("reusedBlocks") >= 2);
+            assertEquals(0, f.history.metrics().getLong("parseErrors"));
+        }
+    }
+
+    @Test public void replacementShorteningAndWithdrawalRejectCompletedOldPrefixes() throws Exception {
+        String original = "Original **answer**.";
+        for (String replacement : new String[] {"Replacement **answer**.", original, ""}) {
+            try (ControlledParser parser = new ControlledParser(); Fixture f = new Fixture(parser)) {
+                f.source(original); parser.runNext(); f.commit();
+                long prepared = f.history.metrics().getLong("preparedBlocks");
+                f.source(original + "\n\nWithdrawn tail."); parser.runNext();
+                f.source(replacement); f.commit();
+                assertFalse("已替换或撤回的迟到正文不能重新显示", texts(f.history).stream()
+                        .anyMatch(text -> text.getText().toString().contains("Withdrawn tail")));
+                assertEquals(prepared, f.history.metrics().getLong("preparedBlocks"));
+                assertEquals("旧回调不能清除新解析的在途状态", 1, f.history.pending());
+                assertEquals(1, parser.queued());
+                parser.runNext(); f.commit();
+                assertEquals(0, f.history.pending()); assertEquals(0, parser.queued());
+                if (replacement.isEmpty()) {
+                    // Markwon 会保留空文档块；撤回应检查可见正文清空，而不是内部块数。
+                    assertTrue("撤回后不能保留原正文或迟到的追加内容", texts(f.history).stream()
+                            .allMatch(text -> text.length() == 0));
+                } else {
+                    assertEquals(1, f.history.blocks());
+                    String rendered = replacement.replace("**", "");
+                    assertTrue(texts(f.history).stream().anyMatch(text -> text.getText().toString().equals(rendered)));
+                }
+                assertEquals(0, f.history.metrics().getLong("parseErrors"));
+            }
+        }
+    }
+
+    @Test public void replacingAndRevertingSourceStillRejectsThePreviousGeneration() throws Exception {
+        try (ControlledParser parser = new ControlledParser(); Fixture f = new Fixture(parser)) {
+            String reverted = "Reverted **answer**.";
+            f.source(reverted); parser.runNext();
+            f.source("Temporary replacement."); f.source(reverted);
+            f.commit();
+            assertEquals("即使最新正文与旧解析相同，也不能跨生命周期提交", 0, f.history.blocks());
+            assertEquals(0, f.history.metrics().getLong("preparedBlocks"));
+            assertEquals(1, f.history.pending()); assertEquals(2, parser.queued());
+            assertEquals("非前缀替换必须取消排队的旧解析", 1, parser.cancelled());
+            parser.runNext(); f.commit();
+            assertEquals(0, f.history.blocks()); assertEquals(1, f.history.pending());
+            parser.runNext(); f.commit();
+            assertEquals(0, f.history.pending()); assertEquals(0, parser.queued());
+            assertTrue(texts(f.history).stream().anyMatch(text -> text.getText().toString().equals("Reverted answer.")));
+            assertEquals(0, f.history.metrics().getLong("parseErrors"));
+        }
+    }
+
+    @Test public void removedSegmentsAndRebuiltKeysRejectLateParses() throws Exception {
+        try (ControlledParser parser = new ControlledParser(true); Fixture f = new Fixture(parser)) {
+            f.source("Removed **answer**.");
+            f.history.begin(); f.history.end();
+            parser.runNext(); f.commit();
+            assertEquals("移除后完成的解析不能重新挂回", 0, f.history.blocks());
+            assertEquals(0, f.history.pending()); assertEquals(0, f.history.metrics().getLong("preparedBlocks"));
+            f.source("Rebuilt **answer**.");
+            f.history.begin(); f.history.end();
+            f.source("Rebuilt **answer**.");
+            parser.runNext(); f.commit();
+            assertEquals("相同 key 和正文也不能复活旧 Segment", 0, f.history.blocks());
+            assertEquals(0, f.history.metrics().getLong("preparedBlocks"));
+            assertEquals(1, f.history.pending()); assertEquals(1, parser.queued());
+            parser.runNext(); f.commit();
+            assertTrue(texts(f.history).stream().anyMatch(text -> text.getText().toString().equals("Rebuilt answer.")));
+            assertEquals(1, f.history.blocks()); assertEquals(0, f.history.pending());
+            assertEquals(2, parser.cancellationRequests); assertEquals(0, f.history.metrics().getLong("parseErrors"));
+        }
+    }
+
+    @Test public void disposedHistoryRejectsResultsPostedAfterDisposalAndLeavesInjectedParserOwnedByCaller() throws Exception {
+        try (ControlledParser parser = new ControlledParser(true); Fixture f = new Fixture(parser)) {
+            String original = "Visible **answer**.";
+            f.source(original); parser.runNext(); f.commit();
+            long prepared = f.history.metrics().getLong("preparedBlocks");
+            f.source(original + "\n\nDisposed tail."); f.history.dispose();
+            assertFalse("注入的执行器仍由调用方拥有", parser.isShutdown());
+            assertEquals(1, parser.cancellationRequests);
+            parser.runNext(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertNull(f.history.getAdapter()); assertEquals(0, f.history.pending()); assertEquals(0, f.history.blocks());
+            assertEquals("dispose 之后投递的结果也不能提交", prepared, f.history.metrics().getLong("preparedBlocks"));
+            assertEquals(0, parser.queued()); assertEquals(0, f.history.metrics().getLong("parseErrors"));
         }
     }
 
@@ -558,6 +746,54 @@ public class NativeMarkwonHistoryTest {
             assertSame(original, response.activity); assertSame(heading, original.summaryLabel.getParent());
             assertTrue(texts(original).stream().anyMatch(t -> t.getText().toString().contains("first.md")));
             assertFalse(texts(original).stream().anyMatch(t -> t.getText().toString().contains("second.md")));
+        }
+    }
+
+    @Test public void multiThreadParserAssignsUniqueBlockIdsAndHandlesRejectionAndMidBatchDispose() throws Exception {
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try (Fixture f = new Fixture(pool)) {
+            f.history.begin();
+            for (int i = 0; i < 8; i++) {
+                f.history.markdown("seg-" + i, "Paragraph " + i + " A\n\nParagraph " + i + " B\n\nParagraph " + i + " C");
+            }
+            f.history.end();
+            f.ready();
+            assertEquals(24, f.history.blocks());
+            java.util.Set<Long> ids = new java.util.HashSet<>();
+            ConcatAdapter concat = (ConcatAdapter) f.history.getAdapter();
+            for (RecyclerView.Adapter<?> adapter : concat.getAdapters()) {
+                for (int i = 0; i < adapter.getItemCount(); i++) {
+                    long id = adapter.getItemId(i);
+                    assertTrue("并发解析必须生成唯一块 ID: " + id, ids.add(id));
+                }
+            }
+            assertEquals(24, ids.size());
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // 已关闭的外部执行器拒绝提交时，不能残留 pending 状态。
+        try (ControlledParser parser = new ControlledParser(); Fixture f = new Fixture(parser)) {
+            parser.shutdown();
+            f.history.begin();
+            boolean rejected = false;
+            try {
+                f.history.markdown("rejected", "will fail");
+            } catch (RejectedExecutionException expected) {
+                rejected = true;
+            }
+            assertTrue(rejected);
+            f.history.end();
+            assertEquals(0, f.history.pending());
+        }
+
+        // begin() 与 end() 之间 dispose() 也必须取消尚未提交到 current 的 next 分段任务。
+        try (ControlledParser parser = new ControlledParser(); Fixture f = new Fixture(parser)) {
+            f.history.begin();
+            f.history.markdown("in-flight-next", "pending before end");
+            assertEquals(1, parser.submitted());
+            f.history.dispose();
+            assertEquals(1, parser.cancelled());
         }
     }
 }

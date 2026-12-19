@@ -33,6 +33,8 @@ import java.util.Set;
 import java.util.ArrayDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import org.commonmark.node.Node;
@@ -50,7 +52,8 @@ final class NativeMarkwonHistory extends RecyclerView {
     private final Consumer<String> open;
     private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
     private final PrecomputedTextCompat.Params textMetrics;
-    private final ExecutorService parser = Executors.newSingleThreadExecutor();
+    private final ExecutorService parser;
+    private final boolean ownsParser;
     private Map<String, Segment> current = new LinkedHashMap<>(), next;
     private Consumer<Boolean> following = value -> {};
     private boolean disposed, updating, restoring, movingToLatest, explicitScroll;
@@ -60,7 +63,8 @@ final class NativeMarkwonHistory extends RecyclerView {
     private final Map<RecyclerView.Adapter<?>, Segment> owners = new IdentityHashMap<>();
     private final Map<View, RowAnchor> rowAnchors = new java.util.WeakHashMap<>();
     private int rowCount;
-    private long nextBlockId, reusedBlocks, reconciledSegments;
+    private final AtomicLong nextBlockId = new AtomicLong();
+    private long reusedBlocks, reconciledSegments;
     private long creates, binds, markdownBinds, chromeBinds, recycles, bindNanos, maxBindNanos, parseNanos, parseErrors;
     private long chromeNanos, markdownNanos, chromeReuses, chromeTransfers;
     boolean reuseActivityRows = true;
@@ -72,15 +76,16 @@ final class NativeMarkwonHistory extends RecyclerView {
     private final class Segment {
         final String key;
         final RecyclerView.Adapter<?> adapter;
+        // 最新正文与生命周期分开；纯追加只合并目标值，不取消正在解析的合法前缀。
         String source;
         Future<?> parsing;
         TextEntry textEntry;
         boolean pending;
-        long version;
+        long generation;
         int position;
         List<NativeMarkdownBlocks.Block> blocks = Collections.emptyList();
         Segment(String key, RecyclerView.Adapter<?> adapter) { this.key = key; this.adapter = adapter; }
-        void cancel() { version++; if (parsing != null) parsing.cancel(true); pending = false; }
+        void cancel() { generation++; if (parsing != null) parsing.cancel(true); parsing = null; pending = false; }
     }
 
     /** Bound row identity avoids walking ConcatAdapter's segments on every scroll frame. */
@@ -389,7 +394,17 @@ final class NativeMarkwonHistory extends RecyclerView {
     }
 
     NativeMarkwonHistory(NativeUi ui, NativeHistoryScroll.State state, Consumer<String> open) {
-        super(ui.context); this.ui = ui; this.state = state;
+        this(ui, state, open, Executors.newSingleThreadExecutor(), true);
+    }
+
+    // 注入的执行器由调用方管理，默认构造仍拥有并关闭自己的单线程解析器。
+    NativeMarkwonHistory(NativeUi ui, NativeHistoryScroll.State state, Consumer<String> open, ExecutorService parser) {
+        this(ui, state, open, parser, false);
+    }
+
+    private NativeMarkwonHistory(NativeUi ui, NativeHistoryScroll.State state, Consumer<String> open,
+            ExecutorService parser, boolean ownsParser) {
+        super(ui.context); this.ui = ui; this.state = state; this.parser = parser; this.ownsParser = ownsParser;
         layout = new LinearLayoutManager(ui.context);
         // Welcome and short conversations start at the top; restorePosition follows long histories.
         layout.setStackFromEnd(false); layout.setInitialPrefetchItemCount(4);
@@ -526,61 +541,73 @@ final class NativeMarkwonHistory extends RecyclerView {
         }
         next.put(key, segment);
         if (source.equals(segment.source)) return;
-        segment.cancel(); segment.source = source; segment.pending = true;
-        Segment target = segment; long version = segment.version;
-        List<NativeMarkdownBlocks.Block> previous = segment.blocks;
-        segment.parsing = parser.submit(() -> {
-            long started = System.nanoTime();
-            try {
-                Node document = markwon.parse(source);
-                long elapsed = System.nanoTime() - started;
-                List<Node> nodes = io.noties.markwon.MarkwonReducer.directChildren().reduce(document);
-                Map<String, ArrayDeque<NativeMarkdownBlocks.Block>> available = new LinkedHashMap<>();
-                for (NativeMarkdownBlocks.Block block : previous)
-                    available.computeIfAbsent(block.key, ignored -> new ArrayDeque<>()).add(block);
-                List<NativeMarkdownBlocks.Block> blocks = new ArrayList<>();
-                long preparing = System.nanoTime(); int precomputed = 0, skipped = 0, failures = 0, reused = 0;
-                for (Node node : nodes) {
-                    if (Thread.currentThread().isInterrupted()) return;
-                    String signature = NativeMarkdownBlocks.key(node, source);
-                    ArrayDeque<NativeMarkdownBlocks.Block> matches = available.get(signature);
-                    if (matches != null && !matches.isEmpty()) { blocks.add(matches.removeFirst()); reused++; continue; }
-                    // The table span renderer hides cell text behind placeholders and can
-                    // calculate negative widths. Use selectable, horizontally scrollable cells,
-                    // including tables nested in a quote/list, while keeping the parsed AST.
-                    // Nested Mermaid also needs a view rather than a code span.
-                    boolean nativeLayout = NativeMarkdownBlocks.containsTable(node)
-                            || !codeBlock(node) && NativeMarkdownBlocks.containsMermaid(node);
-                    Spanned text = nativeLayout ? new android.text.SpannableString("")
-                            : codeBlock(node) ? new android.text.SpannableString(codeLiteral(node)) : markwon.render(node);
-                    if (nativeLayout || codeBlock(node)) skipped++;
-                    else if (text.getSpans(0, text.length(), android.text.style.ReplacementSpan.class).length == 0) {
-                        try { text = PrecomputedTextCompat.create(text, textMetrics); precomputed++; }
-                        catch (RuntimeException error) { failures++; }
-                    } else skipped++;
-                    blocks.add(new NativeMarkdownBlocks.Block(nextBlockId++, signature,
-                            nativeLayout ? new NativeMarkdownBlocks.NativeBlock(node, source) : node, text));
+        if (segment.source != null && !source.startsWith(segment.source)) segment.cancel();
+        segment.source = source;
+        if (segment.parsing == null) parse(segment);
+    }
+
+    private void parse(Segment target) {
+        if (disposed || target.parsing != null) return;
+        target.pending = true;
+        String source = target.source; long generation = target.generation;
+        List<NativeMarkdownBlocks.Block> previous = target.blocks;
+        try {
+            target.parsing = parser.submit(() -> {
+                long started = System.nanoTime();
+                try {
+                    Node document = markwon.parse(source);
+                    long elapsed = System.nanoTime() - started;
+                    List<Node> nodes = io.noties.markwon.MarkwonReducer.directChildren().reduce(document);
+                    Map<String, ArrayDeque<NativeMarkdownBlocks.Block>> available = new LinkedHashMap<>();
+                    for (NativeMarkdownBlocks.Block block : previous)
+                        available.computeIfAbsent(block.key, ignored -> new ArrayDeque<>()).add(block);
+                    List<NativeMarkdownBlocks.Block> blocks = new ArrayList<>();
+                    long preparing = System.nanoTime(); int precomputed = 0, skipped = 0, failures = 0, reused = 0;
+                    for (Node node : nodes) {
+                        if (Thread.currentThread().isInterrupted()) return;
+                        String signature = NativeMarkdownBlocks.key(node, source);
+                        ArrayDeque<NativeMarkdownBlocks.Block> matches = available.get(signature);
+                        if (matches != null && !matches.isEmpty()) { blocks.add(matches.removeFirst()); reused++; continue; }
+                        // The table span renderer hides cell text behind placeholders and can
+                        // calculate negative widths. Use selectable, horizontally scrollable cells,
+                        // including tables nested in a quote/list, while keeping the parsed AST.
+                        // Nested Mermaid also needs a view rather than a code span.
+                        boolean nativeLayout = NativeMarkdownBlocks.containsTable(node)
+                                || !codeBlock(node) && NativeMarkdownBlocks.containsMermaid(node);
+                        Spanned text = nativeLayout ? new android.text.SpannableString("")
+                                : codeBlock(node) ? new android.text.SpannableString(codeLiteral(node)) : markwon.render(node);
+                        if (nativeLayout || codeBlock(node)) skipped++;
+                        else if (text.getSpans(0, text.length(), android.text.style.ReplacementSpan.class).length == 0) {
+                            try { text = PrecomputedTextCompat.create(text, textMetrics); precomputed++; }
+                            catch (RuntimeException error) { failures++; }
+                        } else skipped++;
+                        blocks.add(new NativeMarkdownBlocks.Block(nextBlockId.getAndIncrement(), signature,
+                                nativeLayout ? new NativeMarkdownBlocks.NativeBlock(node, source) : node, text));
+                    }
+                    // A retained top-level node must not retain every old document via parent/sibling links.
+                    for (Node node : nodes) node.unlink();
+                    long prepareElapsed = System.nanoTime() - preparing;
+                    int measured = precomputed, replacements = skipped, failed = failures, retained = reused;
+                    DiffUtil.DiffResult diff = diff(previous, blocks);
+                    main.post(() -> {
+                        if (!current(target, generation, source)) return;
+                        prepareNanos += prepareElapsed; preparedBlocks += blocks.size() - retained; reusedBlocks += retained;
+                        precomputedBlocks += measured; precomputeSkips += replacements; precomputeFailures += failed;
+                        parsed(target, generation, source, blocks, diff, elapsed, false);
+                    });
+                } catch (RuntimeException | LinkageError error) {
+                    org.commonmark.node.Paragraph paragraph = new org.commonmark.node.Paragraph();
+                    paragraph.appendChild(new org.commonmark.node.Text(source));
+                    List<NativeMarkdownBlocks.Block> blocks = Collections.singletonList(new NativeMarkdownBlocks.Block(
+                            nextBlockId.getAndIncrement(), source, paragraph, new android.text.SpannableString(source)));
+                    DiffUtil.DiffResult diff = diff(previous, blocks);
+                    main.post(() -> parsed(target, generation, source, blocks, diff, System.nanoTime() - started, true));
                 }
-                // A retained top-level node must not retain every old document via parent/sibling links.
-                for (Node node : nodes) node.unlink();
-                long prepareElapsed = System.nanoTime() - preparing;
-                int measured = precomputed, replacements = skipped, failed = failures, retained = reused;
-                DiffUtil.DiffResult diff = diff(previous, blocks);
-                main.post(() -> {
-                    if (!current(target, version)) return;
-                    prepareNanos += prepareElapsed; preparedBlocks += blocks.size() - retained; reusedBlocks += retained;
-                    precomputedBlocks += measured; precomputeSkips += replacements; precomputeFailures += failed;
-                    parsed(target, version, blocks, diff, elapsed, false);
-                });
-            } catch (RuntimeException | LinkageError error) {
-                org.commonmark.node.Paragraph paragraph = new org.commonmark.node.Paragraph();
-                paragraph.appendChild(new org.commonmark.node.Text(source));
-                List<NativeMarkdownBlocks.Block> blocks = Collections.singletonList(new NativeMarkdownBlocks.Block(
-                        nextBlockId++, source, paragraph, new android.text.SpannableString(source)));
-                DiffUtil.DiffResult diff = diff(previous, blocks);
-                main.post(() -> parsed(target, version, blocks, diff, System.nanoTime() - started, true));
-            }
-        });
+            });
+        } catch (RejectedExecutionException error) {
+            target.pending = false;
+            throw error;
+        }
     }
 
     private static DiffUtil.DiffResult diff(List<NativeMarkdownBlocks.Block> previous, List<NativeMarkdownBlocks.Block> next) {
@@ -592,12 +619,16 @@ final class NativeMarkwonHistory extends RecyclerView {
         });
     }
 
-    private boolean current(Segment target, long version) { return !disposed && current.get(target.key) == target && version == target.version; }
+    private boolean current(Segment target, long generation, String source) {
+        return !disposed && current.get(target.key) == target && generation == target.generation
+                && target.source.startsWith(source);
+    }
 
-    private void parsed(Segment target, long version, List<NativeMarkdownBlocks.Block> blocks,
+    private void parsed(Segment target, long generation, String source, List<NativeMarkdownBlocks.Block> blocks,
             DiffUtil.DiffResult diff, long elapsed, boolean failed) {
-        if (!current(target, version)) return;
-        target.pending = false; parseNanos += elapsed; if (failed) parseErrors++;
+        if (!current(target, generation, source)) return;
+        // 直到 UI 提交才释放在途状态；已完成但尚未提交的任务也不能被追加输入重复排队。
+        target.parsing = null; target.pending = false; parseNanos += elapsed; if (failed) parseErrors++;
         MarkwonAdapter adapter = (MarkwonAdapter) target.adapter;
         List<Node> nodes = new ArrayList<>();
         for (NativeMarkdownBlocks.Block block : blocks) nodes.add(block.node);
@@ -609,6 +640,8 @@ final class NativeMarkwonHistory extends RecyclerView {
         }
         target.blocks = blocks;
         diff.dispatchUpdatesTo(adapter); reindex(); pruneNativeBlockCache(); settlePosition(); scheduleNativePreparation();
+        // 先显示合法前缀，再直接追上合并后的最新正文；正常渲染和异常降级走同一提交路径。
+        if (!source.equals(target.source)) parse(target);
     }
 
     void end() {
@@ -860,8 +893,14 @@ final class NativeMarkwonHistory extends RecyclerView {
     }
     void dispose() {
         if (disposed) return;
-        remember(); state.top = computeVerticalScrollOffset(); disposed = true; stopScroll(); parser.shutdownNow(); main.removeCallbacksAndMessages(null);
+        remember(); state.top = computeVerticalScrollOffset(); disposed = true; stopScroll();
+        if (ownsParser) parser.shutdownNow();
+        main.removeCallbacksAndMessages(null);
         for (Segment segment : current.values()) segment.cancel();
+        if (next != null) {
+            for (Segment segment : next.values()) segment.cancel();
+            next = null;
+        }
         setAdapter(null); getRecycledViewPool().clear(); nativeBlockCache.clear(); nativeCacheCells = nativeCacheChars = 0; nativePreparation = null;
         current.clear(); adapterOrder.clear(); owners.clear(); rowAnchors.clear(); rowCount = 0; disclosureHeading = null; following = value -> {};
     }
