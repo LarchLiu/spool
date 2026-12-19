@@ -572,10 +572,66 @@ func (r *DSHRunner) cancelSession(c *dshClient, id string) error {
 func (r *DSHRunner) cancelRunSession(c *dshClient, id string, run *dshActiveRun) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	goalMode := false
+	goalID := ""
+	var goalBefore *dshGoalView
+	var goalStartSeq int64
+	if run != nil {
+		r.mu.Lock()
+		goalMode = run.goalMode
+		goalID = run.goalID
+		goalBefore = run.goalBefore
+		goalStartSeq = run.goalStartSeq
+		r.mu.Unlock()
+	}
+	discoverGoalID := func(goal *dshGoalView) {
+		if !goalMode || goalID != "" || goal == nil {
+			return
+		}
+		if goalBefore == nil || goal.ID != goalBefore.ID || goal.Revision > goalBefore.Revision {
+			goalID = goal.ID
+			r.mu.Lock()
+			if run.goalID == "" {
+				run.goalID = goal.ID
+			}
+			r.mu.Unlock()
+		}
+	}
+	tryPauseGoal := func() (disarmed bool, paused bool) {
+		if !goalMode {
+			return true, false
+		}
+		pauseCtx, pauseCancel := context.WithTimeout(ctx, 2*time.Second)
+		defer pauseCancel()
+		goal, err := dshReadGoal(pauseCtx, c, id)
+		if err != nil {
+			return false, false
+		}
+		discoverGoalID(goal)
+		if goal == nil || goal.Phase != "active" || goal.Activation != "armed" {
+			return true, false
+		}
+		if goalID == "" || goal.ID != goalID {
+			return false, false
+		}
+		var after dshGoalView
+		if err := c.call(pauseCtx, "goals/pause", map[string]any{
+			"agentId": id,
+			"ref":     map[string]any{"id": goal.ID, "revision": goal.Revision},
+		}, &after); err != nil {
+			return false, false
+		}
+		return true, true
+	}
+	goalDisarmed := !goalMode
+	if goalMode {
+		goalDisarmed, _ = tryPauseGoal()
+	}
 	// cancel 本身不清空 inbox；逐项移除后重复检查，避免已接受输入在 Stop 后运行。
 	if err := c.call(ctx, "session/cancel", dshArgs(map[string]any{"sessionId": id}), nil); err != nil {
 		return errors.New("DSH cancellation is unconfirmed")
 	}
+	lastCancelCursor := int64(-2)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -590,10 +646,64 @@ func (r *DSHRunner) cancelRunSession(c *dshClient, id string, run *dshActiveRun)
 			if !validDSHID(item.ID) {
 				return errors.New("DSH cancellation is unconfirmed")
 			}
+			isGoalItem := false
 			if run != nil {
 				r.mu.Lock()
-				owned := run.inputs[item.RPCID] != nil
+				owned := item.RPCID != "" && run.inputs[item.RPCID] != nil
+				if !owned && item.RPCID == "" && goalMode {
+					isGoalItem = run.goalItems[item.ID]
+					owned = isGoalItem
+				}
 				r.mu.Unlock()
+				if !owned && item.RPCID == "" && goalMode {
+					// A goal continuation may have been enqueued after live follow exited
+					// or during an unconfirmed commands/execute. Confirm ownership strictly
+					// from durable goal/change and inbox splice records.
+					if records, readErr := dshReadRunRecords(ctx, c, id); readErr == nil {
+						if goalID == "" {
+							for _, record := range records {
+								if record.Event.Seq <= goalStartSeq || record.Event.Type != "goal/change" {
+									continue
+								}
+								change, parseErr := parseDSHGoalChange(record.Event.Data)
+								if parseErr != nil || change.Goal == nil {
+									continue
+								}
+								if goalBefore == nil || change.Goal.ID != goalBefore.ID || change.Goal.Revision > goalBefore.Revision {
+									goalID = change.Goal.ID
+									r.mu.Lock()
+									if run.goalID == "" {
+										run.goalID = goalID
+									}
+									r.mu.Unlock()
+									break
+								}
+							}
+						}
+						if goalID != "" {
+							r.mu.Lock()
+							for _, record := range records {
+								if record.Event.Type != "agent/inbox/spliced" {
+									continue
+								}
+								var data struct {
+									Inserted []dshMessage `json:"inserted"`
+								}
+								if json.Unmarshal(record.Event.Data, &data) != nil {
+									continue
+								}
+								for _, msg := range data.Inserted {
+									if msg.Source.Kind == "goal" && msg.Source.GoalID == goalID && validDSHID(msg.ID) {
+										run.goalItems[msg.ID] = true
+									}
+								}
+							}
+							isGoalItem = run.goalItems[item.ID]
+							owned = isGoalItem
+							r.mu.Unlock()
+						}
+					}
+				}
 				if !owned {
 					return errors.New("DSH cancellation found unowned input")
 				}
@@ -602,17 +712,43 @@ func (r *DSHRunner) cancelRunSession(c *dshClient, id string, run *dshActiveRun)
 				Accepted bool `json:"accepted"`
 			}
 			err := c.call(ctx, "session/updateQueue", dshArgs(map[string]any{"sessionId": id, "itemId": item.ID, "action": map[string]any{"kind": "remove"}}), &receipt)
-			if err == nil && receipt.Accepted && run != nil {
+			if err == nil && receipt.Accepted && run != nil && !isGoalItem {
 				r.mu.Lock()
-				input := run.inputs[item.RPCID]
-				if input.state != "consumed" {
+				if input := run.inputs[item.RPCID]; input != nil && input.state != "consumed" {
 					input.native, input.state = item.ID, "removed"
 				}
 				r.mu.Unlock()
 			}
 		}
+		if state.Running && goalMode && !goalDisarmed {
+			disarmed, justPaused := tryPauseGoal()
+			goalDisarmed = disarmed
+			if justPaused || state.Cursor != lastCancelCursor {
+				if err := c.call(ctx, "session/cancel", dshArgs(map[string]any{"sessionId": id}), nil); err != nil && ctx.Err() != nil {
+					return errors.New("DSH cancellation is unconfirmed")
+				}
+				lastCancelCursor = state.Cursor
+			}
+		}
 		if !state.Running && !dshQueueHasWork(state.Queue) && len(state.PendingInput) == 0 {
-			return nil
+			if !goalMode {
+				return nil
+			}
+			goal, err := dshReadGoal(ctx, c, id)
+			if err != nil {
+				return errors.New("DSH goal cancellation is unconfirmed")
+			}
+			discoverGoalID(goal)
+			if goal == nil || goal.Phase != "active" || goal.Activation != "armed" {
+				return nil
+			}
+			if goalID == "" || goal.ID != goalID {
+				return errors.New("DSH goal cancellation is unconfirmed")
+			}
+			goalDisarmed = false
+			pauseCtx, pauseCancel := context.WithTimeout(ctx, 2*time.Second)
+			_ = dshPauseGoal(pauseCtx, c, id, goalID)
+			pauseCancel()
 		}
 		select {
 		case <-ctx.Done():
@@ -664,21 +800,34 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	if _, _, err = projectDSHHistory(id, records); err != nil {
 		return result, err
 	}
-	// Goal work can continue without another user input. This ordinary Run
-	// does not own a goal tree, so never wake an already armed native goal.
-	// Goal state is durable; a session with no goal/change has no goal to read.
-	for _, record := range records {
-		if record.Event.Type != "goal/change" {
-			continue
+	q.NativeSessionID = id
+	var goalWork *dshLiveGoalWork
+	if chatmodel.ParseSlashCommand(q.Prompt) != nil {
+		if len(uploads) != 0 {
+			return result, errors.New("Agent commands do not accept attachments")
 		}
-		goal, goalErr := dshReadGoal(ctx, c, id)
-		if goalErr != nil {
-			return result, goalErr
+		goalWork, err = r.resolveLiveSlash(ctx, q, h)
+		if err != nil {
+			return result, err
 		}
-		if goal != nil && goal.Phase == "active" && goal.Activation == "armed" {
-			return result, errors.New("DSH armed goal work requires an owned native operation")
+	}
+	if goalWork == nil {
+		// Goal work can continue without another user input. This ordinary Run
+		// does not own a goal tree, so never wake an already armed native goal.
+		// Goal state is durable; a session with no goal/change has no goal to read.
+		for _, record := range records {
+			if record.Event.Type != "goal/change" {
+				continue
+			}
+			goal, goalErr := dshReadGoal(ctx, c, id)
+			if goalErr != nil {
+				return result, goalErr
+			}
+			if goal != nil && goal.Phase == "active" && goal.Activation == "armed" {
+				return result, errors.New("DSH armed goal work requires an owned native operation")
+			}
+			break
 		}
-		break
 	}
 	if err = q.checkBeforeTranscript(ctx); err != nil {
 		return result, err
@@ -687,8 +836,13 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	if q.TurnID == "" {
 		requestID = "spool-" + chatmodel.NewID()
 	}
-	run := newDSHActiveRun(q, c, ctx, id, requestID)
-	run.closed = true // no mid-turn admission before the root prompt is accepted
+	var run *dshActiveRun
+	if goalWork != nil {
+		run = newDSHGoalRun(q, c, ctx, id)
+	} else {
+		run = newDSHActiveRun(q, c, ctx, id, requestID)
+	}
+	run.closed = true // no mid-turn admission before the root prompt/goal is accepted
 	runCursor := opening.Cursor
 	for _, record := range records {
 		if err = run.observe(id, record.Event); err != nil {
@@ -770,58 +924,161 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		result.SteeringEvents = run.inputSettlements(true)
 		r.mu.Unlock()
 	}()
-	content, err := dshPromptContent(ctx, c, id, q.Prompt, uploads)
-	if err != nil {
-		return result, err
-	}
-	if err = q.checkBeforeTranscript(ctx); err != nil {
-		return result, err
-	}
-	q.NativeSessionID = id
-	if chatmodel.ParseSlashCommand(q.Prompt) != nil {
-		if err = r.validateLiveSkill(ctx, q, h); err != nil {
+	goalCommandID := ""
+	if goalWork != nil {
+		goalBefore, goalErr := dshReadGoal(ctx, c, id)
+		if goalErr != nil {
+			return result, goalErr
+		}
+		if err = q.checkBeforeTranscript(ctx); err != nil {
 			return result, err
 		}
-	}
-	// 普通输入不发现命令目录；可选发现不能阻塞 prompt，目录由显式准备或原生调用刷新。
-	if err = q.checkBeforeTranscript(ctx); err != nil {
-		return result, err
-	}
-	// rc.3 的图片模型能力由原生 prompt 准入按实际生效模型校验；拒绝时不重发。
-	attempted = true
-	var receipt struct {
-		Accepted bool `json:"accepted"`
-	}
-	// Once submitted, this Run owns admission even if its caller cancels. The
-	// native endpoint only observes caller cancellation before admission begins.
-	promptCtx, promptCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	err = c.call(promptCtx, "session/prompt", dshArgs(map[string]any{"requestId": requestID, "sessionId": id, "mode": "queue", "content": content}), &receipt)
-	promptCancel()
-	if err != nil {
 		r.mu.Lock()
-		var remote *dshRemoteError
-		if !errors.As(err, &remote) {
-			run.unknownWrite = true
-			run.inputs[requestID].uncertain = true
-		} else {
-			run.inputs[requestID].state = "rejected"
+		run.goalBefore = goalBefore
+		run.goalStartSeq = opening.Cursor
+		r.mu.Unlock()
+		attempted = true
+		var execReceipt struct {
+			CommandID string                 `json:"commandId"`
+			Result    dshNativeCommandResult `json:"result"`
 		}
-		r.mu.Unlock()
-		return result, err
-	}
-	if !receipt.Accepted {
+		execCtx, execCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err = c.call(execCtx, "commands/execute", map[string]any{"agentId": id, "line": goalWork.line, "submittedAttachments": []any{}}, &execReceipt)
+		if err != nil {
+			execCancel()
+			r.mu.Lock()
+			var remote *dshRemoteError
+			if !errors.As(err, &remote) {
+				run.goalUnknownWrite = true
+				run.unknownWrite = true
+			}
+			r.mu.Unlock()
+			return result, err
+		}
+		if !validDSHID(execReceipt.CommandID) || execReceipt.Result.Kind != "success" && execReceipt.Result.Kind != "error" || execReceipt.Result.Kind == "error" && execReceipt.Result.Text == nil || execReceipt.Result.SourceEventSeq != nil && (*execReceipt.Result.SourceEventSeq < 0 || *execReceipt.Result.SourceEventSeq > dshMaxSafeInteger) {
+			execCancel()
+			r.mu.Lock()
+			run.goalUnknownWrite = true
+			run.unknownWrite = true
+			r.mu.Unlock()
+			return result, errors.New("DSH goal command result is unconfirmed; command was not retried")
+		}
+		runSeq, doneSeq, confirmRecords, confirmErr := dshConfirmCommandRecords(execCtx, c, id, opening.Cursor, goalWork.name, goalWork.line, execReceipt.CommandID, goalWork.spec.recordInput, execReceipt.Result)
+		execCancel()
+		if confirmErr != nil {
+			r.mu.Lock()
+			run.goalUnknownWrite = true
+			run.unknownWrite = true
+			r.mu.Unlock()
+			return result, confirmErr
+		}
+		change, willArm, confirmErr := dshConfirmGoalWork(confirmRecords, runSeq, doneSeq, goalWork.cmd, goalBefore, execReceipt.Result)
+		if confirmErr != nil {
+			r.mu.Lock()
+			run.goalUnknownWrite = true
+			run.unknownWrite = true
+			r.mu.Unlock()
+			return result, confirmErr
+		}
+		publicText := dshPublicCommandText(goalWork.spec, id, execReceipt.Result)
+		if execReceipt.Result.Kind == "error" {
+			completed = true
+			r.mu.Lock()
+			chat.state.Status = "ready"
+			r.mu.Unlock()
+			if publicText == "" {
+				publicText = "Goal command failed."
+			}
+			return result, errors.New(publicText)
+		}
+		goalCommandID = execReceipt.CommandID
 		r.mu.Lock()
-		run.inputs[requestID].state = "rejected"
+		run.goalID = change.Goal.ID
+		run.goalStartSeq = runSeq
 		r.mu.Unlock()
-		return result, errors.New("DSH did not accept the prompt")
+		if !willArm {
+			verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			afterGoal, afterErr := dshReadGoal(verifyCtx, c, id)
+			if afterErr != nil || afterGoal == nil || afterGoal.ID != change.Goal.ID || afterGoal.Activation != "disarmed" {
+				verifyCancel()
+				r.mu.Lock()
+				run.goalUnknownWrite = true
+				run.unknownWrite = true
+				r.mu.Unlock()
+				return result, errors.New("DSH goal edit state is unconfirmed; command was not retried")
+			}
+			idleErr := dshCommandIdle(verifyCtx, c, id, true)
+			verifyCancel()
+			if idleErr != nil {
+				r.mu.Lock()
+				run.goalUnknownWrite = true
+				run.unknownWrite = true
+				r.mu.Unlock()
+				return result, idleErr
+			}
+			completed = true
+			r.mu.Lock()
+			chat.state.Status = "ready"
+			r.mu.Unlock()
+			result.PartsFinal = true
+			result.CommandResult = &DSHCommandResult{
+				Status:        "completed",
+				HistoryStatus: "confirmed",
+				CommandID:     goalCommandID,
+				Text:          publicText,
+				AgentState:    r.Snapshot(q.ChatID),
+			}
+			return result, nil
+		}
+		r.mu.Lock()
+		run.closed = ctx.Err() != nil
+		chat.state.Status = "running"
+		r.mu.Unlock()
+	} else {
+		content, err := dshPromptContent(ctx, c, id, q.Prompt, uploads)
+		if err != nil {
+			return result, err
+		}
+		if err = q.checkBeforeTranscript(ctx); err != nil {
+			return result, err
+		}
+		// 普通输入不发现命令目录；可选发现不能阻塞 prompt，目录由显式准备或原生调用刷新。
+		// rc.3 的图片模型能力由原生 prompt 准入按实际生效模型校验；拒绝时不重发。
+		attempted = true
+		var receipt struct {
+			Accepted bool `json:"accepted"`
+		}
+		// Once submitted, this Run owns admission even if its caller cancels. The
+		// native endpoint only observes caller cancellation before admission begins.
+		promptCtx, promptCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err = c.call(promptCtx, "session/prompt", dshArgs(map[string]any{"requestId": requestID, "sessionId": id, "mode": "queue", "content": content}), &receipt)
+		promptCancel()
+		if err != nil {
+			r.mu.Lock()
+			var remote *dshRemoteError
+			if !errors.As(err, &remote) {
+				run.unknownWrite = true
+				run.inputs[requestID].uncertain = true
+			} else {
+				run.inputs[requestID].state = "rejected"
+			}
+			r.mu.Unlock()
+			return result, err
+		}
+		if !receipt.Accepted {
+			r.mu.Lock()
+			run.inputs[requestID].state = "rejected"
+			r.mu.Unlock()
+			return result, errors.New("DSH did not accept the prompt")
+		}
+		r.mu.Lock()
+		if run.inputs[requestID].state == "submitting" {
+			run.inputs[requestID].state = "accepted"
+		}
+		run.closed = ctx.Err() != nil || chatmodel.ParseSlashCommand(q.Prompt) != nil
+		chat.state.Status = "running"
+		r.mu.Unlock()
 	}
-	r.mu.Lock()
-	if run.inputs[requestID].state == "submitting" {
-		run.inputs[requestID].state = "accepted"
-	}
-	run.closed = ctx.Err() != nil || chatmodel.ParseSlashCommand(q.Prompt) != nil
-	chat.state.Status = "running"
-	r.mu.Unlock()
 	// 一个读取者维护持久事件顺序；状态采样只用于确认队列与运行都已结束。
 	type incoming struct {
 		frame dshFollowFrame
@@ -941,8 +1198,14 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 				r.mu.Lock()
 				err = run.observe(id, f.Event)
 				runCursor = f.Event.Seq
-				observed := run.inputs[requestID].state == "consumed"
 				owned := run.ownedTurns()
+				observed := false
+				if goalWork != nil {
+					observed = len(owned) > 0
+				} else {
+					observed = run.inputs[requestID].state == "consumed"
+				}
+				goalFirstTurn := run.goalFirstTurn
 				settlements := run.settlements()
 				r.mu.Unlock()
 				if err != nil {
@@ -963,10 +1226,14 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 						return result, e
 					}
 					if observed && result.TurnID == "" {
-						for _, part := range parts {
-							if part.ClientMessageID == requestID {
-								result.TurnID = part.NativeTurnID
-								break
+						if goalWork != nil {
+							result.TurnID = goalFirstTurn
+						} else {
+							for _, part := range parts {
+								if part.ClientMessageID == requestID {
+									result.TurnID = part.NativeTurnID
+									break
+								}
 							}
 						}
 						if result.TurnID != "" {
@@ -1085,10 +1352,15 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 			r.mu.Lock()
 			settlements := run.settlements()
 			ready, unknown := run.ready(), run.unknownWrite
-			root := run.inputs[requestID]
-			_, claimEnded := run.ended[root.claimTurn]
-			_, rootEnded := run.ended[root.turn]
-			mayBeIdle := ready || claimEnded || rootEnded || root.state == "removed" || root.state == "rejected"
+			mayBeIdle := ready
+			if goalWork == nil {
+				root := run.inputs[requestID]
+				_, claimEnded := run.ended[root.claimTurn]
+				_, rootEnded := run.ended[root.turn]
+				mayBeIdle = ready || claimEnded || rootEnded || root.state == "removed" || root.state == "rejected"
+			} else {
+				mayBeIdle = ready || (run.sending == 0 && run.current == "")
+			}
 			r.mu.Unlock()
 			for _, event := range settlements {
 				if err = emit(event); err != nil {
@@ -1107,6 +1379,24 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 			}
 			if state.Running || dshQueueHasWork(state.Queue) || len(state.PendingInput) != 0 || state.Cursor > cursor {
 				continue
+			}
+			var finalGoal *dshGoalView
+			if goalWork != nil {
+				finalGoal, err = dshReadGoal(ctx, c, id)
+				if err != nil {
+					return result, err
+				}
+				if finalGoal != nil && finalGoal.Phase == "active" && finalGoal.Activation == "armed" {
+					// goal-round-driver is flushing, waiting for descendants, or about to enqueue the next round.
+					continue
+				}
+				// Re-sample state after reading goal to ensure no round started during the check.
+				if err = c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
+					return result, err
+				}
+				if state.Running || dshQueueHasWork(state.Queue) || len(state.PendingInput) != 0 || state.Cursor > cursor {
+					continue
+				}
 			}
 			// A state sample cannot see a delivery still uploading. Recheck after
 			// the RPC as admission may also race with the sample itself.
@@ -1133,6 +1423,27 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 			result, err = run.result(history.Turns)
 			result.DSHHistoryState = history.State
 			r.mu.Unlock()
+			if goalWork != nil {
+				notice := dshGoalTerminalNotice(finalGoal, id)
+				blocked := finalGoal != nil && finalGoal.Phase == "blocked"
+				if len(result.NativeTurnIDs) == 0 && blocked && err == nil {
+					err = errors.New(notice)
+				} else if notice != "" {
+					cmdStatus := "completed"
+					switch {
+					case errors.Is(err, context.Canceled):
+						cmdStatus = "stopped"
+					case err != nil || blocked:
+						cmdStatus = "failed"
+					}
+					result.CommandResult = &DSHCommandResult{
+						Status:        cmdStatus,
+						HistoryStatus: "confirmed",
+						CommandID:     goalCommandID,
+						Text:          notice,
+					}
+				}
+			}
 			completed = true
 			r.mu.Lock()
 			chat.state.Status = "ready"

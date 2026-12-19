@@ -30,7 +30,7 @@ public class NativeDSHGoalCommandsTest {
         for (String line : new String[]{"/native-goal","/native-goal clear","/native-goal PaUsE","/native-goal\tpause"})
             assertEquals(line,"",command.validateNativeControl(line,NativeSlashCommand.parse(line)));
         for (String line : new String[]{"/native-goal objective","/native-goal resume","/native-goal edit objective",
-                "/native-goal stop","/native-goal off","/native-goal\npause","/native-goal clear extra"})
+                "/native-goal stop","/native-goal off","/native-goal\npause","/native-goal \nclear","/native-goal \npause","/native-goal clear extra"})
             assertTrue(line,command.validateNativeControl(line,NativeSlashCommand.parse(line)).contains("currently supports"));
     }
 
@@ -41,5 +41,27 @@ public class NativeDSHGoalCommandsTest {
         java.util.List<NativeSlashCommand> commands=NativeSlashCommand.catalog(new JSONArray().put(definition()),true);
         assertNull(NativeSlashCommand.find(commands,"goal"));assertEquals("native-goal",NativeSlashCommand.find(commands,"native-goal").name);
         assertTrue(NativeSlashCommand.supportedPolicy("goal_control"));
+        assertTrue(NativeSlashCommand.supportedPolicy("goal"));
+    }
+
+    @Test public void fullGoalPolicySplitsShortControlsFromMessageWork() throws Exception {
+        JSONObject full = definition().put("argumentPolicy", "goal").put("argumentHint", "[<objective>|clear|edit <objective>|pause|resume]");
+        NativeSlashCommand command = NativeSlashCommand.catalog(new JSONArray().put(full), true).get(0);
+        assertTrue(command.operation()); assertEquals("goal", command.icon());
+        for (String line : new String[]{"/native-goal", "/native-goal clear", "/native-goal PAUSE"}) {
+            NativeSlashCommand.Input slash = NativeSlashCommand.parse(line);
+            assertEquals(line, "", command.validateNativeControl(line, slash));
+            assertFalse(line, command.runsAsMessage(line, slash));
+        }
+        for (String line : new String[]{"/native-goal ship feature", "/native-goal edit revised objective", "/native-goal EDIT\nmultiline", "/native-goal resume", "/native-goal stop", "/native-goal off", "/native-goal\nmultiline objective"}) {
+            NativeSlashCommand.Input slash = NativeSlashCommand.parse(line);
+            assertEquals(line, "", command.validateNativeControl(line, slash));
+            assertTrue(line, command.runsAsMessage(line, slash));
+        }
+        assertEquals("Goal editing requires a replacement objective.", command.validateNativeControl("/native-goal edit", NativeSlashCommand.parse("/native-goal edit")));
+        assertFalse(command.runsAsMessage("/native-goal edit", NativeSlashCommand.parse("/native-goal edit")));
+        for (String bad : new String[]{"/native-goal\npause", "/native-goal\nresume", "/native-goal\nclear"}) {
+            assertEquals(bad, "Invalid native control command", command.validateNativeControl(bad, NativeSlashCommand.parse(bad)));
+        }
     }
 }

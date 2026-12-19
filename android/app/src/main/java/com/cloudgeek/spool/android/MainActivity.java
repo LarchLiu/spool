@@ -3766,9 +3766,20 @@ public final class MainActivity extends Activity {
             JSONObject result = results.optJSONObject(i);
             if (result != null && "goal".equals(result.optString("kind"))) {
                 JSONObject copy = NativeChatState.copy(result);
-                String message = ui.t(result.optString("message"));
+                String raw = result.optString("message");
+                int nl = raw.indexOf('\n');
+                String message;
+                if (nl >= 0) {
+                    String first = raw.substring(0, nl);
+                    if (first.endsWith("\r")) first = first.substring(0, first.length() - 1);
+                    message = ui.t(first) + "\n" + raw.substring(nl + 1);
+                } else {
+                    message = ui.t(raw);
+                }
                 if ("unverified".equals(result.optString("history_status"))) {
-                    message += "\n" + ui.t("Goal history could not be confirmed. Reload this chat to check its native history.");
+                    message = message.isEmpty()
+                            ? ui.t("Goal history could not be confirmed. Reload this chat to check its native history.")
+                            : message + "\n" + ui.t("Goal history could not be confirmed. Reload this chat to check its native history.");
                 }
                 NativeChatState.put(copy, "message", message);
                 presented.put(copy);
@@ -5967,7 +5978,7 @@ public final class MainActivity extends Activity {
                             || !NativeSlashCommand.supportedPolicy(command.optString("argumentPolicy")))
                         || command.has("executionMode") && (!(command.opt("executionMode") instanceof String)
                             || !NativeSlashCommand.supportedExecutionMode(command.optString("executionMode")))
-                        || "operation".equals(command.optString("executionMode")) && (!nativeDSHControl(command) || !("none".equals(command.optString("argumentPolicy")) || "goal_control".equals(command.optString("argumentPolicy"))))
+                        || "operation".equals(command.optString("executionMode")) && (!nativeDSHControl(command) || !("none".equals(command.optString("argumentPolicy")) || "goal_control".equals(command.optString("argumentPolicy")) || "goal".equals(command.optString("argumentPolicy"))))
                         || !(nativeDSHControl(command)
                         || "skill".equals(command.optString("kind")) && "native".equals(command.optString("scope"))))
                     throw new IOException("Invalid DSH command catalog");
@@ -7110,12 +7121,14 @@ public final class MainActivity extends Activity {
             if (!issue.isEmpty()) {
                 goalError = ui.t(issue); updateComposer(); return;
             }
-            runAgentControl(submitted.text, submitted); return;
+            if (!definition.runsAsMessage(submitted.text, slash)) {
+                runAgentControl(submitted.text, submitted); return;
+            }
         }
         if (definition != null && definition.kind.equals("client")) {
             runSessionCommand(definition.name, slash.arguments, submitted); return;
         }
-        if (definition != null && definition.kind.equals("control") && command == null && !(definition.name.equals("plan") && !slash.arguments.isEmpty())) {
+        if (!"deepseek-harness".equals(backend) && definition != null && definition.kind.equals("control") && command == null && !(definition.name.equals("plan") && !slash.arguments.isEmpty())) {
             runAgentControl("/" + definition.name + (slash.arguments.isEmpty() ? "" : " " + slash.arguments), submitted); return;
         }
         goalNotice = goalError = "";

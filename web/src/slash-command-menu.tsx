@@ -139,7 +139,7 @@ export function SlashCommandMenu({
             onClick={() => onSelect(command)}
           >
             {nativeControls && command.kind === "control" ? (
-              command.argumentPolicy === "goal_control" ? (
+              command.argumentPolicy === "goal_control" || command.argumentPolicy === "goal" ? (
                 <Goal size={18} aria-hidden="true" />
               ) : command.executionMode === "operation" ? (
                 <Minimize2 size={18} aria-hidden="true" />

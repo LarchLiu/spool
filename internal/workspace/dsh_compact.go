@@ -72,7 +72,7 @@ func (a *App) dshOperationResponse(w http.ResponseWriter, r *http.Request, chat 
 			return
 		}
 		run = runner.DSHCompact
-	case "goal_control":
+	case "goal", "goal_control":
 		runner, ok := a.store.dshRunner().(dshGoalRunner)
 		if !ok || !clientDSHGoal(r) || agent.ValidateDSHGoalControl(command) != nil {
 			apiError(w, http.StatusBadRequest, agent.DSHGoalControlOnly)

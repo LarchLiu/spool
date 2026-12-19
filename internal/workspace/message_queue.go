@@ -120,8 +120,10 @@ func (a *App) queueWhileRunningContext(ctx context.Context, chat chatmodel.Sessi
 	if err := validateMessage(input.Message, len(input.files)); err != nil {
 		return true, err
 	}
-	if err := validateGoalInput(input); err != nil {
-		return true, err
+	if chat.Backend != chatmodel.BackendDSH {
+		if err := validateGoalInput(input); err != nil {
+			return true, err
+		}
 	}
 	if err := a.validateAgentInput(chat, input, options, ctx); err != nil {
 		return true, err

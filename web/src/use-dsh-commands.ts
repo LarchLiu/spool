@@ -12,9 +12,9 @@ export function canReadDSHCommands(chat: Chat | null | undefined, backend: Backe
 }
 
 const reservedSkills = new Set(["wiki", "mcp", "mcps", "goal", "plan"]);
-const supportedPolicies = new Set(["none", "optional_off", "optional_token", "required_text", "goal_control"]);
-const supportedExecution = (command: AgentCommand) => command.executionMode === undefined && !["none", "goal_control"].includes(command.argumentPolicy || "") ||
-  command.executionMode === "operation" && nativeControl(command) && ["none", "goal_control"].includes(command.argumentPolicy || "");
+const supportedPolicies = new Set(["none", "optional_off", "optional_token", "required_text", "goal_control", "goal"]);
+const supportedExecution = (command: AgentCommand) => command.executionMode === undefined && !["none", "goal_control", "goal"].includes(command.argumentPolicy || "") ||
+  command.executionMode === "operation" && nativeControl(command) && ["none", "goal_control", "goal"].includes(command.argumentPolicy || "");
 const nativeControl = (command: AgentCommand) => command.kind === "control" && command.scope === "native" && command.builtin === true;
 const nativeSkill = (command: AgentCommand) => command.kind === "skill" && command.scope === "native" &&
   [command.name, ...(command.aliases || [])].every(token => !reservedSkills.has(token.toLowerCase()));
@@ -38,9 +38,28 @@ export function dshCommandAction(message: string, commands: AgentCommand[], atta
     const trimmed = message.trim();
     const rawInput = trimmed.slice(slash.name.length + 1);
     const policy = definition.argumentPolicy ?? "optional_off";
+    if (policy === "goal") {
+      if (definition.executionMode !== "operation") return { kind: "error" as const, error: "This command's execution mode is unsupported." as const };
+      if (rawInput !== "" && !/^[ \t\r\n]/.test(rawInput))
+        return { kind: "error" as const, error: "Invalid native control command" as const };
+      const args = slash.arguments;
+      if (args === "" || /^(?:clear|pause)$/i.test(args)) {
+        if (rawInput !== "" && (!/^[ \t]/.test(rawInput) || /[\r\n]/.test(rawInput)))
+          return { kind: "error" as const, error: "Invalid native control command" as const };
+        return { kind: "control" as const, command: message, executionMode: "operation" as const };
+      }
+      if (/^resume$/i.test(args)) {
+        if (!/^[ \t]/.test(rawInput) || /[\r\n]/.test(rawInput))
+          return { kind: "error" as const, error: "Invalid native control command" as const };
+        return { kind: "message" as const };
+      }
+      if (/^edit$/i.test(args))
+        return { kind: "error" as const, error: "Goal editing requires a replacement objective." as const };
+      return { kind: "message" as const };
+    }
     if (policy === "goal_control") {
       if (definition.executionMode !== "operation") return { kind: "error" as const, error: "This command's execution mode is unsupported." as const };
-      if (rawInput !== "" && !/^[ \t]/.test(rawInput) || !/^(?:clear|pause)?$/i.test(slash.arguments))
+      if (rawInput !== "" && (!/^[ \t]/.test(rawInput) || /[\r\n]/.test(rawInput)) || !/^(?:clear|pause)?$/i.test(slash.arguments))
         return { kind: "error" as const, error: "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable." as const };
       return { kind: "control" as const, command: message, executionMode: "operation" as const };
     }
@@ -188,7 +207,9 @@ export function dshResultNotices(results: CommandResult[] | undefined, t: Transl
     if (!result.status) return result;
     if (result.kind === "goal") {
       const history = "Goal history could not be confirmed. Reload this chat to check its native history." as MessageKey;
-      return { ...result, message: [t(result.message as MessageKey), result.history_status === "unverified" ? t(history) : ""].filter(Boolean).join("\n") };
+      const lines = result.message.split(/\r?\n/);
+      const localized = lines.length > 0 ? [t(lines[0] as MessageKey), ...lines.slice(1)].join("\n") : "";
+      return { ...result, message: [localized, result.history_status === "unverified" ? t(history) : ""].filter(Boolean).join("\n") };
     }
     const status: MessageKey = result.status === "completed" ? "Context compaction completed." : result.status === "failed"
       ? "Context compaction failed." : result.status === "stopped" ? "Context compaction stopped." : "Context compaction outcome is unknown.";

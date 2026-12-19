@@ -30,6 +30,16 @@ type dshActiveRun struct {
 	ended         map[string]chatmodel.SessionStatus
 	ownedOrder    []string // first durable consumption, including surface-hidden turns
 	unknownWrite  bool
+
+	// Owned native /goal work tracking.
+	goalMode         bool
+	goalID           string
+	goalBefore       *dshGoalView
+	goalStartSeq     int64
+	goalFirstTurn    string
+	goalItems        map[string]bool
+	goalTurns        map[string]bool
+	goalUnknownWrite bool
 }
 
 type dshRunInput struct {
@@ -60,6 +70,16 @@ func newDSHActiveRun(q AgentRequest, c *dshClient, ctx context.Context, session,
 	return &dshActiveRun{turn: q.TurnID, session: session, client: c, ctx: ctx,
 		inputs: map[string]*dshRunInput{request: {request: request, state: "submitting"}}, order: []string{request},
 		queues: map[string][]dshMessage{"next-step": {}, "next-turn": {}}, ended: map[string]chatmodel.SessionStatus{}}
+}
+
+func newDSHGoalRun(q AgentRequest, c *dshClient, ctx context.Context, session string) *dshActiveRun {
+	return &dshActiveRun{turn: q.TurnID, session: session, client: c, ctx: ctx,
+		inputs:    map[string]*dshRunInput{},
+		queues:    map[string][]dshMessage{"next-step": {}, "next-turn": {}},
+		ended:     map[string]chatmodel.SessionStatus{},
+		goalMode:  true,
+		goalItems: map[string]bool{},
+		goalTurns: map[string]bool{}}
 }
 
 // Steer only admits plain input to an existing ordinary Run. Commands and
@@ -209,6 +229,9 @@ func (run *dshActiveRun) observe(session string, event dshEvent) error {
 			}
 		}
 		for _, message := range data.Inserted {
+			if run.goalID != "" && message.Source.Kind == "goal" && message.Source.GoalID == run.goalID && validDSHID(message.ID) {
+				run.goalItems[message.ID] = true
+			}
 			if item := run.inputs[message.Source.RPCID]; item != nil && message.Source.Kind == "user" {
 				if item.native != "" && item.native != message.ID {
 					return errors.New("DSH input changed native identity")
@@ -228,15 +251,32 @@ func (run *dshActiveRun) observe(session string, event dshEvent) error {
 		if json.Unmarshal(event.Data, &message) != nil {
 			return errors.New("DSH input echo is invalid")
 		}
-		item := run.inputs[message.Source.RPCID]
-		if item == nil || message.Source.Kind != "user" {
-			return nil
-		}
 		var surface struct {
 			Op string `json:"op"`
 		}
 		_ = json.Unmarshal(event.SurfaceOp, &surface)
 		if surface.Op == "replace" {
+			return nil
+		}
+		if run.goalID != "" && message.Source.Kind == "goal" && message.Source.GoalID == run.goalID && message.Source.Round > 0 && event.Seq > run.goalStartSeq {
+			if run.current == "" || !validDSHID(message.ID) {
+				return errors.New("DSH goal round consumption identity is incomplete")
+			}
+			run.goalTurns[run.current] = true
+			if run.goalFirstTurn == "" {
+				run.goalFirstTurn = run.current
+			}
+			known := false
+			for _, turn := range run.ownedOrder {
+				known = known || turn == run.current
+			}
+			if !known {
+				run.ownedOrder = append(run.ownedOrder, run.current)
+			}
+			return nil
+		}
+		item := run.inputs[message.Source.RPCID]
+		if item == nil || message.Source.Kind != "user" {
 			return nil
 		}
 		if run.current == "" || !validDSHID(message.ID) || item.native != "" && item.native != message.ID {
@@ -255,7 +295,7 @@ func (run *dshActiveRun) observe(session string, event dshEvent) error {
 			run.ownedOrder = append(run.ownedOrder, run.current)
 		}
 	}
-	run.unknownWrite = false
+	run.unknownWrite = run.goalUnknownWrite
 	for _, item := range run.inputs {
 		run.unknownWrite = run.unknownWrite || item.uncertain
 	}
@@ -294,6 +334,9 @@ func (run *dshActiveRun) inputSettlements(all bool) []AgentEvent {
 
 func (run *dshActiveRun) ownedTurns() map[string]bool {
 	owned := map[string]bool{}
+	for turn := range run.goalTurns {
+		owned[turn] = true
+	}
 	for _, item := range run.inputs {
 		if item.state == "consumed" {
 			owned[item.turn] = true
@@ -319,7 +362,7 @@ func (run *dshActiveRun) outputParts(parts []chatmodel.Part) []chatmodel.Part {
 }
 
 func (run *dshActiveRun) ready() bool {
-	if run.sending != 0 {
+	if run.sending != 0 || run.unknownWrite {
 		return false
 	}
 	for _, item := range run.inputs {
@@ -333,14 +376,30 @@ func (run *dshActiveRun) ready() bool {
 			return false
 		}
 	}
-	return run.inputs[run.order[0]].state == "consumed" && !run.unknownWrite
+	if run.goalMode {
+		for _, turn := range run.ownedOrder {
+			if _, ok := run.ended[turn]; !ok {
+				return false
+			}
+		}
+		return true
+	}
+	return run.inputs[run.order[0]].state == "consumed"
 }
 
 // Root identity stays stable; outputs from every proven owned native turn are
 // retained. An unrelated history tail never decides this operation's result.
 func (run *dshActiveRun) result(turns []chatmodel.Turn) (AgentResult, error) {
-	root := run.inputs[run.order[0]]
-	result := AgentResult{TurnID: root.turn, SessionID: run.session, Parts: []chatmodel.Part{}, PartsFinal: true}
+	rootTurn := ""
+	if run.goalMode {
+		rootTurn = run.goalFirstTurn
+		if rootTurn == "" && len(run.ownedOrder) > 0 {
+			rootTurn = run.ownedOrder[0]
+		}
+	} else {
+		rootTurn = run.inputs[run.order[0]].turn
+	}
+	result := AgentResult{TurnID: rootTurn, SessionID: run.session, Parts: []chatmodel.Part{}, PartsFinal: true}
 	owned := run.ownedTurns()
 	var terminal error
 	for _, id := range run.ownedOrder {
@@ -365,7 +424,7 @@ func (run *dshActiveRun) result(turns []chatmodel.Turn) (AgentResult, error) {
 			result.Model = turn.Model
 		}
 	}
-	if len(owned) == 0 {
+	if len(owned) == 0 && !run.goalMode {
 		return result, errors.New("DSH has no confirmed owned turn")
 	}
 	for _, input := range run.inputs {

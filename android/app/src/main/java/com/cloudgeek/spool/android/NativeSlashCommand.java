@@ -54,12 +54,18 @@ final class NativeSlashCommand {
     }
 
     static boolean supportedPolicy(String policy) {
-        return "none".equals(policy) || "optional_off".equals(policy) || "optional_token".equals(policy) || "required_text".equals(policy) || "goal_control".equals(policy);
+        return "none".equals(policy) || "optional_off".equals(policy) || "optional_token".equals(policy) || "required_text".equals(policy) || "goal_control".equals(policy) || "goal".equals(policy);
     }
 
     static boolean supportedExecutionMode(String mode) { return "operation".equals(mode); }
 
     boolean operation() { return nativeControl && "operation".equals(executionMode); }
+
+    boolean runsAsMessage(String message, Input slash) {
+        if (!nativeControl || !"goal".equals(argumentPolicy) || !operation()) return false;
+        if (!validateNativeControl(message, slash).isEmpty()) return false;
+        return !slash.arguments.isEmpty() && !"clear".equalsIgnoreCase(slash.arguments) && !"pause".equalsIgnoreCase(slash.arguments);
+    }
 
     private boolean isNativePlan() {
         return nativeControl && !operation() && (argumentPolicy.isEmpty() || "optional_off".equals(argumentPolicy));
@@ -75,11 +81,33 @@ final class NativeSlashCommand {
         String trimmed = NativeGoalCommand.trim(message);
         String rawInput = trimmed.length() > slash.name.length() + 1 ? trimmed.substring(slash.name.length() + 1) : "";
         if (executionModeDeclared && (!supportedExecutionMode(executionMode) || !nativeControl)
-                || operation() && !"none".equals(argumentPolicy) && !"goal_control".equals(argumentPolicy)) return "This command's execution mode is unsupported.";
+                || operation() && !"none".equals(argumentPolicy) && !"goal_control".equals(argumentPolicy) && !"goal".equals(argumentPolicy)) return "This command's execution mode is unsupported.";
         String policy = argumentPolicy.isEmpty() ? "optional_off" : argumentPolicy;
+        if ("goal".equals(policy)) {
+            if (!operation()) return "This command's execution mode is unsupported.";
+            if (!rawInput.isEmpty()) {
+                char first = rawInput.charAt(0);
+                if (first != ' ' && first != '\t' && first != '\r' && first != '\n') return "Invalid native control command";
+            }
+            if (slash.arguments.isEmpty() || "clear".equalsIgnoreCase(slash.arguments) || "pause".equalsIgnoreCase(slash.arguments)) {
+                if (!rawInput.isEmpty() && (rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t'
+                        || rawInput.indexOf('\r') >= 0 || rawInput.indexOf('\n') >= 0))
+                    return "Invalid native control command";
+                return "";
+            }
+            if ("resume".equalsIgnoreCase(slash.arguments)) {
+                if (rawInput.isEmpty() || rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t'
+                        || rawInput.indexOf('\r') >= 0 || rawInput.indexOf('\n') >= 0)
+                    return "Invalid native control command";
+                return "";
+            }
+            if ("edit".equalsIgnoreCase(slash.arguments)) return "Goal editing requires a replacement objective.";
+            return "";
+        }
         if ("goal_control".equals(policy)) {
             if (!operation()) return "This command's execution mode is unsupported.";
-            if (!rawInput.isEmpty() && rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t'
+            if (!rawInput.isEmpty() && (rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t'
+                    || rawInput.indexOf('\r') >= 0 || rawInput.indexOf('\n') >= 0)
                     || !slash.arguments.isEmpty() && !"clear".equalsIgnoreCase(slash.arguments) && !"pause".equalsIgnoreCase(slash.arguments))
                 return "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.";
             return "";
@@ -229,7 +257,7 @@ final class NativeSlashCommand {
     String icon() {
         if (local) return localIcon;
         if (nativeControl) {
-            if ("goal_control".equals(argumentPolicy)) return "goal";
+            if ("goal_control".equals(argumentPolicy) || "goal".equals(argumentPolicy)) return "goal";
             if (operation()) return "minimize-2";
             if (isNativePlan()) return "lightbulb";
             return "optional_token".equals(argumentPolicy) ? "shield-check" : "command-terminal";

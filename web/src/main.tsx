@@ -2668,6 +2668,7 @@ function App() {
     }
     if (
       slash &&
+      backend !== "deepseek-harness" &&
       definition?.kind === "control" &&
       !command &&
       !(definition.name === "plan" && slash.arguments)

@@ -403,13 +403,19 @@ final class NativeText {
             case "Git views": return "Git 视图";
             case "Go to address": return "访问地址";
             case "Goal": return "目标";
+            case "Goal cleared.": return "目标已清除。";
             case "Goal commands do not accept attachments": return "目标指令不支持附件";
+            case "Goal completed.": return "目标已完成。";
             case "Goal conditions must be at most 4000 characters": return "目标条件最多 4000 个字符";
             case "Goal control completed.": return "目标控制已完成。";
             case "Goal control failed.": return "目标控制失败。";
             case "Goal control outcome is unknown. Reload this chat before trying again.": return "目标控制结果未知。再次尝试前请重新加载此聊天。";
             case "Goal control stopped before execution.": return "目标控制已在执行前停止。";
+            case "Goal editing requires a replacement objective.": return "编辑目标需要提供新的目标内容。";
             case "Goal history could not be confirmed. Reload this chat to check its native history.": return "无法确认目标历史。请重新加载此聊天以检查原生历史。";
+            case "Goal is blocked.": return "目标已受阻。";
+            case "Goal paused.": return "目标已暂停。";
+            case "Goal stopped automatically. Use /goal resume to continue.": return "目标已自动停止。请使用 /goal resume 继续。";
             case "Group by": return "分组依据";
             case "Group chat": return "群聊";
             case "Group message": return "群聊消息";
@@ -419,18 +425,18 @@ final class NativeText {
             case "Have the parent agent review native subagent actions": return "由主 Agent 审核子 Agent 原生操作";
             case "Hide secret": return "隐藏私密值";
             case "Hide transcript": return "收起转录文字";
-            case "High": return "高";
-            case "Historical remote call. Open the original server to refresh or continue.": return "这是历史调用记录。请打开原服务器刷新状态或继续对话。";
-            case "History": return "历史";
-            case "Hold to record": return "按住录音";
-            case "Host administration request: {details}": return "主机管理请求：\n{details}";
-            case "Ideas, brought to life.": return "想法，在这里落地。";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "High": return "高";
+            case "Historical remote call. Open the original server to refresh or continue.": return "这是历史调用记录。请打开原服务器刷新状态或继续对话。";
+            case "History": return "历史";
+            case "Hold to record": return "按住录音";
+            case "Host administration request: {details}": return "主机管理请求：\n{details}";
+            case "Ideas, brought to life.": return "想法，在这里落地。";
             case "Idle": return "空闲";
             case "Image access denied": return "无权读取此图片";
             case "Image could not be loaded. Try again.": return "图片加载失败，请重试。";
@@ -458,6 +464,7 @@ final class NativeText {
             case "Invalid meeting draft request": return "保存会议草稿的请求无效。";
             case "Invalid meeting edit": return "会议编辑内容无效。";
             case "Invalid meeting title": return "会议标题无效。";
+            case "Invalid native control command": return "无效的原生控制命令";
             case "Invalid permission mode": return "无效的权限模式";
             case "Invalid thread or size limit exceeded": return "Thread 无效或超出大小限制。";
             case "Invalid upload filename": return "上传文件名无效";
@@ -624,6 +631,12 @@ final class NativeText {
             case "Password": return "密码";
             case "Pause voice message": return "暂停语音消息";
             case "Pending": return "待处理";
+            default: return null;
+        }
+    }
+
+    private static String chinese3(String key) {
+        switch (key) {
             case "People & groups": return "成员与群聊";
             case "People chat": return "成员聊天";
             case "Permission discovery is unavailable": return "暂时无法读取权限模式，请检查 CLI 安装和项目配置。";
@@ -631,12 +644,6 @@ final class NativeText {
             case "Permissions": return "权限";
             case "Personal": return "个人";
             case "Picked by you": return "你选择的头像";
-            default: return null;
-        }
-    }
-
-    private static String chinese3(String key) {
-        switch (key) {
             case "Pin chat": return "置顶聊天";
             case "Pinned": return "置顶";
             case "Pixel Art": return "Pixel Art";
@@ -811,7 +818,7 @@ final class NativeText {
             case "Session directory": return "会话目录";
             case "Session directory is unavailable": return "会话目录已不可用";
             case "Set a goal to keep pursuing": return "设置一个持续推进的目标";
-            case "Set or view the goal for a long-running task": return "查看、暂停或清除原生目标";
+            case "Set or view the goal for a long-running task": return "设置、编辑、查看、暂停、恢复或清除原生目标";
             case "Settings": return "设置";
             case "Share this phone": return "共享这部手机";
             case "Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone.": return "通过无线调试把这部手机共享给服务器上的 adb，让那里的 agent 可以在手机上安装和调试应用。共享期间，服务器及其上的所有 agent 和程序都能控制这部手机。";
@@ -830,6 +837,12 @@ final class NativeText {
             case "Sign in": return "登录";
             case "Sign in to Tailscale": return "登录 Tailscale";
             case "Sign in to view this server’s workspace.": return "登录后查看此服务器的工作空间。";
+            default: return null;
+        }
+    }
+
+    private static String chinese4(String key) {
+        switch (key) {
             case "Sign in to your workspace": return "登录工作空间";
             case "Sign out": return "退出登录";
             case "Sign-in required": return "等待登录";
@@ -837,12 +850,6 @@ final class NativeText {
             case "Skills": return "技能";
             case "Skip confirmation when delegating tasks within the selected scope. This does not grant additional permissions.": return "在所选范围内委派任务时免于确认。这不会授予额外权限。";
             case "Skip confirmation when sending messages to subagents within the selected scope. This does not grant additional permissions.": return "在所选范围内给子 Agent 留言时免于确认。这不会授予额外权限。";
-            default: return null;
-        }
-    }
-
-    private static String chinese4(String key) {
-        switch (key) {
             case "Skip permission checks. Only use in trusted projects.": return "不进行权限检查，仅用于可信项目。";
             case "Some history steps could not be read": return "部分历史步骤未能读取";
             case "Some rounds are not shown in this recent-call window.": return "部分轮次不在当前近期调用窗口中。";
@@ -1036,6 +1043,12 @@ final class NativeText {
             case "Working for {seconds}s": return "工作中 {seconds} 秒";
             case "Working…": return "处理中…";
             case "Worksheet": return "工作表";
+            default: return null;
+        }
+    }
+
+    private static String chinese5(String key) {
+        switch (key) {
             case "Workspace": return "工作空间";
             case "Workspace file changes": return "修改工作区文件";
             case "Worktree": return "Worktree";
@@ -1043,18 +1056,13 @@ final class NativeText {
             case "You approve requests outside the sandbox.": return "沙箱之外的操作由你审批。";
             case "You are sending too quickly. Try again shortly.": return "发送过于频繁，请稍后再试。";
             case "You are up to date.": return "当前已是最新版本。";
-            default: return null;
-        }
-    }
-
-    private static String chinese5(String key) {
-        switch (key) {
             case "You do not have permission to manage this meeting": return "你没有管理此会议的权限。";
             case "Your access to the ADB bridge ended.": return "你的 ADB 桥接授权已失效。";
             case "Your input is needed": return "等待你的输入";
             case "Your project, documented.": return "从文档，理解整个项目。";
             case "Zoom in": return "放大";
             case "Zoom out": return "缩小";
+            case "[<objective>|clear|edit <objective>|pause|resume]": return "[<目标>|clear|edit <目标>|pause|resume]";
             case "[clear|pause]": return "[clear|pause]";
             case "[preset]": return "[预设]";
             case "adb is not installed on the server.": return "服务器上没有安装 adb。";
@@ -1608,13 +1616,19 @@ final class NativeText {
             case "Git views": return "Git ビュー";
             case "Go to address": return "アドレスを開く";
             case "Goal": return "目標";
+            case "Goal cleared.": return "目標を解除しました。";
             case "Goal commands do not accept attachments": return "目標コマンドに添付ファイルは使用できません";
+            case "Goal completed.": return "目標が完了しました。";
             case "Goal conditions must be at most 4000 characters": return "目標条件は 4000 文字以内で入力してください";
             case "Goal control completed.": return "目標の操作が完了しました。";
             case "Goal control failed.": return "目標の操作に失敗しました。";
             case "Goal control outcome is unknown. Reload this chat before trying again.": return "目標の操作結果が不明です。再試行する前にチャットを再読み込みしてください。";
             case "Goal control stopped before execution.": return "目標の操作を実行前に停止しました。";
+            case "Goal editing requires a replacement objective.": return "目標を編集するには新しい目標内容を指定してください。";
             case "Goal history could not be confirmed. Reload this chat to check its native history.": return "目標の履歴を確認できません。チャットを再読み込みしてネイティブ履歴を確認してください。";
+            case "Goal is blocked.": return "目標がブロックされました。";
+            case "Goal paused.": return "目標を一時停止しました。";
+            case "Goal stopped automatically. Use /goal resume to continue.": return "目標が自動停止しました。続けるには /goal resume を使用してください。";
             case "Group by": return "グループ化";
             case "Group chat": return "グループチャット";
             case "Group message": return "グループメッセージ";
@@ -1624,18 +1638,18 @@ final class NativeText {
             case "Have the parent agent review native subagent actions": return "主 Agent が子 Agent のネイティブ操作を審査";
             case "Hide secret": return "秘密の値を隠す";
             case "Hide transcript": return "文字起こしを隠す";
-            case "High": return "高";
-            case "Historical remote call. Open the original server to refresh or continue.": return "過去の呼び出し記録です。状態の更新や会話の続行には元のサーバーを開いてください。";
-            case "History": return "履歴";
-            case "Hold to record": return "長押しして録音";
-            case "Host administration request: {details}": return "ホスト管理のリクエスト：\n{details}";
-            case "Ideas, brought to life.": return "アイデアを、かたちに。";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "High": return "高";
+            case "Historical remote call. Open the original server to refresh or continue.": return "過去の呼び出し記録です。状態の更新や会話の続行には元のサーバーを開いてください。";
+            case "History": return "履歴";
+            case "Hold to record": return "長押しして録音";
+            case "Host administration request: {details}": return "ホスト管理のリクエスト：\n{details}";
+            case "Ideas, brought to life.": return "アイデアを、かたちに。";
             case "Idle": return "待機中";
             case "Image access denied": return "この画像へのアクセスが拒否されました";
             case "Image could not be loaded. Try again.": return "画像を読み込めませんでした。再試行してください。";
@@ -1663,6 +1677,7 @@ final class NativeText {
             case "Invalid meeting draft request": return "会議の下書き保存リクエストが無効です。";
             case "Invalid meeting edit": return "会議の編集内容が無効です。";
             case "Invalid meeting title": return "会議のタイトルが無効です。";
+            case "Invalid native control command": return "無効なネイティブ制御コマンドです";
             case "Invalid permission mode": return "無効な権限モードです";
             case "Invalid thread or size limit exceeded": return "Thread が無効か、サイズ制限を超えています。";
             case "Invalid upload filename": return "アップロードするファイル名が無効です";
@@ -1829,6 +1844,12 @@ final class NativeText {
             case "Password": return "パスワード";
             case "Pause voice message": return "音声メッセージを一時停止";
             case "Pending": return "対応待ち";
+            default: return null;
+        }
+    }
+
+    private static String japanese3(String key) {
+        switch (key) {
             case "People & groups": return "メンバーとグループ";
             case "People chat": return "ユーザーチャット";
             case "Permission discovery is unavailable": return "権限モードを取得できません。CLIとプロジェクトの設定を確認してください。";
@@ -1836,12 +1857,6 @@ final class NativeText {
             case "Permissions": return "権限";
             case "Personal": return "個人";
             case "Picked by you": return "選択したアバター";
-            default: return null;
-        }
-    }
-
-    private static String japanese3(String key) {
-        switch (key) {
             case "Pin chat": return "チャットをピン留め";
             case "Pinned": return "ピン留め";
             case "Pixel Art": return "Pixel Art";
@@ -2016,7 +2031,7 @@ final class NativeText {
             case "Session directory": return "セッションディレクトリ";
             case "Session directory is unavailable": return "セッションディレクトリを利用できません";
             case "Set a goal to keep pursuing": return "継続して取り組む目標を設定";
-            case "Set or view the goal for a long-running task": return "ネイティブの目標を表示・一時停止・解除";
+            case "Set or view the goal for a long-running task": return "ネイティブの目標を設定・編集・表示・一時停止・再開・解除";
             case "Settings": return "設定";
             case "Share this phone": return "このスマートフォンを共有";
             case "Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone.": return "ワイヤレスデバッグを使ってこのスマートフォンをサーバーの adb と共有し、サーバー上のエージェントがアプリをインストール・デバッグできるようにします。共有中は、サーバーとその上のすべてのエージェントやプログラムがこのスマートフォンを操作できます。";
@@ -2035,6 +2050,12 @@ final class NativeText {
             case "Sign in": return "ログイン";
             case "Sign in to Tailscale": return "Tailscale にログイン";
             case "Sign in to view this server’s workspace.": return "ログインしてこのサーバーのワークスペースを表示します。";
+            default: return null;
+        }
+    }
+
+    private static String japanese4(String key) {
+        switch (key) {
             case "Sign in to your workspace": return "ワークスペースにサインイン";
             case "Sign out": return "サインアウト";
             case "Sign-in required": return "ログインが必要";
@@ -2042,12 +2063,6 @@ final class NativeText {
             case "Skills": return "スキル";
             case "Skip confirmation when delegating tasks within the selected scope. This does not grant additional permissions.": return "選択した範囲へのタスク委任時に確認を省略します。追加の権限は付与しません。";
             case "Skip confirmation when sending messages to subagents within the selected scope. This does not grant additional permissions.": return "選択した範囲の子 Agent へのメッセージ送信時に確認を省略します。追加の権限は付与しません。";
-            default: return null;
-        }
-    }
-
-    private static String japanese4(String key) {
-        switch (key) {
             case "Skip permission checks. Only use in trusted projects.": return "権限チェックを省略します。信頼できるプロジェクトでのみ使用してください。";
             case "Some history steps could not be read": return "一部の履歴ステップを読み取れませんでした";
             case "Some rounds are not shown in this recent-call window.": return "この最近の呼び出し一覧には、一部のラウンドが表示されていません。";
@@ -2241,6 +2256,12 @@ final class NativeText {
             case "Working for {seconds}s": return "実行中 {seconds} 秒";
             case "Working…": return "処理中…";
             case "Worksheet": return "ワークシート";
+            default: return null;
+        }
+    }
+
+    private static String japanese5(String key) {
+        switch (key) {
             case "Workspace": return "ワークスペース";
             case "Workspace file changes": return "ワークスペースのファイル変更";
             case "Worktree": return "Worktree";
@@ -2248,18 +2269,13 @@ final class NativeText {
             case "You approve requests outside the sandbox.": return "サンドボックス外の操作を自分で承認します。";
             case "You are sending too quickly. Try again shortly.": return "送信が速すぎます。少し待ってからお試しください。";
             case "You are up to date.": return "最新のバージョンです。";
-            default: return null;
-        }
-    }
-
-    private static String japanese5(String key) {
-        switch (key) {
             case "You do not have permission to manage this meeting": return "この会議を管理する権限がありません。";
             case "Your access to the ADB bridge ended.": return "ADB ブリッジを利用する権限がなくなりました。";
             case "Your input is needed": return "入力が必要です";
             case "Your project, documented.": return "ドキュメントから、プロジェクトを理解する。";
             case "Zoom in": return "拡大";
             case "Zoom out": return "縮小";
+            case "[<objective>|clear|edit <objective>|pause|resume]": return "[<目標>|clear|edit <目標>|pause|resume]";
             case "[clear|pause]": return "[clear|pause]";
             case "[preset]": return "[プリセット]";
             case "adb is not installed on the server.": return "サーバーに adb がインストールされていません。";
@@ -2425,7 +2441,7 @@ final class NativeText {
     private static String english0(String key) {
         switch (key) {
             case "Host administration request: {details}": return "Host administration request:\n{details}";
-            case "Set or view the goal for a long-running task": return "View, pause or clear the native goal";
+            case "Set or view the goal for a long-running task": return "Set, edit, view, pause, resume, or clear the native goal";
             case "Switch the permission preset (sandbox mode + approval policy)": return "View or switch the permission preset (sandbox mode + approval policy)";
             case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "The complete transcript exceeded the notes processing limit and was not sent";
             case "The server rejected this meeting recording": return "The server rejected this meeting recording.";

@@ -16,6 +16,46 @@ func clientDSHGoal(r *http.Request) bool {
 	return clientCapability(r, "dsh-goal-v1", "dsh_goal")
 }
 
+func clientDSHGoalWork(r *http.Request) bool {
+	return clientCapability(r, "dsh-goal-work-v1", "dsh_goal_work")
+}
+
+// Negotiate the native DSH slash catalog per client capability. Legacy
+// dsh-goal-v1 clients only validate argumentPolicy="goal_control" and
+// short-control hints, so downgrade the full goal policy for them.
+func dshCatalogForClient(r *http.Request, commands []chatmodel.SlashCommand) []chatmodel.SlashCommand {
+	filtered := make([]chatmodel.SlashCommand, 0, len(commands))
+	for _, command := range commands {
+		if command.ExecutionMode == "" {
+			filtered = append(filtered, command)
+			continue
+		}
+		if command.ExecutionMode != "operation" {
+			continue
+		}
+		switch command.ArgumentPolicy {
+		case "none":
+			if clientDSHCompact(r) {
+				filtered = append(filtered, command)
+			}
+		case "goal_control":
+			if clientDSHGoal(r) {
+				filtered = append(filtered, command)
+			}
+		case "goal":
+			if !clientDSHGoal(r) {
+				continue
+			}
+			if !clientDSHGoalWork(r) {
+				command.ArgumentPolicy = "goal_control"
+				command.ArgumentHint = "[clear|pause]"
+			}
+			filtered = append(filtered, command)
+		}
+	}
+	return filtered
+}
+
 // Compact-aware legacy clients interpret every typed operation as compaction.
 // Hide only the newly negotiated goal state; existing short controls and
 // compact keep their original wire shape. Admission still owns the chat slot.

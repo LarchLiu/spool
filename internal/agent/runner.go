@@ -189,6 +189,8 @@ type AgentResult struct {
 	ACPState *ACPStateSnapshot `json:"-"`
 	// AgentState 供原生 API 适配器传递配置状态，不暴露宿主绑定。
 	AgentState *chatmodel.AgentState `json:"-"`
+	// CommandResult 携带已确认的原生命令回执（如 DSH goal 终态或无回合编辑结果），不进入公共 JSON。
+	CommandResult *DSHCommandResult `json:"-"`
 }
 
 type AgentRunner interface {

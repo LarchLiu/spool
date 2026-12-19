@@ -1271,9 +1271,11 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 			apiError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-	} else if err := validateGoalInput(input); err != nil {
-		apiError(w, 400, err.Error())
-		return
+	} else if chat.Backend != chatmodel.BackendDSH && input.Backend != chatmodel.BackendDSH {
+		if err := validateGoalInput(input); err != nil {
+			apiError(w, 400, err.Error())
+			return
+		}
 	}
 	source := chat
 	if input.Backend != "" && !requireClientBackend(w, r, input.Backend) {
@@ -1488,8 +1490,10 @@ func (a *App) startMessageWithQueue(chat chatmodel.Session, input messageInput, 
 		if err := validateMessage(input.Message, len(input.files)); err != nil {
 			return queuedCommandAdmissionError(err)
 		}
-		if err := validateGoalInput(input); err != nil {
-			return queuedCommandAdmissionError(err)
+		if chat.Backend != chatmodel.BackendDSH {
+			if err := validateGoalInput(input); err != nil {
+				return queuedCommandAdmissionError(err)
+			}
 		}
 		if len(input.files) > 0 {
 			return queuedCommandAdmissionError(fmt.Errorf("Agent commands do not accept attachments"))
@@ -1501,10 +1505,13 @@ func (a *App) startMessageWithQueue(chat chatmodel.Session, input messageInput, 
 			return err
 		}
 		slash := chatmodel.ParseSlashCommand(input.Message)
-		goal, _ := chatmodel.ParseGoalCommand(input.Message)
 		control := command.Kind == "control" && !(command.Name == "plan" && slash.Arguments != "")
-		if goal != nil {
-			control = goal.Action != "set"
+		// DSH 排队的原生命令在 queuedSlashCommand 中已由 validateDSHInput 核验为
+		// Skill 或 /goal 长工作（Kind == "skill"），不走 Spool 本地 ParseGoalCommand。
+		if chat.Backend != chatmodel.BackendDSH {
+			if goal, _ := chatmodel.ParseGoalCommand(input.Message); goal != nil {
+				control = goal.Action != "set"
+			}
 		}
 		if control {
 			if entry == nil {
@@ -1529,8 +1536,10 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	if err := validateMCPSelection(input.MCPServers); err != nil {
 		return err
 	}
-	if err := validateGoalInput(input); err != nil {
-		return err
+	if chat.Backend != chatmodel.BackendDSH {
+		if err := validateGoalInput(input); err != nil {
+			return err
+		}
 	}
 	if chat.Backend.IsACP() {
 		if input.agentIdentity != nil {
@@ -1649,8 +1658,16 @@ func (a *App) seedLiveTurn(chat chatmodel.Session, turn chatmodel.Turn) chatmode
 
 // runTurn is the synchronous core used by process lifecycle tests and local callers.
 func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.AgentEvent) error, options ...chatmodel.CodexOptions) (agent.AgentResult, error) {
-	if err := validateGoalInput(messageInput{Message: prompt}); err != nil {
-		return agent.AgentResult{}, err
+	isDSH := false
+	if a.store != nil {
+		if meta, ok := a.store.getSession(id); ok && meta.Backend == chatmodel.BackendDSH {
+			isDSH = true
+		}
+	}
+	if !isDSH {
+		if err := validateGoalInput(messageInput{Message: prompt}); err != nil {
+			return agent.AgentResult{}, err
+		}
 	}
 	a.turnMu.Lock()
 	if a.nativeCommandRunning(id) {
@@ -1774,6 +1791,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		a.liveMu.Unlock()
 		err := a.store.FinishTurn(id, turn.ID, result, runErr, statusForAgentError(runErr))
 		pushStatus := chatmodel.StatusFailed
+		publishedCommandResult := false
 		a.liveMu.Lock()
 		requeued := a.endSteeringLocked(id, turn.ID, runErr != nil) || settledQueue
 		if err == nil {
@@ -1827,11 +1845,40 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				}
 				terminal.Reply = result.Text
 			}
-			nativeHistory := a.liveNativeHistory[id]
-			if chat.Backend == chatmodel.BackendDSH {
-				nativeHistory = a.store.dshCompletionHistory(id, result, nativeHistory)
+			if chat.Backend == chatmodel.BackendDSH && result.CommandResult != nil {
+				cmdStatus := result.CommandResult.Status
+				if cmdStatus == "" {
+					cmdStatus = "completed"
+				}
+				historyStatus := result.CommandResult.HistoryStatus
+				if historyStatus == "" {
+					historyStatus = "unverified"
+				}
+				a.queueMu.Lock()
+				a.appendCommandResultLocked(id, chatmodel.CommandResult{
+					ID:            turn.ID,
+					Kind:          "goal",
+					Command:       strings.TrimSpace(turn.Prompt),
+					Message:       result.CommandResult.Text,
+					Status:        cmdStatus,
+					HistoryStatus: historyStatus,
+					CreatedAt:     time.Now().UnixMilli(),
+				})
+				a.queueMu.Unlock()
+				publishedCommandResult = true
 			}
-			a.completed[id] = completedTurn{turn: terminal, spans: spans, nativeHistory: nativeHistory}
+			noNativeTurnReceipt := chat.Backend == chatmodel.BackendDSH && result.CommandResult != nil && runErr == nil && len(result.NativeTurnIDs) == 0 && terminal.NativeTurnID == "" && result.Text == "" && len(result.Parts) == 0
+			if noNativeTurnReceipt {
+				if stopped, ok := a.completed[id]; ok && stopped.turn.ID == turn.ID {
+					delete(a.completed, id)
+				}
+			} else {
+				nativeHistory := a.liveNativeHistory[id]
+				if chat.Backend == chatmodel.BackendDSH {
+					nativeHistory = a.store.dshCompletionHistory(id, result, nativeHistory)
+				}
+				a.completed[id] = completedTurn{turn: terminal, spans: spans, nativeHistory: nativeHistory}
+			}
 			pushStatus = terminal.Status
 			delete(a.live, id)
 			delete(a.liveBase, id)
@@ -1839,15 +1886,17 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			delete(a.liveHistory, id)
 			delete(a.liveNativeHistory, id)
 			delete(a.liveTurns, id)
-			finishedID := terminal.ID
-			finishedAt := terminal.FinishedAt
-			time.AfterFunc(30*time.Second, func() {
-				a.liveMu.Lock()
-				if value, ok := a.completed[id]; ok && value.turn.ID == finishedID && value.turn.FinishedAt == finishedAt {
-					delete(a.completed, id)
-				}
-				a.liveMu.Unlock()
-			})
+			if !noNativeTurnReceipt {
+				finishedID := terminal.ID
+				finishedAt := terminal.FinishedAt
+				time.AfterFunc(30*time.Second, func() {
+					a.liveMu.Lock()
+					if value, ok := a.completed[id]; ok && value.turn.ID == finishedID && value.turn.FinishedAt == finishedAt {
+						delete(a.completed, id)
+					}
+					a.liveMu.Unlock()
+				})
+			}
 		} else if errors.Is(err, errTurnChanged) {
 			// A stopped turn may finish after the user has already submitted a
 			// follow-up turn. Never replace that newer live turn with the old
@@ -1860,6 +1909,9 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			a.live[id] = failed
 		}
 		a.liveMu.Unlock()
+		if publishedCommandResult {
+			a.notifyCommandChange(id)
+		}
 		if requeued {
 			a.queueChanged(id)
 		}

@@ -47,10 +47,13 @@ type dshMessage struct {
 	ToolCallID string            `json:"toolCallId"`
 	IsError    bool              `json:"isError"`
 	Source     struct {
-		Kind   string `json:"kind"`
-		CallID string `json:"callId"`
-		RPCID  string `json:"rpcId"`
-		Model  string `json:"model"`
+		Kind     string `json:"kind"`
+		CallID   string `json:"callId"`
+		RPCID    string `json:"rpcId"`
+		Model    string `json:"model"`
+		GoalID   string `json:"goalId"`
+		Revision int64  `json:"revision"`
+		Round    int64  `json:"round"`
 	} `json:"source"`
 }
 

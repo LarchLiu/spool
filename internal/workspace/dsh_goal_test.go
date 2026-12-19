@@ -22,7 +22,15 @@ type workspaceGoalRunner struct {
 
 func (r *workspaceGoalRunner) DSHCommands(ctx context.Context, q agent.AgentRequest) ([]chatmodel.SlashCommand, bool, error) {
 	commands, _, err := r.workspaceDSHCommandRunner.DSHCommands(ctx, q)
-	return append(commands, chatmodel.SlashCommand{Name: "native-goal", DisplayName: "Goal", Description: "Set or view the goal for a long-running task", Kind: "control", Scope: "native", Builtin: true, ArgumentPolicy: "goal_control", ExecutionMode: "operation"}), true, err
+	return append(commands, chatmodel.SlashCommand{Name: "native-goal", DisplayName: "Goal", Description: "Set or view the goal for a long-running task", Kind: "control", Scope: "native", Builtin: true, ArgumentPolicy: "goal", ArgumentHint: "[<objective>|clear|edit <objective>|pause|resume]", ExecutionMode: "operation"}), true, err
+}
+
+func (r *workspaceGoalRunner) DSHValidateSkill(ctx context.Context, q agent.AgentRequest, message string) error {
+	slash := chatmodel.ParseSlashCommand(message)
+	if slash != nil && slash.Name == "native-goal" {
+		return agent.ValidateDSHGoalWork(message)
+	}
+	return r.workspaceDSHCommandRunner.DSHValidateSkill(ctx, q, message)
 }
 func (r *workspaceGoalRunner) DSHGoal(ctx context.Context, q agent.AgentRequest, line string, started func()) (agent.DSHCommandResult, error) {
 	if err := q.BeforeTranscript(ctx); err != nil {
@@ -56,17 +64,30 @@ func goalWorkspaceHarness(t *testing.T) (*Store, *App, chatmodel.Session, *works
 func TestDSHGoalIndependentClientNegotiation(t *testing.T) {
 	_, _, chat, runner, request := goalWorkspaceHarness(t)
 	path := "/api/permissions?project_id=" + chat.ProjectID + "&backend=deepseek-harness&chat_id=" + chat.ID
-	for _, query := range []string{"", "&dsh_compact=1", "&dsh_goal=1"} {
-		response := request("GET", path+query, "")
+	for _, tc := range []struct {
+		query  string
+		found  bool
+		policy string
+		hint   string
+	}{
+		{"", false, "", ""},
+		{"&dsh_compact=1", false, "", ""},
+		{"&dsh_goal=1", true, "goal_control", "[clear|pause]"},
+		{"&dsh_goal=1&dsh_goal_work=1", true, "goal", "[<objective>|clear|edit <objective>|pause|resume]"},
+	} {
+		response := request("GET", path+tc.query, "")
 		var catalog struct {
 			Commands []chatmodel.SlashCommand `json:"commands"`
 		}
 		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &catalog) != nil {
 			t.Fatal(response.Code, response.Body.String())
 		}
-		_, found := chatmodel.FindSlashCommand(catalog.Commands, "native-goal")
-		if found != (query == "&dsh_goal=1") {
-			t.Fatal("goal borrowed compact capability", response.Body.String())
+		def, found := chatmodel.FindSlashCommand(catalog.Commands, "native-goal")
+		if found != tc.found {
+			t.Fatalf("query=%q found=%t want=%t body=%s", tc.query, found, tc.found, response.Body.String())
+		}
+		if found && (def.ArgumentPolicy != tc.policy || def.ArgumentHint != tc.hint) {
+			t.Fatalf("query=%q got policy=%q hint=%q want policy=%q hint=%q", tc.query, def.ArgumentPolicy, def.ArgumentHint, tc.policy, tc.hint)
 		}
 	}
 	for _, item := range []struct{ query, body string }{
@@ -184,5 +205,102 @@ func TestDSHGoalStateNegotiatesGETAndStream(t *testing.T) {
 				t.Fatal("GET negotiation mismatch", response.Code, response.Body.String())
 			}
 		})
+	}
+}
+
+type workspaceGoalWorkRunner struct {
+	*workspaceGoalRunner
+	run func(context.Context, agent.AgentRequest) (agent.AgentResult, error)
+}
+
+func (r *workspaceGoalWorkRunner) Run(ctx context.Context, q agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	if r.run != nil {
+		return r.run(ctx, q)
+	}
+	return r.workspaceGoalRunner.Run(ctx, q, emit)
+}
+
+func TestDSHGoalWorkTurnAndNoNativeTurnReceipt(t *testing.T) {
+	s, a, chat, base, request := goalWorkspaceHarness(t)
+	var prompts []string
+	var mu sync.Mutex
+	done := make(chan struct{}, 2)
+	r := &workspaceGoalWorkRunner{
+		workspaceGoalRunner: base,
+		run: func(_ context.Context, q agent.AgentRequest) (agent.AgentResult, error) {
+			mu.Lock()
+			prompts = append(prompts, q.Prompt)
+			mu.Unlock()
+			defer func() { done <- struct{}{} }()
+			return agent.AgentResult{
+				SessionID:  q.NativeSessionID,
+				PartsFinal: true,
+				CommandResult: &agent.DSHCommandResult{
+					Status:        "completed",
+					HistoryStatus: "confirmed",
+					Text:          "Goal updated.",
+				},
+			}, nil
+		},
+	}
+	s.dshMu.Lock()
+	s.dshHost = r
+	s.dshMu.Unlock()
+	a.runner = r
+
+	badEdit := request("POST", "/api/chats/"+chat.ID+"/messages?dsh_goal=1&dsh_goal_work=1", `{"message":"/native-goal edit"}`)
+	if badEdit.Code != 400 {
+		t.Fatalf("expected 400 for bare edit, got %d %s", badEdit.Code, badEdit.Body.String())
+	}
+	shortOnMessages := request("POST", "/api/chats/"+chat.ID+"/messages?dsh_goal=1&dsh_goal_work=1", `{"message":"/native-goal pause"}`)
+	if shortOnMessages.Code != 400 {
+		t.Fatalf("expected 400 for short control on /messages, got %d %s", shortOnMessages.Code, shortOnMessages.Body.String())
+	}
+
+	res := request("POST", "/api/chats/"+chat.ID+"/messages?dsh_goal=1&dsh_goal_work=1", `{"message":"/native-goal edit Revised paused objective"}`)
+	if res.Code != 202 {
+		t.Fatalf("expected 202 for goal work message, got %d %s", res.Code, res.Body.String())
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("goal work turn did not finish")
+	}
+	var snapshot chatmodel.Session
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		get := request("GET", "/api/chats/"+chat.ID+"?dsh_goal=1&dsh_goal_work=1", "")
+		if get.Code != 200 || json.Unmarshal(get.Body.Bytes(), &snapshot) != nil {
+			t.Fatal(get.Code, get.Body.String())
+		}
+		if snapshot.Status != chatmodel.StatusRunning && len(snapshot.CommandResults) > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if len(snapshot.CommandResults) != 1 || snapshot.CommandResults[0].Kind != "goal" || snapshot.CommandResults[0].Message != "Goal updated." || snapshot.CommandResults[0].Status != "completed" {
+		t.Fatalf("missing goal command receipt: %+v", snapshot.CommandResults)
+	}
+	a.liveMu.Lock()
+	_, hasBridge := a.completed[chat.ID]
+	a.liveMu.Unlock()
+	if hasBridge {
+		t.Fatal("no-native-turn goal edit should not create a fake completedTurn bridge")
+	}
+
+	resStop := request("POST", "/api/chats/"+chat.ID+"/messages?dsh_goal=1&dsh_goal_work=1", `{"message":"/native-goal stop"}`)
+	if resStop.Code != 202 {
+		t.Fatalf("expected 202 for /native-goal stop create, got %d %s", resStop.Code, resStop.Body.String())
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second goal work turn did not finish")
+	}
+	mu.Lock()
+	gotPrompts := append([]string(nil), prompts...)
+	mu.Unlock()
+	if len(gotPrompts) != 2 || gotPrompts[1] != "/native-goal stop" {
+		t.Fatalf("unexpected prompts sent to runner: %+v", gotPrompts)
 	}
 }

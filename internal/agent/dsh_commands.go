@@ -22,6 +22,7 @@ const (
 	dshFeedbackDefinition   = "@deepseek-ai/dsh-command-feedback"
 	dshCompactDefinition    = "@deepseek-ai/dsh-command-compact"
 	dshGoalDefinition       = "@deepseek-ai/dsh-command-goal"
+	dshArgPolicyGoal        = "goal"
 	dshArgPolicyGoalControl = "goal_control"
 	dshArgPolicyNone        = "none"
 	dshCommandCacheLimit    = 128
@@ -61,8 +62,8 @@ var dshVerifiedCommands = []dshCommandSpec{
 	{
 		definitionID:   dshGoalDefinition,
 		displayName:    "Goal",
-		argumentHint:   "[clear|pause]",
-		argumentPolicy: dshArgPolicyGoalControl,
+		argumentHint:   "[<objective>|clear|edit <objective>|pause|resume]",
+		argumentPolicy: dshArgPolicyGoal,
 		executionMode:  "operation",
 		recordInput:    true,
 	},
@@ -511,20 +512,57 @@ func (r *DSHRunner) Commands(ctx context.Context, q AgentRequest) (_ []chatmodel
 	return dshDirectory(descriptors, skills), descriptors != nil, nil
 }
 
+func dshGoalWorkLine(line string, descriptors []dshCommandDescriptor, skills []dshSkillDescriptor) (string, string, dshCommandSpec, dshGoalCommand, error) {
+	trimmed := strings.TrimSpace(line)
+	input := chatmodel.ParseSlashCommand(trimmed)
+	if input == nil || len(trimmed) > 8192 || !utf8.ValidString(trimmed) || strings.ContainsRune(trimmed, '\x00') {
+		return "", "", dshCommandSpec{}, dshGoalCommand{}, fmt.Errorf("%w: invalid DSH native command", ErrDSHCommandRejected)
+	}
+	descriptor, err := dshResolveCommand(descriptors, input.Name)
+	if err != nil {
+		return "", "", dshCommandSpec{}, dshGoalCommand{}, fmt.Errorf("%w: %v", ErrDSHCommandRejected, err)
+	}
+	if descriptor == nil || descriptor.DefinitionID != dshGoalDefinition {
+		return "", "", dshCommandSpec{}, dshGoalCommand{}, fmt.Errorf("%w: DSH command producer is unsupported or no longer available", ErrDSHCommandRejected)
+	}
+	spec, ok := dshCommandSpecFor(descriptor.DefinitionID)
+	if !ok {
+		return "", "", dshCommandSpec{}, dshGoalCommand{}, fmt.Errorf("%w: DSH command producer is unsupported or no longer available", ErrDSHCommandRejected)
+	}
+	for _, skill := range skills {
+		if skill.Name == input.Name || skill.Name == descriptor.Name {
+			return "", "", dshCommandSpec{}, dshGoalCommand{}, fmt.Errorf("%w: DSH command and native Skill names are ambiguous", ErrDSHCommandRejected)
+		}
+	}
+	if !dshNativeCommandName.MatchString(descriptor.Name) {
+		return "", "", dshCommandSpec{}, dshGoalCommand{}, fmt.Errorf("%w: DSH command has an unsupported native name", ErrDSHCommandRejected)
+	}
+	rawInput := trimmed[len(input.Name)+1:]
+	cmd, err := dshGoalWorkAction(rawInput)
+	if err != nil {
+		return "", "", dshCommandSpec{}, dshGoalCommand{}, err
+	}
+	return "/" + descriptor.Name + rawInput, descriptor.Name, spec, cmd, nil
+}
+
 func dshValidateSkillPrompt(prompt string, descriptors []dshCommandDescriptor, skills []dshSkillDescriptor) error {
 	input := chatmodel.ParseSlashCommand(prompt)
 	if input == nil {
 		return nil
-	}
-	if !dshSkillName.MatchString(input.Name) || dshReservedSkill(input.Name) {
-		return errors.New("DSH requires an unreserved native kebab-case Skill name")
 	}
 	command, err := dshResolveCommand(descriptors, input.Name)
 	if err != nil {
 		return err
 	}
 	if command != nil {
+		if command.DefinitionID == dshGoalDefinition {
+			_, _, _, _, goalErr := dshGoalWorkLine(prompt, descriptors, skills)
+			return goalErr
+		}
 		return errors.New("DSH slash command is not an unambiguous native Skill")
+	}
+	if !dshSkillName.MatchString(input.Name) || dshReservedSkill(input.Name) {
+		return errors.New("DSH requires an unreserved native kebab-case Skill name")
 	}
 	for _, skill := range skills {
 		if skill.Name == input.Name {
@@ -558,38 +596,82 @@ func (r *DSHRunner) ValidateSkill(ctx context.Context, q AgentRequest, prompt st
 	if err != nil {
 		return err
 	}
-	return dshValidateSkillPrompt(prompt, r.cachedCommands(scope), skills)
+	descriptors := r.cachedCommands(scope)
+	if descriptors == nil {
+		if err := dshValidateSkillPrompt(prompt, nil, skills); err == nil {
+			return nil
+		}
+		input := chatmodel.ParseSlashCommand(prompt)
+		if input != nil && dshNativeCommandName.MatchString(input.Name) && (input.Name == "goal" || !dshReservedSkill(input.Name)) {
+			descriptors, err = r.refreshCommands(lease.ctx, q, lease.host)
+			if err != nil {
+				return err
+			}
+			if err := lease.check(lease.ctx, true); err != nil {
+				return err
+			}
+		}
+	}
+	return dshValidateSkillPrompt(prompt, descriptors, skills)
 }
 
-func (r *DSHRunner) validateLiveSkill(ctx context.Context, q AgentRequest, h *dshHost) error {
+type dshLiveGoalWork struct {
+	line string
+	name string
+	spec dshCommandSpec
+	cmd  dshGoalCommand
+}
+
+func (r *DSHRunner) resolveLiveSlash(ctx context.Context, q AgentRequest, h *dshHost) (*dshLiveGoalWork, error) {
 	cwd, err := WorkingDirectory(q.WorkingDirectory)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false); err != nil {
-		return err
+		return nil, err
 	}
 	descriptors, err := r.refreshCommands(ctx, q, h)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	skills, err := dshReadSkills(ctx, h.client, q.NativeSessionID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := dshValidateSkillPrompt(q.Prompt, descriptors, skills); err != nil {
-		return err
+	var goalWork *dshLiveGoalWork
+	if input := chatmodel.ParseSlashCommand(q.Prompt); input != nil {
+		command, resolveErr := dshResolveCommand(descriptors, input.Name)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		if command != nil && command.DefinitionID == dshGoalDefinition {
+			line, name, spec, cmd, goalErr := dshGoalWorkLine(q.Prompt, descriptors, skills)
+			if goalErr != nil {
+				return nil, goalErr
+			}
+			goalWork = &dshLiveGoalWork{line: line, name: name, spec: spec, cmd: cmd}
+		} else if err := dshValidateSkillPrompt(q.Prompt, descriptors, skills); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false); err != nil {
-		return err
+		return nil, err
 	}
 	if err := dshCommandIdle(ctx, h.client, q.NativeSessionID, true); err != nil {
-		return err
+		return nil, err
 	}
 	if err := q.checkBeforeTranscript(ctx); err != nil {
-		return err
+		return nil, err
 	}
-	return r.metadataHostCheck(h)(ctx)
+	if err := r.metadataHostCheck(h)(ctx); err != nil {
+		return nil, err
+	}
+	return goalWork, nil
+}
+
+func (r *DSHRunner) validateLiveSkill(ctx context.Context, q AgentRequest, h *dshHost) error {
+	_, err := r.resolveLiveSlash(ctx, q, h)
+	return err
 }
 
 type dshNativeCommandResult struct {
@@ -600,7 +682,7 @@ type dshNativeCommandResult struct {
 
 func dshValidateControlArgs(spec dshCommandSpec, rawInput string) (bool, error) {
 	switch spec.argumentPolicy {
-	case dshArgPolicyGoalControl:
+	case dshArgPolicyGoal, dshArgPolicyGoalControl:
 		_, err := dshGoalAction(rawInput)
 		return strings.TrimSpace(rawInput) != "", err
 	case dshArgPolicyNone:
@@ -876,6 +958,11 @@ func (r *DSHRunner) controlCommand(ctx context.Context, q AgentRequest, command 
 
 // appendLogOnly 可能延迟落盘；有限回读关联真实 run/done，不使用旧游标相等检查。
 func dshConfirmCommand(ctx context.Context, c *dshClient, id string, before int64, name, line, commandID string, recordInput bool, expected dshNativeCommandResult) error {
+	_, _, _, err := dshConfirmCommandRecords(ctx, c, id, before, name, line, commandID, recordInput, expected)
+	return err
+}
+
+func dshConfirmCommandRecords(ctx context.Context, c *dshClient, id string, before int64, name, line, commandID string, recordInput bool, expected dshNativeCommandResult) (int64, int64, []dshRecord, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(50 * time.Millisecond)
@@ -883,11 +970,11 @@ func dshConfirmCommand(ctx context.Context, c *dshClient, id string, before int6
 	for {
 		opening, err := dshPassiveSnapshot(ctx, c, id, 256)
 		if err != nil {
-			return err
+			return -1, -1, nil, err
 		}
 		records, err := dshCommandRecords(ctx, c, id, opening, before)
 		if err != nil {
-			return err
+			return -1, -1, nil, err
 		}
 		run, done := int64(-1), int64(-1)
 		for _, record := range records {
@@ -901,7 +988,7 @@ func dshConfirmCommand(ctx context.Context, c *dshClient, id string, before int6
 				dshNativeCommandResult
 			}
 			if json.Unmarshal(record.Event.Data, &data) != nil {
-				return errors.New("DSH command log is invalid")
+				return -1, -1, nil, errors.New("DSH command log is invalid")
 			}
 			if data.CommandID != commandID {
 				continue
@@ -912,22 +999,22 @@ func dshConfirmCommand(ctx context.Context, c *dshClient, id string, before int6
 					argsMatch = data.Args != nil && *data.Args == line[len(name)+1:]
 				}
 				if run >= 0 || data.Name != name || !argsMatch {
-					return errors.New("DSH command run does not match the submitted command")
+					return -1, -1, nil, errors.New("DSH command run does not match the submitted command")
 				}
 				run = record.Event.Seq
 			} else {
 				if done >= 0 || !reflect.DeepEqual(data.dshNativeCommandResult, expected) {
-					return errors.New("DSH command completion does not match its result")
+					return -1, -1, nil, errors.New("DSH command completion does not match its result")
 				}
 				done = record.Event.Seq
 			}
 		}
 		if run >= 0 && done > run {
-			return nil
+			return run, done, records, nil
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("DSH command completion is unconfirmed; command was not retried")
+			return -1, -1, nil, errors.New("DSH command completion is unconfirmed; command was not retried")
 		case <-ticker.C:
 		}
 	}

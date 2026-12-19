@@ -21,6 +21,7 @@ export function getCSRF() {
 export function dshCompactEventsURL(url: URL) {
   url.searchParams.set("dsh_compact", "1");
   url.searchParams.set("dsh_goal", "1");
+  url.searchParams.set("dsh_goal_work", "1");
   return url;
 }
 
@@ -51,7 +52,7 @@ export async function api<T>(
     signal,
     headers: {
       "X-UI-Language": language,
-      "X-Spool-Client-Capabilities": "agent-profiles-v1, dsh-native-v1, dsh-compact-v1, dsh-goal-v1",
+      "X-Spool-Client-Capabilities": "agent-profiles-v1, dsh-native-v1, dsh-compact-v1, dsh-goal-v1, dsh-goal-work-v1",
       ...(body === undefined
         ? {}
         : {

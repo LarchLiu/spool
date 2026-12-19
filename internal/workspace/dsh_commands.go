@@ -69,13 +69,7 @@ func (a *App) dshCommandRequest(chat chatmodel.Session, identity *authIdentity, 
 func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, projectID, plugin string) {
 	varyAgentProfiles(w)
 	catalog := func(commands []chatmodel.SlashCommand, ready bool) {
-		filtered := make([]chatmodel.SlashCommand, 0, len(commands))
-		for _, command := range commands {
-			if command.ExecutionMode == "" || command.ExecutionMode == "operation" && (command.ArgumentPolicy == "none" && clientDSHCompact(r) || command.ArgumentPolicy == "goal_control" && clientDSHGoal(r)) {
-				filtered = append(filtered, command)
-			}
-		}
-		commands = filtered
+		commands = dshCatalogForClient(r, commands)
 		if commands == nil {
 			commands = []chatmodel.SlashCommand{}
 		}
@@ -313,6 +307,14 @@ func (a *App) validateDSHSkill(ctx context.Context, chat chatmodel.Session, inpu
 		return agentInputError{err: errors.New("Conversation access denied")}
 	}
 	if err := runner.DSHValidateSkill(ctx, request, input.Message); err != nil {
+		if errors.Is(err, agent.ErrDSHCommandRejected) {
+			if strings.Contains(err.Error(), agent.DSHGoalEditRequiresObjective) {
+				return agentInputError{err: errors.New(agent.DSHGoalEditRequiresObjective)}
+			}
+			if strings.Contains(err.Error(), agent.DSHGoalControlUseEndpoint) {
+				return agentInputError{err: errors.New(agent.DSHGoalControlUseEndpoint)}
+			}
+		}
 		return agentInputError{err: errors.New("DeepSeek Harness command or Skill is unavailable")}
 	}
 	return nil

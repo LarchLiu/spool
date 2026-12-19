@@ -1,6 +1,6 @@
 # DSH 剩余批次交接
 
-更新日期：2026-12-19。历史基础提交：`22144cb2`；goal 短控制与 steering 的源码状态已更新，是否已提交或发布须核对当前 checkout 与安装版本。
+更新日期：2026-12-19。历史基础提交：`22144cb2`；完整 `/goal`（查看／clear／pause／create／edit／resume）与 steering 的源码状态已更新，是否已提交或发布须核对当前 checkout 与安装版本。
 
 本文将剩余工作拆成可单独交付、验证和回退的批次，供下一次实施直接接手。协议、授权与数据设计以 [DSH 原生 API 集成设计](dsh-integration-design.zh-CN.md) 为准；测试、缓存和临时目录规则以 [AGENTS.md](../AGENTS.md) 为准。下文的“拟议”接口和方案尚未实现，不能当成已有协议使用。
 
@@ -14,7 +14,7 @@
 | 普通整会话 fork、指定回复 fork | 已接线 | 不包含 side fork；原生历史是正文权威 |
 | 归档／取消归档、外部会话发现／只读浏览／显式导入 | 已接线 | 不包含永久删除；Local 导入后才能继续 |
 | DSH 原生 Skills 发现与调用 | 已接线 | 原生 slash 随普通消息发送，提交前重验；不等于 Spool Library Skills |
-| DSH 原生命令 | 框架＋`/plan`、`/permission`、`/feedback`、`/compact`、goal 短控制已接线 | 均无附件；goal 仅查看／clear／pause，创建／编辑／恢复仍门控；带正文 `/plan`、`/export`、`/timeline` 尚未开放 |
+| DSH 原生命令 | 框架＋`/plan`、`/permission`、`/feedback`、`/compact`、完整 `/goal`（短控制＋长工作）已接线 | 均无附件；带正文 `/plan`、`/export`、`/timeline` 尚未开放 |
 | 运行中 steering | 已接线 | 精确输入／原生 turn 归属，accepted 不等于 consumed，未知不重放；Stop 仅清理所属 Run |
 | DSH 原生队列编辑、side fork | 未接线 | 普通 Spool 队列和普通 fork 不等于这些能力 |
 | Spool 内置 MCP／Code Mode、Library MCP／Skills | 未接线 | 显式资源选择仍在发送前拒绝 |
@@ -81,7 +81,7 @@
 | `/permission [preset]` | `@deepseek-ai/dsh-permission-presets` | **已完成**（`optional_token`，`refreshState=true`）：无参数读当前预设且不重放配置；完整单行目录 key 可含内部空白；写入前 CAS 清除旧权限覆盖，失败不恢复；成功确认后回读真实权限并同步可持久化选择，三端通过完整 chat GET 与 `updated_at` 协调刷新权限按钮 |
 | `/feedback <text>` | `@deepseek-ai/dsh-command-feedback` | **已完成**（`required_text`，`recordInput=false`）：仅写本地 `feedback/record` 日志，无模型回合；确认阶段强制校验 `command/run` 无 `args`；公共回执脱敏原生 `session.id` 与 `Anonymous user` ID |
 | `/compact` | `@deepseek-ai/dsh-command-compact` | **已完成**：无参数／附件，独立 202 operation 与公开 Stop 身份；原生调用仍 blocking，maintenance 可调用摘要模型；10 分钟执行与独立 10 秒取消确认；成功／失败／取消／未知均刷新权威历史，清理未确认保持写入门控；`dsh-compact-v1` 仅门控该目录项，旧端保留既有命令 |
-| `/goal` 及各子操作 | `@deepseek-ai/dsh-command-goal` | **短控制已实现**：只开放查看、`clear`、`pause`；独立 `dsh-goal-v1`、`goal_control` 参数策略与 operation/Stop。创建／恢复及编辑继续门控，见下方边界；DSH 不回退 Spool 本地 goal |
+| `/goal` 及各子操作 | `@deepseek-ai/dsh-command-goal` | **已完成**：查看／`clear`／`pause` 走 `POST /commands` (`execution_mode="operation"`)；`<objective>`／`edit <objective>`／`resume` 走 `POST /messages` 完整原生 Goal Run，支持多轮自动续跑归属、实时流式／审批、mid-turn steering、Stop 暂停与队列清理收敛、无原生 Turn 编辑回执；独立协商 `dsh-goal-work-v1`（仅带 `dsh-goal-v1` 的旧端自动降级为 `goal_control`）；DSH 不回退 Spool 本地 goal |
 | `/plan <message>` 及附件 | `@deepseek-ai/dsh-plan-mode` | **待实施**：当前仅开放空参数／off；正文或附件可能改变投递行为，须独立验证并更新契约 |
 | `/export` | `@deepseek-ai/dsh-session-log-export` | **待实施**：命令回执与实际文件下载是两步；需受控下载代理、所属 chat 校验、大小限制及三端保存／分享，不把文本成功回执当成下载完成 |
 | `/timeline …` | `@deepseek-ai/dsh-timeline` 的命令注册 | **待实施（依赖门控）**：涉及文件读取和任务树导入／继续；先记录契约与依赖，放到子树／恢复能力具备后再开放，不能按无副作用控制执行 |
@@ -108,15 +108,19 @@ compact 子批验证通过：受影响三包 Go 普通测试、最终 Agent 全�
 4. 控制、模型任务、状态变更、下载等返回分别可确认；`command/done` 仅代表 handler 已结算，不能据此断言其发起的所有后台工作都已结束或日志已 flush。长任务支持停止并记录结果未知，不自动重试。权限和历史有变更时刷新对应权威状态。
 5. 真实 Spool HTTP 至少验证目录发现与一项命令执行；Web 生产 Main 和 Android 分别验证名称／描述／参数／结果，不能把所有命令都显示为“计划模式”。
 
-### goal 短控制子批的最终边界
+### 完整 `/goal` 子批的最终边界
 
-固定 rc.3 的 producer 为 @deepseek-ai/dsh-command-goal；wire 沿用 commands/execute {agentId,line,submittedAttachments:[]}。实际子操作是 show／clear／edit／pause／resume／create，控制词忽略大小写；Spool 本地 goal 的 stop／off／reset 等别名不适用于 DSH。DSH 客户端必须优先使用原生命令目录，旧 /goal 专用 endpoint 明确拒绝 DSH；其他 backend 保持原路由。
+固定 rc.3 的 producer 为 `@deepseek-ai/dsh-command-goal`；wire 沿用 `commands/execute {agentId,line,submittedAttachments:[]}`，实际子操作是 `show`／`clear`／`pause`／`create`／`edit <objective>`／`resume`，控制词忽略大小写；Spool 本地 goal 的 `stop`／`off`／`reset` 等别名与 4000 字符限制不适用于 DSH（如 `/goal stop` 在 DSH 中为创建目标 `"stop"`）。DSH 客户端优先使用原生命令目录，旧 `/goal` 专用 endpoint 明确拒绝 DSH；其他 backend 保持原路由。
 
-本子批只开放无参数查看、clear 和 pause，不能凭已完成的 handler 推断模型工作或子树已结束。create／resume 会 armed 自动模型轮次；edit 保留激活状态且 complete 目标上的 edit 会创建新目标，前置 get 与 handler 之间的状态竞争也会触发隐式创建，故 edit 一并门控。原生默认预算是 256 个 goal round，并非 token 预算；slash 未提供预算参数。真实隔离 fixture 验证了显式一轮上限耗尽后的 round-limit blocked 与 pause/cancel。
+执行按操作类型分流：
 
-goal 复用 compact 的执行槽、公开操作 UUID、授权／来源复核、shutdown 等待与 Stop 发布机制，原生确认独立：关联 command/run、command/done，再通过 goals/get 核对短控制的确切状态变化；不使用 maintenance 取消去清空不属于本操作的模型输入。Stop 在执行前可报告 stopped，提交后取消或回执／状态未确认则 unknown，保留该 chat 的 cleanup_unverified 写入门控且不重放。此处“控制完成”仅表示短控制已确认。未建立跨 Spool 重启的 operation 恢复契约。
+- **短控制（`show`／`clear`／`pause`）**：继续走 `POST /chats/{id}/commands` (`execution_mode="operation"`)，复用 202 operation／UUID／Stop／终态发布机制，通过 `command/run`、`command/done` 与 `goals/get` 核对状态，零模型 Turn。
+- **长工作（`create`／`edit <objective>`／`resume`）**：走 `POST /chats/{id}/messages` → `DSHRunner.Run` 的原生 Goal Run 分支，享有实时流式输出、`ApprovalHandler` 审批／问答、配置选项应用与运行中 mid-turn `Steer`。提交后严格关联 `command/run` 与 `command/done` 之间持久化的 `goal/change` 事件确认真实目标变更，避免快速首轮推进的 `goals/get` 竞态。
+  - 若 `edit` 发生在 `paused`／`blocked`／`active(disarmed)` 目标上，保留 `disarmed` 且不启动模型轮次，确认空闲后返回 `CommandResult{Kind:"goal"}` 回执且不创建虚假 `completedTurn` bridge。
+  - 若操作将目标武装（`create`、`resume`、`active(armed)` 上 `edit`、`complete` 上隐式 `create` 的 `edit`），Runner 追踪该 `goalId` 在 `goalStartSeq` 之后产生的所有 `source.kind=="goal"` 原生轮次与 `agent/inbox/spliced` goal 队列项，持续流式跟随直至 `session/state` 空闲且 `goals/get` 不再为 `active+armed`（二次空闲复核），结算全部归属的 `NativeTurnIDs` 并附带脱敏后的终态提示（如 `Goal completed.`／`Goal paused.`／`Goal blocked (...)`）。
+  - **Stop 收敛**：`cancelRunSession` 对 Goal Run 先调用 `goals/pause {agentId, ref:{id,revision}}` 解除自动武装，再取消当前 session 并清理本 Run 归属的 user/goal 队列项（必要时补读持久日志确认无 `rpcId` 队列项归属），最终确认 `session/state` 空闲且目标非 `active+armed`；未确认则保持该 chat 的 `cleanup_unverified` 写入门控且不自动重放。
 
-客户端用独立 dsh-goal-v1（流可用 dsh_goal=1），仅实际执行时发送 execution_mode=operation；公共 operation／result 的可选 kind=goal 区分改名 producer 的文案与图标。旧端目录和 GET／SSE 不暴露其不理解的 goal operation／result，compact 和原有短命令继续保持原协议。Desktop/Web/PWA 共用前端源；Android 原生目录、参数与图标对应更新，共享 Main／资源与 Android transport 能力协商已对齐。长工作、子树／模型后续观察和完整 Stop 归属尚未开放。
+能力协商保持完全向后兼容：服务端对同时声明 `dsh-goal-v1` 与 `dsh-goal-work-v1`（流参数 `dsh_goal_work=1`）的新端返回 `argumentPolicy="goal"` 与完整提示；对仅声明 `dsh-goal-v1` 的旧端降级返回 `argumentPolicy="goal_control"` 与 `[clear|pause]`，防止旧端目录校验失败；对无 `dsh-goal-v1` 的旧端继续隐藏 goal 目录项与状态。三端（Desktop/Web/PWA 共享前端源与 Android `NativeSlashCommand`／`MainActivity`／`spoolnet`／`NativeText`）已全部对齐。
 
 ## 4. 批次 2A：steering 与队列
 
