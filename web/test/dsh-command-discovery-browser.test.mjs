@@ -218,10 +218,14 @@ test("真实 Main 对确定性目录错误与损坏 JSON 只显示显式 Retry�
       await page.waitForTimeout(4_200);
       assert.equal(directoryReads, 1, "越过两次自动重读的退避期限后仍不发 GET");
       assert.deepEqual(writes, [], "目录失败不能触发 Prepare 或写请求");
+      const alert = page.getByRole("alert").filter({ hasText: "Could not load agent commands. Please retry." });
+      assert.equal(await alert.count(), 1, "共享目录错误只渲染一个 active Library source 提示");
       rejected = false;
-      await retry.click();
+      await alert.getByRole("button", { name: "Retry", exact: true }).click();
+      await editor.focus();
       await menu.locator('[data-command="plan"]').waitFor();
-      assert.equal(directoryReads, 2, "显式 Retry 只增加一次目录 GET");
+      assert.equal(await alert.count(), 0);
+      assert.equal(directoryReads, 2, "active Library source 的 Retry 只增加一次目录 GET");
       assert.deepEqual(writes, []);
       assert.equal(await editor.inputValue(), "/");
       assert.deepEqual(errors, []);
@@ -352,5 +356,86 @@ test("真实 Main compact 提交后可 Stop，终态 metadata 触发零 turn 原
   assert.ok(eventURLs.length > 0 && eventURLs.every(url => url.searchParams.get("dsh_compact") === "1"));
   await page.getByRole("button", { name: "Switch to text input", exact: true }).click();
   assert.equal(await editor.inputValue(), "/shrink-context", "仅切换按钮呈现，不清除已有输入草稿");
+  assert.deepEqual(errors, []);
+});
+
+test("真实 Main ready 会话的 bridge 开关先只读刷新 stale capability，单一共享目录无需新回合更新 Library", {
+  timeout: 45_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
+}, async context => {
+  const server = await createTestViteServer(context, { root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
+    logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" } });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  context.after(() => browser.close());
+  const page = await browser.newPage({ locale: "en" });
+  page.setDefaultTimeout(6000);
+  context.after(() => page.close());
+  const librarySkill = { name: "library:audit", displayName: "Audit", description: "Audit guide", kind: "skill", scope: "library" };
+  const bridgeCaps = enabled => ({ ...caps, library_mcp: enabled, library_stdio: enabled, library_sse: false, library_skills: enabled });
+  let enabled = false, socket, snapshotGate = Promise.resolve(), releaseSnapshot = () => {};
+  const agent = () => ({ backend, enabled: true, installed: true, version: "unchanged", config_revision: "unchanged",
+    capabilities: bridgeCaps(enabled), catalog: { models: [] } });
+  let current = { id: "chat", project_id: "project", backend, title: "Bridge changes", status: "ready", updated_at: 1,
+    origin_kind: "user", can_control: true, can_edit: true, turns: [], transcript: { parts: [] },
+    native_history: { source_id: "native", status: "available", version: "v1" },
+    agent_state: { status: "ready", connected: true, capabilities: bridgeCaps(false), config_options: options } };
+  const writes = [], errors = [], directories = [];
+  let chatReads = 0;
+  context.after(() => releaseSnapshot());
+  page.on("pageerror", error => errors.push(error.message));
+  await page.routeWebSocket("**/api/events?*", value => { socket = value; });
+  await page.route("**/api/**", async route => {
+    const request = route.request(), url = new URL(request.url()), path = url.pathname;
+    let value = {};
+    if (path === "/api/federation/agents") value = [];
+    else if (request.method() !== "GET") { writes.push({ path, method: request.method() }); return route.fulfill({ status: 400, json: { error: "Unexpected write" } }); }
+    else if (path.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream", body: "event: snapshot\ndata: " + JSON.stringify(current) + "\n\n" });
+    else if (path === "/api/version") value = { version: "test" };
+    else if (path === "/api/me") value = { user: { id: "owner", nickname: "Owner" }, csrf: "fixture" };
+    else if (path === "/api/navigation") value = { projects: [{ id: "project", name: "Project" }], chats: [current], sidebar: {} };
+    else if (path === "/api/agents") value = [agent()];
+    else if (path === "/api/profiles") value = { revision: 1, people: [] };
+    else if (path === "/api/agents/config") value = { source: "confirmed", scope: "source", config_options: options };
+    else if (path === "/api/chats/chat") { chatReads++; await snapshotGate; value = current; }
+    else if (path === "/api/permissions") {
+      directories.push({ method: request.method(), params: Object.fromEntries(url.searchParams) });
+      value = { backend, commandSource: "native", modes: [], commands_ready: true,
+        commands: [plan, skill, ...(enabled ? [librarySkill] : [])], ...(enabled ? { library: { version: 1,
+          mcps: [{ id: "docs", name: "Docs", kind: "mcp", enabled: true, transport: "http" }],
+          default_mcp_ids: ["docs"], selected_mcp_ids: ["docs"] } } : {}) };
+    } else if (path.endsWith("/workspace")) value = { path: "/fixture", available: true, kind: "main", workspaces: [] };
+    else if (path.endsWith("/files")) value = { path: ".", entries: [] };
+    else if (/\/(online|people|commands|kanban-items)$/.test(path)) value = [];
+    await route.fulfill({ json: value }).catch(() => {});
+  });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?project=project&chat=chat`);
+  const editor = page.locator("#chat-message");
+  await editor.fill("/");
+  const menu = page.getByRole("listbox", { name: "Chat commands", exact: true });
+  await menu.locator('[data-command="plan"]').waitFor();
+  assert.equal(await menu.locator('[data-command="library:audit"], [data-command="mcps"]').count(), 0);
+  for (const next of [true, false, true]) {
+    const before = chatReads, directoryCount = directories.length;
+    enabled = next;
+    current = { ...current, agent_state: { ...current.agent_state, capabilities: bridgeCaps(enabled) } };
+    snapshotGate = new Promise(resolve => { releaseSnapshot = resolve; });
+    const read = page.waitForRequest(request => request.method() === "GET" && new URL(request.url()).pathname === "/api/chats/chat");
+    socket.send(JSON.stringify({ type: "agents", data: [agent()] }));
+    await read;
+    if (next) assert.equal(await menu.locator('[data-command="library:audit"], [data-command="mcps"]').count(), 0,
+      "advertised 能力不能代替还未返回的 negotiated Chat snapshot");
+    releaseSnapshot();
+    await menu.locator('[data-command="library:audit"]').waitFor({ state: next ? "visible" : "hidden" });
+    await menu.locator('[data-command="mcps"]').waitFor({ state: next ? "visible" : "hidden" });
+    await menu.locator('[data-command="plan"]').waitFor();
+    assert.equal(chatReads, before + 1, "能力变化只读一次权威 Chat，不 POST Agent");
+    assert.ok(directories.length > directoryCount, "版本及配置 revision 不变时能力变化仍失效目录");
+    assert.ok(directories.every(request => request.method === "GET" && request.params.chat_id === "chat" &&
+      request.params.project_id === "project" && request.params.backend === backend), "prepared 会话没有额外 draft Library 目录请求");
+    assert.deepEqual(writes, []);
+    assert.equal(await editor.inputValue(), "/");
+  }
+  assert.deepEqual(current.turns, []);
   assert.deepEqual(errors, []);
 });

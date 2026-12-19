@@ -45,6 +45,36 @@ test("新聊天显式准备按创建、准备、完整身份读取顺序执行�
   assert.ok(f.calls.every(call => !/\/messages|\/commands/.test(call.path)));
 });
 
+test("原生准备创建草稿聊天保留 Library override 和显式空 ids，仅支持且实际覆盖时发送新字段", async context => {
+  const { prepareDSHCommands } = await client(context);
+  for (const libraryMCPSupported of [false, true]) for (const libraryMCPSelection of [undefined, null, { ids: [] }, { ids: ["extra"] }]) {
+    const f = fixture({}, { libraryMCPSupported, libraryMCPSelection });
+    await prepareDSHCommands(f.operation, f.options);
+    assert.deepEqual(f.calls[0], { path: "/chats", body: { project_id: "project", backend: "deepseek-harness",
+      ...(libraryMCPSupported && libraryMCPSelection ? { library_mcp_ids: libraryMCPSelection.ids } : {}) } });
+    assert.deepEqual(f.calls[1].body, {}, "MCP override 只属于创建请求，不随 Agent 准备重发");
+  }
+});
+
+test("Library-only 浏览不自动准备，通用菜单与原生命令仍正确发现", async context => {
+  const { shouldPrepareDSHCommands } = await client(context);
+  const native = { name: "inspect", kind: "skill", scope: "native" };
+  const library = { name: "library:audit", kind: "skill", scope: "library" };
+  const mcps = { name: "mcps", kind: "client" };
+  for (const [message, open, suggestions, expected] of [
+    ["/library:audit", false, [], false], ["/library:", false, [library], false],
+    ["/LiBrArY:audit", false, [], false],
+    ["/mcps", false, [], false], ["/MCPS", false, [mcps], false], ["/mcp", false, [mcps], false],
+    ["/audit", false, [library], true], ["/plan", false, [{ ...library, displayName: "Plan" }], true],
+    ["/", true, [native], false],
+    ["/", false, [library, mcps], true], ["/ Keep this draft", false, [library], true],
+    ["/inspect", false, [native], true], ["/plan", false, [], true], ["/unknown", false, [], true],
+    ["/audit", false, [library, native], true], ["/mcps", false, [{ ...native, name: "mcps", kind: "control" }], true],
+  ]) assert.equal(shouldPrepareDSHCommands(message, open, suggestions), expected, message);
+  const { dshCommandAction } = await import("../src/use-dsh-commands.ts");
+  assert.deepEqual(dshCommandAction("/LiBrArY:audit", [library]), { kind: "error", error: "No matching agent commands" });
+});
+
 test("已确认的非空配置只使用 config_options，已有聊天不重复创建", async context => {
   const { prepareDSHCommands } = await client(context);
   for (const selection of [undefined, { backend: "deepseek-harness", values: {} }, { backend: "codex", values: { model: "other" } },

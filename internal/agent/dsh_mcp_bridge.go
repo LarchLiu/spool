@@ -412,7 +412,10 @@ func (h *dshHost) bridgeCall(ctx context.Context, payload any, out any) error {
 	h.bridgeMu.RLock()
 	secret := h.bridgeSecret
 	h.bridgeMu.RUnlock()
-	if client == nil || client.http == nil || client.origin == nil || client.ctx == nil || client.ctx.Err() != nil || secret == "" {
+	request, _ := payload.(map[string]any)
+	cleanup := request["action"] == "unmount"
+	// mux 断开不代表 Host 进程退出；认证的 HTTP 卸载仍需尝试并取得确认。
+	if client == nil || client.http == nil || client.origin == nil || client.ctx == nil || !cleanup && client.ctx.Err() != nil || secret == "" {
 		return &DSHMCPBridgeError{Code: "host_not_connected", Message: "DSH host client is not connected"}
 	}
 	bodyBytes, err := json.Marshal(payload)
@@ -427,8 +430,10 @@ func (h *dshHost) bridgeCall(ctx context.Context, payload any, out any) error {
 		callCtx, cancel = context.WithTimeout(ctx, dshBridgeDefaultCallTimeout)
 	}
 	defer cancel()
-	stopWatch := context.AfterFunc(client.ctx, cancel)
-	defer stopWatch()
+	if !cleanup {
+		stopWatch := context.AfterFunc(client.ctx, cancel)
+		defer stopWatch()
+	}
 
 	endpoint := client.origin.ResolveReference(&url.URL{Path: dshBridgeRoutePath})
 	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, endpoint.String(), bytes.NewReader(bodyBytes))
@@ -910,9 +915,18 @@ func isBridgeOnlyCleanupError(err error) bool {
 }
 
 func (r *DSHRunner) clearBridgeCleanupStateLocked() {
+	// 仅在已确认旧 Host 终止后执行，仍在使用的 Skill 文件不能提前删除。
+	for _, cleanup := range r.retainedLibrary {
+		cleanup()
+	}
+	r.retainedLibrary = nil
 	clear(r.bridgeCleanupErr)
 	for _, chat := range r.chats {
-		if chat == nil || chat.cleanupErr == nil {
+		if chat == nil {
+			continue
+		}
+		chat.mcpMounted = false
+		if chat.cleanupErr == nil {
 			continue
 		}
 		if isBridgeOnlyCleanupError(chat.cleanupErr) {

@@ -50,6 +50,14 @@ func agentsForClient(r *http.Request, agents []AgentInfo) []AgentInfo {
 	out := make([]AgentInfo, 0, len(agents))
 	for _, agent := range agents {
 		if clientBackend(r, agent.Backend) {
+			if agent.Backend == chatmodel.BackendDSH && !clientDSHLibrary(r) && agent.Capabilities != nil {
+				caps := *agent.Capabilities
+				caps.LibraryMCP = false
+				caps.LibraryStdio = false
+				caps.LibrarySSE = false
+				caps.LibrarySkills = false
+				agent.Capabilities = &caps
+			}
 			out = append(out, agent)
 		}
 	}

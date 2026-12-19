@@ -66,6 +66,13 @@ type codeModeLibrarySkillResult struct {
 	NextFilesOffset *int                       `json:"next_files_offset"`
 }
 
+func (a *App) supportsCodeModeLibrarySkills(backend chatmodel.Backend) bool {
+	if backend.IsACP() {
+		return true
+	}
+	return backend == chatmodel.BackendDSH && a.dshMCPBridgeEnabled()
+}
+
 // Re-resolve the real grant and live prompt instead of accepting a selector from
 // the caller, caching resources at discovery, or using a previous turn's prompt.
 func (a *App) codeModeLibrarySkillTurn(grant agentMCPGrant) (agentMCPGrant, string, string, error) {
@@ -77,18 +84,18 @@ func (a *App) codeModeLibrarySkillTurn(grant agentMCPGrant) (agentMCPGrant, stri
 	if err != nil {
 		return current, "", "", err
 	}
-	if current.token == "" || current.turn == "" || current.messageTask != nil || !chat.Backend.IsACP() {
-		return current, "", "", errors.New("Library Skills require an active ordinary ACP chat")
+	if current.token == "" || current.turn == "" || current.messageTask != nil || !a.supportsCodeModeLibrarySkills(chat.Backend) {
+		return current, "", "", errors.New("Library Skills require an active ordinary ACP or DeepSeek Harness chat")
 	}
-	project, err := a.codeModeChatProject(current)
-	if err != nil {
-		return current, "", "", err
+	if chat.ProjectID == "" || current.identity.User.SourceServerID != "" || !a.store.CanControlChat(current.identity.User.ID, current.chat) {
+		return current, "", "", errors.New("Library Skills require an authorized project chat")
 	}
+	project := chat.ProjectID
 	a.liveMu.Lock()
 	turn := a.live[current.chat]
 	a.liveMu.Unlock()
-	if turn.ID != current.turn || turn.UserID != current.identity.User.ID || turn.Status != chatmodel.StatusRunning || !turn.Backend.IsACP() {
-		return current, "", "", errors.New("The originating ACP turn has ended")
+	if turn.ID != current.turn || turn.UserID != current.identity.User.ID || turn.Status != chatmodel.StatusRunning || !a.supportsCodeModeLibrarySkills(turn.Backend) {
+		return current, "", "", errors.New("The originating Agent turn has ended")
 	}
 	return current, project, turn.Prompt, nil
 }

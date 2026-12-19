@@ -718,7 +718,7 @@ func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprova
 			chat.AgentState = host.DSHSnapshot(chat.ID)
 		}
 		if chat.AgentState == nil {
-			chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
+			chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: a.dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
 		}
 		if chat.LocalSession {
 			chat.AgentState = &chatmodel.AgentState{Status: "native_history", Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}, ConfigOptions: []chatmodel.AgentConfigOption{}}
@@ -2000,7 +2000,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 					return errors.New("Conversation access denied")
 				}
 			}
-			return ctx.Err()
+			return a.recheckDSHLibrary(current, prompt, request.Library)
 		}
 		request.ReconcileConfig = func(ctx context.Context, invalid []string) error {
 			if err := request.BeforeTranscript(ctx); err != nil {
@@ -2078,7 +2078,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		releaseMCP = release
 		defer releaseMCP()
 		request.MCP = mcp
-	} else if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); ok && chat.Backend != chatmodel.BackendDSH && allowsAgentCodeMode(chat) {
+	} else if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); ok && a.allowsAgentCodeMode(chat) {
 		mcp, release, err := a.agentMCPGrant(ctx, identity, id, turn.ID)
 		if err != nil {
 			return finish(agent.AgentResult{}, err)

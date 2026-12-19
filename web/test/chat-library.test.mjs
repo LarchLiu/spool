@@ -178,6 +178,52 @@ test("MCP inheritance, explicit empty and override never union project defaults"
   assert.deepEqual(optionalLibraryMCPIDs({ ids: [] }), { library_mcp_ids: [] });
 });
 
+test("DSH Library capabilities allow HTTP and stdio MCPs, disable SSE, and omit library_mcp_ids when bridge is disabled", () => {
+  const bridgeOff = { commands: true, native_skills: true };
+  const bridgeOn = {
+    commands: true,
+    native_skills: true,
+    mcp: true,
+    library_mcp: true,
+    library_stdio: true,
+    library_sse: false,
+    library_skills: true,
+  };
+  assert.equal(libraryMCPAvailable("deepseek-harness", undefined, { capabilities: bridgeOff }), false);
+  assert.equal(libraryMCPAvailable("deepseek-harness", undefined, { capabilities: bridgeOn }), true);
+  assert.equal(libraryMCPTransportSupported("deepseek-harness", "http", bridgeOn), true);
+  assert.equal(libraryMCPTransportSupported("deepseek-harness", "stdio", bridgeOn), true);
+  assert.equal(libraryMCPTransportSupported("deepseek-harness", "sse", bridgeOn), false);
+  assert.equal(libraryMCPTransportSupported("deepseek-harness", "http", bridgeOff), false);
+  assert.equal(libraryMCPTransportSupported("deepseek-harness", "stdio", bridgeOff), false);
+
+  const dshResources = {
+    version: 1,
+    default_mcp_ids: ["http-1"],
+    selected_mcp_ids: ["http-1"],
+    mcps: [
+      { id: "http-1", kind: "mcp", name: "Docs HTTP", enabled: true, revision: "1", transport: "http" },
+      { id: "stdio-1", kind: "mcp", name: "Helper Stdio", enabled: true, revision: "1", transport: "stdio" },
+      { id: "sse-1", kind: "mcp", name: "Legacy SSE", enabled: true, revision: "1", transport: "sse" },
+    ],
+  };
+  const gated = libraryMCPTransportCatalog(dshResources, "deepseek-harness", "Unsupported transport", bridgeOn);
+  assert.deepEqual(
+    gated.mcps.map((item) => [item.id, item.enabled, item.description || ""]),
+    [
+      ["http-1", true, ""],
+      ["stdio-1", true, ""],
+      ["sse-1", false, "Unsupported transport"],
+    ],
+  );
+  // Older server / bridge-off compatibility: omit library_mcp_ids when unsupported or unchanged.
+  assert.deepEqual(optionalLibraryMCPIDs({ ids: ["http-1"] }, "deepseek-harness", false), {});
+  assert.deepEqual(optionalLibraryMCPIDs(undefined, "deepseek-harness", true), {});
+  assert.deepEqual(optionalLibraryMCPIDs({ ids: ["http-1", "stdio-1"] }, "deepseek-harness", true), {
+    library_mcp_ids: ["http-1", "stdio-1"],
+  });
+});
+
 test("MCP directory sorts safe summaries and retains missing selected resources for removal", () => {
   const items = libraryMCPItems(
     {

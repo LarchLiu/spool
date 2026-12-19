@@ -400,6 +400,9 @@ func dshMessageParts(sessionID string, event dshEvent, message dshMessage) ([]ch
 			part.ID = dshIdentity(sessionID, "seq", event.Seq) + ":block:" + strconv.Itoa(index)
 		}
 		if message.Role == "user" {
+			if part.Kind == "text" {
+				part.Text = stripDSHLibraryPrompt(part.Text)
+			}
 			part.InputID, part.NativeInputID, part.ClientMessageID = message.ID, message.ID, message.Source.RPCID
 			// The application input identity travels durably in requestId. Native
 			// message identity remains separate, including across later turns and

@@ -308,8 +308,11 @@ public final class MainActivity extends Activity {
         }
         @Override public void acceptState(String id, int selected, int session, Object state, boolean prepared) {
             if (chat == null || !id.equals(chatID)) return;
+            JSONObject previousLibrary = libraryCapabilities(backend);
             NativeChatState.put(chat, "agent_state", state);
-            if (prepared && "deepseek-harness".equals(backend)) { invalidatePermissions(); if (!dshPreparationPending()) ensurePermissions(); }
+            if ("deepseek-harness".equals(backend) && (prepared || NativeLibraryMcps.libraryCapabilitiesChanged(previousLibrary, libraryCapabilities(backend)))) {
+                invalidatePermissions(); if (!dshPreparationPending()) ensurePermissions();
+            }
             bindAgentConfigMenu();
             renderChat();
         }
@@ -4222,8 +4225,17 @@ public final class MainActivity extends Activity {
 
     private void acceptAgents(JSONArray value) {
         boolean wasAvailable = selectedAgentAvailable();
+        JSONObject previousAgent = agentByBackend(backend);
+        JSONObject previousLibrary = previousAgent == null ? null : previousAgent.optJSONObject("capabilities");
         agents = value;
-        if (!wasAvailable && selectedAgentAvailable()) invalidatePermissions();
+        JSONObject currentAgent = agentByBackend(backend);
+        // 即使 ready 会话仍携带旧协商能力，也比较最新 Agent 声明以刷新目录。
+        boolean libraryChanged = "deepseek-harness".equals(backend) && NativeLibraryMcps.libraryCapabilitiesChanged(
+                previousLibrary, currentAgent == null ? null : currentAgent.optJSONObject("capabilities"));
+        if (!wasAvailable && selectedAgentAvailable() || libraryChanged) invalidatePermissions();
+        if (libraryChanged && dshPreparation == null && dshAgentReady() && chat != null
+                && chatID.equals(chat.optString("id")) && projectID.equals(chat.optString("project_id"))
+                && backend.equals(chat.optString("backend")) && NativeChatOperations.idle(chat)) refreshLibraryMcpState(chatID);
         if (!agentsInitialized) { agentsInitialized = true; adoptModel(); }
         else updateComposer();
         if (modelPopover != null && modelPopover.isShowing()) modelMenu.bindAgents(agents);
@@ -5377,17 +5389,23 @@ public final class MainActivity extends Activity {
 
     private JSONArray nativeAgentCommands() {
         if ("deepseek-harness".equals(backend)) {
-            if (!canReadDSHCommands()) return new JSONArray();
-            JSONArray commands = permissionCatalog == null ? null : permissionCatalog.optJSONArray("commands");
-            if (commands == null) return null;
-            JSONObject history = chat.optJSONObject("native_history");
-            if (history == null || history.optString("source_id").isEmpty()) return new JSONArray();
             JSONArray filtered = new JSONArray();
-            for (int i = 0; i < commands.length(); i++) {
-                JSONObject command = commands.optJSONObject(i);
-                if (command != null && (nativeDSHControl(command) && agentCapability(backend, "commands")
-                        || nativeDSHSkill(command) && agentCapability(backend, "native_skills"))) filtered.put(command);
+            if (canReadDSHCommands()) {
+                JSONArray commands = permissionCatalog == null ? null : permissionCatalog.optJSONArray("commands");
+                if (commands == null) return null;
+                JSONObject history = chat.optJSONObject("native_history");
+                if (history != null && !history.optString("source_id").isEmpty()) {
+                    for (int i = 0; i < commands.length(); i++) {
+                        JSONObject command = commands.optJSONObject(i);
+                        if (command != null && (nativeDSHControl(command) && agentCapability(backend, "commands")
+                                || nativeDSHSkill(command) && agentCapability(backend, "native_skills"))) filtered.put(command);
+                    }
+                }
+            } else if (librarySkillsSupported() && chatID.isEmpty() && !projectID.isEmpty() && canCreateInProject()) {
+                if (permissionCatalog == null) return null;
             }
+            JSONArray librarySkills = NativeLibraryMcps.skills(permissionCatalog, librarySkillsSupported());
+            for (int i = 0; i < librarySkills.length(); i++) filtered.put(librarySkills.optJSONObject(i));
             return filtered;
         }
         if (NativeAgentPresentation.isACP(backend)) return NativeLibraryMcps.skills(permissionCatalog, librarySkillsSupported());
@@ -5466,8 +5484,12 @@ public final class MainActivity extends Activity {
     }
 
     private boolean needsDSHCommands() {
-        return composer != null && composer.hasFocus() && composer.getVisibility() == View.VISIBLE
-                && NativeGoalCommand.trim(composer.getText().toString()).startsWith("/");
+        if (composer == null || !composer.hasFocus() || composer.getVisibility() != View.VISIBLE
+                || composerView != null && composerView.commands.libraryMenuShowing()) return false;
+        String text = NativeGoalCommand.trim(composer.getText().toString());
+        if (!text.startsWith("/") || text.regionMatches(true, 0, "/library:", 0, "/library:".length())) return false;
+        NativeSlashCommand.Input command = NativeSlashCommand.parse(text);
+        return command == null || !NativeLibraryMcps.ROOT.equalsIgnoreCase(command.name);
     }
 
     private void scheduleDSHPreparation() {
@@ -5507,11 +5529,13 @@ public final class MainActivity extends Activity {
         DSHPreparation operation = dshPreparation;
         dshPreparationAttempt = operation.scope;
         operation.pending = true; goalError = "";
+        // 在清空兼容权限目录前捕获已协商的 Library 选择。
+        JSONObject creation = chatID.isEmpty() ? createChatPayload(projectID, backend, operation.origin) : null;
         // 编排期间不把全局 busy 设为 true；只阻止发送、设置与重复动作，保留输入和 IME。
         stopChat(); agentConfig.suspendDirectory(); invalidatePermissions(); updateComposer();
         if (chatID.isEmpty()) {
             String previousKey = selectionKey();
-            dshPreparationAPI(operation, "/chats", createChatPayload(projectID, backend, operation.origin), value -> {
+            dshPreparationAPI(operation, "/chats", creation, value -> {
                 if (!dshPreparationCurrent(operation)) return;
                 if (!(value instanceof JSONObject created) || created.optString("id").isEmpty()
                         || !projectID.equals(created.optString("project_id")) || !backend.equals(created.optString("backend"))
@@ -5638,9 +5662,16 @@ public final class MainActivity extends Activity {
 
     private String commandCatalogMessage() {
         if ("deepseek-harness".equals(backend)) {
-            if (!agentCapability(backend, "commands") && !agentCapability(backend, "native_skills"))
+            if (!agentCapability(backend, "commands") && !agentCapability(backend, "native_skills") && !librarySkillsSupported())
                 return ui.t("This server does not provide an agent command catalog. Update Spool on the server.");
-            if (!canReadDSHCommands()) return "";
+            if (!canReadDSHCommands()) {
+                if (librarySkillsSupported() && chatID.isEmpty() && !projectID.isEmpty() && canCreateInProject()) {
+                    if (permissionLoading) return ui.t("Loading agent commands…");
+                    if (permissionFailed) return ui.t("Could not load agent commands. Please retry.");
+                    if (permissionCatalog == null && canReadPermissions()) return ui.t("Loading agent commands…");
+                }
+                return "";
+            }
             if (permissionLoading) return ui.t("Loading agent commands…");
             if (permissionFailed) return ui.t("Could not load agent commands. Please retry.");
             JSONObject history = chat.optJSONObject("native_history");
@@ -5827,9 +5858,7 @@ public final class MainActivity extends Activity {
                     || user == null || !owner.equals(user.optString("id"))) return;
             JSONObject state = (JSONObject) value;
             if (!id.equals(state.optString("id"))) return;
-            chat = NativeChatState.reconcile(chat, state);
-            chats = NativeChatState.reconcileList(chats, chat);
-            renderChat();
+            reconcileChatUpdate("snapshot", state, false);
         }, ignored -> {});
     }
 
@@ -5878,7 +5907,9 @@ public final class MainActivity extends Activity {
 
     private boolean canReadPermissions() {
         if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared) return false;
-        if ("deepseek-harness".equals(backend)) return canReadDSHCommands() && foreground && !destroyed && !routeLoginRequired
+        if ("deepseek-harness".equals(backend)) return (canReadDSHCommands()
+                || chatID.isEmpty() && !projectID.isEmpty() && canCreateInProject() && (libraryMcpSupported(backend) || librarySkillsSupported()))
+                && foreground && !destroyed && !routeLoginRequired
                 && user != null && client != null && selectedAgentAvailable() && (remoteAgents == null || !remoteAgents.targeted());
         return (!NativeAgentPresentation.supportsAgentConfig(backend) || libraryMcpSupported(backend) || librarySkillsSupported()) && foreground && !destroyed && !routeLoginRequired && user != null && client != null
                 && !projectID.isEmpty() && (writable() || canUseLibraryMcps()) && selectedAgentAvailable();
@@ -5966,7 +5997,7 @@ public final class MainActivity extends Activity {
         if ("deepseek-harness".equals(backend)) {
             JSONArray commands = catalog.optJSONArray("commands");
             if (!backend.equals(catalog.optString("backend")) || !"native".equals(catalog.optString("commandSource"))
-                    || modes == null || modes.length() != 0 || commands == null || catalog.has("library")
+                    || modes == null || modes.length() != 0 || commands == null || !NativeLibraryMcps.validDSHLibraryCatalog(catalog)
                     || catalog.has("commands_ready") && !(catalog.opt("commands_ready") instanceof Boolean))
                 throw new IOException("Invalid DSH command catalog");
             java.util.Set<String> tokens = new java.util.HashSet<>();
@@ -5980,7 +6011,8 @@ public final class MainActivity extends Activity {
                             || !NativeSlashCommand.supportedExecutionMode(command.optString("executionMode")))
                         || "operation".equals(command.optString("executionMode")) && (!nativeDSHControl(command) || !("none".equals(command.optString("argumentPolicy")) || "goal_control".equals(command.optString("argumentPolicy")) || "goal".equals(command.optString("argumentPolicy"))))
                         || !(nativeDSHControl(command)
-                        || "skill".equals(command.optString("kind")) && "native".equals(command.optString("scope"))))
+                        || "skill".equals(command.optString("kind")) && "native".equals(command.optString("scope"))
+                        || NativeLibraryMcps.isDSHLibrarySkill(command)))
                     throw new IOException("Invalid DSH command catalog");
                 JSONArray aliases = command.optJSONArray("aliases");
                 if (command.has("aliases") && aliases == null) throw new IOException("Invalid DSH command catalog");
@@ -8000,7 +8032,10 @@ public final class MainActivity extends Activity {
         }
         if ("deepseek-harness".equals(backend) && (NativeChatState.hasRunningTurn(previous) && !NativeChatState.hasRunningTurn(chat)
                 || NativeChatState.hasCommandOperation(previous) && !NativeChatState.hasCommandOperation(chat)
-                || NativeChatState.newTerminalCommandResult(previous, chat))) invalidatePermissions();
+                || NativeChatState.newTerminalCommandResult(previous, chat)
+                || NativeLibraryMcps.libraryCapabilitiesChanged(
+                        NativeLibraryMcps.capabilities(previous == null ? null : previous.optJSONObject("agent_state"), agentByBackend(backend)),
+                        libraryCapabilities(backend)))) invalidatePermissions();
         ensurePermissions();
         if (!merge.unchanged) { pendingRebinds = merge.changedTurns; renderChat(); }
         else updateChatRefresh();

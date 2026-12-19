@@ -35,6 +35,7 @@ type DSHRunner struct {
 	operations           sync.WaitGroup
 	connection           context.Context
 	cleanupErr           error
+	retainedLibrary      []func()
 	commandCatalog       map[string]dshCommandCache
 	commandClock         uint64
 }
@@ -43,11 +44,14 @@ type dshChat struct {
 	state      chatmodel.AgentState
 	session    string
 	busy       bool
+	mcpMounted bool
 	cancel     context.CancelFunc
 	done       chan struct{}
 	approve    chatmodel.ApprovalHandler
 	turnCtx    context.Context
 	cleanupErr error
+	library    *agentLibrary
+	request    AgentRequest
 }
 
 func NewDSHRunner() *DSHRunner {
@@ -281,7 +285,16 @@ func (r *DSHRunner) Close() error {
 	cleanupErr := r.cleanupErr
 	r.mu.Unlock()
 	if h != nil {
-		return errors.Join(cleanupErr, h.Close())
+		hostErr := h.Close()
+		if hostErr == nil {
+			r.mu.Lock()
+			for _, cleanup := range r.retainedLibrary {
+				cleanup()
+			}
+			r.retainedLibrary = nil
+			r.mu.Unlock()
+		}
+		return errors.Join(cleanupErr, hostErr)
 	}
 	return cleanupErr
 }
@@ -309,6 +322,7 @@ func (r *DSHRunner) Snapshot(id string) *chatmodel.AgentState {
 		return nil
 	}
 	state := cloneDSHState(chat.state)
+	state.Capabilities = r.capabilitiesLocked()
 	if r.connection == nil || r.connection.Err() != nil {
 		state.Connected = false
 	}
@@ -317,12 +331,41 @@ func (r *DSHRunner) Snapshot(id string) *chatmodel.AgentState {
 func dshCapabilities() chatmodel.AgentCapabilities {
 	return chatmodel.AgentCapabilities{Steering: true, Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Archive: true, Commands: true, NativeSkills: true}
 }
+func (r *DSHRunner) capabilitiesLocked() chatmodel.AgentCapabilities {
+	caps := dshCapabilities()
+	if r.mcpBridgeEnabled {
+		caps.MCP = true
+		caps.LibraryMCP = true
+		caps.LibraryStdio = true
+		caps.LibrarySSE = false
+		caps.LibrarySkills = true
+	}
+	return caps
+}
 func validateDSHRequest(q AgentRequest) error {
 	if q.Backend != chatmodel.BackendDSH || !chatmodel.ValidID(q.ChatID) {
 		return errors.New("invalid DSH chat")
 	}
-	if q.StageReadOnly || q.SummaryOnly || q.NotesOnly || q.ReapAfterTurn || q.SystemPrompt != "" || q.MeetingReceiver != "" || len(q.WritableDirectories) > 0 || q.MCP != nil || len(q.Library.MCPs) > 0 || len(q.Library.Skills) > 0 {
+	if q.StageReadOnly || q.SummaryOnly || q.NotesOnly || q.ReapAfterTurn || q.SystemPrompt != "" || q.MeetingReceiver != "" || len(q.WritableDirectories) > 0 {
 		return errors.New("DSH does not support this input or isolation requirement")
+	}
+	if q.MCP != nil {
+		if _, err := buildDSHCodeModeMCPSpec(q.MCP); err != nil {
+			return err
+		}
+	}
+	if len(q.Library.MCPs) > 0 || len(q.Library.Skills) > 0 {
+		if err := ValidateDSHLibraryRuntime(q.Library); err != nil {
+			return err
+		}
+		if err := validateLibrarySkillRequest(q); err != nil {
+			return err
+		}
+	} else if id, err := chatmodel.ParseLibrarySkillCommand(q.Prompt); err != nil || id != "" {
+		if err != nil {
+			return err
+		}
+		return errors.New("Library Skill is unavailable or not user-invocable (no prompt fallback)")
 	}
 	if err := validateDSHAttachments(q); err != nil {
 		return err
@@ -343,7 +386,7 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 	}
 	chat := r.chats[q.ChatID]
 	if chat == nil {
-		chat = &dshChat{state: chatmodel.AgentState{Status: "not_prepared", Capabilities: dshCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}}
+		chat = &dshChat{state: chatmodel.AgentState{Status: "not_prepared", Capabilities: r.capabilitiesLocked(), ConfigOptions: []chatmodel.AgentConfigOption{}}}
 		r.chats[q.ChatID] = chat
 	}
 	if chat.busy {
@@ -369,6 +412,7 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 	chat.done = make(chan struct{})
 	chat.turnCtx = callCtx
 	chat.approve = q.Approve
+	chat.request = q
 	r.wg.Add(1)
 	release := func() {
 		cancel()
@@ -379,6 +423,7 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 		chat.busy = false
 		chat.cancel = nil
 		chat.approve = nil
+		chat.request = AgentRequest{}
 		chat.turnCtx = nil
 		chat.run = nil
 		close(chat.done)
@@ -401,6 +446,7 @@ func (r *DSHRunner) bind(q AgentRequest, chat *dshChat, id string) error {
 	}
 	if chat.session != "" && chat.session != id {
 		chat.state = chatmodel.AgentState{ConfigOptions: []chatmodel.AgentConfigOption{}}
+		chat.mcpMounted = false
 	}
 	chat.session = id
 	chat.state.NativeSessionID = id
@@ -477,7 +523,7 @@ func (r *DSHRunner) prepare(ctx context.Context, q AgentRequest, chat *dshChat, 
 		return nil, dshFollowFrame{}, err
 	}
 	r.mu.Lock()
-	chat.state = chatmodel.AgentState{NativeSessionID: id, Status: "ready", Connected: true, Capabilities: dshCapabilities(), ConfigOptions: options}
+	chat.state = chatmodel.AgentState{NativeSessionID: id, Status: "ready", Connected: true, Capabilities: r.capabilitiesLocked(), ConfigOptions: options}
 	r.mu.Unlock()
 	return stream, opening, nil
 }
@@ -847,7 +893,7 @@ const dshMaxBufferedFollowFrames = 65536
 // startDSHFollowReader drains stream.next immediately into a bounded in-memory
 // queue so fast assistant-stream bursts during synchronous commands/execute or
 // confirmation polling cannot fill dshStream.frames and tear down the shared mux.
-func startDSHFollowReader(stream *dshStream) (<-chan dshFollowIncoming, func()) {
+func startDSHFollowReader(stream *dshStream, observers ...func(dshFollowIncoming)) (<-chan dshFollowIncoming, func()) {
 	frames := make(chan dshFollowIncoming, 1)
 	readCtx, stopRead := context.WithCancel(context.Background())
 	var (
@@ -869,6 +915,11 @@ func startDSHFollowReader(stream *dshStream) (<-chan dshFollowIncoming, func()) 
 		for {
 			var f dshFollowFrame
 			e := stream.next(readCtx, &f)
+			if readCtx.Err() == nil {
+				for _, observe := range observers {
+					observe(dshFollowIncoming{frame: f, err: e})
+				}
+			}
 			mu.Lock()
 			if e == nil && len(queue) >= dshMaxBufferedFollowFrames {
 				queue = append(queue, dshFollowIncoming{err: errors.New("DSH live follow buffer exceeded")})
@@ -971,7 +1022,11 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	q.NativeSessionID = id
 	var goalWork *dshLiveGoalWork
 	var planWork *dshLivePlanWork
-	if chatmodel.ParseSlashCommand(q.Prompt) != nil {
+	libSkillID, libSkillErr := chatmodel.ParseLibrarySkillCommand(q.Prompt)
+	if libSkillErr != nil {
+		return result, libSkillErr
+	}
+	if libSkillID == "" && chatmodel.ParseSlashCommand(q.Prompt) != nil {
 		goalWork, planWork, err = r.resolveLiveSlash(ctx, q, h, len(uploads) != 0)
 		if err != nil {
 			return result, err
@@ -998,6 +1053,54 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	if err = q.checkBeforeTranscript(ctx); err != nil {
 		return result, err
 	}
+	libraryMCPs, err := dshLibraryMCPSpecs(q)
+	if err != nil {
+		return result, err
+	}
+	desiredMCPs, err := dshDesiredMCPSpecs(q, libraryMCPs)
+	if err != nil {
+		return result, err
+	}
+	hasLibrarySkills := len(requestLibrary(q).Skills) > 0
+	if (len(desiredMCPs) > 0 || hasLibrarySkills) && !h.bridgeEnabled {
+		return result, &DSHMCPBridgeError{
+			Code:    "bridge_disabled",
+			Message: "DSH MCP bridge is disabled",
+		}
+	}
+	promptText := q.Prompt
+	if goalWork == nil && planWork == nil && hasLibrarySkills {
+		promptText, err = dshLibraryPrompt(q)
+		if err != nil {
+			return result, err
+		}
+	}
+	libSkills, cleanupLibSkills, err := prepareDSHLibrarySkills(ctx, q)
+	if err != nil {
+		return result, err
+	}
+	r.setDSHChatLibrary(q.ChatID, libSkills)
+	defer func() {
+		r.clearDSHChatLibrary(q.ChatID, libSkills)
+		r.mu.Lock()
+		retain := chat.cleanupErr != nil
+		if retain {
+			r.retainedLibrary = append(r.retainedLibrary, cleanupLibSkills)
+		}
+		r.mu.Unlock()
+		if !retain {
+			cleanupLibSkills()
+		}
+	}()
+	preparedOptions := []chatmodel.AgentConfigOption(nil)
+	if result.AgentState != nil {
+		preparedOptions = result.AgentState.ConfigOptions
+	}
+	permPlan := dshPermissionIsPlan(preparedOptions, effectiveAgentConfigOptions(q))
+	nativePlanMode := dshRecordsPlanModeActive(records) || planWork != nil
+	hostPlanning := newDSHHostPlanning(q, opening.Cursor, permPlan, nativePlanMode)
+	defer hostPlanning.close()
+
 	requestID := "spool-" + q.TurnID
 	if q.TurnID == "" {
 		requestID = "spool-" + chatmodel.NewID()
@@ -1019,14 +1122,17 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	}
 	r.mu.Lock()
 	chat.run = run
+	wasMCPMounted := chat.mcpMounted
 	r.mu.Unlock()
 	attempted := false
 	completed := false
+	mountedInRun := false
 	defer func() {
 		r.mu.Lock()
 		run.closed = true
 		r.mu.Unlock()
 		run.deliveries.Wait()
+		var turnCleanupErr error
 		if attempted && !completed {
 			cleanupErr := r.cancelRunSession(c, id, run)
 			// Re-read the durable suffix after cancellation; queued/claimed work
@@ -1087,6 +1193,7 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 				r.mu.Unlock()
 			}
 			if cleanupErr != nil {
+				turnCleanupErr = cleanupErr
 				r.mu.Lock()
 				chat.cleanupErr = cleanupErr
 				chat.state.Cleanup = "cleanup_unverified"
@@ -1095,12 +1202,90 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 				runErr = errors.Join(runErr, cleanupErr)
 			}
 		}
+		if mountedInRun {
+			if turnCleanupErr != nil {
+				r.mu.Lock()
+				if r.bridgeCleanupErr == nil {
+					r.bridgeCleanupErr = map[string]error{}
+				}
+				r.bridgeCleanupErr[id] = errors.Join(r.bridgeCleanupErr[id], turnCleanupErr)
+				r.mu.Unlock()
+			} else {
+				unmountCtx, unmountCancel := context.WithTimeout(context.Background(), dshBridgeCleanupTimeout(desiredMCPs))
+				_, unmountErr := h.bridgeUnmount(unmountCtx, id, false)
+				unmountCancel()
+				if unmountErr == nil {
+					r.mu.Lock()
+					chat.mcpMounted = false
+					r.mu.Unlock()
+				} else {
+					r.mu.Lock()
+					chat.cleanupErr = errors.Join(chat.cleanupErr, unmountErr)
+					if r.bridgeCleanupErr == nil {
+						r.bridgeCleanupErr = map[string]error{}
+					}
+					r.bridgeCleanupErr[id] = errors.Join(r.bridgeCleanupErr[id], unmountErr)
+					chat.state.Cleanup = "cleanup_unverified"
+					chat.state.Status = "unavailable"
+					r.mu.Unlock()
+					runErr = errors.Join(runErr, unmountErr)
+				}
+			}
+		}
 		result.AgentState = r.Snapshot(q.ChatID)
 		r.mu.Lock()
 		result.SteeringEvents = run.inputSettlements(true)
 		r.mu.Unlock()
 	}()
-	frames, stopFollow := startDSHFollowReader(stream)
+	if h.bridgeEnabled && (len(desiredMCPs) > 0 || wasMCPMounted) {
+		if err = q.checkBeforeTranscript(ctx); err != nil {
+			return result, err
+		}
+		if _, err = h.bridgeSync(ctx, id, desiredMCPs); err != nil {
+			var bridgeErr *DSHMCPBridgeError
+			if errors.As(err, &bridgeErr) && bridgeErr.Code == "cleanup_unverified" {
+				r.mu.Lock()
+				chat.mcpMounted = true
+				chat.cleanupErr = errors.Join(chat.cleanupErr, err)
+				if r.bridgeCleanupErr == nil {
+					r.bridgeCleanupErr = map[string]error{}
+				}
+				r.bridgeCleanupErr[id] = errors.Join(r.bridgeCleanupErr[id], err)
+				chat.state.Cleanup = "cleanup_unverified"
+				chat.state.Status = "unavailable"
+				r.mu.Unlock()
+			} else {
+				// Partial mount, timeout, or ctx cancellation during bridgeSync may have
+				// left session-scoped MCPs mounted. Explicitly unmount before returning.
+				unmountCtx, unmountCancel := context.WithTimeout(context.Background(), dshBridgeCleanupTimeout(desiredMCPs))
+				_, unmountErr := h.bridgeUnmount(unmountCtx, id, false)
+				unmountCancel()
+				if unmountErr == nil {
+					r.mu.Lock()
+					chat.mcpMounted = false
+					r.mu.Unlock()
+				} else {
+					r.mu.Lock()
+					chat.mcpMounted = true
+					chat.cleanupErr = errors.Join(chat.cleanupErr, unmountErr)
+					if r.bridgeCleanupErr == nil {
+						r.bridgeCleanupErr = map[string]error{}
+					}
+					r.bridgeCleanupErr[id] = errors.Join(r.bridgeCleanupErr[id], unmountErr)
+					chat.state.Cleanup = "cleanup_unverified"
+					chat.state.Status = "unavailable"
+					r.mu.Unlock()
+					err = errors.Join(err, unmountErr)
+				}
+			}
+			return result, err
+		}
+		mountedInRun = len(desiredMCPs) > 0
+		r.mu.Lock()
+		chat.mcpMounted = mountedInRun
+		r.mu.Unlock()
+	}
+	frames, stopFollow := startDSHFollowReader(stream, hostPlanning.observe)
 	defer stopFollow()
 	goalCommandID := ""
 	if goalWork != nil {
@@ -1294,7 +1479,7 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		chat.state.Status = "running"
 		r.mu.Unlock()
 	} else {
-		content, err := dshPromptContent(ctx, c, id, q.Prompt, uploads)
+		content, err := dshPromptContent(ctx, c, id, promptText, uploads)
 		if err != nil {
 			return result, err
 		}
@@ -1434,6 +1619,10 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 				r.mu.Lock()
 				err = run.observe(id, f.Event)
 				runCursor = f.Event.Seq
+				// 渲染只更新显示配置，授权已由独立 follow 读取器按原生顺序同步。
+				if preset, ok := dshEventPermissionPreset(f.Event); ok {
+					dshUpdatePermissionOptionLocked(chat.state.ConfigOptions, preset)
+				}
 				owned := run.ownedTurns()
 				observed := false
 				if goalWork != nil {

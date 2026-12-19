@@ -150,7 +150,7 @@ func (c *Client) SubscribeChat(chatID, language string, listener EventListener) 
 	stream := &EventStream{ctx: ctx, cancel: cancel}
 	go func() {
 		defer cancel()
-		resp, err := c.request(ctx, http.MethodGet, "/api/chats/"+chatID+"/events?tool_details=lazy&agent_profiles=1&dsh_native=1&dsh_compact=1&dsh_goal=1&dsh_goal_work=1&dsh_plan_work=1", nil, "", "", language)
+		resp, err := c.request(ctx, http.MethodGet, "/api/chats/"+chatID+"/events?tool_details=lazy&agent_profiles=1&dsh_native=1&dsh_compact=1&dsh_goal=1&dsh_goal_work=1&dsh_plan_work=1&dsh_library=1", nil, "", "", language)
 		if err != nil {
 			streamError(ctx, listener, 0)
 			return
@@ -208,8 +208,8 @@ func (c *Client) SubscribeWorkspace(csrf, language string, listener EventListene
 	// Return a cancelable handle before dialing, just as WebSocket creation does.
 	go func() {
 		defer stream.Close()
-		headers := http.Header{"Origin": {c.origin.String()}, "X-UI-Language": {language}, "X-Spool-Client-Capabilities": {"agent-profiles-v1, dsh-native-v1, dsh-compact-v1, dsh-goal-v1, dsh-goal-work-v1, dsh-plan-work-v1"}}
-		conn, resp, err := websocket.Dial(ctx, "wss://"+c.origin.Host+"/api/events?agent_profiles=1&dsh_native=1&dsh_compact=1&dsh_goal=1&dsh_goal_work=1&dsh_plan_work=1", &websocket.DialOptions{HTTPClient: c.http, HTTPHeader: headers})
+		headers := http.Header{"Origin": {c.origin.String()}, "X-UI-Language": {language}, "X-Spool-Client-Capabilities": {"agent-profiles-v1, dsh-native-v1, dsh-compact-v1, dsh-goal-v1, dsh-goal-work-v1, dsh-plan-work-v1, dsh-library-v1"}}
+		conn, resp, err := websocket.Dial(ctx, "wss://"+c.origin.Host+"/api/events?agent_profiles=1&dsh_native=1&dsh_compact=1&dsh_goal=1&dsh_goal_work=1&dsh_plan_work=1&dsh_library=1", &websocket.DialOptions{HTTPClient: c.http, HTTPHeader: headers})
 		if err != nil {
 			status := 0
 			if resp != nil {

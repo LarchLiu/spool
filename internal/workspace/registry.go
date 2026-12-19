@@ -77,6 +77,10 @@ func (s *Store) Agents() ([]AgentInfo, error) {
 			if v.DiscoveryState == "" {
 				v.DiscoveryState = "not_discovered"
 			}
+			if v.DiscoveryState == "ready" || v.Capabilities.Commands || v.Capabilities.NativeSkills || v.Capabilities.Config || v.Capabilities.MCP || v.Capabilities.LibraryMCP || v.Capabilities.LibrarySkills {
+				capabilities := dshSessionCapabilitiesFor(s.dshMCPBridgeEnabled())
+				v.Capabilities = &capabilities
+			}
 		}
 		if backend.IsACP() {
 			v.Enabled = err != sql.ErrNoRows && v.Enabled

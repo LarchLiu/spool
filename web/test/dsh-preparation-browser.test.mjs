@@ -213,3 +213,80 @@ test("真实 DSH Main/composer 首次打开斜杠菜单自动准备，刷新完�
     }
   });
 });
+
+test("真实 Main 的 Library-only 草稿浏览零写入，随后原生准备保留 MCP override 与显式空选择", {
+  timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
+}, async context => {
+  requireRunTemp();
+  const server = await createTestViteServer(context, { root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
+    logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" } });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  context.after(() => browser.close());
+  const librarySkill = { name: "library:audit", displayName: "Audit", description: "Audit guide", kind: "skill", scope: "library" };
+  const bridge = { ...capabilities, library_mcp: true, library_stdio: true, library_skills: true };
+  for (const ids of [[], ["extra"]]) await context.test(JSON.stringify(ids), async check => {
+    const page = await browser.newPage({ locale: "en" });
+    page.setDefaultTimeout(6000);
+    check.after(() => page.close());
+    const writes = [], errors = [];
+    let created = false, prepared = false;
+    let current = { id: "dsh-chat", project_id: "project", backend, title: "Library draft", status: "ready", updated_at: 1,
+      origin_kind: "user", can_control: true, can_edit: true, turns: [], transcript: { parts: [] } };
+    page.on("pageerror", error => errors.push(error.message));
+    await page.routeWebSocket("**/api/events?*", () => {});
+    await page.route("**/api/**", async route => {
+      const request = route.request(), path = new URL(request.url()).pathname;
+      const body = request.method() === "POST" ? request.postDataJSON() : undefined;
+      let value = {};
+      if (path === "/api/federation/agents") value = [];
+      else if (request.method() !== "GET") {
+        writes.push({ path, body });
+        if (path === "/api/chats") {
+          created = true; current = { ...current, library_mcp_selection: { ids: body.library_mcp_ids } }; value = current;
+        } else if (path === chatPath + "/agent") {
+          prepared = true; value = { status: "ready", connected: true, capabilities: bridge };
+        } else return route.fulfill({ status: 400, json: { error: "Unexpected write" } });
+      } else if (path.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream", body: "event: snapshot\ndata: " + JSON.stringify(current) + "\n\n" });
+      else if (path === "/api/version") value = { version: "test" };
+      else if (path === "/api/me") value = { user: { id: "owner", nickname: "Owner" }, csrf: "fixture" };
+      else if (path === "/api/navigation") value = { projects: [{ id: "project", name: "Project", can_create: true }], chats: created ? [current] : [], sidebar: {} };
+      else if (path === "/api/agents") value = [{ backend, enabled: true, installed: true, version: "test", capabilities: bridge, catalog: { models: [] } }];
+      else if (path === "/api/profiles") value = { revision: 1, people: [] };
+      else if (path === "/api/agents/config") value = { source: "candidate", config_options: [] };
+      else if (path === chatPath) value = current = { ...current, agent_state: { status: "ready", connected: true, capabilities: bridge },
+        native_history: { source_id: "native", status: "available" } };
+      else if (path === "/api/permissions") value = { backend, commandSource: "native", modes: [], commands_ready: prepared,
+        commands: [...(prepared ? commands : []), librarySkill], library: { version: 1,
+          mcps: ["project", "extra"].map(id => ({ id, name: id, kind: "mcp", enabled: true, transport: "http" })),
+          default_mcp_ids: ["project"], selected_mcp_ids: current.library_mcp_selection?.ids ?? ["project"] } };
+      else if (path.endsWith("/workspace")) value = { path: "/fixture", available: true, kind: "main", workspaces: [] };
+      else if (path.endsWith("/files")) value = { path: ".", entries: [] };
+      else if (/\/(online|people|commands|kanban-items)$/.test(path)) value = [];
+      await route.fulfill({ json: value }).catch(() => {});
+    });
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+    await page.getByRole("main").getByRole("button", { name: "New chat in Project", exact: true }).click();
+    const editor = page.locator("#chat-message");
+    await editor.fill("/library:audit");
+    await page.locator('[data-command="library:audit"]').waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(writes, [], "Library Skill 浏览不能创建或准备 chat");
+    await editor.fill("/mcps");
+    await page.locator('[data-command="mcps"]').click();
+    const menu = page.getByRole("listbox", { name: "MCPs", exact: true });
+    const project = menu.locator('[data-command="library-mcp:project"]');
+    assert.equal(await project.getAttribute("aria-selected"), "true");
+    await project.click();
+    if (ids.length) await menu.locator('[data-command="library-mcp:extra"]').click();
+    await menu.getByRole("button", { name: "Done", exact: true }).click();
+    assert.deepEqual(writes, [], "MCP 子菜单修改草稿不能发写请求");
+    await editor.fill("/plan");
+    await page.locator('[data-command="plan"]').waitFor();
+    assert.deepEqual(writes, [{ path: "/api/chats", body: { project_id: "project", backend, library_mcp_ids: ids } },
+      { path: chatPath + "/agent", body: {} }]);
+    assert.equal(await editor.inputValue(), "/plan");
+    assert.deepEqual(errors, []);
+  });
+});

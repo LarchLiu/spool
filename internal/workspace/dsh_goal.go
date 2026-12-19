@@ -69,6 +69,9 @@ func dshCatalogForClient(r *http.Request, commands []chatmodel.SlashCommand) []c
 // Hide only the newly negotiated goal state; existing short controls and
 // compact keep their original wire shape. Admission still owns the chat slot.
 func dshCommandsForClient(r *http.Request, chat chatmodel.Session) chatmodel.Session {
+	if chat.Backend == chatmodel.BackendDSH && !clientDSHLibrary(r) {
+		chat.AgentState = dshAgentStateForClient(r, chat.AgentState)
+	}
 	if clientDSHGoal(r) {
 		return chat
 	}

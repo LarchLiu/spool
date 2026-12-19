@@ -29,7 +29,7 @@ func (a *App) codeModeChatProject(grant agentMCPGrant) (string, error) {
 		return "", kanban.ErrPermission
 	}
 	chat, ok := a.store.getSession(grant.chat)
-	if !ok || !allowsAgentCodeMode(chat) || chat.ProjectID == "" {
+	if !ok || !a.allowsAgentCodeMode(chat) || chat.ProjectID == "" {
 		return "", kanban.ErrPermission
 	}
 	return chat.ProjectID, nil

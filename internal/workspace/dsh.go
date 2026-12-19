@@ -74,7 +74,7 @@ func (r *Registry) refreshDSH(ctx context.Context, info AgentInfo) error {
 			info.Catalog = catalog
 			info.DiscoveryState = "ready"
 			info.LastSuccessAt = time.Now().UnixMilli()
-			capabilities := dshSessionCapabilities()
+			capabilities := dshSessionCapabilitiesFor(r.store.dshMCPBridgeEnabled())
 			info.Capabilities = &capabilities
 		}
 	}
@@ -105,7 +105,7 @@ func (r *Registry) saveDSHDiscovery(info AgentInfo) error {
 }
 
 func dshSessionCapabilities() chatmodel.AgentCapabilities {
-	return chatmodel.AgentCapabilities{Steering: true, Config: true, ConfigCatalog: true, Resume: true, Rename: true, Archive: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Commands: true, NativeSkills: true}
+	return dshSessionCapabilitiesFor(false)
 }
 
 // An unknown native delivery remains visible after the Run stops. It is not
@@ -356,7 +356,7 @@ func (s *Store) readDSHHistory(ctx context.Context, chat chatmodel.Session) (cha
 		chat.AgentState = host.DSHSnapshot(chat.ID)
 	}
 	if chat.AgentState == nil {
-		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
+		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilitiesFor(s.dshMCPBridgeEnabled()), ConfigOptions: []chatmodel.AgentConfigOption{}}
 	}
 	if chat.NativeSessionID == "" {
 		return chat, nil
@@ -433,7 +433,7 @@ func (s *Store) projectDSHHistory(chat chatmodel.Session, native agent.DSHHistor
 	}
 	s.setDSHArchivedMetadata(&chat)
 	if chat.AgentState == nil {
-		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
+		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilitiesFor(s.dshMCPBridgeEnabled()), ConfigOptions: []chatmodel.AgentConfigOption{}}
 	}
 	if chat.LocalSession {
 		chat.AgentState = &chatmodel.AgentState{Status: "native_history", Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}, ConfigOptions: []chatmodel.AgentConfigOption{}}
@@ -526,23 +526,12 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin || len(input.writableDirectories) > 0 || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || len(input.MCPServers) > 0 {
 		return agentInputError{err: errors.New("DeepSeek Harness does not support this input or workflow")}
 	}
-	// Check selections before loading resources: disabled or missing entries are
-	// still selected and must not silently disappear from a DSH request.
-	tx, err := a.store.db.Begin()
+	isLibrarySkill, err := a.validateDSHLibraryInput(chat, input)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	bindings, selection, err := chatMCPState(tx, chat.ProjectID, chat.ID)
-	if err != nil {
-		return err
-	}
-	if len(selection.SelectedMCPIDs) != 0 || len(bindings.Skills) != 0 {
-		return agentInputError{err: errors.New("DeepSeek Harness Library resources are unavailable")}
-	}
-	// 先释放数据库事务，再做有界原生目录校验，避免占用连接等待 Host。
-	if err := tx.Rollback(); err != nil {
-		return err
+	if isLibrarySkill {
+		return nil
 	}
 	parent := context.Background()
 	if len(parents) > 0 && parents[0] != nil {
@@ -655,12 +644,12 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 			state = host.DSHSnapshot(chat.ID)
 		}
 		if state == nil {
-			state = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
+			state = &chatmodel.AgentState{Status: "not_prepared", Capabilities: a.dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
 		}
 		if chat.LocalSession {
 			state = &chatmodel.AgentState{Status: "native_history", Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}, ConfigOptions: []chatmodel.AgentConfigOption{}}
 		}
-		apiJSON(w, 200, state)
+		apiJSON(w, 200, dshAgentStateForClient(r, state))
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -779,5 +768,5 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		apiError(w, 500, "Could not save Agent state")
 		return
 	}
-	apiJSON(w, 200, state)
+	apiJSON(w, 200, dshAgentStateForClient(r, state))
 }

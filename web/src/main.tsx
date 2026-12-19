@@ -129,8 +129,8 @@ import { nativeHistoryMetadata } from "./native-history";
 import { NativeHistoryNotice } from "./native-history-notice";
 import { ArchivedChatsDialog } from "./archived-chats";
 import { useAgentLibrary } from "./use-agent-library";
-import { activeCommandOperation, canReadDSHCommands, dshCatalogCommands, dshCommandAction, dshCommandsRefreshKey, dshOperationStatus, dshResultNotices, executeDSHControl, refreshDSHControlChat, stopDSHOperation, useDSHCommands } from "./use-dsh-commands";
-import { canPrepareDSHCommands, prepareDSHCommands, type DSHPreparation } from "./dsh-preparation";
+import { activeCommandOperation, canReadDSHCommands, dshCatalogCommands, dshCommandAction, dshCommandsRefreshKey, dshLibraryCapabilitiesKey, dshOperationStatus, dshResultNotices, executeDSHControl, refreshDSHControlChat, stopDSHOperation, useDSHCommands } from "./use-dsh-commands";
+import { canPrepareDSHCommands, prepareDSHCommands, shouldPrepareDSHCommands, type DSHPreparation } from "./dsh-preparation";
 import { useAgentConfig } from "./use-agent-config";
 import { agentConfigScopesMatch, isAgentConfigCatalog, normalizeAgentConfigSelection, optionalAgentConfigOptions, resolveAgentConfigSelection } from "./agent-config";
 import type { AgentConfigSelection } from "./types";
@@ -1766,7 +1766,8 @@ function App() {
     setError("");
     try {
       await prepareDSHCommands(operation.job, { projectID: project, chat, selection: operation.config, current,
-        discoverCommands: true,
+        libraryMCPSelection: draftMCPSelection === undefined ? pendingMCPDraft?.libraryMCPSelection : draftMCPSelection,
+        libraryMCPSupported, discoverCommands: true,
         adopt: created => {
           operation.id = created.id;
           operation.config = agentConfig.adoptChat(created.id, agentComposerScope(created.id), operation.config);
@@ -1940,6 +1941,8 @@ function App() {
     chat?.backend === backend ? chat.permission_mode : undefined,
   );
   const dshCapabilities = activeAgentState?.capabilities ?? selectedAgent?.capabilities;
+  const dshAdvertisedLibraryKey = dshLibraryCapabilitiesKey(selectedAgent?.capabilities);
+  const dshNegotiatedLibraryKey = dshLibraryCapabilitiesKey(dshCapabilities);
   dshPrepareFrame.current = { base: dshPrepareBase, id: chatID, source: chat?.native_history?.source_id, executionPath: dshExecutionPath,
     allowed: !!user && composerWritable && selectedAvailable && !remote.target && !preparingFiles &&
       canPrepareDSHCommands(chat, backend, dshCapabilities, canCreate) &&
@@ -1949,10 +1952,26 @@ function App() {
     if (!preparingOperation.executionPath) preparingOperation.executionPath = dshExecutionPath;
     if (!preparingOperation.source) preparingOperation.source = chat?.native_history?.source_id;
   }
+  const useDSHCommandCatalog = backend === "deepseek-harness" && !!chatID && chat?.id === chatID && !!chat.native_history?.source_id && canReadDSHCommands(chat, backend, dshCapabilities);
   const dshCommands = useDSHCommands(JSON.stringify([draftKey, serverSelection, desktopSelection, backend, agentComposerScope(chatID),
-    selectedAgent?.version, selectedAgent?.config_revision, sessionWorkspace.selection?.latest.path]), project, chatID,
-    !!user && composerWritable && selectedAvailable && !remote.target && !dshPreparing && !!chat?.native_history?.source_id && canReadDSHCommands(chat, backend, dshCapabilities),
+    selectedAgent?.version, selectedAgent?.config_revision, sessionWorkspace.selection?.latest.path,
+    dshCapabilities?.commands, dshCapabilities?.native_skills, dshAdvertisedLibraryKey, dshNegotiatedLibraryKey]), project, chatID,
+    !!user && composerWritable && selectedAvailable && !remote.target && !dshPreparing && useDSHCommandCatalog,
     dshCommandsRefreshKey(chat));
+  useEffect(() => {
+    if (!useDSHCommandCatalog || !user || !composerWritable || !selectedAvailable || remote.target || dshPreparing ||
+      activeAgentState?.status !== "ready" || !selectedAgent?.capabilities || dshAdvertisedLibraryKey === dshNegotiatedLibraryKey) return;
+    // 桥接变化只失效目录并读取权威 Chat；不能用 /agents 覆盖已协商状态或重新准备会话。
+    const controller = new AbortController(), session = composerSession.current, owner = user.id, id = chatID;
+    void refreshDSHControlChat(id, controller.signal,
+      () => composerSession.current === session && activeUser.current === owner && activeID.current === id,
+      snapshot => {
+        setChat(previous => reconcile(previous, snapshot));
+        setChats(values => values.map(previous => reconcileMetadata(previous, snapshot) || previous));
+      });
+    return () => controller.abort();
+  }, [draftKey, serverSelection, desktopSelection, useDSHCommandCatalog, user?.id, composerWritable, selectedAvailable,
+    remote.target, dshPreparing, activeAgentState?.status, dshAdvertisedLibraryKey, dshNegotiatedLibraryKey]);
   const compactResultKey = JSON.stringify((chat?.command_results || []).filter(result => result.status !== undefined)
     .map(result => [result.id, result.status, result.history_status]));
   useEffect(() => {
@@ -1972,18 +1991,22 @@ function App() {
   const libraryCaps = libraryCapabilities(chat?.agent_state, selectedAgent);
   const libraryMCPCapable = libraryMCPAvailable(backend, chat?.agent_state, selectedAgent);
   const librarySkillsSupported = supportsAgentConfig(backend) && libraryCaps?.library_skills === true;
-  const agentLibrary = useAgentLibrary(`${draftKey}/${serverSelection}/${backend}`, project, chatID, backend,
-    !!user && composerWritable && selectedAvailable && !remote.target && supportsAgentConfig(backend) && (libraryMCPCapable || librarySkillsSupported));
+  // 已准备好的 DSH 会话共用 dshCommands 的唯一 /permissions 请求，避免并发争抢原生会话租约。
+  const dshLibraryFallbackEligible = backend !== "deepseek-harness" || (!useDSHCommandCatalog && !dshPreparing && (!chatID || (chat?.id === chatID && canReadDSHCommands(chat, backend, dshCapabilities))));
+  const agentLibrary = useAgentLibrary(JSON.stringify([draftKey, serverSelection, backend,
+    dshLibraryCapabilitiesKey(libraryCaps), backend === "deepseek-harness" ? dshAdvertisedLibraryKey : undefined]), project, chatID, backend,
+    !!user && composerWritable && selectedAvailable && !remote.target && supportsAgentConfig(backend) && (libraryMCPCapable || librarySkillsSupported) && dshLibraryFallbackEligible);
+  const activeLibrarySource = useDSHCommandCatalog ? dshCommands : agentLibrary;
   const libraryCatalog = useMemo(() => libraryMCPCapable ? libraryMCPTransportCatalog(
-    supportsAgentConfig(backend) ? agentLibrary.catalog?.library : permissions.catalog?.library, backend, t("This MCP transport is not supported by this agent"), libraryCaps) : undefined,
-    [backend, agentLibrary.catalog, permissions.catalog, libraryMCPCapable, libraryCaps, t]);
+    supportsAgentConfig(backend) ? activeLibrarySource.catalog?.library : permissions.catalog?.library, backend, t("This MCP transport is not supported by this agent"), libraryCaps) : undefined,
+    [backend, activeLibrarySource.catalog, permissions.catalog, libraryMCPCapable, libraryCaps, t]);
   const libraryMCPSupported = libraryMCPCapable && !!libraryCatalog;
-  const agentSkillCommands = useMemo(() => librarySkillCommands(agentLibrary.catalog?.commands,
-    librarySkillsSupported), [agentLibrary.catalog?.commands, librarySkillsSupported]);
+  const agentSkillCommands = useMemo(() => librarySkillCommands(activeLibrarySource.catalog?.commands,
+    librarySkillsSupported), [activeLibrarySource.catalog?.commands, librarySkillsSupported]);
   const pendingMCPDraft = pendingComposer.current?.key === draftKey ? pendingComposer.current : pendingVoice.current?.key === draftKey ? pendingVoice.current : undefined;
   const chatLibrary = useChatLibrary({
     key: `${draftKey}/${serverSelection}/${backend}`, chatID,
-    catalog: libraryCatalog, loading: supportsAgentConfig(backend) ? agentLibrary.loading : permissions.loading,
+    catalog: libraryCatalog, loading: supportsAgentConfig(backend) ? (useDSHCommandCatalog && dshPreparing) || activeLibrarySource.loading : permissions.loading,
     selection: chatID ? chat?.library_mcp_selection : draftMCPSelection === undefined ? pendingMCPDraft?.libraryMCPSelection : draftMCPSelection,
     updatedAt: chat?.updated_at,
     onDraft: selection => {
@@ -1996,7 +2019,7 @@ function App() {
       const stale = latest?.id === id && response.updated_at !== undefined && latest.updated_at > response.updated_at;
       setChat(value => value ? update(value) : value);
       setChats(values => values.map(update));
-      if (supportsAgentConfig(backend)) agentLibrary.retry(); else permissions.retry();
+      if (supportsAgentConfig(backend)) activeLibrarySource.retry(); else permissions.retry();
       if (stale) {
         const session = composerSession.current, owner = activeUser.current;
         void api<Chat>("/chats/" + encodeURIComponent(id), undefined, voiceSessionRequests.current.signal).then(value => {
@@ -2013,7 +2036,9 @@ function App() {
     () => [
       ...(backend === "deepseek-harness" ? [] : [wikiCommand]),
       ...(chatLibrary.available ? [mcpsCommand] : []),
-      ...(backend === "deepseek-harness" ? nativeDSHCommands : isACP(backend) ? agentSkillCommands : (supportsAgentConfig(backend) ? agentLibrary.catalog?.commands : permissions.catalog?.commands) || selectedAgent?.catalog.commands || [])
+      ...(backend === "deepseek-harness"
+        ? [...nativeDSHCommands, ...agentSkillCommands.filter(skill => !nativeDSHCommands.some(existing => existing.name === skill.name))]
+        : isACP(backend) ? agentSkillCommands : (supportsAgentConfig(backend) ? agentLibrary.catalog?.commands : permissions.catalog?.commands) || selectedAgent?.catalog.commands || [])
         .filter(command => backend === "deepseek-harness" || !["mcp", "wiki"].includes(command.name.toLowerCase()) &&
           !(chatLibrary.available && command.name.toLowerCase() === "mcps" && command.kind !== "skill")),
     ],
@@ -2052,11 +2077,12 @@ function App() {
     (chatLibrary.open || !commandDismissed) &&
     selectedAvailable &&
     suggestions !== null;
+  const dshNativeMenu = shouldPrepareDSHCommands(draft, chatLibrary.open, suggestions);
   useEffect(() => {
-    if (!commandOpen || compactBusy || !dshNeedsPreparation || dshPreparing || dshPreparationRetry || posting ||
+    if (!commandOpen || !dshNativeMenu || compactBusy || !dshNeedsPreparation || dshPreparing || dshPreparationRetry || posting ||
       agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || agentConfig.invalidDraftIDs.length) return;
     void prepareNativeCommands();
-  }, [commandOpen, dshNeedsPreparation, dshPreparing, dshPreparationRetry, posting, agentConfig.saving,
+  }, [commandOpen, dshNativeMenu, dshNeedsPreparation, dshPreparing, dshPreparationRetry, posting, agentConfig.saving,
     agentConfig.selectionPending, agentConfig.staleDraft, agentConfig.invalidDraftIDs.length, dshPrepareKey, compactBusy]);
   useEffect(() => {
     const previous = authoritativeSelectionChat.current;
@@ -2622,7 +2648,27 @@ function App() {
     }
     const command = backend === "deepseek-harness" ? null : parseGoalCommand(draft);
     const slash = parseSlashCommand(draft);
-    if (backend === "deepseek-harness" && slash) {
+    if (chatLibrary.open) return;
+    if (slash?.name.toLowerCase() === "mcps" && chatLibrary.available) { openMCPMenu(true); return; }
+    const isDSHLibrarySkill = backend === "deepseek-harness" && !!slash && slash.name.startsWith("library:");
+    if (isDSHLibrarySkill) {
+      if (!librarySkillsSupported) {
+        setError(t("No matching agent commands")); return;
+      }
+      if ((useDSHCommandCatalog && dshPreparing) || activeLibrarySource.loading) {
+        setError(t("Loading agent commands…")); return;
+      }
+      if (activeLibrarySource.error) {
+        setError(t("Could not load agent commands. Please retry.")); return;
+      }
+      const libraryDefinition = findSlashCommand(agentSkillCommands, slash.name);
+      if (!libraryDefinition) {
+        setError(t("No matching agent commands")); return;
+      }
+      if (files.length) {
+        setError(t("Agent commands do not accept attachments")); return;
+      }
+    } else if (backend === "deepseek-harness" && slash) {
       if (dshPreparing || dshCommands.loading) {
         setError(t("Loading agent commands…")); return;
       }
@@ -2639,8 +2685,6 @@ function App() {
       if (action.kind === "error") { setError(t(action.error)); return; }
       if (action.kind === "control") { await runAgentControl(action.command, "executionMode" in action ? action.executionMode : undefined); return; }
     }
-    if (chatLibrary.open) return;
-    if (slash?.name.toLowerCase() === "mcps" && chatLibrary.available) { openMCPMenu(true); return; }
     if (slash?.name.toLowerCase() === "wiki" && !slash.arguments) {
       setDraft("/wiki ");
       setCommandDismissed(false);
@@ -3968,8 +4012,7 @@ function App() {
         {chat && <NativeHistoryNotice chat={chat} t={t} onImport={canImportNativeChat(chat, agents.find(agent => agent.backend === chat.backend)) && canCreate && projects.some(p => p.id === project) ? () => void importNativeChat(chat) : undefined} importing={posting} />}
         {archivedProject && user && archivedChatsAvailable && <ArchivedChatsDialog
           key={`${serverSelection}:${user.id}:${archivedProject.id}`} project={archivedProject} t={t} onRestore={restoreChat} onClose={() => setArchivedProject(undefined)} />}
-        {supportsAgentConfig(backend) && agentLibrary.error && <div role="alert" className="native-history-notice">{agentLibrary.error}<button onClick={agentLibrary.retry}>{t("Retry")}</button></div>}
-        {backend === "deepseek-harness" && dshCommands.error && <div role="alert" className="native-history-notice">{t("Could not load agent commands. Please retry.")}<button onClick={dshCommands.retry}>{t("Retry")}</button></div>}
+        {supportsAgentConfig(backend) && activeLibrarySource.error && <div role="alert" className="native-history-notice">{useDSHCommandCatalog ? t("Could not load agent commands. Please retry.") : activeLibrarySource.error}<button onClick={activeLibrarySource.retry}>{t("Retry")}</button></div>}
         {serverStart ? (
           <DesktopServerWelcome t={t} name={desktopServerName} state={desktopConnectionState} onConnect={connectServer} />
         ) : <>

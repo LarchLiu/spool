@@ -189,13 +189,20 @@ func allowsAgentCodeMode(chat chatmodel.Session) bool {
 // 发现和每次调用都复核登录与会话权限。
 func (a *App) codeModeSession(grant agentMCPGrant) (chatmodel.Session, error) {
 	if grant.messageTask != nil {
-		return a.agentTaskMessageSession(grant)
+		chat, err := a.agentTaskMessageSession(grant)
+		if err != nil {
+			return chatmodel.Session{}, err
+		}
+		if chat.Backend == chatmodel.BackendDSH {
+			return chatmodel.Session{}, errors.New("Conversation access denied")
+		}
+		return chat, nil
 	}
 	if _, err := a.agentMCP.currentGrant(grant); err != nil {
 		return chatmodel.Session{}, err
 	}
 	chat, ok := a.store.getSession(grant.chat)
-	if !ok || !allowsAgentCodeMode(chat) || a.store.isRemoteDelegatedChat(grant.chat) || !a.store.CanControlChat(grant.identity.User.ID, grant.chat) {
+	if !ok || !a.allowsAgentCodeMode(chat) || a.store.isRemoteDelegatedChat(grant.chat) || !a.store.CanControlChat(grant.identity.User.ID, grant.chat) {
 		return chatmodel.Session{}, errors.New("Conversation access denied")
 	}
 	if grant.token != "" {
@@ -225,13 +232,18 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 	if grant.messageTask != nil {
 		return a.childAgentMessageCapabilities(grant), nil
 	}
-	capabilities := a.projectCodeModeCapabilities(grant)
-	capabilities = append(capabilities, a.librarySkillCodeModeCapabilities(grant)...)
-	capabilities = append(capabilities, a.meetingCodeModeCapabilities(grant, chat.ProjectID)...)
-	capabilities = append(capabilities, a.adminCodeModeCapabilities(grant)...)
-	capabilities = append(capabilities, a.federationCodeModeCapabilities(grant)...)
-	capabilities = append(capabilities, a.parentAgentMessageCapabilities(grant)...)
-	capabilities = append(capabilities, a.parentReviewCapabilities(grant)...)
+	var capabilities []codeModeCapability
+	if chat.Backend == chatmodel.BackendDSH {
+		capabilities = a.dshCodeModeCapabilities(grant, chat)
+	} else {
+		capabilities = a.projectCodeModeCapabilities(grant)
+		capabilities = append(capabilities, a.librarySkillCodeModeCapabilities(grant)...)
+		capabilities = append(capabilities, a.meetingCodeModeCapabilities(grant, chat.ProjectID)...)
+		capabilities = append(capabilities, a.adminCodeModeCapabilities(grant)...)
+		capabilities = append(capabilities, a.federationCodeModeCapabilities(grant)...)
+		capabilities = append(capabilities, a.parentAgentMessageCapabilities(grant)...)
+		capabilities = append(capabilities, a.parentReviewCapabilities(grant)...)
+	}
 	if grant.plan {
 		capabilities = slices.DeleteFunc(capabilities, func(cap codeModeCapability) bool { return cap.Access != "read" })
 	}

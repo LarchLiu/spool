@@ -217,17 +217,22 @@ func (s *Service) applyRuntimeSettingsLocked(settings Settings) {
 	if s.relay != nil {
 		s.relay.host.SetEgressEnabled(settings.allowsRelayEgress(s.relay.host.URL))
 	}
-	if s.runner == nil {
-		return
-	}
-	s.applyAgentIdleMinutesLocked(settings.IdleMinutes)
+	dshBridgeChanged := s.activeSettings.DSHMCPBridgeEnabled != settings.DSHMCPBridgeEnabled
 	s.activeSettings.ADBBridgeEnabled, s.activeSettings.ASREnabled, s.activeSettings.DSHMCPBridgeEnabled = settings.ADBBridgeEnabled, settings.ASREnabled, settings.DSHMCPBridgeEnabled
-	s.app.configMu.Lock()
-	s.app.settings.ASREnabled = settings.ASREnabled
-	s.app.settings.DSHMCPBridgeEnabled = settings.DSHMCPBridgeEnabled
-	s.app.configMu.Unlock()
-	s.runner.ConfigureDSHMCPBridge(settings.DSHMCPBridgeEnabled)
-	s.app.setADBBridgeEnabled(settings.ADBBridgeEnabled)
+	if s.app != nil {
+		s.app.configMu.Lock()
+		s.app.settings.ASREnabled = settings.ASREnabled
+		s.app.settings.DSHMCPBridgeEnabled = settings.DSHMCPBridgeEnabled
+		s.app.configMu.Unlock()
+		s.app.setADBBridgeEnabled(settings.ADBBridgeEnabled)
+	}
+	if s.runner != nil {
+		s.applyAgentIdleMinutesLocked(settings.IdleMinutes)
+		s.runner.ConfigureDSHMCPBridge(settings.DSHMCPBridgeEnabled)
+	}
+	if dshBridgeChanged && s.Store != nil {
+		s.Store.changes.publish(changeAgents)
+	}
 	if s.asr != nil {
 		s.asr.SetEnabled(settings.ASREnabled)
 		s.Store.changes.publish(changeASR)

@@ -23,6 +23,7 @@ export function dshCompactEventsURL(url: URL) {
   url.searchParams.set("dsh_goal", "1");
   url.searchParams.set("dsh_goal_work", "1");
   url.searchParams.set("dsh_plan_work", "1");
+  url.searchParams.set("dsh_library", "1");
   return url;
 }
 
@@ -31,6 +32,7 @@ export class APIError extends Error {
     message: string,
     readonly status: number,
     readonly code = "",
+    readonly data?: unknown,
   ) {
     super(message);
     this.name = "APIError";
@@ -53,7 +55,7 @@ export async function api<T>(
     signal,
     headers: {
       "X-UI-Language": language,
-      "X-Spool-Client-Capabilities": "agent-profiles-v1, dsh-native-v1, dsh-compact-v1, dsh-goal-v1, dsh-goal-work-v1, dsh-plan-work-v1",
+      "X-Spool-Client-Capabilities": "agent-profiles-v1, dsh-native-v1, dsh-compact-v1, dsh-goal-v1, dsh-goal-work-v1, dsh-plan-work-v1, dsh-library-v1",
       ...(body === undefined
         ? {}
         : {
@@ -84,6 +86,7 @@ export async function api<T>(
         `${translator(language)("Request failed")} (${response.status})`,
       response.status,
       typeof data?.code === "string" ? data.code : "",
+      data,
     );
   }
   return data as T;

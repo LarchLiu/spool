@@ -259,10 +259,150 @@ public class MainActivityDSHCommandsTest {
         }
     }
 
+    @Test public void draftLibraryCommandsReportLoadingAndFailureWithoutCreatingAChat() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            JSONObject caps = new JSONObject().put("commands", true).put("native_skills", true)
+                    .put("library_mcp", true).put("library_skills", true);
+            h.set("backend", "deepseek-harness");
+            h.set("agents", new JSONArray().put(new JSONObject().put("backend", "deepseek-harness")
+                    .put("enabled", true).put("installed", true).put("capabilities", caps)));
+            h.set("permissionCatalog", null); h.call("render");
+            directory(h);
+            assertTrue(h.<Boolean>get("permissionLoading"));
+            h.send("/library:audit-1");
+            assertEquals("Loading agent commands…", h.<String>get("goalError"));
+            MainActivityGoalTest.ShadowClient.response = response(503, new JSONObject().put("error", "Catalog unavailable"));
+            h.io.run(); h.send("/library:audit-1");
+            assertEquals("Could not load agent commands. Please retry.", h.<String>get("goalError"));
+            assertEquals("", h.<String>get("chatID"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call ->
+                    call.get(0).equals("GET") && call.get(1).startsWith("/api/permissions?") && !call.get(1).contains("chat_id=")));
+        }
+    }
+
+    private JSONObject libraryCatalog() throws Exception {
+        JSONObject value = catalog().put("library", new JSONObject().put("version", 1)
+                .put("default_mcp_ids", new JSONArray().put("http-1")).put("selected_mcp_ids", new JSONArray().put("http-1"))
+                .put("mcps", new JSONArray().put(new JSONObject().put("id", "http-1").put("kind", "mcp")
+                        .put("name", "Docs HTTP").put("enabled", true).put("transport", "http"))));
+        value.getJSONArray("commands").put(new JSONObject().put("name", "library:audit-1").put("displayName", "Audit")
+                .put("kind", "skill").put("scope", "library").put("description", "Audit project"));
+        return value;
+    }
+    private void libraryCapabilities(JSONObject capabilities, boolean enabled) throws Exception {
+        for (String name : List.of("library_mcp", "library_stdio", "library_sse", "library_skills")) capabilities.put(name, enabled);
+    }
+
+    @Test public void nativePreparationCapturesLibrarySelectionBeforeInvalidationAndKeepsOldServerBodies() throws Exception {
+        for (String scenario : List.of("inherited", "empty", "selected", "old-server", "unsupported"))
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                JSONObject source = seed(h, false); newDraft(h);
+                libraryCapabilities(source.getJSONObject("agent_state").getJSONObject("capabilities"), !scenario.equals("unsupported"));
+                h.set("permissionCatalog", scenario.equals("old-server") ? catalog() : libraryCatalog());
+                Object origin = ReflectionHelpers.callInstanceMethod(h.activity, "draft");
+                JSONObject selection = scenario.equals("inherited") ? null : NativeLibraryMcps.selection(
+                        scenario.equals("empty") ? new JSONArray() : new JSONArray().put("http-1"));
+                ReflectionHelpers.setField(origin, "libraryMcpSelection", selection);
+                JSONObject created = NativeChatState.copy(source).put("id", "created-chat"), prepared = preparedChat(created);
+                MainActivityGoalTest.ShadowClient.responder = call -> {
+                    try { return response(200, call.get(1).equals("/api/chats") ? created : call.get(1).endsWith("/agent")
+                            ? prepared.getJSONObject("agent_state") : call.get(1).startsWith("/api/permissions?") ? libraryCatalog() : prepared); }
+                    catch (Exception error) { throw new AssertionError(error); }
+                };
+                h.composer().input.requestFocus(); h.composer().input.setText("/plan"); h.call("updateComposer"); complete(h);
+                assertEquals(scenario, "created-chat", h.<String>get("chatID"));
+                List<String> create = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats")).findFirst().orElseThrow();
+                JSONObject body = new JSONObject(create.get(2));
+                boolean used = scenario.equals("empty") || scenario.equals("selected");
+                assertEquals(scenario, used ? Set.of("project_id", "backend", "library_mcp_ids") : Set.of("project_id", "backend"), keys(body));
+                if (used) assertEquals(scenario, selection.getJSONArray("ids").toString(), body.getJSONArray("library_mcp_ids").toString());
+                assertSame(origin, ReflectionHelpers.callInstanceMethod(h.activity, "draft"));
+                assertSame(selection, ReflectionHelpers.getField(origin, "libraryMcpSelection"));
+                assertEquals("/plan", h.composer().input.getText().toString());
+                assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats")).count());
+                assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/agent")).count());
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/messages") || call.get(1).endsWith("/commands")));
+            }
+    }
+
+    @Test public void libraryOnlyDraftBrowsingNeverPreparesButNativePrefixesStillPrepare() throws Exception {
+        for (boolean existing : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject source = seed(h, false); if (!existing) newDraft(h);
+            libraryCapabilities(source.getJSONObject("agent_state").getJSONObject("capabilities"), true);
+            h.set("permissionCatalog", libraryCatalog()); h.call("updateComposer"); h.composer().input.requestFocus();
+            String originalChat = h.get("chatID");
+            for (String text : List.of("/library:audit-1", "/LiBrArY:audit-1", "/library:", "/mcps", "/MCPS")) {
+                h.composer().input.setText(text); h.call("updateComposer"); complete(h);
+                assertEquals(text, originalChat, h.<String>get("chatID"));
+                assertEquals(text, text, h.composer().input.getText().toString());
+                assertTrue(text, MainActivityGoalTest.ShadowClient.calls.isEmpty());
+                assertTrue(text, h.io.jobs.isEmpty());
+            }
+            h.call("sendOrStop"); complete(h);
+            assertTrue(h.composer().commands.libraryMenuShowing()); assertEquals("/", h.composer().input.getText().toString());
+            h.call("updateComposer"); complete(h);
+            assertEquals(originalChat, h.<String>get("chatID")); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            h.composer().commands.menu.dismiss(); h.composer().input.setText("Ordinary draft"); h.call("updateComposer");
+            assertNotNull(h.composer().commands.libraryStatus);
+            h.composer().commands.libraryStatus.getChildAt(0).performClick();
+            assertTrue(h.composer().commands.libraryMenuShowing());
+            h.composer().input.setText("/"); h.call("updateComposer"); complete(h);
+            assertEquals(originalChat, h.<String>get("chatID")); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            h.composer().commands.menu.dismiss();
+            JSONObject created = NativeChatState.copy(source).put("id", existing ? "chat-one" : "created-chat"), prepared = preparedChat(created);
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try { return response(200, call.get(1).equals("/api/chats") ? created : call.get(1).endsWith("/agent")
+                        ? prepared.getJSONObject("agent_state") : call.get(1).startsWith("/api/permissions?") ? libraryCatalog() : prepared); }
+                catch (Exception error) { throw new AssertionError(error); }
+            };
+            h.composer().input.setText("/plan"); h.call("updateComposer"); complete(h);
+            assertEquals(existing ? "chat-one" : "created-chat", h.<String>get("chatID"));
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/agent") && call.get(0).equals("POST")).count());
+            assertEquals(existing ? 0 : 1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats")).count());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/messages") || call.get(1).endsWith("/commands")));
+        }
+    }
+
+    @Test public void preparedIdleBridgeChangesRefreshNegotiatedStateAndLibraryMenuWithoutPreparing() throws Exception {
+        for (boolean enabled : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject source = seed(h, true).put("updated_at", 1);
+            libraryCapabilities(source.getJSONObject("agent_state").getJSONObject("capabilities"), !enabled);
+            h.set("agentsInitialized", true); h.set("permissionCatalog", libraryCatalog());
+            h.composer().input.requestFocus(); h.composer().input.setText("/library:audit-1"); h.call("updateComposer");
+            assertEquals(!enabled, options(h).stream().anyMatch(row -> "Audit".contentEquals(row.title.getText())));
+            JSONObject agent = NativeChatState.copy(h.<JSONArray>get("agents").getJSONObject(0));
+            libraryCapabilities(agent.getJSONObject("capabilities"), enabled);
+            JSONObject fresh = NativeChatState.copy(source).put("updated_at", 2);
+            libraryCapabilities(fresh.getJSONObject("agent_state").getJSONObject("capabilities"), enabled);
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try { return response(200, call.get(1).equals("/api/chats/chat-one") ? fresh : libraryCatalog()); }
+                catch (Exception error) { throw new AssertionError(error); }
+            };
+            ReflectionHelpers.callInstanceMethod(h.activity, "acceptAgents", ReflectionHelpers.ClassParameter.from(JSONArray.class, new JSONArray().put(agent)));
+            // Agent 声明本身不能覆盖 ready 会话的已协商状态。
+            assertEquals(!enabled, h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONObject("capabilities").getBoolean("library_skills"));
+            complete(h);
+            assertEquals("chat-one", h.<String>get("chatID"));
+            assertEquals("ready", h.<JSONObject>get("chat").getJSONObject("agent_state").getString("status"));
+            assertEquals(enabled, options(h).stream().anyMatch(row -> "Audit".contentEquals(row.title.getText())));
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats/chat-one")).count());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().anyMatch(call -> call.get(1).startsWith("/api/permissions?")));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.toString(), MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+            h.composer().input.setText("/mcps"); h.call("updateComposer"); complete(h);
+            assertEquals(enabled, options(h).stream().anyMatch(row -> "MCPs".contentEquals(row.title.getText())));
+            int requests = MainActivityGoalTest.ShadowClient.calls.size();
+            ReflectionHelpers.callInstanceMethod(h.activity, "acceptAgents", ReflectionHelpers.ClassParameter.from(JSONArray.class, new JSONArray().put(NativeChatState.copy(agent))));
+            receive(h, "snapshot", fresh); h.call("updateComposer"); complete(h);
+            assertEquals(requests, MainActivityGoalTest.ShadowClient.calls.size());
+        }
+    }
+
     @Test public void oldServerLocalArchiveAndNonCanonicalChatsDoNotReadOrUseAgentCatalogFallback() throws Exception {
-        for (String kind : List.of("old", "local", "archive", "plugin", "automation", "delegated", "read-only"))
+        for (String kind : List.of("old", "local", "archive", "plugin", "automation", "delegated", "read-only", "non-dsh"))
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
                 JSONObject chat = seed(h, false);
+                chat.getJSONObject("agent_state").getJSONObject("capabilities").put("library_mcp", true).put("library_skills", true);
+                h.<JSONArray>get("agents").getJSONObject(0).getJSONObject("capabilities").put("library_mcp", true).put("library_skills", true);
                 if (kind.equals("old")) {
                     chat.getJSONObject("agent_state").put("capabilities", new JSONObject());
                     h.<JSONArray>get("agents").getJSONObject(0).put("capabilities", new JSONObject());
@@ -271,6 +411,7 @@ public class MainActivityDSHCommandsTest {
                 else if (kind.equals("plugin")) chat.put("project_plugin", "meetings");
                 else if (kind.equals("automation")) chat.put("automation_chat", true);
                 else if (kind.equals("delegated")) chat.put("origin_kind", "agent_delegation");
+                else if (kind.equals("non-dsh")) chat.put("backend", "codex");
                 else chat.put("can_control", false).put("can_edit", false);
                 directory(h); h.composer().input.requestFocus(); h.composer().input.setText("/"); h.call("updateComposer");
                 assertNull(kind, h.composer().commands.prepareRow); assertTrue(kind, h.io.jobs.isEmpty()); assertTrue(kind, MainActivityGoalTest.ShadowClient.calls.isEmpty());

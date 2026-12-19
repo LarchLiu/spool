@@ -453,10 +453,33 @@ func (r *Runner) RenameSession(ctx context.Context, q AgentRequest, title string
 	return err
 }
 func (r *Runner) LibrarySkillDirectory(chat, id, revision string) (string, error) {
-	if r.ACP == nil {
-		return "", errors.New("ACP Library Skill runtime is unavailable")
+	if r == nil {
+		return "", errors.New("Library Skill runtime is unavailable")
 	}
-	return r.ACP.LibrarySkillDirectory(chat, id, revision)
+	r.mu.Lock()
+	active := r.chats[chat]
+	var backend chatmodel.Backend
+	if active != nil && active.busy {
+		backend = active.backend
+	}
+	r.mu.Unlock()
+	if backend == chatmodel.BackendDSH && r.DSH != nil {
+		return r.DSH.LibrarySkillDirectory(chat, id, revision)
+	}
+	if backend.IsACP() && r.ACP != nil {
+		return r.ACP.LibrarySkillDirectory(chat, id, revision)
+	}
+	// 直接调用适配器的内部调用者按活跃物化资源分派，历史聊天记录不能抢占。
+	if backend == "" && r.DSH != nil && r.DSH.hasActiveLibrary(chat) {
+		return r.DSH.LibrarySkillDirectory(chat, id, revision)
+	}
+	if backend == "" && r.ACP != nil {
+		return r.ACP.LibrarySkillDirectory(chat, id, revision)
+	}
+	if backend == "" && r.DSH != nil {
+		return r.DSH.LibrarySkillDirectory(chat, id, revision)
+	}
+	return "", errors.New("Library Skill runtime is unavailable")
 }
 func (r *Runner) RenameACP(ctx context.Context, request AgentRequest, title string) (*ACPStateSnapshot, error) {
 	if r.ACP == nil || !request.Backend.IsACP() {

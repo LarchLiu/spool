@@ -3,7 +3,19 @@ import { optionalAgentConfigOptions } from "./agent-config";
 import { canReadDSHCommands } from "./use-dsh-commands";
 import { chatHasPendingApproval } from "./agent-presentation";
 import { hasRunningTurn } from "./turn-control";
-import type { AgentCapabilities, AgentConfigSelection, AgentState, Backend, Chat } from "./types";
+import { optionalLibraryMCPIDs } from "./chat-library";
+import { parseSlashCommand, slashCommandDraft } from "./slash-commands";
+import type { AgentCapabilities, AgentCommand, AgentConfigSelection, AgentState, Backend, Chat, LibraryMCPSelection } from "./types";
+
+export function shouldPrepareDSHCommands(message: string, libraryOpen: boolean, suggestions: AgentCommand[] | null) {
+  if (libraryOpen) return false;
+  const slash = parseSlashCommand(message);
+  if (slash?.name.toLowerCase().startsWith("library:") || slash?.name.toLowerCase() === "mcps" &&
+    !suggestions?.some(command => command.scope === "native")) return false;
+  // 通用 / 仍发现原生命令；Library 展示名匹配不能遮蔽尚未发现的原生命令。
+  return message === "/" || slashCommandDraft(message) !== undefined || !suggestions?.length ||
+    suggestions.some(command => command.kind !== "client");
+}
 
 export function canPrepareDSHCommands(chat: Chat | null | undefined, backend: Backend, capabilities: AgentCapabilities | undefined, canCreate: boolean) {
   return backend === "deepseek-harness" && (capabilities?.commands === true || capabilities?.native_skills === true) &&
@@ -19,6 +31,8 @@ export async function prepareDSHCommands(operation: DSHPreparation, options: {
   projectID: string;
   chat?: Chat | null;
   selection?: AgentConfigSelection;
+  libraryMCPSelection?: LibraryMCPSelection | null;
+  libraryMCPSupported?: boolean;
   discoverCommands?: boolean;
   current: (snapshot?: Chat) => boolean;
   adopt: (chat: Chat) => void;
@@ -38,7 +52,8 @@ export async function prepareDSHCommands(operation: DSHPreparation, options: {
   if (!operation.chat) {
     if (options.chat) operation.chat = options.chat;
     else {
-      const created = await request<Chat>("/chats", { project_id: options.projectID, backend: "deepseek-harness" });
+      const created = await request<Chat>("/chats", { project_id: options.projectID, backend: "deepseek-harness",
+        ...optionalLibraryMCPIDs(options.libraryMCPSelection, "deepseek-harness", options.libraryMCPSupported) });
       check();
       validate(created);
       operation.chat = created;

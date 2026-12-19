@@ -283,6 +283,14 @@ test("verified renamed native plan producers retain their actual tokens and neve
   }
 });
 
+test("Library capability cache identity changes on every transport/Skill flag, not unrelated capabilities", async context => {
+  const { dshLibraryCapabilitiesKey } = await client(context);
+  const key = dshLibraryCapabilitiesKey(capabilities);
+  assert.equal(dshLibraryCapabilitiesKey({ ...capabilities, library_mcp: false, media: true }), key);
+  for (const flag of ["library_mcp", "library_stdio", "library_sse", "library_skills"])
+    assert.notEqual(dshLibraryCapabilitiesKey({ ...capabilities, [flag]: true }), key, flag);
+});
+
 test("directory refresh keys change on native identity or a completed turn, not streamed output or catalog responses", async context => {
   const { dshCommandsRefreshKey } = await client(context);
   const previous = { ...chat, native_history: { source_id: "native", version: "one" }, turns: [{ id: "completed", status: "completed" }] };
@@ -687,5 +695,55 @@ test("native /plan with policy=plan routes controls vs messages, supports attach
     const html = renderMenu([planWork], undefined, locale);
     assert.ok(html.includes(`<strong>${title}</strong>`), `${locale}: missing title`);
     assert.ok(html.includes(`/plan ${hint.replace(/</g, "&lt;").replace(/>/g, "&gt;")}`), `${locale}: missing hint in ${html}`);
+  }
+});
+
+test("DSH command catalog accepts valid Library catalog and library:<id> skills when bridge capabilities are enabled", async context => {
+  const { dshCatalogCommands, dshCommandAction, readDSHCommands } = await client(context);
+  const libSkill = {
+    name: "library:audit-1",
+    displayName: "Audit Guide",
+    description: "Run audit checklist",
+    builtin: false,
+    kind: "skill",
+    scope: "library",
+    pluginId: "audit-1",
+  };
+  const withLibrary = {
+    ...catalog,
+    commands: [plan, skill, libSkill],
+    library: {
+      version: 1,
+      default_mcp_ids: ["http-1"],
+      selected_mcp_ids: ["http-1"],
+      mcps: [
+        { id: "http-1", kind: "mcp", name: "Docs HTTP", enabled: true, revision: "1", transport: "http" },
+        { id: "sse-1", kind: "mcp", name: "Legacy SSE", enabled: true, revision: "1", transport: "sse" },
+      ],
+    },
+  };
+  const accepted = [];
+  await readDSHCommands("project", "chat", new AbortController().signal, () => true, value => accepted.push(value), async () => withLibrary);
+  assert.deepEqual(accepted, [withLibrary]);
+
+  // Without library_skills capability, library:<id> stays hidden; with it, it is exposed.
+  assert.deepEqual(dshCatalogCommands(withLibrary, { commands: true, native_skills: true }), [plan, skill]);
+  assert.deepEqual(dshCatalogCommands(withLibrary, { commands: true, native_skills: true, library_skills: true }), [plan, skill, libSkill]);
+
+  // /library:<id> submits as a message without attachments and rejects attachments.
+  assert.deepEqual(dshCommandAction("/library:audit-1 check auth", [plan, skill, libSkill], false), { kind: "message" });
+  assert.deepEqual(dshCommandAction("/library:audit-1", [plan, skill, libSkill], true), { kind: "error", error: "Agent commands do not accept attachments" });
+
+  // Malformed library catalog or non-namespaced / wrong-case scope:library skill still fails closed.
+  for (const bad of [
+    { ...catalog, library: { version: 2, mcps: [], default_mcp_ids: [], selected_mcp_ids: [] } },
+    { ...catalog, commands: [{ ...libSkill, name: "library:" }] },
+    { ...catalog, commands: [{ ...libSkill, name: "LIBRARY:audit-1" }] },
+    { ...catalog, commands: [{ ...libSkill, name: "audit-1" }] },
+  ]) {
+    await assert.rejects(
+      readDSHCommands("project", "chat", new AbortController().signal, () => true, () => assert.fail("accepted invalid library catalog"), async () => bad),
+      /Invalid DSH command catalog/,
+    );
   }
 });

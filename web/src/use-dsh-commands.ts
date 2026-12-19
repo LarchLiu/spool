@@ -18,11 +18,17 @@ const supportedExecution = (command: AgentCommand) => command.executionMode === 
 const nativeControl = (command: AgentCommand) => command.kind === "control" && command.scope === "native" && command.builtin === true;
 const nativeSkill = (command: AgentCommand) => command.kind === "skill" && command.scope === "native" &&
   [command.name, ...(command.aliases || [])].every(token => !reservedSkills.has(token.toLowerCase()));
+const librarySkill = (command: AgentCommand) => command.kind === "skill" && command.scope === "library" &&
+  command.name.startsWith("library:") && command.name.length > "library:".length;
+const validLibraryCatalog = (library: PermissionCatalog["library"]) => library === undefined ||
+  typeof library === "object" && library !== null && library.version === 1 &&
+  Array.isArray(library.mcps) && Array.isArray(library.default_mcp_ids) && Array.isArray(library.selected_mcp_ids);
 
 export function dshCatalogCommands(catalog: PermissionCatalog | undefined, capabilities?: AgentCapabilities): AgentCommand[] {
   return (catalog?.commands || []).filter(command =>
     command.kind === "control" ? capabilities?.commands === true && nativeControl(command) :
-      nativeSkill(command) && capabilities?.native_skills === true).filter(supportedExecution);
+      nativeSkill(command) ? capabilities?.native_skills === true :
+        librarySkill(command) && capabilities?.library_skills === true).filter(supportedExecution);
 }
 
 export function dshCommandAction(message: string, commands: AgentCommand[], attachments = false) {
@@ -106,9 +112,14 @@ export function dshCommandAction(message: string, commands: AgentCommand[], atta
     return { kind: "error" as const, error: "This command's argument policy is unsupported." as const };
   }
   if (attachments) return { kind: "error" as const, error: "Agent commands do not accept attachments" as const };
-  return nativeSkill(definition)
+  return nativeSkill(definition) || librarySkill(definition)
     ? { kind: "message" as const }
     : { kind: "error" as const, error: "No matching agent commands" as const };
+}
+
+export function dshLibraryCapabilitiesKey(capabilities?: AgentCapabilities) {
+  return JSON.stringify([capabilities?.library_mcp === true, capabilities?.library_stdio === true,
+    capabilities?.library_sse === true, capabilities?.library_skills === true]);
 }
 
 export function dshCommandsRefreshKey(chat: Chat | null | undefined) {
@@ -151,12 +162,12 @@ export async function readDSHCommands(projectID: string, chatID: string, signal:
   }
   if (signal.aborted || !current()) return;
   if (catalog.backend !== "deepseek-harness" || catalog.commandSource !== "native" || !Array.isArray(catalog.modes) ||
-    catalog.modes.length !== 0 || !Array.isArray(catalog.commands) || catalog.library !== undefined ||
+    catalog.modes.length !== 0 || !Array.isArray(catalog.commands) || !validLibraryCatalog(catalog.library) ||
     catalog.commands.some(command => !command || typeof command.name !== "string" || !command.name ||
       typeof command.description !== "string" || command.aliases !== undefined && (!Array.isArray(command.aliases) || command.aliases.some(alias => typeof alias !== "string")) ||
       command.argumentPolicy !== undefined && (typeof command.argumentPolicy !== "string" || !supportedPolicies.has(command.argumentPolicy)) ||
       !supportedExecution(command) ||
-      !(nativeControl(command) || command.kind === "skill" && command.scope === "native")))
+      !(nativeControl(command) || command.kind === "skill" && command.scope === "native" || librarySkill(command))))
     throw new Error("Invalid DSH command catalog");
   if (catalog.commands_ready !== undefined && typeof catalog.commands_ready !== "boolean") throw new Error("Invalid DSH command catalog");
   const tokens = new Set<string>();

@@ -13,6 +13,20 @@ final class NativeLibraryMcps {
         JSONObject library = permissions == null ? null : permissions.optJSONObject("library");
         return library != null && library.optInt("version") == 1 ? library : null;
     }
+    static boolean validDSHLibraryCatalog(JSONObject permissions) {
+        if (permissions == null || !permissions.has("library") || permissions.isNull("library")) return true;
+        JSONObject library = permissions.optJSONObject("library");
+        return library != null && library.optInt("version") == 1
+                && library.optJSONArray("mcps") != null
+                && library.optJSONArray("default_mcp_ids") != null
+                && library.optJSONArray("selected_mcp_ids") != null;
+    }
+    static boolean isDSHLibrarySkill(JSONObject command) {
+        if (command == null) return false;
+        String name = command.optString("name");
+        return "skill".equals(command.optString("kind")) && "library".equals(command.optString("scope"))
+                && name.startsWith("library:") && name.length() > "library:".length();
+    }
     private static boolean hasNegotiatedCapabilities(JSONObject capabilities) {
         if (capabilities == null) return false;
         java.util.Iterator<String> keys = capabilities.keys();
@@ -38,6 +52,11 @@ final class NativeLibraryMcps {
     }
     static boolean capability(JSONObject capabilities, String name) {
         return capabilities != null && capabilities.optBoolean(name);
+    }
+    static boolean libraryCapabilitiesChanged(JSONObject before, JSONObject after) {
+        for (String name : new String[] {"library_mcp", "library_stdio", "library_sse", "library_skills"})
+            if (capability(before, name) != capability(after, name)) return true;
+        return false;
     }
     static boolean supported(String backend, JSONObject capabilities) {
         return NativeAgentPresentation.nativeAgent(backend) || capability(capabilities, "library_mcp")

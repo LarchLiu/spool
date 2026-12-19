@@ -68,18 +68,34 @@ func (a *App) dshCommandRequest(chat chatmodel.Session, identity *authIdentity, 
 // GET 只读原生 Skills 和已有命令快照，不准备、恢复或建立原生会话。
 func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, projectID, plugin string) {
 	varyAgentProfiles(w)
+	id := r.URL.Query().Get("chat_id")
 	catalog := func(commands []chatmodel.SlashCommand, ready bool) {
 		commands = dshCatalogForClient(r, commands)
 		if commands == nil {
 			commands = []chatmodel.SlashCommand{}
 		}
-		apiJSON(w, http.StatusOK, map[string]any{"backend": chatmodel.BackendDSH, "modes": []chatmodel.PermissionMode{}, "commands": commands, "commandSource": "native", "commands_ready": ready})
+		response := map[string]any{
+			"backend":        chatmodel.BackendDSH,
+			"modes":          []chatmodel.PermissionMode{},
+			"commands":       commands,
+			"commandSource":  "native",
+			"commands_ready": ready,
+		}
+		if a.dshMCPBridgeEnabled() && clientDSHLibrary(r) {
+			libCatalog, merged, err := a.dshLibraryCatalogAndCommands(projectID, id, commands)
+			if err != nil {
+				apiError(w, http.StatusInternalServerError, "Could not load Library resources")
+				return
+			}
+			response["commands"] = merged
+			response["library"] = libCatalog
+		}
+		apiJSON(w, http.StatusOK, response)
 	}
 	if plugin != "" {
 		apiError(w, http.StatusForbidden, "Chat is read-only")
 		return
 	}
-	id := r.URL.Query().Get("chat_id")
 	if id == "" {
 		if !a.store.CanCreateChat(user, projectID) {
 			apiError(w, http.StatusNotFound, "聊天不存在")
@@ -281,7 +297,7 @@ func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat ch
 	}
 	response := map[string]any{"message": result.Text, "command_id": result.CommandID}
 	if result.AgentState != nil {
-		response["agent_state"] = result.AgentState
+		response["agent_state"] = dshAgentStateForClient(r, result.AgentState)
 	}
 	apiJSON(w, http.StatusOK, response)
 }
