@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	chatmodel "spool/internal/model"
@@ -20,6 +22,10 @@ func codexApproval(method string, params map[string]any) (approvalProtocol, bool
 		r.Detail = approvalDetail(params["command"])
 		if method == "applyPatchApproval" {
 			r.Title, r.Detail = "Workspace file changes", approvalDetail(params["fileChanges"])
+			// 截断标记会使 JSON 无效；完整目标列表也不能代替父 Agent 未见的补丁内容。
+			if json.Valid([]byte(r.Detail)) {
+				r.ReviewPaths = codexPatchReviewPaths(params["fileChanges"])
+			}
 		}
 		if params["cwd"] != nil {
 			r.Detail = chatmodel.AppendBounded(r.Detail, "\ncwd: "+stringValue(params["cwd"]), 24*1024)
@@ -45,6 +51,8 @@ func codexApproval(method string, params map[string]any) (approvalProtocol, bool
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		if method == "item/fileChange/requestApproval" {
 			r.Title, r.Detail = "Workspace file changes", stringValue(params["grantRoot"])
+			// grantRoot 仅说明授权根，不证明实际文件目标或补丁内容。
+			// 未关联宿主的完整 fileChange item 前只保留人工审批，不提供代审路径。
 		} else {
 			r.Detail = chatmodel.Clip(stringValue(params["command"]), 16*1024)
 			for _, key := range []string{"cwd", "additionalPermissions", "networkApprovalContext"} {
@@ -134,6 +142,88 @@ func codexApproval(method string, params map[string]any) (approvalProtocol, bool
 		}}, true
 	}
 	return approvalProtocol{}, false
+}
+
+func codexPatchReviewPaths(value any) []string {
+	changes, ok := value.(map[string]any)
+	if !ok || len(changes) == 0 {
+		return nil
+	}
+	// 同时核实所有源路径与重命名目标；任一变更结构不完整时不能只审查其余文件。
+	seen := make(map[string]bool, len(changes))
+	for path, value := range changes {
+		if strings.TrimSpace(path) == "" {
+			return nil
+		}
+		move, ok := codexPatchReviewMove(value)
+		if !ok {
+			return nil
+		}
+		seen[path] = true
+		if move != "" {
+			seen[move] = true
+		}
+	}
+	paths := make([]string, 0, len(seen))
+	for path := range seen {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+func codexPatchReviewMove(value any) (string, bool) {
+	change, ok := value.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	kind, tagged := change["type"].(string)
+	if !tagged {
+		// 兼容原生外部枚举标签（如 update.move_path），不猜测未知或混合结构。
+		if len(change) != 1 {
+			return "", false
+		}
+		for name, payload := range change {
+			kind = name
+			change, ok = payload.(map[string]any)
+		}
+		if !ok {
+			return "", false
+		}
+	}
+	for field := range change {
+		if tagged && field == "type" {
+			continue
+		}
+		switch kind {
+		case "add", "delete":
+			if field != "content" {
+				return "", false
+			}
+		case "update":
+			if field != "unified_diff" && field != "move_path" {
+				return "", false
+			}
+		default:
+			return "", false
+		}
+	}
+	switch kind {
+	case "add", "delete":
+		_, ok := change["content"].(string)
+		return "", ok
+	case "update":
+		if _, ok := change["unified_diff"].(string); !ok {
+			return "", false
+		}
+		if change["move_path"] == nil {
+			return "", true
+		}
+		move, ok := change["move_path"].(string)
+		return move, ok && strings.TrimSpace(move) != ""
+	default:
+		return "", false
+	}
 }
 
 func elicitationResult(request chatmodel.ApprovalRequest, params map[string]any, response chatmodel.ApprovalResponse) map[string]any {

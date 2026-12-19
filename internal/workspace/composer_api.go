@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"spool/internal/agent"
 	"spool/internal/i18n"
@@ -389,6 +390,8 @@ type pendingApproval struct {
 	finished      chan struct{}
 	validate      func(chatmodel.ApprovalResponse) error
 	decided       bool
+	review        *delegationReviewBinding
+	reviewChecked time.Time
 }
 
 // projectApprovalLocked changes only the outgoing copy of a turn. Provider
@@ -425,7 +428,8 @@ func (a *App) requestValidatedScopedApproval(ctx context.Context, chatID, turnID
 	grant, _ := ctx.Value(codeModeApprovalGrantKey{}).(agentMCPGrant)
 	request.ID = chatmodel.NewID()
 	bodyLimit, _ := ctx.Value(approvalBodyLimitKey{}).(int64)
-	pending := &pendingApproval{bodyLimit: bodyLimit, chatID: chatID, turnID: turnID, actor: actor, ctx: ctx, grant: grant, request: request, decision: make(chan chatmodel.ApprovalResponse, 1), finished: make(chan struct{}), validate: validate}
+	review := a.prepareParentReview(ctx, chatID, turnID, actor, &request)
+	pending := &pendingApproval{bodyLimit: bodyLimit, chatID: chatID, turnID: turnID, actor: actor, ctx: ctx, grant: grant, request: request, decision: make(chan chatmodel.ApprovalResponse, 1), finished: make(chan struct{}), validate: validate, review: review, reviewChecked: time.Now()}
 	for {
 		a.liveMu.Lock()
 		current, exists := a.live[chatID]
@@ -453,7 +457,9 @@ func (a *App) requestValidatedScopedApproval(ctx context.Context, chatID, turnID
 			return chatmodel.ApprovalResponse{}, context.Canceled
 		}
 	}
-	a.enqueuePush(pushJob{chatID: chatID, turnID: turnID, approvalID: request.ID, approvalActor: actor, kind: "approval"})
+	if request.ReviewState != "parent" {
+		a.enqueuePush(pushJob{chatID: chatID, turnID: turnID, approvalID: request.ID, approvalActor: actor, kind: "approval"})
+	}
 	defer func() {
 		a.liveMu.Lock()
 		delete(a.approvals, request.ID)
@@ -465,13 +471,19 @@ func (a *App) requestValidatedScopedApproval(ctx context.Context, chatID, turnID
 		close(pending.finished)
 		a.liveMu.Unlock()
 	}()
-	select {
-	case response := <-pending.decision:
-		return response, nil
-	case <-ctx.Done():
-		return chatmodel.ApprovalResponse{}, ctx.Err()
-	case <-a.shutdown:
-		return chatmodel.ApprovalResponse{}, context.Canceled
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case response := <-pending.decision:
+			return response, nil
+		case <-ctx.Done():
+			return chatmodel.ApprovalResponse{}, ctx.Err()
+		case <-a.shutdown:
+			return chatmodel.ApprovalResponse{}, context.Canceled
+		case <-ticker.C:
+			a.refreshLocalParentReview(pending)
+		}
 	}
 }
 
@@ -526,6 +538,11 @@ func (a *App) resolveChatApproval(chat chatmodel.Session, user string, input app
 	if pending.actor != "" && pending.actor != user {
 		a.liveMu.Unlock()
 		return 403, fmt.Errorf("Only the actor who started this turn can answer this request")
+	}
+	if input.Decision == "human" && pending.request.ReviewState == "parent" {
+		a.humanReviewLocked(pending, "The user took over this review")
+		a.liveMu.Unlock()
+		return 200, nil
 	}
 	response, err := pending.request.NormalizeResponse(chatmodel.ApprovalResponse{Allow: input.Allow, Decision: input.Decision, Content: input.Content, Feedback: input.Feedback})
 	if err == nil && response.Allow && pending.grant.token != "" {

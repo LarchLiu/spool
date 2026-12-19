@@ -95,12 +95,14 @@ type Turn struct {
 }
 
 type TurnAction struct {
-	ID         string `json:"id"`
-	UserID     string `json:"user_id"`
-	Kind       string `json:"kind"`
-	ApprovalID string `json:"approval_id,omitempty"`
-	Summary    string `json:"summary,omitempty"`
-	CreatedAt  int64  `json:"created_at"`
+	ID         string  `json:"id"`
+	UserID     string  `json:"user_id"`
+	Kind       string  `json:"kind"`
+	ApprovalID string  `json:"approval_id,omitempty"`
+	Summary    string  `json:"summary,omitempty"`
+	Source     string  `json:"source,omitempty"`
+	Agent      Backend `json:"agent,omitempty"`
+	CreatedAt  int64   `json:"created_at"`
 }
 
 // Mutable display names and avatars travel separately from chat history.

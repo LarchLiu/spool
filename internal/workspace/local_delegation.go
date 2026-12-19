@@ -23,7 +23,6 @@ import (
 const (
 	localAgentServer = "local"
 	localAgentOrigin = "agent_delegation"
-	localTaskTimeout = 30 * time.Minute
 )
 
 type localDelegationInput struct {
@@ -37,6 +36,8 @@ type localDelegationInput struct {
 	Conversation  string            `json:"conversation_id"`
 	WorkspaceID   string            `json:"workspace_id,omitempty"`
 	Collaboration string            `json:"collaboration,omitempty"`
+	Title         string            `json:"title,omitempty"`
+	autoApproved  bool
 }
 
 func delegationParent(chat chatmodel.Session) bool {
@@ -71,14 +72,20 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		strings.TrimSpace(in.Message) == "" || len(in.Message)+len(in.Context) > 4096 || chatmodel.ParseSlashCommand(in.Message) != nil {
 		return empty, errors.New("Invalid local agent delegation")
 	}
+	if err := validateRemoteAgentWorkspace(remoteAgentOperation{federationAgentPayload: federationAgentPayload{Operation: "delegate"}, Title: in.Title}); err != nil {
+		return empty, err
+	}
 	user := grant.identity.User.ID
 	if _, err := a.codeModeSession(grant); err != nil || !a.agentMCP.writesAllowed(grant) {
 		return empty, errAgentMCPWriteRestricted
 	}
+	// 宿主显示标题不是子任务输入，补充或省略标题不改变任务幂等指纹。
+	fingerprintInput := in
+	fingerprintInput.Title = ""
 	keyBytes, _ := json.Marshal(struct {
 		Parent string
 		Input  localDelegationInput
-	}{grant.chat, in})
+	}{grant.chat, fingerprintInput})
 	key := sha256.Sum256(keyBytes)
 	fingerprint := hex.EncodeToString(key[:])
 	lookup := func() (remoteAgentTask, error) {
@@ -140,12 +147,19 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		return empty, err
 	}
 	detail := fmt.Sprintf("Server: Local\nProject: %q (%s)\nAgent: %s\nModel: %q\nReasoning effort: %q\nAgent permission mode: %q\nWorkspace: %q (%q)\nConversation to continue: %q\nCollaboration: %s\n\nMessage:\n%q\n\nContext:\n%q", chatmodel.Clip(p.Name, 256), p.ID, in.Backend, in.Model, in.Effort, permission, workspace.Name, workspace.Directory, in.Conversation, agentCollaborationDetail(in.Collaboration), in.Message, in.Context)
-	answer, err := a.requestScopedApproval(ctx, grant.chat, grant.turn, user, chatmodel.ApprovalRequest{Kind: "permission", Title: "Delegate to a local agent", Detail: detail})
+	preferences, err := a.store.DelegationPreferences(user)
 	if err != nil {
 		return empty, err
 	}
-	if !answer.Allow {
-		return empty, errors.New("The user declined the local delegation")
+	in.autoApproved = preferences.Allows("delegate", localAgentServer)
+	if !in.autoApproved {
+		answer, err := a.requestScopedApproval(ctx, grant.chat, grant.turn, user, chatmodel.ApprovalRequest{Kind: "permission", Title: "Delegate to a local agent", Detail: detail})
+		if err != nil {
+			return empty, err
+		}
+		if !answer.Allow {
+			return empty, errors.New("The user declined the local delegation")
+		}
 	}
 	defer a.federationAgentLocks.lock(localAgentServer + "\n" + user + "\n" + in.RequestID)()
 	// Serialize preparation and admission under one parent, not child execution.
@@ -188,9 +202,9 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	if err != nil {
 		return empty, err
 	}
-	// 子任务有独立回合、期限和取消机制；主回合在收尾前等待其结果，
+	// 子任务有独立回合和取消机制，不设固定执行期限；主回合在收尾前等待其结果，
 	// 子任务的完成本身不会创建新的主回合。
-	runCtx, cancel := context.WithTimeout(context.Background(), localTaskTimeout)
+	runCtx, cancel := context.WithCancel(context.Background())
 	runContext := context.WithValue(runCtx, localDelegationExecutionKey{}, localDelegationExecution{
 		directory: workspace.Directory,
 		check:     checkWorkspace,
@@ -203,6 +217,11 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	input.checkTurnCommit = func(tx *sql.Tx, turn chatmodel.Turn) error {
 		if err := a.checkLocalDelegationTx(ctx, tx, grant, p); err != nil {
 			return err
+		}
+		if in.autoApproved {
+			if err := checkDelegationPolicy(tx.QueryRow, user, "delegate", localAgentServer); err != nil {
+				return err
+			}
 		}
 		running := task
 		var active int
@@ -379,6 +398,16 @@ func (a *App) reserveLocalDelegation(ctx context.Context, grant agentMCPGrant, p
 	if err := a.checkLocalDelegationTx(ctx, tx, grant, project); err != nil {
 		return child, task, err
 	}
+	var policyAction chatmodel.TurnAction
+	if in.autoApproved {
+		if err := checkDelegationPolicy(tx.QueryRow, user, "delegate", localAgentServer); err != nil {
+			return child, task, err
+		}
+		policyAction, err = insertDelegationPolicyAction(tx, grant, "Delegate to a local agent")
+		if err != nil {
+			return child, task, err
+		}
+	}
 	var active int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions s JOIN local_delegation_chats d ON d.chat_id=s.id WHERE s.status=? AND d.user_id=?`, chatmodel.StatusRunning, user).Scan(&active); err != nil {
 		return child, task, err
@@ -433,12 +462,18 @@ func (a *App) reserveLocalDelegation(ctx context.Context, grant agentMCPGrant, p
 		return child, task, err
 	}
 	task.CollaborationTurn = admission.turn
-	body, _ = json.Marshal(remoteAgentCall{Server: localAgentServer, OriginChat: grant.chat, RequestID: in.RequestID, Message: in.Message, Task: task})
+	body, _ = json.Marshal(remoteAgentCall{Server: localAgentServer, OriginChat: grant.chat, RequestID: in.RequestID, Message: in.Message, Title: in.Title, Task: task})
 	if _, err := tx.ExecContext(ctx, `INSERT INTO federation_agent_calls VALUES(?,?,?,?,?,?)
-		ON CONFLICT(user_id,peer_id,request_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at`, user, grant.chat, localAgentServer, in.RequestID, string(body), now); err != nil {
+		ON CONFLICT(user_id,peer_id,request_id) DO UPDATE SET body=`+remoteAgentCallBodyUpdate+`,updated_at=excluded.updated_at`, user, grant.chat, localAgentServer, in.RequestID, string(body), now); err != nil {
 		return child, task, err
 	}
-	return child, task, a.agentMCP.commitWrite(ctx, grant, tx.Commit)
+	if err := a.agentMCP.commitWrite(ctx, grant, tx.Commit); err != nil {
+		return child, task, err
+	}
+	if policyAction.ID != "" {
+		a.appendDelegationPolicyAction(grant.chat, grant.turn, policyAction)
+	}
+	return child, task, nil
 }
 
 func deleteLocalTaskCollaboration(ctx context.Context, tx *sql.Tx, taskID string) error {
@@ -489,7 +524,7 @@ func (a *App) callLocalAgentCodeMode(ctx context.Context, grant agentMCPGrant, o
 		task, err := a.delegateLocalAgent(ctx, grant, localDelegationInput{
 			Project: request.Project, Backend: request.Backend, Model: request.Model, Effort: request.Effort,
 			Message: request.Message, Context: request.Context, RequestID: request.RequestID, Conversation: request.Conversation,
-			WorkspaceID: request.WorkspaceID, Collaboration: operation.Collaboration,
+			WorkspaceID: request.WorkspaceID, Collaboration: operation.Collaboration, Title: operation.Title,
 		})
 		if err != nil {
 			return nil, err

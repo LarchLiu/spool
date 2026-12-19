@@ -12,7 +12,7 @@ import (
 )
 
 const delegationInputSource = "delegation"
-const delegationContinuationLabel = "System: delegated tasks finished; continuing the assignment"
+const delegationContinuationLabel = "System: delegated task updates; continuing the assignment"
 
 // 只持久化应用生成的系统续接收据，正文仍由提供方历史保存。
 // 原生 user 通道中的输入必须同时匹配随机内部标识和完整摘要，才能投影为系统续接。

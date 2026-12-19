@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
@@ -63,10 +64,12 @@ type federationAgentPayload struct {
 	Limit        int               `json:"limit,omitempty"`
 	// Seconds a task query may stay open on the target. Set by the calling
 	// server; one waiting exchange replaces a ticket redemption per poll.
-	Wait     int             `json:"wait,omitempty"`
-	Approval *approvalInput  `json:"approval,omitempty"`
-	Result   json.RawMessage `json:"result,omitempty"`
-	Error    string          `json:"error,omitempty"`
+	Wait         int                    `json:"wait,omitempty"`
+	ParentReview bool                   `json:"parent_review,omitempty"`
+	Review       *delegationReviewInput `json:"review,omitempty"`
+	Approval     *approvalInput         `json:"approval,omitempty"`
+	Result       json.RawMessage        `json:"result,omitempty"`
+	Error        string                 `json:"error,omitempty"`
 }
 
 type remoteAgentTask struct {
@@ -90,16 +93,22 @@ type remoteAgentTask struct {
 	Approval          *chatmodel.ApprovalRequest `json:"pending_approval,omitempty"`
 	UpdatedAt         int64                      `json:"updated_at"`
 	CollaborationTurn string                     `json:"collaboration_turn,omitempty"`
+	ParentReview      bool                       `json:"parent_review,omitempty"`
 }
 
 type remoteAgentCall struct {
-	Server      string          `json:"server"`
-	ServerName  string          `json:"server_name,omitempty"`
-	HistoryOnly bool            `json:"history_only,omitempty"`
-	OriginChat  string          `json:"origin_chat"`
-	RequestID   string          `json:"request_id"`
-	Message     string          `json:"message,omitempty"`
-	Task        remoteAgentTask `json:"task"`
+	Server           string          `json:"server"`
+	ServerName       string          `json:"server_name,omitempty"`
+	HistoryOnly      bool            `json:"history_only,omitempty"`
+	OriginChat       string          `json:"origin_chat"`
+	RequestID        string          `json:"request_id"`
+	Message          string          `json:"message,omitempty"`
+	Title            string          `json:"title,omitempty"`
+	GroupTitle       string          `json:"group_title"`
+	RoundNumber      int             `json:"round_number,omitempty"`
+	TotalRounds      int             `json:"total_rounds,omitempty"`
+	HistoryTruncated bool            `json:"history_truncated"`
+	Task             remoteAgentTask `json:"task"`
 }
 
 type remoteAgentOperation struct {
@@ -108,6 +117,9 @@ type remoteAgentOperation struct {
 	Query         string `json:"query,omitempty"`
 	WaitSeconds   int    `json:"wait_seconds,omitempty"`
 	Collaboration string `json:"collaboration,omitempty"`
+	// 标题仅属于主会话宿主的收据元数据，不进入服务器间旧版 wire。
+	Title        string `json:"title,omitempty"`
+	autoApproved bool
 }
 
 // keyedMutex serializes callers that share a key and lets all others proceed.
@@ -151,7 +163,7 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		answer.Error = err.Error()
 		return answer
 	}
-	if request.Result != nil || request.Error != "" || request.OriginChat != "" && !chatmodel.ValidID(request.OriginChat) || request.OriginTurn != "" && !chatmodel.ValidID(request.OriginTurn) || (request.Operation == "approve") != (request.Approval != nil) {
+	if request.Result != nil || request.Error != "" || request.OriginChat != "" && !chatmodel.ValidID(request.OriginChat) || request.OriginTurn != "" && !chatmodel.ValidID(request.OriginTurn) || (request.Operation == "approve") != (request.Approval != nil) || (request.Operation == "review") != (request.Review != nil) || request.ParentReview && (request.OriginTurn == "" || !isParentReviewDelegation(request.Operation)) {
 		return fail(errFederationDenied)
 	}
 	// 协作请求来自运行子任务的宿主。Value 是与该对端绑定的源会话引用，
@@ -178,7 +190,7 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	if err != nil || verified.Subject == nil {
 		return fail(errFederationDenied)
 	}
-	if request.Operation == federationAgentWorkspaceCapability {
+	if request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability {
 		// 探测只返回协议支持情况，不创建联邦用户，也不读取项目。
 		current, err := federationPeer(a.store.db, peer.ID)
 		if err != nil || !current.Accept || current.generation != peer.generation {
@@ -290,6 +302,8 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		result, err = a.delegateFederationAgent(ctx, peer, identity, request, *verified.Subject, checked, func(ctx context.Context) error { return authorize(ctx, a.store.db) })
 	case "task", "cancel":
 		result, err = a.awaitFederationAgentTask(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, authorizeWrite)
+	case "approvals", "review":
+		result, err = a.receiveParentReview(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, authorizeWrite)
 	case "send", "inbox":
 		result, err = a.parentAgentTaskMessages(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, func(tx *sql.Tx) error { return authorize(ctx, tx) })
 	case "approve":
@@ -346,6 +360,8 @@ func isFederationRecovery(operation string) bool {
 // old-protocol retries use the same fingerprint and cannot execute twice.
 func federationDelegationFingerprint(request federationAgentPayload) string {
 	request.OriginTurn, request.Operation = "", "delegate"
+	// 审阅策略属于本轮宿主元信息；设置切换不能把同一请求重试变成新任务。
+	request.ParentReview = false
 	encoded, _ := json.Marshal(request)
 	fingerprint := sha256.Sum256(encoded)
 	return hex.EncodeToString(fingerprint[:])
@@ -552,6 +568,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		return empty, err
 	}
 	task := remoteAgentTask{ID: chatmodel.NewID(), RequestID: request.RequestID, Conversation: chat.ID, WorkspaceID: workspace.ID, Project: chat.ProjectID, ProjectName: project.Name, Backend: chat.Backend, Model: request.Model, Effort: request.Effort, Status: "running", UpdatedAt: time.Now().UnixMilli()}
+	task.ParentReview = request.ParentReview
 	if request.Operation == federationAgentCollaborativeDelegate || request.Operation == federationAgentWorkspaceDelegate {
 		task.CollaborationTurn = request.OriginTurn
 	}
@@ -793,6 +810,13 @@ func (a *App) federationAgentTask(peer, subject, user string, request federation
 	}
 	a.liveMu.Lock()
 	turn, running := a.live[chat.ID]
+	turn = a.projectApprovalLocked(chat.ID, user, turn)
+	if running && turn.ID == task.TurnID && turn.PendingApproval != nil && request.OriginTurn != "" {
+		pending := a.approvals[turn.PendingApproval.ID]
+		if pending != nil && pending.review != nil && pending.review.turn == request.OriginTurn && pending.review.peer == peer && pending.request.ReviewState == "parent" {
+			pending.reviewChecked = time.Now()
+		}
+	}
 	a.liveMu.Unlock()
 	if running && turn.ID == task.TurnID {
 		task.Text = ""
@@ -953,6 +977,9 @@ func (a *App) authorizeRemoteAgentSource(ctx context.Context, identity authIdent
 }
 
 func validateRemoteAgentWorkspace(operation remoteAgentOperation) error {
+	if operation.Title != "" && (operation.Operation != "delegate" || !utf8.ValidString(operation.Title) || utf8.RuneCountInString(operation.Title) > 80) {
+		return errors.New("title is only accepted for delegation and must contain at most 80 Unicode characters")
+	}
 	if operation.WorkspaceID != "" && (operation.Operation != "delegate" || !validDelegationWorkspaceID(operation.WorkspaceID)) {
 		return errors.New("workspace_id must identify a registered worktree and is only accepted for delegation")
 	}
@@ -1030,6 +1057,10 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 	}
 	request := operation.federationAgentPayload
 	request.OriginChat, request.OriginTurn, request.Result, request.Error, request.Wait = originChat, originTurn, nil, "", 0
+	request.ParentReview = false
+	if (request.Operation == "review" || request.Operation == "approvals") && authorizeTurn == nil && (request.Review == nil || request.Review.Decision != "human") {
+		return nil, errors.New("Parent review requires the parent agent's active turn")
+	}
 	// 只有从已授权的主 Agent 回合发出的委派才能开启子任务留言。
 	if request.Operation == "delegate" && authorizeTurn == nil {
 		request.OriginTurn = ""
@@ -1065,6 +1096,7 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 	}
 	deadline := time.Now().Add(time.Duration(min(max(operation.WaitSeconds, 0), federationAgentClientWaitSeconds)) * time.Second)
 	var workspacePeerGeneration string
+	var reviewPeerGeneration string
 	var known json.RawMessage
 	failed := func(err error) (json.RawMessage, error) {
 		if known != nil {
@@ -1081,6 +1113,7 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 			_ = reservation.ad.release(context.Background(), a.store.db)
 		}
 	}()
+	policyAudited := false
 	for retried := false; ; {
 		requiresWorkspace := requiresFederationWorkspace(request.Operation)
 		negotiating := isFederationCollaborationDelegate(request.Operation) || requiresWorkspace && wantsCollaboration
@@ -1093,6 +1126,13 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 		if err != nil || !peer.allows(identity.User.ID) {
 			return failed(errFederationDenied)
 		}
+		if request.Operation == "task" && request.OriginTurn != "" {
+			preferences, err := a.store.DelegationPreferences(identity.User.ID)
+			if authorizeTurn == nil || err != nil || !preferences.Allows("parent_review", peer.ID) {
+				// 普通状态读取不续租已撤销的代审；目标的人工接管兜底仍可到期。
+				request.OriginTurn = ""
+			}
+		}
 		if peer.Transport == "" {
 			return failed(errors.New("Configure a server control route before delegating agents"))
 		}
@@ -1101,14 +1141,57 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 			if err != nil || current.generation != peer.generation || !current.allows(identity.User.ID) || authorizeTurn != nil && !a.federationCodeModeRoute(current, identity.User.ID) {
 				return errFederationDenied
 			}
-			if authorizeTurn != nil {
-				// Code Mode checks its grant and source authorization together.
-				if requiresWorkspace {
-					return authorizeTurn("delegate")
-				}
-				return authorizeTurn(operationForAgentAuthorization(request.Operation))
+			currentOperation := operationForAgentAuthorization(request.Operation)
+			if requiresWorkspace {
+				currentOperation = "delegate"
 			}
-			return a.authorizeRemoteAgentSource(ctx, identity, originChat)
+			if authorizeTurn == nil {
+				return a.authorizeRemoteAgentSource(ctx, identity, originChat)
+			}
+			// 策略不能替代真实主回合、项目权限或当前 grant 的检查。
+			if err := authorizeTurn(currentOperation); err != nil {
+				return err
+			}
+			if request.Operation == "task" && request.OriginTurn != "" {
+				// 编码之后策略若被撤销，不派发仍携带审核心跳的请求。
+				if err := checkDelegationPolicy(a.store.db.QueryRow, identity.User.ID, "parent_review", peer.ID); err != nil {
+					return err
+				}
+			}
+			if operation.autoApproved && (currentOperation == "delegate" || currentOperation == "send") {
+				if err := checkDelegationPolicy(a.store.db.QueryRow, identity.User.ID, currentOperation, peer.ID); err != nil {
+					return err
+				}
+				if !policyAudited {
+					title := "Delegate to a remote agent"
+					if currentOperation == "send" {
+						title = "Send a message to a delegated agent"
+					}
+					if err := a.recordDelegationPolicyAction(ctx, identity, originChat, originTurn, title); err != nil {
+						return err
+					}
+					policyAudited = true
+				}
+				if err := authorizeTurn(currentOperation); err != nil {
+					return err
+				}
+				current, err = federationPeer(a.store.db, peer.ID)
+				if err != nil || current.generation != peer.generation || !a.federationCodeModeRoute(current, identity.User.ID) {
+					return errFederationDenied
+				}
+				return checkDelegationPolicy(a.store.db.QueryRow, identity.User.ID, currentOperation, peer.ID)
+			}
+			return nil
+		}
+		if delegating && wantsCollaboration && reviewPeerGeneration != peer.generation {
+			request.ParentReview = a.negotiateParentReview(ctx, identity, peer, authorizeExchange)
+			reviewPeerGeneration = peer.generation
+		}
+		if request.ParentReview {
+			preferences, err := a.store.DelegationPreferences(identity.User.ID)
+			if err != nil || !preferences.Allows("parent_review", peer.ID) {
+				request.ParentReview = false
+			}
 		}
 		if requiresWorkspace && workspacePeerGeneration != peer.generation {
 			if err := a.probeRemoteWorkspaceSelection(ctx, identity, peer, authorizeExchange); err != nil {
@@ -1205,7 +1288,7 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 				return failed(errors.New("Invalid remote task response"))
 			}
 			if delegating {
-				if err := a.recordRemoteAgentDelegation(identity, peer, request, task, reservation); err != nil {
+				if err := a.recordRemoteAgentDelegation(identity, peer, request, task, reservation, operation.Title); err != nil {
 					return nil, err
 				}
 				// A task returned by a current peer may predate negotiation. Do
@@ -1230,17 +1313,28 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 	}
 }
 
-func (a *App) saveRemoteAgentCall(user, peer, origin, request, message string, task remoteAgentTask) error {
-	return saveRemoteAgentCall(a.store.db, user, peer, origin, request, message, task)
+func (a *App) saveRemoteAgentCall(user, peer, origin, request, message string, task remoteAgentTask, titles ...string) error {
+	return saveRemoteAgentCall(a.store.db, user, peer, origin, request, message, task, titles...)
 }
+
+// 重试和状态刷新省略标题时保留已经保存的宿主元数据。
+const remoteAgentCallBodyUpdate = `CASE WHEN COALESCE(json_extract(excluded.body,'$.title'),'')='' AND COALESCE(json_extract(federation_agent_calls.body,'$.title'),'')<>''
+	THEN json_set(excluded.body,'$.title',json_extract(federation_agent_calls.body,'$.title')) ELSE excluded.body END`
 
 func saveRemoteAgentCall(db interface {
 	Exec(string, ...any) (sql.Result, error)
-}, user, peer, origin, request, message string, task remoteAgentTask) error {
-	body, _ := json.Marshal(remoteAgentCall{Server: peer, OriginChat: origin, RequestID: request, Message: chatmodel.Clip(message, 8192), Task: task})
+}, user, peer, origin, request, message string, task remoteAgentTask, titles ...string) error {
+	var title string
+	if len(titles) != 0 {
+		title = titles[0]
+	}
+	if !utf8.ValidString(title) || utf8.RuneCountInString(title) > 80 {
+		return errors.New("Task title must contain at most 80 Unicode characters")
+	}
+	body, _ := json.Marshal(remoteAgentCall{Server: peer, OriginChat: origin, RequestID: request, Message: chatmodel.Clip(message, 8192), Title: title, Task: task})
 	result, err := db.Exec(`INSERT INTO federation_agent_calls
 		SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM sessions WHERE id=?)
-		ON CONFLICT(user_id,peer_id,request_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at
+		ON CONFLICT(user_id,peer_id,request_id) DO UPDATE SET body=`+remoteAgentCallBodyUpdate+`,updated_at=excluded.updated_at
 		WHERE federation_agent_calls.origin_chat=excluded.origin_chat`, user, origin, peer, request, string(body), time.Now().UnixMilli(), origin)
 	if err != nil {
 		return err
@@ -1432,6 +1526,9 @@ func (a *App) remoteAgentCalls(ctx context.Context, user, origin string, include
 				}
 			}
 		}
+	}
+	if err := a.store.decorateRemoteAgentCalls(ctx, user, origin, items); err != nil {
+		return nil, err
 	}
 	return json.Marshal(items)
 }

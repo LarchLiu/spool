@@ -123,11 +123,28 @@ final class NativeTurnActions extends LinearLayout {
             String id = action.optString("user_id"), kind = action.optString("kind");
             String name = person == null ? id : NativeAvatars.name(person);
             String key = kind.equals("stop") ? "Stopped by {name}" : kind.equals("approve") ? "Approved by {name}" : kind.equals("respond") ? "Answered by {name}" : kind.equals("cancel") ? "Cancelled by {name}" : "Denied by {name}";
-            String label = ui.t(key, "name", name), summary = action.optString("summary");
-            if (person != null && ui.avatars != null) ui.avatars.bind(avatar, ui, person, 18);
+            String source = action.optString("source"), agent = action.optString("agent");
+            String label;
+            if (source.equals("policy")) label = ui.t(kind.equals("deny")
+                    ? "Denied by settings (authorized account: {name})"
+                    : "Automatically confirmed by settings (authorized account: {name})", "name", name);
+            else if (source.equals("agent")) label = ui.t(kind.equals("review_handoff")
+                    ? "Handed off to human review by parent agent {agent} (authorized account: {name})"
+                    : kind.equals("approve") ? "Approved by parent agent {agent} (authorized account: {name})"
+                    : kind.equals("deny") ? "Denied by parent agent {agent} (authorized account: {name})"
+                    : "Reviewed by parent agent {agent} (authorized account: {name})", "name", name, "agent", NativeAgentPresentation.name(agent));
+            else label = ui.t(key, "name", name);
+            String summary = action.optString("summary");
+            boolean automated = source.equals("policy") || source.equals("agent");
+            avatar.setImportantForAccessibility(automated ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            if (automated) {
+                // A recycled human avatar's asynchronous decode must not replace the decision-maker icon.
+                avatar.setTag(null); avatar.setContentDescription(null);
+                avatar.setImageDrawable(NativeIcons.drawable(ui.context, source.equals("policy") ? "settings" : NativeAgentPresentation.icon(agent), ui.muted, ui.dp(18)));
+            } else if (person != null && ui.avatars != null) ui.avatars.bind(avatar, ui, person, 18);
             else if (avatar.getTag() != null || avatar.getDrawable() != null) {
                 // Invalidate any asynchronous decode belonging to the previous operator.
-                avatar.setTag(null); avatar.setImageDrawable(null);
+                avatar.setTag(null); avatar.setImageDrawable(null); avatar.setContentDescription(null);
             }
             description = label + (summary.isEmpty() ? "" : " · " + summary);
             timestamp = action.optLong("created_at");

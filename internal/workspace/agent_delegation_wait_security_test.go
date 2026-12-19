@@ -23,10 +23,16 @@ func TestAgentDelegationWaitJoinsParallelChildren(t *testing.T) {
 	}
 	waitDelegationSignal(t, f.runner.parentReturned)
 	close(f.runner.childRelease)
-	next := waitDelegationSignal(t, f.runner.continued)
-	for _, task := range f.runner.tasks {
-		if !strings.Contains(next.Prompt, task.ID) {
-			t.Fatalf("parallel child result missing: %s", next.Prompt)
+	seen := map[string]bool{}
+	for len(seen) < len(f.runner.tasks) {
+		next := waitDelegationSignal(t, f.runner.continued)
+		for _, task := range f.runner.tasks {
+			if strings.Contains(next.Prompt, task.ID) {
+				if seen[task.ID] {
+					t.Fatalf("parallel result repeated: %s", next.Prompt)
+				}
+				seen[task.ID] = true
+			}
 		}
 	}
 	if err := waitDelegationSignal(t, done); err != nil {
@@ -76,7 +82,6 @@ func TestAgentDelegationWaitRechecksCompletedTargetsBeforeDelivery(t *testing.T)
 				}
 				tasks = append(tasks, task)
 			}
-			completed := tasks[1]
 			tasks[1].Status = "awaiting_approval"
 			setTask := func(task remoteAgentTask) {
 				t.Helper()
@@ -95,7 +100,6 @@ func TestAgentDelegationWaitRechecksCompletedTargetsBeforeDelivery(t *testing.T)
 			}}
 			firstRead := make(chan struct{})
 			var firstOnce sync.Once
-			secondReads := 0
 			dial := f.a.federationDial
 			f.a.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
 				var request federationMessage
@@ -104,7 +108,20 @@ func TestAgentDelegationWaitRechecksCompletedTargetsBeforeDelivery(t *testing.T)
 				}
 				if request.Agent.TaskID == tasks[0].ID {
 					answer, err := dial(ctx, peer, body)
-					firstOnce.Do(func() { close(firstRead) })
+					firstOnce.Do(func() {
+						// 首项结果即交付：在初读之后、交付前复核之前撤权。
+						if revoke == "target access" {
+							if _, err := f.b.store.db.Exec(`DELETE FROM project_members WHERE project_id=?`, f.project); err != nil {
+								t.Error(err)
+							}
+						} else {
+							peer.Transport, peer.Address = "", ""
+							if err := f.a.store.UpdateFederationPeer(peer); err != nil {
+								t.Error(err)
+							}
+						}
+						close(firstRead)
+					})
 					return answer, err
 				}
 				select {
@@ -112,24 +129,7 @@ func TestAgentDelegationWaitRechecksCompletedTargetsBeforeDelivery(t *testing.T)
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				}
-				secondReads++
-				if secondReads == 2 {
-					setTask(completed)
-				}
-				answer, err := dial(ctx, peer, body)
-				if secondReads == 2 && err == nil {
-					if revoke == "target access" {
-						if _, err := f.b.store.db.Exec(`DELETE FROM project_members WHERE project_id=?`, f.project); err != nil {
-							t.Error(err)
-						}
-					} else {
-						peer.Transport, peer.Address = "", ""
-						if err := f.a.store.UpdateFederationPeer(peer); err != nil {
-							t.Error(err)
-						}
-					}
-				}
-				return answer, err
+				return dial(ctx, peer, body)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()

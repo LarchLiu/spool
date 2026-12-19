@@ -108,6 +108,7 @@ import type {
   TranscriptPart,
 } from "./types";
 import { AppearanceDialog } from "./appearance-dialog";
+import { DelegationPreferencesSettings } from "./delegation-preferences";
 import { NotificationSettings } from "./notification-settings";
 import {
   clearDevicePush,
@@ -313,6 +314,7 @@ function App() {
   const desktopServerName = desktopServer?.name || serverName;
   const remoteDesktop = useRemoteDesktopWindow(user?.id, t, fail, desktopServerName);
   const desktopSelection = servers.selection || `${servers.selected}:${servers.transition?.started_at || 0}`;
+  const [delegationCapability, setDelegationCapability] = useState<{ owner: string; server: string; supported: boolean }>();
   const [projects, setProjects] = useState<Project[]>([]),
     [agents, setAgents] = useState<Agent[]>([]),
     [project, setProject] = useState(""),
@@ -991,7 +993,7 @@ function App() {
         notifyDesktopServerName(value.server_name?.trim() || "Home");
       }
     });
-    const session = api<{ user: User; csrf: string }>(
+    const session = api<{ user: User; csrf: string; delegation_preferences_api?: boolean }>(
       "/me",
       undefined,
       controller.signal,
@@ -1001,6 +1003,7 @@ function App() {
       if (!active) return;
       setUser(v.user);
       setCSRF(v.csrf);
+      setDelegationCapability({ owner: v.user.id, server: desktopSelection, supported: v.delegation_preferences_api === true });
     });
     void Promise.allSettled([version, session]).then(([server, account]) => {
       if (!active) return;
@@ -1036,6 +1039,7 @@ function App() {
       setGroupPicker(null);
       profileCache.reset();
       setUser(null);
+      setDelegationCapability(undefined);
       setFederationDisplay(undefined);
       setDesktopLoginOpen(false);
       setChat(null);
@@ -2144,6 +2148,7 @@ function App() {
         password: form.get("password"),
       });
       setCSRF(v.csrf);
+      setDelegationCapability(undefined);
       setUser(v.user);
       setLoginDraft({ username: "", password: "" });
       setConnected(true);
@@ -3611,6 +3616,12 @@ function App() {
       onChange={updatePreferences}
       onClose={() => setAppearanceOpen(false)}
     >
+      {user && <DelegationPreferencesSettings
+        key={JSON.stringify([desktopSelection, user.id])}
+        userID={user.id}
+        capability={delegationCapability?.owner === user.id && delegationCapability.server === desktopSelection ? delegationCapability.supported : undefined}
+        t={t}
+      />}
       {user && <NotificationSettings key={user.id} t={t} language={locale} />}
     </AppearanceDialog>
   );

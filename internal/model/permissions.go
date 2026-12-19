@@ -82,20 +82,24 @@ func (c PermissionCatalog) Validate(mode string) error {
 }
 
 type ApprovalRequest struct {
-	ID          string             `json:"id"`
-	Title       string             `json:"title"`
-	Detail      string             `json:"detail,omitempty"`
-	DetailI18n  []ApprovalMessage  `json:"detail_i18n,omitempty"`
-	Reason      string             `json:"reason,omitempty"`
-	URL         string             `json:"url,omitempty"`
-	Fields      []ApprovalField    `json:"fields,omitempty"`
-	Kind        string             `json:"kind,omitempty"`
-	Decisions   []ApprovalDecision `json:"decisions,omitempty"`
-	Schema      map[string]any     `json:"schema,omitempty"`
-	JSONForm    bool               `json:"json_form,omitempty"`
-	Feedback    bool               `json:"feedback,omitempty"`
-	DefaultToNo bool               `json:"default_to_no,omitempty"`
-	Unavailable string             `json:"unavailable,omitempty"`
+	ID           string             `json:"id"`
+	Title        string             `json:"title"`
+	Detail       string             `json:"detail,omitempty"`
+	DetailI18n   []ApprovalMessage  `json:"detail_i18n,omitempty"`
+	Reason       string             `json:"reason,omitempty"`
+	URL          string             `json:"url,omitempty"`
+	Fields       []ApprovalField    `json:"fields,omitempty"`
+	Kind         string             `json:"kind,omitempty"`
+	Decisions    []ApprovalDecision `json:"decisions,omitempty"`
+	Schema       map[string]any     `json:"schema,omitempty"`
+	JSONForm     bool               `json:"json_form,omitempty"`
+	Feedback     bool               `json:"feedback,omitempty"`
+	DefaultToNo  bool               `json:"default_to_no,omitempty"`
+	Unavailable  string             `json:"unavailable,omitempty"`
+	ReviewState  string             `json:"review_state,omitempty"`
+	ReviewReason string             `json:"review_reason,omitempty"`
+	// 仅受信原生 connector 提供，客户端和模型不能声明可代审路径。
+	ReviewPaths []string `json:"-"`
 }
 
 // ApprovalMessage references server-owned UI copy in the shared locale catalog.

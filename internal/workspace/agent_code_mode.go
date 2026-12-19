@@ -231,6 +231,7 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 	capabilities = append(capabilities, a.adminCodeModeCapabilities(grant)...)
 	capabilities = append(capabilities, a.federationCodeModeCapabilities(grant)...)
 	capabilities = append(capabilities, a.parentAgentMessageCapabilities(grant)...)
+	capabilities = append(capabilities, a.parentReviewCapabilities(grant)...)
 	if grant.plan {
 		capabilities = slices.DeleteFunc(capabilities, func(cap codeModeCapability) bool { return cap.Access != "read" })
 	}
@@ -369,9 +370,15 @@ func (a *App) executeCodeMode(ctx context.Context, grant agentMCPGrant, raw json
 	defer cancel()
 	stop := context.AfterFunc(grant.ctx, cancel)
 	defer stop()
-	return codemode.Execute(ctx, input.Code, func(ctx context.Context, id string, args json.RawMessage) (any, error) {
+	delivery := &agentDelegationDelivery{}
+	ctx = context.WithValue(ctx, agentDelegationDeliveryKey{}, delivery)
+	result, err := codemode.Execute(ctx, input.Code, func(ctx context.Context, id string, args json.RawMessage) (any, error) {
 		return a.callCodeModeCapability(ctx, grant, id, args)
 	})
+	if err == nil && ctx.Err() == nil {
+		delivery.delivered(result)
+	}
+	return result, err
 }
 
 // Keep capability authorization and dispatch independent of the guest transport.

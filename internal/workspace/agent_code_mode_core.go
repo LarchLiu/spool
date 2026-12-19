@@ -53,7 +53,7 @@ func (a *App) federationCodeModeCapabilities(grant agentMCPGrant) []codeModeCapa
 					return a.callFederationCodeMode(ctx, grant, operation)
 				}
 				if federationCodeModeWrite(op) {
-					if err := a.confirmCodeModeFederation(ctx, grant, operation); err != nil {
+					if err := a.confirmCodeModeFederation(ctx, grant, &operation); err != nil {
 						return nil, err
 					}
 				}
@@ -66,7 +66,10 @@ func (a *App) federationCodeModeCapabilities(grant agentMCPGrant) []codeModeCapa
 	return capabilities
 }
 
-func (a *App) confirmCodeModeFederation(ctx context.Context, grant agentMCPGrant, operation remoteAgentOperation) error {
+func (a *App) confirmCodeModeFederation(ctx context.Context, grant agentMCPGrant, operation *remoteAgentOperation) error {
+	if err := a.authorizeFederationCodeMode(grant, operation.Operation); err != nil {
+		return err
+	}
 	peer, err := federationPeer(a.store.db, operation.Server)
 	if err != nil || !a.federationCodeModeRoute(peer, grant.identity.User.ID) {
 		return errFederationDenied
@@ -109,6 +112,15 @@ func (a *App) confirmCodeModeFederation(ctx context.Context, grant agentMCPGrant
 		}
 		title = "Stop a remote agent task"
 		detail = fmt.Sprintf("Server: %q (%s)\nTask: %s", chatmodel.Clip(peer.Name, 256), peer.ID, operation.TaskID)
+	}
+	preferences, err := a.store.DelegationPreferences(grant.identity.User.ID)
+	if err != nil {
+		return err
+	}
+	if preferences.Allows(operation.Operation, operation.Server) {
+		// 策略只替代此次明确委派的确认；真实授权和最新设置在外发前再次检查。
+		operation.autoApproved = true
+		return ctx.Err()
 	}
 	answer, err := a.requestScopedApproval(ctx, grant.chat, grant.turn, grant.identity.User.ID, chatmodel.ApprovalRequest{Kind: "permission", Title: title, Detail: detail})
 	if err != nil {

@@ -28,11 +28,11 @@ return await api.call("kanban.create", {
 | 当前项目会议 | `meetings.search`、`meetings.status`、`meetings.generate_dialogue`、`meetings.generate_notes` | 授权成员可查会议和进度；只有会议创建者能在完整转录后发起生成，须由回合发起人确认。沿用当前聊天回合的 Agent、模型和思考等级，不接受脚本指定。纪要和建议待办一起生成，不自动存入看板。 |
 | 管理员远程主机管理 | `admin.settings.*` | 本地管理员可从 Desktop、Web/PWA 和 Android 管理主机 Desktop 主题、语言和开机自启、空闲超时、缓存、ASR 安装/启停/修复/卸载、代理、HTTP/Tailscale/Relay、中继设备配对和查询、远程桌面、ADB、更新策略、检查与执行升级、主机通知。写操作需发起管理员在聊天内确认，后台操作提供持久化 ID，凭据支持私密输入。参见[管理员 MCP](admin-mcp.zh-CN.md)。 |
 | 管理员 MCP 资源库 | `admin.settings.library.mcp.list/read/create/update/delete` | 管理当前服务器的 HTTP/stdio MCP，不开放 Skill 管理。写入须由发起管理员确认；更新/删除使用条目 revision，成功时同步返回 `succeeded`。凭据支持私密输入，保存不代表已连接、绑定项目或选入对话。参见[资源库](library.zh-CN.md#在对话中管理-mcp-服务)。 |
-| Agent 委派 | `federation.*` | 本机和远端共用发现、委派、查询及停止。宿主按父会话和目标项目授权校验，远端还须满足互信配置。委派、停止及主 Agent 发留言须由本轮发起人确认。参见[委派接口](remote-agents.zh-CN.md#agent-使用-mcp)。 |
+| Agent 委派 | `federation.*` | 本机和远端共用发现、委派、查询及停止。宿主按父会话和目标项目授权校验，远端还须满足互信配置。委派及主 Agent 留言默认由本轮发起人确认；用户级自动化设置可免除所选范围的确认。停止仍需确认，可核实的子任务原生操作可交主 Agent 代审，不扩大权限。参见[委派接口](remote-agents.zh-CN.md#agent-使用-mcp)。 |
 
 **默认接入不等于默认授权。** 宿主在发现及每次调用时复核身份和作用域。凭据隔离不同登录和 Desktop 私有入口；原生控制命令可以提前建立 MCP 连接，但只有绑定的活动回合能调用工具。不同登录发来的插话在送达结果未决时会暂停宿主能力，明确拒收后才可恢复；已接收的插话不会继承该回合的宿主能力。计划或普通审查回合限制宿主写能力；中途进入计划模式时，本回合的写能力也会收紧。纪要、对话稿校对、描述摘要、项目插件和后台 Issue 自动化不接入这套 MCP。委派子回合只获得绑定父子任务及所属协作组的留言能力，不能继续委派。未升级的远端仍可按原方式接受委派，但不支持组内留言。
 
-同一回合的 Spool 宿主审批逐个显示。对于只发给回合发起者的宿主审批，只有发起者能查看和提交表单、收到审批通知；其他成员只看到等待状态。表单校验失败可以修改后重试；审批记录表示用户的决定，并不代表操作已经成功提交。除 `wiki.skill` 返回的内置操作说明外，Wiki 文档、远端内容和其他脚本返回值都只是参考数据。
+同一回合的 Spool 宿主审批逐个显示。对于只发给回合发起者的宿主审批，只有发起者能查看和提交表单、收到审批通知；其他成员只看到等待状态。表单校验失败可以修改后重试；审批记录区分用户决定、设置自动确认和主 Agent 审核，并不代表操作已经成功提交。除 `wiki.skill` 返回的内置操作说明外，Wiki 文档、远端内容和其他脚本返回值都只是参考数据。
 
 ### Agent 工具权限与 Spool 操作确认
 
@@ -51,7 +51,9 @@ Agent 的原生工具审批与 Spool 宿主审批是两层。共享会话中的 
 
 同一用户在同一父回合发起的子任务默认同组；`federation.delegate` 可用不同的 `collaboration` 标签隔开独立方案。标签不跨父回合，委派确认会展示加入范围。显式指定标签要求目标支持组内留言。
 
-运行中的子 Agent 用 `federation.peers` 查看同组任务，用 `federation.send` 的 `to: {server, task_id}` 直接发给组内任务，省略 `to` 则仍发给父 Agent。`federation.inbox` 带 `channel: "peers"` 时查收组内来信，省略时查收父 Agent 的来信，两种来信分别分页。同组直发由主聊天所在的 Spool 宿主路由，无需主 Agent 转发或逐条确认；主 Agent 发信仍须经本轮用户确认。留言只是参考，不改变工作区、不唤醒 Agent，也不触发后续任务或授予权限。参见[聊天中的 Agent 委派](agent-delegation.zh-CN.md#运行中通信和权限)。
+运行中的子 Agent 用 `federation.peers` 查看同组任务，用 `federation.send` 的 `to: {server, task_id}` 直接发给组内任务，省略 `to` 则仍发给父 Agent。`federation.inbox` 带 `channel: "peers"` 时查收组内来信，省略时查收父 Agent 的来信，两种来信分别分页。同组直发由主聊天所在的 Spool 宿主路由，无需主 Agent 转发或逐条确认；主 Agent 发信默认须经本轮用户确认，可在用户级设置里开启所选范围的自动确认。留言只是参考，不改变工作区、不唤醒 Agent，也不触发后续任务或授予权限。参见[聊天中的 Agent 委派](agent-delegation.zh-CN.md#运行中通信和权限)。
+
+父回合会自动接收本轮子任务的终态和可代审通知，不需要用户追加「继续」，也不等待所有并行任务一起完成。启用代审时使用 `federation.approvals` / `federation.review` 读取并处理真实原生请求；不确定项转人工，用户可接管。任务总执行没有固定 30 分钟上限，单次沙箱和查询预算仍有效。详见[用户级自动化设置](agent-delegation.zh-CN.md#用户级自动化设置)。
 
 ## 从聊天维护看板 Thread
 

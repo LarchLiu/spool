@@ -23,6 +23,8 @@ func migrateTurnActorSchema(db *sql.DB) error {
 		{"turn_actors", "source_path", "TEXT NOT NULL DEFAULT ''"},
 		{"turn_actors", "source_anchor", "TEXT NOT NULL DEFAULT ''"},
 		{"turn_actions", "summary", "TEXT NOT NULL DEFAULT ''"},
+		{"turn_actions", "source", "TEXT NOT NULL DEFAULT ''"},
+		{"turn_actions", "agent", "TEXT NOT NULL DEFAULT ''"},
 		{"kanban_steer_contexts", "inherited", "INTEGER NOT NULL DEFAULT 0"},
 		{"kanban_steer_contexts", "alias_input_id", "TEXT NOT NULL DEFAULT ''"},
 		{"kanban_steer_contexts", "alias_turn_id", "TEXT NOT NULL DEFAULT ''"},
@@ -166,7 +168,7 @@ func (s *Store) attributeTurnsContext(ctx context.Context, chat *chatmodel.Sessi
 		_, _ = s.db.Exec(`UPDATE turn_actors SET native_turn_id=?1 WHERE session_id=?2 AND turn_id=?3 AND native_turn_id='' AND NOT EXISTS (
 			SELECT 1 FROM turn_actors o WHERE o.session_id=?2 AND o.turn_id<>?3 AND (o.native_turn_id=?1 OR o.native_turn_id='' AND o.source_offset>=0 AND o.started_at>=turn_actors.started_at))`, identity, chat.ID, id)
 	}
-	actions, err := s.db.Query(`SELECT turn_id,id,user_id,kind,approval_id,summary,created_at FROM turn_actions WHERE session_id=? ORDER BY created_at,id`, chat.ID)
+	actions, err := s.db.Query(`SELECT turn_id,id,user_id,kind,approval_id,summary,source,agent,created_at FROM turn_actions WHERE session_id=? ORDER BY created_at,id`, chat.ID)
 	if err != nil {
 		return err
 	}
@@ -175,7 +177,7 @@ func (s *Store) attributeTurnsContext(ctx context.Context, chat *chatmodel.Sessi
 	for actions.Next() {
 		var id string
 		var v chatmodel.TurnAction
-		if err := actions.Scan(&id, &v.ID, &v.UserID, &v.Kind, &v.ApprovalID, &v.Summary, &v.CreatedAt); err != nil {
+		if err := actions.Scan(&id, &v.ID, &v.UserID, &v.Kind, &v.ApprovalID, &v.Summary, &v.Source, &v.Agent, &v.CreatedAt); err != nil {
 			return err
 		}
 		byTurn[id] = append(byTurn[id], v)
@@ -212,18 +214,26 @@ func (s *Store) attributeTurnsContext(ctx context.Context, chat *chatmodel.Sessi
 }
 
 func insertTurnAction(tx *sql.Tx, chat, turn, user, kind, approval, summary string) (chatmodel.TurnAction, error) {
-	v := chatmodel.TurnAction{ID: chatmodel.NewID(), UserID: user, Kind: kind, ApprovalID: approval, Summary: summary, CreatedAt: time.Now().UnixMilli()}
-	_, err := tx.Exec(`INSERT INTO turn_actions(session_id,turn_id,id,kind,user_id,approval_id,summary,created_at) VALUES(?,?,?,?,?,?,?,?)`, chat, turn, v.ID, kind, user, approval, summary, v.CreatedAt)
+	return insertTurnActionSource(tx, chat, turn, user, kind, approval, summary, "", "")
+}
+
+func insertTurnActionSource(tx *sql.Tx, chat, turn, user, kind, approval, summary, source string, backend chatmodel.Backend) (chatmodel.TurnAction, error) {
+	v := chatmodel.TurnAction{ID: chatmodel.NewID(), UserID: user, Kind: kind, ApprovalID: approval, Summary: summary, Source: source, Agent: backend, CreatedAt: time.Now().UnixMilli()}
+	_, err := tx.Exec(`INSERT INTO turn_actions(session_id,turn_id,id,kind,user_id,approval_id,summary,source,agent,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, chat, turn, v.ID, kind, user, approval, summary, source, backend, v.CreatedAt)
 	return v, err
 }
 
 func (s *Store) recordTurnAction(chat, turn, user, kind, approval, summary string) (chatmodel.TurnAction, error) {
+	return s.recordTurnActionSource(chat, turn, user, kind, approval, summary, "", "")
+}
+
+func (s *Store) recordTurnActionSource(chat, turn, user, kind, approval, summary, source string, backend chatmodel.Backend) (chatmodel.TurnAction, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return chatmodel.TurnAction{}, err
 	}
 	defer tx.Rollback()
-	v, err := insertTurnAction(tx, chat, turn, user, kind, approval, summary)
+	v, err := insertTurnActionSource(tx, chat, turn, user, kind, approval, summary, source, backend)
 	if err != nil {
 		return v, err
 	}

@@ -1,0 +1,48 @@
+.delegation-preferences {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.delegation-preferences h3 {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.delegation-preferences p {
+  margin: 8px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.delegation-preference-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 0;
+  font-size: 12px;
+}
+.delegation-preference-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.delegation-preference-row p {
+  margin-bottom: 0;
+}
+.delegation-preferences fieldset {
+  margin-top: 12px;
+}
+.delegation-preferences label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.delegation-preferences input[type="radio"] {
+  flex-shrink: 0;
+  accent-color: var(--color-primary);
+}
+.delegation-preferences .delegation-preferences-error {
+  color: var(--error-text);
+}

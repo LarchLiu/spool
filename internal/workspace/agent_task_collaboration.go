@@ -157,10 +157,10 @@ func (ad agentCollaborationAdmission) release(ctx context.Context, q collaborati
 
 // Commit the verified receipt and any matching membership together, even if
 // the caller canceled after the remote server accepted the delegation.
-func (a *App) recordRemoteAgentDelegation(identity authIdentity, peer FederationPeer, request federationAgentPayload, task remoteAgentTask, reservation agentCollaborationReservation) error {
+func (a *App) recordRemoteAgentDelegation(identity authIdentity, peer FederationPeer, request federationAgentPayload, task remoteAgentTask, reservation agentCollaborationReservation, titles ...string) error {
 	ad := reservation.ad
 	if ad.request == "" {
-		return a.saveRemoteAgentCall(identity.User.ID, peer.ID, request.OriginChat, request.RequestID, request.Message, task)
+		return a.saveRemoteAgentCall(identity.User.ID, peer.ID, request.OriginChat, request.RequestID, request.Message, task, titles...)
 	}
 	if reservation.taskID != "" && (task.ID != reservation.taskID || task.CollaborationTurn != ad.turn) {
 		return errors.New("Remote receipt does not match the recorded collaboration task")
@@ -191,7 +191,7 @@ func (a *App) recordRemoteAgentDelegation(identity authIdentity, peer Federation
 			return err
 		}
 	}
-	if err := saveRemoteAgentCall(tx, identity.User.ID, peer.ID, request.OriginChat, request.RequestID, request.Message, task); err != nil {
+	if err := saveRemoteAgentCall(tx, identity.User.ID, peer.ID, request.OriginChat, request.RequestID, request.Message, task, titles...); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -136,7 +136,7 @@ func (a *App) parentAgentTaskMessages(ctx context.Context, peer, subject, user s
 	return a.parentAgentTaskMessageOperation(ctx, agentTaskMessageScope{task: request.TaskID, peer: peer, subject: subject, parent: request.OriginChat, user: user}, request, authorize, nil)
 }
 
-func (a *App) parentAgentTaskMessageOperation(ctx context.Context, scope agentTaskMessageScope, request federationAgentPayload, authorize func(*sql.Tx) error, grant *agentMCPGrant) (any, error) {
+func (a *App) parentAgentTaskMessageOperation(ctx context.Context, scope agentTaskMessageScope, request federationAgentPayload, authorize func(*sql.Tx) error, grant *agentMCPGrant, policyApproved ...bool) (any, error) {
 	if authorize == nil || !chatmodel.ValidID(request.OriginTurn) || request.Operation != "send" && request.Operation != "inbox" ||
 		request.Project != "" || request.Backend != "" || request.Model != "" || request.Effort != "" || request.Permission != "" ||
 		request.Context != "" || request.Conversation != "" || request.RequestID != "" || request.Recipient != nil || request.Wait != 0 || request.Approval != nil {
@@ -158,6 +158,17 @@ func (a *App) parentAgentTaskMessageOperation(ctx context.Context, scope agentTa
 	if _, err := a.store.checkAgentTaskMessageTarget(ctx, tx, scope, "", "", send); err != nil {
 		return nil, err
 	}
+	var policyAction chatmodel.TurnAction
+	if send && grant != nil && len(policyApproved) != 0 && policyApproved[0] {
+		// 消息写入和策略审计共用事务，撤销授权或设置后不能提交。
+		if err := checkDelegationPolicy(tx.QueryRow, scope.user, "send", localAgentServer); err != nil {
+			return nil, err
+		}
+		policyAction, err = insertDelegationPolicyAction(tx, *grant, "Send a message to a delegated agent")
+		if err != nil {
+			return nil, err
+		}
+	}
 	var result any
 	if send {
 		result, err = sendAgentTaskMessage(ctx, tx, scope.task, agentTaskToChild, in.Message)
@@ -167,7 +178,13 @@ func (a *App) parentAgentTaskMessageOperation(ctx context.Context, scope agentTa
 	if err != nil {
 		return nil, err
 	}
-	return result, a.finishTaskMessageTransaction(ctx, tx, grant, send)
+	if err := a.finishTaskMessageTransaction(ctx, tx, grant, send); err != nil {
+		return nil, err
+	}
+	if policyAction.ID != "" {
+		a.appendDelegationPolicyAction(grant.chat, grant.turn, policyAction)
+	}
+	return result, nil
 }
 
 type agentTaskMessageToolInput struct {
@@ -374,7 +391,15 @@ func (a *App) callParentAgentMessage(ctx context.Context, grant agentMCPGrant, o
 		}
 		serverName = chatmodel.Clip(peer.Name, 256)
 	}
+	autoApproved := false
 	if send {
+		preferences, err := a.store.DelegationPreferences(user)
+		if err != nil {
+			return nil, err
+		}
+		autoApproved = preferences.Allows("send", server)
+	}
+	if send && !autoApproved {
 		detail := fmt.Sprintf("Server: %q (%s)\nTask: %s\n\nMessage:\n%q", serverName, server, task, in.Message)
 		answer, err := a.requestScopedApproval(ctx, grant.chat, grant.turn, user, chatmodel.ApprovalRequest{Kind: "permission", Title: "Send a message to a delegated agent", Detail: detail})
 		if err != nil {
@@ -397,9 +422,9 @@ func (a *App) callParentAgentMessage(ctx context.Context, grant agentMCPGrant, o
 				return a.checkDelegationParentTx(ctx, tx, grant)
 			}
 			return a.checkAgentTaskMessageLocalReader(ctx, tx, grant)
-		}, &grant)
+		}, &grant, autoApproved)
 	}
-	body, err := a.remoteAgentAuthorized(ctx, grant.identity, grant.chat, grant.turn, remoteAgentOperation{Server: server, federationAgentPayload: request}, authorize)
+	body, err := a.remoteAgentAuthorized(ctx, grant.identity, grant.chat, grant.turn, remoteAgentOperation{Server: server, federationAgentPayload: request, autoApproved: autoApproved}, authorize)
 	if err != nil {
 		if err.Error() == federationUnknownOperation {
 			return nil, errors.New("The target server does not support delegated task messages")

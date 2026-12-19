@@ -31,6 +31,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     }
     private static final String LOCAL_DESTINATION = "local";
     private static final Pattern MENTION = Pattern.compile("(?:^|\\s)@([^\\s]*)$");
+    private static final Pattern TITLE_SENTENCE = Pattern.compile("^.*?(?:[.!?](?=\\s|$)|[。！？])", Pattern.UNICODE_CHARACTER_CLASS);
     private final Host host;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable poll = this::refreshCalls;
@@ -63,7 +64,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private final NativeModelSelection.Memory modelSelectionMemory = new NativeModelSelection.Memory();
     private NativeDialog dialog;
     private LiveCall displayedCall;
-    private LinearLayout taskResult, taskApproval, taskActions;
+    private LinearLayout taskRounds, taskResult, taskApproval, taskActions;
+    private String displayedRounds = "";
     private boolean displayingHistory;
     private String displayedState = "", displayedResult = "", displayedApproval = "";
 
@@ -390,10 +392,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 fresh.setEnabled(!busy && !posting && !running && writable); controls.addView(fresh);
             }
         }
-        if (!calls.isEmpty()) {
-            JSONObject latest = task(calls.values().iterator().next().value);
-            controls.addView(ui.button(ui.t("Agent calls") + " · " + calls.size() + " · " + status(latest), false, this::showCalls));
-        }
+        if (!calls.isEmpty()) controls.addView(ui.button(callsSummary(), false, this::showCalls));
     }
 
     private void control(String title, String removeLabel, Runnable clear) {
@@ -418,25 +417,52 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private void renderCalls() {
         displayedState = callsState();
         dialog.body.removeAllViews();
-        for (LiveCall entry : calls.values()) {
-            JSONObject call = entry.value;
-            dialog.body.addView(ui.button(label(call) + " · " + status(task(call)), false, () -> showTask(entry)));
+        text(dialog.body, ui.t("Showing recent calls; older calls may be omitted."));
+        for (CallGroup group : groups()) {
+            JSONObject call = group.latest().value;
+            android.widget.Button row = ui.button(group.title() + "\n" + group.subtitle(), false, () -> showTask(group.latest()));
+            row.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+            ui.setButtonIcon(row, NativeAgentPresentation.icon(task(call).optString("agent")), 18, false);
+            dialog.body.addView(row);
         }
     }
 
     private void showTask(LiveCall entry) {
         if (!current(entry)) return;
         closeDialog(); displayedCall = entry;
-        dialog = new NativeDialog(ui, label(entry.value), ui.t("Close"));
+        CallGroup group = group(entry);
+        dialog = new NativeDialog(ui, group.title(), ui.t("Close"));
         renderTask(entry); dialog.show();
     }
 
     private void renderTask(LiveCall entry) {
         JSONObject call = entry.value, task = task(call);
-        displayedState = displayState(call);
+        displayedState = displayState(call) + callsState();
         if (taskResult == null) {
-            taskResult = ui.column(); taskApproval = ui.column(); taskActions = ui.column();
-            dialog.body.addView(taskResult); dialog.body.addView(taskApproval); dialog.body.addView(taskActions);
+            taskRounds = ui.column(); taskResult = ui.column(); taskApproval = ui.column(); taskActions = ui.column();
+            dialog.body.addView(taskRounds); dialog.body.addView(taskResult); dialog.body.addView(taskApproval); dialog.body.addView(taskActions);
+        }
+        CallGroup group = group(entry);
+        String roundsKey = group.subtitle() + "|" + callKey(call);
+        roundsKey += "|" + group.metadataComplete() + "|" + group.historyTruncated();
+        for (LiveCall round : group.rounds) roundsKey += "|" + callKey(round.value) + "|" + round.value.optInt("round_number") + "|" + status(task(round.value));
+        if (!roundsKey.equals(displayedRounds)) {
+            displayedRounds = roundsKey; taskRounds.removeAllViews();
+            TextView subtitle = ui.text(group.subtitle(), 12, ui.muted);
+            ui.setButtonIcon(subtitle, NativeAgentPresentation.icon(task(group.latest().value).optString("agent")), 18, false);
+            taskRounds.addView(subtitle);
+            if (group.historyTruncated()) text(taskRounds, ui.t("Some rounds are not shown in this recent-call window."));
+            if (!group.metadataComplete()) text(taskRounds, ui.t("Round numbers and title are based on visible calls only (older server or imported history)."));
+            if (group.rounds.size() > 1 || group.historyTruncated()) {
+                taskRounds.setContentDescription(ui.t("Delegation rounds"));
+                for (int i = group.rounds.size() - 1; i >= 0; --i) {
+                    LiveCall round = group.rounds.get(i);
+                    String roundLabel = message(hasRoundMetadata(round.value) ? "Round {number}" : "Visible round {number}", "number",
+                            hasRoundMetadata(round.value) ? round.value.optInt("round_number") : group.rounds.size() - i) + " · " + status(task(round.value));
+                    android.widget.Button button = ui.button(roundLabel, false, () -> showTask(round));
+                    button.setSelected(round == entry); taskRounds.addView(button);
+                }
+            }
         }
         boolean historyOnly = call.optBoolean("history_only");
         JSONObject resultState = copy(task);
@@ -454,7 +480,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             if (task.optBoolean("truncated")) text(taskResult, truncatedLabel(call));
         }
         JSONObject approval = historyOnly ? null : task.optJSONObject("pending_approval");
-        String approvalKey = approval == null ? "" : approval.optString("id");
+        String approvalKey = approval == null ? "" : approval.toString();
         if (!approvalKey.equals(displayedApproval)) {
             displayedApproval = approvalKey;
             taskApproval.removeAllViews();
@@ -497,6 +523,33 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     }
 
     private void approval(LinearLayout parent, LiveCall entry, JSONObject approval) {
+        if (approval.optString("review_state").equals("parent")) {
+            text(parent, ui.t("Main Agent is reviewing")); text(parent, approval.optString("review_reason"));
+            if (canTakeOver(approval)) {
+                android.widget.Button[] takeover = new android.widget.Button[1];
+                takeover[0] = ui.button(ui.t("Take over review"), false, () -> {
+                    JSONObject current = task(entry.value).optJSONObject("pending_approval");
+                    if (!active || !actionable(entry) || entry.changing || current == null
+                            || !approval.optString("id").equals(current.optString("id")) || !canTakeOver(current)) return;
+                    JSONObject body = taskFields(entry.value);
+                    put(body, "approval", json("id", current.optString("id"), "turn_id", task(entry.value).optString("turn_id"), "decision", "human", "allow", false));
+                    entry.changing = true; takeover[0].setEnabled(false);
+                    int revision = ++entry.taskRequest;
+                    Consumer<Exception> failed = error -> {
+                        entry.changing = false;
+                        if (actionable(entry)) { host.error(error); takeover[0].setEnabled(writable); }
+                    };
+                    request("approve", body, value -> {
+                        if (!actionable(entry) || revision != entry.taskRequest) { entry.changing = false; return; }
+                        request("task", taskFields(entry.value), next -> {
+                            entry.changing = false; updateTask(entry, next, revision);
+                        }, failed);
+                    }, failed);
+                });
+                takeover[0].setEnabled(writable); parent.addView(takeover[0]);
+            }
+            return;
+        }
         text(parent, ui.t("Approval required")); text(parent, ui.t(approval.optString("title")));
         text(parent, approval.optString("reason")); text(parent, approval.optString("detail"));
         text(parent, ui.t(approval.optString("unavailable")));
@@ -536,6 +589,17 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             } catch (IllegalArgumentException error) { host.error(error); }
         });
         actions[0].setEnabled(writable); parent.addView(actions[0]);
+    }
+
+    static boolean canTakeOver(JSONObject approval) {
+        if (!approval.optString("review_state").equals("parent") || !approval.optString("unavailable").isEmpty()) return false;
+        JSONArray decisions = approval.optJSONArray("decisions");
+        if (decisions == null) return true;
+        for (int i = 0; i < decisions.length(); ++i) {
+            String kind = at(decisions, i).optString("kind");
+            if (kind.equals("approve") || kind.equals("submit")) return true;
+        }
+        return false;
     }
 
     private void resume(LiveCall entry) {
@@ -580,6 +644,88 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         });
     }
 
+    private final class CallGroup {
+        final String key;
+        final List<LiveCall> rounds = new ArrayList<>();
+        CallGroup(String key) { this.key = key; }
+        LiveCall latest() { return rounds.get(0); }
+        boolean metadataComplete() { return rounds.stream().allMatch(round -> hasRoundMetadata(round.value)); }
+        int totalRounds() { return metadataComplete() ? rounds.stream().mapToInt(round -> round.value.optInt("total_rounds")).max().orElse(rounds.size()) : rounds.size(); }
+        boolean historyTruncated() {
+            return rounds.stream().anyMatch(round -> round.value.optBoolean("history_truncated")) || totalRounds() > rounds.size();
+        }
+        String title() {
+            for (LiveCall round : rounds) if (hasRoundMetadata(round.value) && round.value.has("group_title")) {
+                String title = shortTitle(round.value.optString("group_title"));
+                return title.isEmpty() ? ui.t("Agent calls") : title;
+            }
+            for (int i = rounds.size() - 1; i >= 0; --i) {
+                String title = shortTitle(rounds.get(i).value.optString("title"));
+                if (!title.isEmpty()) return title;
+            }
+            for (int i = rounds.size() - 1; i >= 0; --i) {
+                String message = shortTitle(rounds.get(i).value.optString("message"));
+                if (!message.isEmpty()) return message;
+            }
+            return ui.t("Agent calls");
+        }
+        String subtitle() {
+            return label(latest().value) + " · " + status(task(latest().value)) + " · " +
+                    message(metadataComplete() ? "{count} rounds" : "{count} visible rounds", "count", totalRounds());
+        }
+    }
+    private List<CallGroup> groups() {
+        Map<String, CallGroup> groups = new LinkedHashMap<>();
+        for (LiveCall entry : calls.values()) {
+            String key = conversationKey(entry.value);
+            CallGroup group = groups.get(key);
+            if (group == null) { group = new CallGroup(key); groups.put(key, group); }
+            group.rounds.add(entry);
+        }
+        for (CallGroup group : groups.values()) group.rounds.sort((a, b) -> group.metadataComplete()
+                ? Integer.compare(b.value.optInt("round_number"), a.value.optInt("round_number"))
+                : Long.compare(task(b.value).optLong("updated_at"), task(a.value).optLong("updated_at")));
+        return new ArrayList<>(groups.values());
+    }
+    private CallGroup group(LiveCall entry) {
+        for (CallGroup group : groups()) if (group.key.equals(conversationKey(entry.value))) return group;
+        throw new IllegalArgumentException("Missing delegation conversation");
+    }
+    private String callsSummary() {
+        List<CallGroup> groups = groups();
+        StringBuilder label = new StringBuilder(ui.t("Agent calls"))
+                .append(" · ").append(message("{count} conversations", "count", groups.size()))
+                .append(" · ").append(message("{count} executions", "count", calls.size()));
+        for (String state : new String[] {"awaiting_approval", "running", "failed", "stopped", "interrupted", "completed"}) {
+            int count = 0;
+            for (CallGroup group : groups) {
+                String latest = task(group.latest().value).optString("status");
+                if (!List.of("awaiting_approval", "running", "failed", "stopped", "interrupted", "completed").contains(latest)) latest = "interrupted";
+                if (state.equals(latest)) ++count;
+            }
+            if (count > 0) label.append(" · ").append(status(json("status", state))).append(" ").append(count);
+        }
+        return label.toString();
+    }
+    private static boolean hasRoundMetadata(JSONObject call) {
+        int number = call.optInt("round_number"), total = call.optInt("total_rounds");
+        return number > 0 && total >= number && call.optDouble("round_number") == number && call.optDouble("total_rounds") == total;
+    }
+    private String message(String key, String argument, int value) {
+        return ui.t(key).replace("{" + argument + "}", Integer.toString(value));
+    }
+    static String shortTitle(String text) {
+        String line = text.trim().split("[\\r\\n]", 2)[0];
+        Matcher sentence = TITLE_SENTENCE.matcher(line);
+        String first = (sentence.find() ? sentence.group() : line).replaceAll("(?U)\\s+", " ").trim();
+        return first.codePointCount(0, first.length()) > 80 ? first.substring(0, first.offsetByCodePoints(0, 79)) + "…" : first;
+    }
+    private static String conversationKey(JSONObject call) {
+        String conversation = task(call).optString("conversation_id");
+        return new JSONArray().put(call.optString("server")).put(conversation.isEmpty() ? JSONObject.NULL : conversation)
+                .put(conversation.isEmpty() ? task(call).optString("task_id") : JSONObject.NULL).toString();
+    }
+
     private String label(JSONObject call) {
         JSONObject task = task(call);
         String project = task.optString("project_name", task.optString("project_id"));
@@ -616,15 +762,15 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             if (calls.isEmpty()) closeDialog();
             else if (displayedCall == null && !displayedState.equals(callsState())) renderCalls();
             else if (displayedCall != null && !current(displayedCall)) showCalls();
-            else if (displayedCall != null && !displayingHistory && !displayedState.equals(displayState(displayedCall.value))) renderTask(displayedCall);
+            else if (displayedCall != null && !displayingHistory && !displayedState.equals(displayState(displayedCall.value) + callsState())) renderTask(displayedCall);
         }
         host.changed();
     }
     private void closeDialog() {
         if (dialog != null) dialog.dismiss();
         dialog = null; displayedCall = null; displayingHistory = false;
-        taskResult = taskApproval = taskActions = null;
-        displayedState = displayedResult = displayedApproval = "";
+        taskRounds = taskResult = taskApproval = taskActions = null;
+        displayedState = displayedResult = displayedApproval = displayedRounds = "";
     }
     private void request(String operation, JSONObject fields, Consumer<Object> done) { request(operation, fields, done, host::error); }
     private void request(String operation, JSONObject fields, Consumer<Object> done, Consumer<Exception> failed) {
@@ -642,7 +788,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private String callsState() {
         JSONArray state = new JSONArray();
         for (LiveCall entry : calls.values()) state.put(new JSONArray()
-                .put(callKey(entry.value)).put(label(entry.value)).put(status(task(entry.value)))
+                .put(callKey(entry.value)).put(conversationKey(entry.value)).put(entry.value.optString("title")).put(entry.value.optString("message"))
+                .put(label(entry.value)).put(status(task(entry.value))).put(task(entry.value).optLong("updated_at"))
                 .put(entry.value.optBoolean("history_only")));
         return state.toString();
     }

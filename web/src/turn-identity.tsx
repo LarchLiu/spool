@@ -1,4 +1,6 @@
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { Bot, ChevronDown, ChevronUp, Settings2 } from "lucide-react";
+import { AgentIcon } from "./agent-icon";
+import { agentName } from "./agent-presentation";
 import { userName } from "./user-name";
 import {
   useEffect,
@@ -15,7 +17,7 @@ import { AvatarStack, UserAvatar } from "./user-avatar.js";
 import { turnOperator } from "./chat-state.js";
 import { MessageTimestamp } from "./message-footer.js";
 import type { Chat, Turn } from "./types.js";
-import type { Translator } from "./i18n.js";
+import type { MessageKey, Translator } from "./i18n.js";
 import type { Locale } from "./preferences.js";
 
 export function ChatOperatorAvatars({
@@ -227,8 +229,33 @@ export function TurnActions({
             null,
             resolve,
           );
+          const name = person ? userName(person) : action.user_id;
+          const kind: string = action.kind;
+          // Automation is the decision maker; user_id remains its authorized account,
+          // not evidence that the person manually clicked an approval button.
+          const automatedLabel =
+            action.source === "policy"
+              ? t(
+                  (kind === "deny"
+                    ? "Denied by settings (authorized account: {name})"
+                    : "Automatically confirmed by settings (authorized account: {name})") as MessageKey,
+                  { name },
+                )
+              : action.source === "agent"
+                ? t(
+                    (kind === "review_handoff"
+                      ? "Handed off to human review by parent agent {agent} (authorized account: {name})"
+                      : kind === "approve"
+                        ? "Approved by parent agent {agent} (authorized account: {name})"
+                        : kind === "deny"
+                          ? "Denied by parent agent {agent} (authorized account: {name})"
+                          : "Reviewed by parent agent {agent} (authorized account: {name})") as MessageKey,
+                    { name, agent: agentName(action.agent || "") },
+                  )
+                : undefined;
           const label =
-            action.kind === "stop"
+            automatedLabel ??
+            (action.kind === "stop"
               ? t("Stopped by {name}", {
                   name: person ? userName(person) : action.user_id,
                 })
@@ -246,10 +273,20 @@ export function TurnActions({
                       })
                     : t("Denied by {name}", {
                         name: person ? userName(person) : action.user_id,
-                      });
+                      }));
           return (
             <li key={action.id}>
-              {person && <UserAvatar person={person} size={18} />}
+              {action.source === "policy" ? (
+                <Settings2 size={18} aria-hidden="true" />
+              ) : action.source === "agent" ? (
+                action.agent ? (
+                  <AgentIcon backend={action.agent} size={18} decorative />
+                ) : (
+                  <Bot size={18} aria-hidden="true" />
+                )
+              ) : (
+                person && <UserAvatar person={person} size={18} />
+              )}
               <span className="turn-action-description">
                 {label}
                 {action.summary && <> · {action.summary}</>}

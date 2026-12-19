@@ -56,8 +56,10 @@ func claudeApproval(body map[string]any) (approvalProtocol, bool) {
 		// 默认拒绝和不保留授权规则、且能完整展示工具参数的自动审查移交。
 		classifierReview := body["decision_reason_type"] == "classifier"
 		planTransition := tool == "EnterPlanMode" || tool == "ExitPlanMode"
+		// 在追加 blocked_path 前核实参数展示完整性，避免批准被 16KiB 截断隐藏的内容。
+		inputComplete := input != nil && json.Valid([]byte(r.Detail))
 		chatReview := classifierReview && body["default_to_no"] == true && body["suppress_always_allow_rule"] == true &&
-			tool != "" && stringValue(body["tool_use_id"]) != "" && input != nil && json.Valid([]byte(r.Detail)) &&
+			tool != "" && stringValue(body["tool_use_id"]) != "" && inputComplete &&
 			body["tool_kind"] == nil && body["server_prompt"] == nil
 		if path := stringValue(body["blocked_path"]); path != "" {
 			r.Detail = chatmodel.AppendBounded(r.Detail, "\nblocked_path: "+path, 24*1024)
@@ -67,6 +69,11 @@ func claudeApproval(body map[string]any) (approvalProtocol, bool) {
 		} else {
 			r.DefaultToNo = body["default_to_no"] == true
 			r.Decisions = append(r.Decisions, chatmodel.ApprovalDecision{ID: "allow", Label: "Allow once", Kind: "approve"})
+		}
+		// 代审路径仅来自已知原生文件工具的显式参数，不根据标题或 blocked_path 推断。
+		// 专用交互仍交给人工；工作目录、符号链接及敏感路径由 workspace 统一验证。
+		if inputComplete && r.Unavailable == "" && body["tool_kind"] == nil && body["server_prompt"] == nil {
+			r.ReviewPaths = claudeApprovalReviewPaths(tool, input)
 		}
 		// 自动审查请求只允许批准原始调用，不修改参数或授权规则。
 		editable := r.Unavailable == "" && !classifierReview
@@ -131,6 +138,23 @@ func claudeApproval(body map[string]any) (approvalProtocol, bool) {
 		return claudeDialog(body)
 	}
 	return approvalProtocol{}, false
+}
+
+func claudeApprovalReviewPaths(tool string, input map[string]any) []string {
+	var path string
+	switch tool {
+	case "Read", "Write", "Edit", "MultiEdit":
+		path = stringValue(input["file_path"])
+	case "Glob", "Grep":
+		// 搜索根不证明完整文件范围，可能包含敏感子文件或符号链接；保守保留人工审批。
+		return nil
+	default:
+		return nil
+	}
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	return []string{path}
 }
 
 func claudeDenied(response chatmodel.ApprovalResponse, body map[string]any) map[string]any {

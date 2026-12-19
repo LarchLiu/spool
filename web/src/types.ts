@@ -1,6 +1,15 @@
 import type { AvatarConfig } from "./avatar";
 import type { NamedPerson } from "./user-name";
 
+// 旧宿主和导入历史可缺省。序号与总数基于调用者完整账本的不同任务，
+// 不是近期调用窗口内的位置。
+export type RemoteCallGroupMetadata = {
+  group_title?: string;
+  round_number?: number;
+  total_rounds?: number;
+  history_truncated?: boolean;
+};
+
 export type Backend = "codex" | "claude" | "deepseek-harness" | `acp:${string}`;
 export type AgentCapabilities = { config?: boolean; config_catalog?: boolean; resume?: boolean; rename?: boolean; delete?: boolean; archive?: boolean; mcp?: boolean; media?: boolean; steering?: boolean; fork?: boolean; fork_from_reply?: boolean; history_bind?: boolean; library_mcp?: boolean; library_stdio?: boolean; library_sse?: boolean; library_skills?: boolean; commands?: boolean; native_skills?: boolean };
 export type AgentConfigOption = { id: string; name: string; description?: string; category?: string; type: string; current_value: string | boolean | null; options?: { value: string; name: string; group?: string; description?: string }[] };
@@ -356,9 +365,11 @@ export type Turn = {
 export type TurnAction = {
   id: string;
   user_id: string;
-  kind: "stop" | "approve" | "deny" | "cancel" | "respond";
+  kind: "stop" | "approve" | "deny" | "cancel" | "respond" | "review_handoff";
   approval_id?: string;
   summary?: string;
+  source?: "policy" | "agent";
+  agent?: Backend;
   created_at: number;
 };
 export type NativeHistory = {

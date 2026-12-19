@@ -32,7 +32,7 @@ Android 使用原生输入框弹窗提供同样的 `@ → 服务器 > → 项目
 
 先用 `search` 查询 `federation` 菜单，再在 `execute` 脚本中调用发现的能力。MCP 的 `federation.servers` 返回本机目标 `local`，也列出当前账号已获准使用且配置了可用出站控制线路的互信目标。仅配置登录跳转的目标不提供控制线路。Tailscale 线路还要求本机节点运行。发现时不探测远端节点是否在线。`federation.calls` 从本地调用记录恢复引用，无需联网。
 
-发起委派和请求停止须由父会话的回合发起者确认。宿主在执行这些操作前复核父会话权限和当前回合的写入权限，并按目标重新检查访问资格。进入计划模式后仍可按权限查询，写入类委派操作受限。目标 Agent 的原生工具审批仍由用户处理。
+发起委派默认须由父会话的回合发起者确认，可在当前账号的「委派自动化」设置中免除指定范围的委派或留言确认。请求停止仍须确认。宿主在执行这些操作前复核父会话权限和当前回合的写入权限，并按目标重新检查访问资格。进入计划模式后仍可按权限查询，写入类委派操作受限。目标 Agent 的原生工具审批默认由用户处理，明确开启代审且两端支持时，可核实的文件操作由当前主 Agent 先审核，不能扩大原生权限。
 
 | 能力 | 用途 | 主要参数 |
 | --- | --- | --- |
@@ -44,6 +44,8 @@ Android 使用原生输入框弹窗提供同样的 `@ → 服务器 > → 项目
 | `federation.task` | 查询单个任务，完成后返回最终答复 | `server`, `task_id`，可选 `wait_seconds`（最多 25 秒） |
 | `federation.calls` | 找回当前父会话在本地保存的调用引用及结果摘要 | 无 |
 | `federation.cancel` | 请求停止指定任务 | `server`, `task_id` |
+| `federation.approvals` | 开启代审后，读取当前父回合子任务的真实原生审批 | `server`, `task_id` |
+| `federation.review` | 一次性允许、拒绝或转人工，不保存权限规则 | `server`, `task_id`, `approval_id`, `decision`，可选 `reason` |
 | `federation.peers` | 子 Agent 查看同一协作组的任务 | 用 `search` 查看当前回合获准使用的 Schema |
 | `federation.send` / `federation.inbox` | 主子 Agent 之间或同组子 Agent 之间收发留言 | 子 Agent 可选 `to: {server, task_id}` 发信、`channel: "peers"` 查收；完整参数见 `search` |
 | `federation.conversations` | 列出当前父会话在目标服务器上委派过的子会话（支持本机） | `server`，可选 `project`, `before`, `limit` |
@@ -58,7 +60,7 @@ Android 使用原生输入框弹窗提供同样的 `@ → 服务器 > → 项目
 
 `history` 返回 `{conversation_id, turns, next}`，默认请求 2 个回合、最多 8 个。编码超限时缩小页，必要时在回合上标记 `truncated`，不会用裁掉的回合替代服务端游标。各分页接口即使返回短页也应在 `next` 非空时继续：保持相同的搜索词、服务器、项目或会话，将 `next` 原样作为下一页的 `before`。这些规则只作用于 Code Mode；Desktop、Web/PWA 和 Android 的普通 `@` API 返回不变。
 
-`server`、`project`、`agent` 和 `model` 使用发现接口返回的值。`federation.delegate` 还支持 `model`、`reasoning_effort`、`context`、`conversation_id`、`wait_seconds` 和可选的协作标签 `collaboration`。省略模型时使用目标 CLI 默认值。
+`server`、`project`、`agent` 和 `model` 使用发现接口返回的值。`federation.delegate` 还支持 `model`、`reasoning_effort`、`context`、`conversation_id`、`wait_seconds`、可选的协作标签 `collaboration` 和最多 80 个 Unicode 字符的简短 `title`。标题只保存在主宿主的回执中，不发送到旧远端协议；同一子会话在列表归为一项，各执行轮次保留独立 `task_id`。省略模型时使用目标 CLI 默认值。
 
 本机用 `server: "local"`，远端用目标服务器 ID；两者都必须显式传 `project`，即使目标就是当前项目。委派沿用目标项目的 Agent 权限模式和原生审批，不通过工具改写权限模式。
 
@@ -82,7 +84,7 @@ return await api.call("federation.delegate", {
 });
 ```
 
-工具返回 JSON 文本及结构化结果。`federation.delegate`、`federation.task`、`federation.cancel` 和 `federation.calls` 对未完成任务只返回任务引用、状态等控制信息。只有 `completed` 的任务提供最终回答 `text` 和结果截断标志。远端规范化消息中明确标记的 `final_answer` 优先。旧版协议只取最后一次工具/思考之后无阶段标记的回答。工具上下文不包含远端工具输入、输出、运行中的累计回复或审批表单。审批只提供 `approval_required` 标志。
+工具返回 JSON 文本及结构化结果。`federation.delegate`、`federation.task`、`federation.cancel` 和 `federation.calls` 对未完成任务只返回任务引用、状态等控制信息。只有 `completed` 的任务提供最终回答 `text` 和结果截断标志。远端规范化消息中明确标记的 `final_answer` 优先。旧版协议只取最后一次工具/思考之后无阶段标记的回答。工具上下文不包含远端工具输入、输出、运行中的累计回复或审批表单。普通审批只提供 `approval_required` 标志；可由主 Agent 审核的真实请求额外提供 `review_approval_id`，完整表单需显式调用 `federation.approvals` 读取。
 
 MCP 创建的委派和用户 `@` 发起的远端调用都能在父会话的「Agent 调用」中查看。界面单独读取用于显示的运行进度，并沿用现有的人工审批流程。原生 MCP 调用本身仍列在本地工具活动中。
 
@@ -94,15 +96,15 @@ MCP 创建的委派和用户 `@` 发起的远端调用都能在父会话的「Ag
 
 运行中的子 Agent 可用 `federation.peers` 查看同组任务，再用 `federation.send` 的 `to: {server, task_id}` 给其中一个任务发信。这里 `local` 指主聊天所在的服务器。该服务器暂存留言，供接收方在运行中的子回合查收，不经主 Agent 转发，也无需逐条确认。跨服任务按主宿主已知的状态投递；投递成功不代表对方已读。子 Agent 省略 `to` 时仍发给父 Agent；`federation.inbox` 带 `channel: "peers"` 时查收组内来信，省略 `channel` 时仍查收父 Agent 的来信，两种来信分别分页，翻页时保持同一频道。
 
-主 Agent 向指定子任务发信仍要求子回合正在运行，确认界面仍向本轮发起人展示完整消息；主 Agent 可在同一父聊天的后续回合按任务读取过往留言。协作组不会改变各子任务使用的目录或授予文件访问权限；留言不会唤醒 Agent、开启新回合、调度后续任务或批准操作。
+主 Agent 向指定子任务发信仍要求子回合正在运行，默认确认界面向本轮发起人展示完整消息；开启所选范围的自动确认后保留权限复核和自动来源审计；主 Agent 可在同一父聊天的后续回合按任务读取过往留言。协作组不会改变各子任务使用的目录或授予文件访问权限；留言不会唤醒 Agent、开启新回合、调度后续任务或批准操作。
 
 ## 任务、重试与审批
 
-委派返回持久化的 `task_id`、`conversation_id`、状态与结果。状态包括 `running`、`awaiting_approval`、`completed`、`failed`、`stopped` 和 `interrupted`。并行时，主 Agent 先启动所有可并行的任务，再按各自的 `task_id` 调用 `federation.task`，每次最多等 25 秒。两次等待之间也可以查收留言。主 Agent 应保持当前回合运行，直到本轮委派全部结束并检查结果后再交付；`awaiting_approval` 仍是未完成状态。如果主 Agent 提前返回，Spool 会在当前回合内等待尚未完成的委派，再将终态结果交回同一 Agent 继续处理，不另开主回合。用户可停止等待。串行交接和返修由主 Agent 根据结果显式发起。
+委派返回持久化的 `task_id`、`conversation_id`、状态与结果。状态包括 `running`、`awaiting_approval`、`completed`、`failed`、`stopped` 和 `interrupted`。并行时，主 Agent 先启动所有可并行的任务，再按各自的 `task_id` 调用 `federation.task`，每次最多等 25 秒。两次等待之间也可以查收留言。主 Agent 应保持当前回合运行，直到本轮委派全部结束并检查结果后再交付；`awaiting_approval` 仍是未完成状态。如果主 Agent 提前返回，Spool 会在当前回合内跟踪尚未完成的委派，有终态结果就先交回同一 Agent 检查，其他任务继续运行，不另开主回合、不依赖用户追加消息。本机委派没有固定总执行期限，用户停止、宿主退出和权限检查仍有效。用户可停止等待。串行交接和返修由主 Agent 根据结果显式发起。
 
 重试相同任务时保留相同的 `request_id`。远端按来源服务器、来源用户和请求 ID 去重。内容一致时恢复原任务，内容不同则拒绝。若 B 的确认响应丢失而写权限和目标线路仍有效，A 用同一请求 ID 自动重试一次。重新取得访问授权后可用同一请求 ID 找回任务，不恢复旧登录或旧对端配置下的组内通信授权。若任务因 B 正在更新或目标会话正忙而在启动前被拒绝，可用同一请求 ID 重试。B 重启后失去运行进程的任务标记为 `interrupted`，不会自动重新执行。
 
-远端 Agent 走 B 正常的原生执行和审批链路。`awaiting_approval` 时用户可在 A 的调用记录或 B 的聊天中处理审批。MCP 没有批准工具，不能代表用户自动确认。审批仍由 B 校验当前控制权限、原有选项与表单内容，并记录实际外部用户的审计身份。
+远端 Agent 走 B 正常的原生执行和审批链路。`awaiting_approval` 时用户可在 A 的调用记录或 B 的聊天中处理审批。代审默认关闭。开启当前账号的代审及远端范围后，A 先协商 B 的支持能力，只有明确支持才发送新的可选策略字段；旧端降级人工。`federation.approvals` / `federation.review` 只作用于当前主回合已委派的真实请求，B 保留原生验证、父子绑定和一次性消费；子 Agent 不能自批。未知操作、权限提升和真实用户输入必须人工，用户可接管，迟到的 Agent 决策不能覆盖。审计保留授权外部账号，同时标注主 Agent 或人工来源；不会扩大原生权限。
 
 ## 历史与权限边界
 

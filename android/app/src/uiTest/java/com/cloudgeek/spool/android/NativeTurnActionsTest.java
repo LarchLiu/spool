@@ -231,4 +231,74 @@ public class NativeTurnActionsTest {
             } finally { ui.avatars.clear(); }
         }
     }
+
+    private android.graphics.Bitmap icon(android.graphics.drawable.Drawable drawable) {
+        android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(18, 18, android.graphics.Bitmap.Config.ARGB_8888);
+        drawable.setBounds(0, 0, 18, 18); drawable.draw(new android.graphics.Canvas(image)); return image;
+    }
+    private void sameIcon(NativeUi ui, String expected, ImageView image) {
+        android.graphics.Bitmap reference = icon(NativeIcons.drawable(ui.context, expected, ui.muted, ui.dp(18)));
+        android.graphics.Bitmap actual = icon(image.getDrawable());
+        try { assertTrue("Audit uses the shared " + expected + " icon", reference.sameAs(actual)); }
+        finally { reference.recycle(); actual.recycle(); }
+    }
+
+    @Test public void policyAndParentAgentAuditRecordsRetainAuthorizedAccountsWithoutImplyingManualClicks() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            ui.people = id -> { try { return new JSONObject().put("id", id).put("nickname", "Bob"); } catch (Exception error) { throw new AssertionError(error); } };
+            NativeTurnActions audit = new NativeTurnActions(ui);
+            JSONObject record = action("policy", "bob", "approve", "Delegation confirmation", 0).put("source", "policy");
+            audit.bind(new JSONArray().put(record));
+            assertEquals("Automatically confirmed by settings (authorized account: Bob) · Delegation confirmation", text(audit, 0).getText().toString());
+            assertEquals(text(audit, 0).getText().toString(), text(audit, 0).getContentDescription());
+            ImageView image = (ImageView) ((ViewGroup) audit.getChildAt(0)).getChildAt(0);
+            sameIcon(ui, "settings", image);
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, image.getImportantForAccessibility());
+            for (String backend : new String[] {"codex", "claude", "deepseek-harness", "acp:antigravity"}) {
+                for (String kind : new String[] {"approve", "deny", "review_handoff"}) {
+                    record.put("source", "agent").put("agent", backend).put("kind", kind);
+                    audit.bind(new JSONArray().put(record));
+                    String label = kind.equals("approve") ? "Approved" : kind.equals("deny") ? "Denied" : "Handed off to human review";
+                    String expected = label + " by parent agent " + NativeAgentPresentation.name(backend) + " (authorized account: Bob) · Delegation confirmation";
+                    assertEquals(expected, text(audit, 0).getText().toString());
+                    assertEquals(expected, text(audit, 0).getContentDescription());
+                    sameIcon(ui, NativeAgentPresentation.icon(backend), image);
+                    assertSame(image, ((ViewGroup) audit.getChildAt(0)).getChildAt(0));
+                }
+            }
+            record.remove("agent"); record.put("user_id", "unknown"); ui.people = id -> null;
+            audit.bind(new JSONArray().put(record));
+            assertTrue(text(audit, 0).getText().toString().contains("parent agent Agent (authorized account: unknown)"));
+            sameIcon(ui, "bot", image);
+            record.remove("source"); record.put("kind", "approve").put("user_id", "bob");
+            audit.bind(new JSONArray().put(record));
+            assertTrue(text(audit, 0).getText().toString().startsWith("Approved by bob"));
+            assertNull(image.getDrawable());
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, image.getImportantForAccessibility());
+        }
+    }
+
+    @Test public void parentReviewIconRejectsLateHumanAvatarDecodesWhenAnAuditRowIsReused() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            List<Runnable> jobs = new ArrayList<>();
+            ui.avatars = new NativeAvatars(jobs::add, (style, seed) -> "<svg xmlns='http://www.w3.org/2000/svg' width='96' height='96'><rect width='96' height='96' fill='#123456'/></svg>");
+            try {
+                ui.people = id -> { try { return new JSONObject().put("id", id).put("nickname", "Bob"); } catch (Exception error) { throw new AssertionError(error); } };
+                NativeTurnActions audit = new NativeTurnActions(ui);
+                JSONObject record = action("review", "bob", "approve", "Request", 0);
+                audit.bind(new JSONArray().put(record)); assertEquals(1, jobs.size());
+                ImageView image = (ImageView) ((ViewGroup) audit.getChildAt(0)).getChildAt(0);
+                record.put("source", "agent").put("agent", "codex"); audit.bind(new JSONArray().put(record));
+                sameIcon(ui, "codex", image);
+                jobs.remove(0).run(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+                sameIcon(ui, "codex", image); assertNull(image.getTag());
+                assertTrue(text(audit, 0).getText().toString().contains("Approved by parent agent Codex"));
+                record.remove("source"); audit.bind(new JSONArray().put(record));
+                assertNotNull(image.getTag()); assertNotNull(image.getDrawable());
+                assertTrue(text(audit, 0).getText().toString().startsWith("Approved by Bob"));
+            } finally { ui.avatars.clear(); }
+        }
+    }
 }

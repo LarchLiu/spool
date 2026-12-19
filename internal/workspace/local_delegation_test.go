@@ -20,6 +20,7 @@ import (
 type localDelegationTestRunner struct {
 	fakeRunner
 	started chan agent.AgentRequest
+	contexts chan context.Context
 	first   chan struct{}
 	second  chan struct{}
 	reaping chan struct{}
@@ -27,6 +28,9 @@ type localDelegationTestRunner struct {
 }
 
 func (r *localDelegationTestRunner) Run(ctx context.Context, req agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	if r.contexts != nil {
+		r.contexts <- ctx
+	}
 	select {
 	case r.started <- req:
 	case <-ctx.Done():
@@ -149,6 +153,84 @@ func (m federationCodeModeFixture) delegationRPC(t *testing.T, code string, appr
 		case <-ctx.Done():
 			t.Fatal("delegation did not finish")
 		}
+	}
+}
+
+func TestLocalDelegationHasNoDeadlineAndKeepsCancellation(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"complete", "cancel", "close"} {
+		t.Run(action, func(t *testing.T) {
+			runner := &localDelegationTestRunner{
+				started: make(chan agent.AgentRequest, 1), contexts: make(chan context.Context, 1), first: make(chan struct{}),
+			}
+			if action == "close" {
+				runner.reaping, runner.reap = make(chan struct{}), make(chan struct{})
+			}
+			m := newLocalDelegationCapabilityFixture(t, runner)
+			if runner.reap != nil {
+				t.Cleanup(func() {
+					select {
+					case <-runner.reap:
+					default:
+						close(runner.reap)
+					}
+				})
+			}
+			var task remoteAgentMCPTask
+			body := m.execute(t, "delegate", map[string]string{
+				"server": localAgentServer, "project": m.project, "agent": "codex", "message": "Implement", "request_id": "unbounded-child",
+			}, allowFederationCodeMode).data(t)
+			if err := json.Unmarshal(body, &task); err != nil || task.Status != "running" {
+				t.Fatalf("start: %s %v", body, err)
+			}
+			runCtx := waitDelegationSignal(t, runner.contexts)
+			waitDelegationSignal(t, runner.started)
+			if deadline, ok := runCtx.Deadline(); ok {
+				t.Fatalf("child execution has an absolute deadline: %v", deadline)
+			}
+			// execute 已取消所属请求，子任务仍必须独立运行。
+			if err := runCtx.Err(); err != nil {
+				t.Fatalf("child stopped with its delegation request: %v", err)
+			}
+			wantStatus, wantText := "stopped", ""
+			switch action {
+			case "complete":
+				close(runner.first)
+				wantStatus, wantText = "completed", "Implementation done"
+			case "cancel":
+				m.execute(t, "cancel", map[string]string{"server": localAgentServer, "task_id": task.ID}, allowFederationCodeMode).data(t)
+			case "close":
+				done := make(chan error, 1)
+				go func() { done <- m.a.Close() }()
+				waitDelegationSignal(t, runner.reaping)
+				select {
+				case err := <-done:
+					t.Fatalf("Close returned before the child was reaped: %v", err)
+				default:
+				}
+				close(runner.reap)
+				if err := waitDelegationSignal(t, done); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m.a.turns.Wait()
+			if action != "complete" && runCtx.Err() != context.Canceled {
+				t.Fatalf("child was not canceled: %v", runCtx.Err())
+			}
+			for _, query := range []string{
+				`SELECT body FROM federation_agent_tasks WHERE id=?`,
+				`SELECT json_extract(body,'$.task') FROM federation_agent_calls WHERE json_extract(body,'$.task.task_id')=?`,
+			} {
+				var body string
+				var saved remoteAgentTask
+				if err := m.a.store.db.QueryRow(query, task.ID).Scan(&body); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal([]byte(body), &saved); err != nil || saved.Status != wantStatus || saved.Text != wantText {
+					t.Fatalf("terminal receipt: %s %v", body, err)
+				}
+			}
+		})
 	}
 }
 

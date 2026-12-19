@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -16,33 +18,55 @@ import (
 
 type delegationWaitRunner struct {
 	publicACPRunner
-	app            *App
-	parent         string
-	server         string
-	project        string
-	tasks          []remoteAgentMCPTask
-	parentReturned chan struct{}
-	childStarted   chan agent.AgentRequest
-	childRelease   chan struct{}
-	continued      chan agent.AgentRequest
-	childApproval  bool
-	readResult     bool
-	children       int
-	failure        error
-	prepareParent  func(context.Context, agent.AgentRequest) error
-	parentResult   func(agent.AgentRequest, *agent.AgentResult)
+	app                  *App
+	parent               string
+	server               string
+	project              string
+	tasks                []remoteAgentMCPTask
+	parentReturned       chan struct{}
+	childStarted         chan agent.AgentRequest
+	childRelease         chan struct{}
+	continued            chan agent.AgentRequest
+	childApproval        bool
+	nativeReview         bool
+	parentReviewDecision string
+	continuationGate     chan struct{}
+	readResult           bool
+	resultScript         string
+	scriptFails          bool
+	childReleases        []chan struct{}
+	children             int
+	failure              error
+	prepareParent        func(context.Context, agent.AgentRequest) error
+	parentResult         func(agent.AgentRequest, *agent.AgentResult)
 }
 
 func (r *delegationWaitRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
 	if request.ChatID != r.parent {
 		r.childStarted <- request
 		if r.childApproval {
-			if _, err := request.Approve(ctx, chatmodel.ApprovalRequest{Kind: "permission", Title: "Child approval"}); err != nil {
+			approval := chatmodel.ApprovalRequest{Kind: "permission", Title: "Child approval", Feedback: true}
+			if r.nativeReview {
+				approval.ReviewPaths = []string{"ordinary.txt"}
+			}
+			answer, err := request.Approve(ctx, approval)
+			if err != nil {
 				return agent.AgentResult{}, err
 			}
+			if r.nativeReview && !answer.Allow {
+				return agent.AgentResult{}, errors.New("native operation denied")
+			}
+		}
+		release := r.childRelease
+		if len(r.childReleases) > 0 {
+			var index int
+			if _, err := fmt.Sscanf(request.Prompt, "child task %d", &index); err != nil || index >= len(r.childReleases) {
+				return agent.AgentResult{}, fmt.Errorf("unexpected child prompt: %q", request.Prompt)
+			}
+			release = r.childReleases[index]
 		}
 		select {
-		case <-r.childRelease:
+		case <-release:
 		case <-ctx.Done():
 			return agent.AgentResult{}, ctx.Err()
 		}
@@ -89,11 +113,49 @@ func (r *delegationWaitRunner) Run(ctx context.Context, request agent.AgentReque
 	}
 	if request.Prompt != "delegate and report" {
 		r.continued <- request
+		if r.continuationGate != nil {
+			select {
+			case <-r.continuationGate:
+			case <-ctx.Done():
+				return agent.AgentResult{}, ctx.Err()
+			}
+		}
+		if r.parentReviewDecision != "" {
+			var items []agentDelegationResult
+			if index := strings.LastIndex(request.Prompt, "\n["); index >= 0 {
+				if err := json.Unmarshal([]byte(request.Prompt[index+1:]), &items); err != nil {
+					return agent.AgentResult{}, err
+				}
+			}
+			for _, item := range items {
+				if item.Task.ReviewApprovalID == "" {
+					continue
+				}
+				args, _ := json.Marshal(map[string]any{"server": item.Server, "task_id": item.Task.ID})
+				response := testCodeModeCapability(ctx, r.app, request.MCP, "federation.approvals", args)
+				var output federationCodeModeResponse
+				if json.Unmarshal(response.Body.Bytes(), &output) != nil || output.Result.IsError {
+					return agent.AgentResult{}, fmt.Errorf("approvals: %s", response.Body.String())
+				}
+				args, _ = json.Marshal(map[string]any{"server": item.Server, "task_id": item.Task.ID, "approval_id": item.Task.ReviewApprovalID, "decision": r.parentReviewDecision})
+				response = testCodeModeCapability(ctx, r.app, request.MCP, "federation.review", args)
+				if json.Unmarshal(response.Body.Bytes(), &output) != nil || output.Result.IsError {
+					return agent.AgentResult{}, fmt.Errorf("review: %s", response.Body.String())
+				}
+			}
+		}
 		return publish("parent checked the results")
 	}
 	for index := range max(1, r.children) {
-		body, _ := json.Marshal(map[string]any{"server": r.server, "project": r.project, "agent": "codex", "message": "child task", "request_id": fmt.Sprintf("wait-child-%d", index)})
-		response := testCodeModeCapability(ctx, r.app, request.MCP, "federation.delegate", body)
+		body, _ := json.Marshal(map[string]any{"server": r.server, "project": r.project, "agent": "codex", "message": fmt.Sprintf("child task %d", index), "request_id": fmt.Sprintf("wait-child-%d", index)})
+		response := httptest.NewRecorder()
+		if r.resultScript == "" {
+			response = testCodeModeCapability(ctx, r.app, request.MCP, "federation.delegate", body)
+		} else {
+			// 代表脚本没有交付委派回执，后续真实 guest 再查询终态。
+			value, err := r.app.callCodeModeCapability(ctx, delegationTestGrant(r.app, request.MCP), "federation.delegate", body)
+			apiJSON(response, http.StatusOK, map[string]any{"result": codeModeToolResult(value, err)})
+		}
 		var output federationCodeModeResponse
 		if err := json.Unmarshal(response.Body.Bytes(), &output); err != nil {
 			return agent.AgentResult{}, err
@@ -106,6 +168,15 @@ func (r *delegationWaitRunner) Run(ctx context.Context, request agent.AgentReque
 			return agent.AgentResult{}, err
 		}
 		r.tasks = append(r.tasks, task)
+		if r.resultScript != "" {
+			args, _ := json.Marshal(map[string]any{"server": r.server, "task_id": task.ID, "wait_seconds": 25})
+			code := fmt.Sprintf(`const task = await api.call("federation.task", %s); %s`, args, r.resultScript)
+			raw, _ := json.Marshal(map[string]string{"code": code})
+			_, err := r.app.executeCodeMode(ctx, delegationTestGrant(r.app, request.MCP), raw)
+			if (err != nil) != r.scriptFails {
+				return agent.AgentResult{}, fmt.Errorf("unexpected script result: %v", err)
+			}
+		}
 		if r.readResult {
 			body, _ = json.Marshal(map[string]any{"server": r.server, "task_id": task.ID, "wait_seconds": 25})
 			response = testCodeModeCapability(ctx, r.app, request.MCP, "federation.task", body)
@@ -117,6 +188,53 @@ func (r *delegationWaitRunner) Run(ctx context.Context, request agent.AgentReque
 	result, err := publish("child is still working")
 	close(r.parentReturned)
 	return result, err
+}
+
+func delegationTestGrant(app *App, config *agent.MCPServer) agentMCPGrant {
+	app.agentMCP.mu.Lock()
+	defer app.agentMCP.mu.Unlock()
+	grant := *app.agentMCP.grants[tokenHash(config.Token)]
+	grant.steers = nil
+	return grant
+}
+
+func TestAgentDelegationWaitGuestFailureOrDiscardStillDelivers(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, script        string
+		fails, continuation bool
+	}{
+		{"throw", `throw new Error("after query");`, true, true},
+		{"cyclic", `const value = {task}; value.self=value; return value;`, true, true},
+		{"bigint", `return {task,n:1n};`, true, true},
+		{"discard", `return null;`, false, true},
+		{"partial", `return {task_id:task.task_id,status:task.status};`, false, true},
+		{"string", `return JSON.stringify(task);`, false, true},
+		{"nested full receipt", `return {items:[{result:task}]};`, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
+			f.runner.resultScript, f.runner.scriptFails = test.script, test.fails
+			close(f.runner.childRelease)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := f.start(t, ctx)
+			if test.continuation {
+				next := waitDelegationSignal(t, f.runner.continued)
+				if !strings.Contains(next.Prompt, "child completed") {
+					t.Fatalf("guest lost terminal result: %s", next.Prompt)
+				}
+			}
+			if err := waitDelegationSignal(t, done); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case next := <-f.runner.continued:
+				t.Fatalf("receipt repeated: %s", next.Prompt)
+			default:
+			}
+		})
+	}
 }
 
 type delegationWaitFixture struct {
@@ -442,6 +560,37 @@ func TestAgentDelegationWaitDoesNotRepeatObservedResult(t *testing.T) {
 	case next := <-f.runner.continued:
 		t.Fatalf("already observed result was replayed: %+v", next)
 	default:
+	}
+}
+
+func TestAgentDelegationWaitDeliversEachParallelResultImmediately(t *testing.T) {
+	t.Parallel()
+	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
+	f.runner.children = 2
+	f.runner.childReleases = []chan struct{}{make(chan struct{}), make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := f.start(t, ctx)
+	waitDelegationSignal(t, f.runner.childStarted)
+	waitDelegationSignal(t, f.runner.childStarted)
+	waitDelegationSignal(t, f.runner.parentReturned)
+	close(f.runner.childReleases[0])
+	first := waitDelegationSignal(t, f.runner.continued)
+	if !strings.Contains(first.Prompt, f.runner.tasks[0].ID) || strings.Contains(first.Prompt, f.runner.tasks[1].ID) {
+		t.Fatalf("first completion was not delivered independently: %s", first.Prompt)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("parent ended before the second result: %v", err)
+	default:
+	}
+	close(f.runner.childReleases[1])
+	second := waitDelegationSignal(t, f.runner.continued)
+	if second.TurnID != first.TurnID || !strings.Contains(second.Prompt, f.runner.tasks[1].ID) || strings.Contains(second.Prompt, f.runner.tasks[0].ID) {
+		t.Fatalf("remaining result was lost or duplicated: %s", second.Prompt)
+	}
+	if err := waitDelegationSignal(t, done); err != nil {
+		t.Fatal(err)
 	}
 }
 

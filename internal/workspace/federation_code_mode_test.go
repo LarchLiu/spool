@@ -56,7 +56,12 @@ func testCodeModeCapability(ctx context.Context, app *App, config *agent.MCPServ
 		grant.steers = nil
 	}
 	app.agentMCP.mu.Unlock()
+	delivery := &agentDelegationDelivery{}
+	ctx = context.WithValue(ctx, agentDelegationDeliveryKey{}, delivery)
 	value, err := app.callCodeModeCapability(ctx, grant, id, args)
+	if body, marshalErr := json.Marshal(value); err == nil && marshalErr == nil && ctx.Err() == nil {
+		delivery.delivered(body)
+	}
 	response := httptest.NewRecorder()
 	apiJSON(response, http.StatusOK, map[string]any{"result": codeModeToolResult(value, err)})
 	return response

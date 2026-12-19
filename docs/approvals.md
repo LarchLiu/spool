@@ -53,6 +53,14 @@ Protocol coverage uses installed Codex 0.166.0 and Claude Code 2.1.310 schemas.
 Tests use synthetic provider processes and isolated app data; no real inference
 or provider history is needed.
 
+## Delegation review
+
+委派自动化是当前服务器的用户级设置，三个开关默认关闭，分别控制委派确认、子 Agent 留言确认和主 Agent 代审，默认范围仅本机。它独立于下述项目原生权限模式，不启用 bypass，也不扩大权限。
+
+代审只接收受信 connector 明确分类、路径仍在所选目录内的原生文件操作。子任务保持等待，主 Agent 通过 `federation.approvals` 读取服务器保留的请求，再用 `federation.review` 提交一次性允许、拒绝或转人工。不能编辑原输入、选择 session 或长期规则、代答用户问题。未知/shell 操作、敏感路径、登录凭据及权限提升保留人工。
+
+人工接管先在服务器把请求切为 human，再显示人工表单；任何已消费、已撤回、跨任务、跨父回合或迟到的 Agent 决策均被拒绝。代审失败、主回合停止或设置关闭时转人工；远端审核长时间不可达也只转人工，不停止任务。审计中的 `user_id` 保留授权账号，`source=policy` / `source=agent` 区分实际自动来源，不伪造用户点击。详见[聊天中的 Agent 委派](agent-delegation.zh-CN.md#用户级自动化设置)。
+
 ## Project permission preferences
 
 Choosing a permission mode in Web or Android immediately saves it in Spool as

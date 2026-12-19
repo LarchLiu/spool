@@ -31,7 +31,9 @@ public class MainActivityRemoteAgentsTest {
         boolean trusted = true, failDelegate, projectWritable = true, bothAgents, historyOnly, revokeLocal, callsUnavailable;
         JSONObject task, localTask, localReceipt, remoteReceipt;
         String remoteMessage = "";
+        int delegatedTurns;
         final List<JSONObject> requests = new ArrayList<>();
+        final JSONArray extraCalls = new JSONArray();
         String respond(List<String> call) {
             try {
                 if (call.get(1).equals("/api/chats")) return envelope(200, chat("created-chat"));
@@ -51,6 +53,10 @@ public class MainActivityRemoteAgentsTest {
                 JSONObject input = new JSONObject(call.get(2)); requests.add(input);
                 boolean local = input.optString("server").equals("local");
                 JSONObject selectedTask = local ? localTask : task;
+                for (int i = 0; i < extraCalls.length(); ++i) {
+                    JSONObject extra = extraCalls.getJSONObject(i), extraTask = extra.getJSONObject("task");
+                    if (extra.optString("server").equals(input.optString("server")) && extraTask.optString("task_id").equals(input.optString("task_id"))) selectedTask = extraTask;
+                }
                 switch (input.optString("operation")) {
                     case "servers": return envelope(200, trusted ? targets() : new JSONArray());
                     case "projects": return envelope(200, new JSONArray().put(json("id", "read-only", "name", "Read project", "can_create", false))
@@ -71,20 +77,25 @@ public class MainActivityRemoteAgentsTest {
                         remoteMessage = input.optString("message");
                         task = json("task_id", "remote-task-" + input.optString("request_id"), "request_id", input.optString("request_id"), "conversation_id", "remote-conversation", "turn_id", "remote-turn",
                                 "project_id", "project-b", "project_name", "Build project", "agent", input.optString("agent"), "model", input.optString("model"),
-                                "reasoning_effort", input.optString("reasoning_effort"), "status", "awaiting_approval", "progress", "Working remotely",
+                                "reasoning_effort", input.optString("reasoning_effort"), "status", "awaiting_approval", "progress", "Working remotely", "updated_at", delegatedTurns++ * 10000 + 1,
                                 "text", "Unfinished text must not enter context", "pending_approval", json("id", "remote-approval", "title", "Remote approval",
                                         "fields", new JSONArray().put(json("name", "confirm", "label", "Confirm remote action", "type", "boolean"))));
                         return envelope(200, task);
                     case "calls":
                         if (callsUnavailable) return envelope(503, json("error", "Call list unavailable"));
-                        JSONArray calls = new JSONArray();
+                        JSONArray calls = new JSONArray(extraCalls.toString());
                         if (localTask != null && !revokeLocal) calls.put(json("server", "local", "task", localReceipt == null ? localTask : localReceipt));
                         if (task != null) calls.put(json("server", "server-b", "server_name", "Original PC", "history_only", historyOnly,
                                 "request_id", task.optString("request_id"), "message", remoteMessage, "task", remoteReceipt == null ? task : remoteReceipt));
                         return envelope(200, calls);
                     case "task": return envelope(200, selectedTask);
                     case "approve":
-                        assertEquals(local ? "local-turn" : "remote-turn", input.getJSONObject("approval").getString("turn_id"));
+                        assertEquals(selectedTask.optString("turn_id"), input.getJSONObject("approval").getString("turn_id"));
+                        if (input.getJSONObject("approval").optString("decision").equals("human")) {
+                            assertFalse(input.getJSONObject("approval").getBoolean("allow"));
+                            selectedTask.getJSONObject("pending_approval").put("review_state", "human");
+                            return envelope(200, json("ok", true));
+                        }
                         assertTrue(input.getJSONObject("approval").getJSONObject("content").getBoolean("confirm"));
                         selectedTask.put("status", "completed").put("text", local ? "**Completed local answer**" : "**Completed remote answer**");
                         selectedTask.remove("pending_approval"); selectedTask.remove("progress");
@@ -137,8 +148,16 @@ public class MainActivityRemoteAgentsTest {
         }
         return null;
     }
+    private View callRow(View view, String subtitle) {
+        if (view instanceof TextView && view.isClickable() && ((TextView) view).getText().toString().contains("\n" + subtitle + " · ")) return view;
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); ++i) {
+            View result = callRow(((ViewGroup) view).getChildAt(i), subtitle); if (result != null) return result;
+        }
+        return null;
+    }
     private View description(View view, String name) {
-        if (name.contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription())) return view;
+        String label = view.getContentDescription() == null ? "" : view.getContentDescription().toString();
+        if (label.equals(name) || label.startsWith(name + ", ")) return view;
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) {
             View result = description(((ViewGroup) view).getChildAt(i), name); if (result != null) return result;
         }
@@ -194,8 +213,8 @@ public class MainActivityRemoteAgentsTest {
             prepare(h, fixture);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
             h.composer().input.setText("Keep this draft");
-            button(h.composer(), "Agent calls · 1 · Completed").performClick();
-            button(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
+            button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1").performClick();
+            callRow(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
             button(dialog(h).body, "Continue conversation").performClick(); h.io.run();
             assertFalse(((NativeRemoteAgents) h.get("remoteAgents")).targeted());
             assertEquals("Keep this draft", h.composer().input.getText().toString());
@@ -213,8 +232,8 @@ public class MainActivityRemoteAgentsTest {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             Fixture fixture = new Fixture(); prepare(h, fixture); chooseProject(h, "Build project");
             h.send("Work remotely"); h.io.run();
-            View calls = button(h.composer(), "Agent calls · 1 · Approval required"); assertNotNull(calls); calls.performClick();
-            button(dialog(h).body, "@Trusted B/Build project · Approval required").performClick();
+            View calls = button(h.composer(), "Agent calls · 1 conversations · 1 executions · Approval required 1"); assertNotNull(calls); calls.performClick();
+            callRow(dialog(h).body, "@Trusted B/Build project · Approval required").performClick();
             assertNull(button(dialog(h).body, "Use result as context"));
             assertNotNull(button(dialog(h).body, "Remote history"));
             android.widget.CompoundButton confirm = checkbox(dialog(h).body); assertNotNull(confirm); confirm.setChecked(true);
@@ -234,19 +253,19 @@ public class MainActivityRemoteAgentsTest {
             assertTrue(allText(dialog(h).body).contains("Latest remote history"));
             button(dialog(h).body, "Load older messages").performClick(); h.io.run();
             assertTrue(allText(dialog(h).body).contains("Earlier remote history")); dialog(h).dismiss();
-            button(h.composer(), "Agent calls · 1 · Completed").performClick();
-            button(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
+            button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1").performClick();
+            callRow(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
             button(dialog(h).body, "Use result as context").performClick();
             JSONObject context = new JSONObject(h.composer().input.getText().toString());
             assertEquals("**Completed remote answer**", context.getString("reference_output"));
             assertFalse(context.toString().contains("Working remotely")); assertFalse(((NativeRemoteAgents) h.get("remoteAgents")).targeted());
-            button(h.composer(), "Agent calls · 1 · Completed").performClick();
-            button(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
+            button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1").performClick();
+            callRow(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
             button(dialog(h).body, "Continue conversation").performClick(); h.io.run(); h.io.run();
             h.send("Follow up"); h.io.run();
             assertEquals("remote-conversation", fixture.requests.stream().filter(input -> input.optString("operation").equals("delegate")).reduce((first, last) -> last).orElseThrow().getString("conversation_id"));
-            button(h.composer(), "Agent calls · 2 · Approval required").performClick();
-            button(dialog(h).body, "@Trusted B/Build project · Approval required").performClick();
+            button(h.composer(), "Agent calls · 1 conversations · 2 executions · Approval required 1").performClick();
+            callRow(dialog(h).body, "@Trusted B/Build project · Approval required").performClick();
             button(dialog(h).body, "Stop response").performClick(); h.io.run();
             assertNull(button(dialog(h).body, "Use result as context"));
         }
@@ -260,14 +279,16 @@ public class MainActivityRemoteAgentsTest {
             prepare(h, fixture);
             if (resume) {
                 Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
-                button(h.composer(), "Agent calls · 1 · Completed").performClick();
-                button(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
+                button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1").performClick();
+                callRow(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
                 button(dialog(h).body, "Continue conversation").performClick(); h.io.run(); h.io.run();
             } else {
                 chooseProject(h, "Build project");
                 h.composer().model.performClick();
                 NativePopover allAgents = ((NativeUi) h.get("ui")).activePopover;
-                assertNotNull(description(allAgents.content, "Claude Remote Model")); allAgents.dismiss();
+                View claudeTab = description(allAgents.content, "Claude"); assertNotNull(claudeTab); claudeTab.performClick();
+                assertNotNull(description(allAgents.content, "Claude Remote Model"));
+                description(allAgents.content, "Codex").performClick(); allAgents.dismiss();
                 h.send("Initial remote task"); h.io.run();
             }
             h.composer().model.performClick();
@@ -281,6 +302,7 @@ public class MainActivityRemoteAgentsTest {
             assertEquals("codex", continued.getString("agent")); assertEquals("other-remote-model", continued.getString("model"));
             View fresh = button(h.composer(), "New remote conversation"); assertNotNull(fresh); fresh.performClick();
             h.composer().model.performClick(); menu = ((NativeUi) h.get("ui")).activePopover;
+            View claudeTab = description(menu.content, "Claude"); assertNotNull(claudeTab); claudeTab.performClick();
             View claude = description(menu.content, "Claude Remote Model"); assertNotNull(claude); claude.performClick(); menu.dismiss();
             h.send("New task for Claude"); h.io.run();
             JSONObject created = fixture.requests.stream().filter(input -> input.optString("operation").equals("delegate")).reduce((first, last) -> last).orElseThrow();
@@ -380,7 +402,7 @@ public class MainActivityRemoteAgentsTest {
                     "conversation_id", "mcp-conversation", "agent", "codex", "status", "completed", "text", "MCP final answer");
             prepare(h, fixture);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
-            assertNotNull(button(h.composer(), "Agent calls · 1 · Completed"));
+            assertNotNull(button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1"));
             assertFalse(((NativeRemoteAgents) h.get("remoteAgents")).targeted());
             h.set("foreground", false); h.call("updateComposer");
             int count = fixture.requests.size();
@@ -404,9 +426,9 @@ public class MainActivityRemoteAgentsTest {
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
             h.composer().input.setText("@local"); idle(); drain(h);
             assertFalse(h.composer().commands.clientMenuShowing());
-            button(h.composer(), "Agent calls · 2 · Approval required").performClick();
-            assertNotNull(button(dialog(h).body, "@Trusted B/Build project · Completed"));
-            button(dialog(h).body, "Local / Project · Approval required").performClick();
+            button(h.composer(), "Agent calls · 2 conversations · 2 executions · Approval required 1 · Completed 1").performClick();
+            assertNotNull(callRow(dialog(h).body, "@Trusted B/Build project · Completed"));
+            callRow(dialog(h).body, "Local / Project · Approval required").performClick();
             assertTrue(allText(dialog(h).body).contains("Local progress"));
             assertNotNull(button(dialog(h).body, "Open child chat"));
             assertNotNull(button(dialog(h).body, "Stop response"));
@@ -439,10 +461,10 @@ public class MainActivityRemoteAgentsTest {
             dialog(h).dismiss();
             fixture.localTask.put("status", "running").put("turn_id", "local-stop-turn");
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
-            button(h.composer(), "Agent calls · 2 · Running").performClick();
-            button(dialog(h).body, "Local / Project · Running").performClick();
+            button(h.composer(), "Agent calls · 2 conversations · 2 executions · Running 1 · Completed 1").performClick();
+            callRow(dialog(h).body, "Local / Project · Running").performClick();
             button(dialog(h).body, "Stop response").performClick(); drain(h);
-            assertNotNull(button(h.composer(), "Agent calls · 2 · Stopped"));
+            assertNotNull(button(h.composer(), "Agent calls · 2 conversations · 2 executions · Stopped 1 · Completed 1"));
             assertTrue(fixture.requests.stream().noneMatch(input -> List.of("delegate", "projects", "agents").contains(input.optString("operation"))));
             for (String operation : List.of("task", "approve", "history", "cancel")) assertTrue(operation,
                     fixture.requests.stream().anyMatch(input -> input.optString("operation").equals(operation) && input.optString("server").equals("local")));
@@ -491,8 +513,8 @@ public class MainActivityRemoteAgentsTest {
             tick(); h.io.run();
             assertEquals(1, h.io.jobs.size());
             Runnable lateTask = h.io.jobs.remove(0);
-            button(h.composer(), "Agent calls · 2 · Running").performClick();
-            button(dialog(h).body, "Local / Project · Running").performClick();
+            button(h.composer(), "Agent calls · 2 conversations · 2 executions · Running 1 · Completed 1").performClick();
+            callRow(dialog(h).body, "Local / Project · Running").performClick();
             assertTrue(allText(dialog(h).body).contains("Visible before revocation"));
             fixture.callsUnavailable = true;
             tick(); h.io.run();
@@ -502,8 +524,8 @@ public class MainActivityRemoteAgentsTest {
             Runnable lateHistory = h.io.jobs.remove(0);
             fixture.callsUnavailable = false; fixture.revokeLocal = true;
             tick(); h.io.run();
-            assertNotNull(button(h.composer(), "Agent calls · 1 · Completed"));
-            assertNotNull(button(dialog(h).body, "@Trusted B/Build project · Completed"));
+            assertNotNull(button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1"));
+            assertNotNull(callRow(dialog(h).body, "@Trusted B/Build project · Completed"));
             assertFalse(allText(dialog(h).body).contains("Local / Project"));
             fixture.localTask.put("progress", "Late revoked task progress");
             lateTask.run(); lateHistory.run(); idle();
@@ -516,8 +538,137 @@ public class MainActivityRemoteAgentsTest {
             fixture.task = null;
             tick(); drain(h);
             assertNull(dialog(h));
-            assertNull(button(h.composer(), "Agent calls · 1 · Completed"));
+            assertNull(button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1"));
         }
+    }
+
+    @Test public void groupedRoundsKeepStableTitlesIconsAndTaskBoundActions() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture();
+            fixture.task = json("task_id", "latest-task", "conversation_id", "shared-conversation", "turn_id", "remote-turn",
+                    "project_id", "project-b", "project_name", "Build project", "agent", "claude", "status", "awaiting_approval", "updated_at", 300,
+                    "pending_approval", json("id", "review", "review_state", "parent", "review_reason", "Checking command boundaries",
+                            "title", "Remote approval", "fields", new JSONArray().put(json("name", "confirm", "type", "boolean"))));
+            JSONObject first = json("server", "server-b", "title", "Original delegation", "message", "First instructions",
+                    "task", json("task_id", "first-task", "conversation_id", "shared-conversation", "turn_id", "first-turn", "project_id", "project-b",
+                            "agent", "codex", "status", "completed", "text", "First result", "updated_at", 100));
+            fixture.extraCalls.put(first);
+            fixture.extraCalls.put(json("server", "local", "title", "Separate server", "task", json("task_id", "other-server", "conversation_id", "shared-conversation", "status", "failed")));
+            fixture.extraCalls.put(json("server", "server-b", "task", json("task_id", "empty-one", "conversation_id", "", "status", "stopped")));
+            fixture.extraCalls.put(json("server", "server-b", "task", json("task_id", "empty-two", "conversation_id", "", "status", "interrupted")));
+            prepare(h, fixture); tick(); drain(h);
+            View summary = button(h.composer(), "Agent calls · 4 conversations · 5 executions · Approval required 1 · Failed 1 · Stopped 1 · Interrupted 1");
+            assertNotNull(allText(h.composer()), summary); summary.performClick();
+            assertEquals(5, dialog(h).body.getChildCount());
+            assertTrue(allText(dialog(h).body).contains("Showing recent calls; older calls may be omitted."));
+            TextView row = (TextView) callRow(dialog(h).body, "@Trusted B/Build project · Approval required");
+            assertNotNull(row); assertTrue(row.getText().toString().startsWith("Original delegation\n"));
+            assertNotNull("Uses the shared native Agent vector", row.getCompoundDrawablesRelative()[0]); row.performClick();
+            assertTrue(allText(dialog(h).body).contains("Main Agent is reviewing"));
+            assertTrue(allText(dialog(h).body).contains("Checking command boundaries"));
+            assertNull(checkbox(dialog(h).body)); assertNull(button(dialog(h).body, "Allow once"));
+            button(dialog(h).body, "Visible round 1 · Completed").performClick();
+            assertTrue(allText(dialog(h).body).contains("First instructions")); assertTrue(allText(dialog(h).body).contains("First result"));
+            button(dialog(h).body, "Use result as context").performClick();
+            JSONObject context = new JSONObject(h.composer().input.getText().toString());
+            assertEquals("first-task", context.getString("remote_task")); assertEquals("First result", context.getString("reference_output"));
+            summary = button(h.composer(), "Agent calls · 4 conversations · 5 executions · Approval required 1 · Failed 1 · Stopped 1 · Interrupted 1");
+            summary.performClick(); callRow(dialog(h).body, "@Trusted B/Build project · Approval required").performClick();
+            button(dialog(h).body, "Take over review").performClick();
+            assertNull("Do not open a human form before the server transfers review", checkbox(dialog(h).body)); drain(h);
+            assertNotNull(checkbox(dialog(h).body));
+            checkbox(dialog(h).body).setChecked(true); button(dialog(h).body, "Allow once").performClick(); drain(h);
+            List<JSONObject> decisions = fixture.requests.stream().filter(input -> input.optString("operation").equals("approve")).toList();
+            assertEquals(2, decisions.size()); assertEquals("human", decisions.get(0).getJSONObject("approval").getString("decision"));
+            for (JSONObject decision : decisions) {
+                assertEquals("latest-task", decision.getString("task_id")); assertEquals("remote-turn", decision.getJSONObject("approval").getString("turn_id"));
+            }
+            fixture.task.put("status", "running").put("turn_id", "stop-turn"); tick(); drain(h);
+            callRow(dialog(h).body, "@Trusted B/Build project · Running").performClick();
+            button(dialog(h).body, "Stop response").performClick(); drain(h);
+            JSONObject cancel = fixture.requests.stream().filter(input -> input.optString("operation").equals("cancel")).findFirst().orElseThrow();
+            assertEquals("latest-task", cancel.getString("task_id"));
+            assertTrue(fixture.requests.stream().filter(input -> input.optString("operation").equals("task")).allMatch(input -> input.optString("task_id").equals("latest-task")));
+        }
+    }
+
+    @Test public void fullLedgerRoundsSurviveTwentyCallWindowsHolesAndClientReload() throws Exception {
+        Fixture fixture = new Fixture();
+        List<JSONObject> longCalls = new ArrayList<>();
+        for (int number = 6; number <= 25; ++number) {
+            JSONObject call = json("server", "server-b", "title", "Changed follow-up " + number, "group_title", "Stable long delegation",
+                    "round_number", number, "total_rounds", 25, "history_truncated", true, "task", json("task_id", "round-" + number,
+                            "conversation_id", "long-conversation", "project_id", "project-b", "project_name", "Build project", "agent", "codex",
+                            "status", "completed", "updated_at", number, "text", "Result for round " + number));
+            longCalls.add(call); fixture.extraCalls.put(call);
+        }
+        for (int pass = 0; pass < 2; ++pass) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            prepare(h, fixture); tick(); drain(h);
+            button(h.composer(), "Agent calls · 1 conversations · 20 executions · Completed 1").performClick();
+            TextView row = (TextView) callRow(dialog(h).body, "@Trusted B/Build project · Completed");
+            assertTrue(row.getText().toString().startsWith("Stable long delegation\n"));
+            assertTrue(row.getText().toString().endsWith((pass == 0 ? "25" : "26") + " rounds")); row.performClick();
+            assertTrue(allText(dialog(h).body).contains("Some rounds are not shown in this recent-call window."));
+            assertFalse(allText(dialog(h).body).contains("Round numbers and title are based on visible calls only"));
+            assertNull(button(dialog(h).body, "Round 1 · Completed"));
+            assertNotNull(button(dialog(h).body, "Round 25 · Completed"));
+            if (pass == 1) {
+                assertNull(button(dialog(h).body, "Round 6 · Completed"));
+                assertNotNull(button(dialog(h).body, "Round 7 · Completed"));
+                assertNotNull(button(dialog(h).body, "Round 26 · Completed"));
+                continue;
+            }
+            button(dialog(h).body, "Round 6 · Completed").performClick();
+            assertTrue(allText(dialog(h).body).contains("Result for round 6"));
+            button(dialog(h).body, "Use result as context").performClick();
+            assertEquals("round-6", new JSONObject(h.composer().input.getText().toString()).getString("remote_task"));
+            button(h.composer(), "Agent calls · 1 conversations · 20 executions · Completed 1").performClick();
+            callRow(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
+            // 只剩两条回执的中间缺口不能重新编号。
+            while (fixture.extraCalls.length() > 0) fixture.extraCalls.remove(0);
+            fixture.extraCalls.put(longCalls.get(0)).put(longCalls.get(19)); tick(); drain(h);
+            assertNotNull(button(dialog(h).body, "Round 6 · Completed"));
+            assertNotNull(button(dialog(h).body, "Round 25 · Completed"));
+            assertNull(button(dialog(h).body, "Round 7 · Completed"));
+            assertNull(button(dialog(h).body, "Round 2 · Completed"));
+            while (fixture.extraCalls.length() > 0) fixture.extraCalls.remove(0);
+            for (JSONObject call : longCalls.subList(1, longCalls.size())) fixture.extraCalls.put(call.put("total_rounds", 26));
+            fixture.extraCalls.put(json("server", "server-b", "title", "Renamed latest continuation", "group_title", "Stable long delegation",
+                    "round_number", 26, "total_rounds", 26, "history_truncated", true, "task", json("task_id", "round-26", "conversation_id", "long-conversation",
+                            "project_id", "project-b", "project_name", "Build project", "agent", "codex", "status", "completed", "updated_at", 26)));
+            tick(); drain(h);
+            assertNotNull(button(dialog(h).body, "Round 26 · Completed"));
+            assertTrue(allText(dialog(h).getWindow().getDecorView()).contains("Stable long delegation"));
+        }
+    }
+
+    @Test public void groupedHistoricalRoundDoesNotInheritLiveAuthorityAndReviewRespectsHumanOptions() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture();
+            fixture.task = json("task_id", "live-task", "conversation_id", "group", "turn_id", "remote-turn", "project_id", "project-b", "project_name", "Build project",
+                    "agent", "codex", "status", "awaiting_approval", "updated_at", 200,
+                    "pending_approval", json("id", "unsupported", "review_state", "parent", "unavailable", "Only the original client can approve"));
+            fixture.extraCalls.put(json("server", "server-b", "history_only", true, "group_title", "", "message", "Initial   request. Follow-up text",
+                    "task", json("task_id", "history-task", "conversation_id", "group", "project_id", "project-b", "agent", "codex", "status", "completed", "text", "Historical result", "updated_at", 100)));
+            prepare(h, fixture); tick(); drain(h);
+            button(h.composer(), "Agent calls · 1 conversations · 2 executions · Approval required 1").performClick();
+            TextView row = (TextView) callRow(dialog(h).body, "@Trusted B/Build project · Approval required");
+            assertTrue(row.getText().toString().startsWith("Initial request.\n"));
+            assertTrue(row.getText().toString().contains("2 visible rounds")); row.performClick();
+            assertTrue(allText(dialog(h).body).contains("Round numbers and title are based on visible calls only (older server or imported history)."));
+            assertNull(button(dialog(h).body, "Take over review")); assertNull(checkbox(dialog(h).body));
+            button(dialog(h).body, "Visible round 1 · Completed").performClick();
+            assertNull(button(dialog(h).body, "Remote history")); assertNull(button(dialog(h).body, "Continue conversation"));
+            assertNull(button(dialog(h).body, "Stop response")); assertNotNull(button(dialog(h).body, "Use result as context"));
+            assertTrue(fixture.requests.stream().noneMatch(input -> input.optString("task_id").equals("history-task")));
+        }
+        assertFalse(NativeRemoteAgents.canTakeOver(json("review_state", "parent", "decisions", new JSONArray().put(json("id", "deny", "kind", "deny")))));
+        assertTrue(NativeRemoteAgents.canTakeOver(json("review_state", "parent", "decisions", new JSONArray().put(json("id", "allow", "kind", "approve")))));
+        assertFalse(NativeRemoteAgents.canTakeOver(json("review_state", "human")));
+        assertEquals("First line", NativeRemoteAgents.shortTitle(" First   line\nNext line"));
+        assertEquals("第一句。", NativeRemoteAgents.shortTitle("第一句。后续内容"));
+        assertEquals("First instructions.", NativeRemoteAgents.shortTitle("First instructions. Next sentence"));
+        assertEquals(80, NativeRemoteAgents.shortTitle("😀".repeat(90)).codePointCount(0, NativeRemoteAgents.shortTitle("😀".repeat(90)).length()));
     }
 
     private static void tick() { Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); }
@@ -531,8 +682,8 @@ public class MainActivityRemoteAgentsTest {
             prepare(h, fixture);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
             String label = status.equals("completed") ? "Completed" : "Approval required";
-            View entry = button(h.composer(), "Agent calls · 1 · " + label); assertNotNull(entry); entry.performClick();
-            button(dialog(h).body, "@Original PC/Build project · " + label).performClick();
+            View entry = button(h.composer(), "Agent calls · 1 conversations · 1 executions · " + label + " 1"); assertNotNull(entry); entry.performClick();
+            callRow(dialog(h).body, "@Original PC/Build project · " + label).performClick();
             assertNull(button(dialog(h).body, "Continue conversation")); assertNull(button(dialog(h).body, "Remote history"));
             assertNull(button(dialog(h).body, "Stop response")); assertNull(button(dialog(h).body, "Allow once"));
             assertEquals(status.equals("completed"), button(dialog(h).body, "Use result as context") != null);

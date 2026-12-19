@@ -327,6 +327,8 @@ public final class MainActivity extends Activity {
     private Runnable permissionRetry, permissionTimeout;
     private String permissionReadScope = "";
     private NativeSettings settingsDialog, appearanceDialog;
+    private final NativeDelegationPreferences delegationPreferences = new NativeDelegationPreferences();
+    private LinearLayout delegationSettingsHost;
     private NativeDesktopDialog desktopDialog;
     private boolean desktopAvailable;
     private NativeConnectionSettings connectionSettings;
@@ -1182,7 +1184,7 @@ public final class MainActivity extends Activity {
         else if (reopenFiles && user != null) openFiles(".", true, retainedUpload);
         if (retainedUpload != null && retainedUpload != projectUpload) retainedUpload.close();
         if (settingsOpen) settingsPage();
-        if (appearanceDialog != null) { appearanceDialog.bind(ui, theme, language, this::bindPushSettings); bindAppUpdates(); }
+        if (appearanceDialog != null) { appearanceDialog.bind(ui, theme, language, this::bindAppearanceAdditions); bindAppUpdates(); }
         if (pushSettingsDialog != null && (pushSettingsDialog.ui.dark != ui.dark || !pushSettingsDialog.ui.locale.equals(ui.locale))) {
             int scroll = pushSettingsDialog.scroll.getScrollY();
             pushSettingsDialog.setOnDismissListener(null);
@@ -1245,10 +1247,93 @@ public final class MainActivity extends Activity {
         if (appearanceDialog != null) return;
         captureDraft(); closePeople();
         appearanceDialog = new NativeSettings(ui, theme, language, appVersion(), this::updatePreferences, this::closeAppearance);
-        bindPushSettings(appearanceDialog.content.additions);
+        bindAppearanceAdditions(appearanceDialog.content.additions);
         bindAppUpdates();
         if (returnScroll != null) appearanceDialog.restorePosition(returnScroll, pushSettingsEntry);
         appearanceDialog.show();
+        refreshDelegationPreferences();
+    }
+
+    private String delegationPreferencesScope() {
+        return user == null || routeLoginRequired || restoringSession || client == null ? ""
+                : authEpoch + "\n" + serverProfiles.selected + "\n" + user.optString("id");
+    }
+
+    private void updateDelegationSession(JSONObject profile) {
+        delegationPreferences.context(delegationPreferencesScope());
+        delegationPreferences.capability(!delegationPreferences.scope.isEmpty() && Boolean.TRUE.equals(profile.opt("delegation_preferences_api")));
+        bindDelegationSettings();
+    }
+
+    private void bindAppearanceAdditions(LinearLayout body) {
+        delegationSettingsHost = ui.column();
+        body.addView(delegationSettingsHost, new LinearLayout.LayoutParams(-1, -2));
+        bindDelegationSettings();
+        bindPushSettings(body);
+    }
+
+    private void bindDelegationSettings() {
+        delegationPreferences.context(delegationPreferencesScope());
+        if (delegationSettingsHost == null || appearanceDialog == null) return;
+        delegationSettingsHost.removeAllViews();
+        delegationSettingsHost.setVisibility(delegationPreferences.supported ? View.VISIBLE : View.GONE);
+        if (delegationPreferences.supported) delegationSettingsHost.addView(new NativeDelegationPreferences.Content(ui, delegationPreferences,
+                this::saveDelegationPreference, this::refreshDelegationPreferences), new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void refreshDelegationPreferences() {
+        delegationPreferences.context(delegationPreferencesScope());
+        if (delegationPreferences.scope.isEmpty() || delegationPreferences.loading || delegationPreferences.saving) return;
+        final String scope = delegationPreferences.scope;
+        if (delegationPreferences.checkCapability) {
+            delegationPreferences.loading = true;
+            api("/me", null, value -> {
+                if (!scope.equals(delegationPreferencesScope())) return;
+                delegationPreferences.loading = false;
+                JSONObject profile = (JSONObject) value;
+                JSONObject account = profile.optJSONObject("user");
+                if (account == null || !account.optString("id").equals(user.optString("id"))) {
+                    delegationPreferences.capability(false); bindDelegationSettings(); return;
+                }
+                updateDelegationSession(profile);
+                refreshDelegationPreferences();
+            }, error -> {
+                if (!scope.equals(delegationPreferencesScope())) return;
+                delegationPreferences.capability(false); bindDelegationSettings(); toast(error);
+            });
+            return;
+        }
+        if (!delegationPreferences.supported) return;
+        delegationPreferences.loading = true; delegationPreferences.error = ""; bindDelegationSettings();
+        api("/delegation-preferences", null, value -> {
+            if (!scope.equals(delegationPreferencesScope())) return;
+            delegationPreferences.loading = false;
+            try { delegationPreferences.values = NativeDelegationPreferences.Values.parse(value); }
+            catch (Exception error) { delegationPreferences.error = ui.t("The server returned an invalid response"); }
+            bindDelegationSettings();
+        }, error -> {
+            if (!scope.equals(delegationPreferencesScope())) return;
+            delegationPreferences.loading = false; delegationPreferences.error = error.getMessage(); bindDelegationSettings();
+        });
+    }
+
+    private void saveDelegationPreference(String field, boolean enabled) {
+        delegationPreferences.context(delegationPreferencesScope());
+        if (!delegationPreferences.supported || delegationPreferences.scope.isEmpty() || delegationPreferences.values == null
+                || delegationPreferences.loading || delegationPreferences.saving) { bindDelegationSettings(); return; }
+        final String scope = delegationPreferences.scope;
+        JSONObject body = delegationPreferences.values.change(field, enabled);
+        delegationPreferences.saving = true; delegationPreferences.error = ""; bindDelegationSettings();
+        api("/delegation-preferences", body, value -> {
+            if (!scope.equals(delegationPreferencesScope())) return;
+            delegationPreferences.saving = false;
+            try { delegationPreferences.values = NativeDelegationPreferences.Values.parse(value); }
+            catch (Exception error) { delegationPreferences.error = ui.t("The server returned an invalid response"); }
+            bindDelegationSettings();
+        }, error -> {
+            if (!scope.equals(delegationPreferencesScope())) return;
+            delegationPreferences.saving = false; delegationPreferences.error = error.getMessage(); bindDelegationSettings();
+        });
     }
 
     private void bindAppUpdates() {
@@ -1268,6 +1353,7 @@ public final class MainActivity extends Activity {
         appearanceDialog.dismiss(); appearanceDialog = null;
         pushSettingsEntryStatus = null;
         pushSettingsEntry = null;
+        delegationSettingsHost = null;
         updateView = null;
     }
 
@@ -1402,6 +1488,8 @@ public final class MainActivity extends Activity {
                                     federationTargets = value.optJSONArray("federation_targets");
                                     restoreServerWorkspace();
                                     recordActiveSession(captured, value);
+                                    // /login need not advertise /me capabilities. Verify lazily on opening user settings.
+                                    delegationPreferences.checkCapability = true;
                                     rememberServerName(serverProfiles.active(), value);
                                     loginErrorText = "";
                                     render();
@@ -1683,6 +1771,7 @@ public final class MainActivity extends Activity {
                     try {
                         JSONObject value = new JSONObject(candidate.session.json);
                         federationTargets = value.optJSONArray("federation_targets");
+                        updateDelegationSession(value);
                         JSONObject asr = value.optJSONObject("asr");
                         if (asr != null) {
                             setASRCapability(asr);
@@ -1716,12 +1805,14 @@ public final class MainActivity extends Activity {
             clearWorkspaceData(true);
         }
         JSONObject asr = null;
+        JSONObject delegationProfile = null;
         if (retained && candidate.session != null && user.optString("id").equals(candidate.session.userID)) {
             try {
                 JSONObject value = new JSONObject(candidate.session.json);
                 user = value.optJSONObject("user"); csrf = value.optString("csrf");
                 federationTargets = value.optJSONArray("federation_targets");
                 asr = value.optJSONObject("asr");
+                delegationProfile = value;
             } catch (Exception error) { routeLoginRequired = true; csrf = ""; }
             restoringSession = false;
         } else if (retained) {
@@ -1734,11 +1825,14 @@ public final class MainActivity extends Activity {
                 user = value.optJSONObject("user"); csrf = value.optString("csrf");
                 federationTargets = value.optJSONArray("federation_targets");
                 asr = value.optJSONObject("asr");
+                delegationProfile = value;
                 restoringSession = false;
                 restoreServerWorkspace();
             } catch (Exception ignored) {}
         }
         setASRCapability(asr);
+        if (delegationProfile != null) updateDelegationSession(delegationProfile);
+        else { delegationPreferences.reset(); bindDelegationSettings(); }
         final int token = generation;
         if (connectionMode != ConnectionMode.DIRECT) monitor.start(client::connectionInfo, snapshot -> {
             if (generation != token) return;
@@ -2117,6 +2211,8 @@ public final class MainActivity extends Activity {
         federationEnrollment = null;
         ++authEpoch;
         user = null;
+        delegationPreferences.reset();
+        bindDelegationSettings();
         federationTargets = null;
         routeLoginRequired = false;
         restoringSession = false;
@@ -2480,6 +2576,7 @@ public final class MainActivity extends Activity {
 
     private void recordActiveSession(Client captured, JSONObject value) {
         setASRCapability(value.optJSONObject("asr"));
+        updateDelegationSession(value);
         ServerRuntime runtime = serverRuntimes.get(serverProfiles.selected);
         if (runtime == null) return;
         ++runtime.sessionEpoch;

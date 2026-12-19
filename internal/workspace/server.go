@@ -479,6 +479,24 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		apiJSON(w, 200, preferences)
+	case path == "/api/delegation-preferences" && r.Method == "GET":
+		preferences, err := a.store.DelegationPreferences(id.User.ID)
+		if err != nil {
+			apiError(w, 500, "Could not load delegation preferences")
+			return
+		}
+		apiJSON(w, 200, preferences)
+	case path == "/api/delegation-preferences" && r.Method == "POST":
+		var change DelegationPreferencesChange
+		if !decodeJSON(w, r, &change) {
+			return
+		}
+		preferences, err := a.store.UpdateDelegationPreferences(r.Context(), id.User.ID, change)
+		if err != nil {
+			apiError(w, 500, "Could not save delegation preferences")
+			return
+		}
+		apiJSON(w, 200, preferences)
 	case path == "/api/sidebar-preferences" && r.Method == "POST":
 		var change SidebarPreferenceChange
 		if !decodeJSON(w, r, &change) {
@@ -623,7 +641,7 @@ func (a *App) signedInResponse(w http.ResponseWriter, id authIdentity) {
 		apiError(w, 500, "Could not load server information")
 		return
 	}
-	response := map[string]any{"user": id.User, "csrf": id.CSRF, "preferences": preferences, "server_name": settings.ServerName, "asr": a.asrCapability(), "meetings_api": true}
+	response := map[string]any{"user": id.User, "csrf": id.CSRF, "preferences": preferences, "server_name": settings.ServerName, "asr": a.asrCapability(), "meetings_api": true, "delegation_preferences_api": true}
 	// Android can remove a saved push route through another authenticated
 	// ingress even when this server's Relay is currently stopped.
 	if pushID := a.pushServerID(); pushID != "" {

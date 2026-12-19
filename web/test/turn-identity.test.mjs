@@ -293,6 +293,51 @@ test("approval and denial actions retain an escaped request summary with their a
   }
 });
 
+test("policy audit records describe settings automation instead of a manual user decision", () => {
+  const html = render(TurnActions, {
+    chat,
+    turn: { ...turn, actions: [{ id: "policy", source: "policy", user_id: bob.id, kind: "approve", summary: "Delegation confirmation", created_at: 1000 }] },
+    locale: "en", t,
+  });
+  assert.match(html, /Automatically confirmed by settings \(authorized account: Bob\)/);
+  assert.match(html, /Delegation confirmation/);
+  assert.match(html, /lucide-settings2/);
+  assert.doesNotMatch(html, /Approved by Bob|<img/);
+  assert.equal((html.match(/<time /g) || []).length, 1);
+});
+
+test("parent review audit records use the reviewer backend icon and retain the authorized account", () => {
+  for (const [backend, name] of [["codex", "Codex"], ["claude", "Claude"], ["deepseek-harness", "DeepSeek Harness"], ["acp:antigravity", "Antigravity"]]) {
+    for (const [kind, label] of [["approve", "Approved"], ["deny", "Denied"], ["review_handoff", "Handed off to human review"]]) {
+      const html = render(TurnActions, {
+        chat,
+        turn: { ...turn, backend: "child-agent", actions: [{ id: "review", source: "agent", agent: backend, user_id: bob.id, kind, summary: "Native operation <review>", created_at: 1000 }] },
+        locale: "en", t,
+      });
+      assert.ok(html.includes(`${label} by parent agent ${name} (authorized account: Bob)`));
+      assert.match(html, /class="agent-icon"/);
+      assert.match(html, /Native operation &lt;review&gt;/);
+      assert.doesNotMatch(html, /Approved by Bob|Denied by Bob|child-agent|<img/);
+      assert.equal((html.match(/<time /g) || []).length, 1);
+    }
+  }
+});
+
+test("missing reviewer identity stays generic and legacy audit records remain manually attributed", () => {
+  const html = render(TurnActions, {
+    chat,
+    turn: { ...turn, backend: "claude", actions: [
+      { id: "review", source: "agent", user_id: "missing-account", kind: "review_handoff", created_at: 1000 },
+      { id: "legacy", agent: "codex", user_id: bob.id, kind: "approve", created_at: 1001 },
+    ] },
+    locale: "en", t,
+  });
+  assert.match(html, /Handed off to human review by parent agent Agent \(authorized account: missing-account\)/);
+  assert.match(html, /Approved by Bob/);
+  assert.doesNotMatch(html, /parent agent Claude|parent agent Codex/);
+  assert.equal((html.match(/<img /g) || []).length, 1);
+});
+
 test("SSE metadata, native IDs and backward pagination retain actor identities", () => {
   const withMetadata = reconcileMetadata(chat, {
     id: chat.id,
