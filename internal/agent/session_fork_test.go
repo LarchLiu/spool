@@ -333,6 +333,46 @@ func TestClaudeForkExcludesLaterPromptPreambleBeforeDelayedReply(t *testing.T) {
 	}
 }
 
+func TestClaudeForkPreservesBackgroundContinuationAndExcludesLaterTurns(t *testing.T) {
+	body, err := os.ReadFile("testdata/claude-background-history.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+	}
+	request := writeClaudeForkFixture(t, records...)
+	request.ForkThroughTurn = "first-input"
+	fork, err := forkClaudeSession(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, record := range readClaudeForkRecords(t, fork.Path) {
+		if origin, ok := record["forkedFrom"].(map[string]any); ok {
+			ids = append(ids, stringValue(origin["messageUuid"]))
+		}
+	}
+	want := []string{
+		"first-input", "started", "task-notice", "review-tool", "review-result",
+		"agent-notice", "review-progress", "compact-summary", "final-report",
+		"last-notice", "last-update",
+	}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("fork through background turn lost or misowned records: got=%q want=%q", ids, want)
+	}
+	for _, excluded := range []string{"second-input", "second-answer", "third-input", "third-answer", "model-caveat", "model-command", "model-output", "fourth-input", "fourth-answer"} {
+		if fork.InputIDs[excluded] != "" {
+			t.Fatalf("later record %s leaked into fork", excluded)
+		}
+	}
+}
+
 func TestClaudeForkAcceptsHistoricalStoppedAndUnfinishedTurns(t *testing.T) {
 	for _, interrupted := range []bool{false, true} {
 		t.Run(fmt.Sprint("interrupted=", interrupted), func(t *testing.T) {

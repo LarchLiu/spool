@@ -159,6 +159,140 @@ func TestClaudeNativeTurnsUsePromptAndParentChains(t *testing.T) {
 	}
 }
 
+func TestClaudeBackgroundPromptsPreserveParentHistory(t *testing.T) {
+	t.Parallel()
+	path := "testdata/claude-background-history.jsonl"
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDirectory := ""
+	if filepath.IsAbs("/second") {
+		wantDirectory = "/second"
+	}
+	index, err := IndexSessionTo(chatmodel.BackendClaude, path, 0, 0)
+	if err != nil || len(index.Turns) != 4 || index.Directory != wantDirectory {
+		t.Fatalf("background updates changed user turns or directory: %+v, %v", index, err)
+	}
+	wantIDs := []string{"first-input", "second-input", "third-input", "fourth-input"}
+	wantTexts := [][]string{
+		{"Continue the delegated work", "Delegated tasks are running", "review.md", "Review delivered", "Review and corrections received", "Implementation and review completed", "Final checks passed"},
+		{"An independent request", "Independent answer"},
+		{"A real follow-up on the notification prompt", "Follow-up answer"},
+		{"Continue after changing the model", "Answer after model change"},
+	}
+	var indexedAssistantIDs []string
+	for i, turn := range index.Turns {
+		if turn.ID != wantIDs[i] || !turn.HasUserInput() || turn.Status != chatmodel.StatusCompleted {
+			t.Fatalf("wrong user turn %d: %+v", i, turn)
+		}
+		transcript, err := ReadSessionTurn(chatmodel.BackendClaude, path, turn)
+		if err != nil || len(transcript.Parts) != len(wantTexts[i]) {
+			t.Fatalf("turn %d lost its background work: %+v, %v", i, transcript.Parts, err)
+		}
+		for j, part := range transcript.Parts {
+			if !strings.Contains(part.Text, wantTexts[i][j]) {
+				t.Fatalf("turn %d part %d: %+v", i, j, part)
+			}
+			if part.Role == "user" && (j != 0 || part.InputID != turn.ID) {
+				t.Fatalf("background notice became user input: %+v", part)
+			}
+			if part.Role == "assistant" && part.Kind == "text" {
+				indexedAssistantIDs = append(indexedAssistantIDs, part.ID)
+			}
+		}
+	}
+	if index.Turns[0].FinishedAt != nativeTimestamp("2026-12-19T00:00:12Z") || index.Turns[1].FinishedAt != nativeTimestamp("2026-12-19T00:00:03Z") || index.Turns[2].FinishedAt != nativeTimestamp("2026-12-19T00:00:14Z") {
+		t.Fatalf("background updates or local controls changed unrelated timing: %+v", index.Turns)
+	}
+	full, err := ParseSessionTranscript(chatmodel.BackendClaude, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fullAssistantIDs []string
+	for _, part := range full.Parts {
+		if part.Role == "assistant" && part.Kind == "text" {
+			fullAssistantIDs = append(fullAssistantIDs, part.ID)
+		}
+	}
+	slices.Sort(indexedAssistantIDs)
+	slices.Sort(fullAssistantIDs)
+	if !slices.Equal(indexedAssistantIDs, fullAssistantIDs) {
+		t.Fatalf("history lost or duplicated assistant text: indexed=%q full=%q", indexedAssistantIDs, fullAssistantIDs)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("history display modified the native file")
+	}
+}
+
+func TestClaudeBackgroundPromptRequiresAnOwnedParent(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, parent string
+		extra        map[string]any
+	}{
+		{name: "missing parent", parent: "unavailable"},
+		{name: "excluded parent", parent: "model-caveat"},
+		{name: "sidechain", parent: "first-answer", extra: map[string]any{"isSidechain": true}},
+		{name: "transcript only", parent: "first-answer", extra: map[string]any{"isVisibleInTranscriptOnly": true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "claude.jsonl")
+			notice := map[string]any{"type": "user", "uuid": "notice", "parentUuid": test.parent, "promptId": "background", "message": map[string]any{"content": "<task-notification>Done</task-notification>"}}
+			for key, value := range test.extra {
+				notice[key] = value
+			}
+			writeTitleRecords(t, path,
+				map[string]any{"type": "user", "uuid": "first-input", "promptId": "first", "message": map[string]any{"content": "Request"}},
+				map[string]any{"type": "assistant", "uuid": "first-answer", "parentUuid": "first-input", "message": map[string]any{"content": "Answer", "stop_reason": "end_turn"}},
+				map[string]any{"type": "user", "uuid": "model-caveat", "parentUuid": "first-answer", "promptId": "model", "isMeta": true, "message": map[string]any{"content": "<local-command-caveat>Local command</local-command-caveat>"}},
+				notice,
+				map[string]any{"type": "assistant", "uuid": "unrelated", "parentUuid": "notice", "promptId": "background", "message": map[string]any{"content": "Unrelated result", "stop_reason": "end_turn"}},
+			)
+			turns, err := IndexSessionTurns(chatmodel.BackendClaude, path, 0)
+			if err != nil || len(turns) != 1 {
+				t.Fatalf("unowned notice created a user turn: %+v, %v", turns, err)
+			}
+			transcript, err := ReadSessionTurn(chatmodel.BackendClaude, path, turns[0])
+			if err != nil || len(transcript.Parts) != 2 || transcript.Parts[1].Text != "Answer" {
+				t.Fatalf("unowned result attached to the current user: %+v, %v", transcript.Parts, err)
+			}
+		})
+	}
+}
+
+func TestClaudePlainCaveatAndPrivateMetaPreambleDoNotBindPreviousTurn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "plain-local-command-caveat", content: localCommandCaveat},
+		{name: "private-meta-context", content: "PRIVATE P2 CONTEXT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "claude.jsonl")
+			writeTitleRecords(t, path,
+				map[string]any{"type": "user", "uuid": "u1", "promptId": "p1", "timestamp": "2026-12-19T00:00:00Z", "message": map[string]any{"role": "user", "content": "First"}},
+				map[string]any{"type": "assistant", "uuid": "a1", "parentUuid": "u1", "timestamp": "2026-12-19T00:00:01Z", "message": map[string]any{"role": "assistant", "content": "First answer", "stop_reason": "end_turn"}},
+				map[string]any{"type": "user", "uuid": "meta-p2", "parentUuid": "a1", "promptId": "p2", "isMeta": true, "timestamp": "2026-12-19T00:00:05Z", "message": map[string]any{"role": "user", "content": tc.content}},
+				map[string]any{"type": "user", "uuid": "model-cmd", "parentUuid": "meta-p2", "promptId": "p2", "timestamp": "2026-12-19T00:00:06Z", "message": map[string]any{"role": "user", "content": "<command-name>/model</command-name>"}},
+				map[string]any{"type": "user", "uuid": "u2", "parentUuid": "model-cmd", "promptId": "p2", "timestamp": "2026-12-19T00:00:07Z", "message": map[string]any{"role": "user", "content": "Second"}},
+				map[string]any{"type": "assistant", "uuid": "a2", "parentUuid": "u2", "timestamp": "2026-12-19T00:00:08Z", "message": map[string]any{"role": "assistant", "content": "Second answer", "stop_reason": "end_turn"}},
+			)
+			turns, err := IndexSessionTurns(chatmodel.BackendClaude, path, 0)
+			if err != nil || len(turns) != 2 {
+				t.Fatalf("unexpected turns: %+v %v", turns, err)
+			}
+			if turns[0].FinishedAt != nativeTimestamp("2026-12-19T00:00:01Z") {
+				t.Fatalf("next prompt meta preamble polluted previous turn timing: %+v", turns[0])
+			}
+		})
+	}
+}
+
 func TestClaudeSkillInvocationKeepsItsHistoryBeforeAContinuation(t *testing.T) {
 	const envelope = "<command-message>gh</command-message>\n<command-name>/gh</command-name>\n<command-args>看一下最新版本</command-args>"
 	for _, blocks := range []bool{false, true} {

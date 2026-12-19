@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,6 +68,68 @@ func TestRuntimeTurnPreservesModelAndReasoningEffort(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClaudeBackgroundHistorySurvivesCacheClearAndRestart(t *testing.T) {
+	t.Parallel()
+	store := testStore(t)
+	chat, err := store.createSession("", "", chatmodel.BackendClaude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../agent/testdata/claude-background-history.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "claude.jsonl")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetNativeSessionPath(chat.ID, "background-native", path); err != nil {
+		t.Fatal(err)
+	}
+	check := func(current *Store) {
+		t.Helper()
+		latest, ok := current.Get(chat.ID)
+		if !ok || latest.History != nil && latest.History.Error != "" {
+			t.Fatalf("native history unavailable: found=%v history=%+v", ok, latest.History)
+		}
+		for _, mode := range []string{"", "?tool_details=lazy"} {
+			page := transportWindow(httptest.NewRequest("GET", "/api/chats/"+chat.ID+mode, nil), latest)
+			if len(page.Turns) != 4 || page.History == nil || page.History.HasMore || page.Transcript.Cut {
+				t.Fatalf("background history missing from the response: turns=%d history=%+v", len(page.Turns), page.History)
+			}
+			first := page.Turns[0]
+			if first.NativeTurnID != "first-input" || first.Prompt != "Continue the delegated work" || !strings.HasSuffix(first.Reply, "Implementation and review completedFinal checks passed") {
+				t.Fatalf("final delegated report lost or notice became user input: %+v", first)
+			}
+			if page.Turns[1].Reply != "Independent answer" || page.Turns[2].Prompt != "A real follow-up on the notification prompt" || page.Turns[3].Reply != "Answer after model change" {
+				t.Fatalf("background updates swallowed unrelated user turns: %+v", page.Turns)
+			}
+			for _, part := range page.Transcript.Parts {
+				if strings.Contains(part.Text, "<task-notification>") || strings.Contains(part.Text, "<agent-message") || strings.Contains(part.Text, "Private summary") || strings.Contains(part.Text, "local-command") {
+					t.Fatalf("internal notification leaked into history: %+v", part)
+				}
+			}
+		}
+	}
+	check(store)
+	check(store)
+	store.historyCache.clear()
+	check(store)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(store.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	check(reopened)
+	if after, err := os.ReadFile(path); err != nil || string(after) != string(data) {
+		t.Fatal("history reload modified the native file")
+	}
+	assertNoTurnTables(t, reopened)
 }
 
 func TestHistoryLoadsAllNativeTurnsWithoutSQLiteRows(t *testing.T) {

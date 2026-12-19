@@ -353,16 +353,18 @@ func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMeta
 			id, parent, prompt := stringValue(record["uuid"]), stringValue(record["parentUuid"]), stringValue(record["promptId"])
 			message, _ := record["message"].(map[string]any)
 			owner := current
-			if previous, ok := byUUID[parent]; ok {
-				owner = previous
+			parentOwner, parentKnown := byUUID[parent]
+			if parentKnown {
+				owner = parentOwner
 			}
 			if previous, ok := byPrompt[prompt]; ok && prompt != "" {
 				owner = previous
 			}
 			visibleUser := record["type"] == "user" && record["isMeta"] != true && record["isVisibleInTranscriptOnly"] != true
 			input := visibleUser && !claudeCompactionRecord(record) && (genuineUserContent(message["content"]) || claudeCommandInput(message["content"]) != "")
-			_, known := byPrompt[prompt]
-			if input && (prompt == "" || !known) {
+			promptOwner, known := byPrompt[prompt]
+			// 后台 prompt 只是原回合的别名；同 prompt 下真正的新用户输入仍需独立回合。
+			if input && (prompt == "" || !known || turns[promptOwner].PromptID != prompt) {
 				if current >= 0 && turns[current].Status == chatmodel.StatusRunning {
 					turns[current].Status = chatmodel.StatusCompleted
 				}
@@ -377,10 +379,14 @@ func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMeta
 					byPrompt[prompt] = owner
 				}
 			} else if prompt != "" && !known && owner >= 0 && turns[owner].PromptID != prompt {
-				// Non-input preamble records carrying a new promptId (for example
-				// local /model commands before the user's message) do not belong
-				// to the previous turn.
-				owner = -1
+				if parentKnown && parentOwner >= 0 && claudeBackgroundPrompt(record, message["content"]) {
+					// 通知沿已知父链续接，保留 prompt 别名以读取随后带该 ID 的工具结果和答复。
+					// 不用当前回合作兜底，避免把迟到或无归属的通知绑定给其他用户输入。
+					byPrompt[prompt] = owner
+				} else {
+					// /model 等新输入前的本地命令仍不属于上一回合。
+					owner = -1
+				}
 			}
 			if id != "" {
 				byUUID[id] = owner
@@ -453,6 +459,46 @@ func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMeta
 		turns = append(turns, NativeTurn{Backend: chatmodel.BackendClaude, Start: offset, End: position, Status: chatmodel.StatusCompleted})
 	}
 	return turns, nil
+}
+
+// 只识别历史中的后台输入；通知本身仍由正文解析器隐藏，不成为用户消息。
+func claudeBackgroundPrompt(record map[string]any, content any) bool {
+	if record["type"] != "user" || record["isVisibleInTranscriptOnly"] == true || claudeCompactionRecord(record) {
+		return false
+	}
+	texts, images := userContentTexts(content)
+	text := strings.TrimSpace(strings.Join(texts, "\n"))
+	if images || text == "" {
+		return false
+	}
+	if record["isMeta"] == true {
+		return claudeMetaBackgroundNotification(text)
+	}
+	return strings.TrimSpace(stripAgentNotifications(text)) == ""
+}
+
+// claudeMetaBackgroundNotification 仅接受已知的跨会话/后台通知格式，避免把
+// 本地命令 caveat、技能指令或下一轮私有 isMeta 前置上下文误归入上一回合。
+func claudeMetaBackgroundNotification(text string) bool {
+	if strings.HasPrefix(text, "<command-") || strings.HasPrefix(text, "<local-command-") || strings.HasPrefix(text, localCommandCaveat) {
+		return false
+	}
+	if strings.TrimSpace(stripAgentNotifications(text)) == "" {
+		return true
+	}
+	lines := userMarkdownLines(text)
+	for _, line := range lines {
+		start := line.start + len(text[line.start:line.end]) - len(strings.TrimLeft(text[line.start:line.end], " "))
+		if !userMarkdownOutside(text, lines, start) {
+			continue
+		}
+		for _, tag := range []string{"agent-message", "cross-session-message", "teammate-message"} {
+			if strings.HasPrefix(text[start:], "<"+tag) && completeUserTagEnd(text, lines, start, tag) > start {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func claudeFinalText(content any) bool {

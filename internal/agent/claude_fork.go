@@ -364,6 +364,11 @@ func selectClaudeForkMessages(messages []claudeForkMessage, byID map[string]int,
 			}
 			resolved[cursor] = 1
 			chain = append(chain, cursor)
+			if owners[cursor] >= 0 {
+				// indexClaudeTurns 已为回合 Ranges 解析了最终归属（含后台 prompt 别名与复用边界）。
+				owner = owners[cursor]
+				break
+			}
 			message := messages[cursor]
 			if turn, ok := byInput[message.ID]; ok {
 				owner = turn
