@@ -25,6 +25,23 @@ public class NativeTurnPresentationTest {
         return new JSONObject().put("transcript", new JSONObject().put("parts", parts)).put("turns", turns);
     }
 
+    @Test public void partialAnswersKeepWorkingUntilTheTurnActuallyFinishes() throws Exception {
+        NativeUi ui = new NativeUi(org.robolectric.RuntimeEnvironment.getApplication(), false, true);
+        JSONObject turn = new JSONObject().put("status", "running").put("started_at", 1000);
+        for (boolean answered : new boolean[] {false, true}) {
+            assertEquals(ui.t("Working for {seconds}s", "seconds", 5),
+                    NativeTurn.summary(ui, turn, answered, 6000).toString());
+            assertEquals(ui.t("Working for {minutes}m {seconds}s", "minutes", 1, "seconds", 1),
+                    NativeTurn.summary(ui, turn, answered, 62000).toString());
+        }
+        turn.put("compacting", true);
+        assertEquals(ui.t("Compacting context…"), NativeTurn.summary(ui, turn, true, 62000).toString());
+        turn.put("compacting", false).put("status", "completed").put("finished_at", 6000);
+        assertEquals(ui.t("Worked for {seconds}s", "seconds", 5), NativeTurn.summary(ui, turn, true, 62000).toString());
+        turn.put("status", "stopped");
+        assertEquals(ui.t("Stopped"), NativeTurn.summary(ui, turn, true, 62000).toString());
+    }
+
     @Test public void systemContinuationIsAnActivityAndSeparatesFinalAnswers() throws Exception {
         JSONObject system = new JSONObject().put("role", "system").put("kind", "continuation")
                 .put("text", "System: delegated tasks finished; continuing the assignment");

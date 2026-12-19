@@ -176,7 +176,8 @@ final class NativeTurn extends LinearLayout {
         else {
             long end = running ? now : turn.optLong("finished_at");
             long seconds = Math.max(0, Math.round((end - turn.optLong("started_at")) / 1000d));
-            boolean working = running && !answered;
+            // 阶段性答复不代表回合结束，工作文案与九格指示都跟随回合状态。
+            boolean working = running;
             label = seconds < 60 ? working ? ui.t("Working for {seconds}s", "seconds", seconds)
                     : ui.t("Worked for {seconds}s", "seconds", seconds)
                     : working ? ui.t("Working for {minutes}m {seconds}s", "minutes", seconds / 60, "seconds", seconds % 60)

@@ -2,13 +2,14 @@ import type { TranscriptPart, Turn } from "./types";
 import type { Translator } from "./i18n";
 export { turnExchanges, exchangeFiles } from "./turn-exchanges.js";
 
-export function turnWorkLabel(turn: Turn, t: Translator, now: number, answered = false) {
+export function turnWorkLabel(turn: Turn, t: Translator, now: number, _answered = false) {
   const running = turn.status === "running";
   if (running && turn.compacting) return t("Compacting context…");
   if (!running && turn.status === "stopped") return t("Stopped");
   if (!running && (!turn.started_at || !turn.finished_at)) return t("Completed");
   const seconds = Math.max(0, Math.round(((running ? now : turn.finished_at!) - turn.started_at) / 1000));
-  const working = running && !answered;
+  // 阶段性答复不代表回合结束，工作文案与九格指示都跟随服务端状态。
+  const working = running;
   return seconds < 60
     ? t(working ? "Working for {seconds}s" : "Worked for {seconds}s", { seconds })
     : t(working ? "Working for {minutes}m {seconds}s" : "Worked for {minutes}m {seconds}s", {

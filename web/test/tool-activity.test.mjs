@@ -260,10 +260,20 @@ test("compaction is only a live work label, never a historical status", () => {
   assert.equal(turnWorkLabel(turn, t, 6000), "Compacting context…");
   assert.equal(turnWorkLabel(turn, t, 6000, true), "Compacting context…");
   assert.equal(turnWorkLabel({ ...turn, compacting: false }, t, 6000), "Working for 5s");
-  assert.equal(turnWorkLabel({ ...turn, compacting: false }, t, 62000, true), "Worked for 1m 1s");
+  assert.equal(turnWorkLabel({ ...turn, compacting: false }, t, 62000, true), "Working for 1m 1s");
   for (const status of ["completed", "stopped", "failed", "interrupted"]) {
     assert.doesNotMatch(turnWorkLabel({ ...turn, status, finished_at: 6000 }, t, 9000), /Compacting/);
   }
+});
+
+test("partial answers keep the work label live until the turn finishes", () => {
+  const turn = { status: "running", started_at: 1000 };
+  for (const answered of [false, true]) {
+    assert.equal(turnWorkLabel(turn, t, 6000, answered), "Working for 5s");
+    assert.equal(turnWorkLabel(turn, t, 62000, answered), "Working for 1m 1s");
+  }
+  assert.equal(turnWorkLabel({ ...turn, status: "completed", finished_at: 6000 }, t, 62000, true), "Worked for 5s");
+  assert.equal(turnWorkLabel({ ...turn, status: "stopped" }, t, 62000, true), "Stopped");
 });
 
 test("thinking summaries keep their icon and full Markdown in a compact preview", () => {
