@@ -104,6 +104,7 @@ func (s *Service) updateAdminSettings(ctx context.Context, identity authIdentity
 		}
 		settings.RelayEgressOrigin = current.RelayEgressOrigin
 		settings.normalizeRelayEgressOrigin()
+		settings.DSHMCPBridgeEnabled = current.DSHMCPBridgeEnabled
 		body, _ := json.Marshal(settings)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES('server',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(body)); err != nil {
 			return err

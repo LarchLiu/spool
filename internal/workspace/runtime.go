@@ -221,15 +221,25 @@ func (s *Service) applyRuntimeSettingsLocked(settings Settings) {
 		return
 	}
 	s.applyAgentIdleMinutesLocked(settings.IdleMinutes)
-	s.activeSettings.ADBBridgeEnabled, s.activeSettings.ASREnabled = settings.ADBBridgeEnabled, settings.ASREnabled
+	s.activeSettings.ADBBridgeEnabled, s.activeSettings.ASREnabled, s.activeSettings.DSHMCPBridgeEnabled = settings.ADBBridgeEnabled, settings.ASREnabled, settings.DSHMCPBridgeEnabled
 	s.app.configMu.Lock()
 	s.app.settings.ASREnabled = settings.ASREnabled
+	s.app.settings.DSHMCPBridgeEnabled = settings.DSHMCPBridgeEnabled
 	s.app.configMu.Unlock()
+	s.runner.ConfigureDSHMCPBridge(settings.DSHMCPBridgeEnabled)
 	s.app.setADBBridgeEnabled(settings.ADBBridgeEnabled)
 	if s.asr != nil {
 		s.asr.SetEnabled(settings.ASREnabled)
 		s.Store.changes.publish(changeASR)
 	}
+}
+
+// SetDSHMCPBridgeEnabled 是管理员显式切换 DSH session-scoped MCP 桥接的本地管理入口。
+func (s *Service) SetDSHMCPBridgeEnabled(enabled bool) error {
+	return s.updateSettingsWithOptions(func(settings *Settings) error {
+		settings.DSHMCPBridgeEnabled = enabled
+		return nil
+	}, nil, saveSettingsOptions{dshMCPBridgeSet: true})
 }
 
 func (s *Service) applyAgentIdleMinutesLocked(minutes int) {
@@ -299,6 +309,7 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 			runner.ConfigureDSH(info.Executable, "")
 		}
 	}
+	runner.ConfigureDSHMCPBridge(settings.DSHMCPBridgeEnabled)
 	runner.SetIdleTimeout(time.Duration(settings.IdleMinutes) * time.Minute)
 	app := NewApp(s.Store, runner, "", "")
 	// Refresh DSH through the service-owned Host, never a second same-home process.

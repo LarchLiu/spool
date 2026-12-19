@@ -93,6 +93,7 @@ type Settings struct {
 	RemoteDesktopEnabled bool   `json:"remote_desktop_enabled"`
 	ADBBridgeEnabled     bool   `json:"adb_bridge_enabled"`
 	ASREnabled           bool   `json:"asr_enabled"`
+	DSHMCPBridgeEnabled  bool   `json:"dsh_mcp_bridge_enabled,omitempty"`
 	RelayEnabled         bool   `json:"relay_enabled"`
 	RelayWebEnabled      bool   `json:"relay_web_enabled"`
 	RelayEgressOrigin    string `json:"relay_egress_origin,omitempty"`
@@ -198,11 +199,16 @@ func readSettings(query func(string, ...any) *sql.Row) (Settings, error) {
 	v.normalizeRelayEgressOrigin()
 	return v, err
 }
-func (s *Store) SaveSettings(v Settings) error {
-	return s.saveSettings(v, false)
+type saveSettingsOptions struct {
+	relayEgressSet  bool
+	dshMCPBridgeSet bool
 }
 
-func (s *Store) saveSettings(v Settings, relayEgressSet bool) error {
+func (s *Store) SaveSettings(v Settings) error {
+	return s.saveSettings(v, saveSettingsOptions{})
+}
+
+func (s *Store) saveSettings(v Settings, opts saveSettingsOptions) error {
 	var err error
 	v, err = normalizeSettings(v)
 	if err != nil {
@@ -211,14 +217,20 @@ func (s *Store) saveSettings(v Settings, relayEgressSet bool) error {
 	// Keep persistence and the live cache target ordered across concurrent saves.
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
-	if !relayEgressSet {
-		// A generic writer cannot replace consent. Use the setting persisted
-		// under this lock, not the copy supplied by a potentially stale form.
+	if !opts.relayEgressSet || !opts.dshMCPBridgeSet {
+		// Generic writers cannot replace explicit consent or administrator-only
+		// bridge opt-ins. Use the setting persisted under this lock, not a copy
+		// supplied by a potentially stale full-replacement form or older client.
 		previous, err := s.Settings()
 		if err != nil {
 			return err
 		}
-		v.RelayEgressOrigin = previous.RelayEgressOrigin
+		if !opts.relayEgressSet {
+			v.RelayEgressOrigin = previous.RelayEgressOrigin
+		}
+		if !opts.dshMCPBridgeSet {
+			v.DSHMCPBridgeEnabled = previous.DSHMCPBridgeEnabled
+		}
 	}
 	v.normalizeRelayEgressOrigin()
 	return s.saveSettingsLocked(v)

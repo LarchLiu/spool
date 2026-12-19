@@ -130,14 +130,16 @@ func dshRootSession(origin, parent string) bool { return origin == "" && parent 
 // 元数据操作在连接 generation 失效后不重新连接，也不重放请求。
 func (r *DSHRunner) metadataHostCheck(h *dshHost) func(context.Context) error {
 	r.mu.Lock()
-	binary, home, client := r.binary, r.home, h.client
+	binary, home, mcpBridge, client := r.binary, r.home, r.mcpBridgeEnabled, h.client
 	r.mu.Unlock()
 	return func(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		r.mu.Lock()
-		current := !r.closed && r.host == h && h.client == client && r.binary == binary && r.home == home && r.hostHome == home
+		current := !r.closed && r.host == h && h.client == client &&
+			r.binary == binary && r.home == home && r.hostHome == home &&
+			r.mcpBridgeEnabled == mcpBridge && r.hostMCPBridge == mcpBridge
 		r.mu.Unlock()
 		if !current || client.ctx.Err() != nil || !filepath.IsAbs(h.home) {
 			return errors.New("DSH metadata source generation changed; operation was not replayed")

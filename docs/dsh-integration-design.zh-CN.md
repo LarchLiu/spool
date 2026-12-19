@@ -271,7 +271,13 @@ CUA 的默认 30 秒审批超时属于挂载 `ui-cua` 的 Web／Desktop 组合�
 
 rc.3 的 `mcpManager.watch/restart/probe` 是 Remote；`mcpManager.register` 是宿主插件 API，**没有据此可直接调用的 HTTP register 端点**。默认 manager 属于 Host，不能把某个 chat 选中的资源写入全局配置，导致其他 session 获得其工具或凭据。
 
-后续方案可研究受控的 session scope 装配：由管理员明确启用、固定版本的桥接组件为单个 Agent 安装 MCP，Go 只传入已验证的资源描述和短期身份。是否需要插件、preset 或额外 Remote 必须另行设计和授权，不属于当前启动流程，也不冒充 DSH 原生接口。在安装方式、session scope 生命周期及受限通信验收前，Library／Code Mode 保持关闭，选中资源发送前明确拒绝。以下要求仅适用于该后续工作。
+**批次 3 已落地的 session-scoped MCP 桥接基础契约**（默认关闭，仅由管理员持久化设置 `Settings.DSHMCPBridgeEnabled` / `dsh_mcp_bridge_enabled` 显式启用，基础文本与普通命令完全不依赖该桥接）：
+
+- **固定版本嵌入式装配与零全局修改**：嵌入式资产位于 `internal/agent/dshbridge/`（`package.json` 固定 `@spool/dsh-mcp-bridge` `0.3.0-rc.3-bridge.1` 且 `engines.dsh: "0.3.0-rc.3"`，`bridge.patch.yml` 插入 `./index.mjs`）。启用后，`startDSHHost` 在每 Host 专属 `0700` 临时目录释放资产，并通过 launcher 选项 `dsh --profile web --patch <temp>/bridge.patch.yml --no-open ...` 只读叠加载入，**绝不写入或修改用户 `$DSH_HOME/cordis.patch.yml` 或 `$DSH_HOME/profiles/web/cordis.patch.yml`**；Host 退出时自动删除该临时目录。未启用时零 `--patch`、零密钥注入。
+- **单一受限 loopback 控制端点与双向鉴权**：桥接插件通过 `ctx.webServer.register({ kind: 'exact', path: '/api/spool/mcp-bridge', auth: 'required' })` 暴露显式 `POST` 控制面（不冒充 DSH 原生 Typert Remote 接口），同时强制 `peer.principal.kind === 'owner'`（复用 Host Cookie 鉴权）与恒定时间比对 `X-Spool-Bridge-Secret`（每 Host 启动时由 `crypto/rand` 生成 32 字节密钥通过 `SPOOL_DSH_MCP_BRIDGE_SECRET` 注入，桥接模块加载时捕获到闭包并立即从 `process.env` 擦除，防止任何 bash／stdio 子进程继承）。Host 连接后执行强握手校验（固定名称、版本、协议 `1`、`dshRuntimeVersion == "0.3.0-rc.3"` 及受支持 transport `streamable-http`／`stdio`），不匹配即 fail-closed 回收 Host。
+- **同图解析、Agent-Scoped 挂载与内存短期凭据脱敏**：插件通过 `createRequire(ctx.get('profileContext').installAnchor)` 解析宿主同一模块图中的 `@deepseek-ai/dsh-mcp-client`（`McpClientHost`），对每个挂载项在 `agent.ctx.isolate('credentials').isolate('mcpClientHost')` 下建立专属容器 fiber，注入仅存活于内存的 `CredentialProvider`，将全部非空 `headers`／`env` 值替换为 `${credential:SPOOL_SECRET_<随机hex>}` 并开启 `expandTemplates: true` 与 `failOnStartupError: true`。借助上游 `dsh-scope` 的 `ScopedLayers` 与 `McpTemplateBinding`，实现同 Host 多会话强隔离（含相同 `serverName` 不冲突、`eager` 与 `on-demand` `load_tools` 按 session 隔离）以及诊断与错误自动 `[redacted]` 脱敏；拒绝 `origin === 'subagent'` 及一切非空 `origin`／`parentSession` 的非 root 会话直接路由。
+- **生命周期、空闲替换、失败回滚与清理确认**：Go 侧按 `ReuseKey()`（覆盖 `serverName`、`transport`、端点、`toolLoading`、`ResourceRevision`、`CredentialRevision` 及配置指纹的 SHA-256 摘要，不含明文）驱动 `sync`／`status`／`unmount`。`sync` 严格要求目标 session 空闲（运行中返回 `session_busy`），先卸载变更或移除项并校验 `closeConfirmed === true && cleanupError === undefined`（未确认则返回 `cleanup_unverified` 阻断后续挂载）；任一新增项挂载失败即回滚本轮全部新增挂载、零残留且不静默省略。`agent/disposed` 与插件卸载自动清理内存凭据表与连接；原生 `session/fork` 与 Host 重启 `resume` 均不隐式继承旧挂载，须显式重装。
+- **批次 3 产品门控边界**：批次 3 仅交付桥接基础设施，`validateDSHRequest`、`validateDSHInput` 与 `allowsAgentCodeMode` 对普通聊天的内置 MCP／Code Mode 与 Library MCP／Skills 拒绝防线全部保持开启，留待批次 4A／4B 按能力域逐项开放。以下要求适用于批次 4A／4B 及后续接入：
 
 - 复用 Spool 生产 capability dispatcher、schema、grants 与审批；DSH 不另建业务授权。
 - grant 绑定真实用户／项目／chat／turn，提交前复核，接受执行才激活，终态／停止／来源失效后撤销。child 仅获得可证明属于当前授权工作的范围，不能共享可变 grant。
@@ -384,6 +390,17 @@ Android 的本地模型／思考选择与自动准备流程通过 API 26／35 �
 - Web／Desktop：`api.test.mjs`、`dsh-commands.test.mjs`、`dsh-goal.test.mjs`、`slash-commands.test.mjs`、`i18n.test.mjs` 共 50 例通过；`bun run --bun --cwd web check` 与 `make web` 生成前端通过（Desktop／Web/PWA 共享同一构建产物）。
 - Android：`android/transport` 全量 `go test` 与 `go vet` 通过；`sync-web-ui.mjs --check`（171 项共享资产，三语译文对齐）通过；API 26／35 上 `MainActivityDSHCommandsTest` 与 `MainActivityGoalTest` 共 86 例通过，覆盖 `/plan` 短控制／消息分流、`/plan off` 拒绝附件与带图片／文件附件走 multipart `/api/chats/{id}/messages` 上传。
 - 未在此批验收：真实浏览器 Chrome smoke、真实 Desktop 原生包装运行、Android 真机／APK 构建与安装、外部真实模型端到端；未替换或重启运行中的用户服务。`/export` 与依赖门控的 `/timeline` 仍未开放。
+
+2026-12-19 批次 3（DSH Session-Scoped MCP 桥接基础）验证范围：
+- Go：`internal/agent` 与 `internal/workspace` 两包无过滤普通测试及 `go vet` 全部通过；两包 `TestDSHMCPBridge` 定向 `-race`（含真实安装包端到端）通过。Fake Host 与单元测试覆盖默认关闭零 `--patch`、握手版本／协议不匹配 fail-closed、`ReuseKey` 稳定性与零明文摘要、并发 `sync`/`status` 竞态、`cleanup_unverified` 门控、Host 关闭临时目录零残留、管理员持久化设置 `Settings.DSHMCPBridgeEnabled`（关闭时默认 JSON 省略）向 `DSHRunner` 实时同步，以及 `validateDSHRequest`／`validateDSHInput`／`allowsAgentCodeMode` 既有普通聊天拒绝门控保持不变。
+- 真实 rc.3：使用本机 `/Users/alex/.local/bin/dsh`（`0.3.0-rc.3`）在隔离 `$DSH_HOME`／`XDG_CONFIG_HOME`／cwd 与本地 loopback SSE 模型 fixture、受控 Streamable HTTP MCP 与 Bun stdio MCP 测试服务器中运行 `TestDSHMCPBridgeInstalledE2E`（Agent）与 `TestDSHMCPBridgeProductionAgentMCPRuntimeAndRevocation`（Workspace，含 `-race`），验证：
+  - 双向鉴权（错 secret 403、无 owner Cookie 401/403）与固定版本握手；
+  - 同 Host 下 A／B 双 Session 强隔离（含同 `serverName` 不冲突、`eager` 与 `on-demand` `mcp__<server>__load_tools` 动态加载、`stdio` 环境变量隔离且确认子进程未继承 `SPOOL_DSH_MCP_BRIDGE_SECRET`、各自独立 Bearer token）；
+  - 幂等复用、运行中 `session_busy` 拒绝、`CredentialRevision` 变更空闲替换、卸载 `CloseConfirmed: true` 收敛且互不影响；
+  - 与 Spool 生产 `agentMCPRuntime` (`/mcp`) 真实对接握手并拉取 `search`/`execute` 工具，撤销 grant 后旧 token 立即被生产端点拒绝且桥接卸载确认关闭；
+  - 挂载包含不可达服务时整次失败回滚零残留且错误脱敏不含 secret；原生 `session/fork` 与 Host 重启 `resume` 不隐式继承旧挂载；
+  - `$DSH_HOME/cordis.patch.yml` 未创建且 profile `cordis.patch.yml` 未被桥接修改；递归扫描隔离 `$DSH_HOME` 下全部原生持久化文件确认所有高熵 Bearer token、stdio secret 与桥接 secret 零出现。
+- 未在此批验收：外部真实模型端到端、批次 4A 产品级内置 MCP／Code Mode 开放与批次 4B Library MCP／Skills 开放（均保留既有拒绝门控）；未替换运行中的用户服务。
 
 遵循 [AGENTS.md](../AGENTS.md) 的 scoped 检查与临时目录规则：Go 先测受影响包并 vet，连接／进程／共享状态变更加相关 race；前端选相关测试文件并 type check；Android、浏览器和 Desktop 包装仅按影响运行。业务边界矩阵调用生产 dispatcher，不每项新建 guest；browser smoke 保持短流程。
 

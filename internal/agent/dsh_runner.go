@@ -19,7 +19,9 @@ type DSHRunner struct {
 	gate                 sync.Mutex
 	mu                   sync.Mutex
 	binary, home         string
+	mcpBridgeEnabled     bool
 	hostBinary, hostHome string
+	hostMCPBridge        bool
 	host                 *dshHost
 	refs                 int
 	idle                 time.Duration
@@ -27,6 +29,8 @@ type DSHRunner struct {
 	closed               bool
 	chats                map[string]*dshChat
 	sessions             map[string]string
+	bridgeBusy           map[string]int
+	bridgeCleanupErr     map[string]error
 	wg                   sync.WaitGroup
 	operations           sync.WaitGroup
 	connection           context.Context
@@ -47,7 +51,13 @@ type dshChat struct {
 }
 
 func NewDSHRunner() *DSHRunner {
-	return &DSHRunner{idle: defaultAgentIdleTimeout, chats: map[string]*dshChat{}, sessions: map[string]string{}}
+	return &DSHRunner{
+		idle:             defaultAgentIdleTimeout,
+		chats:            map[string]*dshChat{},
+		sessions:         map[string]string{},
+		bridgeBusy:       map[string]int{},
+		bridgeCleanupErr: map[string]error{},
+	}
 }
 func (r *DSHRunner) ConfigureDSH(binary, home string) {
 	r.mu.Lock()
@@ -114,7 +124,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 			r.operations.Done()
 		}
 	}()
-	binary, home := r.binary, r.home
+	binary, home, mcpBridge := r.binary, r.home, r.mcpBridgeEnabled
 	h := r.host
 	refs := r.refs
 	if r.timer != nil {
@@ -126,7 +136,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if h != nil && (resolved != r.hostBinary || home != r.hostHome) {
+	if h != nil && (resolved != r.hostBinary || home != r.hostHome || mcpBridge != r.hostMCPBridge) {
 		if refs != 0 {
 			return nil, nil, errors.New("DSH configuration changed while the host is in use")
 		}
@@ -136,6 +146,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 		h = nil
 		r.mu.Lock()
 		r.host = nil
+		r.clearBridgeCleanupStateLocked()
 		r.mu.Unlock()
 	}
 	if h != nil {
@@ -150,6 +161,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 			h = nil
 			r.mu.Lock()
 			r.host = nil
+			r.clearBridgeCleanupStateLocked()
 			r.mu.Unlock()
 		default:
 		}
@@ -162,12 +174,12 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 		if version != "0.3.0-rc.3" {
 			return nil, nil, fmt.Errorf("DSH version %s has not been verified for native integration", version)
 		}
-		h, err = startDSHHost(ctx, resolved, home)
+		h, err = startDSHHost(ctx, resolved, home, mcpBridge)
 		if err != nil {
 			if h != nil {
 				cleanupErr := h.Close()
 				r.mu.Lock()
-				r.host, r.hostBinary, r.hostHome = h, resolved, home
+				r.host, r.hostBinary, r.hostHome, r.hostMCPBridge = h, resolved, home, mcpBridge
 				r.cleanupErr = errors.Join(err, cleanupErr)
 				r.mu.Unlock()
 			}
@@ -199,7 +211,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 		r.commandCatalog = nil
 	}
 	r.connection = h.client.ctx
-	r.hostBinary, r.hostHome = resolved, home
+	r.hostBinary, r.hostHome, r.hostMCPBridge = resolved, home, mcpBridge
 	r.refs++
 	r.mu.Unlock()
 	var once sync.Once
@@ -236,6 +248,10 @@ func (r *DSHRunner) retire(h *dshHost) {
 	if err := h.Close(); err != nil {
 		r.mu.Lock()
 		r.cleanupErr = err
+		r.mu.Unlock()
+	} else {
+		r.mu.Lock()
+		r.clearBridgeCleanupStateLocked()
 		r.mu.Unlock()
 	}
 }
@@ -336,6 +352,17 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 	if chat.cleanupErr != nil {
 		return nil, nil, nil, chat.cleanupErr
 	}
+	for _, sid := range []string{q.NativeSessionID, chat.session} {
+		if sid == "" {
+			continue
+		}
+		if err := r.bridgeCleanupErr[sid]; err != nil {
+			return nil, nil, nil, err
+		}
+		if r.bridgeBusy[sid] > 0 {
+			return nil, nil, nil, errors.New("DSH session MCP bridge operation is in progress")
+		}
+	}
 	callCtx, cancel := context.WithCancel(ctx)
 	chat.busy = true
 	chat.cancel = cancel
@@ -363,6 +390,12 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 func (r *DSHRunner) bind(q AgentRequest, chat *dshChat, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.bridgeCleanupErr[id]; err != nil {
+		return err
+	}
+	if r.bridgeBusy[id] > 0 {
+		return errors.New("DSH session MCP bridge operation is in progress")
+	}
 	if owner := r.sessions[id]; owner != "" && owner != q.ChatID {
 		return errors.New("DSH session is active in another chat")
 	}

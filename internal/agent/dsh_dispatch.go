@@ -11,6 +11,41 @@ func (r *Runner) ConfigureDSH(binary, home string) {
 		r.DSH.ConfigureDSH(binary, home)
 	}
 }
+func (r *Runner) ConfigureDSHMCPBridge(enabled bool) {
+	if r.DSH != nil {
+		r.DSH.ConfigureDSHMCPBridge(enabled)
+	}
+}
+func (r *Runner) DSHMCPBridgeEnabled() bool {
+	if r.DSH == nil {
+		return false
+	}
+	return r.DSH.DSHMCPBridgeEnabled()
+}
+func (r *Runner) DSHMCPBridgeStatus(ctx context.Context) (DSHMCPBridgeInfo, error) {
+	if r.DSH == nil {
+		return DSHMCPBridgeInfo{}, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.DSHMCPBridgeStatus(ctx)
+}
+func (r *Runner) DSHSyncSessionMCPs(ctx context.Context, sessionID string, specs []DSHMCPServerSpec) (DSHMCPBridgeSyncResult, error) {
+	if r.DSH == nil {
+		return DSHMCPBridgeSyncResult{}, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.DSHSyncSessionMCPs(ctx, sessionID, specs)
+}
+func (r *Runner) DSHSessionMCPStatus(ctx context.Context, sessionID string) (DSHMCPSessionStatus, error) {
+	if r.DSH == nil {
+		return DSHMCPSessionStatus{}, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.DSHSessionMCPStatus(ctx, sessionID)
+}
+func (r *Runner) DSHUnmountSessionMCPs(ctx context.Context, sessionID string, force bool) (DSHMCPBridgeUnmountResult, error) {
+	if r.DSH == nil {
+		return DSHMCPBridgeUnmountResult{}, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.DSHUnmountSessionMCPs(ctx, sessionID, force)
+}
 func (r *Runner) DSHPrepare(ctx context.Context, q AgentRequest) (*chatmodel.AgentState, error) {
 	if r.DSH == nil {
 		return nil, errors.New("DSH adapter is unavailable")

@@ -22,17 +22,34 @@ var dshStartupURL = regexp.MustCompile(`http://127\.0\.0\.1:[0-9]+/[^\s\x1b]*`)
 var dshVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$`)
 
 type dshHost struct {
-	cmd        *exec.Cmd
-	control    agentProcessControl
-	done       chan struct{}
-	startup    *url.URL // 含 token，只留在服务端内存，不写诊断。
-	client     *dshClient
-	clientID   string
-	home       string // 同一 Host 的启动环境与 OS home 解析出的 DSH 存储根，仅供服务端使用。
-	once       sync.Once
-	closeErr   error
-	eventsDone chan struct{}
-	outputDone chan struct{}
+	cmd           *exec.Cmd
+	control       agentProcessControl
+	done          chan struct{}
+	startup       *url.URL // 含 token，只留在服务端内存，不写诊断。
+	client        *dshClient
+	clientID      string
+	home          string // 同一 Host 的启动环境与 OS home 解析出的 DSH 存储根，仅供服务端使用。
+	bridgeMu      sync.RWMutex
+	bridgeEnabled bool
+	bridgeDir     string
+	bridgeSecret  string
+	bridgeInfo    DSHMCPBridgeInfo
+	once          sync.Once
+	closeErr      error
+	eventsDone    chan struct{}
+	outputDone    chan struct{}
+}
+
+func stripEnvVar(env []string, name string) []string {
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(key, name) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
 }
 
 func dshCommand(ctx context.Context, binary, home string, args ...string) *exec.Cmd {
@@ -68,34 +85,72 @@ func dshBinary(override string) (string, error) {
 
 // startDSHHost 在启动失败且无法确认清理完成时同时返回 Host 和错误。
 // 调用者必须保留该 Host，并在清理失败解决前阻止使用同一 home 再次启动。
-func startDSHHost(ctx context.Context, binary, home string) (*dshHost, error) {
+func startDSHHost(ctx context.Context, binary, home string, enableMCPBridge bool) (*dshHost, error) {
+	args := append([]string(nil), dshHostArgs...)
+	var bridgeAssets *dshBridgeAssets
+	if enableMCPBridge {
+		var err error
+		bridgeAssets, err = prepareDSHBridgeAssets()
+		if err != nil {
+			return nil, err
+		}
+		// --patch 是 DSH launcher 选项，必须位于 web app 参数（--no-open 等）之前。
+		if len(args) >= 2 && args[0] == "--profile" {
+			args = append([]string{args[0], args[1], "--patch", bridgeAssets.patchPath}, args[2:]...)
+		} else {
+			args = append([]string{"--patch", bridgeAssets.patchPath}, args...)
+		}
+	}
+	cleanupAssets := func() {
+		if bridgeAssets != nil {
+			_ = os.RemoveAll(bridgeAssets.dir)
+		}
+	}
 	// 进程寿命由共享 Host 管理，启动请求结束不能终止其他聊天。
-	cmd := dshCommand(context.Background(), binary, home, dshHostArgs...)
+	cmd := dshCommand(context.Background(), binary, home, args...)
 	// 固定启动目录与实际继承环境，后续相对 DSH_HOME 解析不受进程状态变化影响。
 	var err error
 	cmd.Dir, err = os.Getwd()
 	if err != nil {
+		cleanupAssets()
 		return nil, errors.New("DSH host working directory is unavailable")
 	}
-	cmd.Env = cmd.Environ()
+	cmd.Env = stripEnvVar(cmd.Environ(), dshBridgeSecretEnv)
+	if bridgeAssets != nil {
+		cmd.Env = append(cmd.Env, dshBridgeSecretEnv+"="+bridgeAssets.secret)
+	}
 	cmd.WaitDelay = 2 * time.Second
 	control, err := configureDSHCommand(cmd)
 	if err != nil {
+		cleanupAssets()
 		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		cleanupAssets()
 		return nil, errors.Join(err, control.stop())
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		_ = stdout.Close()
+		cleanupAssets()
 		return nil, errors.Join(err, control.stop())
 	}
-	h := &dshHost{cmd: cmd, control: control, done: make(chan struct{}), outputDone: make(chan struct{})}
+	h := &dshHost{
+		cmd:           cmd,
+		control:       control,
+		done:          make(chan struct{}),
+		outputDone:    make(chan struct{}),
+		bridgeEnabled: enableMCPBridge,
+	}
+	if bridgeAssets != nil {
+		h.bridgeDir = bridgeAssets.dir
+		h.bridgeSecret = bridgeAssets.secret
+	}
 	if err = cmd.Start(); err != nil {
 		_ = stdout.Close()
 		_ = stderr.Close()
+		cleanupAssets()
 		return nil, errors.Join(errors.New("DSH host failed to start"), control.stop())
 	}
 	ready := make(chan *url.URL, 1)
@@ -183,6 +238,14 @@ func (h *dshHost) connect(ctx context.Context) (*dshStream, error) {
 	}
 	h.client, h.clientID = client, ready.ClientID
 	h.home = dshAttachmentHome(h.cmd, ready.Host.Home)
+	if h.bridgeEnabled {
+		if err = h.handshakeBridge(ctx); err != nil {
+			events.close()
+			client.Close()
+			h.client, h.clientID = nil, ""
+			return nil, err
+		}
+	}
 	return events, nil
 }
 
@@ -249,10 +312,28 @@ func (h *dshHost) Close() error {
 			timer.Stop()
 		}
 		h.closeErr = h.control.stop()
+		confirmedExit := false
 		select {
 		case <-h.done:
+			confirmedExit = true
 		case <-time.After(5 * time.Second):
 			h.closeErr = errors.Join(h.closeErr, errors.New("DSH host cleanup is unverified"))
+		}
+		h.bridgeMu.Lock()
+		bridgeDir := h.bridgeDir
+		h.bridgeDir = ""
+		h.bridgeSecret = ""
+		h.bridgeMu.Unlock()
+		if bridgeDir != "" {
+			if confirmedExit {
+				_ = os.RemoveAll(bridgeDir)
+			} else {
+				done := h.done
+				go func() {
+					<-done
+					_ = os.RemoveAll(bridgeDir)
+				}()
+			}
 		}
 	})
 	return h.closeErr

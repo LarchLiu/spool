@@ -70,6 +70,10 @@ func (next *Settings) setRelayEgress(enabled bool) error {
 }
 
 func (s *Service) updateSettings(edit, consent func(*Settings) error) error {
+	return s.updateSettingsWithOptions(edit, consent, saveSettingsOptions{relayEgressSet: consent != nil})
+}
+
+func (s *Service) updateSettingsWithOptions(edit, consent func(*Settings) error, opts saveSettingsOptions) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -89,8 +93,9 @@ func (s *Service) updateSettings(edit, consent func(*Settings) error) error {
 		if err := consent(&next); err != nil {
 			return err
 		}
+		opts.relayEgressSet = true
 	}
-	return s.saveSettingsAgainstLocked(next, previous, consent != nil)
+	return s.saveSettingsAgainstLocked(next, previous, opts)
 }
 
 func (s *Service) saveSettingsLocked(settings Settings) error {
@@ -98,12 +103,12 @@ func (s *Service) saveSettingsLocked(settings Settings) error {
 	if err != nil {
 		return err
 	}
-	return s.saveSettingsAgainstLocked(settings, previous, false)
+	return s.saveSettingsAgainstLocked(settings, previous, saveSettingsOptions{})
 }
 
-func (s *Service) saveSettingsAgainstLocked(settings, previous Settings, relayEgressSet bool) error {
+func (s *Service) saveSettingsAgainstLocked(settings, previous Settings, opts saveSettingsOptions) error {
 	return s.saveSettingsUsingLocked(settings, previous, func(next Settings) error {
-		return s.Store.saveSettings(next, relayEgressSet)
+		return s.Store.saveSettings(next, opts)
 	})
 }
 
