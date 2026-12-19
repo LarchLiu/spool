@@ -187,8 +187,19 @@ func TestClaudeMonitorKeepsSessionRunningUntilFollowup(t *testing.T) {
 	}
 	a := NewApp(s, runner, "", "")
 	t.Cleanup(func() { _ = a.Close() })
-	seenFollowup := false
+	seenProgress, seenFollowup := false, false
 	result, err := a.runTurn(t.Context(), chat.ID, "background-live", func(event agent.AgentEvent) error {
+		if event.Type == "delta" && event.Text == "Watching release" {
+			current, ok := s.Get(chat.ID)
+			if !ok || current.Status != chatmodel.StatusRunning {
+				t.Fatalf("progress answer prematurely completed the session: %+v", current)
+			}
+			snapshot := a.snapshot(current)
+			if len(snapshot.Turns) != 1 || snapshot.Turns[0].Status != chatmodel.StatusRunning || snapshot.Turns[0].FinishedAt != 0 {
+				t.Fatalf("background work lost its active turn: %+v", snapshot.Turns)
+			}
+			seenProgress = true
+		}
 		if event.Type != "delta" || event.Text != " Release passed" {
 			return nil
 		}
@@ -197,14 +208,22 @@ func TestClaudeMonitorKeepsSessionRunningUntilFollowup(t *testing.T) {
 			t.Fatal("session missing")
 		}
 		snapshot := a.snapshot(current)
-		if len(snapshot.Turns) != 1 || snapshot.Turns[0].Status != chatmodel.StatusRunning || snapshot.Turns[0].Reply != "Watching release Release passed" {
+		if len(snapshot.Turns) != 1 || snapshot.Turns[0].Status != chatmodel.StatusRunning || snapshot.Turns[0].FinishedAt != 0 || snapshot.Turns[0].Reply != "Watching release Release passed" {
 			t.Fatalf("monitor followup detached from running session: %+v", snapshot.Turns)
 		}
 		seenFollowup = true
 		return nil
 	})
-	if err != nil || !seenFollowup || result.Text != "Watching release Release passed" {
-		t.Fatalf("monitor ended before its followup: %+v followup=%v err=%v", result, seenFollowup, err)
+	if err != nil || !seenProgress || !seenFollowup || result.Text != "Watching release Release passed" {
+		t.Fatalf("monitor ended before its followup: %+v progress=%v followup=%v err=%v", result, seenProgress, seenFollowup, err)
+	}
+	current, ok := s.Get(chat.ID)
+	if !ok || current.Status != chatmodel.StatusCompleted {
+		t.Fatalf("settled native work did not complete the session: %+v", current)
+	}
+	snapshot := a.snapshot(current)
+	if len(snapshot.Turns) != 1 || snapshot.Turns[0].Status != chatmodel.StatusCompleted || snapshot.Turns[0].FinishedAt == 0 {
+		t.Fatalf("settled native work did not finish the original turn: %+v", snapshot.Turns)
 	}
 	result, err = a.runTurn(t.Context(), chat.ID, "next message", nil)
 	if err != nil || result.Text != "Hello world" {

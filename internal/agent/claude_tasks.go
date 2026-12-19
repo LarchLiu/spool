@@ -2,17 +2,8 @@ package agent
 
 import (
 	"strings"
-	"time"
 
 	chatmodel "spool/internal/model"
-)
-
-const (
-	// Without a live background snapshot, a child of a finished turn that
-	// reports nothing for this long has an unknown outcome.
-	claudeTaskSilence = 15 * time.Minute
-	// How long the turn answering a task notification has to show itself.
-	claudeFollowupGrace = 15 * time.Second
 )
 
 // Tool calls and task lifecycle notifications alias the same live task. No
@@ -24,9 +15,19 @@ type claudeTasks struct {
 	background   claudeBackground
 	runs         map[*liveTask]string // 每张卡片当前的 run_id
 	patched      map[*liveTask]bool   // 补丁已结算，但仍可接收该轮的通知报告
+	foreground   map[*liveTask]bool   // 明确标记为前台的子代理，主轮次结束后不再独立阻塞
 	pendingSteps []claudeStepEvent    // 身份尚未绑定的有限步骤
-	// When any task last reported; see abandon.
-	heard time.Time
+}
+
+func (tasks *claudeTasks) setForeground(task *liveTask, foreground bool) {
+	if foreground {
+		if tasks.foreground == nil {
+			tasks.foreground = map[*liveTask]bool{}
+		}
+		tasks.foreground[task] = true
+		return
+	}
+	delete(tasks.foreground, task)
 }
 
 func (tasks *claudeTasks) create(id, title string) *liveTask {
@@ -52,9 +53,25 @@ func (tasks *claudeTasks) running() bool {
 	return false
 }
 
-// Without an authoritative live snapshot, a lifecycle that stopped reporting
-// cannot hold its request open forever. Nothing said the work went wrong:
-// its outcome is unknown, not failed.
+// runningAfterTurn 判断所有已开始轮次结算后，是否仍有可独立继续运行的后台任务。
+// 快照模式下以 background_tasks_changed 为准；旧版无快照 CLI 中，明确标记为前台的子代理
+// 不会脱离已结束的所属轮次继续运行，避免缺失终态事件时永久阻塞请求。
+func (tasks *claudeTasks) runningAfterTurn() bool {
+	if len(tasks.background.live) > 0 {
+		return true
+	}
+	if tasks.background.snapshot {
+		return false
+	}
+	for _, task := range tasks.order {
+		if task.running() && !tasks.foreground[task] {
+			return true
+		}
+	}
+	return false
+}
+
+// 已确认没有活跃任务后，缺失终态的展示卡保留 unknown；不用于静默时撤销任务等待。
 func (tasks *claudeTasks) abandon(emit func(AgentEvent) error) error {
 	if !tasks.background.snapshot {
 		clear(tasks.background.live)
@@ -75,7 +92,7 @@ func (tasks *claudeTasks) bindRun(task *liveTask, id, runID string) {
 	if runID == "" {
 		return
 	}
-	if previous := tasks.runs[task]; previous != "" && runID > previous {
+	if previous := tasks.runs[task]; claudeRunNewer(runID, previous) {
 		fresh := newLiveTask(task.part.ID, task.part.Name)
 		fresh.description, fresh.last, fresh.revision = task.description, task.last, task.revision
 		fresh.progress.ID, fresh.progress.ParentID = id, task.progress.ParentID
@@ -120,15 +137,12 @@ func claudeTaskStatus(task *liveTask, status string) bool {
 func (tasks *claudeTasks) system(value map[string]any, emit func(AgentEvent) error) (bool, error) {
 	subtype, id, runID := stringValue(value["subtype"]), stringValue(value["task_id"]), stringValue(value["run_id"])
 	tasks.background.system(value)
-	if tasks.background.heard.After(tasks.heard) {
-		tasks.heard = tasks.background.heard
-	}
 	if subtype == "background_tasks_changed" {
-		tasks.heard = time.Now()
 		for id, runID := range tasks.background.live {
-			if task := tasks.tasks[id]; task != nil && (runID == "" || runID >= tasks.runs[task]) {
+			if task := tasks.tasks[id]; task != nil && (runID == "" || !claudeRunOlder(runID, tasks.runs[task])) {
 				tasks.bindRun(task, id, runID)
 				task.progress.Background = true
+				tasks.setForeground(task, false)
 				if err := emitTask(task, emit); err != nil {
 					return true, err
 				}
@@ -144,8 +158,10 @@ func (tasks *claudeTasks) system(value map[string]any, emit func(AgentEvent) err
 	if task == nil {
 		task = tasks.tools[parent]
 	}
-	if runID != "" && runID < tasks.runs[task] {
-		return true, nil
+	if task != nil && runID != "" {
+		if claudeRunOlder(runID, tasks.runs[task]) || subtype != "task_started" && tasks.runs[task] != "" && runID != tasks.runs[task] {
+			return true, nil
+		}
 	}
 	if task == nil {
 		// 非子代理后台任务只参与进程生命周期，不生成卡片。
@@ -156,7 +172,6 @@ func (tasks *claudeTasks) system(value map[string]any, emit func(AgentEvent) err
 		task = tasks.create(id, stringValue(value["description"]))
 	}
 	tasks.bindRun(task, id, runID)
-	tasks.heard = time.Now()
 	tasks.tasks[id] = task
 	if parent != "" {
 		tasks.tools[parent] = task
@@ -168,6 +183,7 @@ func (tasks *claudeTasks) system(value map[string]any, emit func(AgentEvent) err
 		if background, ok := patch["is_backgrounded"].(bool); ok {
 			_, listed := tasks.background.live[id]
 			task.progress.Background = listed || background
+			tasks.setForeground(task, !task.progress.Background)
 		}
 		if task.running() && claudeTaskStatus(task, stringValue(patch["status"])) {
 			if tasks.patched == nil {
@@ -188,9 +204,11 @@ func (tasks *claudeTasks) system(value map[string]any, emit func(AgentEvent) err
 	}
 	if background, ok := value["is_backgrounded"].(bool); ok {
 		task.progress.Background = background
+		tasks.setForeground(task, !background)
 	}
 	if _, listed := tasks.background.live[id]; listed {
 		task.progress.Background = true
+		tasks.setForeground(task, false)
 	}
 	if subtype == "task_notification" {
 		if !claudeTaskStatus(task, stringValue(value["status"])) {
@@ -238,13 +256,13 @@ func (tasks *claudeTasks) call(item map[string]any, parent string, emit func(Age
 	if task != nil {
 		return true, nil
 	}
-	tasks.heard = time.Now()
 	input, _ := item["input"].(map[string]any)
 	task = tasks.create(id, stringValue(input["description"]))
 	tasks.tools[id] = task
 	task.description = chatmodel.Clip(strings.TrimSpace(stringValue(input["prompt"])), 2000)
 	task.progress.AgentType = chatmodel.Clip(stringValue(input["subagent_type"]), 200)
 	task.progress.Background = input["run_in_background"] == true
+	tasks.setForeground(task, !task.progress.Background)
 	if p := tasks.tools[parent]; p != nil {
 		task.progress.ParentID = p.progress.ID
 	} else {
@@ -258,7 +276,6 @@ func (tasks *claudeTasks) result(item, record map[string]any, emit func(AgentEve
 	if task == nil {
 		return false, nil
 	}
-	tasks.heard = time.Now()
 	body, _ := record["toolUseResult"].(map[string]any)
 	if !tasks.matchesRun(task, stringValue(body["run_id"])) || !tasks.matchesRun(task, stringValue(record["run_id"])) {
 		return true, nil
@@ -273,6 +290,7 @@ func (tasks *claudeTasks) result(item, record map[string]any, emit func(AgentEve
 	}
 	if body["isAsync"] == true || body["status"] == "async_launched" {
 		task.progress.Background = true
+		tasks.setForeground(task, false)
 	}
 	if item["is_error"] == true {
 		task.status = chatmodel.ToolFailed
@@ -303,9 +321,6 @@ func (tasks *claudeTasks) nested(value map[string]any, parent string, emit func(
 		}
 		tasks.tools[parent] = task
 		tasks.replaySteps(task, agentID, parent)
-		if task.running() {
-			tasks.heard = time.Now()
-		}
 	}
 	message, _ := value["message"].(map[string]any)
 	blocks, _ := message["content"].([]any)

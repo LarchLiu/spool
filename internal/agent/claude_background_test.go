@@ -205,6 +205,7 @@ func TestClaudeBackgroundWaitStillAcceptsUserMessages(t *testing.T) {
 			t.Fatal("reply to new input abandoned background work")
 		default:
 		}
+		p.messages <- map[string]any{"type": "system", "subtype": "task_notification", "task_id": "monitor", "status": "completed", "skip_transcript": true}
 		p.messages <- map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}}
 		<-finished
 		if err := p.steerClaude(NewSteerID(), AgentRequest{Prompt: "Next turn"}); !errors.Is(err, ErrNoActiveTurn) {

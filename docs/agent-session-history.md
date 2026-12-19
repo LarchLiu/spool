@@ -164,10 +164,14 @@ process exit still stops local work; background tasks are not durable jobs.
 
 For CLIs that emit `background_tasks_changed`, each payload replaces the live
 task set. A live local task keeps the request open even without progress output;
-off-host work and ambient WebSocket monitors do not. A native idle signal can
-end the wait for a follow-up once all local work has settled. Older CLIs use
-lifecycle events and a silence limit when a task stops reporting; an unresolved
-subagent ends as `unknown`. Shells and monitors do not appear as subagent cards.
+off-host work and ambient WebSocket monitors do not. Older CLIs use lifecycle
+events without a silence deadline. A task completion that needs follow-up keeps
+the request running until its automatic reply has settled; a fixed grace period
+or an idle signal cannot acknowledge that reply. Notifications received during
+a reply remain pending for the next reply. Explicit ambient or `skip_transcript`
+notifications do not require follow-up. A retired task with a missing terminal
+edge may display `unknown`, but unknown is not evidence that active work has
+finished. Shells and monitors do not appear as subagent cards.
 
 Each submitted user message has a UUID. Spool uses lifecycle acknowledgements
 and UUIDs on output and results to tell earlier, automatic, and user turns

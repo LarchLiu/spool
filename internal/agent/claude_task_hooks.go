@@ -3,7 +3,6 @@ package agent
 import (
 	"encoding/json"
 	"strings"
-	"time"
 
 	chatmodel "spool/internal/model"
 )
@@ -153,9 +152,6 @@ func (tasks *claudeTasks) stepEvent(event claudeStepEvent, emit func(AgentEvent)
 func (tasks *claudeTasks) applyStep(task *liveTask, event claudeStepEvent) bool {
 	if !tasks.matchesRun(task, event.runID) || task.retiredTools[event.step.ID] {
 		return false
-	}
-	if task.running() {
-		tasks.heard = time.Now()
 	}
 	task.claudeToolStep(event.step, event.source)
 	return true

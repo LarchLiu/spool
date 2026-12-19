@@ -1,23 +1,16 @@
 package agent
 
-import "time"
-
 // 快照是本地后台工作是否仍存活的权威来源；旧版 CLI 只提供生命周期事件。
 type claudeBackground struct {
 	live     map[string]string // task_id → run_id
 	legacy   map[string]claudeBackgroundEdge
 	snapshot bool
-	heard    time.Time
 }
 
 type claudeBackgroundEdge struct {
 	runID      string
 	background bool
 	terminal   bool
-}
-
-func (background *claudeBackground) authoritativeLive() bool {
-	return background.snapshot && len(background.live) > 0
 }
 
 func claudeBlocksLocally(value map[string]any) bool {
@@ -56,7 +49,7 @@ func (background *claudeBackground) system(value map[string]any) {
 		return
 	}
 	edge, known := background.legacy[id]
-	if known && runID != "" && runID < edge.runID {
+	if known && runID != "" && claudeRunOlder(runID, edge.runID) {
 		return
 	}
 	switch subtype {
@@ -87,7 +80,6 @@ func (background *claudeBackground) system(value map[string]any) {
 	}
 	background.legacy[id] = edge
 	if edge.background && !edge.terminal {
-		background.heard = time.Now()
 		background.live[id] = edge.runID
 	} else {
 		delete(background.live, id)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	chatmodel "spool/internal/model"
@@ -17,14 +18,14 @@ func TestClaudeRejectedFollowupFinishesAfterBackgroundTask(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			id := NewSteerID()
-			// No turn answers this notification; the wait for one must end by itself.
-			p := &agentProcess{initialized: true, sessionID: NewSteerID(), permissionMode: chatmodel.DefaultPermissionMode("claude"), ctx: ctx, stdin: &approvalWriter{}, messages: make(chan map[string]any), taskWait: 20 * time.Millisecond}
+			// 本用例只验证插话被拒绝；后台通知明确不要求自动答复，不能靠超时结束。
+			p := &agentProcess{initialized: true, sessionID: NewSteerID(), permissionMode: chatmodel.DefaultPermissionMode("claude"), ctx: ctx, stdin: &approvalWriter{}, messages: make(chan map[string]any)}
 			p.queued = []map[string]any{
 				{"type": "system", "subtype": "task_started", "task_id": "child", "task_type": "local_agent", "is_backgrounded": true},
 				{"type": "assistant", "message": map[string]any{"id": "reply", "content": []any{map[string]any{"type": "text", "text": "Main report"}}}},
 				{"type": "result", "subtype": "success", "result": "Main report"},
 				{"type": "command_lifecycle", "command_uuid": id, "state": state},
-				{"type": "system", "subtype": "task_notification", "task_id": "child", "status": "completed", "summary": "Child done"},
+				{"type": "system", "subtype": "task_notification", "task_id": "child", "status": "completed", "summary": "Child done", "skip_transcript": true},
 			}
 			sent, rejected, childFinished := false, 0, false
 			result, err, reusable := p.runClaude(ctx, AgentRequest{Backend: "claude", Prompt: "Inspect project"}, func(event AgentEvent) error {
@@ -255,31 +256,27 @@ func TestClaudeBackgroundShellNotificationsAreNotSubagents(t *testing.T) {
 	}
 }
 
-func TestClaudeSilentChildCannotHoldFinishedTurnOpen(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	p := &agentProcess{initialized: true, sessionID: NewSteerID(), permissionMode: chatmodel.DefaultPermissionMode("claude"), ctx: ctx, stdin: &approvalWriter{}, messages: make(chan map[string]any), taskWait: 20 * time.Millisecond}
-	p.queued = []map[string]any{
-		{"type": "system", "subtype": "task_started", "task_id": "child", "task_type": "local_agent", "is_backgrounded": true},
-		{"type": "assistant", "message": map[string]any{"id": "reply", "content": []any{map[string]any{"type": "text", "text": "Main report"}}}},
-		{"type": "result", "subtype": "success", "result": "Main report"},
-	}
-	var last chatmodel.Part
-	result, err, reusable := p.runClaude(ctx, AgentRequest{Backend: "claude", Prompt: "Inspect project"}, func(event AgentEvent) error {
-		if event.Part != nil && event.Part.Native != nil && event.Part.Native.Task != nil {
-			last = *event.Part
+func TestClaudeSilentChildStaysActiveUntilCancelled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, finished, cancel := startClaudeCompletion(t, []map[string]any{
+			{"type": "system", "subtype": "task_started", "task_id": "child", "task_type": "local_agent", "is_backgrounded": true},
+			{"type": "assistant", "message": map[string]any{"id": "reply", "content": []any{map[string]any{"type": "text", "text": "Main report"}}}},
+			claudeReplyResult("", "Main report"),
+		})
+		time.Sleep(claudeTaskSilence + time.Minute)
+		assertClaudeCompletionPending(t, finished)
+		cancel()
+		result := <-finished
+		if !errors.Is(result.err, context.Canceled) || result.reusable || result.result.Text != "Main report" {
+			t.Fatalf("silent child did not preserve cancellation: %+v", result)
 		}
-		return nil
 	})
-	if err != nil || !reusable || result.Text != "Main report" || last.Native == nil || last.Native.Status != "unknown" {
-		t.Fatalf("silent child was not given up on as unknown: result=%+v task=%+v reusable=%v err=%v", result, last, reusable, err)
-	}
 }
 
 func TestClaudeTurnAnsweringTaskNotificationBelongsToItsRequest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	p := &agentProcess{initialized: true, sessionID: NewSteerID(), permissionMode: chatmodel.DefaultPermissionMode("claude"), ctx: ctx, stdin: &approvalWriter{}, messages: make(chan map[string]any, 8), taskWait: time.Second}
+	p := &agentProcess{initialized: true, sessionID: NewSteerID(), permissionMode: chatmodel.DefaultPermissionMode("claude"), ctx: ctx, stdin: &approvalWriter{}, messages: make(chan map[string]any, 8)}
 	p.queued = []map[string]any{
 		{"type": "system", "subtype": "task_started", "task_id": "child", "task_type": "local_agent", "is_backgrounded": true},
 		{"type": "assistant", "message": map[string]any{"id": "reply", "content": []any{map[string]any{"type": "text", "text": "Main report"}}}},

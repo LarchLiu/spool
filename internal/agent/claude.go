@@ -478,12 +478,13 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		}
 		return nil
 	}
-	// 任务通知可能先于主结果到达；宽限期从当前原生轮次结束后算起。
-	followupPending := false
-	var followupBy time.Time
-	silence, grace := claudeTaskSilence, claudeFollowupGrace
-	if p.taskWait > 0 {
-		silence, grace = p.taskWait, p.taskWait
+	var followups claudeFollowups
+	trackTask := func(id string) {
+		if task := tasks.tasks[id]; task != nil && task.progress.Background {
+			followups.track(id, tasks.runs[task])
+		} else if edge, known := tasks.background.legacy[id]; known && edge.background {
+			followups.track(id, edge.runID)
+		}
 	}
 	consumeTask := func(value map[string]any) (bool, error) {
 		// This also runs while approvals or command-settings responses are pending.
@@ -497,20 +498,45 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		}
 		// 生命周期消息也可能有父工具 ID，先于子消息处理。
 		if value["type"] == "system" {
-			hadBackground := len(tasks.background.live) > 0
+			previousBackground := tasks.background.live
+			for id, run := range previousBackground {
+				followups.track(id, run)
+			}
 			if handled, err := tasks.system(value, taskEmit); handled || err != nil {
 				if err != nil {
 					return true, err
 				}
-				subtype := stringValue(value["subtype"])
-				notification := subtype == "task_notification" && value["ambient"] != true && value["skip_transcript"] != true
+				for id, run := range tasks.background.live {
+					followups.track(id, run)
+				}
+				subtype, id, run := stringValue(value["subtype"]), stringValue(value["task_id"]), stringValue(value["run_id"])
+				trackTask(id)
+				notification := subtype == "task_notification" && claudeTaskTerminal(stringValue(value["status"]))
 				terminalPatch := subtype == "task_updated" && claudeTaskTerminal(nestedString(value, "patch", "status"))
-				if notification || terminalPatch || hadBackground && len(tasks.background.live) == 0 {
-					if turns.waiting() {
-						followupPending = true
-					} else {
-						followupBy = time.Now().Add(grace)
+				skip := value["ambient"] == true || value["skip_transcript"] == true || !claudeBlocksLocally(value)
+				if skip && id != "" && (subtype == "task_started" || notification || terminalPatch) {
+					// 快照模式下非子代理任务不建卡，必须先登记再标记无跟进，避免退场后误等待。
+					followups.track(id, run)
+					followups.complete(id, run, true)
+				}
+				if subtype == "background_tasks_changed" {
+					entries, _ := value["tasks"].([]any)
+					for _, entry := range entries {
+						task, _ := entry.(map[string]any)
+						if task["ambient"] == true || task["skip_transcript"] == true {
+							taskID, taskRun := stringValue(task["task_id"]), stringValue(task["run_id"])
+							followups.track(taskID, taskRun)
+							followups.complete(taskID, taskRun, true)
+						}
 					}
+				}
+				for id, run := range previousBackground {
+					if _, live := tasks.background.live[id]; !live {
+						followups.complete(id, run, false)
+					}
+				}
+				if notification || terminalPatch {
+					followups.complete(id, run, skip)
 				}
 				return true, nil
 			}
@@ -523,7 +549,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	denyTool := func(value map[string]any) error { return tasks.toolDenied(value, taskEmit) }
 	for {
 		waiting := turns.waiting()
-		if !waiting && len(p.queued) == 0 && !tasks.running() && !time.Now().Before(followupBy) && p.closeClaudeSteering() {
+		if !waiting && len(p.queued) == 0 && !tasks.runningAfterTurn() && !followups.waiting() && p.closeClaudeSteering() {
 			// A snapshot can retire a task whose terminal edge was lost. Keep
 			// its displayed outcome unknown instead of leaving it running.
 			if err := tasks.abandon(taskEmit); err != nil {
@@ -561,36 +587,10 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		var err error
 		if len(p.queued) > 0 {
 			value, p.queued = p.queued[0], p.queued[1:]
-		} else if waiting || tasks.background.authoritativeLive() {
-			// A native background task can be quiet for its entire run (for
-			// example a Monitor waiting for a release). Only its lifecycle or
-			// cancellation ends this wait, never the subagent silence timeout.
-			value, err = p.read(ctx)
 		} else {
-			deadline := followupBy
-			taskDeadline := tasks.running()
-			if taskDeadline {
-				deadline = tasks.heard.Add(silence)
-			}
-			if deadline.IsZero() || !taskDeadline && !time.Now().Before(deadline) {
-				// 没有宽限期或任务，但可能还有 CLI 尚未确认的插话。
-				followupBy = time.Time{}
-				value, err = p.read(ctx)
-			} else {
-				readCtx, cancel := context.WithDeadline(ctx, deadline)
-				value, err = p.read(readCtx)
-				cancel()
-				if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && p.ctx.Err() == nil {
-					if taskDeadline {
-						if err := tasks.abandon(taskEmit); err != nil {
-							return result, err, false
-						}
-					} else {
-						followupBy = time.Time{}
-					}
-					continue
-				}
-			}
+			// 后台任务静默或通知尚待处理时继续读取；只由终态、取消或进程退出结算。
+			// 尚未确认的插话也复用相同读取路径，不设任务总期限或跟进宽限期。
+			value, err = p.read(ctx)
 		}
 		if err != nil {
 			return result, err, false
@@ -612,12 +612,14 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				return result, err, false
 			}
 			previous := turns.reply
-			if !turns.observeOutput(value, ids, followupPending || !followupBy.IsZero() || len(tasks.background.live) > 0) {
+			if !turns.observeOutput(value, ids, followups.waiting() || len(tasks.background.live) > 0) {
+				if previous == claudeAutomaticReply && turns.reply == claudeForeignReply {
+					followups.abort()
+				}
 				continue
 			}
 			if previous != turns.reply && turns.reply == claudeAutomaticReply {
-				followupBy = time.Time{}
-				followupPending = false
+				followups.begin()
 			}
 		}
 		if command {
@@ -673,9 +675,19 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				if err := emit(AgentEvent{Type: "unsteered", SteerID: id}); err != nil {
 					return result, err, false
 				}
-			} else if commandID != "" && state == "started" && stringValue(value["wakeup_source"]) != "" && !turns.known(commandID) {
-				turns.reply, turns.replyID = claudeAutomaticReply, commandID
-				followupBy = time.Time{}
+			} else if commandID != "" && !turns.known(commandID) {
+				switch state {
+				case "started":
+					if stringValue(value["wakeup_source"]) != "" && (turns.reply == claudeNoReply || turns.reply == claudeAutomaticReply && turns.replyID == "") {
+						turns.reply, turns.replyID = claudeAutomaticReply, commandID
+						followups.begin()
+					}
+				case "cancelled", "discarded", "refused":
+					if turns.reply == claudeAutomaticReply && turns.replyID == commandID {
+						turns.reply, turns.replyID = claudeNoReply, ""
+						followups.abort()
+					}
+				}
 			}
 		case "control_request":
 			if request.NotesOnly {
@@ -685,8 +697,8 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				return result, err, false
 			}
 		case "system":
-			if value["subtype"] == "session_state_changed" && value["state"] == "idle" && !waiting && !tasks.running() {
-				followupBy = time.Time{}
+			if value["subtype"] == "session_state_changed" && value["state"] == "idle" {
+				// idle 不证明已收到的任务通知已经被自动轮次消费。
 				continue
 			}
 			if value["subtype"] == "status" || value["subtype"] == "compact_boundary" {
@@ -898,9 +910,16 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			if err := acknowledgeSteering(ids); err != nil {
 				return result, err, false
 			}
+			// 兼容仅返回 result 的自动轮次，但不能把旧主输入或外部轮次当作通知确认。
+			if turns.reply == claudeNoReply && !turns.waiting() && (followups.waiting() || len(tasks.background.live) > 0) {
+				turns.observeOutput(value, ids, true)
+			}
 			if !turns.admitsResult(value, ids, slash != nil) {
 				turns.discardResult(ids)
 				continue
+			}
+			if turns.reply == claudeAutomaticReply {
+				followups.begin()
 			}
 			if err := emit(AgentEvent{Type: "compaction"}); err != nil {
 				return result, err, false
@@ -954,17 +973,12 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				}
 			}
 			turns.settle(ids)
+			// 自动轮次正常结束，或在答复期间被用户插话合批为 claudeUserReply 后结束，均需结算已覆盖通知。
+			if followups.answering {
+				followups.settle()
+			}
 			currentMessage, lastTextMessage, messageStarted, streamedThinking = "", "", false, ""
 			turnTextMessages = turnTextMessages[:0]
-			if followupPending {
-				followupPending = false
-				followupBy = time.Now().Add(grace)
-			} else {
-				followupBy = time.Time{}
-			}
-			// Children are given their silence from here, not from an event
-			// that may be as old as the turn.
-			tasks.heard = time.Now()
 		}
 	}
 }

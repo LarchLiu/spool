@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -76,8 +77,10 @@ func TestClaudeTurnBoundaries(t *testing.T) {
 			return []map[string]any{claudeWatchSnapshot(true), claudeWatchEnded(), claudeWatchSnapshot(false), claudeReplyResult(main, "Main"),
 				claudeReplyText("", " Follow-up"), claudeReplyResult("", " Follow-up")}
 		}},
-		{name: "idle frame ends follow-up grace", want: "Main", frames: func(main, _ string) []map[string]any {
-			return []map[string]any{claudeWatchSnapshot(true), claudeWatchEnded(), claudeWatchSnapshot(false), claudeReplyResult(main, "Main"),
+		{name: "explicit no-follow-up ends without waiting", want: "Main", frames: func(main, _ string) []map[string]any {
+			ended := claudeWatchEnded()
+			ended["skip_transcript"] = true
+			return []map[string]any{claudeWatchSnapshot(true), ended, claudeWatchSnapshot(false), claudeReplyResult(main, "Main"),
 				{"type": "system", "subtype": "session_state_changed", "state": "idle"}}
 		}},
 		{name: "steering before original", steer: true, want: "Steer Main", frames: func(main, steer string) []map[string]any {
@@ -156,32 +159,29 @@ func TestClaudeTurnBoundaries(t *testing.T) {
 				if tc.name == "result-only follow-up repeats the same reply" && len(distinct) != 2 {
 					t.Fatalf("two native turns shared one message: %v", distinct)
 				}
-				if tc.name == "idle frame ends follow-up grace" && time.Since(start) != 0 {
-					t.Fatalf("idle frame did not end the grace period: %v", time.Since(start))
+				if tc.name == "explicit no-follow-up ends without waiting" && time.Since(start) != 0 {
+					t.Fatalf("explicit no-follow-up unnecessarily waited: %v", time.Since(start))
 				}
 			})
 		})
 	}
 }
 
-func TestClaudeLegacyBackgroundWaitIsBounded(t *testing.T) {
+func TestClaudeLegacyBackgroundWaitsUntilCancelled(t *testing.T) {
 	for _, background := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 2*claudeTaskSilence)
-			defer cancel()
-			p := &agentProcess{initialized: true, sessionID: NewSteerID(), permissionMode: chatmodel.DefaultPermissionMode("claude"), ctx: ctx, stdin: &approvalWriter{}, messages: make(chan map[string]any)}
-			p.queued = []map[string]any{
+			_, finished, cancel := startClaudeCompletion(t, []map[string]any{
 				{"type": "system", "subtype": "task_started", "task_id": "shell", "task_type": "local_bash", "is_backgrounded": background},
 				claudeReplyResult("", "Main"),
-			}
-			start := time.Now()
-			result, err, reusable := p.runClaude(ctx, AgentRequest{Backend: "claude", Prompt: "Run command"}, func(AgentEvent) error { return nil })
-			want := time.Duration(0)
+			})
 			if background {
-				want = claudeTaskSilence
+				time.Sleep(claudeTaskSilence + time.Minute)
+				assertClaudeCompletionPending(t, finished)
+				cancel()
 			}
-			if err != nil || !reusable || result.Text != "Main" || time.Since(start) != want {
-				t.Fatalf("background=%v result=%+v reusable=%v err=%v elapsed=%v want=%v", background, result, reusable, err, time.Since(start), want)
+			result := <-finished
+			if result.result.Text != "Main" || background && (!errors.Is(result.err, context.Canceled) || result.reusable) || !background && (result.err != nil || !result.reusable) {
+				t.Fatalf("background=%v result=%+v", background, result)
 			}
 		})
 	}
