@@ -2338,16 +2338,17 @@ func (s *Store) acpAgentCapabilities(backend chatmodel.Backend) chatmodel.AgentC
 	return s.acpAgentCapabilitiesMap()[backend]
 }
 
-func chatStreamSignature(turn chatmodel.Turn, turns []chatmodel.Turn, status chatmodel.SessionStatus, transcript chatmodel.Transcript, nativeHistory *chatmodel.NativeHistorySource, updated int64, queued ...chatmodel.QueuedMessage) [sha256.Size]byte {
+func chatStreamSignature(turn chatmodel.Turn, turns []chatmodel.Turn, history *chatmodel.HistoryState, status chatmodel.SessionStatus, transcript chatmodel.Transcript, nativeHistory *chatmodel.NativeHistorySource, updated int64, queued ...chatmodel.QueuedMessage) [sha256.Size]byte {
 	data, _ := json.Marshal(struct {
 		Turn          chatmodel.Turn
-		ForkModes     []chatStreamForkMode `json:",omitempty"`
+		Turns         []chatmodel.Turn               `json:",omitempty"`
+		History       *chatmodel.HistoryState        `json:",omitempty"`
 		Status        chatmodel.SessionStatus
 		Transcript    chatmodel.Transcript
 		NativeHistory *chatmodel.NativeHistorySource `json:",omitempty"`
 		UpdatedAt     int64
 		Queued        []chatmodel.QueuedMessage `json:",omitempty"`
-	}{turn, chatStreamForkModes(turns), status, transcript, nativeHistory, updated, queued})
+	}{turn, turns, history, status, transcript, nativeHistory, updated, queued})
 	return sha256.Sum256(data)
 }
 
@@ -2381,6 +2382,12 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	initialAgentCaps := a.store.acpAgentCapabilitiesMap()
 	initialCommandState := chatmodel.Session{ID: id}
 	a.setCommandSnapshot(&initialCommandState)
+	var nativeProbe nativeStreamProbe
+	initialMeta, initialMetaErr := scanSession(a.store.db.QueryRow(`SELECT `+sessionColumns+` FROM sessions WHERE id=?`, id))
+	if initialMetaErr == nil && probeIdleNative(initialMeta) {
+		// 在读取初始快照前采集文件版本：既覆盖首帧期间并发写入，也避免建连 1 秒后无条件二次全量重读。
+		nativeProbe.changed(initialMeta.Backend, initialMeta.NativeSessionPath)
+	}
 	chat, ok := a.accessibleChatContext(r.Context(), user, id)
 	if !ok {
 		apiError(w, 404, "聊天不存在")
@@ -2404,26 +2411,30 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		baseTranscript = hydrated
 	}
 	a.liveMu.Unlock()
-	var ticker *time.Ticker
-	var frames <-chan time.Time
+	var ticker, nativeTicker *time.Ticker
+	var frames, nativeFrames <-chan time.Time
+	var nativeChanged bool
 	defer func() {
 		if ticker != nil {
 			ticker.Stop()
 		}
+		if nativeTicker != nil {
+			nativeTicker.Stop()
+		}
 	}()
 	heart := time.NewTicker(a.streamHeartbeat)
 	defer heart.Stop()
-	var previous [sha256.Size]byte
+	previous := chatStreamSignature(chatStreamTurn(initial), initial.Turns, initial.History, initial.Status, initial.Transcript, initial.NativeHistory, max(initial.UpdatedAt, initial.SnapshotUpdatedAt), initial.Queued...)
 	cached := chatStreamTurn(chat)
-	if cached.ID != "" {
-		previous = chatStreamSignature(chatStreamTurn(initial), initial.Turns, initial.Status, initial.Transcript, initial.NativeHistory, max(initial.UpdatedAt, initial.SnapshotUpdatedAt), initial.Queued...)
-	}
 	// 缓存历史读取前的命令状态；若读取期间操作完成，即使数据库版本未变，
 	// 下一次检查仍会重读历史。
 	cachedCommandResults := initialCommandState.CommandResults
 	cachedCommandOperation := initialCommandState.CommandOperation
 	cachedUpdated := chat.UpdatedAt
 	cachedPath := chat.NativeSessionPath
+	if cachedPath == "" && initialMetaErr == nil {
+		cachedPath = initialMeta.NativeSessionPath
+	}
 	var nextTranscriptProbe time.Time
 	cachedTitle := chat.Title
 	cachedCapabilities := chatCapabilities{control: *chat.CanControl, edit: *chat.CanEdit, stop: *chat.CanStop, delete: *chat.CanDelete}
@@ -2438,8 +2449,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		}
 		allowed := a.store.CanControlChat(user, id)
 		capabilities := sessionCapabilities(meta, user, allowed)
-		// Only running turns need frame polling. Idle streams wake on store
-		// changes or the heartbeat, even while a hidden desktop stays connected.
+		// 运行中的回合沿用帧轮询；空闲流只在数据变更、原生文件变化或心跳时唤醒。
 		if meta.Status == chatmodel.StatusRunning && ticker == nil {
 			ticker = time.NewTicker(100 * time.Millisecond)
 			frames = ticker.C
@@ -2456,6 +2466,8 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 				meta.NativeSessionPath = path
 			}
 		}
+		// 来源定位保留数据库地址；补读失败可能清空响应路径，不能因此停止探测恢复或触发无限重读。
+		nativeBackend, nativePath := meta.Backend, meta.NativeSessionPath
 		revisionChanged := cachedUpdated != meta.UpdatedAt
 		pathChanged := cachedPath != meta.NativeSessionPath
 		currentAgentCaps := a.store.acpAgentCapabilities(meta.Backend)
@@ -2466,9 +2478,26 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		commandChanged := !slices.Equal(cachedCommandResults, commandState.CommandResults) ||
 			(cachedCommandOperation == nil) != (commandState.CommandOperation == nil) ||
 			cachedCommandOperation != nil && commandState.CommandOperation != nil && *cachedCommandOperation != *commandState.CommandOperation
+		needContext := revisionChanged || nativeChanged || pathChanged || agentCapsChanged || commandChanged || meta.LocalSession || cachedTitle != meta.Title || cachedCapabilities != capabilities
+		if probeIdleNative(meta) && nativeTicker == nil {
+			if !nativeProbe.tracks(nativeBackend, nativePath) {
+				if needContext {
+					// 本轮即将补读历史（如从运行转空闲），先采集读取前文件版本。
+					nativeProbe.changed(nativeBackend, nativePath)
+				} else {
+					nativeProbe.known = false
+				}
+			}
+			nativeTicker = time.NewTicker(nativeStreamProbeInterval)
+			nativeFrames = nativeTicker.C
+		} else if !probeIdleNative(meta) && nativeTicker != nil {
+			nativeTicker.Stop()
+			nativeTicker, nativeFrames = nil, nil
+			nativeProbe.known = false
+		}
 		// 命令状态保存在内存中，即使 SQLite 版本更新失败，也必须刷新原生历史。
 		// 共享历史也可能在元数据未变时失效，心跳时仍需复查。
-		if revisionChanged || pathChanged || agentCapsChanged || commandChanged || meta.LocalSession || cachedTitle != meta.Title || cachedCapabilities != capabilities {
+		if needContext {
 			latest, ok := a.store.getContext(r.Context(), id)
 			if !ok {
 				return
@@ -2479,12 +2508,16 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			sourceChanged := transcriptSnapshot.SourceID != latest.Transcript.SourceID || meta.Backend == chatmodel.BackendDSH && nativeHistoryRevisionChanged(streamNativeHistory, latest.NativeHistory)
 			forkModesChanged = !slices.Equal(chatStreamForkModes(streamTurns), chatStreamForkModes(latest.Turns))
 			meta = latest
-			if sourceChanged && len(latest.Turns) == 0 {
-				// A turn frame cannot represent an empty transcript revision.
-				if err := writeSSE(w, "snapshot", chatStreamWindow(r, latest)); err != nil {
-					return
+			if (sourceChanged || nativeChanged) && len(latest.Turns) == 0 {
+				// 空回合不能用 turn 帧撤回；首次补读未变的空文件也不能重复发送。
+				window := chatStreamWindow(r, latest)
+				signature := chatStreamSignature(chatStreamTurn(window), window.Turns, window.History, window.Status, window.Transcript, window.NativeHistory, max(window.UpdatedAt, window.SnapshotUpdatedAt), window.Queued...)
+				if signature != previous {
+					if err := writeSSE(w, "snapshot", window); err != nil {
+						return
+					}
+					previous = signature
 				}
-				previous = [sha256.Size]byte{}
 			}
 			pathChanged = pathChanged || sourceChanged
 			streamTurns = latest.Turns
@@ -2505,7 +2538,10 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			cachedCommandResults = commandState.CommandResults
 			cachedCommandOperation = commandState.CommandOperation
 			cachedUpdated = meta.UpdatedAt
-			cachedPath = meta.NativeSessionPath
+			cachedPath = latest.NativeSessionPath
+			if cachedPath == "" {
+				cachedPath = nativePath
+			}
 			cachedTitle = meta.Title
 			cachedCapabilities = capabilities
 			cachedAgentCaps = currentAgentCaps
@@ -2535,7 +2571,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		}
 		// Idle history already went out in the snapshot. Only live or revised
 		// state needs a window/signature; do not serialize it every 100 ms.
-		if current.ID != "" && (revisionChanged || pathChanged || agentCapsChanged || forkModesChanged || (live && meta.Status == chatmodel.StatusRunning)) {
+		if current.ID != "" && (revisionChanged || nativeChanged || pathChanged || agentCapsChanged || forkModesChanged || (live && meta.Status == chatmodel.StatusRunning)) {
 			status := meta.Status
 			if live && meta.Status == chatmodel.StatusRunning {
 				status = current.Status
@@ -2554,7 +2590,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 				queued = []chatmodel.QueuedMessage{}
 			}
 			updatedAt := max(meta.UpdatedAt, meta.SnapshotUpdatedAt)
-			signature := chatStreamSignature(current, window.Turns, status, window.Transcript, window.NativeHistory, updatedAt, queued...)
+			signature := chatStreamSignature(current, window.Turns, window.History, status, window.Transcript, window.NativeHistory, updatedAt, queued...)
 			if signature != previous {
 				commandState := chatmodel.Session{ID: id}
 				a.setCommandSnapshot(&commandState)
@@ -2583,6 +2619,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 				previous = signature
 			}
 		}
+		nativeChanged = false
 		for waiting := true; waiting; {
 			select {
 			case <-r.Context().Done():
@@ -2591,6 +2628,11 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 				return
 			case <-frames:
 				waiting = false
+			case <-nativeFrames:
+				// 未变时留在等待分支，不轮询数据库或重新解析整段历史。
+				if nativeProbe.changed(nativeBackend, nativePath) {
+					nativeChanged, waiting = true, false
+				}
 			case <-sub.wake:
 				changes := sub.take()
 				if changes&changeAuth != 0 {

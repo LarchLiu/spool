@@ -45,6 +45,24 @@ func (c *streamQueryConn) Prepare(query string) (driver.Stmt, error) {
 	return c.Conn.Prepare(query)
 }
 
+func countStreamSessionQueries(t *testing.T, store *Store) *streamQueryDriver {
+	t.Helper()
+	counted := &streamQueryDriver{Driver: &sqlite.Driver{}}
+	name := "chat-stream-" + chatmodel.NewID()
+	sql.Register(name, counted)
+	db, err := sql.Open(name, store.DatabasePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	if err := store.db.Close(); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	store.db = db
+	return counted
+}
+
 func readChatStreamFrame(t *testing.T, stream *streamRecorder) (string, chatmodel.Session) {
 	t.Helper()
 	select {
@@ -117,19 +135,7 @@ func TestChatStreamIdleDoesNotPollDatabase(t *testing.T) {
 	app := NewApp(store, &fakeRunner{}, "", "")
 	t.Cleanup(func() { app.Close() })
 	cookie, _ := loginRequest(t, app, "viewer")
-	counted := &streamQueryDriver{Driver: &sqlite.Driver{}}
-	name := "chat-stream-" + chatmodel.NewID()
-	sql.Register(name, counted)
-	db, err := sql.Open(name, store.DatabasePath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	if err := store.db.Close(); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	store.db = db
+	counted := countStreamSessionQueries(t, store)
 	ctx, cancel := context.WithCancel(context.Background())
 	request := localRequest("GET", "/api/chats/"+chat.ID+"/events", nil).WithContext(ctx)
 	request.AddCookie(cookie)
