@@ -358,7 +358,7 @@ final class NativeAgentModelMenu extends LinearLayout {
                         return effortLabel(ui, selection.effort);
                     });
         } else if (!viewingDSH && !NativeAgentPresentation.supportsAgentConfig(selection.backend) && (!selection.backend.isEmpty() || !standalone)) note(ui.t("This model has no adjustable reasoning level."));
-        if (!standalone && NativeAgentPresentation.supportsAgentConfig(selection.backend) && agentConfigSettings != null)
+        if (NativeAgentPresentation.supportsAgentConfig(selection.backend) && agentConfigSettings != null)
             addView(agentConfigSettings, new LinearLayout.LayoutParams(-1, -2));
         notifyPreview();
     }

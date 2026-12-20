@@ -86,6 +86,50 @@ func meetingRoute(project, id string) (string, error) {
 
 func validMeetingRevision(n *int64) bool { return n != nil && *n >= 0 && *n < 1<<53 }
 
+// The native action carries a local JSON envelope, never a GET request body.
+func meetingConfigQuery(body string, query url.Values) error {
+	var selection struct {
+		Workflow string         `json:"workflow"`
+		Options  map[string]any `json:"config_options"`
+	}
+	invalid := errors.New("invalid meeting configuration query")
+	if len(body) > 64<<10 || strings.TrimSpace(body) == "null" {
+		return invalid
+	}
+	decoder := json.NewDecoder(strings.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&selection) != nil || decoder.Decode(new(any)) != io.EOF {
+		return invalid
+	}
+	if selection.Workflow != "" && selection.Workflow != "notes" && selection.Workflow != "dialogue" {
+		return invalid
+	}
+	if selection.Workflow == "dialogue" {
+		query.Set("workflow", selection.Workflow)
+	}
+	if len(selection.Options) > 128 {
+		return invalid
+	}
+	for id, value := range selection.Options {
+		if id == "" {
+			return invalid
+		}
+		switch value.(type) {
+		case string, bool:
+		default:
+			return invalid
+		}
+	}
+	if len(selection.Options) > 0 {
+		encoded, err := json.Marshal(selection.Options)
+		if err != nil {
+			return invalid
+		}
+		query.Set("config_options", string(encoded))
+	}
+	return nil
+}
+
 // Request accepts only the collection/detail routes and their known JSON actions.
 func (s *MeetingSession) Request(project, id, action, body string) (string, error) {
 	path, err := meetingRoute(project, id)
@@ -166,8 +210,14 @@ func (s *MeetingSession) Request(project, id, action, body string) (string, erro
 		path += "/dialogue-review"
 	case action == "review" && id != "" && body == "":
 		path += "/notes"
-	case action == "notes-agents" && id != "" && body == "":
+	case action == "notes-agents" && id != "":
 		path += "/notes/agents"
+		if body != "" {
+			if err := meetingConfigQuery(body, query); err != nil {
+				return "", err
+			}
+		}
+		body = ""
 	case action == "create" && id == "":
 		method = http.MethodPost
 	case action == "edit" && id != "":

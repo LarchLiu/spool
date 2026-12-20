@@ -17,8 +17,8 @@
 | DSH 原生命令 | 框架＋完整 `/plan`（短控制＋长工作／附件）、`/permission`、`/feedback`、`/compact`、完整 `/goal`（短控制＋长工作）已接线 | 仅 `/plan` 长工作接受图片／文件附件；`/export`、`/timeline` 尚未开放 |
 | 运行中 steering | 已接线 | 精确输入／原生 turn 归属，accepted 不等于 consumed，未知不重放；Stop 仅清理所属 Run |
 | DSH 原生队列编辑、side fork | 未接线 | 普通 Spool 队列和普通 fork 不等于这些能力 |
-| DSH session-scoped MCP 桥接基础（批次 3） | 已接线（默认关闭，管理员显式启用） | 固定版本嵌入式 `--patch` 桥接（`0.3.0-rc.3`）、单路由双向鉴权、`agent.ctx.isolate('credentials')` 隔离挂载与真实 rc.3 凭据审计通过；不自动开放普通聊天产品能力 |
-| Spool 内置 MCP／Code Mode（4A）、Library MCP／Skills（4B） | 已接线（需管理员开启桥接） | 4A／4B 开放普通用户 root chat 的受控 Wiki／看板与 Library loader，HTTP／stdio 可用，SSE 明确拒绝；5B 另按策略开放会议／委派，管理员等未验证域继续门控 |
+| DSH session-scoped MCP 桥接基础（批次 3） | 已接线（默认开启，管理员可关闭） | 固定版本嵌入式 `--patch` 桥接（`0.3.0-rc.3`）、单路由双向鉴权、`agent.ctx.isolate('credentials')` 隔离挂载与真实 rc.3 凭据审计通过；不自动开放普通聊天产品能力 |
+| Spool 内置 MCP／Code Mode（4A）、Library MCP／Skills（4B） | 已接线（桥接默认开启，仍按 grant 授权） | 4A／4B 开放普通用户 root chat 的受控 Wiki／看板与 Library loader，HTTP／stdio 可用，SSE 明确拒绝；5B 另按策略开放会议／委派，管理员等未验证域继续门控 |
 | DSH 原生子 Agent 产品接线（5A） | 已接线，保留 rc.3 原生提问限制 | 父 catalog＋Host 地址核验、共享任务卡、独立选模与确认停止；直接子提问被上游 `DELEGATED_CALLER` 拒绝，需父 Agent 处理 |
 | DSH 工作流、federation 委派（5B） | 已分项接线 | 看板、Wiki 问答、会议／内存摘要、本地与协商 federation；强文件写策略、部分 provider／permission 依赖仍门控 |
 | 活跃回合断线续接、pending 交互重建 | 未接线 | 当前故障后尝试取消并确认，不自动重发 |
@@ -173,11 +173,11 @@ Workspace 复用来源用户、input actor、voice receipt、grant 暂停／结�
 
 ### 已落地的装配契约与实现
 
-rc.3 的 `mcpManager.watch/restart/probe` 是 Remote，`mcpManager.register` 是宿主插件 API，不能虚构 HTTP register，也不能向全局 profile 写入单会话资源和凭据。批次 3 已基于 DSH `0.3.0-rc.3` 原生隔离原语完成固定版本、管理员显式启用的 session-scoped MCP 桥接基础（详见主设计第 10 节）：
+rc.3 的 `mcpManager.watch/restart/probe` 是 Remote，`mcpManager.register` 是宿主插件 API，不能虚构 HTTP register，也不能向全局 profile 写入单会话资源和凭据。批次 3 已基于 DSH `0.3.0-rc.3` 原生隔离原语完成固定版本的 session-scoped MCP 桥接基础；2026-12-20 后续调整为默认开启，仍保留管理员关闭与业务授权（详见主设计第 10 节）：
 
 - **嵌入式桥接组件**（`internal/agent/dshbridge/`：`package.json`、`bridge.patch.yml`、`index.mjs`）：通过 Go `//go:embed` 随二进制打包，`engines.dsh: "0.3.0-rc.3"` 锁定版本；管理员启用后通过 launcher 参数 `--patch <temp>/bridge.patch.yml` 只读叠加，不触碰 `$DSH_HOME/cordis.patch.yml` 或 profile 全局 patch，Host 退出即清理临时目录。
 - **单路由双向鉴权与凭据隔离**：仅暴露 `/api/spool/mcp-bridge`（`auth: 'required'`＋`owner` principal＋恒定时间比对每 Host 随机 `X-Spool-Bridge-Secret`；环境变量在模块加载时立即擦除防止子进程继承）。通过 `createRequire(profileContext.installAnchor)` 同图解析 `@deepseek-ai/dsh-mcp-client`（`McpClientHost`），在 `agent.ctx.isolate('credentials').isolate('mcpClientHost')` 下使用纯内存 `CredentialProvider`＋`${credential:SPOOL_SECRET_<随机hex>}`＋`expandTemplates: true` 挂载，实现每 session 独立作用域与自动 `[redacted]` 脱敏。
-- **Go 运行时控制器与管理员开关**：[dsh_mcp_bridge.go](../internal/agent/dsh_mcp_bridge.go) 提供握手校验、`ReuseKey()` 计算、`DSHSyncSessionMCPs`／`DSHSessionMCPStatus`／`DSHUnmountSessionMCPs` 与 `cleanup_unverified` 门控；[management.go](../internal/workspace/management.go) 与 [runtime.go](../internal/workspace/runtime.go) 新增默认关闭的持久化管理员开关 `Settings.DSHMCPBridgeEnabled`（`dsh_mcp_bridge_enabled,omitempty`）与 `Service.SetDSHMCPBridgeEnabled`。基础文本与普通命令不依赖桥接启用或可用。
+- **Go 运行时控制器与管理员开关**：[dsh_mcp_bridge.go](../internal/agent/dsh_mcp_bridge.go) 提供握手校验、`ReuseKey()` 计算、`DSHSyncSessionMCPs`／`DSHSessionMCPStatus`／`DSHUnmountSessionMCPs` 与 `cleanup_unverified` 门控；[management.go](../internal/workspace/management.go) 与 [runtime.go](../internal/workspace/runtime.go) 提供默认开启的持久化管理员开关 `Settings.DSHMCPBridgeEnabled`（`dsh_mcp_bridge_enabled`）与 `Service.SetDSHMCPBridgeEnabled`；缺字段按 `true` 读取，显式关闭值 `false` 也明确保存。基础文本与普通命令不依赖桥接启用或可用。
 - **批次边界**：批次 3 验收时保留普通聊天内置 MCP／Code Mode 与 Library 的拒绝防线；随后批次 4A／4B 对开启桥接的普通用户 root chat 逐域解除对应门控，5B 再独立接入第 8 节的工作流／委派。不因桥接本身可用而开放自动化、其他项目插件或未验证域。
 
 ### 批次 3 验收状态
@@ -190,7 +190,7 @@ rc.3 的 `mcpManager.watch/restart/probe` 是 Remote，`mcpManager.register` 是
 
 ### 4A：Spool 内置 MCP／Code Mode
 
-管理员开启 `DSHMCPBridgeEnabled` 后，仅对普通用户 root chat 创建 session-scoped 内置 Spool MCP，复用生产 `agentMCPRuntime`、capability dispatcher、真实 grants／存储／审批，不另建 DSH 业务授权。入口为 [dsh_mcp_session.go](../internal/agent/dsh_mcp_session.go)、[dsh_code_mode.go](../internal/workspace/dsh_code_mode.go)、[agent_code_mode.go](../internal/workspace/agent_code_mode.go) 与 [agent_mcp.go](../internal/workspace/agent_mcp.go)。
+`DSHMCPBridgeEnabled` 开启时（默认开启，可由管理员关闭），仅对普通用户 root chat 创建 session-scoped 内置 Spool MCP，复用生产 `agentMCPRuntime`、capability dispatcher、真实 grants／存储／审批，不另建 DSH 业务授权。入口为 [dsh_mcp_session.go](../internal/agent/dsh_mcp_session.go)、[dsh_code_mode.go](../internal/workspace/dsh_code_mode.go)、[agent_code_mode.go](../internal/workspace/agent_code_mode.go) 与 [agent_mcp.go](../internal/workspace/agent_mcp.go)。
 
 4A 开放当前项目的受控 Wiki／看板能力及 Library loader；当时会议、管理员、federation、Spool 父子消息／review 等域不加入 DSH 的能力目录。5B 另按第 8 节接入会议／委派与私有 Wiki 问答，管理员、自动化、其他项目插件及 Local 的普通 root MCP 仍不开放。原有用户确认、严格 schema、revision、request_id 和写事务授权保持不变。初始权限与实时 `plan/mode`／权限事件同步到 grant，计划／只读状态过滤写能力并阻断旧写 epoch，不能用其他 backend 的权限标签放行。
 
@@ -225,21 +225,32 @@ Desktop／Web/PWA 复用资源选择界面，Android 同步 MCP／Skill 能力�
 
 **执行策略**：[dsh_policy.go](../internal/agent/dsh_policy.go) 与 [policy.mjs](../internal/agent/dshbridge/policy.mjs) 使用固定 rc.3、owned `--patch`、loopback owner 认证及一次性秘密；策略开关独立于管理员 MCP 开关。`systemPrompt.section({complete:true,interpolate:false})` 安装可信系统段，不将其偷偷拼入用户 prompt。无工具同时安装 inherited mask、单调 deny-all guard 和固定空 native root，覆盖 preset／root 自带工具；不继承 MCP、Library、附件或原生 child。原生 factory 的 `setup` 在发布前装配，租约绑定精确 native session／内部输入身份与 owned handle；`ReapAfterTurn` 只 dispose 该 handle，不关闭其他 chat 的共享 Host。路由 disposer 归属 Cordis effect，重组后不会保留失效 owner。
 
-**真正内存执行**：[dsh_ephemeral.go](../internal/agent/dsh_ephemeral.go) 与 `dshmemory/` 通过公开 `boot`、`ArraySessionData`、`agents.createFromData` 使用独立固定 composition。没有 journal、projection cache、telemetry、title 或 autoresume；provider 仅支持已授权环境密钥的 `deepseek-official` route，模型由真实 catalog 校验。文件型 storage fence 阻止 incidental home 写入，禁用 native-addon cache／本地构建。成功不返回持久 SessionID；取消、错误与预检均停止并等待自有进程后清理。未知清理保留 owned run 与门控，共享 Host 退出不能清除此错误；不能退回持久 Host 或删除日志伪造内存会话。
+**第一轮真正内存执行**：[dsh_ephemeral.go](../internal/agent/dsh_ephemeral.go) 与 `dshmemory/` 通过公开 `boot`、`ArraySessionData`、`agents.createFromData` 使用独立固定 composition。没有 journal、projection cache、telemetry、title 或 autoresume；provider 仅支持已授权环境密钥的 `deepseek-official` route，模型由真实 catalog 校验。文件型 storage fence 阻止 incidental home 写入，禁用 native-addon cache／本地构建。成功不返回持久 SessionID；取消、错误与预检均停止并等待自有进程后清理。未知清理保留 owned run 与门控，共享 Host 退出不能清除此错误；不能退回持久 Host 或删除日志伪造内存会话。
 
 | 工作流 | 当前接线 | 保留边界 |
 | --- | --- | --- |
 | 看板关联上下文 | 显式 IDs、项目重验、既有有界参考数据与输入收据 | 不增加写权，不自动关闭卡片 |
 | Wiki 问答 | 私有宿主 action／snapshot 指纹、bundled guide、JSON reference data；持久无工具续聊 | 不解析公共 prompt 授权；维护和其他项目插件仍拒绝 |
 | 会议纪要 | fresh 无工具持久会话；section／要求 ephemeral 的 review 使用内存 kernel | JSON evidence、预算、确认、checkpoint 与发布重验保持；不透传 Codex receiver |
-| Dialogue／描述摘要 | 原有 evidence／revision／lease；摘要走支持 DSH 的 dispatcher 与内存策略 | Dialogue 旧 schema 不保存完整 dynamic provider／permission，不能丢弃额外选择后执行默认值 |
+| Dialogue／描述摘要 | 原有 evidence／revision／lease；摘要走支持 DSH 的 dispatcher 与内存策略 | 第一轮旧 schema 的配置缺口由下述收尾接通，当前仍待验收；动态选择不包括 permission |
 | Issues 自动化／follow-up | scheduler、round、follow-up 在认领前明确拒绝未证明的策略 | `WritableDirectories`、带工具的强只读、full OS confinement 和额外写根尚未实现／验收，不以 preset 或提示词替代 |
 
 **Spool 委派**：[agent_delegation_wait.go](../internal/workspace/agent_delegation_wait.go) 保持应用 TurnID，续接采用 `prepareDelegationContinuation` 已保存的独立 InputID。DSH 聚合有序去重 NativeTurnIDs、按 SteerID 结算、最新 history cursor／AgentState，并按 native owner 替换完整 Parts 快照；5A 卡片保留，child 正文不混入 root 回复。pending 与实际 owned refs 分离，父失败／取消先冻结准入，再经生产任务入口精确 cancel 并查询终态；目标 turn 不符不停止，accepted 不当 completed。独立清理 context 不复活失效用户 grant；失联、拒绝或未确认停止如实返回，原生 child 与 Spool child 不互借所有权。
 
 **federation**：[federation_dsh.go](../internal/workspace/federation_dsh.go) 先发送仅含 `operation:"dsh-delegation"` 的兼容 probe；成功才使用 `agents-dynamic`／配置目录及 `delegate-dsh`／recover。旧 strict 对端明确 unsupported，无 fallback 或自动重投。动态 config 纳入规范化 fingerprint、durable admission 与回执，绑定 peer generation、source、用户、parent、项目和实际 worktree；未知发送只 recover。目录和实际准入采用同一真实策略／catalog 检查。permission 只能沿目标项目已验证默认；默认未知的新 child 省略该字段，未知默认的 continuation 拒绝。续接在认领前及执行前只读预检精确 NativeSessionID／cwd：cold 来源还需格式、root、归档与空闲核验；warm 必须是策略 companion 持有的 handle，不能接管其他组件的 Agent。需要子任务消息的 local／autonomous remote DSH 目标必须已开启 bridge，目录与准入保持一致；不需要消息 grant 的普通 remote HTTP 委派不额外依赖 bridge，既有回执恢复／查询先于新准入门控。
 
-Desktop／Web/PWA 与 Android remote 委派复用动态 AgentConfig UI，隔离 server／account／parent／project／conversation／backend／依赖草稿，空或默认 `config_options` 省略；旧服务器只保留原有 Codex／Claude。会议沿用 `notes-agents` 目录及现有请求字段，只根据 `workflows` 信号展示 DSH native Default：纪要要求 notes＋sections，dialogue 独立要求 dialogue，配置必须为 default 且模型目录为空；缺失、非默认或伪静态目录不显示。不借用 federation 目录冒充会议 readiness。普通文本／原生命令不因此依赖远端服务。
+Desktop／Web/PWA 与 Android remote 委派复用动态 AgentConfig UI，隔离 server／account／parent／project／conversation／backend／依赖草稿，空或默认 `config_options` 省略；旧服务器只保留原有 Codex／Claude。第一轮会议沿用 `notes-agents` 目录及现有请求字段，只根据 `workflows` 信号展示 DSH native Default：纪要要求 notes＋sections，dialogue 独立要求 dialogue，配置必须为 default 且模型目录为空；缺失、非默认或伪静态目录不显示。不借用 federation 目录冒充会议 readiness。普通文本／原生命令不因此依赖远端服务。
+
+### 本轮收尾范围与下次 Wiki 任务
+
+2026-12-20 用户确定本轮只收尾内存工作流的 provider／凭据接入，以及会议完整动态配置。Issues 自动化不在本轮；目标项目权限默认约束和未知发送 recover-only 保持不变。后续用户要求 bridge 默认开启，保留管理员显式关闭，不改变业务 grant、资源选择或确认边界。收尾源码已在接通独立 provider owner／工作流目录、Notes 完整请求身份、Dialogue `config_options`／实际配置代际，以及三端加性目录预览。此前 Workspace 编译、AAR 重建／Android 运行测试及完整浏览器复测均因磁盘空间不足中断；两项收尾仍须完成原生新授权矩阵、受影响包及三端集成验收。旧 AAR 未替换，运行中的服务未更新。上述收尾须以实际实现和验证结果更新能力口径，不能把本节安排当作已交付。
+
+Wiki 相关工作明确留到下一次，不在本轮解除门控：
+
+1. **Wiki 维护写操作**：确定真实写范围、发起身份与确认、revision／scope 授权，验证文件隔离及拒绝路径；不能以 no-tools 问答或提示词代替写策略。
+2. **Wiki steering**：绑定原 Wiki 会话 scope、snapshot／revision、发起身份和输入归属，验证资料更新、迟到输入与取消竞态；不能借普通 root steering 绕过 Wiki 私有授权。
+
+已接线的 Wiki 无工具问答和持久续聊保持原行为。下次应独立实现、验证这两项，不混入本轮的 provider／会议检查。
 
 ## 9. 批次 6：高级恢复
 

@@ -22,12 +22,13 @@ import (
 // 原生策略执行由独立的已安装 runner 测试验证。
 type dshWorkflowTestRunner struct {
 	*workspaceDSHRunner
-	calls        chan agent.AgentRequest
-	text         string
-	preflightErr error
-	preflight    func(agent.AgentRequest) error
-	closeErr     error
-	beforeInput  func()
+	calls           chan agent.AgentRequest
+	text            string
+	preflightErr    error
+	preflight       func(agent.AgentRequest) error
+	closeErr        error
+	beforeInput     func()
+	workflowCatalog func(context.Context, agent.AgentRequest) (agent.DSHWorkflowCatalog, error)
 }
 
 func newDSHWorkflowTestRunner(text string) *dshWorkflowTestRunner {
@@ -48,9 +49,36 @@ func (r *dshWorkflowTestRunner) DSHPreflight(ctx context.Context, q agent.AgentR
 
 func (r *dshWorkflowTestRunner) DSHConfigCatalog(context.Context, string, ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error) {
 	return []chatmodel.AgentConfigOption{
-		{ID: "provider-choice", Category: "model", Type: "select", Options: []chatmodel.AgentConfigChoice{{Value: "provider/model", Name: "Model"}}},
-		{ID: "native-thinking", Category: "thought_level", Type: "select", Options: []chatmodel.AgentConfigChoice{{Value: "native-effort", Name: "Thinking"}}},
+		{ID: "provider-choice", Name: "Model", Category: "model", Type: "select", CurrentValue: "provider/model", Options: []chatmodel.AgentConfigChoice{{Value: "provider/model", Name: "Model"}}},
+		{ID: "native-thinking", Name: "Thinking", Category: "thought_level", Type: "select", CurrentValue: "native-effort", Options: []chatmodel.AgentConfigChoice{{Value: "native-effort", Name: "Thinking"}}},
 	}, nil
+}
+
+func (r *dshWorkflowTestRunner) DSHWorkflowConfigCatalog(ctx context.Context, q agent.AgentRequest) (agent.DSHWorkflowCatalog, error) {
+	if r.workflowCatalog != nil {
+		return r.workflowCatalog(ctx, q)
+	}
+	if q.BeforeTranscript != nil {
+		if err := q.BeforeTranscript(ctx); err != nil {
+			return agent.DSHWorkflowCatalog{}, err
+		}
+	}
+	options, _ := r.DSHConfigCatalog(ctx, q.WorkingDirectory)
+	settings := mergeAgentConfigChoices(nil, q.ConfigOptions)
+	if q.Model != "" {
+		settings[options[0].ID], _ = json.Marshal(q.Model)
+	}
+	if q.ReasoningEffort != "" {
+		settings[options[1].ID], _ = json.Marshal(q.ReasoningEffort)
+	}
+	if err := validateDelegationConfig(options, settings, ""); err != nil {
+		return agent.DSHWorkflowCatalog{}, err
+	}
+	if r.preflightErr != nil {
+		return agent.DSHWorkflowCatalog{}, r.preflightErr
+	}
+	return agent.DSHWorkflowCatalog{Source: "dsh:rc.3:" + strings.Repeat("a", 64), Scope: "fixture-workflow", SourceFingerprint: "fixture-source-generation", ConfigOptions: options,
+		Resolved: settings, Fingerprint: "fixture-workflow:" + meetingConfigJSON(settings), Ready: true}, nil
 }
 
 func (r *dshWorkflowTestRunner) Run(ctx context.Context, q agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
@@ -485,7 +513,7 @@ func TestDSHWorkflowMeetingDirectorySeparatesVerifiedPoliciesAndPreservesCLIEntr
 	}
 }
 
-func TestDSHWorkflowDialogueExtraChoicesGateBeforeConfirmationAndEnqueue(t *testing.T) {
+func TestDSHWorkflowDialogueSourcePreservesChoicesAndRejectsUnknownBeforeConfirmation(t *testing.T) {
 	service, _ := settingsService(t)
 	s := service.Store
 	dshCodeModeRegisterAgent(t, s)
@@ -495,44 +523,29 @@ func TestDSHWorkflowDialogueExtraChoicesGateBeforeConfirmationAndEnqueue(t *test
 	r := newDSHWorkflowTestRunner("unused")
 	a := NewApp(s, r, "", "")
 	t.Cleanup(func() { _ = a.Close() })
+	installMeetingCodeModeDialogueFixture(t, a)
 	m := newMeetingCodeModeFixture(t, a, owner, project, chatmodel.BackendDSH, "provider/model", "provider/model")
 	id := seedMeetingForNotes(t, s, owner.ID, project.ID, meetingComplete, "done", "Meeting evidence")
-	for _, extra := range []string{"provider", "permission", "unknown"} {
-		t.Run(extra, func(t *testing.T) {
-			options := []chatmodel.AgentConfigOption{
-				{ID: "provider-choice", Category: "model", CurrentValue: "provider/model"},
-				{ID: "native-thinking", Category: "thought_level", CurrentValue: "native-effort"},
-				{ID: "native-provider", Category: "provider", CurrentValue: "provider-A"},
-				{ID: "permission", Category: "permission", CurrentValue: "ask"},
-			}
-			r.dshMu.Lock()
-			r.state = &chatmodel.AgentState{Connected: true, ConfigOptions: options}
-			r.dshMu.Unlock()
-			a.liveMu.Lock()
-			turn := a.live[m.origin]
-			key := extra
-			if extra == "provider" {
-				key = "native-provider"
-			}
-			turn.ConfigOptions = chatmodel.AgentConfigSettings{key: json.RawMessage(`"selected"`)}
-			a.live[m.origin] = turn
-			a.liveMu.Unlock()
-			response := m.invoke(t, "generate_dialogue", map[string]any{"meeting_id": id, "speaker_count": 2}, nil)
-			if !response.Result.IsError || !strings.Contains(response.Result.Content[0].Text, "cannot preserve") {
-				t.Fatalf("extra choice was silently dropped: %s", response.Result.Content[0].Text)
-			}
-			assertNoMeetingCodeModeJob(t, s, id)
-			selection := dshMeetingSelectionState(meetingChatSelection{backend: chatmodel.BackendDSH, options: chatmodel.CodexOptions{ConfigOptions: chatmodel.AgentConfigSettings{}}}, turn.ConfigOptions, options)
-			_, err := a.queueMeetingDialogue(t.Context(), owner.ID, project.ID, id, meetingDialogueRequest{Backend: chatmodel.BackendDSH, SpeakerCount: 2, approval: &meetingChatApproval{selection: selection}})
-			if !errors.Is(err, errDSHDialogueConfig) {
-				t.Fatalf("enqueue lost selection gate: %v", err)
-			}
-			assertNoMeetingCodeModeJob(t, s, id)
-		})
+	meetingCodeModeExec(t, s, `UPDATE project_meetings SET duration_ms=60000,uploaded_ms=60000 WHERE id=?`, id)
+	options := []chatmodel.AgentConfigOption{
+		{ID: "provider-choice", Category: "model", CurrentValue: "provider/model"},
+		{ID: "native-thinking", Category: "thought_level", CurrentValue: "native-effort"},
+		{ID: "native-extra", Category: "custom", Type: "boolean", CurrentValue: true},
+		{ID: "permission", Category: "permission", CurrentValue: "ask"},
 	}
-	basic := dshMeetingSelectionState(meetingChatSelection{backend: chatmodel.BackendDSH, options: chatmodel.CodexOptions{ConfigOptions: chatmodel.AgentConfigSettings{}}}, nil,
-		[]chatmodel.AgentConfigOption{{ID: "m", Category: "model", CurrentValue: "provider/model"}, {ID: "t", Category: "thought_level", CurrentValue: "native-effort"}, {ID: "permission", Category: "permission", CurrentValue: "ask"}})
-	if basic.dialogueUnsupported || basic.options.Model != "provider/model" || basic.options.ReasoningEffort != "native-effort" {
-		t.Fatalf("basic dynamic model/thought selection was incorrectly gated: %+v", basic)
+	r.dshMu.Lock()
+	r.state = &chatmodel.AgentState{Connected: true, ConfigOptions: options}
+	r.dshMu.Unlock()
+	selection := dshMeetingSelectionState(meetingChatSelection{backend: chatmodel.BackendDSH, options: chatmodel.CodexOptions{ConfigOptions: chatmodel.AgentConfigSettings{}}}, nil, options)
+	if selection.options.Model != "provider/model" || selection.options.ReasoningEffort != "native-effort" || string(selection.options.ConfigOptions["native-extra"]) != "true" {
+		t.Fatalf("source selection was lost: %+v", selection)
 	}
+	if _, present := selection.options.ConfigOptions["permission"]; present {
+		t.Fatal("source permission escaped into the no-tools workflow")
+	}
+	response := m.invoke(t, "generate_dialogue", map[string]any{"meeting_id": id, "speaker_count": 2}, nil)
+	if !response.Result.IsError {
+		t.Fatal("unknown target choice was silently dropped before confirmation")
+	}
+	assertNoMeetingCodeModeJob(t, s, id)
 }

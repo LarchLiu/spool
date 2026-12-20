@@ -365,6 +365,14 @@ func (r *Runner) PermissionModesWithLibrary(ctx context.Context, b chatmodel.Bac
 	return chatmodel.PermissionCatalog{Backend: b, Modes: []chatmodel.PermissionMode{}, Commands: commands}, nil
 }
 
+// DSHWorkflowConfigCatalog 通过独占内存进程解析工作流配置，不获取普通持久 Host。
+func (r *Runner) DSHWorkflowConfigCatalog(ctx context.Context, request AgentRequest) (DSHWorkflowCatalog, error) {
+	if r.DSH == nil {
+		return DSHWorkflowCatalog{}, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.DSHWorkflowConfigCatalog(ctx, request)
+}
+
 // DSHPreflight 验证实际执行能力，不创建会话或发送输入。
 func (r *Runner) DSHPreflight(ctx context.Context, q AgentRequest) error {
 	if r.DSH == nil {

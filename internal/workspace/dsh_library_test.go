@@ -131,6 +131,14 @@ func TestDSHLibraryCapabilitiesGatedByBridge(t *testing.T) {
 	modernCaps := "agent-profiles-v1, dsh-native-v1, dsh-library-v1"
 	legacyCaps := "agent-profiles-v1, dsh-native-v1"
 
+	capsDefault := fetchCaps(modernCaps)
+	if !capsDefault.MCP || !capsDefault.LibraryMCP || !capsDefault.LibraryStdio || capsDefault.LibrarySSE || !capsDefault.LibrarySkills {
+		t.Fatalf("默认 bridge 应提供 HTTP／stdio／Skills 能力但不提供 SSE：%+v", capsDefault)
+	}
+	app.configMu.Lock()
+	app.settings.DSHMCPBridgeEnabled = false
+	app.configMu.Unlock()
+
 	capsOff := fetchCaps(modernCaps)
 	if capsOff.LibraryMCP || capsOff.LibrarySkills || capsOff.MCP {
 		t.Fatalf("expected bridge-off /agent capabilities to hide Library: %+v", capsOff)
@@ -253,7 +261,10 @@ func TestDSHLibraryValidationMatrix(t *testing.T) {
 	app := NewApp(store, runner, "", "")
 	t.Cleanup(func() { _ = app.Close() })
 
-	// 1. Bridge OFF rejects project-default MCPs, bound Skills, and explicit /library:<id>.
+	// 1. 显式关闭 bridge 后，拒绝项目默认 MCP、绑定 Skills 与 /library:<id>。
+	app.configMu.Lock()
+	app.settings.DSHMCPBridgeEnabled = false
+	app.configMu.Unlock()
 	if err := app.validateDSHInput(chat, messageInput{Message: "hello"}, chatmodel.CodexOptions{}); err == nil {
 		t.Fatal("expected bridge OFF to reject DSH chat with Library resources")
 	}
@@ -387,7 +398,10 @@ func TestDSHLibraryPermissionsCatalog(t *testing.T) {
 	modernCaps := "agent-profiles-v1, dsh-native-v1, dsh-library-v1"
 	legacyCaps := "agent-profiles-v1, dsh-native-v1"
 
-	// Bridge OFF: no library catalog and no library:<id> commands.
+	// 显式关闭 bridge 后，不提供 Library 目录与 library:<id> 命令。
+	app.configMu.Lock()
+	app.settings.DSHMCPBridgeEnabled = false
+	app.configMu.Unlock()
 	offDraft := fetchPerms("", modernCaps)
 	if _, exists := offDraft["library"]; exists {
 		t.Fatalf("expected bridge OFF to omit library catalog, got %+v", offDraft["library"])

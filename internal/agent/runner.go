@@ -25,13 +25,15 @@ type AgentRequest struct {
 	// InputID 是宿主续接输入身份，不改变应用 TurnID，也不由公共请求指定。
 	InputID string `json:"-"`
 	// DSHNoTools 为宿主只读工作流禁用全部原生工具，普通持久历史仍可保留。
-	DSHNoTools          bool `json:"-"`
-	Backend             chatmodel.Backend
-	Binary              string
-	WorkingDirectory    string
-	WritableDirectories []string
-	NativeSessionID     string
-	NativeSessionPath   string
+	DSHNoTools bool `json:"-"`
+	// DSHWorkflowExpectedFingerprint 由宿主绑定工作流配置代际，不能由公共请求指定。
+	DSHWorkflowExpectedFingerprint string `json:"-"`
+	Backend                        chatmodel.Backend
+	Binary                         string
+	WorkingDirectory               string
+	WritableDirectories            []string
+	NativeSessionID                string
+	NativeSessionPath              string
 	// ForkThroughTurn is an inclusive native turn identity (agy: a verified AIR
 	// message ID). Empty forks all history.
 	ForkThroughTurn string

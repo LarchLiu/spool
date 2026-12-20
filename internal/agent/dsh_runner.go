@@ -36,9 +36,12 @@ type DSHRunner struct {
 	operations           sync.WaitGroup
 	connection           context.Context
 	cleanupErr           error
-	retainedLibrary      []func()
-	commandCatalog       map[string]dshCommandCache
-	commandClock         uint64
+	// ephemeralCleanupErr 独立保留内存进程未确认清理，不由共享 Host 退出清除。
+	ephemeralCleanupErr error
+	ephemeralCancels    map[chan struct{}]context.CancelFunc
+	retainedLibrary     []func()
+	commandCatalog      map[string]dshCommandCache
+	commandClock        uint64
 }
 type dshChat struct {
 	run           *dshActiveRun
@@ -267,6 +270,9 @@ func (r *DSHRunner) retire(h *dshHost) {
 func (r *DSHRunner) Close() error {
 	r.mu.Lock()
 	r.closed = true
+	for _, cancel := range r.ephemeralCancels {
+		cancel()
+	}
 	if r.timer != nil {
 		r.timer.Stop()
 	}
@@ -288,7 +294,7 @@ func (r *DSHRunner) Close() error {
 	r.host = nil
 	r.commandCatalog = nil
 	r.clearStaleChildrenLocked(nil)
-	cleanupErr := r.cleanupErr
+	cleanupErr := errors.Join(r.cleanupErr, r.ephemeralCleanupErr)
 	for _, chat := range r.chats {
 		if errors.Is(chat.cleanupErr, errDSHEphemeralCleanupUnverified) {
 			// 独立内存进程不是共享 Host 的子 scope；其未确认清理必须保留。

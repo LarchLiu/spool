@@ -14,7 +14,7 @@ import (
 )
 
 // allowsAgentCodeMode 在不放松静态 allowsAgentCodeMode 门禁的前提下，
-// 为开启管理员开关后的普通用户 DSH 会话开放受控内置 Code Mode。
+// 为 bridge 已开启的普通用户 DSH 会话开放受控内置 Code Mode（默认开启，可由管理员关闭）。
 // 管理员开关通过 App.dshMCPBridgeEnabled() 统一读取。
 func (a *App) allowsAgentCodeMode(chat chatmodel.Session) bool {
 	if chat.Backend != chatmodel.BackendDSH {

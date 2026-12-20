@@ -34,6 +34,7 @@ func migrateMeetingNotesChatSelection(db *sql.DB) error {
 	for _, column := range []struct{ name, definition string }{
 		{"from_chat", "INTEGER NOT NULL DEFAULT 0"},
 		{"meeting_receiver", "TEXT NOT NULL DEFAULT ''"},
+		{"config_fingerprint", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		var present bool
 		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('project_meeting_notes_inputs') WHERE name=?)`, column.name).Scan(&present); err != nil {
@@ -51,6 +52,18 @@ func migrateMeetingNotesChatSelection(db *sql.DB) error {
 func (r meetingNotesRequest) matches(chat chatmodel.Session) bool {
 	return chat.Backend == r.Backend && (r.Options == nil ||
 		chat.Model == r.Options.Model && chat.ReasoningEffort == r.Options.ReasoningEffort)
+}
+
+func (r meetingNotesRequest) matchesConfig(ctx context.Context, tx *sql.Tx, chat chatmodel.Session) (bool, error) {
+	if !r.matches(chat) || chat.Backend != chatmodel.BackendDSH {
+		return r.matches(chat), nil
+	}
+	saved, err := readMeetingChatConfig(ctx, tx, chat.ID)
+	var requested chatmodel.AgentConfigSettings
+	if r.Options != nil {
+		requested = r.Options.ConfigOptions
+	}
+	return err == nil && meetingConfigsEqual(saved, requested), err
 }
 
 var (
@@ -74,11 +87,12 @@ const (
 )
 
 type meetingNotesLink struct {
-	ChatID  string            `json:"notes_chat_id"`
-	Backend chatmodel.Backend `json:"backend"`
-	Model   string            `json:"model,omitempty"`
-	Effort  string            `json:"reasoning_effort,omitempty"`
-	Input   meetingNotesInput `json:"input_source,omitempty"`
+	ChatID        string                        `json:"notes_chat_id"`
+	Backend       chatmodel.Backend             `json:"backend"`
+	Model         string                        `json:"model,omitempty"`
+	Effort        string                        `json:"reasoning_effort,omitempty"`
+	Input         meetingNotesInput             `json:"input_source,omitempty"`
+	ConfigOptions chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
 }
 
 func meetingNotesLinkFor(chat chatmodel.Session, input meetingNotesInput) meetingNotesLink {
@@ -93,7 +107,12 @@ func readMeetingNotesLink(ctx context.Context, db interface {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return meetingNotesLink{}, err
 	}
-	return meetingNotesLinkFor(chat, input), nil
+	link := meetingNotesLinkFor(chat, input)
+	if chat.Backend == chatmodel.BackendDSH {
+		link.ConfigOptions, err = readMeetingChatConfig(ctx, db, chat.ID)
+		return link, err
+	}
+	return link, nil
 }
 
 type meetingTaskSuggestion struct {
@@ -119,7 +138,7 @@ func (a *App) meetingNotes(w http.ResponseWriter, r *http.Request, user, project
 	case http.MethodPost:
 		request, ok := decodeMeetingNotesRequest(w, r)
 		if !ok {
-			apiError(w, http.StatusBadRequest, "Meeting notes require exactly one backend: codex or claude")
+			apiError(w, http.StatusBadRequest, "Meeting notes require a valid Agent selection")
 			return
 		}
 		link, created, err := a.startMeetingNotes(r.Context(), user, projectID, meetingID, request)
@@ -144,7 +163,7 @@ func decodeMeetingNotesRequest(w http.ResponseWriter, r *http.Request) (meetingN
 		return out, false
 	}
 	// 拒绝未知、重复或大小写不同的键；客户端不能指定提示或代理配置。
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, meetingAgentConfigBodyLimit))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return out, false
 	}
@@ -166,6 +185,11 @@ func decodeMeetingNotesRequest(w http.ResponseWriter, r *http.Request) (meetingN
 			if err := decoder.Decode(&out.RetryChatID); err != nil || !chatmodel.ValidID(out.RetryChatID) {
 				return out, false
 			}
+		case "config_options":
+			options.ConfigOptions, err = decodeMeetingConfig(decoder)
+			if err != nil {
+				return out, false
+			}
 		case "model", "reasoning_effort":
 			var value *string
 			if err := decoder.Decode(&value); err != nil || value == nil {
@@ -184,8 +208,13 @@ func decodeMeetingNotesRequest(w http.ResponseWriter, r *http.Request) (meetingN
 		return out, false
 	}
 	_, err := decoder.Token()
-	if seen["model"] || seen["reasoning_effort"] {
-		if !seen["model"] || chatmodel.ValidateCodexOptions(options) != nil {
+	if seen["model"] || seen["reasoning_effort"] || seen["config_options"] {
+		if seen["reasoning_effort"] && !seen["model"] && out.Backend != chatmodel.BackendDSH {
+			return out, false
+		}
+		var optionErr error
+		options, optionErr = normalizeMeetingOptions(out.Backend, options)
+		if optionErr != nil {
 			return out, false
 		}
 		out.Options = &options
@@ -214,7 +243,9 @@ type meetingAgentWorkflows struct {
 
 type meetingNotesAgentEntry struct {
 	AgentInfo
-	Workflows *meetingAgentWorkflows `json:"workflows,omitempty"`
+	Workflows        *meetingAgentWorkflows        `json:"workflows,omitempty"`
+	DynamicWorkflows *meetingAgentWorkflows        `json:"dynamic_workflows,omitempty"`
+	ConfigCatalog    *meetingWorkflowConfigCatalog `json:"config_catalog,omitempty"`
 }
 
 func (a *App) meetingNotesAgents(w http.ResponseWriter, r *http.Request, user, projectID, meetingID string) {
@@ -247,35 +278,103 @@ func (a *App) meetingNotesAgents(w http.ResponseWriter, r *http.Request, user, p
 		}
 		out.Agents = append(out.Agents, meetingNotesAgentEntry{AgentInfo: AgentInfo{Backend: backend, Enabled: true, Installed: true, Catalog: info.Catalog}})
 	}
-	// DSH 通过此工作流专用目录按能力准入；探测失败或不支持内存策略时，
-	// 不得影响现有 CLI 代理目录。
-	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	info, binary, dshErr := a.meetingNotesAgent(ctx, tx, chatmodel.BackendDSH)
+	// 配置发现可能刷新原生授权，不持有旧权限快照或 SQLite 连接等待 I/O。
+	if err := tx.Commit(); err != nil {
+		meetingNotesError(w, err)
+		return
+	}
+	workflow := r.URL.Query().Get("workflow")
+	if workflow == "" {
+		workflow = "notes"
+	}
+	if workflow != "notes" && workflow != "dialogue" {
+		apiError(w, http.StatusBadRequest, "Invalid meeting workflow")
+		return
+	}
+	var settings chatmodel.AgentConfigSettings
+	if raw := r.URL.Query().Get("config_options"); raw != "" {
+		settings, err = decodeMeetingConfigQuery(raw)
+		if err != nil {
+			meetingNotesError(w, errMeetingNotesSelection)
+			return
+		}
+	}
+	probe, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if info, binary, err := a.meetingNotesAgent(probe, tx, chatmodel.BackendDSH); err == nil {
+	if dshErr == nil {
 		if directory, err := meetingNotesDirectory(a.store.Root()); err == nil {
-			check := func(ctx context.Context) error {
-				_, err := readManagedMeeting(ctx, tx, user, projectID, meetingID)
-				return err
-			}
-			request := agent.AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, Binary: binary,
-				WorkingDirectory: directory, Prompt: `{}`, SystemPrompt: meetingNotesInstructions,
-				NotesOnly: true, StageReadOnly: true, ReapAfterTurn: true, BeforeTranscript: check}
-			workflows := meetingAgentWorkflows{Configuration: "default"}
-			if preflightDSHWorkflow(probe, a.runner, request) == nil {
-				request.ChatID, request.EphemeralNotes = chatmodel.NewID(), true
-				workflows.Sections = preflightDSHWorkflow(probe, a.runner, request) == nil
-				workflows.Notes = workflows.Sections // 仅公布包含长录音分段处理的完整纪要工作流支持。
-			}
-			request.ChatID, request.EphemeralNotes, request.DialogueReview = chatmodel.NewID(), false, true
-			request.SystemPrompt = meetingDialogueReviewInstructions
-			workflows.Dialogue = preflightDSHWorkflow(probe, a.runner, request) == nil
-			if workflows.Notes || workflows.Dialogue {
+			request := agent.AgentRequest{Backend: chatmodel.BackendDSH, Binary: binary, WorkingDirectory: directory,
+				ConfigOptions: settings, NotesOnly: true, StageReadOnly: true, ReapAfterTurn: true}
+			selected, catalogErr := a.meetingDSHConfig(probe, request)
+			if catalogErr == nil {
+				defaults := selected
+				if len(settings) > 0 {
+					request.ConfigOptions = nil
+					defaults, err = a.meetingDSHConfig(probe, request)
+					if err != nil {
+						defaults.Ready = false
+					}
+				}
+				check := func(ctx context.Context) error {
+					current, err := a.store.db.BeginTx(ctx, nil)
+					if err != nil {
+						return err
+					}
+					defer current.Rollback()
+					_, err = readManagedMeeting(ctx, current, user, projectID, meetingID)
+					return err
+				}
+				workflows := meetingAgentWorkflows{Configuration: "default"}
+				dynamic := meetingAgentWorkflows{Notes: true, Sections: true, Dialogue: true, Configuration: "dynamic"}
+				policy := agent.AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, Binary: binary,
+					WorkingDirectory: directory, Prompt: `{}`, ConfigOptions: defaults.Resolved, NotesOnly: true,
+					StageReadOnly: true, ReapAfterTurn: true, BeforeTranscript: check, SystemPrompt: meetingNotesInstructions, EphemeralNotes: true}
+				if defaults.Ready {
+					workflows.Sections = preflightDSHWorkflow(probe, a.runner, policy) == nil
+					workflows.Notes = workflows.Sections
+					policy.ChatID, policy.EphemeralNotes, policy.DialogueReview = chatmodel.NewID(), false, true
+					policy.SystemPrompt = meetingDialogueReviewInstructions
+					workflows.Dialogue = preflightDSHWorkflow(probe, a.runner, policy) == nil
+					dynamic.Notes, dynamic.Sections, dynamic.Dialogue = workflows.Notes, workflows.Sections, workflows.Dialogue
+				}
+				if len(settings) == 0 {
+					selected.Ready = workflow == "notes" && workflows.Notes || workflow == "dialogue" && workflows.Dialogue
+				} else if selected.Ready {
+					policy.ChatID, policy.ConfigOptions = chatmodel.NewID(), selected.Resolved
+					policy.EphemeralNotes, policy.DialogueReview = workflow == "notes", workflow == "dialogue"
+					selected.Ready = preflightDSHWorkflow(probe, a.runner, policy) == nil
+				}
+				catalog := meetingWorkflowConfigCatalog{agentConfigCatalog: agentConfigCatalog{
+					Source: "candidate", Scope: meetingCatalogScope(projectID, meetingID, workflow, selected),
+					ConfigOptions: append([]chatmodel.AgentConfigOption{}, selected.ConfigOptions...)}, Dependencies: mergeAgentConfigChoices(nil, settings), Workflow: workflow,
+					Ready: selected.Ready, Reason: selected.Reason}
+				// 公共目录只包含候选 schema；实际选择保留在内部 Resolved 和配置收据中。
+				for i := range catalog.ConfigOptions {
+					catalog.ConfigOptions[i].CurrentValue = nil
+				}
+				if catalog.Dependencies == nil {
+					catalog.Dependencies = chatmodel.AgentConfigSettings{}
+				}
 				info.Catalog = chatmodel.CodexCatalog{Models: []chatmodel.CodexModel{}}
-				out.Agents = append(out.Agents, meetingNotesAgentEntry{AgentInfo: AgentInfo{
-					Backend: chatmodel.BackendDSH, DisplayName: "DeepSeek Harness", Enabled: true, Installed: true,
-					Catalog: info.Catalog}, Workflows: &workflows})
+				if dynamic.Notes || dynamic.Dialogue {
+					out.Agents = append(out.Agents, meetingNotesAgentEntry{AgentInfo: AgentInfo{
+						Backend: chatmodel.BackendDSH, DisplayName: "DeepSeek Harness", Enabled: true, Installed: true,
+						Catalog: info.Catalog, Capabilities: &chatmodel.AgentCapabilities{ConfigCatalog: true}},
+						Workflows: &workflows, DynamicWorkflows: &dynamic, ConfigCatalog: &catalog})
+				}
 			}
 		}
+	}
+	tx, err = a.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		meetingNotesError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if _, err := readManagedMeeting(ctx, tx, user, projectID, meetingID); err != nil {
+		meetingNotesError(w, err)
+		return
 	}
 	if err := tx.Commit(); err != nil {
 		meetingNotesError(w, err)
@@ -392,8 +491,14 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 			// An MCP lookup without an explicit retry returns the readable
 			// existing link, regardless of this source turn's model selection.
 			lookup := request.approval != nil && request.RetryChatID == ""
-			if !lookup && !request.matches(chat) {
-				return link, false, errMeetingNotesConflict
+			if !lookup {
+				matches, err := request.matchesConfig(ctx, tx, chat)
+				if err != nil {
+					return link, false, err
+				}
+				if !matches {
+					return link, false, errMeetingNotesConflict
+				}
 			}
 			link, err := readMeetingNotesLink(ctx, tx, chat)
 			return link, false, err
@@ -426,7 +531,11 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 				return link, false, errMeetingNotesConflict
 			}
 			if notes != "" {
-				if !request.matches(chat) {
+				matches, err := request.matchesConfig(ctx, tx, chat)
+				if err != nil {
+					return link, false, err
+				}
+				if !matches {
 					return link, false, errMeetingNotesConflict
 				}
 				return existing, false, nil
@@ -455,8 +564,12 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 		return link, false, err
 	}
 	var options chatmodel.CodexOptions
+	var configFingerprint string
 	if request.Options != nil {
-		options = *request.Options
+		options, err = normalizeMeetingOptions(backend, *request.Options)
+		if err != nil {
+			return link, false, err
+		}
 		if err := validateMeetingSelection(info, options, request.approval != nil); err != nil {
 			return link, false, err
 		}
@@ -477,9 +590,11 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 				}
 				return request.approval.check(ctx, tx, projectID, current)
 			}}
-		if err := a.configureDSHRequest(ctx, &preflight); err != nil {
+		catalog, err := a.resolveMeetingDSH(ctx, &preflight, "")
+		if err != nil {
 			return link, false, errors.Join(errMeetingNotesAgent, err)
 		}
+		configFingerprint = catalog.Fingerprint
 		if err := preflightDSHWorkflow(ctx, a.runner, preflight); err != nil {
 			return link, false, errors.Join(errMeetingNotesAgent, err)
 		}
@@ -526,7 +641,7 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 			return link, false, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_meeting_notes_inputs(chat_id,source,from_chat,meeting_receiver) VALUES(?,?,?,?)`, chat.ID, input, request.approval != nil, request.approval.receiver()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO project_meeting_notes_inputs(chat_id,source,from_chat,meeting_receiver,config_fingerprint) VALUES(?,?,?,?,?)`, chat.ID, input, request.approval != nil, request.approval.receiver(), configFingerprint); err != nil {
 		return link, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO session_workspaces(session_id,directory) VALUES(?,?)`, chat.ID, directory); err != nil {
@@ -569,7 +684,9 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 		}
 	}()
 	a.store.changes.publish(changeNavigation)
-	return meetingNotesLinkFor(chat, input), true, nil
+	link = meetingNotesLinkFor(chat, input)
+	link.ConfigOptions = options.ConfigOptions
+	return link, true, nil
 }
 
 func meetingNotesPermissionMode(backend chatmodel.Backend) string {
@@ -657,8 +774,38 @@ func (a *App) configureMeetingNotesTurn(ctx context.Context, chat chatmodel.Sess
 		if err != nil {
 			return err
 		}
-		request.ConfigDefaults = saved
-		if err := a.configureDSHRequest(ctx, request); err != nil {
+		request.ConfigDefaults = nil
+		request.ConfigOptions = saved
+		var expected string
+		err = a.store.db.QueryRowContext(ctx, `SELECT config_fingerprint FROM project_meeting_notes_inputs WHERE chat_id=?`, chat.ID).Scan(&expected)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		selection := *request
+		selection.BeforeTranscript = nil
+		catalog, err := a.resolveMeetingDSH(ctx, request, expected)
+		if err != nil {
+			return err
+		}
+		if expected == "" {
+			if _, err := a.store.db.ExecContext(ctx, `UPDATE project_meeting_notes_inputs SET config_fingerprint=? WHERE chat_id=? AND config_fingerprint=''`, catalog.Fingerprint, chat.ID); err != nil {
+				return err
+			}
+		}
+		authorize := request.BeforeTranscript
+		request.BeforeTranscript = func(ctx context.Context) error {
+			if err := authorize(ctx); err != nil {
+				return err
+			}
+			current, err := a.store.agentConfigChoices(chat.ID)
+			if err != nil {
+				return err
+			}
+			if !meetingConfigsEqual(current, saved) {
+				return errMeetingNotesSelection
+			}
+			currentSelection := selection
+			_, err = a.resolveMeetingDSH(ctx, &currentSelection, catalog.Fingerprint)
 			return err
 		}
 		preflight := *request

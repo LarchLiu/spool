@@ -2,19 +2,16 @@
 export const kernelEntries = Object.freeze([
   ['session-projection', 'dsh-session-projection'],
   ['session', 'dsh-session-store'],
-  ['llm', 'dsh-llm'],
   ['system-prompt', 'dsh-system-prompt', { includeHarnessIdentity: false, includeRuntimeContext: false }],
   ['tools', 'dsh-tools'],
   ['tool-registry-native', 'dsh-tool-registry-native'],
   ['agent', 'dsh-agent'],
   ['agent-loop', 'dsh-agent-loop'],
-  ['deepseek-auth', 'dsh-deepseek-auth'],
-  ['llm-deepseek', 'dsh-llm-deepseek-api-key', { apiKeyEnv: 'DEEPSEEK_API_KEY' }],
 ].map(([id, name, config]) => Object.freeze({ id, name: `@deepseek-ai/${name}`, ...(config ? { config } : {}) })));
 
 export const forbiddenServices = Object.freeze([
   'sessionPersistence', 'sessionProjectionCache', 'sessionTelemetry', 'sessionTitle',
-  'credentials', 'deepseekAccount', 'settings', 'mcp', 'jobs', 'subagents',
+  'credentials', 'authorization', 'deepseekAccount', 'deepseekAuth', 'agentDefaultModel', 'settings', 'mcp', 'jobs', 'subagents',
 ]);
 
 export function assertMemoryKernel(ctx) {
@@ -24,6 +21,39 @@ export function assertMemoryKernel(ctx) {
   for (const name of ['sessionData', 'sessionProjections', 'sessions', 'llm', 'systemPrompt', 'tools', 'agents', 'agentLoop']) {
     if (ctx.get(name) === undefined) throw new Error(`DSH ephemeral kernel is missing ${name}`);
   }
+}
+
+// 保留原生 PreparedLlmCall 的全部属性及 controls；只包装单次 stream 的生命周期。
+export function memoryLlmService(Service, owner, lifetime) {
+  return class MemoryLlm extends Service {
+    constructor(ctx) { super(ctx, 'llm'); }
+    listModels(provider) { return lifetime.run(() => owner.ctx.llm.listModels(provider)); }
+    resolveModelInfo(provider, model, signal) {
+      return lifetime.run(() => owner.ctx.llm.resolveModelInfo(provider, model, signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal));
+    }
+    async prepareCall(config, signal, configure) {
+      if (config.provider !== owner.selection.provider || config.model !== owner.selection.model) throw new Error('Ephemeral route changed');
+      const linked = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
+      const prepared = await lifetime.run(() => owner.ctx.llm.prepareCall(config, linked, configure));
+      let streamed = false;
+      const descriptors = Object.getOwnPropertyDescriptors(prepared);
+      descriptors.stream = { ...descriptors.stream, value: options => {
+        if (streamed) throw new Error('Ephemeral prepared call was already consumed');
+        streamed = true;
+        const iterator = prepared.stream(options)[Symbol.asyncIterator]();
+        return (async function* () {
+          try {
+            while (true) {
+              const next = await lifetime.run(() => iterator.next());
+              if (next.done) return;
+              yield next.value;
+            }
+          } finally { if (iterator.return) await iterator.return(); }
+        })();
+      } };
+      return Object.freeze(Object.create(Object.getPrototypeOf(prepared), descriptors));
+    }
+  };
 }
 
 export function installIsolation(agentCtx, text) {

@@ -25,7 +25,7 @@ import {
   X,
 } from "lucide-react";
 import en from "../../locales/en.json";
-import { AgentModelMenu } from "./agent-model-menu";
+import { MeetingAgentDialog, ReviewDialog } from "./meeting-agent-dialog";
 import { api, APIError, setCSRF } from "./api";
 import { appBasePath, appURL } from "./app-path";
 import { ApplicationBoundary } from "./application-boundary";
@@ -41,7 +41,9 @@ import {
   type MeetingPatch,
 } from "./meetings-api";
 import {
-  eligibleMeetingNotesAgents,
+  type MeetingConfigValues,
+  type MeetingModelSelection,
+  type MeetingWorkflow,
   localMeetingForProject,
   matchingSegments,
   meetingDialogueSpeakerName,
@@ -59,7 +61,6 @@ import {
   type MeetingSuggestion,
 } from "./meetings-model";
 import { MeetingPlayer, type MeetingSeek } from "./meetings-player";
-import type { ModelSelection } from "./model-selection";
 import { parsePreferences, preferencesStorageKey } from "./preferences";
 import { ProjectPluginTitle } from "./project-plugin-title";
 import {
@@ -1072,7 +1073,7 @@ function Detail({
       if (!signal.aborted && close) closeEditor();
     });
   const loadNotesAgents = useCallback(
-    (signal: AbortSignal) => host.notesAgents(id, signal),
+    (signal: AbortSignal, workflow?: MeetingWorkflow, values?: MeetingConfigValues) => host.notesAgents(id, signal, workflow, values),
     [host, id],
   );
   const handleNotesAgentsFailure = useCallback(
@@ -1086,7 +1087,7 @@ function Detail({
     },
     [invalidate, reload],
   );
-  const generateNotes = (selection: ModelSelection) =>
+  const generateNotes = (selection: MeetingModelSelection) =>
     edit(async (signal) => {
       const result = await host.notes(id, selection, signal, notesChoice?.chatID);
       if (!signal.aborted) {
@@ -1468,6 +1469,9 @@ function Detail({
       {showNotesChooser && (
         <MeetingAgentDialog
           label={notesAction}
+          scope={`${host.configScope}\0${id}\0notes`}
+          projectID={host.projectID}
+          initial={notes ?? pendingLink}
           load={loadNotesAgents}
           invalidate={handleNotesAgentsFailure}
           busy={busy}
@@ -1546,7 +1550,7 @@ function DialoguePane({
   position: number;
   seek(at: number): void;
   refresh: number;
-  loadAgents(signal: AbortSignal): Promise<{ agents: MeetingNotesAgent[] }>;
+  loadAgents(signal: AbortSignal, workflow?: MeetingWorkflow, values?: MeetingConfigValues): Promise<{ agents: MeetingNotesAgent[] }>;
   handleAgentsFailure(error: unknown): boolean;
 }) {
   type Snapshot = { pages: MeetingDialoguePage[]; review?: MeetingDialogueReview; reviewError: boolean };
@@ -1642,7 +1646,7 @@ function DialoguePane({
     setDialog(kind);
   }
 
-  function submit(selection: ModelSelection, form: FormData, element: HTMLFormElement) {
+  function submit(selection: MeetingModelSelection, form: FormData, element: HTMLFormElement) {
     const speakers = Number(form.get("speakerCount"));
     if (!head || !canGenerate || !Number.isSafeInteger(speakers) || speakers < 1 || speakers > max)
       return Promise.resolve(false);
@@ -1753,6 +1757,9 @@ function DialoguePane({
       {dialog === "generate" && canGenerate && (
         <MeetingAgentDialog
           disclosure="dialogue"
+          scope={`${host.configScope}\0${id}\0dialogue`}
+          projectID={host.projectID}
+          initial={head}
           label={action}
           load={loadAgents}
           invalidate={handleAgentsFailure}
@@ -1942,166 +1949,6 @@ function Editor({
   );
 }
 
-function MeetingAgentDialog({
-  label,
-  load,
-  invalidate,
-  busy,
-  error,
-  t,
-  close,
-  submit,
-  disclosure = "notes",
-  children,
-}: {
-  label: string;
-  load(signal: AbortSignal): Promise<{ agents: MeetingNotesAgent[] }>;
-  invalidate(error: unknown): boolean;
-  busy: boolean;
-  error: string;
-  t: Translator;
-  close(): void;
-  submit(selection: ModelSelection, form: FormData, element: HTMLFormElement): Promise<boolean | undefined>;
-  disclosure?: "notes" | "dialogue";
-  children?: ReactNode;
-}) {
-  const [choice, setChoice] = useState<ModelSelection>();
-  const [available, setAvailable] = useState<MeetingNotesAgent[]>();
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-  function reload() {
-    setChoice(undefined);
-    setAvailable(undefined);
-    setFailed(false);
-    setRetry((n) => n + 1);
-  }
-  useEffect(() => {
-    const request = new AbortController();
-    void (async () => {
-      try {
-        const { agents } = await load(request.signal);
-        if (!request.signal.aborted)
-          setAvailable(eligibleMeetingNotesAgents(agents, disclosure));
-      } catch (error) {
-        if (!request.signal.aborted && !invalidate(error)) setFailed(true);
-      }
-    })();
-    return () => request.abort();
-  }, [load, invalidate, retry, disclosure]);
-
-  const description = `meeting-${disclosure}-disclosure`;
-  return (
-    <ReviewDialog
-      title={label}
-      action={label}
-      description={description}
-      canSubmit={!!choice}
-      busy={busy}
-      error={error}
-      t={t}
-      close={close}
-      submit={async (form, element) => {
-        if (choice && (await submit(choice, form, element)) === false) reload();
-      }}
-    >
-      <p id={description} aria-live="polite">
-        {choice
-          ? t(`meetings.${disclosure}SendTo`, { agent: notesAgentName(choice.backend) || choice.backend })
-          : t(`meetings.${disclosure}Confirm`)}
-      </p>
-      {children}
-      {available?.length ? (
-        <fieldset className="meeting-notes-agents" disabled={busy}>
-          <legend>{t("Choose agent and model")}</legend>
-          <AgentModelMenu
-            inline
-            agents={available}
-            selection={choice}
-            t={t}
-            onChange={setChoice}
-          />
-        </fieldset>
-      ) : failed || available ? (
-        <div className="meeting-notes-agents-empty">
-          <p role={failed ? "alert" : "status"}>
-            {t(
-              failed
-                ? "meetings.loadNotesAgentsFailed"
-                : disclosure === "dialogue" ? "No agents available." : "meetings.noNotesAgents",
-            )}
-          </p>
-          <button type="button" onClick={reload}>
-            {t("Retry")}
-          </button>
-        </div>
-      ) : (
-        <p role="status">{t("Loading…")}</p>
-      )}
-    </ReviewDialog>
-  );
-}
-
-function ReviewDialog({
-  title,
-  action,
-  description,
-  canSubmit = true,
-  children,
-  busy,
-  error,
-  t,
-  close,
-  submit,
-}: {
-  title: string;
-  action: string;
-  description?: string;
-  canSubmit?: boolean;
-  children: import("react").ReactNode;
-  busy: boolean;
-  error: string;
-  t: Translator;
-  close(): void;
-  submit(form: FormData, element: HTMLFormElement): void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className="meeting-editor"
-      aria-labelledby="meeting-review-title"
-      aria-describedby={description}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) close();
-      }}
-    >
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!busy && canSubmit) submit(new FormData(event.currentTarget), event.currentTarget);
-        }}
-      >
-        <h2 id="meeting-review-title">{title}</h2>
-        {children}
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
-        <div className="meeting-actions">
-          <button type="button" disabled={busy} onClick={close}>
-            {t("Cancel")}
-          </button>
-          <button disabled={busy || !canSubmit}>{action}</button>
-        </div>
-      </form>
-    </dialog>
-  );
-}
 
 createRoot(document.getElementById("root")!).render(
   <ApplicationBoundary>

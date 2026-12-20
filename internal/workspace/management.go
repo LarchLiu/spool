@@ -93,7 +93,7 @@ type Settings struct {
 	RemoteDesktopEnabled bool   `json:"remote_desktop_enabled"`
 	ADBBridgeEnabled     bool   `json:"adb_bridge_enabled"`
 	ASREnabled           bool   `json:"asr_enabled"`
-	DSHMCPBridgeEnabled  bool   `json:"dsh_mcp_bridge_enabled,omitempty"`
+	DSHMCPBridgeEnabled  bool   `json:"dsh_mcp_bridge_enabled"`
 	RelayEnabled         bool   `json:"relay_enabled"`
 	RelayWebEnabled      bool   `json:"relay_web_enabled"`
 	RelayEgressOrigin    string `json:"relay_egress_origin,omitempty"`
@@ -102,7 +102,7 @@ type Settings struct {
 }
 
 func DefaultSettings() Settings {
-	return Settings{ServerName: "Home", WebEnabled: true, Host: "127.0.0.1", Port: 59001, WebTrustedProxies: "127.0.0.0/8,::1/128", IdleMinutes: 15, AutoStart: true, HistoryCacheMiB: 64, TSNetHostname: "spool-server", TSNetPort: 443, ProxyEnabled: true, RelayLANPort: 10095}
+	return Settings{ServerName: "Home", WebEnabled: true, Host: "127.0.0.1", Port: 59001, WebTrustedProxies: "127.0.0.0/8,::1/128", IdleMinutes: 15, AutoStart: true, HistoryCacheMiB: 64, TSNetHostname: "spool-server", TSNetPort: 443, ProxyEnabled: true, DSHMCPBridgeEnabled: true, RelayLANPort: 10095}
 }
 
 func normalizeServerName(name string) string {
@@ -199,6 +199,7 @@ func readSettings(query func(string, ...any) *sql.Row) (Settings, error) {
 	v.normalizeRelayEgressOrigin()
 	return v, err
 }
+
 type saveSettingsOptions struct {
 	relayEgressSet  bool
 	dshMCPBridgeSet bool
@@ -218,9 +219,8 @@ func (s *Store) saveSettings(v Settings, opts saveSettingsOptions) error {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	if !opts.relayEgressSet || !opts.dshMCPBridgeSet {
-		// Generic writers cannot replace explicit consent or administrator-only
-		// bridge opt-ins. Use the setting persisted under this lock, not a copy
-		// supplied by a potentially stale full-replacement form or older client.
+		// 通用保存不能覆盖出口授权或管理员 bridge 设置；在锁内读取持久值，
+		// 不使用旧客户端或过期全量表单提供的副本。
 		previous, err := s.Settings()
 		if err != nil {
 			return err

@@ -12,7 +12,7 @@ import type {
   MeetingNotesLink,
   MeetingSuggestion,
 } from "./meetings-model";
-import type { ModelSelection } from "./model-selection";
+import { meetingConfigRequest, type MeetingModelSelection, type MeetingConfigValues, type MeetingWorkflow } from "./meetings-model";
 
 export class MeetingAccountChanged extends Error {}
 
@@ -241,8 +241,9 @@ export async function meetingDialoguePages(
   throw new Error("meetings.connectionLost");
 }
 
-function meetingModelRequest({ backend, model, effort }: ModelSelection) {
-  return { backend, model, reasoning_effort: effort };
+function meetingModelRequest(selection: MeetingModelSelection) {
+  const { backend, model, effort } = selection;
+  return { backend, model, reasoning_effort: effort, ...meetingConfigRequest(selection) };
 }
 
 export function meetingsAPI(project: string, account: string) {
@@ -251,6 +252,8 @@ export function meetingsAPI(project: string, account: string) {
     return `${base}${id ? "/" + encodeURIComponent(id) : ""}${suffix}?${new URLSearchParams({ account })}`;
   }
   return {
+    configScope: `${globalThis.location?.origin || ""}\0${account}\0${project}`,
+    projectID: project,
     list: (signal: AbortSignal) =>
       api<MeetingCollection>(path(), undefined, signal),
     detail: (id: string) => meetingDetailReader((suffix, query, signal) =>
@@ -268,7 +271,7 @@ export function meetingsAPI(project: string, account: string) {
       id: string,
       speakerCount: number,
       speakerNames: string[],
-      selection: ModelSelection,
+      selection: MeetingModelSelection,
       signal: AbortSignal,
     ) {
       await meetingIdentity(account, signal);
@@ -286,10 +289,13 @@ export function meetingsAPI(project: string, account: string) {
       api<MeetingDialogueReview>(path(id, "/dialogue-review"), undefined, signal),
     notesResult: (id: string, signal: AbortSignal) =>
       api<MeetingNotes>(path(id, "/notes"), undefined, signal),
-    async notesAgents(id: string, signal: AbortSignal) {
+    async notesAgents(id: string, signal: AbortSignal, workflow: MeetingWorkflow = "notes", configOptions: MeetingConfigValues = {}) {
+      const query = new URLSearchParams();
+      if (workflow !== "notes") query.set("workflow", workflow);
+      if (Object.keys(configOptions).length) query.set("config_options", JSON.stringify(configOptions));
       try {
         return await api<{ agents: MeetingNotesAgent[] }>(
-          path(id, "/notes/agents"),
+          path(id, "/notes/agents") + (query.size ? `&${query}` : ""),
           undefined,
           signal,
         );
@@ -320,7 +326,7 @@ export function meetingsAPI(project: string, account: string) {
     },
     async notes(
       id: string,
-      selection: ModelSelection,
+      selection: MeetingModelSelection,
       signal: AbortSignal,
       retryChatID?: string,
     ) {

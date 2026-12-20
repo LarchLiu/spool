@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -149,7 +150,7 @@ func TestMeetingNotesLongRecording(t *testing.T) {
 			fresh := NewApp(reopened, runner, "", "")
 			defer fresh.Close()
 			view := decodeMeetingHTTP[meetingNotesView](t, apiRequest(fresh, http.MethodGet, route, "", cookie, csrf), http.StatusOK)
-			if view.meetingNotesLink != link || view.Status != chatmodel.StatusCompleted || !strings.Contains(view.Notes, "01:10") || len(view.TaskSuggestions) != 2 || view.TaskSuggestions[1].Title != "Publish minutes" {
+			if !reflect.DeepEqual(view.meetingNotesLink, link) || view.Status != chatmodel.StatusCompleted || !strings.Contains(view.Notes, "01:10") || len(view.TaskSuggestions) != 2 || view.TaskSuggestions[1].Title != "Publish minutes" {
 				t.Fatalf("unexpected merged review after reopen: %+v", view)
 			}
 			w := apiRequest(fresh, http.MethodGet, "/api/chats/"+link.ChatID, "", cookie, csrf)
@@ -377,7 +378,7 @@ func TestMeetingNotesLongFailureStopAndRetry(t *testing.T) {
 			if running.Status != chatmodel.StatusRunning || running.Notes != "" || len(running.TaskSuggestions) != 0 {
 				t.Fatalf("partial work became visible: %+v", running)
 			}
-			if duplicate := post(`{"backend":"codex"}`, http.StatusOK); duplicate != first {
+			if duplicate := post(`{"backend":"codex"}`, http.StatusOK); !reflect.DeepEqual(duplicate, first) {
 				t.Fatal("duplicate created another attempt")
 			}
 			want := chatmodel.StatusFailed
@@ -431,7 +432,7 @@ func TestMeetingNotesLongFailureStopAndRetry(t *testing.T) {
 			retry := post(fmt.Sprintf(`{"backend":"claude","retry_chat_id":%q}`, first.ChatID), http.StatusAccepted)
 			a.turns.Wait()
 			view = decodeMeetingHTTP[meetingNotesView](t, apiRequest(a, http.MethodGet, route, "", cookie, csrf), http.StatusOK)
-			if count != wantCount+3 || synthesisInputs != wantInputs+1 || len(s.Sessions()) != 2 || retry.ChatID == first.ChatID || view.meetingNotesLink != retry || view.Status != chatmodel.StatusCompleted || len(view.TaskSuggestions) != 1 {
+			if count != wantCount+3 || synthesisInputs != wantInputs+1 || len(s.Sessions()) != 2 || retry.ChatID == first.ChatID || !reflect.DeepEqual(view.meetingNotesLink, retry) || view.Status != chatmodel.StatusCompleted || len(view.TaskSuggestions) != 1 {
 				t.Fatalf("retry did not regenerate both sections and publish one result: count=%d, view=%+v", count, view)
 			}
 		})

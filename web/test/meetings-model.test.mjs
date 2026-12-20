@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 import { createTestViteServer } from "./vite-fixture.mjs";
 import {
   eligibleMeetingNotesAgents,
+  meetingConfigCatalog,
+  meetingConfigMatches,
+  meetingConfigRequest,
   localMeetingForProject,
   matchingSegments,
   meetingChunkAt,
@@ -153,6 +156,29 @@ test("verified meeting DSH Default uses the shared picker and existing notes/dia
   ]);
   assert.equal(await page.locator("#error").textContent(), "");
   assert.deepEqual(errors, []);
+});
+
+test("dynamic meeting candidates survive unready Default, but submission requires matching source and complete dependencies", () => {
+  const model = '["other-provider","route"]';
+  const catalog = { source: "candidate", scope: "stable-project-cwd", workflow: "notes", ready: false,
+    dependencies: {}, config_options: [{ id: "model", name: "Model", category: "model", type: "select", current_value: null,
+      options: [{ value: model, name: "Other authorized route" }] }] };
+  const agent = { ...dsh, workflows: { ...dsh.workflows, notes: false, sections: false },
+    dynamic_workflows: { notes: true, sections: true, dialogue: true, configuration: "dynamic" }, config_catalog: catalog };
+  const offered = eligibleMeetingNotesAgents([agent], "notes");
+  assert.equal(offered.length, 1);
+  assert.equal(offered[0].capabilities.config_catalog, true);
+  assert.equal(meetingConfigCatalog(catalog, "dialogue"), false);
+  assert.equal(meetingConfigMatches(catalog, "notes", {model}), false);
+  const selected = { ...catalog, dependencies: {model}, ready: true };
+  assert.equal(meetingConfigMatches(selected, "notes", {model}, catalog.scope), true);
+  assert.equal(meetingConfigMatches(selected, "notes", {model}, "different-cwd"), false);
+  assert.equal(meetingConfigMatches(selected, "notes", {model, effort:"invalid"}), false);
+  assert.equal(meetingConfigMatches({...selected, source:"unavailable", config_options:[]}, "notes", {model}), false);
+  assert.equal(meetingConfigCatalog({...selected, config_options:[{...catalog.config_options[0], category:"permission"}]}, "notes"), false);
+  assert.deepEqual(meetingConfigRequest({backend:"deepseek-harness", config_options:{}}), {});
+  assert.deepEqual(meetingConfigRequest({backend:"codex", config_options:{model}}), {});
+  assert.deepEqual(meetingConfigRequest({backend:"deepseek-harness", config_options:{model}}), {config_options:{model}});
 });
 
 const local = {

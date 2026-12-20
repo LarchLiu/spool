@@ -73,7 +73,7 @@ func TestDSHEphemeralInstalledMemoryLifecycle(t *testing.T) {
 			_ = filepath.WalkDir(run, func(path string, item os.DirEntry, err error) error {
 				if err == nil && !item.IsDir() {
 					relative, _ := filepath.Rel(run, path)
-					if relative != "no-storage" && relative != "kernel.yml" && relative != filepath.Join("assets", "bootstrap.mjs") && relative != filepath.Join("assets", "kernel.mjs") {
+					if relative != "no-storage" && relative != "kernel.yml" && relative != filepath.Join("assets", "bootstrap.mjs") && relative != filepath.Join("assets", "kernel.mjs") && relative != filepath.Join("assets", "provider.mjs") {
 						mu.Lock()
 						providerErrors = append(providerErrors, "native persistence file: "+relative)
 						mu.Unlock()
@@ -116,7 +116,13 @@ func TestDSHEphemeralInstalledMemoryLifecycle(t *testing.T) {
 	defer provider.Close()
 	t.Setenv("DEEPSEEK_BASE_URL", provider.URL)
 	r := NewDSHRunner()
-	r.ConfigureDSH(binary, "/never-use-product-home")
+	privateHome := filepath.Join(root, "private-home")
+	if err := os.Mkdir(privateHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", privateHome)
+	t.Setenv("DSH_HOME", privateHome)
+	r.ConfigureDSH(binary, privateHome)
 	// 独占内存执行路径不得获取、替换或关闭此共享 Host。
 	shared := &dshHost{}
 	r.host = shared

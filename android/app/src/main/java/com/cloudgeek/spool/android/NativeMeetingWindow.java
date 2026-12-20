@@ -97,6 +97,8 @@ final class NativeMeetingWindow extends Dialog {
     private String requestedNotesChat = "", replacedNotesChat = "", deniedNotesChat = "";
     private boolean canRecord, canManageRecordings = true, closed, mutating, loading, startingNotes, dragging, queuedRender;
     private NotesPicker notesPicker;
+    private record WorkflowChoice(String meeting, NativeModelSelection selection, JSONObject values, String source) {}
+    private WorkflowChoice notesWorkflowChoice, dialogueWorkflowChoice;
     private AlertDialog draftEditor, recordingPrompt;
     private DraftSuggestion editingDraft;
     private OnBackInvokedCallback backCallback;
@@ -1376,11 +1378,31 @@ final class NativeMeetingWindow extends Dialog {
         private final SpeakerNamesFields speakerNames;
         private final NativeSelect countPicker;
         private NativeModelSelection choice;
+        private JSONObject configValues = new JSONObject(), directory;
+        private String source = "", configError = "";
+        private boolean configLoading, dynamic;
+        private int configGeneration;
+        private JSONArray offered = new JSONArray();
+        private NativeAgentModelMenu modelMenu;
+        private NativeAgentConfigMenu settings;
         private int count;
 
         NotesPicker(String title, boolean forDialogue) {
             super(NativeMeetingWindow.this.ui, title, NativeMeetingWindow.this.ui.t("Close"));
             this.forDialogue = forDialogue;
+            WorkflowChoice saved = forDialogue ? dialogueWorkflowChoice : notesWorkflowChoice;
+            if (saved != null && saved.meeting().equals(id)) {
+                choice = saved.selection(); configValues = NativeChatState.copy(saved.values()); source = saved.source();
+            } else {
+                JSONObject previous = forDialogue && dialogue != null ? dialogue.configuration() : notes;
+                String backend = textValue(previous, "backend");
+                if (!agentLabel(backend).isEmpty()) {
+                    choice = new NativeModelSelection(backend, NativeMeetingConfig.DSH.equals(backend) ? "" : textValue(previous, "model"),
+                            NativeMeetingConfig.DSH.equals(backend) ? "" : textValue(previous, "reasoning_effort"));
+                    JSONObject values = previous.optJSONObject("config_options");
+                    if (NativeMeetingConfig.DSH.equals(backend) && values != null) configValues = NativeChatState.copy(values);
+                }
+            }
             privacy = ui.text(disclosure(), 14, ui.text);
             privacy.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             body.addView(privacy);
@@ -1420,6 +1442,10 @@ final class NativeMeetingWindow extends Dialog {
             actions.addView(confirm);
         }
 
+        @Override public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (focused && active() && modelMenu != null && !configLoading) loadAgents();
+        }
         private boolean eligible() {
             return forDialogue ? canGenerateDialogue() && isDialogueTab() && count <= dialogue.maxSpeakers()
                     : canGenerateNotes() && retryNotesChat().equals(retryChat);
@@ -1440,7 +1466,13 @@ final class NativeMeetingWindow extends Dialog {
         }
         private void updateConfirm() {
             String firstError = speakerNames == null ? "" : speakerNames.validate();
-            confirm.setEnabled(choice != null && firstError.isEmpty());
+            boolean configured = !configLoading && configError.isEmpty() && NativeMeetingConfig.matches(directory, configValues, source)
+                    && Boolean.TRUE.equals(directory.opt("ready"));
+            boolean offeredChoice = choice != null && selectedAgent() != null && !configLoading && configError.isEmpty();
+            confirm.setEnabled(offeredChoice && firstError.isEmpty() && (NativeMeetingConfig.DSH.equals(choice.backend) && dynamic ? configured : configValues.length() == 0));
+            if (choice != null && !configLoading && (selectedAgent() == null || NativeMeetingConfig.DSH.equals(choice.backend)
+                    && (dynamic ? !configured : configValues.length() > 0)))
+                showStatus(configError.isEmpty() ? ui.t("Configuration not discovered yet") : configError, true);
             if (speakerNames != null) {
                 // The inline error is hidden while the optional section is collapsed.
                 boolean showError = !firstError.isEmpty() && speakerNames.root.getVisibility() != View.VISIBLE;
@@ -1448,32 +1480,105 @@ final class NativeMeetingWindow extends Dialog {
                 error.setVisibility(showError ? View.VISIBLE : View.GONE);
             }
         }
+        private JSONObject selectedAgent() {
+            if (choice == null) return null;
+            for (int i = 0; i < offered.length(); i++) {
+                JSONObject agent = offered.optJSONObject(i);
+                if (agent != null && choice.backend.equals(agent.optString("backend"))) return agent;
+            }
+            return null;
+        }
+        private void rememberChoice() {
+            if (choice == null) return;
+            WorkflowChoice saved = new WorkflowChoice(id, choice, NativeChatState.copy(configValues), source);
+            if (forDialogue) dialogueWorkflowChoice = saved; else notesWorkflowChoice = saved;
+        }
+        private void bindSettings() {
+            if (settings == null || modelMenu == null) return;
+            settings.bind(null, directory, configValues, configLoading, configError, dynamic && active());
+            modelMenu.bindAgentConfigPreview(NativeMeetingConfig.DSH, settings);
+            modelMenu.bindAgentConfig(choice != null && NativeMeetingConfig.DSH.equals(choice.backend) ? settings : null);
+            modelMenu.refreshAgentConfig();
+        }
+        private void createMenu() {
+            if (modelMenu != null) body.removeView(modelMenu);
+            modelMenu = NativeAgentModelMenu.forExplicitSelection(ui, offered, selection -> {
+                if (!active()) return;
+                choice = selection;
+                configValues = new JSONObject(); source = "";
+                privacy.setText(disclosure()); rememberChoice();
+                bindSettings();
+                if (NativeMeetingConfig.DSH.equals(selection.backend) && dynamic) loadAgents(); else updateConfirm();
+            });
+            if (choice != null) modelMenu.bind(choice);
+            settings = new NativeAgentConfigMenu(ui, NativePopover.model(ui), NativeMeetingConfig.DSH,
+                    NativeAgentConfig.Partition.MODEL, null, false, new NativeAgentConfigMenu.Actions() {
+                public void change(JSONObject values, Consumer<Exception> done) {
+                    if (!active() || configLoading || !configError.isEmpty() || directory == null
+                            || !"candidate".equals(directory.optString("source"))
+                            || !NativeAgentConfig.invalidChoices(null, directory, values).isEmpty()) {
+                        done.accept(new java.io.IOException("Invalid meeting configuration")); return;
+                    }
+                    JSONObject next = source.isEmpty() || source.equals(directory.optString("scope"))
+                            ? NativeChatState.copy(configValues) : new JSONObject();
+                    for (java.util.Iterator<String> keys = values.keys(); keys.hasNext();) {
+                        String key = keys.next();
+                        try { next.put(key, values.opt(key)); } catch (org.json.JSONException invalid) { done.accept(invalid); return; }
+                    }
+                    choice = new NativeModelSelection(NativeMeetingConfig.DSH, "", "");
+                    configValues = next; source = directory.optString("scope");
+                    privacy.setText(disclosure()); rememberChoice(); modelMenu.bind(choice);
+                    done.accept(null); loadAgents();
+                }
+                public void resetDraft(String id, Consumer<Exception> done) {
+                    if (!active()) { done.accept(new java.io.IOException("Meeting configuration changed")); return; }
+                    configValues = NativeChatState.copy(configValues); configValues.remove(id);
+                    choice = new NativeModelSelection(NativeMeetingConfig.DSH, "", "");
+                    if (configValues.length() == 0) source = "";
+                    rememberChoice(); modelMenu.bind(choice); done.accept(null); loadAgents();
+                }
+                public void retry() { loadAgents(); }
+            }, ex -> showStatus(ex.getMessage(), true));
+            body.addView(modelMenu);
+            bindSettings();
+        }
         private void loadAgents() {
             if (!active()) return;
-            choice = null;
-            confirm.setEnabled(false);
-            privacy.setText(disclosure());
-            showStatus(ui.t("Loading…"), false);
+            confirm.setEnabled(false); configLoading = true; configError = "";
+            privacy.setText(disclosure()); showStatus(ui.t("Loading…"), false); bindSettings();
             main.removeCallbacks(poll); closeAPI(); loading = false;
-            request(id, "notes-agents", null, result -> {
-                if (!active()) return;
+            final int generation = ++configGeneration;
+            final String dependencies = configValues.toString();
+            JSONObject query = forDialogue ? NativeMeetingSpool.jsonObject("workflow", "dialogue") : null;
+            if (configValues.length() > 0) {
+                if (query == null) query = new JSONObject();
+                NativeMeetingConfig.addRequest(query, configValues);
+            }
+            request(id, "notes-agents", query, result -> {
+                if (!active() || generation != configGeneration || !dependencies.equals(configValues.toString())) return;
+                configLoading = false;
                 JSONArray agents = result.optJSONArray("agents");
-                if (agents == null) { showStatus(ui.t("meetings.loadNotesAgentsFailed"), true); return; }
-                JSONArray offered = eligibleNotesAgents(agents, forDialogue);
-                if (offered.length() == 0) {
-                    showStatus(ui.t(forDialogue ? "No agents available." : "meetings.noNotesAgents"), true);
-                    return;
+                offered = agents == null ? new JSONArray() : eligibleNotesAgents(agents, forDialogue);
+                JSONObject dsh = null;
+                for (int i = 0; i < offered.length(); i++) {
+                    JSONObject agent = offered.optJSONObject(i);
+                    if (NativeMeetingConfig.DSH.equals(agent.optString("backend"))) dsh = agent;
                 }
-                status.setVisibility(View.GONE);
-                body.addView(NativeAgentModelMenu.forExplicitSelection(ui, offered, selection -> {
-                    if (!active()) return;
-                    choice = selection;
-                    privacy.setText(disclosure());
-                    updateConfirm();
-                }));
+                dynamic = NativeMeetingConfig.dynamic(dsh, forDialogue);
+                directory = dynamic ? NativeMeetingConfig.catalog(dsh, forDialogue) : null;
+                if (source.isEmpty() && configValues.length() > 0 && NativeMeetingConfig.matches(directory, configValues, "")) {
+                    source = directory.optString("scope"); rememberChoice();
+                }
+                if (offered.length() == 0) {
+                    configError = ui.t(agents == null ? "meetings.loadNotesAgentsFailed" : forDialogue ? "No agents available." : "meetings.noNotesAgents");
+                    showStatus(configError, true); bindSettings(); return;
+                }
+                status.setVisibility(View.GONE); retry.setVisibility(View.GONE);
+                createMenu(); updateConfirm();
             }, ex -> {
-                if (!active()) return;
-                showStatus(apiErrorMessage(ex, "meetings.loadNotesAgentsFailed"), true);
+                if (!active() || generation != configGeneration) return;
+                configLoading = false; configError = apiErrorMessage(ex, "meetings.loadNotesAgentsFailed");
+                showStatus(configError, true); bindSettings(); updateConfirm();
                 if (accessLost(ex)) load();
             });
         }
@@ -1484,10 +1589,13 @@ final class NativeMeetingWindow extends Dialog {
             retry.setEnabled(retryable);
         }
         private void submit() {
-            if (!active() || choice == null || forDialogue && !speakerNames.validate().isEmpty()) return;
+            updateConfirm();
+            if (!active() || choice == null || !confirm.isEnabled() || forDialogue && !speakerNames.validate().isEmpty()) return;
+            rememberChoice();
+            JSONObject values = NativeChatState.copy(configValues);
             dismiss();
-            if (forDialogue) generateDialogue(id, choice, count, speakerNames.values());
-            else generateNotes(id, choice, retryChat);
+            if (forDialogue) generateDialogue(id, choice, count, speakerNames.values(), values);
+            else generateNotes(id, choice, retryChat, values);
         }
     }
     private static JSONArray eligibleNotesAgents(JSONArray agents, boolean forDialogue) {
@@ -1503,9 +1611,11 @@ final class NativeMeetingWindow extends Dialog {
             JSONArray models = catalog.optJSONArray("models");
             if ("deepseek-harness".equals(backend)) {
                 JSONObject workflows = agent.optJSONObject("workflows");
-                if (workflows == null || !"default".equals(workflows.optString("configuration"))
-                        || !Boolean.TRUE.equals(workflows.opt(forDialogue ? "dialogue" : "notes"))
-                        || !forDialogue && !Boolean.TRUE.equals(workflows.opt("sections")) || models == null || models.length() != 0) continue;
+                boolean dynamic = NativeMeetingConfig.dynamic(agent, forDialogue) && NativeMeetingConfig.catalog(agent, forDialogue) != null;
+                boolean readyDefault = workflows != null && "default".equals(workflows.optString("configuration"))
+                        && Boolean.TRUE.equals(workflows.opt(forDialogue ? "dialogue" : "notes"))
+                        && (forDialogue || Boolean.TRUE.equals(workflows.opt("sections")));
+                if ((!dynamic && !readyDefault) || models == null || models.length() != 0) continue;
             }
             if (models == null && !catalog.isNull("models")) continue;
             if (models != null && models.length() > 0) {
@@ -1623,13 +1733,14 @@ final class NativeMeetingWindow extends Dialog {
         validate.run();
         showChild(dialog);
     }
-    private void generateDialogue(String id, NativeModelSelection selection, int count, List<String> names) {
+    private void generateDialogue(String id, NativeModelSelection selection, int count, List<String> names, JSONObject configOptions) {
         main.removeCallbacks(poll); closeAPI(); loading = false; mutating = startingDialogue = true;
         dialogueSubmitError = ""; repaintTab();
         boolean anyNamed = names.stream().anyMatch(name -> !name.isEmpty());
         JSONObject body = NativeMeetingSpool.jsonObject("speaker_count", count, "backend", selection.backend,
                 "model", selection.model, "reasoning_effort", selection.effort,
                 "speaker_names", anyNamed ? new JSONArray(names) : new JSONArray());
+        if (NativeMeetingConfig.DSH.equals(selection.backend)) NativeMeetingConfig.addRequest(body, configOptions);
         request(id, "generate-dialogue", body, result -> {
             startingDialogue = false;
             dialogue = dialogue.queued(count, names);
@@ -1644,13 +1755,14 @@ final class NativeMeetingWindow extends Dialog {
             loadDialogue(false);
         });
     }
-    private void generateNotes(String id, NativeModelSelection selection, String retryChat) {
+    private void generateNotes(String id, NativeModelSelection selection, String retryChat, JSONObject configOptions) {
         main.removeCallbacks(poll); closeAPI(); loading = false; mutating = startingNotes = true;
         notesError = notesSubmitError = ""; repaintTab();
         JSONObject body = NativeMeetingSpool.jsonObject("backend", selection.backend, "model", selection.model,
                 "reasoning_effort", selection.effort);
         if (!retryChat.isEmpty()) body = NativeMeetingSpool.jsonObject("backend", selection.backend, "model", selection.model,
                 "reasoning_effort", selection.effort, "retry_chat_id", retryChat);
+        if (NativeMeetingConfig.DSH.equals(selection.backend)) NativeMeetingConfig.addRequest(body, configOptions);
         request(id, "notes", body, result -> {
             startingNotes = false;
             String nextChat = textValue(result, "notes_chat_id");

@@ -782,6 +782,9 @@ func TestFederationDSHChildMessagesProductionMatrix(t *testing.T) {
 					t.Fatalf("message directory disagrees with bridge admission: %s", body)
 				}
 			}
+			// 默认 bridge 可发现消息目标；显式关闭后目录和准入必须同时拒绝。
+			directory(true)
+			setDSHChildBridge(target, false)
 			directory(false)
 			if response := m.execute(t, "config", map[string]string{"server": m.peer, "project": m.project, "agent": string(chatmodel.BackendDSH)}, nil); !response.Result.IsError {
 				t.Fatal("message catalog advertised a target whose bridge is disabled")

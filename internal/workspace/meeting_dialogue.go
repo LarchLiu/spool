@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS project_meeting_dialogue (
  stalled_since INTEGER NOT NULL DEFAULT 0,
  request_names TEXT NOT NULL DEFAULT '',
  from_chat INTEGER NOT NULL DEFAULT 0,
- meeting_receiver TEXT NOT NULL DEFAULT ''
+ meeting_receiver TEXT NOT NULL DEFAULT '',
+ config_options TEXT NOT NULL DEFAULT '{}',
+ config_fingerprint TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS project_meeting_dialogue_lines (
  meeting_id TEXT NOT NULL REFERENCES project_meeting_dialogue(meeting_id) ON DELETE CASCADE,
@@ -76,6 +78,8 @@ func migrateMeetingDialogueSchema(db *sql.DB) error {
 		{"stalled_since", "INTEGER NOT NULL DEFAULT 0"},
 		{"from_chat", "INTEGER NOT NULL DEFAULT 0"},
 		{"meeting_receiver", "TEXT NOT NULL DEFAULT ''"},
+		{"config_options", "TEXT NOT NULL DEFAULT '{}'"},
+		{"config_fingerprint", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('project_meeting_dialogue') WHERE name=?)`, column.name).Scan(&exists); err != nil {
@@ -140,27 +144,33 @@ type meetingDialogueLine struct {
 }
 
 type meetingDialogueView struct {
-	Status              string                `json:"status"`
-	CanGenerate         bool                  `json:"can_generate"`
-	CanEditSpeakerNames bool                  `json:"can_edit_speaker_names"`
-	MaxSpeakers         int                   `json:"max_speakers"`
-	MaxDurationMs       int                   `json:"max_duration_ms"`
-	SpeakerCount        int                   `json:"speaker_count,omitempty"`
-	RequestedSpeakers   int                   `json:"requested_speaker_count,omitempty"`
-	DetectedSpeakers    int                   `json:"detected_speaker_count,omitempty"`
-	SpeakerNames        []string              `json:"speaker_names,omitempty"`
-	Revision            int                   `json:"revision"`
-	Segments            []meetingDialogueLine `json:"segments"`
-	Next                int                   `json:"next,omitempty"`
+	Status              string                        `json:"status"`
+	CanGenerate         bool                          `json:"can_generate"`
+	CanEditSpeakerNames bool                          `json:"can_edit_speaker_names"`
+	MaxSpeakers         int                           `json:"max_speakers"`
+	MaxDurationMs       int                           `json:"max_duration_ms"`
+	SpeakerCount        int                           `json:"speaker_count,omitempty"`
+	RequestedSpeakers   int                           `json:"requested_speaker_count,omitempty"`
+	DetectedSpeakers    int                           `json:"detected_speaker_count,omitempty"`
+	SpeakerNames        []string                      `json:"speaker_names,omitempty"`
+	Revision            int                           `json:"revision"`
+	Segments            []meetingDialogueLine         `json:"segments"`
+	Next                int                           `json:"next,omitempty"`
+	Backend             chatmodel.Backend             `json:"backend,omitempty"`
+	Model               string                        `json:"model,omitempty"`
+	ReasoningEffort     string                        `json:"reasoning_effort,omitempty"`
+	ConfigOptions       chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
 }
 
 type meetingDialogueRequest struct {
-	SpeakerCount    int               `json:"speaker_count"`
-	SpeakerNames    []string          `json:"speaker_names"`
-	Backend         chatmodel.Backend `json:"backend"`
-	Model           string            `json:"model"`
-	ReasoningEffort string            `json:"reasoning_effort"`
-	approval        *meetingChatApproval
+	SpeakerCount      int                           `json:"speaker_count"`
+	SpeakerNames      []string                      `json:"speaker_names"`
+	Backend           chatmodel.Backend             `json:"backend"`
+	Model             string                        `json:"model"`
+	ReasoningEffort   string                        `json:"reasoning_effort"`
+	ConfigOptions     chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
+	configFingerprint string
+	approval          *meetingChatApproval
 }
 
 func canGenerateMeetingDialogue(m meetingRow) bool {
@@ -199,10 +209,10 @@ func (a *App) meetingDialogue(w http.ResponseWriter, r *http.Request, user, proj
 		result, err := meetingPage(ctx, a.store, user, projectID, id, func(tx *sql.Tx, m meetingRow) (meetingDialogueView, error) {
 			out := meetingDialogueView{Status: "idle", CanGenerate: canGenerateMeetingDialogue(m) && m.DurationMs <= limit && available,
 				MaxSpeakers: asr.DialogueMaxSpeakers, MaxDurationMs: limit, Segments: []meetingDialogueLine{}}
-			var names string
-			err := tx.QueryRowContext(ctx, `SELECT d.status,d.speaker_count,d.detected_speaker_count,d.revision,COALESCE(n.names,'[]') FROM project_meeting_dialogue d
+			var names, config string
+			err := tx.QueryRowContext(ctx, `SELECT d.status,d.speaker_count,d.detected_speaker_count,d.revision,COALESCE(n.names,'[]'),d.backend,d.model,d.reasoning_effort,d.config_options FROM project_meeting_dialogue d
 			 LEFT JOIN project_meeting_dialogue_names n ON n.meeting_id=d.meeting_id WHERE d.meeting_id=?`, id).
-				Scan(&out.Status, &out.RequestedSpeakers, &out.DetectedSpeakers, &out.Revision, &names)
+				Scan(&out.Status, &out.RequestedSpeakers, &out.DetectedSpeakers, &out.Revision, &names, &out.Backend, &out.Model, &out.ReasoningEffort, &config)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return out, err
 			}
@@ -215,6 +225,10 @@ func (a *App) meetingDialogue(w http.ResponseWriter, r *http.Request, user, proj
 			}
 			if out.Status == "idle" {
 				return out, nil
+			}
+			out.ConfigOptions, err = decodeMeetingConfigQuery(config)
+			if err != nil {
+				return out, err
 			}
 			out.SpeakerCount = out.RequestedSpeakers
 			if out.DetectedSpeakers > 0 {
@@ -232,12 +246,8 @@ func (a *App) meetingDialogue(w http.ResponseWriter, r *http.Request, user, proj
 		})
 		meetingResponse(w, result, http.StatusOK, err)
 	case http.MethodPost:
-		var body meetingDialogueRequest
-		if !decodeJSONLimit(w, r, &body, meetingDialogueBodyLimit) {
-			return
-		}
-		if body.SpeakerCount < 1 || body.SpeakerCount > asr.DialogueMaxSpeakers || !body.Backend.Valid() ||
-			chatmodel.ValidateCodexOptions(chatmodel.CodexOptions{Model: body.Model, ReasoningEffort: body.ReasoningEffort}) != nil {
+		body, ok := decodeMeetingDialogueRequest(w, r)
+		if !ok || body.SpeakerCount < 1 || body.SpeakerCount > asr.DialogueMaxSpeakers || !body.Backend.Valid() {
 			apiError(w, http.StatusBadRequest, "Invalid dialogue speaker count or Agent selection")
 			return
 		}
@@ -339,9 +349,11 @@ func (s *Store) renameMeetingDialogueSpeakers(ctx context.Context, user, project
 }
 
 func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id string, body meetingDialogueRequest) (string, error) {
-	if body.Backend == chatmodel.BackendDSH && body.approval != nil && body.approval.selection.dialogueUnsupported {
-		return "", errDSHDialogueConfig
+	options, err := normalizeMeetingOptions(body.Backend, chatmodel.CodexOptions{Model: body.Model, ReasoningEffort: body.ReasoningEffort, ConfigOptions: body.ConfigOptions})
+	if err != nil {
+		return "", err
 	}
+	body.ConfigOptions = options.ConfigOptions
 	available, limit := a.meetingDialogueCapability(ctx)
 	tx, err := a.store.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -368,14 +380,15 @@ func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id stri
 		return status, err
 	}
 	fromChat := body.approval != nil
-	if err := a.checkMeetingDialogueReady(ctx, tx, projectID, m, body, available, limit, fromChat); err != nil {
+	if err := a.checkMeetingDialogueReady(ctx, tx, projectID, m, &body, available, limit, fromChat); err != nil {
 		return "", err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status,request_user,backend,model,reasoning_effort,request_names,from_chat,meeting_receiver)
-	 VALUES(?,?,'pending',?,?,?,?,?,?,?) ON CONFLICT(meeting_id) DO UPDATE SET speaker_count=excluded.speaker_count,status='pending',lease='',ready_at=0,attempts=0,
+	_, err = tx.ExecContext(ctx, `INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status,request_user,backend,model,reasoning_effort,request_names,from_chat,meeting_receiver,config_options,config_fingerprint)
+	 VALUES(?,?,'pending',?,?,?,?,?,?,?,?,?) ON CONFLICT(meeting_id) DO UPDATE SET speaker_count=excluded.speaker_count,status='pending',lease='',ready_at=0,attempts=0,
 	 request_user=excluded.request_user,backend=excluded.backend,model=excluded.model,reasoning_effort=excluded.reasoning_effort,
-	 review_pending=0,detected_speaker_count=0,stalled_since=0,request_names=excluded.request_names,from_chat=excluded.from_chat,meeting_receiver=excluded.meeting_receiver`,
-		id, body.SpeakerCount, user, body.Backend, body.Model, body.ReasoningEffort, string(encodedNames), fromChat, body.approval.receiver())
+	 review_pending=0,detected_speaker_count=0,stalled_since=0,request_names=excluded.request_names,from_chat=excluded.from_chat,meeting_receiver=excluded.meeting_receiver,
+		 config_options=excluded.config_options,config_fingerprint=excluded.config_fingerprint`,
+		id, body.SpeakerCount, user, body.Backend, body.Model, body.ReasoningEffort, string(encodedNames), fromChat, body.approval.receiver(), meetingConfigJSON(body.ConfigOptions), body.configFingerprint)
 	if err != nil {
 		return "", err
 	}
@@ -386,10 +399,10 @@ func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id stri
 }
 
 func meetingDialogueRequestState(ctx context.Context, tx *sql.Tx, m meetingRow, user string, body meetingDialogueRequest, names []string) (string, error) {
-	var status, existingUser, backend, model, effort, existingNames string
+	var status, existingUser, backend, model, effort, existingNames, config string
 	var count int
-	err := tx.QueryRowContext(ctx, `SELECT status,speaker_count,request_user,backend,model,reasoning_effort,request_names FROM project_meeting_dialogue WHERE meeting_id=?`, m.ID).
-		Scan(&status, &count, &existingUser, &backend, &model, &effort, &existingNames)
+	err := tx.QueryRowContext(ctx, `SELECT status,speaker_count,request_user,backend,model,reasoning_effort,request_names,config_options FROM project_meeting_dialogue WHERE meeting_id=?`, m.ID).
+		Scan(&status, &count, &existingUser, &backend, &model, &effort, &existingNames, &config)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
@@ -403,7 +416,11 @@ func meetingDialogueRequestState(ctx context.Context, tx *sql.Tx, m meetingRow, 
 		if len(requestedNames) == 0 {
 			requestedNames = make([]string, count)
 		}
-		if count == body.SpeakerCount && existingUser == user && backend == string(body.Backend) && model == body.Model && effort == body.ReasoningEffort && slices.Equal(names, requestedNames) {
+		saved, err := decodeMeetingConfigQuery(config)
+		if err != nil {
+			return "", err
+		}
+		if count == body.SpeakerCount && existingUser == user && backend == string(body.Backend) && model == body.Model && effort == body.ReasoningEffort && slices.Equal(names, requestedNames) && meetingConfigsEqual(saved, body.ConfigOptions) {
 			return status, nil
 		}
 		return "", errMeetingDialogueConflict
@@ -411,7 +428,7 @@ func meetingDialogueRequestState(ctx context.Context, tx *sql.Tx, m meetingRow, 
 	return "", nil
 }
 
-func (a *App) checkMeetingDialogueReady(ctx context.Context, tx *sql.Tx, project string, m meetingRow, body meetingDialogueRequest, available bool, limit int, fromChat bool) error {
+func (a *App) checkMeetingDialogueReady(ctx context.Context, tx *sql.Tx, project string, m meetingRow, body *meetingDialogueRequest, available bool, limit int, fromChat bool) error {
 	if !canGenerateMeetingDialogue(m) || m.DurationMs > limit || !available {
 		return errMeetingDialogueUnavailable
 	}
@@ -426,13 +443,18 @@ func (a *App) checkMeetingDialogueReady(ctx context.Context, tx *sql.Tx, project
 	if err != nil {
 		return err
 	}
-	options := chatmodel.CodexOptions{Model: body.Model, ReasoningEffort: body.ReasoningEffort}
+	options := chatmodel.CodexOptions{Model: body.Model, ReasoningEffort: body.ReasoningEffort, ConfigOptions: body.ConfigOptions}
 	if err := validateMeetingSelection(info, options, fromChat); err != nil {
 		return err
 	}
 	if body.Backend == chatmodel.BackendDSH {
-		return a.preflightMeetingDialogueReview(ctx, tx, meetingDialogueReviewJob{
+		request, err := a.prepareMeetingDialogueDSH(ctx, tx, meetingDialogueReviewJob{
 			id: m.ID, project: project, user: m.OwnerID, backend: body.Backend, options: options, fromChat: fromChat})
+		if err != nil {
+			return err
+		}
+		body.configFingerprint = request.DSHWorkflowExpectedFingerprint
+		return preflightDSHWorkflow(ctx, a.runner, request)
 	}
 	return nil
 }

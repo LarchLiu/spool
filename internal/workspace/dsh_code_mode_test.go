@@ -94,7 +94,21 @@ func TestDSHCodeModeGatesAndDomainBoundaryMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Default bridge disabled: ordinary DSH chat must be blocked from Code Mode.
+	// 默认开启时，普通用户会话直接获得受控 MCP；显式关闭仍立即生效。
+	if !app.allowsAgentCodeMode(chat) {
+		t.Fatal("默认 bridge 应允许普通用户 DSH 会话接入 Code Mode")
+	}
+	mcpDefault, _, releaseDefault, defaultTurn := dshCodeModeActivateTurn(t, app, adminID, chat.ID, "inspect project")
+	releaseDefault()
+	if mcpDefault == nil {
+		t.Fatal("默认 bridge 应为普通用户 DSH 会话创建 MCP grant")
+	}
+	if err := store.finishTurn(chat.ID, defaultTurn.ID, agent.AgentResult{}, nil, chatmodel.StatusCompleted, ""); err != nil {
+		t.Fatal(err)
+	}
+	dshCodeModeSetBridge(t, service, false)
+
+	// 1. 显式关闭 bridge 后，普通 DSH 会话不能使用 Code Mode。
 	if allowsAgentCodeMode(chat) {
 		t.Fatal("static allowsAgentCodeMode must keep returning false for DSH")
 	}

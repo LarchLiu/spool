@@ -15,19 +15,64 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-func TestDSHMCPBridgeAdminSettingPersistenceAndGates(t *testing.T) {
-	defaults := DefaultSettings()
-	if defaults.DSHMCPBridgeEnabled {
-		t.Fatal("DSHMCPBridgeEnabled must default to false")
+func TestDSHMCPBridgeSettingsDefaultsAndExplicitDisable(t *testing.T) {
+	t.Parallel()
+	if !DefaultSettings().DSHMCPBridgeEnabled {
+		t.Fatal("DSHMCPBridgeEnabled 应默认开启")
 	}
-	raw, err := json.Marshal(defaults)
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"fresh", "", true},
+		{"legacy_missing", `{"server_name":"Legacy"}`, true},
+		{"explicit_false", `{"dsh_mcp_bridge_enabled":false}`, false},
+		{"explicit_true", `{"dsh_mcp_bridge_enabled":true}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := testStore(t)
+			if tc.body != "" {
+				if _, err := store.db.Exec(`INSERT INTO settings VALUES('server',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, tc.body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings, err := store.Settings()
+			if err != nil || settings.DSHMCPBridgeEnabled != tc.want {
+				t.Fatalf("bridge 设置读取错误：got=%v want=%v err=%v", settings.DSHMCPBridgeEnabled, tc.want, err)
+			}
+			// 普通客户端不管理该字段；即使提交相反值，也不能覆盖宿主设置。
+			settings.DSHMCPBridgeEnabled = !tc.want
+			if err := store.SaveSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			var body string
+			if err := store.db.QueryRow(`SELECT value FROM settings WHERE key='server'`).Scan(&body); err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(body), &fields); err != nil {
+				t.Fatal(err)
+			}
+			var enabled bool
+			if err := json.Unmarshal(fields["dsh_mcp_bridge_enabled"], &enabled); err != nil || enabled != tc.want {
+				t.Fatalf("bridge 布尔值必须明确持久化：want=%v err=%v body=%s", tc.want, err, body)
+			}
+			other, err := OpenStore(store.Root())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Close()
+			reloaded, err := other.Settings()
+			if err != nil || reloaded.DSHMCPBridgeEnabled != tc.want {
+				t.Fatalf("重新打开 Store 丢失 bridge 设置：got=%v want=%v err=%v", reloaded.DSHMCPBridgeEnabled, tc.want, err)
+			}
+		})
 	}
-	if strings.Contains(string(raw), "dsh_mcp_bridge_enabled") {
-		t.Fatalf("disabled DSHMCPBridgeEnabled should be omitted from JSON for older server/client compatibility: %s", raw)
-	}
+}
 
+func TestDSHMCPBridgeAdminSettingPersistenceAndGates(t *testing.T) {
 	service, _ := settingsService(t)
 	checkSynced := func(want bool) {
 		t.Helper()
@@ -46,37 +91,37 @@ func TestDSHMCPBridgeAdminSettingPersistenceAndGates(t *testing.T) {
 		}
 	}
 
-	checkSynced(false)
-	if err := service.SetDSHMCPBridgeEnabled(true); err != nil {
-		t.Fatalf("enable DSH MCP bridge: %v", err)
-	}
 	checkSynced(true)
-	if service.Status().RestartRequired {
-		t.Fatalf("enabling DSH MCP bridge should apply cleanly without requiring service restart: %v", service.Status().PendingChanges)
-	}
+	for _, want := range []bool{false, true} {
+		if err := service.SetDSHMCPBridgeEnabled(want); err != nil {
+			t.Fatalf("设置 bridge=%v：%v", want, err)
+		}
+		checkSynced(want)
+		if service.Status().RestartRequired {
+			t.Fatalf("切换 bridge 不应要求重启：%v", service.Status().PendingChanges)
+		}
 
-	// Unrelated settings save (including legacy full-replacement forms that omit
-	// dsh_mcp_bridge_enabled and decode it as false) and full service restart
-	// must preserve the persisted administrator switch.
-	next, err := service.Store.Settings()
-	if err != nil {
-		t.Fatal(err)
+		// 无关设置、旧版全量表单与服务重启都必须保留显式开启／关闭。
+		next, err := service.Store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		next.IdleMinutes++
+		next.DSHMCPBridgeEnabled = !want
+		if err := service.SaveSettings(next); err != nil {
+			t.Fatal(err)
+		}
+		checkSynced(want)
+		legacyFull := DefaultSettings()
+		legacyFull.IdleMinutes = next.IdleMinutes
+		if err := service.Store.SaveSettings(legacyFull); err != nil {
+			t.Fatal(err)
+		}
+		if err := service.Restart(); err != nil {
+			t.Fatal(err)
+		}
+		checkSynced(want)
 	}
-	next.IdleMinutes++
-	next.DSHMCPBridgeEnabled = false
-	if err := service.SaveSettings(next); err != nil {
-		t.Fatal(err)
-	}
-	checkSynced(true)
-	legacyFull := DefaultSettings()
-	legacyFull.IdleMinutes = next.IdleMinutes
-	if err := service.Store.SaveSettings(legacyFull); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.Restart(); err != nil {
-		t.Fatal(err)
-	}
-	checkSynced(true)
 
 	// Ordinary DSH chat product gates must stay closed in Batch 3 even when bridge is enabled.
 	dshChat := chatmodel.Session{

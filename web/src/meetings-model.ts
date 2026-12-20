@@ -1,4 +1,6 @@
-import type { Agent, Backend } from "./types";
+import type { Agent, AgentConfigCatalog, Backend } from "./types";
+import type { ModelSelection } from "./model-selection";
+import { agentConfigSection, invalidAgentConfigIDs, isAgentConfigCatalog } from "./agent-config";
 
 export type MeetingStatus =
   "recording" | "processing" | "complete" | "interrupted";
@@ -69,6 +71,10 @@ export type MeetingDialogueSegment = Omit<MeetingSegment, "id" | "speaker"> & {
 };
 export type MeetingDialoguePage = {
   status: MeetingDialogueStatus;
+  backend?: Backend;
+  model?: string;
+  reasoning_effort?: string;
+  config_options?: MeetingConfigValues;
   can_generate: boolean;
   max_speakers: number;
   max_duration_ms?: number;
@@ -90,9 +96,50 @@ export type MeetingDialogueReview = {
 };
 
 export type MeetingSuggestion = { title: string; description?: string };
-export type MeetingNotesAgent = Pick<Agent, "backend" | "catalog" | "enabled" | "installed"> & {
-  workflows?: { notes: boolean; sections: boolean; dialogue: boolean; configuration: "default" };
+export type MeetingConfigValues = Record<string, string | boolean>;
+export type MeetingWorkflow = "notes" | "dialogue";
+export type MeetingModelSelection = ModelSelection & { config_options?: MeetingConfigValues };
+export type MeetingConfigCatalog = AgentConfigCatalog & {
+  source: "candidate" | "unavailable";
+  scope: string;
+  dependencies: MeetingConfigValues;
+  workflow: MeetingWorkflow;
+  ready: boolean;
 };
+export type MeetingNotesAgent = Pick<Agent, "backend" | "catalog" | "enabled" | "installed"> & {
+  capabilities?: Agent["capabilities"];
+  workflows?: { notes: boolean; sections: boolean; dialogue: boolean; configuration: "default" };
+  dynamic_workflows?: { notes: boolean; sections: boolean; dialogue: boolean; configuration: "dynamic" };
+  config_catalog?: MeetingConfigCatalog;
+};
+
+export function meetingDynamicConfig(agent: MeetingNotesAgent | undefined, workflow: MeetingWorkflow) {
+  return agent?.backend === "deepseek-harness" && agent.dynamic_workflows?.configuration === "dynamic" &&
+    agent.dynamic_workflows[workflow] === true && (workflow !== "notes" || agent.dynamic_workflows.sections === true);
+}
+
+export function meetingConfigCatalog(value: unknown, workflow: MeetingWorkflow): value is MeetingConfigCatalog {
+  if (!isAgentConfigCatalog(value)) return false;
+  const catalog = value as MeetingConfigCatalog;
+  return ["candidate", "unavailable"].includes(catalog.source) && typeof catalog.scope === "string" && !!catalog.scope &&
+    catalog.workflow === workflow && typeof catalog.ready === "boolean" && !!catalog.dependencies &&
+    typeof catalog.dependencies === "object" && !Array.isArray(catalog.dependencies) &&
+    Object.values(catalog.dependencies).every(v => typeof v === "string" || typeof v === "boolean") &&
+    catalog.config_options.every(option => agentConfigSection("deepseek-harness", option) !== "permission");
+}
+
+export function meetingConfigMatches(catalog: unknown, workflow: MeetingWorkflow,
+  values: MeetingConfigValues, source?: string) {
+  return meetingConfigCatalog(catalog, workflow) && catalog.source === "candidate" && (!source || catalog.scope === source) &&
+    Object.keys(catalog.dependencies).length === Object.keys(values).length &&
+    Object.entries(values).every(([id, value]) => Object.hasOwn(catalog.dependencies, id) && catalog.dependencies[id] === value) &&
+    invalidAgentConfigIDs(catalog.config_options, values).length === 0;
+}
+
+export function meetingConfigRequest(selection: MeetingModelSelection) {
+  return selection.backend === "deepseek-harness" && selection.config_options && Object.keys(selection.config_options).length
+    ? { config_options: selection.config_options } : {};
+}
 
 // 保留旧目录契约；只有服务端确认当前会议工作流和原生默认配置时才提供 DSH。
 export function eligibleMeetingNotesAgents(agents: MeetingNotesAgent[], workflow: "notes" | "dialogue") {
@@ -100,9 +147,13 @@ export function eligibleMeetingNotesAgents(agents: MeetingNotesAgent[], workflow
     const agent = Array.isArray(agents) && agents.find(agent => agent?.backend === backend && agent.enabled === true &&
       agent.installed === true && agent.catalog && typeof agent.catalog === "object" && !Array.isArray(agent.catalog));
     if (!agent) return [];
-    if (backend === "deepseek-harness") return agent.workflows?.configuration === "default" && agent.workflows[workflow] === true &&
-      (workflow !== "notes" || agent.workflows.sections === true) && Array.isArray(agent.catalog.models) && agent.catalog.models.length === 0
-      ? [agent] : [];
+    if (backend === "deepseek-harness") {
+      if (!Array.isArray(agent.catalog.models) || agent.catalog.models.length !== 0) return [];
+      if (meetingDynamicConfig(agent, workflow) && meetingConfigCatalog(agent.config_catalog, workflow))
+        return [{ ...agent, capabilities: { ...agent.capabilities, config_catalog: true } }];
+      return agent.workflows?.configuration === "default" && agent.workflows[workflow] === true &&
+        (workflow !== "notes" || agent.workflows.sections === true) ? [agent] : [];
+    }
     const models = agent.catalog.models;
     if (models == null) return [agent];
     if (!Array.isArray(models)) return [];
@@ -115,6 +166,7 @@ export type MeetingNotesLink = {
   backend?: Backend;
   model?: string;
   reasoning_effort?: string;
+  config_options?: MeetingConfigValues;
   input_source?: "dialogue" | "transcript" | "transcript_fallback";
 };
 export type MeetingNotes = MeetingNotesLink & {

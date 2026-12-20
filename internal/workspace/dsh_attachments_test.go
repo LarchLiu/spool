@@ -80,6 +80,8 @@ func TestDSHAttachmentsHTTPAndHistory(t *testing.T) {
 	chat := dshWorkspaceChat(t, s)
 	runner := &workspaceDSHAttachmentRunner{}
 	a := NewApp(s, runner, "", "")
+	// 此夹具只验证原生附件，不实现 MCP 挂载；显式关闭独立的 bridge 接入。
+	a.settings.DSHMCPBridgeEnabled = false
 	t.Cleanup(func() { _ = a.Close() })
 	cookie, csrf := loginRequest(t, a, "dsh-owner")
 	r := multipartMessageRequest(t, "/api/chats/"+chat.ID+"/messages", map[string]string{"message": "inspect file"}, []struct {

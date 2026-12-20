@@ -1102,6 +1102,72 @@ public class NativeMeetingTest {
     }
 
     @Test @Config(sdk = {26, 35})
+    public void dynamicMeetingNotesChooseAuthorizedRouteWithoutDefaultAndKeepRetryConfiguration() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new NotesApi("deepseek-harness");
+            api.dynamicConfig = true; api.dshNotes = api.dshSections = false; api.reject = true;
+            var window = notesWindow(ui, api);
+            try {
+                View root = window.getWindow().getDecorView();
+                assertText(root, ui.t("meetings.notes")).performClick();
+                String generate = ui.t("meetings.generateNotes");
+                assertText(root, generate).performClick(); idle(0);
+                NativeDialog dialog = latestNotesDialog();
+                View confirm = assertText(dialog.actions, generate);
+                assertFalse(confirm.isEnabled());
+                modelOption(dialog, "Alternate route").performClick(); idle(0);
+                assertTrue(confirm.isEnabled());
+                assertNull(find(dialog.body, view -> "Permissions".equals(view.getContentDescription())));
+                confirm.performClick(); idle(0);
+                assertEquals(1, api.posts);
+                assertEquals("[\"authorized-provider\",\"alternate-model\"]", api.configuration.getString("model"));
+                assertEquals("", api.model); assertEquals("", api.effort);
+                assertText(root, generate).performClick(); idle(0);
+                dialog = latestNotesDialog(); confirm = assertText(dialog.actions, generate);
+                assertTrue("custom route restored after rejected request", confirm.isEnabled());
+                api.dependenciesMismatch = true;
+                dialog.onWindowFocusChanged(true); idle(0);
+                assertFalse("mismatching dependency echo blocks submission", confirm.isEnabled());
+                api.dependenciesMismatch = false; api.dshScope = "changed-meeting-cwd";
+                assertText(dialog.body, ui.t("Retry")).performClick(); idle(0);
+                assertFalse("source change does not silently adopt draft", confirm.isEnabled());
+                modelOption(dialog, "Alternate route").performClick(); idle(0);
+                assertTrue("explicit reselection adopts the new source", confirm.isEnabled());
+                assertEquals(1, api.posts);
+            } finally { window.dismiss(); }
+        }
+    }
+
+    @Test @Config(sdk = {26, 35})
+    public void dynamicMeetingDialogueUsesTheSameCandidateSelection() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new DialogueApi();
+            api.notesAgents = new NotesApi("deepseek-harness"); api.notesAgents.dynamicConfig = true;
+            api.notesAgents.dshDialogue = false;
+            var auth = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "mock-token", "en");
+            var window = new NativeMeetingWindow(ui, project, NativeMeetingCapture.get(controller.get()), "Project", () -> auth,
+                    Runnable::run, (title, failed) -> fail("Unexpected capture start"), id -> fail("Unexpected chat"), "meeting", (login, scope) -> api);
+            window.show();
+            try {
+                idle(0); View root = window.getWindow().getDecorView();
+                assertText(root, ui.t("meetings.dialogue")).performClick(); idle(0);
+                String generate = ui.t("meetings.dialogueGenerate");
+                assertText(root, generate).performClick(); idle(0);
+                NativeDialog dialog = latestNotesDialog();
+                View confirm = assertText(dialog.actions, generate);
+                assertFalse(confirm.isEnabled());
+                modelOption(dialog, "Alternate route").performClick(); idle(0);
+                assertTrue(confirm.isEnabled()); confirm.performClick(); idle(0);
+                assertEquals(1, api.generations);
+                assertEquals("[\"authorized-provider\",\"alternate-model\"]", api.generation.getJSONObject("config_options").getString("model"));
+                assertEquals("", api.generation.getString("model"));
+            } finally { window.dismiss(); }
+        }
+    }
+
+    @Test @Config(sdk = {26, 35})
     public void unverifiedDSHMeetingRowsStayHiddenWithoutChangingLegacySelection() throws Exception {
         for (int scenario = 0; scenario < 6; scenario++) {
             try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
@@ -1600,7 +1666,9 @@ public class NativeMeetingTest {
         String backend = "", model = "", effort = "";
         boolean reject, retry, discoveryFails, legacy, emptyCatalog;
         boolean dshPreflight = true, dshNotes = true, dshSections = true, dshDialogue = true, dshStaticModel;
-        String dshConfiguration = "default";
+        String dshConfiguration = "default", dshScope = "stable-meeting-cwd";
+        boolean dynamicConfig, dependenciesMismatch;
+        JSONObject configuration = new JSONObject();
         boolean canManage = true;
         NotesApi(String... agents) { this.agents = List.of(agents); }
         NativeMeetingApi open() {
@@ -1622,7 +1690,7 @@ public class NativeMeetingTest {
                     yield detail;
                 }
                 case "notes-agents" -> {
-                    assertNull(body);
+                    assertTrue(body == null || dynamicConfig || body.length() == 1 && "dialogue".equals(body.optString("workflow")));
                     if (discoveryFails) throw new java.io.IOException("Discovery failed");
                     JSONArray options = new JSONArray();
                     for (String agent : agents) {
@@ -1637,6 +1705,18 @@ public class NativeMeetingTest {
                             if (agent.equals("deepseek-harness") && dshPreflight)
                                 option.put("workflows", new JSONObject().put("notes", dshNotes).put("sections", dshSections)
                                         .put("dialogue", dshDialogue).put("configuration", dshConfiguration));
+                            if (agent.equals("deepseek-harness") && dynamicConfig) {
+                                JSONObject values = body == null ? new JSONObject() : body.optJSONObject("config_options");
+                                if (values == null) values = new JSONObject();
+                                JSONObject modelOption = new JSONObject().put("id", "model").put("name", "Model").put("category", "model")
+                                        .put("type", "select").put("current_value", JSONObject.NULL).put("options", new JSONArray()
+                                                .put(new JSONObject().put("value", "[\"authorized-provider\",\"alternate-model\"]").put("name", "Alternate route")));
+                                option.put("dynamic_workflows", new JSONObject().put("notes", true).put("sections", true).put("dialogue", true).put("configuration", "dynamic"));
+                                option.put("config_catalog", new JSONObject().put("source", "candidate").put("scope", dshScope)
+                                        .put("workflow", body != null && "dialogue".equals(body.optString("workflow")) ? "dialogue" : "notes")
+                                        .put("dependencies", dependenciesMismatch ? new JSONObject() : values)
+                                        .put("ready", values.has("model")).put("config_options", new JSONArray().put(modelOption)));
+                            }
                         }
                         options.put(option);
                     }
@@ -1644,7 +1724,8 @@ public class NativeMeetingTest {
                 }
                 case "notes" -> {
                     posts++;
-                    assertEquals(retry ? 4 : 3, body.length());
+                    assertEquals((retry ? 4 : 3) + (body.has("config_options") ? 1 : 0), body.length());
+                    if (body.has("config_options")) { assertTrue(dynamicConfig); configuration = body.getJSONObject("config_options"); }
                     if (retry) assertEquals("old-notes-chat", body.getString("retry_chat_id"));
                     backend = body.getString("backend"); model = body.getString("model"); effort = body.getString("reasoning_effort");
                     if (reject) throw new NativeMeetingNetwork.Failure(409, "The selected Agent is no longer available");

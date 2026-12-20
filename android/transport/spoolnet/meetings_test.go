@@ -233,6 +233,44 @@ func TestMeetingTransport(t *testing.T) {
 	}
 }
 
+func TestMeetingDynamicCatalogUsesGETQuery(t *testing.T) {
+	client := nativeFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || len(body) != 0 || r.Method != http.MethodGet || r.Header.Get("Content-Type") != "" {
+			t.Errorf("catalog is not a bodyless GET: %s %q (%v)", r.Method, body, err)
+		}
+		q := r.URL.Query()
+		if q.Get("account") != "account" || r.URL.Path != "/api/project-plugins/project/meetings/meeting/notes/agents" {
+			t.Errorf("lost route/account: %s", r.URL)
+		}
+		if q.Get("workflow") == "dialogue" {
+			var values map[string]any
+			if json.Unmarshal([]byte(q.Get("config_options")), &values) != nil || values["model"] != `["provider+&","model/route"]` || values["thinking"] != true {
+				t.Errorf("lost native model/dependencies: %v", values)
+			}
+		} else if q.Has("workflow") || q.Has("config_options") {
+			t.Errorf("default request sent optional fields: %s", r.URL)
+		}
+		io.WriteString(w, `{"agents":[]}`)
+	})
+	client.http.Jar.SetCookies(client.origin, []*http.Cookie{{Name: "spool_session", Value: "fixture", Path: "/", Secure: true}})
+	session, err := client.OpenMeetingSession("account", "csrf", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for _, body := range []string{"", `{}`, `{"workflow":"notes","config_options":{}}`, `{"workflow":"dialogue","config_options":{"model":"[\"provider+&\",\"model/route\"]","thinking":true}}`} {
+		if _, err := session.Request("project", "meeting", "notes-agents", body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, body := range []string{`null`, `[]`, `{"workflow":"wiki"}`, `{"unknown":true}`, `{} {}`, `{"config_options":{"model":null}}`, `{"config_options":{"model":42}}`, `{"config_options":{"model":[]}}`} {
+		if _, err := session.Request("project", "meeting", "notes-agents", body); err == nil {
+			t.Errorf("accepted invalid catalog envelope %s", body)
+		}
+	}
+}
+
 func TestMeetingAgentRequestIsCanceledWithSession(t *testing.T) {
 	started := make(chan struct{})
 	client := nativeFixture(t, func(w http.ResponseWriter, r *http.Request) {

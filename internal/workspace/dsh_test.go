@@ -375,6 +375,8 @@ func TestDSHRejectsSelectedResourcesAndSharesNativeLease(t *testing.T) {
 	s := testStore(t)
 	chat := dshWorkspaceChat(t, s)
 	app := NewApp(s, &workspaceDSHRunner{}, "", "")
+	// 本例验证关闭 bridge 时的资源拒绝与原生租约，不依赖产品默认值。
+	app.settings.DSHMCPBridgeEnabled = false
 	t.Cleanup(func() { app.Close() })
 	if err := app.validateDSHInput(chat, messageInput{Message: "ordinary text"}, chatmodel.CodexOptions{}); err != nil {
 		t.Fatal(err)

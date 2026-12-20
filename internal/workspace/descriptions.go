@@ -280,7 +280,8 @@ func (s *Store) SaveDescriptions(update DescriptionUpdate) error {
 	defer tx.Rollback()
 	seen := map[string]bool{}
 	for _, item := range update.Items {
-		if !allowed[item.ID] || seen[item.ID] || len(item.Text) > 8192 || !utf8.ValidString(item.Text) || item.Backend != "" && !item.Backend.Valid() || chatmodel.ValidateCodexOptions(chatmodel.CodexOptions{Model: item.Model}) != nil {
+		_, selectionErr := normalizeMeetingOptions(item.Backend, chatmodel.CodexOptions{Model: item.Model})
+		if !allowed[item.ID] || seen[item.ID] || len(item.Text) > 8192 || !utf8.ValidString(item.Text) || item.Backend != "" && !item.Backend.Valid() || selectionErr != nil {
 			return errors.New("Invalid description update")
 		}
 		seen[item.ID] = true
@@ -405,7 +406,7 @@ func (s *Service) SummarizeDescriptions(ctx context.Context, request Description
 				return ctx.Err()
 			}}
 		app := &App{store: s.Store, runner: runner}
-		err = app.configureDSHRequest(ctx, &preflight)
+		_, err = app.resolveMeetingDSH(ctx, &preflight, "")
 		if err == nil {
 			err = preflightDSHWorkflow(ctx, runner, preflight)
 		}
@@ -451,7 +452,8 @@ func cleanupDescriptionRunner(runner agent.AgentRunner, backend chatmodel.Backen
 }
 
 func (s *Store) generateDescriptions(ctx context.Context, request DescriptionRequest, runner agent.AgentRunner) (result DescriptionResult, returnErr error) {
-	if !request.Backend.Valid() || chatmodel.ValidateCodexOptions(chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.Effort}) != nil {
+	_, selectionErr := normalizeMeetingOptions(request.Backend, chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.Effort})
+	if !request.Backend.Valid() || selectionErr != nil {
 		return result, errors.New("Invalid summary model selection")
 	}
 	agents, err := s.Agents()
@@ -556,7 +558,7 @@ func (s *Store) generateDescriptions(ctx context.Context, request DescriptionReq
 	}
 	if request.Backend == chatmodel.BackendDSH {
 		app := &App{store: s, runner: runner}
-		if err := app.configureDSHRequest(ctx, &input); err != nil {
+		if _, err := app.resolveMeetingDSH(ctx, &input, ""); err != nil {
 			return result, err
 		}
 		if err := preflightDSHWorkflow(ctx, runner, input); err != nil {

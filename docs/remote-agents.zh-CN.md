@@ -10,7 +10,7 @@ A 查询的是**当前登录用户在 B 有权访问的项目**，包含项目�
 
 选择项目后可以发现 B 的 Agent 安装状态、版本、说明、模型 ID、提供方说明、维护的模型说明、默认模型和推理强度。说明在 B 的[项目与 Agent 设置](descriptions.zh-CN.md)中维护。提交任务时再次验证模型、推理强度及项目权限。
 
-DeepSeek Harness 使用独立能力协商和真实动态配置目录，不套用 Codex／Claude 的静态模型菜单。支持的 Desktop、Web/PWA 和 Android 可选择目标 DSH 的模型与思考配置；旧服务器或未知能力不显示 DSH，也不自动改用其他 Agent。选择已有 worktree 或续接会话后重新读取其配置，草稿绑定服务器、账号、父聊天、项目、会话和依赖。空／默认 `config_options` 省略，目标项目权限默认不能被覆盖。需要子任务消息的 DSH 委派要求目标管理员已开启 MCP bridge；普通无消息授权的远端 HTTP 调用不额外依赖该开关。
+DeepSeek Harness 使用独立能力协商和真实动态配置目录，不套用 Codex／Claude 的静态模型菜单。支持的 Desktop、Web/PWA 和 Android 可选择目标 DSH 的模型与思考配置；旧服务器或未知能力不显示 DSH，也不自动改用其他 Agent。选择已有 worktree 或续接会话后重新读取其配置，草稿绑定服务器、账号、父聊天、项目、会话和依赖。空／默认 `config_options` 省略，目标项目权限默认不能被覆盖。需要子任务消息的 DSH 委派要求目标 MCP bridge 已开启；bridge 默认开启，管理员仍可显式关闭，关闭后不接入子任务消息。普通无消息授权的远端 HTTP 调用不额外依赖该开关。
 
 ## 用户使用 `@`
 

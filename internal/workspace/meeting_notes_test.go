@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -296,6 +297,18 @@ func checkMeetingNotesGeneration(t *testing.T, backend, other chatmodel.Backend,
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &view) != nil || view.Status != chatmodel.StatusCompleted || view.Backend != backend || view.Model != "other-model" || view.Effort != "high" || view.Input != input || view.Notes != "The team agreed to review the milestone at 00:01." || !view.CanEdit || view.ChatID != chatID || len(view.TaskSuggestions) != 1 || view.TaskSuggestions[0].Title != "Review milestone" || strings.Contains(w.Body.String(), "bypass") {
 		t.Fatalf("persisted review: %d %s", w.Code, w.Body)
 	}
+	// 旧版纪要没有 input metadata；原生历史仍可读取，相同选择仍应复用已有链接。
+	if _, err := reopened.db.Exec(`DELETE FROM project_meeting_notes_inputs WHERE chat_id=?`, chatID); err != nil {
+		t.Fatal(err)
+	}
+	legacyView := decodeMeetingHTTP[meetingNotesView](t, apiRequest(fresh, http.MethodGet, route, "", cookie, csrf), http.StatusOK)
+	if legacyView.ChatID != chatID || legacyView.Notes != view.Notes || legacyView.Input != "" {
+		t.Fatalf("legacy notes without input metadata became unavailable: %+v", legacyView)
+	}
+	legacyLink := decodeMeetingHTTP[meetingNotesLink](t, apiRequest(fresh, http.MethodPost, route, selection, cookie, csrf), http.StatusOK)
+	if legacyLink.ChatID != chatID || legacyLink.Input != "" || len(runner.started) != 0 {
+		t.Fatalf("legacy link was not reused: %+v", legacyLink)
+	}
 	if w := apiRequest(fresh, http.MethodGet, "/api/chats/"+chatID, "", cookie, csrf); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Review milestone") {
 		t.Fatalf("linked chat not readable: %d %s", w.Code, w.Body)
 	}
@@ -423,7 +436,7 @@ func TestMeetingNotesAgentDiscoveryAndInvalidSelections(t *testing.T) {
 		`{"backend":"claude","model":"fixed-model","reasoning_effort":"none"}`, `{"backend":"claude","model":""}`,
 		`{"backend":"codex","model":null}`, `{"backend":"codex","model":"bad id"}`, `{"backend":"codex","reasoning_effort":"low"}`,
 		`{"backend":"codex","model":"test-model","reasoning_effort":null}`, `{"backend":"codex","model":"test-model","model":"other-model"}`,
-		`{"prompt":"replace","backend":"claude"}`, `{"backend":"codex","backend":"claude"}`, `{"backend":"codex"} {}`, `{"backend":"codex"}` + strings.Repeat(" ", 1024),
+		`{"prompt":"replace","backend":"claude"}`, `{"backend":"codex","backend":"claude"}`, `{"backend":"codex"} {}`, `{"backend":"codex"}` + strings.Repeat(" ", meetingAgentConfigBodyLimit),
 	} {
 		expectMeetingHTTP(t, apiRequest(a, http.MethodPost, path, body, cookie, csrf), http.StatusBadRequest)
 	}
@@ -520,12 +533,12 @@ func TestMeetingNotesConflictingSelectionsReserveOnlyOneBackend(t *testing.T) {
 	}
 	w := apiRequest(a, http.MethodGet, path, "", cookie, csrf)
 	view := decodeMeetingHTTP[meetingNotesView](t, w, http.StatusOK)
-	if view.Status != chatmodel.StatusFailed || view.meetingNotesLink != accepted.link || view.Notes != "" || len(view.TaskSuggestions) != 0 {
+	if view.Status != chatmodel.StatusFailed || !reflect.DeepEqual(view.meetingNotesLink, accepted.link) || view.Notes != "" || len(view.TaskSuggestions) != 0 {
 		t.Fatalf("review accepted malformed native output: %s", w.Body)
 	}
 	for _, include := range []bool{false, true} {
 		got, err := a.codeModeMeetingStatus(t.Context(), owner.ID, project.ID, id, include)
-		if err != nil || got.NotesStatus != string(view.Status) || got.meetingNotesLink == nil || *got.meetingNotesLink != view.meetingNotesLink || got.Notes != "" || len(got.TaskSuggestions) != 0 {
+		if err != nil || got.NotesStatus != string(view.Status) || got.meetingNotesLink == nil || !reflect.DeepEqual(*got.meetingNotesLink, view.meetingNotesLink) || got.Notes != "" || len(got.TaskSuggestions) != 0 {
 			t.Fatalf("include_results=%v: Code Mode diverged from the meeting page: %+v, %v", include, got, err)
 		}
 	}
@@ -596,11 +609,11 @@ func TestMeetingNotesHistoryUnavailableDoesNotReplaceCompletedChat(t *testing.T)
 				}
 				for _, include := range []bool{false, true} {
 					view, err := a.codeModeMeetingStatus(t.Context(), owner.ID, project.ID, id, include)
-					if err != nil || view.NotesStatus != "unavailable" || view.meetingNotesLink == nil || *view.meetingNotesLink != first || view.Notes != "" || len(view.TaskSuggestions) != 0 {
+					if err != nil || view.NotesStatus != "unavailable" || view.meetingNotesLink == nil || !reflect.DeepEqual(*view.meetingNotesLink, first) || view.Notes != "" || len(view.TaskSuggestions) != 0 {
 						t.Fatalf("include_results=%v: unreadable notes appeared retryable or complete: %+v, %v", include, view, err)
 					}
 				}
-				if duplicate := decodeMeetingHTTP[meetingNotesLink](t, post(backend, ""), http.StatusOK); duplicate != first {
+				if duplicate := decodeMeetingHTTP[meetingNotesLink](t, post(backend, ""), http.StatusOK); !reflect.DeepEqual(duplicate, first) {
 					t.Fatalf("deduplicated POST changed the linked session: %+v", duplicate)
 				}
 				checkOriginalLink()
@@ -625,10 +638,10 @@ func TestMeetingNotesHistoryUnavailableDoesNotReplaceCompletedChat(t *testing.T)
 				t.Fatal(err)
 			}
 			view := decodeMeetingHTTP[meetingNotesView](t, apiRequest(a, http.MethodGet, path, "", cookie, csrf), http.StatusOK)
-			if view.meetingNotesLink != first || view.Status != chatmodel.StatusCompleted || view.Notes != "The team agreed to review the milestone at 00:01." || len(view.TaskSuggestions) != 1 {
+			if !reflect.DeepEqual(view.meetingNotesLink, first) || view.Status != chatmodel.StatusCompleted || view.Notes != "The team agreed to review the milestone at 00:01." || len(view.TaskSuggestions) != 1 {
 				t.Fatalf("valid notes did not recover on the original session: %+v", view)
 			}
-			if existing := decodeMeetingHTTP[meetingNotesLink](t, post(backend, first.ChatID), http.StatusOK); existing != first {
+			if existing := decodeMeetingHTTP[meetingNotesLink](t, post(backend, first.ChatID), http.StatusOK); !reflect.DeepEqual(existing, first) {
 				t.Fatalf("retry changed the recovered session: %+v", existing)
 			}
 			expectMeetingHTTP(t, post(other, first.ChatID), http.StatusConflict)
@@ -708,7 +721,7 @@ func TestMeetingNotesRetryReplacesOnlyAnUnusableAttempt(t *testing.T) {
 			if view := decodeMeetingHTTP[meetingNotesView](t, apiRequest(a, http.MethodGet, path, "", cookie, csrf), http.StatusOK); view.Status != tc.status || view.ChatID != first.ChatID || view.Notes != "" {
 				t.Fatalf("wrong retryable state: %+v", view)
 			}
-			if duplicate := request(codex, http.StatusOK); duplicate != first {
+			if duplicate := request(codex, http.StatusOK); !reflect.DeepEqual(duplicate, first) {
 				t.Fatal("initial POST started a second attempt")
 			}
 			runner.runErr, runner.reply = nil, ""
@@ -719,13 +732,13 @@ func TestMeetingNotesRetryReplacesOnlyAnUnusableAttempt(t *testing.T) {
 				t.Fatalf("retry did not create a fresh notes chat on the new backend: %+v", newLink)
 			}
 			a.turns.Wait()
-			if duplicate := request(retryBody, http.StatusOK); duplicate != newLink {
+			if duplicate := request(retryBody, http.StatusOK); !reflect.DeepEqual(duplicate, newLink) {
 				t.Fatal("replaying retry started a third attempt")
 			}
 			if view := decodeMeetingHTTP[meetingNotesView](t, apiRequest(a, http.MethodGet, path, "", cookie, csrf), http.StatusOK); view.Status != chatmodel.StatusCompleted || view.ChatID != newLink.ChatID || view.Notes == "" {
 				t.Fatalf("meeting does not show the valid retry result: %+v", view)
 			}
-			if existing := request(`{"backend":"claude","retry_chat_id":"`+newLink.ChatID+`"}`, http.StatusOK); existing != newLink {
+			if existing := request(`{"backend":"claude","retry_chat_id":"`+newLink.ChatID+`"}`, http.StatusOK); !reflect.DeepEqual(existing, newLink) {
 				t.Fatal("valid notes were overwritten")
 			}
 			old, ok := s.Get(first.ChatID)

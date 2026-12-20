@@ -82,18 +82,24 @@ final class NativeMeetingNetwork implements NativeMeetingApi {
 
     record Dialogue(String status, boolean canGenerate, int maxSpeakers, int speakerCount,
                     int requestedSpeakerCount, int detectedSpeakerCount, long maxDuration,
-                    boolean canEditNames, List<String> names, long revision, List<DialogueLine> lines, long next) {
+                    boolean canEditNames, List<String> names, long revision, List<DialogueLine> lines, long next, JSONObject configuration) {
+        Dialogue(String status, boolean canGenerate, int maxSpeakers, int speakerCount,
+                 int requestedSpeakerCount, int detectedSpeakerCount, long maxDuration,
+                 boolean canEditNames, List<String> names, long revision, List<DialogueLine> lines, long next) {
+            this(status, canGenerate, maxSpeakers, speakerCount, requestedSpeakerCount, detectedSpeakerCount,
+                    maxDuration, canEditNames, names, revision, lines, next, new JSONObject());
+        }
         Dialogue queued(int count, List<String> names) {
             return new Dialogue("pending", false, maxSpeakers, count, count, 0, maxDuration,
-                    false, names, revision, List.of(), 0);
+                    false, names, revision, List.of(), 0, configuration);
         }
         Dialogue withLines(List<DialogueLine> lines, long next) {
             return new Dialogue(status, canGenerate, maxSpeakers, speakerCount, requestedSpeakerCount, detectedSpeakerCount,
-                    maxDuration, canEditNames, names, revision, lines, next);
+                    maxDuration, canEditNames, names, revision, lines, next, configuration);
         }
         Dialogue withNames(List<String> names) {
             return new Dialogue(status, canGenerate, maxSpeakers, speakerCount, requestedSpeakerCount, detectedSpeakerCount,
-                    maxDuration, canEditNames, names, revision, lines, next);
+                    maxDuration, canEditNames, names, revision, lines, next, configuration);
         }
     }
 
@@ -158,7 +164,8 @@ final class NativeMeetingNetwork implements NativeMeetingApi {
                 response.optInt("speaker_count", 0), response.optInt("requested_speaker_count", 0),
                 response.optInt("detected_speaker_count", 0), response.optLong("max_duration_ms", 60 * 60_000L),
                 response.optBoolean("can_edit_speaker_names"), dialogueNames(response),
-                response.getLong("revision"), List.copyOf(lines), next);
+                response.getLong("revision"), List.copyOf(lines), next,
+                new JSONObject(response, new String[]{"backend", "model", "reasoning_effort", "config_options"}));
     }
 
     static List<String> dialogueNames(JSONObject response) throws JSONException {

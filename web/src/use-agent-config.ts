@@ -19,16 +19,19 @@ export type AgentConfigPreview = {
   selection?: AgentConfigSelection;
   request?: AgentConfigRequest;
   catalogDependencies?: boolean;
+  preserveDraft?: boolean;
   choose: (agent: ConfigAgent, catalog: AgentConfigCatalog, values: Record<string, string | boolean>, resetIDs?: readonly string[]) => boolean;
 };
 
 // 仅保留当前作用域的目录；导航、账号或 Agent 变化取消读写请求。
 // 菜单展开不参与依赖，也不触发 Agent 准备或目录发现。
-export function useAgentConfig({ scope, executionScope, projectID, chatID, backend, enabled, previewEnabled = enabled, agent, state, selection, previewChat, catalogDependencies = false, onDraft, onState, onUserDraft, request = configRequest }: {
+export function useAgentConfig({ scope, executionScope, projectID, chatID, backend, enabled, previewEnabled = enabled, agent, state, selection, previewChat, catalogDependencies = false, preserveDraft = false, onDraft, onState, onUserDraft, request = configRequest }: {
   scope: string; executionScope?: string; projectID: string; chatID: string; backend: Backend; enabled: boolean;
   previewEnabled?: boolean; previewChat?: AgentConfigPreview["chat"];
   // Federated catalogs depend on every explicit option, not just the model.
   catalogDependencies?: boolean;
+  // Workflow previews retain invalid/source-stale choices until an explicit reselection.
+  preserveDraft?: boolean;
   agent?: ConfigAgent; state?: AgentState; selection?: AgentConfigSelection;
   onDraft: (selection: AgentConfigSelection | undefined) => void;
   onState: (state: AgentState) => void;
@@ -127,12 +130,13 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
       trustedCatalog ? { ...trustedCatalog, scope: directory?.scope } : directory ||
         (awaitingDirectory ? undefined : { source: "unavailable", config_options: [] }));
     const trustedOptions = trustedCatalog?.config_options;
-    const saved = resolved.pending ? resolved.selection : normalizeAgentConfigSelection(resolved.selection, backend, draftScope,
+    const saved = preserveDraft || resolved.pending ? resolved.selection : normalizeAgentConfigSelection(resolved.selection, backend, draftScope,
       trustedOptions, `${baseScope}\0`);
     const invalidIDs = !resolved.pending && saved?.backend === backend && trustedOptions ? invalidAgentConfigIDs(trustedOptions, saved.values) : [];
     const pending = resolved.pending || !!saved && saved.backend === backend && Object.keys(saved.values).length > 0 && !useLiveSchema &&
       (awaitingDirectory || !!catalogModel && !trustedCatalog);
-    const scopeStale = !pending && !!saved && saved.backend === backend && !!saved.scope && !agentConfigScopesMatch(saved.scope, draftScope);
+    const scopeStale = !pending && !!saved && saved.backend === backend && !!saved.scope &&
+      (!agentConfigScopesMatch(saved.scope, draftScope) || preserveDraft && !saved.scope.startsWith(baseScope + "\0"));
     return { ...resolved, selection: saved, pending, scopeStale, invalidIDs, stale: scopeStale || invalidIDs.length > 0 };
   };
   const resolved = resolveSelection(selection);
@@ -245,7 +249,7 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
     retry: () => setRevision(value => value + 1),
     catalog: directory,
     preview: {
-      scope, executionScope, projectID, chat: previewChat, enabled: previewEnabled && !chatID && !previewChat?.id, selection, request, catalogDependencies,
+      scope, executionScope, projectID, chat: previewChat, enabled: previewEnabled && !chatID && !previewChat?.id, selection, request, catalogDependencies, preserveDraft,
       choose: (target: ConfigAgent, catalog: AgentConfigCatalog, values: Record<string, string | boolean>, resetIDs?: readonly string[]) => {
         const defaultOnly = catalog.source === "unavailable" && Object.keys(values).length === 0 && resetIDs !== undefined;
         if (!previewEnabled || chatID || previewChat?.id || current.current !== key || pending.current || !availableConfigAgent(target)
@@ -281,7 +285,7 @@ export function useAgentConfigPreview(target: AgentConfigPreview | undefined, ag
     scope: target?.scope || "", executionScope: target?.executionScope,
     projectID: target?.projectID || "", chatID: "", backend: agent?.backend || "codex",
     enabled: !!target && target.enabled !== false && !target.chat?.id && availableConfigAgent(agent), agent,
-    selection: target?.selection, request: target?.request, catalogDependencies: target?.catalogDependencies,
+    selection: target?.selection, request: target?.request, catalogDependencies: target?.catalogDependencies, preserveDraft: target?.preserveDraft,
     onDraft: () => {}, onState: () => {},
   });
   if (!target || !availableConfigAgent(agent)) return undefined;

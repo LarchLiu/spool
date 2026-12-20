@@ -94,8 +94,8 @@ func (r *DSHRunner) Preflight(ctx context.Context, q AgentRequest) error {
 	if dshNeedsMemory(q) {
 		// 内存预检也创建自有进程；与 Close 互斥准入并等待本次清理结束。
 		r.mu.Lock()
-		if r.closed || r.cleanupErr != nil {
-			err := r.cleanupErr
+		if r.closed || r.ephemeralCleanupErr != nil {
+			err := r.ephemeralCleanupErr
 			if err == nil {
 				err = errors.New("DSH runner is closed")
 			}
@@ -108,7 +108,7 @@ func (r *DSHRunner) Preflight(ctx context.Context, q AgentRequest) error {
 		err := r.preflightDSHEphemeral(ctx, q)
 		if errors.Is(err, errDSHEphemeralCleanupUnverified) {
 			r.mu.Lock()
-			r.cleanupErr = errors.Join(r.cleanupErr, err)
+			r.ephemeralCleanupErr = errors.Join(r.ephemeralCleanupErr, err)
 			r.mu.Unlock()
 		}
 		return err

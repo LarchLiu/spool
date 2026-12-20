@@ -68,10 +68,12 @@ var (
 )
 
 type meetingDialogueReviewView struct {
-	Status       string            `json:"status"`
-	Backend      chatmodel.Backend `json:"backend,omitempty"`
-	Model        string            `json:"model,omitempty"`
-	UpdatedCount *int              `json:"updated_count,omitempty"`
+	Status          string                        `json:"status"`
+	Backend         chatmodel.Backend             `json:"backend,omitempty"`
+	Model           string                        `json:"model,omitempty"`
+	UpdatedCount    *int                          `json:"updated_count,omitempty"`
+	ReasoningEffort string                        `json:"reasoning_effort,omitempty"`
+	ConfigOptions   chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
 }
 
 func (a *App) meetingDialogueReview(w http.ResponseWriter, r *http.Request, user, projectID, meetingID string) {
@@ -83,13 +85,13 @@ func (a *App) meetingDialogueReview(w http.ResponseWriter, r *http.Request, user
 	out, err := meetingPage(ctx, a.store, user, projectID, meetingID, func(tx *sql.Tx, m meetingRow) (meetingDialogueReviewView, error) {
 		out := meetingDialogueReviewView{Status: "idle"}
 		var backend chatmodel.Backend
-		var model, status string
+		var model, status, effort, config string
 		var pending bool
 		var leaseUntil int64
 		var updated int
-		err := tx.QueryRowContext(ctx, `SELECT d.backend,d.model,d.review_pending,COALESCE(r.status,''),COALESCE(r.lease_until,0),COALESCE(r.updated_count,0)
+		err := tx.QueryRowContext(ctx, `SELECT d.backend,d.model,d.review_pending,COALESCE(r.status,''),COALESCE(r.lease_until,0),COALESCE(r.updated_count,0),d.reasoning_effort,d.config_options
 			FROM project_meeting_dialogue d LEFT JOIN project_meeting_dialogue_review r ON r.meeting_id=d.meeting_id AND r.revision=d.revision
-			WHERE d.meeting_id=? AND d.status='complete'`, m.ID).Scan(&backend, &model, &pending, &status, &leaseUntil, &updated)
+			WHERE d.meeting_id=? AND d.status='complete'`, m.ID).Scan(&backend, &model, &pending, &status, &leaseUntil, &updated, &effort, &config)
 		if errors.Is(err, sql.ErrNoRows) {
 			return out, nil
 		}
@@ -101,7 +103,11 @@ func (a *App) meetingDialogueReview(w http.ResponseWriter, r *http.Request, user
 			out.UpdatedCount = &updated
 		}
 		if out.Status != "idle" {
-			out.Backend, out.Model = backend, model
+			out.Backend, out.Model, out.ReasoningEffort = backend, model, effort
+			out.ConfigOptions, err = decodeMeetingConfigQuery(config)
+			if err != nil {
+				return out, err
+			}
 		}
 		return out, nil
 	})
@@ -129,6 +135,15 @@ type meetingDialogueReviewJob struct {
 	options                  chatmodel.CodexOptions
 	fromChat                 bool
 	receiver                 string
+	configRaw                string
+	configFingerprint        string
+}
+
+func (job meetingDialogueReviewJob) configJSON() string {
+	if job.configRaw != "" {
+		return job.configRaw
+	}
+	return meetingConfigJSON(job.options.ConfigOptions)
 }
 
 func (s *Store) claimMeetingDialogueReview(ctx context.Context, preflights ...func(context.Context, *sql.Tx, meetingDialogueReviewJob) error) (meetingDialogueReviewJob, error) {
@@ -139,13 +154,17 @@ func (s *Store) claimMeetingDialogueReview(ctx context.Context, preflights ...fu
 	defer tx.Rollback()
 	var job meetingDialogueReviewJob
 	now := time.Now()
-	err = tx.QueryRowContext(ctx, `SELECT d.meeting_id,m.project_id,d.request_user,d.revision,`+meetingDialogueReviewSpeakerCount+`,d.backend,d.model,d.reasoning_effort,d.from_chat,d.meeting_receiver
+	err = tx.QueryRowContext(ctx, `SELECT d.meeting_id,m.project_id,d.request_user,d.revision,`+meetingDialogueReviewSpeakerCount+`,d.backend,d.model,d.reasoning_effort,d.from_chat,d.meeting_receiver,d.config_options,d.config_fingerprint
 		FROM project_meeting_dialogue d JOIN project_meetings m ON m.id=d.meeting_id
 		LEFT JOIN project_meeting_dialogue_review r ON r.meeting_id=d.meeting_id AND r.revision=d.revision
 		WHERE d.status='complete' AND d.review_pending=1
 		AND (r.lease_until IS NULL OR r.lease_until<=?)
 		ORDER BY m.created_at,m.id LIMIT 1`, now.UnixMilli()).Scan(&job.id, &job.project, &job.user, &job.revision,
-		&job.speakers, &job.backend, &job.options.Model, &job.options.ReasoningEffort, &job.fromChat, &job.receiver)
+		&job.speakers, &job.backend, &job.options.Model, &job.options.ReasoningEffort, &job.fromChat, &job.receiver, &job.configRaw, &job.configFingerprint)
+	if err != nil {
+		return job, err
+	}
+	job.options.ConfigOptions, err = decodeMeetingConfigQuery(job.configRaw)
 	if err != nil {
 		return job, err
 	}
@@ -161,6 +180,9 @@ func (s *Store) claimMeetingDialogueReview(ctx context.Context, preflights ...fu
 			}
 			return job, errors.Join(err, tx.Commit())
 		}
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT config_fingerprint FROM project_meeting_dialogue WHERE meeting_id=?`, job.id).Scan(&job.configFingerprint); err != nil {
+		return job, err
 	}
 	job.lease = chatmodel.NewID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO project_meeting_dialogue_review(meeting_id,revision,status,lease,lease_until)
@@ -180,8 +202,8 @@ func (s *Store) claimMeetingDialogueReview(ctx context.Context, preflights ...fu
 func failPendingMeetingDialogueReview(ctx context.Context, tx *sql.Tx, job meetingDialogueReviewJob) error {
 	res, err := tx.ExecContext(ctx, `UPDATE project_meeting_dialogue AS d SET review_pending=0
 		WHERE d.meeting_id=? AND d.status='complete' AND d.review_pending=1 AND d.revision=?
-		AND d.request_user=? AND `+meetingDialogueReviewSpeakerCount+`=? AND d.backend=? AND d.model=? AND d.reasoning_effort=? AND d.from_chat=? AND d.meeting_receiver=?`,
-		job.id, job.revision, job.user, job.speakers, job.backend, job.options.Model, job.options.ReasoningEffort, job.fromChat, job.receiver)
+		AND d.request_user=? AND `+meetingDialogueReviewSpeakerCount+`=? AND d.backend=? AND d.model=? AND d.reasoning_effort=? AND d.from_chat=? AND d.meeting_receiver=? AND d.config_options=? AND d.config_fingerprint=?`,
+		job.id, job.revision, job.user, job.speakers, job.backend, job.options.Model, job.options.ReasoningEffort, job.fromChat, job.receiver, job.configJSON(), job.configFingerprint)
 	if err != nil {
 		return err
 	}
@@ -218,8 +240,8 @@ func (job meetingDialogueReviewJob) ownsRequest(ctx context.Context, tx *sql.Tx)
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_meeting_dialogue d
 		JOIN project_meeting_dialogue_review r ON r.meeting_id=d.meeting_id AND r.revision=d.revision
 		WHERE d.meeting_id=? AND d.status='complete' AND d.review_pending=1 AND d.revision=? AND r.status='running'
-		AND r.lease=? AND r.lease_until>? AND d.request_user=? AND `+meetingDialogueReviewSpeakerCount+`=? AND d.backend=? AND d.model=? AND d.reasoning_effort=? AND d.from_chat=? AND d.meeting_receiver=?)`,
-		job.id, job.revision, job.lease, time.Now().UnixMilli(), job.user, job.speakers, job.backend, job.options.Model, job.options.ReasoningEffort, job.fromChat, job.receiver).Scan(&live)
+		AND r.lease=? AND r.lease_until>? AND d.request_user=? AND `+meetingDialogueReviewSpeakerCount+`=? AND d.backend=? AND d.model=? AND d.reasoning_effort=? AND d.from_chat=? AND d.meeting_receiver=? AND d.config_options=? AND d.config_fingerprint=?)`,
+		job.id, job.revision, job.lease, time.Now().UnixMilli(), job.user, job.speakers, job.backend, job.options.Model, job.options.ReasoningEffort, job.fromChat, job.receiver, job.configJSON(), job.configFingerprint).Scan(&live)
 	return live, err
 }
 
@@ -322,6 +344,7 @@ func meetingDialogueReviewFingerprint(job meetingDialogueReviewJob, batches []me
 	hash := sha256.New()
 	fmt.Fprintf(hash, "meeting-dialogue-review-v1\n%q\n%q\n%q\n%q\n%q\n%q\n",
 		job.project, job.user, job.backend, job.options.Model, job.options.ReasoningEffort, meetingDialogueReviewInstructions)
+	fmt.Fprintf(hash, "config=%s\nexecution=%q\n", meetingConfigJSON(job.options.ConfigOptions), job.configFingerprint)
 	if job.receiver != "" {
 		fmt.Fprintf(hash, "receiver=%q\n", job.receiver)
 	}
@@ -467,38 +490,48 @@ func parseMeetingDialogueCorrections(raw string, batch meetingDialogueReviewBatc
 	return changes, nil
 }
 
-// 在取得持久化审阅租约前，验证提供方是否支持内存执行。
-func (a *App) preflightMeetingDialogueReview(ctx context.Context, tx *sql.Tx, job meetingDialogueReviewJob) error {
-	if job.backend != chatmodel.BackendDSH {
-		return nil
-	}
-	// 持久化对话任务没有动态配置列，只能精确还原其模型和思考级别字段，
-	// 不得丢弃其他配置选择。
-	if len(job.options.ConfigOptions) != 0 {
-		return errDSHDialogueConfig
-	}
+func (a *App) prepareMeetingDialogueDSH(ctx context.Context, tx *sql.Tx, job meetingDialogueReviewJob) (agent.AgentRequest, error) {
+	var request agent.AgentRequest
 	info, binary, err := a.meetingNotesAgent(ctx, tx, job.backend)
 	if err != nil {
-		return err
+		return request, err
 	}
 	if err := validateMeetingSelection(info, job.options, job.fromChat); err != nil {
-		return err
+		return request, err
 	}
 	directory, err := meetingNotesDirectory(a.store.Root())
 	if err != nil {
-		return err
+		return request, err
 	}
-	request := agent.AgentRequest{ChatID: chatmodel.NewID(), Backend: job.backend, Binary: binary, WorkingDirectory: directory,
+	request = agent.AgentRequest{ChatID: chatmodel.NewID(), Backend: job.backend, Binary: binary, WorkingDirectory: directory,
 		Prompt: `{"speaker_count":1,"segments":[]}`, Model: job.options.Model, ReasoningEffort: job.options.ReasoningEffort,
-		SystemPrompt: meetingDialogueReviewInstructions, NotesOnly: true, DialogueReview: true, StageReadOnly: true, ReapAfterTurn: true,
+		ConfigOptions: job.options.ConfigOptions, SystemPrompt: meetingDialogueReviewInstructions,
+		NotesOnly: true, DialogueReview: true, StageReadOnly: true, ReapAfterTurn: true,
 		BeforeTranscript: func(ctx context.Context) error {
 			_, err := readManagedMeeting(ctx, tx, job.user, job.project, job.id)
 			return err
 		}}
-	if err := a.configureDSHRequest(ctx, &request); err != nil {
+	_, err = a.resolveMeetingDSH(ctx, &request, job.configFingerprint)
+	return request, err
+}
+
+// 在取得持久化审阅租约前验证内存执行，并为旧请求原子钉住真实默认代际。
+func (a *App) preflightMeetingDialogueReview(ctx context.Context, tx *sql.Tx, job meetingDialogueReviewJob) error {
+	if job.backend != chatmodel.BackendDSH {
+		return nil
+	}
+	request, err := a.prepareMeetingDialogueDSH(ctx, tx, job)
+	if err != nil {
 		return err
 	}
-	return preflightDSHWorkflow(ctx, a.runner, request)
+	if err := preflightDSHWorkflow(ctx, a.runner, request); err != nil {
+		return err
+	}
+	if job.configFingerprint == "" {
+		_, err = tx.ExecContext(ctx, `UPDATE project_meeting_dialogue SET config_fingerprint=?
+			WHERE meeting_id=? AND config_fingerprint='' AND config_options=?`, request.DSHWorkflowExpectedFingerprint, job.id, job.configJSON())
+	}
+	return err
 }
 
 func (a *App) runPendingMeetingDialogueReview(ctx context.Context) (bool, error) {
@@ -526,7 +559,7 @@ func (a *App) runPendingMeetingDialogueReview(ctx context.Context) (bool, error)
 		if err == nil {
 			return true, nil
 		}
-		requeue = pass.Err() != nil || errors.Is(err, errMeetingDialogueReviewSnapshotChanged)
+		requeue = !agent.DSHCleanupUnverified(err) && (pass.Err() != nil || errors.Is(err, errMeetingDialogueReviewSnapshotChanged))
 	}
 	// Keep checkpoints across interruption. Active provider errors are terminal.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -555,15 +588,21 @@ func (a *App) runMeetingDialogueReview(ctx context.Context, job meetingDialogueR
 			return err
 		}
 		if directory == "" {
-			directory, err = os.MkdirTemp("", "meeting-dialogue-review-*")
+			if job.backend == chatmodel.BackendDSH {
+				directory, err = meetingNotesDirectory(a.store.Root())
+			} else {
+				directory, err = os.MkdirTemp("", "meeting-dialogue-review-*")
+				if err == nil {
+					defer os.RemoveAll(directory)
+				}
+			}
 			if err != nil {
 				return err
 			}
-			defer os.RemoveAll(directory)
 		}
 		request := agent.AgentRequest{
 			ChatID: chatmodel.NewID(), Backend: job.backend, Binary: binary, WorkingDirectory: directory,
-			Prompt: batch.prompt, Model: job.options.Model, ReasoningEffort: job.options.ReasoningEffort, MeetingReceiver: job.receiver,
+			Prompt: batch.prompt, Model: job.options.Model, ReasoningEffort: job.options.ReasoningEffort, ConfigOptions: job.options.ConfigOptions, MeetingReceiver: job.receiver,
 			PermissionMode: meetingNotesPermissionMode(job.backend), SystemPrompt: meetingDialogueReviewInstructions,
 			NotesOnly: true, DialogueReview: true, StageReadOnly: true, ReapAfterTurn: true,
 			BeforeTranscript: func(ctx context.Context) error {
@@ -576,7 +615,18 @@ func (a *App) runMeetingDialogueReview(ctx context.Context, job meetingDialogueR
 		}
 		if job.backend == chatmodel.BackendDSH {
 			request.MeetingReceiver = ""
-			if err := a.configureDSHRequest(ctx, &request); err != nil {
+			selection := request
+			selection.BeforeTranscript = nil
+			if _, err := a.resolveMeetingDSH(ctx, &request, job.configFingerprint); err != nil {
+				return err
+			}
+			authorize := request.BeforeTranscript
+			request.BeforeTranscript = func(ctx context.Context) error {
+				if err := authorize(ctx); err != nil {
+					return err
+				}
+				currentSelection := selection
+				_, err := a.resolveMeetingDSH(ctx, &currentSelection, job.configFingerprint)
 				return err
 			}
 			if err := preflightDSHWorkflow(ctx, a.runner, request); err != nil {
@@ -587,7 +637,10 @@ func (a *App) runMeetingDialogueReview(ctx context.Context, job meetingDialogueR
 		result, err := a.runner.Run(turn, request, nil)
 		cancel()
 		if err != nil {
-			// Provider errors and emitted events can echo the private prompt.
+			// 清理未确认必须可识别；提供方错误正文仍不得泄露会议内容。
+			if agent.DSHCleanupUnverified(err) {
+				return errors.Join(errMeetingDialogueReviewAgent, agent.ErrDSHEphemeralCleanupUnverified)
+			}
 			return errMeetingDialogueReviewAgent
 		}
 		corrections, err := parseMeetingDialogueCorrections(remoteAgentFinalText(result), batch, job.speakers)
@@ -595,6 +648,17 @@ func (a *App) runMeetingDialogueReview(ctx context.Context, job meetingDialogueR
 			return err
 		}
 		if err := a.store.saveMeetingDialogueReviewBatch(ctx, job, idx, fingerprint, corrections); err != nil {
+			return err
+		}
+	}
+	if job.backend == chatmodel.BackendDSH {
+		tx, err := a.store.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		_, err = a.prepareMeetingDialogueDSH(ctx, tx, job)
+		_ = tx.Rollback()
+		if err != nil {
 			return err
 		}
 	}

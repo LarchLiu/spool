@@ -394,6 +394,8 @@ func TestDSHVoiceBindingSurvivesNativeReload(t *testing.T) {
 	chat := dshWorkspaceChat(t, s)
 	runner := &workspaceDSHRunner{}
 	app := NewApp(s, runner, "", "")
+	// 此夹具只验证 ASR／原生历史，不实现 MCP 挂载；显式关闭 bridge。
+	app.settings.DSHMCPBridgeEnabled = false
 	t.Cleanup(func() { _ = app.Close() })
 	app.asr = asr.New(filepath.Join(s.Root(), "asr"), nil)
 	app.asr.SetTranscriber(&stubTranscriber{res: asr.Result{Text: "transcribed audio", Language: "zh"}})

@@ -70,7 +70,7 @@ func (a *App) dshDelegationAvailable(ctx context.Context, directory string) erro
 	return errors.New("DeepSeek Harness model catalog is unavailable")
 }
 
-// 消息工作流必须由目标管理员显式启用桥接；普通无消息授权的委派不受此限制。
+// 消息工作流要求目标桥接已开启（默认开启，可由管理员关闭）；普通无消息授权的委派不受此限制。
 func (a *App) checkDSHDelegationMessages(backend chatmodel.Backend, scoped bool) error {
 	if backend == chatmodel.BackendDSH && scoped && !a.dshMCPBridgeEnabled() {
 		return errors.New("DeepSeek Harness child messages require the target administrator to enable the DSH MCP bridge")
