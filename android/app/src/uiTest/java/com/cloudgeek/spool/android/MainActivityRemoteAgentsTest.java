@@ -737,10 +737,28 @@ public class MainActivityRemoteAgentsTest {
         assertFalse(NativeRemoteAgents.canTakeOver(json("review_state", "parent", "decisions", new JSONArray().put(json("id", "deny", "kind", "deny")))));
         assertTrue(NativeRemoteAgents.canTakeOver(json("review_state", "parent", "decisions", new JSONArray().put(json("id", "allow", "kind", "approve")))));
         assertFalse(NativeRemoteAgents.canTakeOver(json("review_state", "human")));
+    }
+
+    @Test
+    public void shortTitlesPreserveUnicodeWhitespaceAndCodePointLimits() {
+        assertEquals("", NativeRemoteAgents.shortTitle(""));
         assertEquals("First line", NativeRemoteAgents.shortTitle(" First   line\nNext line"));
         assertEquals("第一句。", NativeRemoteAgents.shortTitle("第一句。后续内容"));
         assertEquals("First instructions.", NativeRemoteAgents.shortTitle("First instructions. Next sentence"));
-        assertEquals(80, NativeRemoteAgents.shortTitle("😀".repeat(90)).codePointCount(0, NativeRemoteAgents.shortTitle("😀".repeat(90)).length()));
+        assertEquals("First instructions", NativeRemoteAgents.shortTitle("First\u0085instructions"));
+        String bom = Character.toString(0xfeff);
+        assertEquals("First" + bom + "instructions", NativeRemoteAgents.shortTitle("First" + bom + "instructions"));
+        int[] horizontal = {0x09, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004,
+                0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f, 0x205f, 0x3000};
+        String spaces = new String(horizontal, 0, horizontal.length);
+        assertEquals("First instructions.", NativeRemoteAgents.shortTitle("First" + spaces + "instructions. Next sentence"));
+        for (int point : new int[] {0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680,
+                0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a,
+                0x2028, 0x2029, 0x202f, 0x205f, 0x3000}) {
+            String separator = new String(Character.toChars(point));
+            assertEquals("First.", NativeRemoteAgents.shortTitle("First." + separator + "Next sentence"));
+        }
+        assertEquals("😀".repeat(79) + "…", NativeRemoteAgents.shortTitle("😀".repeat(90)));
     }
 
     private static void tick() { Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); }

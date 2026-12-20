@@ -143,9 +143,37 @@ func fixtureLiveTasks(codex bool, prompt, thread, turn string, send func(any), p
 	send(map[string]any{"type": "result", "subtype": "success", "session_id": thread, "result": " Children finished"})
 }
 
+// 主回合主动读取两项后台检查结果，只产生一份 result；快照退场仍须独立确认。
+func fixtureCompletedBackgroundTasks(thread string, send func(any)) {
+	send(map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{
+		map[string]any{"task_id": "first", "run_id": "1"}, map[string]any{"task_id": "second", "run_id": "1"},
+	}})
+	for _, id := range []string{"first", "second"} {
+		path, tool := "/tasks/"+id+".output", "read-"+id
+		send(map[string]any{"type": "system", "subtype": "task_started", "task_id": id, "run_id": "1", "task_type": "local_bash", "is_backgrounded": true})
+		send(map[string]any{"type": "system", "subtype": "task_notification", "task_id": id, "run_id": "1", "status": "completed", "output_file": path})
+		send(map[string]any{"type": "assistant", "message": map[string]any{"id": tool, "content": []any{
+			map[string]any{"type": "tool_use", "id": tool, "name": "Read", "input": map[string]any{"file_path": path}},
+		}}})
+		send(map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": tool, "content": "Tests passed"},
+		}}})
+	}
+	const answer = "All tests passed"
+	send(map[string]any{"type": "assistant", "message": map[string]any{"id": "reply", "content": []any{
+		map[string]any{"type": "text", "text": answer},
+	}, "stop_reason": "end_turn"}})
+	send(map[string]any{"type": "result", "subtype": "success", "session_id": thread, "result": answer})
+	send(map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}})
+}
+
 // Shells and monitors use native task lifecycles too, but have no Agent call
 // or subagent card. A result can finish the main reply while they are live.
 func fixtureBackgroundTasks(prompt, thread string, send func(any)) {
+	if strings.Contains(prompt, "main-read") {
+		fixtureCompletedBackgroundTasks(thread, send)
+		return
+	}
 	id := "background-one"
 	kind := "local_bash"
 	for _, candidate := range []string{"local_agent", "monitor_mcp", "monitor_ws", "mcp_task", "local_workflow"} {

@@ -18,9 +18,11 @@ type claudeTurns struct {
 	mainStarted    bool
 	mainDone       bool
 	resumePreamble bool
-	steering       map[string]bool // true 表示插话已开始，仍在等待结果
+	steering       map[string]bool     // true 表示插话已开始，仍在等待结果
+	automatic      map[string][]string // 已排队的自动命令 → 所属输入（含合批后的用户输入）
 	reply          claudeReply
-	replyID        string // 自动或外部轮次在输出上附带的输入 UUID
+	replyID        string   // 自动或外部轮次在输出上附带的输入 UUID
+	replyInputs    []string // 当前已接纳输出所属输入，供工具结果绑定回合；无标识帧沿用
 }
 
 func claudeInputIDs(value map[string]any) []string {
@@ -54,6 +56,7 @@ func (turns *claudeTurns) known(id string) bool {
 func (turns *claudeTurns) startMain() {
 	turns.mainStarted, turns.mainQueued, turns.resumePreamble = true, false, false
 	turns.reply, turns.replyID = claudeUserReply, ""
+	turns.replyInputs = []string{turns.mainID}
 }
 
 func (turns *claudeTurns) waiting() bool {
@@ -68,14 +71,49 @@ func (turns *claudeTurns) waiting() bool {
 	return false
 }
 
+// queued 是明确的在途自动命令；completed 仍需等待所属 SDK result，
+// cancelled/discarded/refused 才可在没有 result 时释放归属。
+func (turns *claudeTurns) automaticLifecycle(id, state, wakeup string) {
+	if id == "" || turns.known(id) {
+		return
+	}
+	switch state {
+	case "queued":
+		if wakeup != "" && turns.automatic[id] == nil {
+			if turns.automatic == nil {
+				turns.automatic = map[string][]string{}
+			}
+			turns.automatic[id] = []string{id}
+		}
+	case "cancelled", "discarded", "refused":
+		delete(turns.automatic, id)
+	}
+}
+
+func (turns *claudeTurns) joinAutomatic(ids []string) {
+	if turns.reply != claudeAutomaticReply {
+		return
+	}
+	if inputs, known := turns.automatic[turns.replyID]; known {
+		for _, id := range ids {
+			if id != "" && !slices.Contains(inputs, id) {
+				inputs = append(inputs, id)
+			}
+		}
+		turns.automatic[turns.replyID] = inputs
+	}
+}
+
 // UUID 只标在每路输出的首帧，后续无标识帧继承当前轮次的归属。
 func (turns *claudeTurns) observeOutput(value map[string]any, ids []string, expectingAutomatic bool) bool {
 	switch {
 	case turns.owns(ids):
+		turns.joinAutomatic(ids)
 		if slices.Contains(ids, turns.mainID) {
 			turns.mainStarted, turns.mainQueued, turns.resumePreamble = true, false, false
 		}
 		turns.reply, turns.replyID = claudeUserReply, ""
+		turns.replyInputs = slices.Clone(ids)
 	case stringValue(value["resume_reason"]) != "":
 		turns.reply = claudeForeignReply
 		if len(ids) > 0 {
@@ -88,6 +126,7 @@ func (turns *claudeTurns) observeOutput(value map[string]any, ids []string, expe
 		canBindAutomatic := turns.reply == claudeNoReply && expectingAutomatic || turns.reply == claudeAutomaticReply && turns.replyID == ""
 		if canBindAutomatic && !slices.ContainsFunc(ids, turns.known) {
 			turns.reply, turns.replyID = claudeAutomaticReply, ids[0]
+			turns.replyInputs = slices.Clone(ids)
 		} else {
 			turns.reply, turns.replyID = claudeForeignReply, ids[0]
 		}
@@ -124,11 +163,20 @@ func (turns *claudeTurns) admitsResult(value map[string]any, ids []string, local
 
 func (turns *claudeTurns) discardResult(ids []string) {
 	if turns.reply == claudeForeignReply && (turns.replyID == "" || len(ids) == 0 || slices.Contains(ids, turns.replyID)) {
-		turns.reply, turns.replyID = claudeNoReply, ""
+		turns.reply, turns.replyID, turns.replyInputs = claudeNoReply, "", nil
 	}
 }
 
 func (turns *claudeTurns) settle(ids []string) {
+	inputs := ids
+	if len(inputs) == 0 {
+		inputs = turns.replyInputs
+	}
+	for command, owners := range turns.automatic {
+		if slices.ContainsFunc(inputs, func(id string) bool { return slices.Contains(owners, id) }) {
+			delete(turns.automatic, command)
+		}
+	}
 	if slices.Contains(ids, turns.mainID) || len(ids) == 0 && !turns.mainQueued && turns.reply != claudeAutomaticReply {
 		turns.mainDone = true
 	}
@@ -137,5 +185,5 @@ func (turns *claudeTurns) settle(ids []string) {
 			turns.steering[id] = false
 		}
 	}
-	turns.reply, turns.replyID = claudeNoReply, ""
+	turns.reply, turns.replyID, turns.replyInputs = claudeNoReply, "", nil
 }

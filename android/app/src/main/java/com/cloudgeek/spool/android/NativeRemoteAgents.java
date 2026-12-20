@@ -31,7 +31,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     }
     private static final String LOCAL_DESTINATION = "local";
     private static final Pattern MENTION = Pattern.compile("(?:^|\\s)@([^\\s]*)$");
-    private static final Pattern TITLE_SENTENCE = Pattern.compile("^.*?(?:[.!?](?=\\s|$)|[。！？])", Pattern.UNICODE_CHARACTER_CLASS);
+    // Android 不支持 UNICODE_CHARACTER_CLASS；显式补齐宿主 Java 的 Unicode 空白语义。
+    private static final Pattern TITLE_SENTENCE = Pattern.compile("^.*?(?:[.!?](?=[\\s\\p{Z}\\u0085]|$)|[。！？])");
     private final Host host;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable poll = this::refreshCalls;
@@ -901,7 +902,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     static String shortTitle(String text) {
         String line = text.trim().split("[\\r\\n]", 2)[0];
         Matcher sentence = TITLE_SENTENCE.matcher(line);
-        String first = (sentence.find() ? sentence.group() : line).replaceAll("(?U)\\s+", " ").trim();
+        String first = (sentence.find() ? sentence.group() : line).replaceAll("[\\s\\p{Z}\\u0085]+", " ").trim();
         return first.codePointCount(0, first.length()) > 80 ? first.substring(0, first.offsetByCodePoints(0, 79)) + "…" : first;
     }
     private static String conversationKey(JSONObject call) {

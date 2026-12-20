@@ -77,6 +77,43 @@ func TestClaudeTurnBoundaries(t *testing.T) {
 			return []map[string]any{claudeWatchSnapshot(true), claudeWatchEnded(), claudeWatchSnapshot(false), claudeReplyResult(main, "Main"),
 				claudeReplyText("", " Follow-up"), claudeReplyResult("", " Follow-up")}
 		}},
+		{name: "foreign output preserves an owning main task read", want: "Main", frames: func(main, foreign string) []map[string]any {
+			return []map[string]any{
+				{"type": "system", "subtype": "task_started", "task_id": "shell", "task_type": "local_bash", "is_backgrounded": true},
+				{"type": "system", "subtype": "task_notification", "task_id": "shell", "status": "completed", "output_file": "/tasks/shell.output"},
+				claudeCompletionToolCall("read", "Read", map[string]any{"file_path": "/tasks/shell.output"}),
+				claudeCompletionToolResult("read"), claudeReplyText(foreign, "Old"), claudeReplyResult(foreign, "Old"),
+				claudeReplyResult(main, "Main"),
+			}
+		}},
+		{name: "queued automatic reply merges with steering", steer: true, want: "Main Follow-up", frames: func(main, steer string) []map[string]any {
+			auto := NewSteerID()
+			start := claudeCommandState(auto, "started")
+			start["wakeup_source"] = "task_notification"
+			return []map[string]any{
+				{"type": "system", "subtype": "task_started", "task_id": "shell", "task_type": "local_bash", "is_backgrounded": true},
+				{"type": "system", "subtype": "task_notification", "task_id": "shell", "status": "completed", "output_file": "/tasks/shell.output"},
+				claudeCompletionToolCall("read", "Read", map[string]any{"file_path": "/tasks/shell.output"}),
+				claudeCompletionToolResult("read"),
+				{"type": "command_lifecycle", "command_uuid": auto, "state": "queued", "wakeup_source": "task_notification"},
+				claudeReplyResult(main, "Main"), start, claudeReplyText(auto, " Follow-up"),
+				claudeCommandState(steer, "started"), claudeReplyResult(steer, " Follow-up"),
+			}
+		}},
+		{name: "automatic task read merges with steering", steer: true, want: "Main First and second", frames: func(main, steer string) []map[string]any {
+			auto := NewSteerID()
+			return []map[string]any{
+				{"type": "system", "subtype": "task_started", "task_id": "first", "task_type": "local_bash", "is_backgrounded": true},
+				{"type": "system", "subtype": "task_started", "task_id": "second", "task_type": "local_bash", "is_backgrounded": true},
+				claudeReplyResult(main, "Main"),
+				{"type": "system", "subtype": "task_notification", "task_id": "first", "status": "completed"},
+				claudeReplyText(auto, " First and second"),
+				{"type": "system", "subtype": "task_notification", "task_id": "second", "status": "completed"},
+				claudeCompletionToolCall("read-second", "TaskOutput", map[string]any{"task_id": "second"}),
+				claudeCompletionTaskOutputResult("read-second", "second", "", "completed", "success"),
+				claudeCommandState(steer, "started"), claudeReplyResult(steer, " First and second"),
+			}
+		}},
 		{name: "explicit no-follow-up ends without waiting", want: "Main", frames: func(main, _ string) []map[string]any {
 			ended := claudeWatchEnded()
 			ended["skip_transcript"] = true

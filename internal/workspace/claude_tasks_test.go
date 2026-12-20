@@ -231,6 +231,61 @@ func TestClaudeMonitorKeepsSessionRunningUntilFollowup(t *testing.T) {
 	}
 }
 
+func TestClaudeMainTaskReadsFinishOriginalTurn(t *testing.T) {
+	localSessionHomes(t)
+	fixture := newAgentFixture(t, chatmodel.BackendClaude)
+	runner := newTestRunner(t)
+	runner.ConfigureBinaries(map[chatmodel.Backend]string{chatmodel.BackendClaude: fixture.Binary})
+	s := testStore(t)
+	chat, err := s.createSession("", "", chatmodel.BackendClaude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(s, runner, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	seenAnswer := 0
+	result, err := a.runTurn(ctx, chat.ID, "background-live main-read", func(event agent.AgentEvent) error {
+		if event.Type != "delta" || event.Text != "All tests passed" {
+			return nil
+		}
+		seenAnswer++
+		current, ok := s.Get(chat.ID)
+		if !ok || current.Status != chatmodel.StatusRunning {
+			t.Fatalf("final text completed the session before its native result: %+v", current)
+		}
+		snapshot := a.snapshot(current)
+		if len(snapshot.Turns) != 1 || snapshot.Turns[0].Status != chatmodel.StatusRunning || snapshot.Turns[0].FinishedAt != 0 {
+			t.Fatalf("final text prematurely finished its original turn: %+v", snapshot.Turns)
+		}
+		return nil
+	})
+	if err != nil || result.Text != "All tests passed" || seenAnswer != 1 {
+		t.Fatalf("main task reads did not finish without another reply: %+v answer=%d err=%v", result, seenAnswer, err)
+	}
+	current, ok := s.Get(chat.ID)
+	if !ok || current.Status != chatmodel.StatusCompleted {
+		t.Fatalf("main task reads left the session running: %+v", current)
+	}
+	snapshot := a.snapshot(current)
+	if len(snapshot.Turns) != 1 || snapshot.Turns[0].Status != chatmodel.StatusCompleted || snapshot.Turns[0].FinishedAt == 0 || snapshot.Turns[0].Reply != "All tests passed" {
+		t.Fatalf("main task reads failed to finish exactly one original turn: %+v", snapshot.Turns)
+	}
+	a.liveMu.Lock()
+	_, live := a.live[chat.ID]
+	_, liveTurn := a.liveTurns[chat.ID]
+	completed := a.completed[chat.ID].turn
+	a.liveMu.Unlock()
+	if live || liveTurn || completed.ID != snapshot.Turns[0].ID || completed.Status != chatmodel.StatusCompleted {
+		t.Fatalf("finished turn still owns live state: live=%v active=%v completed=%+v", live, liveTurn, completed)
+	}
+	result, err = a.runTurn(ctx, chat.ID, "next message", nil)
+	if err != nil || result.Text != "Hello world" {
+		t.Fatalf("native session could not continue after main task reads: %+v %v", result, err)
+	}
+}
+
 func TestCancelledLiveTasksDoNotKeepRunningInTerminalSnapshot(t *testing.T) {
 	for _, backend := range []chatmodel.Backend{"claude", "codex"} {
 		t.Run(string(backend), func(t *testing.T) {

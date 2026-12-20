@@ -455,6 +455,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	}
 	var streamedThinking string
 	var tasks claudeTasks
+	var followups claudeFollowups
 	taskEmit := func(event AgentEvent) error {
 		if event.Type == "activity" {
 			result.Activities = append(result.Activities, event.Text)
@@ -463,8 +464,11 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	}
 	var turnErr error
 	startSteer := func(id string) error {
+		turns.joinAutomatic([]string{id})
+		followups.join([]string{id})
 		turns.steering[id] = true
 		turns.reply, turns.replyID = claudeUserReply, ""
+		turns.replyInputs = []string{id}
 		result.Steered++
 		return emit(AgentEvent{Type: "steered", SteerID: id})
 	}
@@ -478,7 +482,6 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		}
 		return nil
 	}
-	var followups claudeFollowups
 	trackTask := func(id string) {
 		if task := tasks.tasks[id]; task != nil && task.progress.Background {
 			followups.track(id, tasks.runs[task])
@@ -489,6 +492,16 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	consumeTask := func(value map[string]any) (bool, error) {
 		// This also runs while approvals or command-settings responses are pending.
 		observePermissionMode(value)
+		if value["type"] == "assistant" && stringValue(value["parent_tool_use_id"]) == "" && value["historical"] != true && !retiredWireMessages[stringValue(value["uuid"])] && !claudeCompactionRecord(value) {
+			message, _ := value["message"].(map[string]any)
+			content, _ := message["content"].([]any)
+			for _, block := range content {
+				item, _ := block.(map[string]any)
+				if item["type"] == "tool_use" {
+					followups.observeCall(item)
+				}
+			}
+		}
 		if value["type"] == claudeTaskStepEvent {
 			event, ok := value["event"].(claudeStepEvent)
 			if !ok {
@@ -511,6 +524,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				}
 				subtype, id, run := stringValue(value["subtype"]), stringValue(value["task_id"]), stringValue(value["run_id"])
 				trackTask(id)
+				followups.output(id, run, stringValue(value["output_file"]))
 				notification := subtype == "task_notification" && claudeTaskTerminal(stringValue(value["status"]))
 				terminalPatch := subtype == "task_updated" && claudeTaskTerminal(nestedString(value, "patch", "status"))
 				skip := value["ambient"] == true || value["skip_transcript"] == true || !claudeBlocksLocally(value)
@@ -523,8 +537,9 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 					entries, _ := value["tasks"].([]any)
 					for _, entry := range entries {
 						task, _ := entry.(map[string]any)
+						taskID, taskRun := stringValue(task["task_id"]), stringValue(task["run_id"])
+						followups.output(taskID, taskRun, stringValue(task["output_file"]))
 						if task["ambient"] == true || task["skip_transcript"] == true {
-							taskID, taskRun := stringValue(task["task_id"]), stringValue(task["run_id"])
 							followups.track(taskID, taskRun)
 							followups.complete(taskID, taskRun, true)
 						}
@@ -549,7 +564,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	denyTool := func(value map[string]any) error { return tasks.toolDenied(value, taskEmit) }
 	for {
 		waiting := turns.waiting()
-		if !waiting && len(p.queued) == 0 && !tasks.runningAfterTurn() && !followups.waiting() && p.closeClaudeSteering() {
+		if !waiting && len(turns.automatic) == 0 && len(p.queued) == 0 && !tasks.runningAfterTurn() && !followups.waiting() && p.closeClaudeSteering() {
 			// A snapshot can retire a task whose terminal edge was lost. Keep
 			// its displayed outcome unknown instead of leaving it running.
 			if err := tasks.abandon(taskEmit); err != nil {
@@ -612,7 +627,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				return result, err, false
 			}
 			previous := turns.reply
-			if !turns.observeOutput(value, ids, followups.waiting() || len(tasks.background.live) > 0) {
+			if !turns.observeOutput(value, ids, followups.waiting() || len(tasks.background.live) > 0 || len(turns.automatic) > 0) {
 				if previous == claudeAutomaticReply && turns.reply == claudeForeignReply {
 					followups.abort()
 				}
@@ -620,6 +635,8 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			}
 			if previous != turns.reply && turns.reply == claudeAutomaticReply {
 				followups.begin()
+			} else if previous == claudeAutomaticReply && turns.reply == claudeUserReply {
+				followups.join(turns.replyInputs)
 			}
 		}
 		if command {
@@ -650,6 +667,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		switch kind {
 		case "command_lifecycle":
 			commandID, state := stringValue(value["command_uuid"]), stringValue(value["state"])
+			turns.automaticLifecycle(commandID, state, stringValue(value["wakeup_source"]))
 			if commandID == inputID {
 				if !turns.mainDone {
 					switch state {
@@ -680,11 +698,12 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				case "started":
 					if stringValue(value["wakeup_source"]) != "" && (turns.reply == claudeNoReply || turns.reply == claudeAutomaticReply && turns.replyID == "") {
 						turns.reply, turns.replyID = claudeAutomaticReply, commandID
+						turns.replyInputs = []string{commandID}
 						followups.begin()
 					}
 				case "cancelled", "discarded", "refused":
 					if turns.reply == claudeAutomaticReply && turns.replyID == commandID {
-						turns.reply, turns.replyID = claudeNoReply, ""
+						turns.reply, turns.replyID, turns.replyInputs = claudeNoReply, "", nil
 						followups.abort()
 					}
 				}
@@ -843,6 +862,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 						return result, err, false
 					}
 				case "tool_use":
+					followups.call(item, turns.replyInputs)
 					if handled, taskErr := tasks.call(item, "", taskEmit); handled || taskErr != nil {
 						if taskErr != nil {
 							return result, taskErr, false
@@ -882,6 +902,9 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				if stringValue(item["type"]) != "tool_result" {
 					continue
 				}
+				if turns.reply != claudeForeignReply && turns.reply != claudeNoReply && turns.admitsResult(value, claudeInputIDs(value), false) {
+					followups.result(item, value)
+				}
 				if handled, taskErr := tasks.result(item, value, taskEmit); handled || taskErr != nil {
 					if taskErr != nil {
 						return result, taskErr, false
@@ -911,7 +934,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				return result, err, false
 			}
 			// 兼容仅返回 result 的自动轮次，但不能把旧主输入或外部轮次当作通知确认。
-			if turns.reply == claudeNoReply && !turns.waiting() && (followups.waiting() || len(tasks.background.live) > 0) {
+			if turns.reply == claudeNoReply && !turns.waiting() && (followups.waiting() || len(tasks.background.live) > 0 || len(turns.automatic) > 0) {
 				turns.observeOutput(value, ids, true)
 			}
 			if !turns.admitsResult(value, ids, slash != nil) {
@@ -973,10 +996,9 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				}
 			}
 			turns.settle(ids)
-			// 自动轮次正常结束，或在答复期间被用户插话合批为 claudeUserReply 后结束，均需结算已覆盖通知。
-			if followups.answering {
-				followups.settle()
-			}
+			// 主回复读取的任务结果和自动轮次覆盖的通知均由所属 result 结算，
+			// 不能在此追认答复过程中到达但尚未被处理的其它通知。
+			followups.settle(ids)
 			currentMessage, lastTextMessage, messageStarted, streamedThinking = "", "", false, ""
 			turnTextMessages = turnTextMessages[:0]
 		}

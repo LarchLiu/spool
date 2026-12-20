@@ -48,6 +48,314 @@ func assertClaudeCompletionPending(t *testing.T, finished <-chan claudeCompletio
 	}
 }
 
+func claudeCompletionToolCall(id, name string, input map[string]any) map[string]any {
+	return map[string]any{"type": "assistant", "message": map[string]any{
+		"id": NewSteerID(), "content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}},
+	}}
+}
+
+func claudeCompletionToolResult(id string) map[string]any {
+	return map[string]any{"type": "user", "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_result", "tool_use_id": id, "content": "Tests passed"},
+	}}}
+}
+
+func claudeCompletionTaskOutputResult(tool, task, run, status, retrieval string) map[string]any {
+	value := claudeCompletionToolResult(tool)
+	value["toolUseResult"] = map[string]any{
+		"retrieval_status": retrieval,
+		"task":             map[string]any{"task_id": task, "run_id": run, "status": status},
+	}
+	return value
+}
+
+func TestClaudeCompletionMainReadsCompletedTasks(t *testing.T) {
+	for _, tool := range []string{"Read", "TaskOutput"} {
+		for _, snapshot := range []bool{false, true} {
+			t.Run(tool+map[bool]string{false: "/lifecycle", true: "/snapshot"}[snapshot], func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					frames := []map[string]any{}
+					if snapshot {
+						frames = append(frames, map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{
+							map[string]any{"task_id": "first", "run_id": "1"}, map[string]any{"task_id": "second", "run_id": "1"},
+						}})
+					}
+					for _, id := range []string{"first", "second"} {
+						frames = append(frames,
+							map[string]any{"type": "system", "subtype": "task_started", "task_id": id, "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+							map[string]any{"type": "system", "subtype": "task_notification", "task_id": id, "run_id": "1", "status": "completed", "output_file": "/tasks/" + id + ".output"})
+						input := map[string]any{"file_path": "/tasks/" + id + ".output"}
+						if tool == "TaskOutput" {
+							input = map[string]any{"task_id": id}
+						}
+						read := claudeCompletionToolResult("read-" + id)
+						if tool == "TaskOutput" {
+							read = claudeCompletionTaskOutputResult("read-"+id, id, "1", "completed", "success")
+						}
+						frames = append(frames, claudeCompletionToolCall("read-"+id, tool, input), read)
+					}
+					if snapshot {
+						frames = append(frames, map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}})
+					}
+					answer := claudeReplyText("", "All tests passed")
+					answer["message"].(map[string]any)["stop_reason"] = "end_turn"
+					frames = append(frames, answer)
+					p, finished, _ := startClaudeCompletion(t, frames)
+					// 读取结果和 end_turn 仍不是回合结算，必须接纳所属 SDK result。
+					assertClaudeCompletionPending(t, finished)
+					inputID := ""
+					if tool == "Read" {
+						var input map[string]any
+						if err := json.Unmarshal(p.stdin.(*approvalWriter).Bytes(), &input); err != nil {
+							t.Fatal(err)
+						}
+						inputID = stringValue(input["uuid"])
+					}
+					p.messages <- claudeReplyResult(inputID, "All tests passed")
+					synctest.Wait()
+					select {
+					case result := <-finished:
+						if result.err != nil || !result.reusable || result.result.Text != "All tests passed" {
+							t.Fatalf("main reply did not include the completed tasks: %+v", result)
+						}
+					default:
+						t.Fatal("main reply consumed both task results but still required an automatic reply")
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestClaudeCompletionTaskOutputNeedsTerminalRetrieval(t *testing.T) {
+	for _, mode := range []string{"timeout", "not-ready", "missing-metadata", "running", "wrong-task", "wrong-run", "failed-tool", "completed", "failed", "killed", "stopped"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				read := claudeCompletionTaskOutputResult("poll", "shell", "1", "completed", "success")
+				body := read["toolUseResult"].(map[string]any)
+				task := body["task"].(map[string]any)
+				terminal := claudeTaskTerminal(mode)
+				switch mode {
+				case "timeout", "not-ready":
+					body["retrieval_status"], task["status"] = map[bool]string{true: "timeout", false: "not_ready"}[mode == "timeout"], "running"
+				case "missing-metadata":
+					delete(read, "toolUseResult")
+				case "running":
+					task["status"] = "running"
+				case "wrong-task":
+					task["task_id"] = "other"
+				case "wrong-run":
+					task["run_id"] = "2"
+				case "failed-tool":
+					read["message"].(map[string]any)["content"].([]any)[0].(map[string]any)["is_error"] = true
+				default:
+					task["status"] = mode
+				}
+				p, finished, _ := startClaudeCompletion(t, []map[string]any{
+					{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{map[string]any{"task_id": "shell", "run_id": "1"}}},
+					{"type": "system", "subtype": "task_started", "task_id": "shell", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+					{"type": "system", "subtype": "task_updated", "task_id": "shell", "run_id": "1", "patch": map[string]any{"is_backgrounded": false}},
+					{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}},
+					claudeCompletionToolCall("poll", "TaskOutput", map[string]any{"task_id": "shell", "block": false}),
+					read, claudeReplyResult("", "Main"),
+				})
+				want := "Main"
+				if !terminal {
+					assertClaudeCompletionPending(t, finished)
+					auto := NewSteerID()
+					p.messages <- claudeReplyText(auto, " Finished")
+					p.messages <- claudeReplyResult(auto, " Finished")
+					want += " Finished"
+				}
+				result := <-finished
+				if result.err != nil || !result.reusable || result.result.Text != want {
+					t.Fatalf("retrieval did not preserve task completion ownership: %+v", result)
+				}
+			})
+		})
+	}
+}
+
+func TestClaudeCompletionQueuedAutomaticNeedsOwnResult(t *testing.T) {
+	for _, ending := range []string{"result", "result-only", "completed-before-result", "cancelled", "discarded", "refused", "batched-result"} {
+		t.Run(ending, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				auto := NewSteerID()
+				p, finished, _ := startClaudeCompletion(t, []map[string]any{
+					{"type": "system", "subtype": "task_started", "task_id": "shell", "task_type": "local_bash", "is_backgrounded": true},
+					{"type": "system", "subtype": "task_notification", "task_id": "shell", "status": "completed", "output_file": "/tasks/shell.output"},
+					claudeCompletionToolCall("read", "Read", map[string]any{"file_path": "/tasks/shell.output"}),
+					claudeCompletionToolResult("read"),
+					{"type": "command_lifecycle", "command_uuid": auto, "state": "queued", "wakeup_source": "task_notification"},
+				})
+				var input map[string]any
+				if err := json.Unmarshal(p.stdin.(*approvalWriter).Bytes(), &input); err != nil {
+					t.Fatal(err)
+				}
+				main := claudeReplyResult(stringValue(input["uuid"]), "Main")
+				if ending == "batched-result" {
+					main["user_message_uuids"] = []any{auto}
+				}
+				p.messages <- main
+				synctest.Wait()
+				want := "Main"
+				if ending != "batched-result" {
+					assertClaudeCompletionPending(t, finished)
+					switch ending {
+					case "cancelled", "discarded", "refused":
+						p.messages <- claudeCommandState(auto, ending)
+					default:
+						if ending != "result-only" {
+							start := claudeCommandState(auto, "started")
+							start["wakeup_source"] = "task_notification"
+							p.messages <- start
+						}
+						if ending == "completed-before-result" {
+							p.messages <- claudeCommandState(auto, "completed")
+							synctest.Wait()
+							assertClaudeCompletionPending(t, finished)
+						}
+						p.messages <- claudeReplyResult(auto, " Follow-up")
+						want += " Follow-up"
+					}
+				}
+				result := <-finished
+				if result.err != nil || !result.reusable || result.result.Text != want {
+					t.Fatalf("queued automatic command lost its owning result: %+v", result)
+				}
+			})
+		})
+	}
+}
+
+func TestClaudeCompletionApprovalPreservesTaskReadOrder(t *testing.T) {
+	for _, afterCompletion := range []bool{false, true} {
+		t.Run(map[bool]string{false: "read-before-completion", true: "read-after-completion"}[afterCompletion], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				t.Cleanup(cancel)
+				release := make(chan struct{})
+				p := &agentProcess{initialized: true, sessionID: NewSteerID(), permissionMode: chatmodel.DefaultPermissionMode("claude"), ctx: ctx,
+					stdin: &approvalWriter{}, messages: make(chan map[string]any, 16), done: make(chan struct{}), queued: []map[string]any{
+						{"type": "system", "subtype": "task_started", "task_id": "shell", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true, "output_file": "/tasks/shell.output"},
+						claudeReplyText("", "Starting"),
+						{"type": "control_request", "request_id": "permission", "parent_tool_use_id": "spawn-child", "request": map[string]any{
+							"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "child-command", "agent_id": "child", "input": map[string]any{"command": "go version"},
+						}},
+					}}
+				finished := make(chan claudeCompletionResult, 1)
+				go func() {
+					result, err, reusable := p.runClaude(ctx, AgentRequest{Backend: "claude", Prompt: "Run tests", Approve: func(ctx context.Context, _ chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
+						select {
+						case <-release:
+							return chatmodel.ApprovalResponse{Decision: "deny"}, nil
+						case <-ctx.Done():
+							return chatmodel.ApprovalResponse{}, ctx.Err()
+						}
+					}}, func(AgentEvent) error { return nil })
+					finished <- claudeCompletionResult{result, err, reusable}
+				}()
+				synctest.Wait()
+				notification := map[string]any{"type": "system", "subtype": "task_notification", "task_id": "shell", "run_id": "1", "status": "failed", "output_file": "/tasks/shell.output"}
+				if afterCompletion {
+					p.messages <- notification
+				}
+				p.messages <- claudeCompletionToolCall("read", "Read", map[string]any{"file_path": "/tasks/shell.output"})
+				p.messages <- claudeCompletionToolResult("read")
+				if !afterCompletion {
+					p.messages <- notification
+				}
+				p.messages <- claudeReplyResult("", " Main")
+				synctest.Wait()
+				close(release)
+				synctest.Wait()
+				want := "Starting Main"
+				if !afterCompletion {
+					assertClaudeCompletionPending(t, finished)
+					auto := NewSteerID()
+					p.messages <- claudeReplyText(auto, " Task failed")
+					p.messages <- claudeReplyResult(auto, " Task failed")
+					want += " Task failed"
+				}
+				result := <-finished
+				if result.err != nil || !result.reusable || result.result.Text != want {
+					t.Fatalf("approval replay changed task-read ordering: %+v", result)
+				}
+			})
+		})
+	}
+}
+
+func TestClaudeCompletionMainReadsOnlyCoveredTask(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, finished, _ := startClaudeCompletion(t, []map[string]any{
+			{"type": "system", "subtype": "task_started", "task_id": "first", "task_type": "local_bash", "is_backgrounded": true},
+			{"type": "system", "subtype": "task_started", "task_id": "second", "task_type": "local_bash", "is_backgrounded": true},
+			{"type": "system", "subtype": "task_notification", "task_id": "first", "status": "completed", "output_file": "/tasks/first.output"},
+			{"type": "system", "subtype": "task_notification", "task_id": "second", "status": "completed", "output_file": "/tasks/second.output"},
+			claudeCompletionToolCall("read-first", "Read", map[string]any{"file_path": "/tasks/first.output"}),
+			claudeCompletionToolResult("read-first"), claudeReplyResult("", "First passed"),
+		})
+		assertClaudeCompletionPending(t, finished)
+		auto := NewSteerID()
+		p.messages <- claudeReplyText(auto, " Second passed")
+		p.messages <- claudeReplyResult(auto, " Second passed")
+		result := <-finished
+		if result.err != nil || !result.reusable || result.result.Text != "First passed Second passed" {
+			t.Fatalf("reading one task consumed another task's notification: %+v", result)
+		}
+	})
+}
+
+func TestClaudeCompletionMainNeedsSuccessfulRootTaskRead(t *testing.T) {
+	for _, mode := range []string{"notification-only", "unmatched-file", "failed-read", "nested-read", "foreign-read", "inflight-read"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				frames := []map[string]any{
+					{"type": "system", "subtype": "task_started", "task_id": "shell", "task_type": "local_bash", "is_backgrounded": true},
+					claudeCompletionToolCall("main-work", "Read", map[string]any{"file_path": "/repo/config.json"}),
+					claudeCompletionToolResult("main-work"),
+					{"type": "system", "subtype": "task_notification", "task_id": "shell", "status": "completed", "output_file": "/tasks/shell.output"},
+				}
+				call := claudeCompletionToolCall("read", "Read", map[string]any{"file_path": "/tasks/shell.output"})
+				read := claudeCompletionToolResult("read")
+				switch mode {
+				case "unmatched-file":
+					call = claudeCompletionToolCall("read", "Read", map[string]any{"file_path": "/tasks/other.output"})
+				case "failed-read":
+					read["message"].(map[string]any)["content"].([]any)[0].(map[string]any)["is_error"] = true
+				case "nested-read":
+					call["parent_tool_use_id"], read["parent_tool_use_id"] = "child", "child"
+				case "foreign-read":
+					id := NewSteerID()
+					call["user_message_uuid"], read["user_message_uuid"] = id, id
+				}
+				if mode != "notification-only" {
+					frames = append(frames, call)
+					if mode != "inflight-read" {
+						frames = append(frames, read)
+					}
+				}
+				p, finished, _ := startClaudeCompletion(t, frames)
+				var input map[string]any
+				if err := json.Unmarshal(p.stdin.(*approvalWriter).Bytes(), &input); err != nil {
+					t.Fatal(err)
+				}
+				p.messages <- claudeReplyResult(stringValue(input["uuid"]), "Main")
+				synctest.Wait()
+				assertClaudeCompletionPending(t, finished)
+				auto := NewSteerID()
+				p.messages <- claudeReplyText(auto, " Follow-up")
+				p.messages <- claudeReplyResult(auto, " Follow-up")
+				result := <-finished
+				if result.err != nil || !result.reusable || result.result.Text != "Main Follow-up" {
+					t.Fatalf("unconsumed notification lost its follow-up: %+v", result)
+				}
+			})
+		})
+	}
+}
+
 func TestClaudeCompletionWaitsForQuietNativeShell(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, finished, _ := startClaudeCompletion(t, []map[string]any{

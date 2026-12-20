@@ -83,8 +83,9 @@ final class NativeMeetingWindow extends Dialog {
     private String dialogueError = "", dialogueSubmitError = "", dialogueReviewError = "";
     private boolean startingDialogue;
     private static final int TRANSCRIPT_PAGE_SIZE = 40, MAX_SPEAKER_NAME_CHARACTERS = 80;
-    // Match Go's strings.TrimSpace, including NEL and excluding a BOM.
-    private static final Pattern NAME_WHITESPACE = Pattern.compile("^\\p{IsWhite_Space}+|\\p{IsWhite_Space}+\\z");
+    // 与 Go 的 strings.TrimSpace 一致：包括 NEL，不包括 BOM。
+    // 使用基础字符类别，避免 Android 8/9 不支持的 Is 属性前缀。
+    private static final Pattern NAME_WHITESPACE = Pattern.compile("^[\\s\\p{Z}\\u0085]+|[\\s\\p{Z}\\u0085]+\\z");
     private int dialoguePage;
     private record DraftSuggestion(String chat, int index, String title, String description) {}
     private final Set<DraftSuggestion> savedDrafts = new HashSet<>();
