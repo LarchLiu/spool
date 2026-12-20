@@ -82,7 +82,8 @@ test("运行中 DSH 仅放行 Spool Wiki builtin，并将请求补充强制排�
       "/WiKi ask Explain login", "/wiki assess Add login"]) {
       const response = page.waitForResponse(value => new URL(value.url()).pathname === "/api/chats/chat/messages" && value.request().method() === "POST");
       await editor.fill(message); await editor.press("Control+Enter"); await response;
-      await page.waitForFunction(() => document.querySelector("#chat-message").value === "");
+      await page.locator(`[data-queue-id="queue-${writes.length}"]`).waitFor();
+      assert.equal(await editor.inputValue(), "", "界面确认上一条已入队后再提交下一条");
       assert.equal(writes.at(-1).body.message, message);
       assert.equal(writes.at(-1).body.backend, backend);
       assert.equal(writes.at(-1).body.delivery, "queue", "请求 steer 也不能将 slash 写入运行回合");

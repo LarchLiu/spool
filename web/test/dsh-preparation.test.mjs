@@ -36,6 +36,18 @@ test("准备失败的重试是独立菜单动作，组件渲染不触发网络�
   assert.equal(writes, 0);
 });
 
+test("Wiki 与 Retry 共存时状态不占用索引，等待准备仅禁用 Retry", () => {
+  const html = renderToStaticMarkup(createElement(SlashCommandMenu, { t: key => key,
+    commands: [{ name: "wiki", displayName: "Wiki", description: "Wiki", builtin: true, kind: "prompt" }], activeIndex: 1,
+    message: "Loading agent commands…", onActiveIndex() {}, onSelect() {},
+    preparation: { pending: true, disabled: false, onPrepare() {} } }));
+  assert.equal((html.match(/role="option"/g) || []).length, 2);
+  assert.match(html, /role="status"/);
+  assert.match(html, /id="slash-command-0"[^>]*data-command="wiki"[^>]*aria-selected="false"/);
+  assert.match(html, /role="option"[^>]*id="slash-command-1"[^>]*aria-selected="true"[^>]*disabled=""/);
+  assert.doesNotMatch(html, /data-command="wiki"[^>]*disabled/);
+});
+
 test("新聊天显式准备按创建、准备、完整身份读取顺序执行，空配置省略", async context => {
   const { prepareDSHCommands } = await client(context), f = fixture();
   const result = await prepareDSHCommands(f.operation, f.options);

@@ -148,8 +148,19 @@ test("已连接 DSH 自动发现 slash，目录临时占用自动恢复，真实
       assert.equal(directoryReads, 2, "目录临时失败自动重读 GET");
       assert.deepEqual(writes, [], "目录 GET 恢复不触发 Prepare 或其他写操作");
     } else {
-      await menu.getByRole("status").waitFor({ state: scenario === "empty" ? "visible" : "hidden" });
+      if (scenario === "empty") await menu.getByRole("status").filter({ hasText: "No matching agent commands" }).waitFor();
+      else await menu.getByRole("status").waitFor({ state: "hidden" });
       if (scenario === "legacy") await menu.locator('[data-command="inspect-project"]').waitFor();
+      if (scenario === "empty") {
+        assert.equal(await menu.getByRole("status").innerText(), "No matching agent commands");
+        const wiki = menu.locator('[data-command="wiki"]');
+        assert.equal(await wiki.isEnabled(), true);
+        await wiki.click();
+        const submenu = page.getByRole("listbox", { name: "Wiki", exact: true });
+        await submenu.locator('[data-command="wiki ask"]').waitFor();
+        assert.equal(await submenu.getByRole("status").count(), 0, "Wiki 子菜单不继承原生空目录状态");
+        await submenu.getByRole("button", { name: "Back", exact: true }).click();
+      }
       assert.deepEqual(writes, [], "已发现空目录与旧服务器缺字段均不触发准备");
     }
     assert.equal(await editor.inputValue(), labels ? "/feedback " : "/");

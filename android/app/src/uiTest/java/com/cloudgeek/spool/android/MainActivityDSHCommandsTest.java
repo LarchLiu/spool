@@ -58,7 +58,9 @@ public class MainActivityDSHCommandsTest {
         while (!h.io.jobs.isEmpty()) { h.io.jobs.remove(0).run(); Shadows.shadowOf(Looper.getMainLooper()).idle(); }
     }
     private void directory(MainActivityGoalTest.Harness h) { h.call("invalidatePermissions"); h.call("ensurePermissions"); }
-    private List<NativeSlashCommandMenu> options(MainActivityGoalTest.Harness h) { return h.composer().commands.options; }
+    private List<NativeSlashCommandMenu> options(MainActivityGoalTest.Harness h) {
+        return h.composer().commands.options.stream().filter(row -> !row.title.getText().toString().equals("Wiki")).toList();
+    }
     private void receive(MainActivityGoalTest.Harness h, String kind, JSONObject value) {
         ReflectionHelpers.callInstanceMethod(h.activity, "receiveChatEvent", ReflectionHelpers.ClassParameter.from(String.class, kind), ReflectionHelpers.ClassParameter.from(JSONObject.class, value));
     }
@@ -105,7 +107,7 @@ public class MainActivityDSHCommandsTest {
                 commands.put(new JSONObject().put("name", "inspect-" + name).put("kind", "skill").put("scope", "native").put("description", "Reserved alias").put("aliases", new JSONArray().put(name)));
             }
             h.set("permissionCatalog", catalog().put("commands", commands)); h.call("updateComposer");
-            JSONArray available = ReflectionHelpers.callInstanceMethod(h.activity, "agentCommands"); assertEquals(1, available.length()); assertEquals("control", available.getJSONObject(0).getString("kind"));
+            JSONArray available = ReflectionHelpers.callInstanceMethod(h.activity, "nativeAgentCommands"); assertEquals(1, available.length()); assertEquals("control", available.getJSONObject(0).getString("kind"));
             h.composer().input.setText("/goal"); h.call("updateComposer"); assertEquals(View.GONE, h.composer().commands.hint.getVisibility());
             assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
         }
@@ -415,7 +417,7 @@ public class MainActivityDSHCommandsTest {
                 else chat.put("can_control", false).put("can_edit", false);
                 directory(h); h.composer().input.requestFocus(); h.composer().input.setText("/"); h.call("updateComposer");
                 assertNull(kind, h.composer().commands.prepareRow); assertTrue(kind, h.io.jobs.isEmpty()); assertTrue(kind, MainActivityGoalTest.ShadowClient.calls.isEmpty());
-                JSONArray commands = ReflectionHelpers.callInstanceMethod(h.activity, "agentCommands"); assertEquals(kind, 0, commands.length());
+                JSONArray commands = ReflectionHelpers.callInstanceMethod(h.activity, "nativeAgentCommands"); assertEquals(kind, 0, commands.length());
             }
     }
 
@@ -431,7 +433,13 @@ public class MainActivityDSHCommandsTest {
             };
             h.composer().input.requestFocus(); h.composer().input.setText("/"); h.call("updateComposer"); complete(h);
             if (!Boolean.FALSE.equals(ready)) {
-                assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertNull(h.composer().commands.prepareRow); continue;
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertNull(h.composer().commands.prepareRow);
+                assertTrue(options(h).isEmpty());
+                assertEquals(1, h.composer().commands.options.size());
+                assertEquals("Wiki", h.composer().commands.options.get(0).title.getText().toString());
+                assertTrue(h.composer().commands.options.get(0).isEnabled());
+                assertEquals("No matching agent commands", ((TextView) h.composer().commands.menu.content.getChildAt(0)).getText().toString());
+                continue;
             }
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/agent")).count());
             assertNotNull(h.composer().commands.prepareRow); assertTrue(h.io.jobs.isEmpty());
@@ -495,7 +503,7 @@ public class MainActivityDSHCommandsTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertFalse(h.<Boolean>get("busy")); assertTrue(h.composer().input.isEnabled());
             assertFalse(h.<View>get("modelButton").isEnabled()); assertFalse(h.<View>get("send").isEnabled());
-            h.composer().commands.select(); assertEquals(1, h.io.jobs.size()); complete(h);
+            assertEquals(1, h.io.jobs.size()); complete(h);
             assertEquals("POST", MainActivityGoalTest.ShadowClient.calls.get(0).get(0));
             assertEquals("/api/chats/chat-one/agent", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
             assertEquals(0, new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2)).length());
@@ -563,7 +571,7 @@ public class MainActivityDSHCommandsTest {
                 try { return response(200, call.get(1).startsWith("/api/permissions?") ? catalog() : prepared); }
                 catch (Exception error) { throw new AssertionError(error); }
             };
-            h.composer().commands.select(); complete(h);
+            h.composer().commands.prepareRow.performClick(); complete(h);
             assertEquals("/api/chats/created-chat", MainActivityGoalTest.ShadowClient.calls.get(3).get(1));
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats")).count());
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/agent")).count());
@@ -618,7 +626,7 @@ public class MainActivityDSHCommandsTest {
                 try { return response(200, call.get(1).startsWith("/api/permissions?") ? catalog() : prepared); }
                 catch (Exception error) { throw new AssertionError(error); }
             };
-            h.composer().commands.select(); complete(h);
+            h.composer().commands.prepareRow.performClick(); complete(h);
             assertEquals(List.of("GET", "/api/chats/chat-one"), MainActivityGoalTest.ShadowClient.calls.get(3).subList(0, 2));
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/agent")).count());
             assertNull(h.get("dshPreparation")); assertEquals(2, options(h).size());
@@ -727,7 +735,7 @@ public class MainActivityDSHCommandsTest {
                 try { return response(200, call.get(1).endsWith("/agent") ? prepared.getJSONObject("agent_state") : call.get(1).startsWith("/api/permissions?") ? catalog() : prepared); }
                 catch (Exception error) { throw new AssertionError(error); }
             };
-            h.composer().commands.select(); complete(h);
+            h.composer().commands.prepareRow.performClick(); complete(h);
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats")).count());
             assertEquals(2, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/agent")).count());
         }
@@ -765,7 +773,7 @@ public class MainActivityDSHCommandsTest {
                 try { return response(200, call.get(1).startsWith("/api/permissions?") ? catalog() : prepared); }
                 catch (Exception error) { throw new AssertionError(error); }
             };
-            h.composer().commands.select(); complete(h);
+            h.composer().commands.prepareRow.performClick(); complete(h);
             assertEquals("/api/chats/chat-one", MainActivityGoalTest.ShadowClient.calls.get(1).get(1));
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/agent")).count());
             assertEquals("/", h.composer().input.getText().toString());
@@ -819,6 +827,12 @@ public class MainActivityDSHCommandsTest {
                     catch (Exception error) { throw new AssertionError(error); }
                 };
                 h.send("/" + token + " off"); complete(h);
+                if (token.equals("wiki")) {
+                    assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+                    assertEquals("Choose a Wiki action", h.<String>get("goalError"));
+                    assertEquals("/wiki off", h.composer().input.getText().toString());
+                    continue;
+                }
                 List<String> call = MainActivityGoalTest.ShadowClient.calls.get(0);
                 assertEquals("/api/chats/chat-one/commands", call.get(1)); assertEquals("/" + token + " off", new JSONObject(call.get(2)).getString("command"));
                 assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(value -> value.get(1).endsWith("/messages")));

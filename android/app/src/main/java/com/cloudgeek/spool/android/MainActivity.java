@@ -5729,7 +5729,8 @@ public final class MainActivity extends Activity {
             JSONObject history = chat.optJSONObject("native_history");
             if (history == null || history.optString("source_id").isEmpty())
                 return ui.t("Prepare this chat's Agent before using native commands.");
-            return "";
+            JSONArray commands = nativeAgentCommands();
+            return commands != null && commands.length() == 0 ? ui.t("No matching agent commands") : "";
         }
         if (nativeAgentCommands() != null) return "";
         if (permissionLoading) return ui.t("Loading agent commands…");

@@ -129,6 +129,7 @@ export function cancelDesktopDownload(id) {
   await page.evaluate(() => window.downloadStream.enqueue(new Uint8Array(8)));
   await page.waitForFunction(() => window.written === 8);
   const progress = page.getByRole("progressbar", { name: "下载进度" });
+  await page.waitForFunction(() => document.querySelector('progress[aria-label="下载进度"]')?.getAttribute("value") === "8");
   assert.equal(await progress.getAttribute("value"), "8");
   assert.equal(await progress.getAttribute("max"), "16");
   assert.match(await page.locator(".file-download-status").innerText(), /50%/);

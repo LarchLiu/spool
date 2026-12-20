@@ -4386,11 +4386,12 @@ function App() {
                 preparation={dshCommandRetry ? { pending: dshPreparing,
                   disabled: compactBusy || posting || agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || !!agentConfig.invalidDraftIDs.length,
                   onPrepare: retryDSHCommands } : undefined}
-                message={backend !== "deepseek-harness" ? undefined : commandOperation ? t(dshOperationStatus(commandOperation)) : compactPending ?
+                message={backend !== "deepseek-harness" || !dshNativeMenu ? undefined : commandOperation ? t(dshOperationStatus(commandOperation)) : compactPending ?
                   t("Native command may have started. Reload this chat to check before trying again.") : dshPreparing || dshNeedsPreparation && !dshPreparationRetry || dshCommands.loading ? t("Loading agent commands…") :
                   dshCommands.error || dshPreparationRetry ? t("Could not load agent commands. Please retry.") :
                   dshCapabilities?.commands !== true && dshCapabilities?.native_skills !== true ? t("This server does not provide an agent command catalog. Update Spool on the server.") :
-                  !chat?.native_history?.source_id ? t("Prepare this chat's Agent before using native commands.") : undefined}
+                  !chat?.native_history?.source_id ? t("Prepare this chat's Agent before using native commands.") :
+                  dshCommands.catalog && !nativeDSHCommands.length ? t("No matching agent commands") : undefined}
                 activeIndex={commandIndex}
                 onActiveIndex={(index) =>
                   setCommandSelection({ key: commandSelectionKey, index })

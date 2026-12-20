@@ -3,7 +3,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SlashCommandMenu } from "../.test-build/components/web/src/slash-command-menu.js";
-import { commandSuggestions } from "../.test-build/slash-commands.js";
+import { commandSuggestions, wikiCommand } from "../.test-build/slash-commands.js";
 import { translator } from "../src/i18n.ts";
 import { reconcile, reconcileMetadata } from "../.test-build/chat-state.js";
 
@@ -56,6 +56,21 @@ test("DSH commands render the existing Skills group and Native source without Li
   assert.deepEqual(dshCatalogCommands(catalog, { native_skills: true }), [skill]);
   assert.deepEqual(dshCatalogCommands(catalog, {}), []);
   assert.match(renderMenu([], "Prepare this chat's Agent before using native commands."), /role="status"/);
+});
+
+test("内置 Wiki 与原生命令状态共存，状态不改变可选项或重复空提示", () => {
+  for (const message of ["Loading agent commands…", "Could not load agent commands. Please retry.", "No matching agent commands"]) {
+    const html = renderMenu([wikiCommand], message);
+    assert.match(html, /role="status"/);
+    assert.ok(html.includes(message));
+    assert.equal((html.match(/role="status"/g) || []).length, 1);
+    assert.equal((html.match(/role="option"/g) || []).length, 1);
+    assert.match(html, /id="slash-command-0"[^>]*data-command="wiki"/);
+    assert.match(html, /aria-selected="true"/);
+    assert.doesNotMatch(html, /disabled=""/);
+  }
+  assert.doesNotMatch(renderMenu([wikiCommand, plan, skill]), /role="status"/);
+  assert.equal((renderMenu([], "No matching agent commands").match(/role="status"/g) || []).length, 1);
 });
 
 test("only capabilities on a writable canonical ordinary DSH chat enable native directory reads", async context => {

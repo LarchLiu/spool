@@ -143,9 +143,11 @@ test("真实 DSH Main/composer 首次打开斜杠菜单自动准备，刷新完�
       await editor.evaluate(input => input.setSelectionRange(2, 6));
       await Promise.all([agentRequest, workspaceRequest]);
       assertWrites();
-      assert.equal(await menu.getByRole("option").count(), 0, "首次加载只有状态，不要求用户选择准备动作");
-      assert.equal(await menu.getByText("Loading agent commands…", { exact: true }).count(), 1);
-      assert.equal(await editor.getAttribute("aria-activedescendant"), null);
+      assert.equal(await menu.getByRole("option").count(), 1, "首次加载保留内置 Wiki，不要求用户选择准备动作");
+      const wiki = menu.locator('[data-command="wiki"]');
+      assert.equal(await wiki.isEnabled(), true);
+      assert.equal(await menu.getByRole("status").innerText(), "Loading agent commands…");
+      assert.equal(await editor.getAttribute("aria-activedescendant"), await wiki.getAttribute("id"));
       assert.equal(requests.some(request => request.path === "/api/permissions"), false, "身份确认前不读取或伪造原生目录");
       assert.equal(await editor.inputValue(), draft, "自动准备不补全或发送草稿");
       assert.deepEqual(await editor.evaluate(input => [input.selectionStart, input.selectionEnd]), [2, 6], "建聊接管保留输入光标与选择范围");
@@ -164,13 +166,15 @@ test("真实 DSH Main/composer 首次打开斜杠菜单自动准备，刷新完�
       if (scenario.retryPrepare) {
         await page.locator(".dismissible-error").filter({ hasText: "Preparation unavailable" }).waitFor();
         await prepare.waitFor();
-        await page.waitForFunction(() => document.querySelector('#slash-command-menu [role="option"]')?.disabled === false);
+        await page.waitForFunction(() => [...document.querySelectorAll('#slash-command-menu [role="option"]')]
+          .some(option => option.textContent.trim() === "Retry" && !option.disabled));
         assert.equal(requests.some(request => request.path === "/api/permissions"), false);
         await model.click();
         await page.getByRole("radio", { name: "Alpha", exact: true }).click();
         await page.keyboard.press("Escape");
         await editor.fill(draft);
-        await page.waitForFunction(() => document.querySelector('#slash-command-menu [role="option"]')?.disabled === false);
+        await page.waitForFunction(() => [...document.querySelectorAll('#slash-command-menu [role="option"]')]
+          .some(option => option.textContent.trim() === "Retry" && !option.disabled));
         identityRequest = page.waitForRequest(request => request.method() === "GET" && new URL(request.url()).pathname === chatPath);
         await prepare.click();
       }
@@ -199,7 +203,9 @@ test("真实 DSH Main/composer 首次打开斜杠菜单自动准备，刷新完�
       }
       assert.equal(await editor.inputValue(), draft, "原生目录到达和首次 workspace 补全均保留文本草稿");
       if (!scenario.retryPrepare) assert.deepEqual(await editor.evaluate(input => [input.selectionStart, input.selectionEnd, document.activeElement === input]), [2, 6, true], "完成准备后保留选择范围并归还输入焦点");
-      assert.equal(await menu.locator('[data-command="global-only"], [data-command="wiki"], [data-command="mcps"]').count(), 0);
+      assert.equal(await menu.locator('[data-command="global-only"], [data-command="mcps"]').count(), 0);
+      assert.equal(await wiki.count(), 1);
+      assert.equal(await menu.getByRole("status").count(), 0);
       await editor.press("Escape");
       await model.click();
       assert.equal(await page.getByRole("radiogroup", { name: "Agent model", exact: true }).getByRole("radio", { name: scenario.retryPrepare ? "Alpha" : "Beta", exact: true }).getAttribute("aria-checked"), "true", "准备和身份接管不清除所选模型");

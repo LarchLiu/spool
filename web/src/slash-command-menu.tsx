@@ -100,7 +100,7 @@ export function SlashCommandMenu({
           <span>{mcps ? t("MCPs") : "Wiki"}</span>
         </button>
       )}
-      {!commands.length && (
+      {(message || !commands.length) && (
         <p className="slash-command-empty" role="status">
           {message || t("No matching agent commands")}
         </p>
