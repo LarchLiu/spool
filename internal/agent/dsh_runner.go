@@ -29,6 +29,7 @@ type DSHRunner struct {
 	closed               bool
 	chats                map[string]*dshChat
 	sessions             map[string]string
+	children             map[string]dshChildOwnership
 	bridgeBusy           map[string]int
 	bridgeCleanupErr     map[string]error
 	wg                   sync.WaitGroup
@@ -59,6 +60,7 @@ func NewDSHRunner() *DSHRunner {
 		idle:             defaultAgentIdleTimeout,
 		chats:            map[string]*dshChat{},
 		sessions:         map[string]string{},
+		children:         map[string]dshChildOwnership{},
 		bridgeBusy:       map[string]int{},
 		bridgeCleanupErr: map[string]error{},
 	}
@@ -213,6 +215,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 	r.host = h
 	if r.connection != h.client.ctx {
 		r.commandCatalog = nil
+		r.clearStaleChildrenLocked(h.client.ctx)
 	}
 	r.connection = h.client.ctx
 	r.hostBinary, r.hostHome, r.hostMCPBridge = resolved, home, mcpBridge
@@ -244,6 +247,7 @@ func (r *DSHRunner) retire(h *dshHost) {
 	}
 	r.host = nil
 	r.commandCatalog = nil
+	r.clearStaleChildrenLocked(nil)
 	for _, chat := range r.chats {
 		chat.state.Connected = false
 		chat.state.Status = "disconnected"
@@ -282,6 +286,7 @@ func (r *DSHRunner) Close() error {
 	h := r.host
 	r.host = nil
 	r.commandCatalog = nil
+	r.clearStaleChildrenLocked(nil)
 	cleanupErr := r.cleanupErr
 	r.mu.Unlock()
 	if h != nil {
@@ -422,6 +427,11 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 		}
 		chat.busy = false
 		chat.cancel = nil
+		for id, owner := range r.children {
+			if owner.chatID == q.ChatID && owner.turnCtx == chat.turnCtx {
+				delete(r.children, id)
+			}
+		}
 		chat.approve = nil
 		chat.request = AgentRequest{}
 		chat.turnCtx = nil
@@ -1124,6 +1134,21 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	chat.run = run
 	wasMCPMounted := chat.mcpMounted
 	r.mu.Unlock()
+	var emitMu sync.Mutex
+	rawEmit := emit
+	emit = func(ev AgentEvent) error {
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		if rawEmit == nil {
+			return nil
+		}
+		return rawEmit(ev)
+	}
+	subagents := newDSHSubagentTracker(r, c, q.ChatID, id, emit)
+	if err = subagents.seedBeforePrompt(ctx); err != nil {
+		subagents.close()
+		return result, err
+	}
 	attempted := false
 	completed := false
 	mountedInRun := false
@@ -1134,7 +1159,21 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		run.deliveries.Wait()
 		var turnCleanupErr error
 		if attempted && !completed {
+			// root 与子树同时发出停止信号，避免 root 等待仍在审批/执行的 child。
+			childCleanup := make(chan error, 1)
+			go func() {
+				childCtx, cancel := context.WithTimeout(context.Background(), dshSubagentStopTimeout)
+				defer cancel()
+				childCleanup <- subagents.interruptOwnedChildren(childCtx)
+			}()
 			cleanupErr := r.cancelRunSession(c, id, run)
+			<-childCleanup
+			// 最终扫描覆盖相同 owned 集合与晚发布的后代；已恢复的首次临时错误不再门控。
+			childCtx, childCancel := context.WithTimeout(context.Background(), dshSubagentStopTimeout)
+			if childErr := subagents.interruptOwnedChildren(childCtx); childErr != nil {
+				cleanupErr = errors.Join(cleanupErr, &dshSubagentCleanupError{err: childErr})
+			}
+			childCancel()
 			// Re-read the durable suffix after cancellation; queued/claimed work
 			// may have been consumed while Stop was closing admission.
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1200,6 +1239,26 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 				chat.state.Status = "unavailable"
 				r.mu.Unlock()
 				runErr = errors.Join(runErr, cleanupErr)
+			}
+		}
+		// 先结束子 Agent 追踪并撤回本回合的 child -> root 审批所有权，再卸载 MCP 与释放资源。
+		subagents.close()
+		runErr = errors.Join(runErr, subagents.callbackError())
+		if taskParts := subagents.taskParts(); len(taskParts) > 0 {
+			existing := make(map[string]int, len(result.Parts))
+			for i, part := range result.Parts {
+				if part.ID != "" {
+					existing[part.ID] = i
+				}
+			}
+			for _, part := range taskParts {
+				if i, ok := existing[part.ID]; ok {
+					part.NativeTurnID = result.Parts[i].NativeTurnID
+					result.Parts[i] = part
+				} else {
+					existing[part.ID] = len(result.Parts)
+					result.Parts = append(result.Parts, part)
+				}
 			}
 		}
 		if mountedInRun {
@@ -1612,6 +1671,7 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 					return result, errors.New("DSH live event cursor did not advance")
 				}
 				cursor = f.Event.Seq
+				subagents.observeRootEvent(f.Event)
 				records = append(records, dshRecord{Type: "event", Event: f.Event})
 				if len(records) > 100000 {
 					return result, errors.New("DSH live history limit exceeded")
@@ -1805,6 +1865,21 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 				continue
 			}
 			var state dshSessionState
+			if err = c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
+				return result, err
+			}
+			if state.Running || dshQueueHasWork(state.Queue) || len(state.PendingInput) != 0 || state.Cursor > cursor {
+				continue
+			}
+			hasRunningChildren, childErr := subagents.hasRunningOwnedChildren(ctx)
+			if childErr != nil {
+				return result, childErr
+			}
+			if hasRunningChildren {
+				continue
+			}
+			// Re-sample root state after confirming owned children are quiescent so a
+			// waking child notification cannot race with root completion.
 			if err = c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
 				return result, err
 			}

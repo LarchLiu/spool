@@ -409,7 +409,19 @@ func dshHistoryRecords(ctx context.Context, c *dshClient, id string, opening dsh
 
 func dshHistory(ctx context.Context, c *dshClient, id string) (DSHHistory, error) {
 	result := DSHHistory{SessionID: id, Turns: []chatmodel.Turn{}, Parts: []chatmodel.Part{}}
-	stream, err := c.open(ctx, "session/follow", dshArgs(map[string]any{"address": map[string]any{"kind": "session", "sessionId": id}, "maxMessages": 1000}))
+	// 被动 follow 前先 stat 来源；重建子任务卡时也不能让旧格式来源
+	// 进入原生准备或迁移。
+	var source struct {
+		Kind    string `json:"kind"`
+		AsOfSeq *int64 `json:"asOfSeq"`
+	}
+	if err := c.call(ctx, "session/projections", dshArgs(map[string]any{"sessionId": id}), &source); err != nil {
+		return result, err
+	}
+	if source.Kind != "sequenced" || source.AsOfSeq == nil || *source.AsOfSeq < -1 || *source.AsOfSeq > dshMaxSafeInteger {
+		return result, errors.New("DSH history source is unavailable or requires migration")
+	}
+	stream, err := c.open(ctx, "session/follow", dshArgs(map[string]any{"address": map[string]any{"kind": "session", "sessionId": id}, "activate": false, "maxMessages": 1000}))
 	if err != nil {
 		return result, err
 	}
@@ -441,6 +453,9 @@ func dshHistory(ctx context.Context, c *dshClient, id string) (DSHHistory, error
 	if projection.Values.Title != nil {
 		result.Title = *projection.Values.Title
 	}
+	if err := dshSubagentHistoryProjection(ctx, c, opening, records, &result); err != nil {
+		return DSHHistory{}, err
+	}
 	return result, nil
 }
 func (r *DSHRunner) History(ctx context.Context, id string) (DSHHistory, error) {
@@ -452,5 +467,13 @@ func (r *DSHRunner) History(ctx context.Context, id string) (DSHHistory, error) 
 		return DSHHistory{}, err
 	}
 	defer release()
-	return dshHistory(ctx, h.client, id)
+	check := r.metadataHostCheck(h)
+	if err := check(ctx); err != nil {
+		return DSHHistory{}, err
+	}
+	history, err := dshHistory(ctx, h.client, id)
+	if sourceErr := check(ctx); sourceErr != nil {
+		return DSHHistory{}, sourceErr
+	}
+	return history, err
 }

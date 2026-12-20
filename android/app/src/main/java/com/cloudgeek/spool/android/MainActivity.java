@@ -218,6 +218,9 @@ public final class MainActivity extends Activity {
     private final List<Delivery> localDeliveries = new ArrayList<>();
     private NativeUi.Header workspaceHeader;
     private NativeChatMenu chatMenu;
+    private NativeDSHSubagents subagentsPanel;
+    private String subagentsScope = "";
+    private int subagentsViewVersion;
     private NativeArchivedChatsDialog archivedChatsDialog;
     private String chatMenuTarget = "";
     private String chatActionPending = "";
@@ -630,12 +633,15 @@ public final class MainActivity extends Activity {
     static final class ApiFailure extends IOException {
         final int status;
         final String code;
+        final JSONObject data;
 
         ApiFailure(int status, String message) { this(status, message, ""); }
-        ApiFailure(int status, String message, String code) {
+        ApiFailure(int status, String message, String code) { this(status, message, code, null); }
+        ApiFailure(int status, String message, String code, JSONObject data) {
             super(message);
             this.status = status;
             this.code = code;
+            this.data = data;
         }
     }
 
@@ -1017,7 +1023,7 @@ public final class MainActivity extends Activity {
         }
         if (code < 200 || code >= 300) {
             JSONObject error = value instanceof JSONObject ? (JSONObject) value : new JSONObject();
-            throw new ApiFailure(code, error.optString("error", "HTTP " + code), error.optString("code"));
+            throw new ApiFailure(code, error.optString("error", "HTTP " + code), error.optString("code"), error);
         }
         return value;
     }
@@ -1098,6 +1104,7 @@ public final class MainActivity extends Activity {
     private void render() {
         bindMeetingLogin();
         rememberAccount();
+        closeSubagentsPanel();
         boolean reopenFiles = panel.equals("files");
         boolean reopenSidebar = panel.equals("sidebar");
         captureDraft();
@@ -4606,6 +4613,7 @@ public final class MainActivity extends Activity {
         java.util.Set<String> rebinds = pendingRebinds; pendingRebinds = null;
         updateChatRefresh();
         updateMissingProfiles();
+        updateSubagentsPanel();
         if (historyContent == null && markwonHistory == null) return;
         if (optimisticSend != null) {
             boolean visible = false;
@@ -4619,6 +4627,7 @@ public final class MainActivity extends Activity {
         transcriptViews.begin();
         if (NativeChatState.nativeHistoryNoticeVisible(chat)) transcriptViews.use("native-history-source",
                 new JSONArray().put(chat.optJSONObject("native_history")).put(canImportNativeChat(chat)).put(busy).put(connected), () -> nativeHistoryNotice(chat));
+        if (subagentsPanel != null) transcriptViews.use("dsh-subagents", subagentsScope + ":" + subagentsViewVersion, () -> subagentsPanel);
         JSONObject agentState = chat == null ? null : chat.optJSONObject("agent_state");
         JSONObject approval = agentState == null ? null : agentState.optJSONObject("pending_approval");
         if (approval != null) transcriptViews.use("agent-approval", new JSONArray().put(approval).put(canRespondToApproval()),
@@ -4667,6 +4676,43 @@ public final class MainActivity extends Activity {
         updateComposer();
     }
 
+    private void closeSubagentsPanel() {
+        if (subagentsPanel != null) subagentsPanel.dispose();
+        subagentsPanel = null; subagentsScope = "";
+    }
+
+    private void updateSubagentsPanel() {
+        if (ui == null || user == null || routeLoginRequired || !NativeDSHSubagents.eligible(chat)
+                || !chatID.equals(chat.optString("id")) || !projectID.equals(chat.optString("project_id"))) {
+            closeSubagentsPanel(); return;
+        }
+        final int token = generation, session = authEpoch, selection = selectionEpoch;
+        final Client captured = client;
+        final String target = chatID, root = chat.optString("native_session_id"), project = projectID;
+        final String source = chat.optJSONObject("native_history").optString("source_id");
+        String scope = new JSONArray().put(token).put(session).put(selection).put(target).put(project).put(source).put(root).toString();
+        if (!scope.equals(subagentsScope)) {
+            closeSubagentsPanel(); subagentsScope = scope; ++subagentsViewVersion;
+            subagentsPanel = new NativeDSHSubagents(ui, target, root, new NativeDSHSubagents.Actions() {
+                public boolean current() {
+                    return !destroyed && token == generation && session == authEpoch && selection == selectionEpoch
+                            && client == captured && user != null && !routeLoginRequired && target.equals(chatID)
+                            && project.equals(projectID) && NativeDSHSubagents.eligible(chat)
+                            && root.equals(chat.optString("native_session_id"))
+                            && source.equals(chat.optJSONObject("native_history").optString("source_id"));
+                }
+                public void request(String path, JSONObject body, java.util.function.Consumer<JSONObject> done, java.util.function.Consumer<Exception> failed) {
+                    if (!current() || body != null && (!writable() || !Boolean.TRUE.equals(chat.opt("can_control")) || !connected)) {
+                        failed.accept(new IOException(ui.t("Chat session changed. Try again."))); return;
+                    }
+                    api(path, body, value -> { if (current()) done.accept((JSONObject) value); }, failure -> { if (current()) failed.accept(failure); });
+                }
+            });
+            subagentsPanel.writable(writable() && Boolean.TRUE.equals(chat.opt("can_control")) && connected);
+            subagentsPanel.start();
+        } else subagentsPanel.writable(writable() && Boolean.TRUE.equals(chat.opt("can_control")) && connected);
+    }
+
     private boolean canImportNativeChat(JSONObject target) {
         return target != null && canCreateInProject() && NativeChatOperations.canImport(target, agentByBackend(target.optString("backend")));
     }
@@ -4710,6 +4756,7 @@ public final class MainActivity extends Activity {
         recycler.begin();
         if (NativeChatState.nativeHistoryNoticeVisible(chat)) recycler.chrome("native-history-source", true,
                 children -> children.use("source", new JSONArray().put(chat.optJSONObject("native_history")).put(canImportNativeChat(chat)).put(busy).put(connected), () -> nativeHistoryNotice(chat)));
+        if (subagentsPanel != null) recycler.chrome("dsh-subagents", true, children -> children.use("panel", subagentsScope + ":" + subagentsViewVersion, () -> subagentsPanel));
         JSONObject agentState = chat == null ? null : chat.optJSONObject("agent_state");
         JSONObject approval = agentState == null ? null : agentState.optJSONObject("pending_approval");
         if (approval != null) recycler.chrome("agent-approval", true, children -> children.use("approval",
@@ -9978,6 +10025,7 @@ public final class MainActivity extends Activity {
         if (voicePlayer != null) voicePlayer.stopAll();
         finishFederation();
         closeChatMenu();
+        closeSubagentsPanel();
         if (relayDiscovery != null) relayDiscovery.close();
         // Active ADB shares still need the result, including a route replacement or login expiry.
         if (!sharingAdb(serverProfiles.selected)) {
@@ -10037,6 +10085,7 @@ public final class MainActivity extends Activity {
         discardVoiceSends();
         for (String id : new ArrayList<>(serverWorkspaces.keySet())) discardServerWorkspace(id);
         closeChatMenu();
+        closeSubagentsPanel();
         clearSidebarPreparation();
         if (devicePairingDialog != null) devicePairingDialog.dismiss();
         if (appUpdates != null) appUpdates.close();

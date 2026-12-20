@@ -914,6 +914,27 @@ func isBridgeOnlyCleanupError(err error) bool {
 	return false
 }
 
+// Host 已确认退出后，桥接与子生命周期的未确认状态不再有存活对象；根输入身份错误仍保留。
+func remainingDSHCleanupAfterHostExit(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch err.(type) {
+	case *DSHMCPBridgeError, *dshSubagentCleanupError:
+		return nil
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		var remaining []error
+		for _, child := range multi.Unwrap() {
+			if child = remainingDSHCleanupAfterHostExit(child); child != nil {
+				remaining = append(remaining, child)
+			}
+		}
+		return errors.Join(remaining...)
+	}
+	return err
+}
+
 func (r *DSHRunner) clearBridgeCleanupStateLocked() {
 	// 仅在已确认旧 Host 终止后执行，仍在使用的 Skill 文件不能提前删除。
 	for _, cleanup := range r.retainedLibrary {
@@ -929,8 +950,8 @@ func (r *DSHRunner) clearBridgeCleanupStateLocked() {
 		if chat.cleanupErr == nil {
 			continue
 		}
-		if isBridgeOnlyCleanupError(chat.cleanupErr) {
-			chat.cleanupErr = nil
+		chat.cleanupErr = remainingDSHCleanupAfterHostExit(chat.cleanupErr)
+		if chat.cleanupErr == nil {
 			chat.state.Cleanup = ""
 			chat.state.Status = "disconnected"
 		}

@@ -167,3 +167,33 @@ func (r *Runner) DSHCatalog(ctx context.Context) (chatmodel.CodexCatalog, error)
 	}
 	return r.DSH.Catalog(ctx)
 }
+
+// DSHSubagents / DSHInterruptSubagent / DSHSelectSubagentModel 允许在根会话运行中并发
+// 查询或控制已核验的子 Agent，不调用阻塞并发回合的 r.admit；归属与权限由 DSHRunner 核验。
+func (r *Runner) DSHSubagents(ctx context.Context, q AgentRequest) (DSHSubagentTree, error) {
+	if r.DSH == nil {
+		return DSHSubagentTree{}, errors.New("DSH adapter is unavailable")
+	}
+	if !chatmodel.ValidID(q.ChatID) {
+		return DSHSubagentTree{}, errors.New("invalid chat ID")
+	}
+	return r.DSH.Subagents(ctx, q)
+}
+func (r *Runner) DSHInterruptSubagent(ctx context.Context, q AgentRequest, childSessionID string) (DSHSubagentInterruptResult, error) {
+	if r.DSH == nil {
+		return DSHSubagentInterruptResult{}, errors.New("DSH adapter is unavailable")
+	}
+	if !chatmodel.ValidID(q.ChatID) {
+		return DSHSubagentInterruptResult{}, errors.New("invalid chat ID")
+	}
+	return r.DSH.InterruptSubagent(ctx, q, childSessionID)
+}
+func (r *Runner) DSHSelectSubagentModel(ctx context.Context, q AgentRequest, childSessionID, provider, model, reasoningEffort string) (DSHSubagentSelectModelResult, error) {
+	if r.DSH == nil {
+		return DSHSubagentSelectModelResult{}, errors.New("DSH adapter is unavailable")
+	}
+	if !chatmodel.ValidID(q.ChatID) {
+		return DSHSubagentSelectModelResult{}, errors.New("invalid chat ID")
+	}
+	return r.DSH.SelectSubagentModel(ctx, q, childSessionID, provider, model, reasoningEffort)
+}

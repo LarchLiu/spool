@@ -1,0 +1,53 @@
+.dsh-subagents {
+  margin: 0 16px 8px;
+  font-size: 13px;
+}
+.dsh-subagents-toggle,
+.dsh-subagents-content button,
+.dsh-subagent-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.dsh-subagents-content {
+  max-height: min(45vh, 420px);
+  overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+}
+.dsh-subagents-content ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dsh-subagents-content li {
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.dsh-subagents-content li + li {
+  border-top: 1px solid var(--border-strong);
+}
+.dsh-subagent-heading {
+  flex-wrap: wrap;
+}
+.dsh-subagents-content small {
+  display: block;
+  margin-top: 4px;
+}
+.dsh-subagent-model {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.dsh-subagent-model label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+.dsh-subagent-model select {
+  max-width: 100%;
+}

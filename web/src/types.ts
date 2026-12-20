@@ -382,6 +382,7 @@ export type NativeHistory = {
 export type Chat = {
   archived?: boolean;
   native_history?: NativeHistory | null;
+  native_session_id?: string;
   agent_state?: AgentState;
   library_mcp_selection?: LibraryMCPSelection | null;
   kanban_item_ids?: string[];

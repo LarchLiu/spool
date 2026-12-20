@@ -19,7 +19,13 @@ import (
 	"github.com/coder/websocket"
 )
 
-const dshMaxMessage = 16 << 20
+const (
+	dshMaxMessage = 16 << 20
+	dshMaxStreams = 256
+	// 子树快照共享低优先级预算，为根 follow、事件和控制读取保留容量。
+	dshObserverStreams = 16
+	dshReservedStreams = 32
+)
 
 var (
 	errDSHResponseEnvelopeInvalid = errors.New("DSH invalid response envelope")
@@ -49,10 +55,11 @@ type dshWireFrame struct {
 	Error    *dshRemoteError `json:"error"`
 }
 type dshStream struct {
-	client *dshClient
-	id     string
-	frames chan dshWireFrame
-	once   sync.Once
+	client   *dshClient
+	id       string
+	frames   chan dshWireFrame
+	once     sync.Once
+	observer bool
 }
 
 func (s *dshStream) close() {
@@ -93,17 +100,19 @@ func (s *dshStream) next(ctx context.Context, value any) error {
 }
 
 type dshClient struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	origin  *url.URL
-	http    *http.Client
-	socket  *websocket.Conn
-	seq     atomic.Uint64
-	mu      sync.Mutex
-	writeMu sync.Mutex
-	streams map[string]*dshStream
-	err     error
-	done    chan struct{}
+	ctx           context.Context
+	cancel        context.CancelFunc
+	origin        *url.URL
+	http          *http.Client
+	socket        *websocket.Conn
+	seq           atomic.Uint64
+	mu            sync.Mutex
+	writeMu       sync.Mutex
+	streams       map[string]*dshStream
+	observers     int
+	streamChanged chan struct{}
+	err           error
+	done          chan struct{}
 }
 
 func connectDSH(ctx context.Context, startup *url.URL) (*dshClient, error) {
@@ -153,7 +162,20 @@ func (c *dshClient) failure() error {
 	}
 	return errors.New("DSH connection closed")
 }
-func (c *dshClient) removeStream(id string) { c.mu.Lock(); delete(c.streams, id); c.mu.Unlock() }
+func (c *dshClient) removeStream(id string) {
+	c.mu.Lock()
+	if stream := c.streams[id]; stream != nil {
+		if stream.observer {
+			c.observers--
+		}
+		delete(c.streams, id)
+		if c.streamChanged != nil {
+			close(c.streamChanged)
+			c.streamChanged = nil
+		}
+	}
+	c.mu.Unlock()
+}
 func (c *dshClient) fail(err error) {
 	c.mu.Lock()
 	if c.err == nil {
@@ -206,15 +228,42 @@ func (c *dshClient) write(ctx context.Context, v any) error {
 	return c.socket.Write(ctx, websocket.MessageText, body)
 }
 func (c *dshClient) open(ctx context.Context, endpoint string, args any) (*dshStream, error) {
+	return c.openStream(ctx, endpoint, args, false)
+}
+
+func (c *dshClient) openStream(ctx context.Context, endpoint string, args any, observer bool) (*dshStream, error) {
 	id := strconv.FormatUint(c.seq.Add(1), 10)
-	s := &dshStream{client: c, id: id, frames: make(chan dshWireFrame, 128)}
-	c.mu.Lock()
-	if len(c.streams) >= 256 {
+	s := &dshStream{client: c, id: id, frames: make(chan dshWireFrame, 128), observer: observer}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if !observer && len(c.streams) >= dshMaxStreams {
+			c.mu.Unlock()
+			return nil, errors.New("DSH stream limit exceeded")
+		}
+		if !observer || c.observers < dshObserverStreams && len(c.streams) < dshMaxStreams-dshReservedStreams {
+			c.streams[id] = s
+			if observer {
+				c.observers++
+			}
+			c.mu.Unlock()
+			break
+		}
+		if c.streamChanged == nil {
+			c.streamChanged = make(chan struct{})
+		}
+		changed := c.streamChanged
 		c.mu.Unlock()
-		return nil, errors.New("DSH stream limit exceeded")
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-c.ctx.Done():
+			return nil, c.failure()
+		case <-changed:
+		}
 	}
-	c.streams[id] = s
-	c.mu.Unlock()
 	if err := c.write(ctx, map[string]any{"type": "open", "streamId": id, "endpoint": endpoint, "payload": map[string]any{"args": args}}); err != nil {
 		c.removeStream(id)
 		return nil, err

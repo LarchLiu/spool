@@ -124,6 +124,7 @@ import type { FloatingWindowBounds } from "./floating-window";
 import { PeopleGroupPicker } from "./people-group-picker";
 import { OnlinePeopleMenu } from "./online-people-menu";
 import { ChatTitleMenu } from "./chat-title-menu";
+import { canReadDSHSubagents, DSHSubagentsPanel } from "./dsh-subagents";
 import { chatForkRequest, canImportNativeChat, nativeBindRequest, turnForkMode, turnForkRequest, chatHasPendingApproval, agentControl, chatAgentControl, agentName, isACP, supportsAgentConfig, nativeMessageOptions, availableAgent } from "./agent-presentation";
 import { nativeHistoryMetadata } from "./native-history";
 import { NativeHistoryNotice } from "./native-history-notice";
@@ -4010,6 +4011,9 @@ function App() {
           </div>}
         </header>
         {chat && <NativeHistoryNotice chat={chat} t={t} onImport={canImportNativeChat(chat, agents.find(agent => agent.backend === chat.backend)) && canCreate && projects.some(p => p.id === project) ? () => void importNativeChat(chat) : undefined} importing={posting} />}
+        {user && chat?.id === chatID && canReadDSHSubagents(chat) && <DSHSubagentsPanel
+          key={JSON.stringify([user.id, serverSelection, desktopSelection, chat.id, chat.project_id, chat.native_history?.source_id, chat.native_session_id])}
+          chat={chat} writable={composerWritable && chat.can_control === true && !remote.target} t={t} />}
         {archivedProject && user && archivedChatsAvailable && <ArchivedChatsDialog
           key={`${serverSelection}:${user.id}:${archivedProject.id}`} project={archivedProject} t={t} onRestore={restoreChat} onClose={() => setArchivedProject(undefined)} />}
         {supportsAgentConfig(backend) && activeLibrarySource.error && <div role="alert" className="native-history-notice">{useDSHCommandCatalog ? t("Could not load agent commands. Please retry.") : activeLibrarySource.error}<button onClick={activeLibrarySource.retry}>{t("Retry")}</button></div>}

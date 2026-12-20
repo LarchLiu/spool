@@ -420,7 +420,7 @@ func TestDSHConfigRegressionHistoryClosesFollowBeforeFixedPages(t *testing.T) {
 					closeCancelled.Do(func() { close(cancelled) })
 				} else if frame.Type == "open" {
 					f.send(dshFixtureStream{socket: socket, id: frame.StreamID}, dshFollowFrame{
-						Type: "snapshot", Header: dshHeader{ID: id, Version: 1, CWD: f.cwd},
+						Type: "snapshot", Header: dshHeader{ID: id, Version: 4, CWD: f.cwd},
 						Cursor: 3, Records: all[2:], HasMore: true,
 					})
 				}

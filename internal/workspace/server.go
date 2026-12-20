@@ -905,7 +905,7 @@ func nativeOutputCovers(native, live []chatmodel.Part) bool {
 func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity, path string) {
 	started := time.Now()
 	chatID, action, hasAction := strings.Cut(strings.TrimPrefix(path, "/api/chats/"), "/")
-	if hasAction && (action == "" || strings.Contains(action, "/") && action != "agent/config") || !chatmodel.ValidID(chatID) {
+	if hasAction && (action == "" || strings.Contains(action, "/") && action != "agent/config" && !strings.HasPrefix(action, "subagents/")) || !chatmodel.ValidID(chatID) {
 		apiError(w, 404, "聊天不存在")
 		return
 	}
@@ -927,6 +927,11 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 			return
 		}
 		if meta.Backend == chatmodel.BackendDSH {
+			if action == "subagents" || strings.HasPrefix(action, "subagents/") {
+				varyAgentProfiles(w)
+				a.dshSubagentResponse(w, r, id, meta, action)
+				return
+			}
 			if action == "agent" || action == "agent/config" {
 				a.dshAgentResponse(w, r, id, meta, action)
 				return
@@ -973,6 +978,10 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 	}
 	if chat.Backend == chatmodel.BackendDSH && chat.LocalSession && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		apiError(w, 409, "Import this DeepSeek Harness session before continuing")
+		return
+	}
+	if chat.Backend == chatmodel.BackendDSH && (action == "subagents" || strings.HasPrefix(action, "subagents/")) {
+		a.dshSubagentResponse(w, r, id, chat, action)
 		return
 	}
 	if chat.Backend == chatmodel.BackendDSH && action == "delete" {

@@ -71,6 +71,7 @@ func (r *DSHRunner) events(h *dshHost, stream *dshStream, clientID string) {
 		owner := r.sessions[event.AgentID]
 		chat := r.chats[owner]
 		var approve chatmodel.ApprovalHandler
+		var childOwner *dshChildOwnership
 		turnCtx := c.ctx
 		if chat != nil && chat.busy && chat.session == event.AgentID {
 			approve = chat.approve
@@ -78,6 +79,7 @@ func (r *DSHRunner) events(h *dshHost, stream *dshStream, clientID string) {
 				turnCtx = chat.turnCtx
 			}
 		}
+		// 子会话即使已登记，也必须在协程内重新核验来源和父 catalog；缓存不是授权。
 		r.mu.Unlock()
 		ctx, cancel := context.WithCancel(turnCtx)
 		stop := context.AfterFunc(c.ctx, cancel)
@@ -85,14 +87,40 @@ func (r *DSHRunner) events(h *dshHost, stream *dshStream, clientID string) {
 		active[event.EventID] = cancel
 		activeMu.Unlock()
 		tasks.Add(1)
-		go func(event dshRemoteEvent, approve chatmodel.ApprovalHandler, ctx context.Context, cancel context.CancelFunc, stop func() bool) {
+		go func(event dshRemoteEvent, approve chatmodel.ApprovalHandler, childOwner *dshChildOwnership, ctx context.Context, cancel context.CancelFunc, stop func() bool) {
 			defer tasks.Done()
 			defer func() { activeMu.Lock(); delete(active, event.EventID); activeMu.Unlock() }()
 			defer cancel()
 			defer stop()
+			// 若尚未命中 root 或已登记子会话，则在协程内按活跃 root 的父 catalog + Host
+			// validateAddress 现场核验归属，绝不把未知/跨聊天/旧 generation 子会话投给前台。
+			var childCancel context.CancelFunc
+			var childStop func() bool
+			if approve == nil {
+				resolvedApprove, resolvedTurnCtx, resolvedChild := r.resolveChildForEvent(ctx, c, event.AgentID)
+				if resolvedApprove != nil && resolvedChild != nil {
+					approve = resolvedApprove
+					childOwner = resolvedChild
+					if resolvedTurnCtx != nil && resolvedTurnCtx != ctx {
+						// 保留原始回合身份，同时让 Host/event 取消仍能撤回子审批。
+						eventCtx := ctx
+						ctx, childCancel = context.WithCancel(resolvedTurnCtx)
+						childStop = context.AfterFunc(eventCtx, childCancel)
+						if eventCtx.Err() != nil {
+							childCancel()
+						}
+					}
+				}
+			}
+			if childCancel != nil {
+				defer childCancel()
+			}
+			if childStop != nil {
+				defer childStop()
+			}
 			outcome := map[string]any{"kind": "next"}
 			if approve != nil {
-				value, err := r.answerDSHEvent(ctx, c, event, approve)
+				value, err := r.answerDSHEvent(ctx, c, event, approve, childOwner)
 				if err != nil {
 					outcome = map[string]any{"kind": "rejected", "error": map[string]any{"name": "Error", "message": "DSH interaction could not be answered"}}
 				} else if value != nil {
@@ -106,10 +134,30 @@ func (r *DSHRunner) events(h *dshHost, stream *dshStream, clientID string) {
 			if err := c.call(ctx, "$events/result", map[string]any{"clientId": clientID, "eventId": event.EventID, "outcome": outcome}, nil); err != nil {
 				c.fail(errors.New("DSH interaction result is unconfirmed"))
 			}
-		}(event, approve, ctx, cancel, stop)
+		}(event, approve, childOwner, ctx, cancel, stop)
 	}
 }
-func (r *DSHRunner) answerDSHEvent(ctx context.Context, c *dshClient, event dshRemoteEvent, approve chatmodel.ApprovalHandler) (any, error) {
+func (r *DSHRunner) answerDSHEvent(ctx context.Context, c *dshClient, event dshRemoteEvent, approve chatmodel.ApprovalHandler, children ...*dshChildOwnership) (any, error) {
+	var child *dshChildOwnership
+	if len(children) > 0 {
+		child = children[0]
+	}
+	if child != nil {
+		originalApprove := approve
+		approve = func(ctx context.Context, form chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
+			if err := r.checkChildInteraction(ctx, c, event.AgentID, child); err != nil {
+				return chatmodel.ApprovalResponse{}, err
+			}
+			response, err := originalApprove(ctx, form)
+			if err != nil {
+				return chatmodel.ApprovalResponse{}, err
+			}
+			if err := r.checkChildInteraction(ctx, c, event.AgentID, child); err != nil {
+				return chatmodel.ApprovalResponse{}, err
+			}
+			return response, nil
+		}
+	}
 	switch event.Event {
 	case "approval/request":
 		var request struct {
@@ -122,8 +170,17 @@ func (r *DSHRunner) answerDSHEvent(ctx context.Context, c *dshClient, event dshR
 		}
 		detail := request.Reason
 		// 原生审批只给 callId；从同一会话的持久 tool/call 取得准确参数再展示。
+		// 子 Agent 审批必须通过 kind:"subagent" 地址读取，绝不回落为 root session。
 		if request.CallID != "" {
-			history, err := dshHistory(ctx, c, event.AgentID)
+			var (
+				history DSHHistory
+				err     error
+			)
+			if child != nil {
+				history, err = dshSubagentHistory(ctx, c, child.parentSessionID, event.AgentID, child.mode)
+			} else {
+				history, err = dshHistory(ctx, c, event.AgentID)
+			}
 			if err != nil {
 				return "unavailable", nil
 			}
@@ -142,7 +199,15 @@ func (r *DSHRunner) answerDSHEvent(ctx context.Context, c *dshClient, event dshR
 				return "unavailable", nil
 			}
 		}
-		form := chatmodel.ApprovalRequest{ID: "dsh:" + event.EventID, Title: request.ToolName, Detail: detail, Kind: "permission", DefaultToNo: true, Decisions: []chatmodel.ApprovalDecision{{ID: "allow", Label: "Allow once", Kind: "approve"}, {ID: "deny", Label: "Reject", Kind: "deny"}}}
+		title := request.ToolName
+		if child != nil {
+			if tag := dshSubagentLabel(child); tag != "" {
+				title = "Subagent (" + tag + "): " + request.ToolName
+			} else {
+				title = "Subagent: " + request.ToolName
+			}
+		}
+		form := chatmodel.ApprovalRequest{ID: "dsh:" + event.EventID, Title: title, Detail: detail, Kind: "permission", DefaultToNo: true, Decisions: []chatmodel.ApprovalDecision{{ID: "allow", Label: "Allow once", Kind: "approve"}, {ID: "deny", Label: "Reject", Kind: "deny"}}}
 		response, err := approve(ctx, form)
 		if err != nil {
 			return "unavailable", err
@@ -156,7 +221,7 @@ func (r *DSHRunner) answerDSHEvent(ctx context.Context, c *dshClient, event dshR
 		}
 		return "rejected", nil
 	case "user-questions/request":
-		return dshAnswerQuestions(ctx, c, event, approve)
+		return dshAnswerQuestions(ctx, c, event, approve, child)
 	default:
 		return nil, nil
 	}
@@ -178,7 +243,11 @@ type dshQuestion struct {
 	} `json:"intent"`
 }
 
-func dshAnswerQuestions(ctx context.Context, c *dshClient, event dshRemoteEvent, approve chatmodel.ApprovalHandler) (any, error) {
+func dshAnswerQuestions(ctx context.Context, c *dshClient, event dshRemoteEvent, approve chatmodel.ApprovalHandler, children ...*dshChildOwnership) (any, error) {
+	var child *dshChildOwnership
+	if len(children) > 0 {
+		child = children[0]
+	}
 	var request struct {
 		Questions []dshQuestion `json:"questions"`
 		Wait      *struct {
@@ -244,7 +313,15 @@ func dshAnswerQuestions(ctx context.Context, c *dshClient, event dshRemoteEvent,
 		}()
 		defer func() { stopWatch(); <-watchDone }()
 	}
-	form := chatmodel.ApprovalRequest{ID: "dsh:" + event.EventID, Title: "Questions", Kind: "elicitation", Decisions: []chatmodel.ApprovalDecision{{ID: "submit", Label: "Submit", Kind: "submit"}, {ID: "cancel", Label: "Cancel", Kind: "cancel"}}}
+	title := "Questions"
+	if child != nil {
+		if tag := dshSubagentLabel(child); tag != "" {
+			title = "Subagent (" + tag + "): Questions"
+		} else {
+			title = "Subagent: Questions"
+		}
+	}
+	form := chatmodel.ApprovalRequest{ID: "dsh:" + event.EventID, Title: title, Kind: "elicitation", Decisions: []chatmodel.ApprovalDecision{{ID: "submit", Label: "Submit", Kind: "submit"}, {ID: "cancel", Label: "Cancel", Kind: "cancel"}}}
 	seen := map[string]bool{}
 	for i, q := range request.Questions {
 		if q.ID == "" || seen[q.ID] {

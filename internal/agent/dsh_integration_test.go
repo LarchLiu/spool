@@ -207,8 +207,12 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 			f.opens = append(f.opens, dshFixtureOpen{Endpoint: frame.Endpoint, Args: frame.Payload.Args})
 			f.mu.Unlock()
 			s := dshFixtureStream{socket: socket, id: frame.StreamID}
-			if frame.Endpoint == "workspace/follow" && f.metadata != nil {
-				f.send(s, f.metadata.workspaceBaseline())
+			if frame.Endpoint == "workspace/follow" {
+				if f.metadata != nil {
+					f.send(s, f.metadata.workspaceBaseline())
+				} else {
+					f.send(s, map[string]any{"type": "baseline", "value": map[string]any{"archivedSessionIds": []string{}}})
+				}
 				continue
 			}
 			if frame.Endpoint == "$events" {
@@ -223,11 +227,15 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			var request struct {
 				Address struct {
-					SessionID string `json:"sessionId"`
+					SessionID      string `json:"sessionId"`
+					ChildSessionID string `json:"childSessionId"`
 				} `json:"address"`
 			}
 			_ = json.Unmarshal(frame.Payload.Args["request"], &request)
 			s.session = request.Address.SessionID
+			if request.Address.ChildSessionID != "" {
+				s.session = request.Address.ChildSessionID
+			}
 			f.mu.Lock()
 			records := append([]dshRecord{}, f.records[s.session]...)
 			f.streams[key] = s
