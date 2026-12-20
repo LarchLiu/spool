@@ -1363,7 +1363,11 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 	}
 	if chat.Backend == chatmodel.BackendDSH {
 		if err := a.validateDSHInput(chat, input, options, r.Context()); err != nil {
-			apiError(w, http.StatusBadRequest, err.Error())
+			if errors.Is(err, agent.ErrDSHRecovering) {
+				apiJSON(w, http.StatusConflict, map[string]string{"code": "dsh_recovering", "error": err.Error()})
+			} else {
+				apiError(w, http.StatusBadRequest, err.Error())
+			}
 			return
 		}
 	}
@@ -1396,7 +1400,11 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		}
 		if err != nil {
 			cleanupVoice(chat.ID)
-			apiError(w, 409, err.Error())
+			if errors.Is(err, agent.ErrDSHRecovering) {
+				apiJSON(w, http.StatusConflict, map[string]string{"code": "dsh_recovering", "error": err.Error()})
+			} else {
+				apiError(w, 409, err.Error())
+			}
 			return
 		}
 		if delivered {
@@ -1436,7 +1444,11 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		if chat.ID != source.ID {
 			a.store.discardFork(chat)
 		}
-		apiError(w, status, err.Error())
+		if errors.Is(err, agent.ErrDSHRecovering) {
+			apiJSON(w, http.StatusConflict, map[string]string{"code": "dsh_recovering", "error": err.Error()})
+		} else {
+			apiError(w, status, err.Error())
+		}
 		return
 	}
 	a.acceptedMessage(w, r, id.User.ID, chat.ID)

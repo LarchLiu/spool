@@ -1,6 +1,7 @@
 {
   "Subagents": "サブエージェント",
   "No subagents": "サブエージェントはありません",
+  "No tools · Wiki snapshot only": "ツールなし · Wiki スナップショットのみ",
   "Stop subagent": "サブエージェントを停止",
   "Select model": "モデルを選択",
   "Reasoning effort": "推論の強度",
@@ -1581,6 +1582,8 @@
   "Edit the queued voice transcript in place": "キュー内の音声メッセージの文字起こしを直接編集してください",
   "Queued messages": "待機中のメッセージ",
   "Steer": "ステア",
+  "Supplement current Wiki answer": "現在の Wiki 回答に補足",
+  "Queue next Wiki question": "次の Wiki 質問をキューに追加",
   "Send now": "今すぐ送信",
   "Delete queued message": "待機中のメッセージを削除",
   "Delete": "削除",

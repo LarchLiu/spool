@@ -233,6 +233,33 @@
   scrollbar-width: thin;
   overflow-anchor: none;
 }
+.wiki-question-queue {
+  width: 100%;
+  max-height: none;
+  margin-top: 16px;
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: none;
+}
+.wiki-question-queued-content {
+  flex: 1;
+  min-width: 0;
+}
+.wiki-question-queued-content > small,
+.wiki-question-queued-content > p {
+  display: block;
+  margin: 0;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.wiki-question-queued-content > p {
+  color: var(--error-text);
+}
+.wiki-question-queued-content .queued-message-text {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .wiki-question-history {
   display: flex;
   justify-content: center;

@@ -5427,7 +5427,7 @@ public final class MainActivity extends Activity {
     }
 
     private JSONArray agentCommands() {
-        return "deepseek-harness".equals(backend) ? nativeAgentCommands() : NativeWikiCommands.catalog(nativeAgentCommands());
+        return NativeWikiCommands.catalog(nativeAgentCommands());
     }
 
     private boolean canReadDSHCommands() {
@@ -6328,7 +6328,7 @@ public final class MainActivity extends Activity {
         captureDraft();
         final Draft submitted = draft();
         NativeSlashCommand.Input slash = NativeSlashCommand.parse(submitted.text);
-        if ("deepseek-harness".equals(chat.optString("backend")) && slash != null) {
+        if ("deepseek-harness".equals(chat.optString("backend")) && slash != null && !slash.name.equalsIgnoreCase("wiki")) {
             goalError = ui.t("Wait for the running response before using agent commands"); updateComposer(); return;
         }
         if (slash == null && !NativeSlashCommand.supportsSteer(submitted.text)) {
@@ -7183,10 +7183,10 @@ public final class MainActivity extends Activity {
         if (slash == null && !NativeSlashCommand.supportsSteer(submitted.text)) {
             goalError = ui.t("No matching agent commands"); updateComposer(); return;
         }
-        if (!"deepseek-harness".equals(backend) && slash != null && slash.name.equalsIgnoreCase("wiki") && slash.arguments.isEmpty()) {
+        if (slash != null && slash.name.equalsIgnoreCase("wiki") && slash.arguments.isEmpty()) {
             composer.setText("/wiki "); updateComposer(); return;
         }
-        String wikiError = "deepseek-harness".equals(backend) ? "" : NativeWikiCommands.error(submitted.text);
+        String wikiError = NativeWikiCommands.error(submitted.text);
         if (!wikiError.isEmpty()) { goalError = ui.t(wikiError); updateComposer(); return; }
         NativeSlashCommand definition = slash == null ? null : NativeSlashCommand.find(NativeSlashCommand.catalog(agentCommands(), "deepseek-harness".equals(backend)), slash.name);
         if (slash != null && definition == null) {

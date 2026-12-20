@@ -13,9 +13,11 @@ export type WikiQuestionMessage =
 export function wikiQuestionText(text: string) {
   const marker = "\n\n<app-context>\nWiki reader context: ";
   const end = text.lastIndexOf(marker);
-  return text.startsWith("/wiki ask ")
-    ? text.slice(10, end < 0 ? undefined : end)
-    : text;
+  return text.startsWith("Wiki question:\n")
+    ? text.slice("Wiki question:\n".length)
+    : text.startsWith("/wiki ask ")
+      ? text.slice(10, end < 0 ? undefined : end)
+      : text;
 }
 
 // Use the host's turn/input boundaries so attachments stay with their question,

@@ -709,17 +709,19 @@ public class NativeComposerCommandsTest {
 
     @Test public void wikiHasSixActionsAboveSkillsAndSelectionNeverSubmits() {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
-        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+        for (String backend : new String[]{"codex", "deepseek-harness"}) try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false);
             AtomicInteger submits = new AtomicInteger();
             NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {}, submits::incrementAndGet);
             page(controller.get(), ui, composer);
-            composer.commands.catalog("codex", NativeWikiCommands.catalog(new JSONArray().put(command("docs", "skill"))));
+            composer.commands.catalog(backend, NativeWikiCommands.catalog(new JSONArray().put(command("docs", "skill")).put(command("Wiki", "skill"))));
+            composer.commands.prepareAgent(true, false, () -> fail("Wiki submenu must not prepare the native catalog"));
             open(composer, "/");
             assertEquals("Wiki", composer.commands.options.get(0).title.getText().toString());
             key(composer, KeyEvent.KEYCODE_DPAD_RIGHT, 0);
             assertEquals("/wiki ", composer.input.getText().toString());
             assertEquals(6, composer.commands.options.size());
+            assertNull(composer.commands.prepareRow);
             String[] labels = {"Create Wiki", "Update Wiki", "Revise Wiki", "Regenerate Wiki", "Ask Wiki", "Assess changes"};
             for (int i = 0; i < labels.length; i++) assertEquals(labels[i], composer.commands.options.get(i).title.getText().toString());
             assertEquals("Revision results and summaries are visible to project members", composer.commands.options.get(2).detail.getText().toString());

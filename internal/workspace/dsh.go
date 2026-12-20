@@ -193,7 +193,7 @@ func (a *App) withDSHPendingSteeringLocked(chat chatmodel.Session) chatmodel.Ses
 func (s *Store) reconcileDSHSteeringActors(chat chatmodel.Session) error {
 	rows, err := s.db.Query(`SELECT i.input_id FROM turn_input_actors i
 	 JOIN turn_actors t ON t.session_id=i.session_id AND t.turn_id=i.turn_id
-	 WHERE i.session_id=? AND i.consumed=0 AND t.native_session_id IN ('',?)`, chat.ID, chat.NativeSessionID)
+	 WHERE i.session_id=? AND i.consumed=0 AND (t.native_session_id=? OR t.native_session_id='' AND i.dsh_wiki_digest='')`, chat.ID, chat.NativeSessionID)
 	if err != nil {
 		return err
 	}
@@ -348,6 +348,148 @@ func (s *Store) checkDSHBinding(chat chatmodel.Session) error {
 	return nil
 }
 
+func dshWikiInputDigest(body string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
+}
+
+func dshWikiScopeInputDigest(scope *dshWikiQuestionScope) (string, error) {
+	body, err := json.Marshal(struct {
+		Question string          `json:"question"`
+		Snapshot json.RawMessage `json:"snapshot"`
+	}{scope.question, scope.evidence})
+	if err != nil {
+		return "", err
+	}
+	return dshWikiInputDigest(string(body)), nil
+}
+
+// Record only the trusted host request identity, never a copy of the snapshot.
+// Ordinary/native-local input cannot create this marker from its JSON shape.
+func (s *Store) recordDSHWikiTurnInput(ctx context.Context, chat chatmodel.Session, turnID, body string) error {
+	scope, _ := ctx.Value(dshWikiQuestionKey{}).(*dshWikiQuestionScope)
+	if chat.Backend != chatmodel.BackendDSH || chat.LocalSession || chat.ProjectPlugin != "wiki" || scope == nil || scope.project != chat.ProjectID || turnID == "" {
+		return errors.New("DeepSeek Harness Wiki input identity is unavailable")
+	}
+	digest, err := dshWikiScopeInputDigest(scope)
+	if err != nil {
+		return err
+	}
+	if digest != dshWikiInputDigest(body) {
+		return errors.New("DeepSeek Harness Wiki input changed")
+	}
+	current, exists := s.getSession(chat.ID)
+	if !exists || current.Backend != chat.Backend || current.ProjectPlugin != chat.ProjectPlugin || current.ProjectID != scope.project || current.LocalSession || chat.NativeSessionID != "" && current.NativeSessionID != chat.NativeSessionID {
+		return errors.New("DeepSeek Harness Wiki conversation changed")
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE turn_actors SET dsh_wiki_digest=? WHERE session_id=? AND turn_id=? AND native_session_id IN ('',?) AND dsh_wiki_digest IN ('',?)`, digest, chat.ID, turnID, current.NativeSessionID, digest)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count != 1 {
+		err = errors.New("DeepSeek Harness Wiki turn identity changed")
+	}
+	return err
+}
+
+type dshWikiHistoryInput struct {
+	id, native, turn, digest, user string
+	root                           bool
+}
+
+// JSON is decoded only after matching a host-marked actor, native session,
+// request/item identity and the full input digest. Keep the provider history
+// unchanged; this is exclusively a per-chat presentation projection.
+func (s *Store) restoreDSHWikiHistory(chat *chatmodel.Session) error {
+	if chat.Backend != chatmodel.BackendDSH || chat.ProjectPlugin != "wiki" || chat.LocalSession || chat.NativeSessionID == "" {
+		return nil
+	}
+	rows, err := s.db.Query(`SELECT turn_id,'',native_turn_id,dsh_wiki_digest,COALESCE(user_id,''),1,'' FROM turn_actors
+	 WHERE session_id=?1 AND native_session_id=?2 AND dsh_wiki_digest<>''
+	 UNION ALL SELECT i.input_id,i.native_input_id,'',i.dsh_wiki_digest,i.user_id,0,COALESCE(r.client_message_id,'')
+	 FROM turn_input_actors i JOIN turn_actors t ON t.session_id=i.session_id AND t.turn_id=i.turn_id
+	 LEFT JOIN voice_submission_receipts r ON r.target_chat_id=i.session_id AND r.user_id=i.user_id AND r.turn_id=?3||i.input_id
+	 WHERE i.session_id=?1 AND t.native_session_id=?2 AND i.consumed=1 AND i.native_input_id<>'' AND i.dsh_wiki_digest<>''`, chat.ID, chat.NativeSessionID, dshSteerReceiptPrefix)
+	if err != nil {
+		return err
+	}
+	inputs := map[string]*dshWikiHistoryInput{}
+	add := func(request string, value dshWikiHistoryInput) {
+		if prior, exists := inputs[request]; exists && (prior == nil || *prior != value) {
+			inputs[request] = nil
+		} else {
+			inputs[request] = &value
+		}
+	}
+	for rows.Next() {
+		var value dshWikiHistoryInput
+		var client string
+		if err = rows.Scan(&value.id, &value.native, &value.turn, &value.digest, &value.user, &value.root, &client); err != nil {
+			break
+		}
+		request := "spool-steer-" + value.id
+		if value.root {
+			request = "spool-" + value.id
+		}
+		add(request, value)
+		if client != "" && !value.root {
+			add(client, value)
+		}
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	// A copied/spoofed request identity must not claim the genuine input. Even
+	// exact duplicate bodies are ambiguous unless there is one native item.
+	type candidate struct {
+		at    int
+		input dshWikiHistoryInput
+	}
+	var candidates []candidate
+	counts := map[string]int{}
+	for _, turn := range chat.Turns {
+		for _, span := range inputRanges(chat.Transcript.Parts[turn.PartStart:turn.PartEnd]) {
+			at := turn.PartStart + span[0]
+			part := chat.Transcript.Parts[at]
+			value := inputs[part.ClientMessageID]
+			if value == nil || span[1]-span[0] != 1 || part.Kind != "text" || part.Cut != 0 || part.NativeInputID == "" || part.NativeTurnID != turn.NativeTurnID || dshWikiInputDigest(part.Text) != value.digest {
+				continue
+			}
+			if value.root {
+				if part.InputID != part.NativeInputID || turn.NativePromptID != part.NativeInputID || value.turn != "" && value.turn != part.NativeTurnID {
+					continue
+				}
+			} else if part.InputID != value.id || part.NativeInputID != value.native {
+				continue
+			}
+			candidates = append(candidates, candidate{at, *value})
+			counts[value.id]++
+		}
+	}
+	for _, candidate := range candidates {
+		if counts[candidate.input.id] != 1 {
+			continue
+		}
+		part := &chat.Transcript.Parts[candidate.at]
+		var body struct {
+			Question string `json:"question"`
+		}
+		if json.Unmarshal([]byte(part.Text), &body) == nil {
+			part.Text, part.UserID = body.Question, candidate.input.user
+		}
+	}
+	for i := range chat.Turns {
+		turn := &chat.Turns[i]
+		turn.Parts = chat.Transcript.Parts[turn.PartStart:turn.PartEnd]
+		populateTurnContent(turn)
+	}
+	return nil
+}
+
 func (s *Store) readDSHHistory(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
 	chat.Turns = []chatmodel.Turn{}
 	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "dsh-native"}
@@ -429,6 +571,9 @@ func (s *Store) projectDSHHistory(chat chatmodel.Session, native agent.DSHHistor
 		return chat, err
 	}
 	if err := s.hydrateDSHSteeringReceipts(chat.ID, chat.NativeSessionID, chat.Transcript.Parts); err != nil {
+		return chat, err
+	}
+	if err := s.restoreDSHWikiHistory(&chat); err != nil {
 		return chat, err
 	}
 	s.setDSHArchivedMetadata(&chat)
@@ -516,8 +661,13 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 		return agentInputError{err: err}
 	}
 	if host := a.store.dshRunner(); host != nil {
-		if state := host.DSHSnapshot(chat.ID); state != nil && state.Cleanup == "cleanup_unverified" {
-			return errors.New("DeepSeek Harness cleanup is unverified; native input is unavailable")
+		if state := host.DSHSnapshot(chat.ID); state != nil {
+			if state.Status == "recovering" {
+				return agent.ErrDSHRecovering
+			}
+			if state.Cleanup == "cleanup_unverified" {
+				return errors.New("DeepSeek Harness cleanup is unverified; native input is unavailable")
+			}
 		}
 	}
 	if err := chatmodel.ValidateAgentConfigOptions(options); err != nil {

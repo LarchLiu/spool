@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { BookOpen, MessageCircle, Plus, SquarePen, X } from "lucide-react";
+import { BookOpen, CornerDownRight, ListEnd, MessageCircle, Plus, ShieldCheck, SquarePen, Trash2, X } from "lucide-react";
 import type { Components } from "react-markdown";
 import { ApprovalCard } from "../approval-card";
 import { nativeAgent } from "../agent-presentation";
@@ -37,6 +37,7 @@ import {
   usePermissionModes,
 } from "../permission-picker";
 import {
+  chatSelection,
   chooseModel,
   ModelSelectionMemory,
   type ModelSelection,
@@ -49,9 +50,10 @@ import {
 } from "../floating-window";
 import { useFloatingWindow } from "../use-floating-window";
 import type { Agent, Attachment, Chat } from "../types";
-import type { WikiHost } from "./host";
+import { wikiQuestionSubmission, type WikiHost } from "./host";
 import { evidenceMarkdown } from "./model";
-import { wikiQuestionMessages } from "./question-messages";
+import { wikiQuestionMessages, wikiQuestionText } from "./question-messages";
+import { DeliveryStatus } from "../message-delivery";
 
 export function WikiQuestionWindow({
   host,
@@ -82,6 +84,7 @@ export function WikiQuestionWindow({
   const floating = useFloatingWindow(bounds, setBounds);
   const [agents, setAgents] = useState<Agent[]>([]),
     [canAsk, setCanAsk] = useState(false);
+  const [wikiSteering, setWikiSteering] = useState(false);
   const [selection, setSelection] = useState<ModelSelection>({
     backend: "codex",
     model: "",
@@ -103,6 +106,7 @@ export function WikiQuestionWindow({
     preparing = useRef(false);
   const [scope, setScope] = useState("document");
   const [chatID, setChatID] = useState(initialChatID);
+  const restoredSelection = useRef(initialChatID);
   const [chat, setChat] = useState<Chat | null>(null),
     [draft, setDraft] = useState("");
   const historyCursor = useRef(chat?.history?.before);
@@ -153,9 +157,10 @@ export function WikiQuestionWindow({
       .agents(controller.signal)
       .then((value) => {
         if (controller.signal.aborted) return;
-        const available = value.agents.filter((a) => nativeAgent(a.backend) && a.enabled && a.installed);
+        const available = value.agents.filter((a) => (nativeAgent(a.backend) || a.backend === "deepseek-harness") && a.enabled && a.installed);
         setAgents(available);
         setCanAsk(value.can_ask);
+        setWikiSteering(value.wiki_steering === true);
         setSelection((previous) => {
           if (
             previous.model &&
@@ -192,6 +197,10 @@ export function WikiQuestionWindow({
           !sending.current
         ) {
           if (value.id !== chatID) throw new Error(t("Loading conversation…"));
+          if (restoredSelection.current === value.id) {
+            setSelection(chatSelection([], value));
+            restoredSelection.current = undefined;
+          }
           setChat((previous) => reconcile(previous, value));
         }
       } catch (e) {
@@ -215,6 +224,8 @@ export function WikiQuestionWindow({
   const turn = chat?.turns?.at(-1),
     running = chat?.status === "running";
   const connecting = !!chatID && !chat;
+  const recovering = chat?.agent_state?.status === "recovering";
+  const canSupplement = wikiSteering && chat?.backend === "deepseek-harness";
   const title = chat?.title;
   const onChatChangeRef = useRef(onChatChange);
   onChatChangeRef.current = onChatChange;
@@ -242,7 +253,7 @@ export function WikiQuestionWindow({
     if (stick.current) {
       element.scrollTop = element.scrollHeight;
     }
-  }, [messages, open, turn?.pending_approval, running, chat?.history?.before]);
+  }, [messages, open, turn?.pending_approval, running, chat?.history?.before, chat?.queued_messages]);
   async function loadOlder() {
     if (
       !chat ||
@@ -292,7 +303,11 @@ export function WikiQuestionWindow({
       }
     }
   }
-  const agent = agents.find((a) => a.backend === selection.backend);
+  const questionBackend = running && chat ? chat.backend : selection.backend;
+  const dsh = questionBackend === "deepseek-harness";
+  const agent = agents.find((a) => a.backend === questionBackend);
+  const canControl = canAsk && chat?.can_control !== false;
+  const questionBlocked = busy || composing || !draft.trim() || files.length > 0 || !agent || !canControl || connecting || !currentDocument || preparingFiles || recovering;
   const permissions = usePermissionModes(
     host.project,
     chatID || "",
@@ -338,17 +353,19 @@ export function WikiQuestionWindow({
   const fail = (e: unknown) => {
     if (active.current) setError((e as Error).message);
   };
-  async function send() {
+  async function send(delivery?: "steer" | "queue") {
+    if (running) delivery ??= "steer";
     if (
       sending.current ||
-      running ||
+      recovering ||
+      (running && (!canSupplement || files.length > 0)) ||
       composing ||
       (!draft.trim() && !files.length) ||
       !agent ||
-      !canAsk ||
+      !canControl ||
       connecting ||
       !currentDocument ||
-      !permissions.ready ||
+      (!running && !permissions.ready) ||
       preparing.current
     )
       return;
@@ -364,16 +381,18 @@ export function WikiQuestionWindow({
         setChatID(conversation.id);
         setChat(conversation);
       }
-      const value = await host.questions.send(conversation.id, {
+      const value = await host.questions.send(conversation.id, wikiQuestionSubmission({
         question: draft.trim(),
         document: scope === "document" ? currentDocument.path : "",
         revision,
-        model: selection.model,
-        backend: selection.backend,
-        reasoning_effort: selection.effort,
-        permission_mode: permissions.mode,
+        backend: running ? conversation.backend : selection.backend,
+        ...(!dsh && {
+          model: selection.model,
+          reasoning_effort: selection.effort,
+          permission_mode: permissions.mode,
+        }),
         files: files.map((file) => file.file),
-      });
+      }, delivery));
       if (active.current) {
         setChat((previous) => reconcile(previous, value));
         setDraft("");
@@ -383,6 +402,25 @@ export function WikiQuestionWindow({
         setPicker(false);
         setPermissionOpen(false);
       }
+    } catch (e) {
+      fail(e);
+    } finally {
+      mutation.current++;
+      sending.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
+  async function queueAction(id: string, action: "steer" | "delete") {
+    const queued = chat?.queued_messages?.find((message) => message.id === id);
+    if (!chat || !queued || queued.delivery_status === "sending" || sending.current || !canControl ||
+      (action === "steer" && (recovering || running && (!canSupplement || !!queued.attachments?.length)))) return;
+    sending.current = true;
+    setBusy(true);
+    setError("");
+    mutation.current++;
+    try {
+      const value = await host.questions.queue(chat.id, { id, action });
+      if (active.current) setChat((previous) => reconcile(previous, value));
     } catch (e) {
       fail(e);
     } finally {
@@ -580,6 +618,36 @@ export function WikiQuestionWindow({
           />
         )}
         {running && <ChatStatusIndicator t={t} />}
+        {!!chat?.queued_messages?.length && (
+          <ul className="queued-messages wiki-question-queue" aria-label={t("Queued messages")}>
+            {chat.queued_messages.map((message) => (
+              <li key={message.id} className="queued-message" data-queue-id={message.id}>
+                <ListEnd size={15} aria-hidden="true" />
+                <div className="wiki-question-queued-content">
+                  <span className="queued-message-text">{wikiQuestionText(message.message)}</span>
+                  {!!message.attachments?.length && <small>{message.attachments.join(", ")}</small>}
+                  {(message.send_error || message.delivery_status) && (
+                    <DeliveryStatus t={t} status={message.delivery_status || "failed"} reason={message.send_error} />
+                  )}
+                  {message.send_error && <p>{message.send_error}</p>}
+                </div>
+                {message.delivery_status !== "sending" && <>
+                  {(!running || canSupplement && !message.attachments?.length) && (
+                    <button type="button" className="queued-message-steer"
+                      disabled={busy || !canControl || recovering}
+                      onClick={() => void queueAction(message.id, "steer")}>
+                      <CornerDownRight size={14} aria-hidden="true" />
+                      {t(running ? "Steer" : "Send now")}
+                    </button>
+                  )}
+                  <button type="button" className="icon" aria-label={t("Delete queued message")}
+                    title={t("Delete queued message")} disabled={busy || !canControl}
+                    onClick={() => void queueAction(message.id, "delete")}><Trash2 size={15} /></button>
+                </>}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       {error && (
         <div className="wiki-question-error">
@@ -591,11 +659,11 @@ export function WikiQuestionWindow({
           {t("Chat creation permission is required to ask Wiki.")}
         </p>
       )}
-      <PermissionStatus
+      {!dsh && <PermissionStatus
         value={permissions}
         t={t}
         onChoose={() => setPermissionOpen(true)}
-      />
+      />}
       <ChatComposer
         ref={drop.ref}
         className={`wiki-question-composer${drop.active ? " composer-dragging" : ""}`}
@@ -637,7 +705,7 @@ export function WikiQuestionWindow({
           placeholder={t("Ask a question")}
           value={draft}
           maxLength={16000}
-          disabled={busy || !canAsk || !agent}
+          disabled={busy || !canControl || !agent}
           onChange={(e) => setDraft(e.target.value)}
           onPaste={(event) => pasteAttachments(event, addFiles)}
           onCompositionStart={() => setComposing(true)}
@@ -658,7 +726,13 @@ export function WikiQuestionWindow({
               }
               t={t}
             >
-              <PermissionPicker
+              {dsh ? (
+                <button type="button" className="permission-summary" disabled
+                  title={t("No tools · Wiki snapshot only")} aria-label={t("No tools · Wiki snapshot only")}>
+                  <ShieldCheck size={14} />
+                  <span>{t("No tools · Wiki snapshot only")}</span>
+                </button>
+              ) : <PermissionPicker
                 backend={selection.backend}
                 value={permissions}
                 disabled={busy || running || !canAsk}
@@ -668,7 +742,7 @@ export function WikiQuestionWindow({
                   if (value) setPicker(false);
                 }}
                 t={t}
-              />
+              />}
             </ComposerAttachmentTools>
           }
           actions={
@@ -690,6 +764,12 @@ export function WikiQuestionWindow({
                   setPermissionOpen(false);
                 }}
               />
+              {running && canSupplement && <>
+                <button type="button" className="icon" title={t("Supplement current Wiki answer")} aria-label={t("Supplement current Wiki answer")}
+                  disabled={questionBlocked} onClick={() => void send("steer")}><CornerDownRight size={18} /></button>
+                <button type="button" className="icon" title={t("Queue next Wiki question")} aria-label={t("Queue next Wiki question")}
+                  disabled={questionBlocked} onClick={() => void send("queue")}><ListEnd size={18} /></button>
+              </>}
               <ComposerSendButton
                 active={running}
                 stopping={busy && running}
@@ -699,10 +779,11 @@ export function WikiQuestionWindow({
                     (composing ||
                       (!draft.trim() && !files.length) ||
                       !agent ||
-                      !canAsk ||
+                      !canControl ||
                       connecting ||
                       !currentDocument ||
                       preparingFiles ||
+                      recovering ||
                       !permissions.ready))
                 }
                 t={t}

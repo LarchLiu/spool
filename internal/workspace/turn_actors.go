@@ -22,6 +22,8 @@ func migrateTurnActorSchema(db *sql.DB) error {
 		{"turn_actors", "actor_kind", "TEXT NOT NULL DEFAULT 'user'"},
 		{"turn_actors", "source_path", "TEXT NOT NULL DEFAULT ''"},
 		{"turn_actors", "source_anchor", "TEXT NOT NULL DEFAULT ''"},
+		{"turn_actors", "dsh_wiki_digest", "TEXT NOT NULL DEFAULT ''"},
+		{"turn_input_actors", "dsh_wiki_digest", "TEXT NOT NULL DEFAULT ''"},
 		{"turn_actions", "summary", "TEXT NOT NULL DEFAULT ''"},
 		{"turn_actions", "source", "TEXT NOT NULL DEFAULT ''"},
 		{"turn_actions", "agent", "TEXT NOT NULL DEFAULT ''"},

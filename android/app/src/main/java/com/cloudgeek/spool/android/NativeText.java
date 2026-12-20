@@ -592,6 +592,7 @@ final class NativeText {
             case "No servers yet.": return "尚未添加服务器。";
             case "No subagents": return "没有子 Agent";
             case "No textual changes.": return "没有文本变更。";
+            case "No tools · Wiki snapshot only": return "无工具 · 仅 Wiki 快照";
             case "None": return "无";
             case "Not applied": return "未采纳";
             case "Not installed": return "未安装";
@@ -703,6 +704,7 @@ final class NativeText {
             case "Publish branch": return "发布分支";
             case "Push": return "推送";
             case "Question scope": return "提问范围";
+            case "Queue next Wiki question": return "排队到下一轮 Wiki 问答";
             case "Queued message actions": return "排队消息操作";
             case "Queued messages": return "排队中的消息";
             case "Ran command": return "运行命令";
@@ -895,6 +897,7 @@ final class NativeText {
             case "Subagent stopped": return "子 Agent 已停止";
             case "Subagents": return "子 Agent";
             case "Superseded": return "已被后续要求替代";
+            case "Supplement current Wiki answer": return "补充当前 Wiki 问答";
             case "Switch directory": return "切换目录";
             case "Switch the permission preset (sandbox mode + approval policy)": return "查看或切换权限预设（沙箱模式与审批策略）";
             case "Switch to default model": return "切换为默认模型";
@@ -1822,6 +1825,7 @@ final class NativeText {
             case "No servers yet.": return "サーバーがまだありません。";
             case "No subagents": return "サブエージェントはありません";
             case "No textual changes.": return "テキストの変更はありません。";
+            case "No tools · Wiki snapshot only": return "ツールなし · Wiki スナップショットのみ";
             case "None": return "なし";
             case "Not applied": return "未反映";
             case "Not installed": return "未インストール";
@@ -1933,6 +1937,7 @@ final class NativeText {
             case "Publish branch": return "ブランチを公開";
             case "Push": return "プッシュ";
             case "Question scope": return "質問の範囲";
+            case "Queue next Wiki question": return "次の Wiki 質問をキューに追加";
             case "Queued message actions": return "待機メッセージの操作";
             case "Queued messages": return "待機中のメッセージ";
             case "Ran command": return "コマンドを実行";
@@ -2125,6 +2130,7 @@ final class NativeText {
             case "Subagent stopped": return "サブエージェントを停止しました";
             case "Subagents": return "サブエージェント";
             case "Superseded": return "後続の要望で置き換え";
+            case "Supplement current Wiki answer": return "現在の Wiki 回答に補足";
             case "Switch directory": return "ディレクトリを切り替え";
             case "Switch the permission preset (sandbox mode + approval policy)": return "権限プリセットを確認・切り替え（サンドボックスモードと承認ポリシー）";
             case "Switch to default model": return "既定のモデルに切り替え";

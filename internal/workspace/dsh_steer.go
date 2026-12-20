@@ -38,7 +38,7 @@ func (s *Store) hydrateDSHSteeringReceipts(chatID, session string, parts []chatm
 	rows, err := s.db.Query(`SELECT i.input_id,i.native_input_id,r.client_message_id
   FROM turn_input_actors i JOIN turn_actors t ON t.session_id=i.session_id AND t.turn_id=i.turn_id
   JOIN voice_submission_receipts r ON r.target_chat_id=i.session_id AND r.user_id=i.user_id AND r.turn_id=?||i.input_id
-  WHERE i.session_id=? AND i.consumed=1 AND i.native_input_id<>'' AND t.native_session_id IN ('',?)`, dshSteerReceiptPrefix, chatID, session)
+  WHERE i.session_id=? AND i.consumed=1 AND i.native_input_id<>'' AND (t.native_session_id=? OR t.native_session_id='' AND i.dsh_wiki_digest='')`, dshSteerReceiptPrefix, chatID, session)
 	if err != nil {
 		return err
 	}

@@ -143,6 +143,12 @@ func (r *Runner) DSHSnapshot(id string) *chatmodel.AgentState {
 	}
 	return r.DSH.Snapshot(id)
 }
+func (r *Runner) DSHActiveConfig(ctx context.Context, chatID, turnID string) (*chatmodel.AgentState, error) {
+	if r.DSH == nil {
+		return nil, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.ActiveConfig(ctx, chatID, turnID)
+}
 func (r *Runner) DSHHistory(ctx context.Context, id string) (DSHHistory, error) {
 	if r.DSH == nil {
 		return DSHHistory{}, errors.New("DSH adapter is unavailable")

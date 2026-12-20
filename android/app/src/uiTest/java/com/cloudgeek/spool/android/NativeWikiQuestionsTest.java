@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config;
 import java.util.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk=35)
+@Config(sdk={26,35})
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 public class NativeWikiQuestionsTest {
     private TextView text(View root,String value){if(root instanceof TextView&&((TextView)root).getText().toString().equals(value))return (TextView)root;if(root instanceof ViewGroup)for(int i=0;i<((ViewGroup)root).getChildCount();i++){TextView found=text(((ViewGroup)root).getChildAt(i),value);if(found!=null)return found;}return null;}
@@ -130,6 +130,172 @@ public class NativeWikiQuestionsTest {
             assertEquals(2,views(window.log,NativeAttachmentCard.class).size());assertEquals(1,views(window.log,NativeChatStatus.class).size());
             layout(window,390);android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(390,950,android.graphics.Bitmap.Config.ARGB_8888);window.draw(new android.graphics.Canvas(image));java.nio.file.Path output=java.nio.file.Path.of(System.getProperty("spool.ui.artifacts"));java.nio.file.Files.createDirectories(output);try(java.io.OutputStream stream=java.nio.file.Files.newOutputStream(output.resolve("wiki-questions-"+(dark?"dark":"light")+".png"))){assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream));}image.recycle();
             window.close();assertEquals(0,window.log.getChildCount());
+        }
+    }
+    @Test public void dshQuestionsExposeScopedDeliveryOnlyWithServerCapabilityAndKeepStopSeparate() throws Exception {
+        for (boolean capability : new boolean[]{false, true}) try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            JSONObject catalog = agents();
+            catalog.put("wiki_steering", capability);
+            catalog.getJSONArray("agents").getJSONObject(0).put("backend", "deepseek-harness");
+            JSONObject[] conversation = {ready().put("backend", "deepseek-harness")};
+            List<JSONObject> sent = new ArrayList<>(); List<String> stops = new ArrayList<>();
+            boolean[] failSend = {false};
+            NativeWikiQuestions window = new NativeWikiQuestions(new NativeUi(controller.get(), false, "en"),
+                    "/api/project-plugins/project-123/wiki", (path, done) -> {
+                        assertFalse("DSH Wiki must not request CLI permission modes", path.contains("/permissions?"));
+                        done.done(path.contains("/agents?") ? catalog : NativeChatState.copy(conversation[0]), null);
+                    },
+                    (path, body, done) -> {
+                        if (path.contains("/messages?")) {
+                            if (failSend[0]) { done.done(null, new Exception("Snapshot changed")); return; }
+                            sent.add(body);
+                            JSONArray parts = conversation[0].optJSONObject("transcript").optJSONArray("parts");
+                            parts.put(json("role", "user", "kind", "text", "text", "Wiki question:\n" + body.optString("question")));
+                            NativeChatState.put(conversation[0], "status", "running");
+                            NativeChatState.put(conversation[0], "updated_at", sent.size());
+                            NativeChatState.put(conversation[0], "turns", new JSONArray().put(json("id", "active-wiki", "status", "running", "part_start", 0, "part_end", parts.length())));
+                        }
+                        if (path.contains("/stop?")) {
+                            stops.add(body.optString("turn_id"));
+                            NativeChatState.put(conversation[0], "status", "completed");
+                            NativeChatState.put(conversation[0], "updated_at", 20);
+                        }
+                        done.done(NativeChatState.copy(conversation[0]), null);
+                    }, link -> {});
+            controller.get().setContentView(window); window.bind("index.md", "Overview", "pinned"); layout(window, 390);
+            window.editor.setText("First question"); window.send.performClick();
+            assertEquals(1, sent.size());
+            for(String key:new String[]{"delivery","config_options","model","reasoning_effort","permission_mode","files"})assertFalse(key,sent.get(0).has(key));
+            assertFalse(window.composer.permission.isEnabled()); assertEquals("No tools · Wiki snapshot only",window.composer.permission.label.getText().toString());
+            assertNotNull(text(window.log, "First question")); assertNull(text(window.log, "Wiki question:\nFirst question"));
+            window.editor.setText("Supplement");
+            assertEquals(capability, window.supplement.isShown()); assertEquals(capability, window.queue.isShown());
+            if (capability) {
+                window.supplement.performClick(); assertEquals(2, sent.size()); assertEquals("", window.editor.getText().toString());
+                window.editor.setText("Next question"); window.queue.performClick(); assertEquals(3, sent.size());
+                for (int i = 1; i < sent.size(); i++) {
+                    JSONObject input = sent.get(i); assertEquals(i == 1 ? "steer" : "queue", input.optString("delivery"));
+                    assertEquals("index.md", input.optString("document")); assertEquals("pinned", input.optString("revision"));
+                    for (String key : new String[]{"model", "reasoning_effort", "permission_mode"}) assertFalse(key, input.has(key));
+                }
+                failSend[0] = true; window.editor.setText("Keep rejected draft"); window.supplement.performClick();
+                assertEquals("Keep rejected draft", window.editor.getText().toString()); assertEquals(3, sent.size());
+                failSend[0] = false;
+                NativeChatState.put(conversation[0], "agent_state", json("status", "recovering", "connected", false));
+                NativeChatState.put(conversation[0], "updated_at", 10); window.reveal();
+                assertFalse(window.supplement.isEnabled()); assertFalse(window.queue.isEnabled()); assertTrue(window.send.isEnabled());
+                window.supplement.performClick(); window.queue.performClick(); assertEquals(3, sent.size());
+                assertEquals("Keep rejected draft", window.editor.getText().toString());
+            }
+            window.editor.setText("Draft must not turn Stop into Send"); window.send.performClick();
+            assertEquals(List.of("active-wiki"), stops); assertEquals(capability ? 3 : 1, sent.size());
+            assertEquals("Draft must not turn Stop into Send", window.editor.getText().toString()); window.close();
+        }
+    }
+    private View queuedRow(NativeWikiQuestions window,String id){
+        for(View row:views(window.log,View.class))if(id.equals(row.getTag()))return row;
+        return null;
+    }
+    @Test public void dshNoToolsDefaultIsLocalizedAndCannotEnableAttachmentsOrTraditionalPermissions() throws Exception {
+        for(String language:new String[]{"en","zh-CN","ja"})try(var controller=Robolectric.buildActivity(Activity.class).setup()){
+            NativeUi ui=new NativeUi(controller.get(),false,language);JSONObject catalog=agents();
+            catalog.getJSONArray("agents").getJSONObject(0).put("backend","deepseek-harness");
+            List<String> reads=new ArrayList<>();List<JSONObject> sent=new ArrayList<>();int[] picked={0};
+            NativeWikiQuestions window=new NativeWikiQuestions(ui,"/api/project-plugins/project-123/wiki",(path,done)->{
+                reads.add(path);
+                if(path.contains("/permissions?"))done.done(null,new Exception("403: Wiki permission modes unavailable"));
+                else done.done(catalog,null);
+            },(path,body,done)->{
+                if(path.contains("/messages?"))sent.add(body);
+                done.done(NativeChatState.put(ready(),"backend","deepseek-harness"),null);
+            },link->{});
+            controller.get().setContentView(window);window.bind("index.md","Overview","pinned");
+            window.attachmentPicker((done,failed)->{picked[0]++;done.accept(new JSONArray());});
+            window.editor.setText("First no-tools question");assertTrue(window.send.isEnabled());
+            String label=language.equals("zh-CN")?"无工具 · 仅 Wiki 快照":language.equals("ja")?"ツールなし · Wiki スナップショットのみ":"No tools · Wiki snapshot only";
+            assertEquals(label,window.composer.permission.label.getText().toString());
+            assertFalse(window.composer.permission.isEnabled());window.composer.permission.performClick();assertNull(ui.activePopover);
+            assertFalse(window.composer.add.isEnabled());window.composer.add.performClick();assertEquals(0,picked[0]);
+            window.send.performClick();assertEquals(1,sent.size());assertEquals("pinned",sent.get(0).optString("revision"));
+            for(String key:new String[]{"delivery","config_options","permission_mode","reasoning_effort","model","files"})assertFalse(key,sent.get(0).has(key));
+            assertFalse(reads.stream().anyMatch(path->path.contains("/permissions?")));assertNull(text(window,"403: Wiki permission modes unavailable"));
+            noFocusHighlights(window);window.close();
+        }
+    }
+    @Test public void queuedWikiQuestionsRenderFailuresAndRemainSendableAndDeletableAfterStop() throws Exception {
+        for(boolean capability:new boolean[]{false,true})try(var controller=Robolectric.buildActivity(Activity.class).setup()){
+            NativeUi ui=new NativeUi(controller.get(),false,"en");JSONObject catalog=agents().put("wiki_steering",capability);
+            catalog.getJSONArray("agents").getJSONObject(0).put("backend","deepseek-harness");
+            JSONObject[] latest={ready().put("backend","deepseek-harness").put("can_control",true)};
+            List<JSONObject> actions=new ArrayList<>();boolean[] failSend={true};List<String> stops=new ArrayList<>();
+            NativeWikiQuestions window=new NativeWikiQuestions(ui,"/api/project-plugins/project-123/wiki?account=account-123",(path,done)->{
+                assertFalse(path.contains("/permissions?"));done.done(path.contains("/agents?")?catalog:NativeChatState.copy(latest[0]),null);
+            },(path,body,done)->{
+                android.net.Uri uri=android.net.Uri.parse(path);assertEquals("account-123",uri.getQueryParameter("account"));assertEquals("lazy",uri.getQueryParameter("tool_details"));
+                if(path.contains("/messages?")){
+                    NativeChatState.put(latest[0],"status","running");NativeChatState.put(latest[0],"updated_at",1);
+                    NativeChatState.put(latest[0],"transcript",json("parts",new JSONArray().put(json("role","user","kind","text","text","Wiki question:\nFirst question"))));
+                    NativeChatState.put(latest[0],"turns",new JSONArray().put(json("id","wiki-active","status","running","part_start",0,"part_end",1)));
+                    NativeChatState.put(latest[0],"queued_messages",new JSONArray().put(json("id","queued-1","message","Wiki question:\nQueued follow-up","created_at",1,"send_error","Pinned snapshot changed"))
+                            .put(json("id","queued-2","message","/wiki ask Another question\n\n<app-context>\nWiki reader context: {}","attachments",new JSONArray().put("requirements.md"),"created_at",2)));
+                }
+                if(path.contains("/stop?")){
+                    stops.add(body.optString("turn_id"));NativeChatState.put(latest[0],"status","completed");NativeChatState.put(latest[0],"updated_at",2);NativeChatState.put(latest[0].optJSONArray("turns").optJSONObject(0),"status","stopped");
+                }
+                if(path.contains("/queue?")){
+                    assertEquals("/api/project-plugins/project-123/wiki/conversations/conversation-123/queue",uri.getPath());
+                    assertEquals(2,body.length());actions.add(NativeChatState.copy(body));
+                    if(body.optString("action").equals("steer")&&failSend[0]){done.done(null,new Exception("Retry this queued question"));return;}
+                    JSONArray kept=new JSONArray(),queue=latest[0].optJSONArray("queued_messages");
+                    for(int i=0;i<queue.length();i++)if(!queue.optJSONObject(i).optString("id").equals(body.optString("id")))kept.put(queue.opt(i));
+                    NativeChatState.put(latest[0],"queued_messages",kept);NativeChatState.put(latest[0],"updated_at",latest[0].optInt("updated_at")+1);
+                    if(body.optString("action").equals("steer"))NativeChatState.put(latest[0],"status","running");
+                }
+                done.done(NativeChatState.copy(latest[0]),null);
+            },link->{});
+            controller.get().setContentView(window);window.bind("index.md","Overview","pinned");window.editor.setText("First question");window.send.performClick();layout(window,390);
+            assertNotNull(text(window.log,"Queued messages"));assertNotNull(text(window.log,"Queued follow-up"));assertNotNull(text(window.log,"Another question"));
+            assertNull(text(window.log,"Wiki question:\nQueued follow-up"));assertNotNull(text(window.log,"Attachments: requirements.md"));assertNotNull(text(window.log,"Send failed"));assertNotNull(text(window.log,"Pinned snapshot changed"));
+            View failed=queuedRow(window,"queued-1"),next=queuedRow(window,"queued-2");assertNotNull(failed);assertNotNull(next);
+            assertEquals(capability,text(failed,"Steer").isEnabled());assertTrue(views(failed,NativeUi.IconButton.class).get(0).isEnabled());
+            assertEquals(View.GONE,text(next,"Steer").getVisibility());text(next,"Steer").performClick();assertTrue(actions.isEmpty());
+            if(!capability){text(failed,"Steer").performClick();assertTrue(actions.isEmpty());}
+            window.editor.setText("Keep composer draft");window.send.performClick();assertEquals(List.of("wiki-active"),stops);
+            failed=queuedRow(window,"queued-1");assertNotNull(text(failed,"Send now"));assertTrue(text(failed,"Send now").isEnabled());
+            next=queuedRow(window,"queued-2");assertEquals(View.VISIBLE,text(next,"Send now").getVisibility());assertTrue(text(next,"Send now").isEnabled());
+            window.unbindContext();assertTrue(text(failed,"Send now").isEnabled());text(failed,"Send now").performClick();
+            assertEquals(1,actions.size());assertEquals("queued-1",actions.get(0).getString("id"));assertEquals("steer",actions.get(0).getString("action"));
+            assertSame(failed,queuedRow(window,"queued-1"));assertTrue(text(failed,"Send now").isEnabled());assertNotNull(text(window,"Retry this queued question"));assertEquals("Keep composer draft",window.editor.getText().toString());
+            failSend[0]=false;text(failed,"Send now").performClick();assertNull(queuedRow(window,"queued-1"));assertEquals(2,actions.size());
+            views(queuedRow(window,"queued-2"),NativeUi.IconButton.class).get(0).performClick();
+            assertEquals(3,actions.size());assertEquals("queued-2",actions.get(2).getString("id"));assertEquals("delete",actions.get(2).getString("action"));
+            assertNull(text(window.log,"Queued messages"));assertNull(queuedRow(window,"queued-2"));assertEquals("Keep composer draft",window.editor.getText().toString());
+            noFocusHighlights(window);window.close();
+        }
+    }
+    @Test public void queuedWikiActionsRespectControlRecoveryBusyAndStaleRows() throws Exception {
+        try(var controller=Robolectric.buildActivity(Activity.class).setup()){
+            JSONObject catalog=agents().put("wiki_steering",true);catalog.getJSONArray("agents").getJSONObject(0).put("backend","deepseek-harness");
+            JSONObject[] latest={ready().put("backend","deepseek-harness").put("can_control",true)};
+            List<JSONObject> actions=new ArrayList<>();NativeFileBrowser.Completion[] pending={null};
+            NativeWikiQuestions window=new NativeWikiQuestions(new NativeUi(controller.get(),false,"en"),"/api/project-plugins/project-123/wiki",(path,done)->{
+                assertFalse(path.contains("/permissions?"));done.done(path.contains("/agents?")?catalog:NativeChatState.copy(latest[0]),null);
+            },(path,body,done)->{
+                if(path.contains("/queue?")){actions.add(NativeChatState.copy(body));pending[0]=done;return;}
+                if(path.contains("/messages?"))NativeChatState.put(latest[0],"queued_messages",new JSONArray().put(json("id","queued-1","message","Retained queued question")));
+                done.done(NativeChatState.copy(latest[0]),null);
+            },link->{});
+            controller.get().setContentView(window);window.bind("index.md","Overview","pinned");window.editor.setText("First question");window.send.performClick();
+            View row=queuedRow(window,"queued-1");TextView send=text(row,"Send now");NativeUi.IconButton remove=views(row,NativeUi.IconButton.class).get(0);
+            latest[0].put("can_control",false);window.reveal();assertFalse(send.isEnabled());assertFalse(remove.isEnabled());send.performClick();remove.performClick();assertTrue(actions.isEmpty());
+            latest[0].put("can_control",true).put("agent_state",json("status","recovering","connected",false));window.reveal();
+            assertFalse(send.isEnabled());assertTrue(remove.isEnabled());send.performClick();assertTrue(actions.isEmpty());
+            remove.performClick();assertEquals(1,actions.size());assertEquals("delete",actions.get(0).getString("action"));assertFalse(send.isEnabled());assertFalse(remove.isEnabled());remove.performClick();assertEquals(1,actions.size());
+            pending[0].done(null,new Exception("Deletion failed"));assertNotNull(queuedRow(window,"queued-1"));assertTrue(remove.isEnabled());assertFalse(send.isEnabled());
+            latest[0].remove("agent_state");latest[0].put("can_stop",false).put("status","running");window.reveal();row=queuedRow(window,"queued-1");assertFalse(window.send.isEnabled());assertTrue(text(row,"Steer").isEnabled());
+            latest[0].put("status","completed").put("archived",true);window.reveal();row=queuedRow(window,"queued-1");assertFalse(text(row,"Send now").isEnabled());assertFalse(views(row,NativeUi.IconButton.class).get(0).isEnabled());
+            latest[0].remove("archived");latest[0].put("queued_messages",new JSONArray());window.reveal();send.performClick();remove.performClick();assertEquals(1,actions.size());
+            window.close();send.performClick();remove.performClick();assertEquals(1,actions.size());
         }
     }
     @Test public void dismissedQuestionsIgnoreLateRepliesAndFailedSendKeepsDraft() throws Exception {

@@ -33,7 +33,14 @@ type SteerRequest struct {
 	Prompt      string
 	Attachments []chatmodel.AgentAttachment
 	Files       []chatmodel.AgentAttachment
+	// BeforeSend 由宿主在真实投递前重验私有作用域，不由公共请求提供。
+	BeforeSend func(context.Context) error `json:"-"`
+	// DSHWikiSnapshot 仅由宿主的已授权 Wiki 操作设置，使用单独的有界载荷预算。
+	DSHWikiSnapshot bool `json:"-"`
 }
+
+// 包含 64 KiB 快照和最多 16000 个 UTF-16 单元的问题，留出 JSON 转义空间。
+const MaxDSHWikiSteerBytes = 256 << 10
 
 // A steering message the provider accepted but has not yet shown the model.
 type pendingSteer struct{ id, text string }

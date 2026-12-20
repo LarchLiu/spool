@@ -59,6 +59,11 @@ func (r *workspaceDSHRunner) DSHSnapshot(string) *chatmodel.AgentState {
 	defer r.dshMu.Unlock()
 	return r.state
 }
+func (r *workspaceDSHRunner) DSHActiveConfig(context.Context, string, string) (*chatmodel.AgentState, error) {
+	r.dshMu.Lock()
+	defer r.dshMu.Unlock()
+	return r.state, nil
+}
 func (r *workspaceDSHRunner) DSHHistory(context.Context, string) (agent.DSHHistory, error) {
 	r.dshMu.Lock()
 	defer r.dshMu.Unlock()

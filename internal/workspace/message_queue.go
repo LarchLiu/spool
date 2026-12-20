@@ -468,6 +468,14 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 	if err != nil {
 		return err
 	}
+	nativePrompt := entry.input.Message
+	if entry.input.dshWiki != nil {
+		request, err := a.dshWikiQuestionRequest(ctx, chat, entry.input.dshWiki)
+		if err != nil {
+			return agentInputError{err: err}
+		}
+		nativePrompt = request.Prompt
+	}
 	steer := &steeringMessage{id: agent.NewSteerID(), entry: entry, asking: true, parts: steeringParts(entry.input, files, time.Now().UnixMilli()), evidenceOnly: chat.Backend == chatmodel.BackendDSH}
 	if sender != nil {
 		steer.senderKey = agentMCPGrantKey(*sender, chat.ID)
@@ -526,7 +534,32 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 	state.pending = append(state.pending, steer)
 	a.suspendAgentMCPForSteer(chat.ID, current.ID, steer.id, entry.input.agentIdentity, sender)
 	a.liveMu.Unlock()
-	err = steerer.Steer(ctx, agent.SteerRequest{ID: steer.id, ChatID: chat.ID, TurnID: current.ID, Prompt: referencePrompt + entry.input.Message, Attachments: files, Files: files})
+	request := agent.SteerRequest{ID: steer.id, ChatID: chat.ID, TurnID: current.ID, Prompt: referencePrompt + nativePrompt, Attachments: files, Files: files}
+	if entry.input.dshWiki != nil {
+		// 展示和 actor 使用原问题；原生输入只使用宿主构造的 JSON snapshot。
+		request.Prompt = nativePrompt
+		request.DSHWikiSnapshot = true
+		var identity *authIdentity
+		if source := entry.input.agentIdentity; source != nil {
+			copy := *source
+			identity = &copy
+		}
+		if sender != nil {
+			copy := *sender
+			identity = &copy
+		}
+		request.BeforeSend = func(ctx context.Context) error {
+			if err := a.validateDSHWikiActive(ctx, chat, entry.input.dshWiki, current.ID, identity); err != nil {
+				return err
+			}
+			latest, ok := a.store.getSession(chat.ID)
+			if !ok {
+				return errors.New("Wiki conversation is unavailable")
+			}
+			return a.validateDSHWikiSteerConfig(ctx, latest, entry.input)
+		}
+	}
+	err = steerer.Steer(ctx, request)
 	a.liveMu.Lock()
 	if !errors.Is(err, agent.ErrSteerPending) {
 		a.settleAgentMCPForSteer(chat.ID, current.ID, steer.id, err == nil)
@@ -680,6 +713,11 @@ func (a *App) settleSteeringLocked(chatID string, turn *chatmodel.Turn, id, nati
 		return false, nil
 	}
 	if steer.evidenceOnly {
+		// 只有原生明确证明未消费后，私有 Wiki 补充才可成为下一回合输入。
+		// accepted/unknown 仍留在原账本，不能借清理或回合结束重发。
+		if steer.entry.input.dshWiki != nil && steer.entry.input.Delivery == "steer" {
+			steer.entry.input.Delivery = "queue"
+		}
 		a.restoreDSHSteeringLocked(chatID, state, steer)
 	} else {
 		a.restoreQueued(chatID, steer.entry)
@@ -824,6 +862,9 @@ func (a *App) queuedSlashCommand(ctx context.Context, chat chatmodel.Session, pr
 		if err := a.validateDSHInput(chat, input, chatmodel.CodexOptions{}, ctx); err != nil {
 			return unavailable()
 		}
+		if strings.EqualFold(slash.Name, "wiki") {
+			return chatmodel.SlashCommand{Name: "wiki", Kind: "prompt", Builtin: true}, nil
+		}
 		// DSH 控制不能经排队消息进入 CLI；已验证 Skill、/goal 或 /plan 长工作仍走正常原生回合。
 		return chatmodel.SlashCommand{Name: slash.Name, Kind: "skill", Scope: "native"}, nil
 	}
@@ -870,6 +911,9 @@ func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, i
 		}
 		if !errors.Is(err, agent.ErrNoActiveTurn) {
 			return true, err
+		}
+		if input.dshWiki != nil {
+			return true, agentInputError{err: errors.New("Wiki response is no longer running; submit a new question")}
 		}
 		// Not steerable right now: next in line once the turn ends.
 		front = true
@@ -952,11 +996,21 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 		}
 		respond()
 	case "steer":
+		if host := a.store.dshRunner(); host != nil && chat.Backend == chatmodel.BackendDSH {
+			if state := host.DSHSnapshot(chat.ID); state != nil && state.Status == "recovering" {
+				apiJSON(w, http.StatusConflict, map[string]string{"code": "dsh_recovering", "error": agent.ErrDSHRecovering.Error()})
+				return
+			}
+		}
 		prompt, hasFiles := a.queuedCommand(chat.ID, input.ID)
 		command := runningMessageIsCommand(prompt)
 		if command {
 			if _, err := a.queuedSlashCommand(r.Context(), chat, prompt, hasFiles); err != nil {
-				apiError(w, 409, err.Error())
+				if errors.Is(err, agent.ErrDSHRecovering) {
+					apiJSON(w, http.StatusConflict, map[string]string{"code": "dsh_recovering", "error": err.Error()})
+				} else {
+					apiError(w, 409, err.Error())
+				}
 				return
 			}
 			if a.turnRunning(chat.ID) {
@@ -990,7 +1044,9 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 			}
 			a.restoreQueued(chat.ID, entry)
 			a.queueChanged(chat.ID)
-			if errors.Is(err, agent.ErrNoActiveTurn) {
+			if errors.Is(err, agent.ErrDSHRecovering) {
+				apiJSON(w, http.StatusConflict, map[string]string{"code": "dsh_recovering", "error": err.Error()})
+			} else if errors.Is(err, agent.ErrNoActiveTurn) {
 				if command && entry.input.Message == prompt {
 					respond()
 					return

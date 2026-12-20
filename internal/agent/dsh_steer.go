@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,9 @@ import (
 
 	chatmodel "spool/internal/model"
 )
+
+// ErrDSHRecovering 不等于没有活动回合，调用者不得据此重发或开始替代回合。
+var ErrDSHRecovering = errors.New("DSH connection is recovering")
 
 // All fields except deliveries are guarded by DSHRunner.mu. A Run owns every
 // admitted delivery until its RPC finishes, independently of the HTTP caller.
@@ -115,6 +119,39 @@ func (run *dshActiveRun) inputForMessage(message dshMessage) *dshRunInput {
 	return nil
 }
 
+// ActiveConfig 读取同一活动会话的原生有效配置，不使用可能过时的缓存，
+// 不调用需要空闲的 Prepare/Configure，也不能跨重连 generation。
+func (r *DSHRunner) ActiveConfig(ctx context.Context, chatID, turnID string) (*chatmodel.AgentState, error) {
+	r.mu.Lock()
+	chat := r.chats[chatID]
+	if r.closed || chat == nil || chat.run == nil || chat.run.closed || chat.run.turn != turnID || chat.run.ctx.Err() != nil {
+		r.mu.Unlock()
+		return nil, ErrNoActiveTurn
+	}
+	run := chat.run
+	client := run.client
+	if chat.state.Status == "recovering" || client.ctx.Err() != nil {
+		r.mu.Unlock()
+		return nil, ErrDSHRecovering
+	}
+	state := cloneDSHState(chat.state)
+	r.mu.Unlock()
+	options, _, err := dshReadSessionOptions(ctx, client, run.session)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if chat.run != run || run.closed || run.ctx.Err() != nil || run.turn != turnID {
+		return nil, ErrNoActiveTurn
+	}
+	if chat.state.Status == "recovering" || run.client != client || client.ctx.Err() != nil {
+		return nil, ErrDSHRecovering
+	}
+	state.NativeSessionID, state.ConfigOptions, state.Connected = run.session, options, true
+	return state, nil
+}
+
 // Steer only admits plain input to an existing ordinary Run. Commands and
 // Skills must be resolved again at an idle boundary by the normal queue.
 func (r *DSHRunner) Steer(ctx context.Context, q SteerRequest) error {
@@ -124,8 +161,21 @@ func (r *DSHRunner) Steer(ctx context.Context, q SteerRequest) error {
 	if chatmodel.ParseSlashCommand(q.Prompt) != nil || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/library:") {
 		return ErrNoActiveTurn
 	}
-	if (strings.TrimSpace(q.Prompt) == "" && len(q.Attachments) == 0) || len(q.Prompt) > chatmodel.MaxMessageBytes {
+	limit := chatmodel.MaxMessageBytes
+	if q.DSHWikiSnapshot {
+		if q.BeforeSend == nil || len(q.Attachments) != 0 || len(q.Files) != 0 {
+			return errors.New("invalid Wiki steering scope")
+		}
+		limit = MaxDSHWikiSteerBytes
+	}
+	if (strings.TrimSpace(q.Prompt) == "" && len(q.Attachments) == 0) || len(q.Prompt) > limit {
 		return errors.New("invalid steering input")
+	}
+	// 首次准入在返回成功前完成；私有授权拒绝不得变成后台 unsteered。
+	if q.BeforeSend != nil {
+		if err := q.BeforeSend(ctx); err != nil {
+			return err
+		}
 	}
 	if q.ID == "" {
 		q.ID = NewSteerID()
@@ -157,31 +207,55 @@ func (r *DSHRunner) Steer(ctx context.Context, q SteerRequest) error {
 	run.order = append(run.order, request)
 	run.deliveries.Add(1)
 	run.sending++
+	client := run.client // 同次投递固定 generation，不能在上传后换连接重发。
 	r.mu.Unlock()
-	// Register before sending; logs may arrive before the acknowledgement. The
-	// caller can leave, but Stop still waits for this delivery before cleaning.
+	// 账本先登记，保证 Stop 等待自有投递结束。调用者等待全部真实投递前
+	// 检查的回执；仅 RPC 已准备提交时才返回 pending，拒绝保留客户端草稿。
+	admitted := make(chan error, 1)
 	go func() {
 		defer func() { r.mu.Lock(); run.sending--; r.mu.Unlock(); run.deliveries.Done() }()
 		deliveryCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		content, e := dshPromptContent(deliveryCtx, run.client, run.session, q.Prompt, uploads)
-		if e != nil {
+		prepareCtx, prepareCancel := context.WithCancel(deliveryCtx)
+		stopPreparing := context.AfterFunc(ctx, prepareCancel)
+		defer prepareCancel()
+		defer stopPreparing()
+		reject := func(err error) {
+			// 尚未发送原生输入，可以删除私有登记；不能再发 unsteered 自动回队。
 			r.mu.Lock()
-			run.inputs[request].state = "rejected"
+			delete(run.inputs, request)
+			run.order = slices.DeleteFunc(run.order, func(id string) bool { return id == request })
 			r.mu.Unlock()
+			admitted <- err
+		}
+		content, e := dshPromptContent(prepareCtx, client, run.session, q.Prompt, uploads)
+		if e != nil {
+			reject(e)
 			return
+		}
+		if q.BeforeSend != nil {
+			if e = q.BeforeSend(prepareCtx); e != nil {
+				reject(e)
+				return
+			}
 		}
 		r.mu.Lock()
-		if run.closed || run.ctx.Err() != nil {
-			run.inputs[request].state = "rejected"
-			r.mu.Unlock()
+		unavailable := run.closed || run.ctx.Err() != nil || chat.state.Status == "recovering" || run.client != client
+		r.mu.Unlock()
+		if unavailable {
+			reject(ErrNoActiveTurn)
 			return
 		}
-		r.mu.Unlock()
+		if e = ctx.Err(); e != nil {
+			reject(e)
+			return
+		}
+		stopPreparing()
 		var receipt struct {
 			Accepted bool `json:"accepted"`
 		}
-		e = run.client.call(deliveryCtx, "session/prompt", dshArgs(map[string]any{"sessionId": run.session, "requestId": request, "mode": "steer", "content": content}), &receipt)
+		admitted <- nil
+		e = client.call(deliveryCtx, "session/prompt", dshArgs(map[string]any{"sessionId": run.session, "requestId": request, "mode": "steer", "content": content}), &receipt)
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		item := run.inputs[request]
@@ -206,6 +280,9 @@ func (r *DSHRunner) Steer(ctx context.Context, q SteerRequest) error {
 			}
 		}
 	}()
+	if err := <-admitted; err != nil {
+		return err
+	}
 	return ErrSteerPending
 }
 

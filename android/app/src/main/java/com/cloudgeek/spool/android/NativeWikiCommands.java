@@ -26,7 +26,7 @@ final class NativeWikiCommands {
         JSONArray result = new JSONArray().put(command("wiki", "Wiki", "Create, maintain and ask about this project's Wiki"));
         if (nativeCommands != null) for (int i = 0; i < nativeCommands.length(); i++) {
             JSONObject item = nativeCommands.optJSONObject(i);
-            if (item != null && !item.optString("name").equals("wiki")) result.put(item);
+            if (item != null && !item.optString("name").equalsIgnoreCase("wiki")) result.put(item);
         }
         return result;
     }

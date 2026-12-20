@@ -82,7 +82,14 @@ func (s *Store) recordSteeringInput(ctx context.Context, chat chatmodel.Session,
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO turn_input_actors(session_id,turn_id,input_id,user_id,digest,occurrence) VALUES(?,?,?,?,?,0)`, chat.ID, turnID, inputID, user, inputDigest(parts)); err != nil {
+	wikiDigest := ""
+	if chat.Backend == chatmodel.BackendDSH && !chat.LocalSession && chat.ProjectPlugin == "wiki" && message.wikiQuestion && message.dshWiki != nil && message.dshWiki.project == chat.ProjectID && message.Message == dshWikiHostMessage(message.dshWiki) {
+		wikiDigest, err = dshWikiScopeInputDigest(message.dshWiki)
+		if err != nil {
+			return "", err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO turn_input_actors(session_id,turn_id,input_id,user_id,digest,occurrence,dsh_wiki_digest) VALUES(?,?,?,?,?,0,?)`, chat.ID, turnID, inputID, user, inputDigest(parts), wikiDigest); err != nil {
 		return "", err
 	}
 	var prefix string
@@ -164,9 +171,13 @@ func (a *inputActor) belongsTo(turn *chatmodel.Turn) bool {
 }
 
 func (s *Store) attributeInputs(chat *chatmodel.Session) error {
+	sessionFilter := "(t.native_session_id='' OR t.native_session_id=?)"
+	if chat.Backend == chatmodel.BackendDSH && chat.ProjectPlugin == "wiki" {
+		sessionFilter = "t.native_session_id=?"
+	}
 	rows, err := s.db.Query(`SELECT i.input_id,i.native_input_id,i.user_id,i.digest,i.occurrence,t.turn_id,t.native_turn_id
 		FROM turn_input_actors i JOIN turn_actors t ON t.session_id=i.session_id AND t.turn_id=i.turn_id
-		WHERE i.session_id=? AND i.consumed=1 AND (t.native_session_id='' OR t.native_session_id=?)`, chat.ID, chat.NativeSessionID)
+		WHERE i.session_id=? AND i.consumed=1 AND `+sessionFilter, chat.ID, chat.NativeSessionID)
 	if err != nil {
 		return err
 	}
@@ -230,6 +241,16 @@ func attributeTurnInputs(turn *chatmodel.Turn, parts []chatmodel.Part, byID, byN
 		digests[i] = inputDigest(input)
 		id := input[0].InputID
 		a := byID[id]
+		if turn.Backend == chatmodel.BackendDSH {
+			// A native-local user can quote or spoof a Spool request ID. DSH
+			// attribution requires the separately consumed native item identity;
+			// neither identical text nor occurrence is proof of its actor.
+			if a != nil && a.native != "" && a.native == input[0].NativeInputID {
+				used[a]++
+				exact[i] = a
+			}
+			continue
+		}
 		if a == nil {
 			// Older runs could bind the entire item after matching only one of
 			// its blocks. Trust a multi-text item alias only with a full match.
@@ -271,6 +292,9 @@ func attributeTurnInputs(turn *chatmodel.Turn, parts []chatmodel.Part, byID, byN
 		occurrences[digest]++
 		if actor := exact[i]; actor != nil && used[actor] == 1 {
 			apply(span[0], span[1], actor.id, actor.user)
+			continue
+		}
+		if turn.Backend == chatmodel.BackendDSH {
 			continue
 		}
 		key := inputOccurrenceKey{digest, occurrences[digest]}

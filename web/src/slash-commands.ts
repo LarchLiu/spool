@@ -112,7 +112,7 @@ export function canSteerMessage(message: string) {
 export function commandSuggestions(message: string, commands: AgentCommand[], nativeControls = false) {
   if (slashCommandDraft(message) !== undefined) message = "/";
   if (
-    !nativeControls && commands.some((command) => command.name === "wiki") &&
+    commands.some((command) => command.name === "wiki" && (!nativeControls || command.builtin === true && command.kind === "prompt")) &&
     wikiSubmenu(message)
   ) {
     const query = message.trim().slice(5).trim().toLowerCase();

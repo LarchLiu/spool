@@ -6,6 +6,13 @@ const input = text => ({ role: "user", kind: "text", text: `/wiki ask ${text}\n\
 const reply = text => ({ role: "assistant", kind: "text", text });
 const file = { id: "file", name: "requirements.md", media_type: "text/markdown", size: 10 };
 
+test("DSH host questions display only the original question, including command-like data", () => {
+  const question = "/wiki update is question data";
+  const parts = [{ role: "user", kind: "text", text: "Wiki question:\n" + question }, reply("Answer")];
+  const messages = wikiQuestionMessages({ id: "chat", transcript: { parts }, turns: [{ id: "turn", part_start: 0, part_end: parts.length }] });
+  assert.deepEqual(messages.map(({ role, text }) => [role, text]), [["user", question], ["assistant", "Answer"]]);
+});
+
 test("sent cards belong to the original question across follow-ups, with no tool process output", () => {
   const parts = [input("First"), { role: "tool", kind: "tool_result", text: "Hidden tool output" }, reply("Answer"), input("Follow-up"), reply("Second answer")];
   const chat = { id: "chat", transcript: { parts }, turns: [

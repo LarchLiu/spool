@@ -2035,13 +2035,13 @@ function App() {
     mentions.open && commandFocused && !commandDismissed && !posting && !chatLibrary.open && slashCommandDraft(draft) === undefined;
   const agentCommands = useMemo(
     () => [
-      ...(backend === "deepseek-harness" ? [] : [wikiCommand]),
+      wikiCommand,
       ...(chatLibrary.available ? [mcpsCommand] : []),
       ...(backend === "deepseek-harness"
         ? [...nativeDSHCommands, ...agentSkillCommands.filter(skill => !nativeDSHCommands.some(existing => existing.name === skill.name))]
         : isACP(backend) ? agentSkillCommands : (supportsAgentConfig(backend) ? agentLibrary.catalog?.commands : permissions.catalog?.commands) || selectedAgent?.catalog.commands || [])
-        .filter(command => backend === "deepseek-harness" || !["mcp", "wiki"].includes(command.name.toLowerCase()) &&
-          !(chatLibrary.available && command.name.toLowerCase() === "mcps" && command.kind !== "skill")),
+        .filter(command => command.name.toLowerCase() !== "wiki" && (backend === "deepseek-harness" || !["mcp", "wiki"].includes(command.name.toLowerCase()) &&
+          !(chatLibrary.available && command.name.toLowerCase() === "mcps" && command.kind !== "skill"))),
     ],
     [backend, nativeDSHCommands, agentSkillCommands, agentLibrary.catalog?.commands, permissions.catalog?.commands, selectedAgent?.catalog.commands, chatLibrary.available],
   );
@@ -2078,7 +2078,7 @@ function App() {
     (chatLibrary.open || !commandDismissed) &&
     selectedAvailable &&
     suggestions !== null;
-  const dshNativeMenu = shouldPrepareDSHCommands(draft, chatLibrary.open, suggestions);
+  const dshNativeMenu = !wikiSubmenu(draft) && shouldPrepareDSHCommands(draft, chatLibrary.open, suggestions);
   useEffect(() => {
     if (!commandOpen || !dshNativeMenu || compactBusy || !dshNeedsPreparation || dshPreparing || dshPreparationRetry || posting ||
       agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || agentConfig.invalidDraftIDs.length) return;
@@ -2669,7 +2669,7 @@ function App() {
       if (files.length) {
         setError(t("Agent commands do not accept attachments")); return;
       }
-    } else if (backend === "deepseek-harness" && slash) {
+    } else if (backend === "deepseek-harness" && slash && slash.name.toLowerCase() !== "wiki") {
       if (dshPreparing || dshCommands.loading) {
         setError(t("Loading agent commands…")); return;
       }
@@ -2889,7 +2889,10 @@ function App() {
     }
     if (delivery === "steer" && !agentControl(chat.backend, chat.agent_state, "steering")) delivery = "queue";
     const slash = parseSlashCommand(draft);
-    if (chat.backend === "deepseek-harness" && slash) {
+    const definition = slash && findSlashCommand(agentCommands, slash.name);
+    const builtinWiki = slash?.name.toLowerCase() === "wiki" &&
+      definition?.name === "wiki" && definition.builtin === true && definition.kind === "prompt";
+    if (chat.backend === "deepseek-harness" && slash && !builtinWiki) {
       setError(t("Wait for the running response before using agent commands"));
       return;
     }
@@ -2899,7 +2902,6 @@ function App() {
       return;
     }
     if (!canSteerMessage(draft)) {
-      const definition = slash && findSlashCommand(agentCommands, slash.name);
       if (!definition) {
         setError(t("No matching agent commands"));
         return;
@@ -4394,7 +4396,7 @@ function App() {
                   setCommandSelection({ key: commandSelectionKey, index })
                 }
                 onSelect={selectCommand}
-                wiki={backend !== "deepseek-harness" && !chatLibrary.open && wikiSubmenu(draft)}
+                wiki={!chatLibrary.open && wikiSubmenu(draft)}
                 mcps={chatLibrary.open ? { items: chatLibrary.items, selected: chatLibrary.ids, defaults: chatLibrary.catalog?.default_mcp_ids || [], pending: chatLibrary.pending, onRestore: () => void chatLibrary.restore(), onDone: () => closeMCPMenu() } : undefined}
                 onBack={() => chatLibrary.open ? closeMCPMenu(true) : setDraft("/")}
               />

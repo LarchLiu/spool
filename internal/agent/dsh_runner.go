@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"spool/internal/builtinskills"
 	chatmodel "spool/internal/model"
 )
 
@@ -1021,6 +1022,11 @@ func startDSHFollowReader(stream *dshStream, observers ...func(dshFollowIncoming
 }
 
 func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEvent) error) (result AgentResult, runErr error) {
+	wikiPrompt, err := builtinskills.Expand(q.Prompt)
+	if err != nil {
+		return result, err
+	}
+	isWiki := wikiPrompt != q.Prompt
 	if dshNeedsPolicy(q) && dshPolicyLease(q) == "" {
 		q.InputID = chatmodel.NewID()
 	}
@@ -1085,7 +1091,7 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	if libSkillErr != nil {
 		return result, libSkillErr
 	}
-	if libSkillID == "" && chatmodel.ParseSlashCommand(q.Prompt) != nil {
+	if !isWiki && libSkillID == "" && chatmodel.ParseSlashCommand(q.Prompt) != nil {
 		goalWork, planWork, err = r.resolveLiveSlash(ctx, q, h, len(uploads) != 0)
 		if err != nil {
 			return result, err
@@ -1127,9 +1133,11 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 			Message: "DSH MCP bridge is disabled",
 		}
 	}
-	promptText := q.Prompt
+	promptText := wikiPrompt
 	if goalWork == nil && planWork == nil && hasLibrarySkills {
-		promptText, err = dshLibraryPrompt(q)
+		libraryRequest := q
+		libraryRequest.Prompt = wikiPrompt
+		promptText, err = dshLibraryPrompt(libraryRequest)
 		if err != nil {
 			return result, err
 		}

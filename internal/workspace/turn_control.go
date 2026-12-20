@@ -10,15 +10,19 @@ import (
 )
 
 type turnControl struct {
-	id     string
-	cancel context.CancelFunc
-	done   chan struct{}
+	id         string
+	cancel     context.CancelFunc
+	done       chan struct{}
+	ctx        context.Context
+	wiki       *dshWikiQuestionScope
+	wikiConfig *dshWikiTurnConfig
 }
 
 // The caller holds turnMu, so cancellation is registered before work can start.
 func (a *App) registerTurn(parent context.Context, chatID, turnID string) (context.Context, *turnControl) {
 	ctx, cancel := context.WithCancel(parent)
-	control := &turnControl{id: turnID, cancel: cancel, done: make(chan struct{})}
+	scope, _ := parent.Value(dshWikiQuestionKey{}).(*dshWikiQuestionScope)
+	control := &turnControl{id: turnID, cancel: cancel, done: make(chan struct{}), ctx: ctx, wiki: scope}
 	if a.activeTurns == nil {
 		a.activeTurns = make(map[string]*turnControl)
 	}

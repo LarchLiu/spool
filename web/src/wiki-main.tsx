@@ -174,7 +174,7 @@ function WikiPage() {
           const body = new FormData();
           body.set("message", question);
           for (const [key, value] of Object.entries(fields))
-            body.set(key, value);
+            if (value !== undefined && value !== "") body.set(key, value);
           for (const file of files) body.append("files", file, file.name);
           return request(
             `/conversations/${encodeURIComponent(id)}/messages`,
@@ -183,6 +183,8 @@ function WikiPage() {
             { document, revision },
           );
         },
+        queue: (id, input) =>
+          request(`/conversations/${encodeURIComponent(id)}/queue`, input),
         stop: (id, turn) =>
           request(`/conversations/${encodeURIComponent(id)}/stop`, {
             turn_id: turn,

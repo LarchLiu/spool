@@ -379,6 +379,17 @@ func dshNextTurn(sessionID string, records []dshRecord) string {
 	return ""
 }
 
+func dshPublicUserText(text string) string {
+	text = stripDSHLibraryPrompt(text)
+	// DSH source 已明确区分人类与原生上下文；不能抹去用户主动引用的 system-reminder。
+	if strings.HasPrefix(text, "<app-context>\nSpool bundled business-wiki skill. ") {
+		if end := completeUserTagEnd(text, userMarkdownLines(text), 0, "app-context"); end > 0 {
+			return strings.TrimPrefix(text[end:], "\n")
+		}
+	}
+	return text
+}
+
 func dshCallKey(owner string, step int64, callID string) string {
 	return owner + ":" + strconv.FormatInt(step, 10) + ":" + callID
 }
@@ -401,7 +412,7 @@ func dshMessageParts(sessionID string, event dshEvent, message dshMessage) ([]ch
 		}
 		if message.Role == "user" {
 			if part.Kind == "text" {
-				part.Text = stripDSHLibraryPrompt(part.Text)
+				part.Text = dshPublicUserText(part.Text)
 			}
 			part.InputID, part.NativeInputID, part.ClientMessageID = message.ID, message.ID, message.Source.RPCID
 			// The application input identity travels durably in requestId. Native

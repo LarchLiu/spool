@@ -223,7 +223,7 @@ final class NativeComposerCommands {
                     && !item.displayName.toLowerCase(java.util.Locale.getDefault()).contains(query));
         }
         localMenu = !libraryMenu && suggestions != null;
-        wikiMenu = !"deepseek-harness".equals(catalogBackend) && !libraryMenu && !localMenu && !draftPrefix && NativeSlashCommand.find(catalog, "wiki") != null && NativeWikiCommands.submenu(text);
+        wikiMenu = !libraryMenu && !localMenu && !draftPrefix && NativeSlashCommand.find(catalog, "wiki") != null && NativeWikiCommands.submenu(text);
         if (wikiMenu) suggestions = NativeWikiCommands.suggestions(text);
         if (suggestions == null) {
             java.util.List<NativeSlashCommand> root = new java.util.ArrayList<>(catalog);

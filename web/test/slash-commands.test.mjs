@@ -52,6 +52,12 @@ test("Wiki stays above Skills and exposes six ordered submenu actions", () => {
     assert.equal(wikiSubmenu(input), true, input);
 });
 
+test("DSH native catalog still exposes the Spool-owned Wiki submenu", () => {
+  const catalog = [wikiCommand, { name: "native", kind: "skill" }];
+  assert.deepEqual(commandSuggestions("/wiki ", catalog, true), wikiActions);
+  assert.equal(commandSuggestions("/wiki ", [{ name: "wiki", kind: "skill" }], true), null);
+});
+
 test("Wiki validates explicit operations and requires question or change details", () => {
   for (const input of ["/wiki", "/wiki missing"]) assert.equal(wikiCommandError(input), "Choose a Wiki action");
   assert.equal(wikiCommandError("/wiki ask\n\t"), "Enter a question for Wiki");

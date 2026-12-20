@@ -310,7 +310,16 @@ rc.3 的 `mcpManager.watch/restart/probe` 是 Remote；`mcpManager.register` 是
 - 会议 Notes 复用 `agent_chat_config`，完整选择参与匹配和回执；Dialogue 增量保存 `config_options`／实际配置 fingerprint，贯通排队、租约、checkpoint 和发布重验，Default 变化不能混合发布。原 `notes-agents` 加性提供 `dynamic_workflows`、`config_catalog`、依赖回显和所选配置 readiness；保留旧 Default 信号，非默认新字段仅在服务端支持时发送。Desktop／Web/PWA 与 Android 复用配置菜单，不提供 permission 选择。
 - 此前磁盘空间不足使 Workspace 编译、Android AAR 重建／Robolectric 和完整浏览器复测中断，错误为 `no space left on device`／临时文件提取失败。不能把编译未完成当作测试通过；本轮只清理自有 run，没有清共享缓存或历史目录。两项收尾的新账号／OAuth、配置目录矩阵、受影响包普通测试／vet／race 和生成资产仍待补验。
 
-Wiki 维护写操作及 steering 明确下次处理，具体授权、snapshot／revision、输入归属与取消验证见 [handoff](dsh-remaining-batches-handoff.zh-CN.md#本轮收尾范围与下次-wiki-任务)。Issues、目标项目权限默认约束和未知发送 recover-only 不改变；bridge 按后续用户要求改为默认开启，管理员仍可关闭。
+### Wiki 扩展：普通维护与私有同 snapshot 补充
+
+本次 Wiki 扩展范围见 [handoff](dsh-remaining-batches-handoff.zh-CN.md#此前-5b-收尾与本次-wiki-扩展)：
+
+- 普通项目聊天的六项 `/wiki` 是 Spool builtin，先参数校验和 bundled guide 展开，再走原生 prompt，不解析同名 native Skill。维护使用当前 cwd、原生工具与既有权限／审批；不新增 Wiki writer／保存事务或 OS 写目录沙箱。历史只去掉精确的宿主 Wiki 包装，不去掉用户主动引用的原生标签。忙碌维护进入下一回合队列。
+- 私有阅读器保持 snapshot JSON、bundled no-tools guide 和持久历史。活动 scope 绑定 application turn／native session／actor／document／revision／source／指纹；显示原问题，原生投递结构化 `{question,snapshot}`。`BeforeSend` 在实际 RPC 前重验 token、权限、scope、native binding 及活动配置；临时模型／配置以本回合真实准备值为准，不与持久偏好混比。
+- 只有同 scope 才可补充；换文档／版本／资料来源明确排队，不静默重选运行中配置。已钉住历史版本不因最新发布失效。accepted／claim 不等于 consumed；unknown 不重放，只有明确未消费的 `unsteered` 能保持原 scope 安全回队，并转为下一回合的 queue 投递。
+- Desktop／Web/PWA 与 Android 按明确 `wiki_steering` 能力显示“补充／排队”，旧服务器保持旧交互。默认请求省略 `delivery`，运行中不发送配置修改；错误保留草稿，恢复中禁发但保留独立 Stop。
+
+Issues、目标项目权限默认约束和未知发送 recover-only 不改变；bridge 按后续用户要求改为默认开启，管理员仍可关闭。
 
 ## 11. 分支、子 Agent 与 Computer Use
 

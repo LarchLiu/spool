@@ -1,6 +1,7 @@
 {
   "Subagents": "Subagents",
   "No subagents": "No subagents",
+  "No tools · Wiki snapshot only": "No tools · Wiki snapshot only",
   "Stop subagent": "Stop subagent",
   "Select model": "Select model",
   "Reasoning effort": "Reasoning effort",
@@ -1581,6 +1582,8 @@
   "Edit the queued voice transcript in place": "Edit the queued voice transcript in place",
   "Queued messages": "Queued messages",
   "Steer": "Steer",
+  "Supplement current Wiki answer": "Supplement current Wiki answer",
+  "Queue next Wiki question": "Queue next Wiki question",
   "Send now": "Send now",
   "Delete queued message": "Delete queued message",
   "Delete": "Delete",

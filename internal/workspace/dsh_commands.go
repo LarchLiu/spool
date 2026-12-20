@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"spool/internal/agent"
+	"spool/internal/builtinskills"
 	"spool/internal/i18n"
 	chatmodel "spool/internal/model"
 )
@@ -303,7 +304,19 @@ func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat ch
 }
 
 func (a *App) validateDSHSkill(ctx context.Context, chat chatmodel.Session, input messageInput) error {
-	if chatmodel.ParseSlashCommand(input.Message) == nil {
+	slash := chatmodel.ParseSlashCommand(input.Message)
+	if slash == nil {
+		return nil
+	}
+	// Wiki 是 Spool 自有任务，不依赖原生 Skills 目录或预先建立会话。
+	if strings.EqualFold(slash.Name, "wiki") {
+		if !a.dshCommandChat(chat) {
+			return agentInputError{err: errors.New("Wiki maintenance requires an ordinary project conversation")}
+		}
+		_, err := builtinskills.Expand(input.Message)
+		if err != nil {
+			return agentInputError{err: err}
+		}
 		return nil
 	}
 	runner, ok := a.store.dshRunner().(dshCommandRunner)

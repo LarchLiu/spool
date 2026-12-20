@@ -241,16 +241,15 @@ Desktop／Web/PWA 复用资源选择界面，Android 同步 MCP／Skill 能力�
 
 Desktop／Web/PWA 与 Android remote 委派复用动态 AgentConfig UI，隔离 server／account／parent／project／conversation／backend／依赖草稿，空或默认 `config_options` 省略；旧服务器只保留原有 Codex／Claude。第一轮会议沿用 `notes-agents` 目录及现有请求字段，只根据 `workflows` 信号展示 DSH native Default：纪要要求 notes＋sections，dialogue 独立要求 dialogue，配置必须为 default 且模型目录为空；缺失、非默认或伪静态目录不显示。不借用 federation 目录冒充会议 readiness。普通文本／原生命令不因此依赖远端服务。
 
-### 本轮收尾范围与下次 Wiki 任务
+### 此前 5B 收尾与本次 Wiki 扩展
 
 2026-12-20 用户确定本轮只收尾内存工作流的 provider／凭据接入，以及会议完整动态配置。Issues 自动化不在本轮；目标项目权限默认约束和未知发送 recover-only 保持不变。后续用户要求 bridge 默认开启，保留管理员显式关闭，不改变业务 grant、资源选择或确认边界。收尾源码已在接通独立 provider owner／工作流目录、Notes 完整请求身份、Dialogue `config_options`／实际配置代际，以及三端加性目录预览。此前 Workspace 编译、AAR 重建／Android 运行测试及完整浏览器复测均因磁盘空间不足中断；两项收尾仍须完成原生新授权矩阵、受影响包及三端集成验收。旧 AAR 未替换，运行中的服务未更新。上述收尾须以实际实现和验证结果更新能力口径，不能把本节安排当作已交付。
 
-Wiki 相关工作明确留到下一次，不在本轮解除门控：
+本次新增 Wiki 扩展，不混入此前 provider／会议改动；Issues 自动化仍不做：
 
-1. **Wiki 维护写操作**：确定真实写范围、发起身份与确认、revision／scope 授权，验证文件隔离及拒绝路径；不能以 no-tools 问答或提示词代替写策略。
-2. **Wiki steering**：绑定原 Wiki 会话 scope、snapshot／revision、发起身份和输入归属，验证资料更新、迟到输入与取消竞态；不能借普通 root steering 绕过 Wiki 私有授权。
-
-已接线的 Wiki 无工具问答和持久续聊保持原行为。下次应独立实现、验证这两项，不混入本轮的 provider／会议检查。
+1. **普通项目聊天的六项 Wiki 动作**：Spool 自有 `/wiki` 在 native Skill resolution 之前校验并展开 bundled guide，走原生 `session/prompt`；历史只显示原命令。维护沿用 Codex／Claude 的当前项目 cwd、原生文件工具、权限和审批；指南约定输出到 Wiki 目录，不等于 Wiki-only OS 沙箱，也不新增 writer／事务系统。忙碌时维护命令进入下一回合队列，不作为 mid-turn 文本执行。
+2. **私有阅读器同范围补充／排队**：绑定 chat、application turn、native session、actor、document、revision、source 和 snapshot 指纹；显示原问题，发送宿主构造的 JSON。RPC 前重验身份／权限／证据及活动配置，换范围明确排队，结果未知不自动重发；只有已证明未消费的输入可安全回队。历史版本不因最新 head 发布失效，私有会话保持 no-tools／只读，不能切成维护回合。
+3. **Desktop／Web/PWA／Android**：恢复普通 Wiki 菜单和 DSH 选择；只有服务端明确返回 `wiki_steering` 时显示运行中“补充／排队”。默认请求省略 `delivery`，运行中不重选模型或权限；失败保留草稿，recovering 禁止投递但保留独立 Stop。旧服务器保持原交互，不发送新增字段。
 
 ## 9. 批次 6：高级恢复
 
@@ -292,6 +291,9 @@ make test-race GO_PACKAGES='./internal/agent ./internal/workspace' GO_TEST_FLAGS
 SPOOL_DSH_TEST_BIN=/absolute/path/to/dsh make test-go \
   GO_PACKAGES='./internal/agent ./internal/workspace' \
   GO_TEST_FLAGS='-run TestDSHInstalledCommands -v -count=1'
+# 先 make web；真实页面／HTTP／存储，仅替换原生 runner。
+CHROME_BIN=/absolute/path/to/chrome make test-browser \
+  BROWSER_TESTS=TestDSHWikiRecoveryBrowser GO_TEST_FLAGS='-race'
 # 4A／4B／5A 实际协议；正则中的括号／竖线须保留内层 shell 引号。
 SPOOL_DSH_TEST_BIN=/absolute/path/to/dsh make test-race \
   GO_PACKAGES='./internal/agent ./internal/workspace' \

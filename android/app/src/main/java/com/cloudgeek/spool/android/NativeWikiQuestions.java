@@ -29,8 +29,12 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
     private int permissionEpoch;
     private boolean loadingPermission, failedPermission;
     final NativeUi.IconButton send;
+    final NativeUi.IconButton supplement, queue;
+    private final LinearLayout deliveryControls;
+    private boolean wikiSteering;
     private final ScrollView history;
     private final NativeKeyedViews rows;
+    private final List<QueuedQuestion> queuedQuestions = new ArrayList<>();
     private final Button historyAction;
     private final LinearLayout error;
     private final TextView context;
@@ -74,17 +78,23 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         historyAction = ui.quietButton(ui.t("Load older messages"), this::loadOlder);
         historyAction.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         error=ui.column();error.setPadding(ui.dp(14),0,ui.dp(14),0);error.setVisibility(GONE);sheet.addView(error);
+        deliveryControls=ui.row();deliveryControls.setGravity(Gravity.END);deliveryControls.setPadding(ui.dp(14),0,ui.dp(14),0);
+        supplement=ui.icon("corner_down_right",18,ui.t("Supplement current Wiki answer"),()->submit("steer"));
+        queue=ui.icon("list_end",18,ui.t("Queue next Wiki question"),()->submit("queue"));
+        for(NativeUi.IconButton button:new NativeUi.IconButton[]{supplement,queue}){LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(ui.dp(32),ui.dp(32));at.leftMargin=ui.dp(8);deliveryControls.addView(button,at);}
+        sheet.addView(deliveryControls,new LinearLayout.LayoutParams(-1,-2));
         composer=ui.new Composer(ui.t("Ask a question"),this::pickFiles,this::chooseModel,this::choosePermission,this::submit);
         sheet.addView(composer,new LinearLayout.LayoutParams(-1,-2));
         editor=composer.input;editor.setContentDescription(ui.t("Ask a question"));editor.setDefaultFocusHighlightEnabled(false);history.setDefaultFocusHighlightEnabled(false);editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(16000)});
         send=composer.send;send.setDefaultFocusHighlightEnabled(false);
+        send.setOnClickListener(value->{if(running())stop();else submit();});
         withoutFocusHighlights(this);
         editor.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){controls();}public void afterTextChanged(android.text.Editable value){}});
         render();
         read.read(url("agents"),(value,failure)->{
             if(closed)return;if(failure!=null||value==null){fail(failure);return;}
-            canAsk=value.optBoolean("can_ask");JSONArray list=value.optJSONArray("agents");
-            if(list!=null)for(int i=0;i<list.length();i++){JSONObject a=list.optJSONObject(i);if(a!=null&&NativeAgentPresentation.nativeAgent(a.optString("backend"))&&a.optBoolean("enabled")&&a.optBoolean("installed"))available.add(a);}
+            canAsk=value.optBoolean("can_ask");wikiSteering=value.optBoolean("wiki_steering");JSONArray list=value.optJSONArray("agents");
+            if(list!=null)for(int i=0;i<list.length();i++){JSONObject a=list.optJSONObject(i);if(a!=null&&(NativeAgentPresentation.nativeAgent(a.optString("backend"))||a.optString("backend").equals("deepseek-harness"))&&a.optBoolean("enabled")&&a.optBoolean("installed"))available.add(a);}
             if(!available.isEmpty())backend=available.get(0).optString("backend");
             if(!available.isEmpty()){JSONObject a=available.get(0),catalog=a.optJSONObject("catalog");JSONArray choices=catalog==null?null:catalog.optJSONArray("models");String id=catalog==null?"":catalog.optString("defaultModel");if(id.isEmpty()&&choices!=null&&choices.length()>0)id=choices.optJSONObject(0).optString("model");NativeModelSelection selected=NativeModelSelection.choose(a,id);model=selected.model;effort=selected.effort;}
             loadPermissions();if(!canAsk)showError(ui.t("Chat creation permission is required to ask Wiki."));controls();
@@ -104,7 +114,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
     }
     void reveal(){if(closed)return;boolean opening=!shown;shown=true;setVisibility(VISIBLE);main.removeCallbacks(polling);poll();if(opening)editor.requestFocus();}
     void hide(){shown=false;setVisibility(GONE);ui.dismissMenus();main.removeCallbacks(polling);}
-    void close(){closed=true;epoch++;historyEpoch++;permissionEpoch++;main.removeCallbacksAndMessages(null);cancelScroll();composer.commands.bind(false,false,false);composer.model.setEnabled(false);composer.permission.setEnabled(false);scope.setEnabled(false);chat=null;turnErrors.clear();showError("");files=new JSONArray();images.clear();if(imagePreview!=null){imagePreview.dismiss();imagePreview=null;}rows.begin();rows.end();editor.setText("");}
+    void close(){closed=true;epoch++;historyEpoch++;permissionEpoch++;main.removeCallbacksAndMessages(null);cancelScroll();composer.commands.bind(false,false,false);composer.model.setEnabled(false);composer.permission.setEnabled(false);scope.setEnabled(false);chat=null;turnErrors.clear();queuedQuestions.clear();showError("");files=new JSONArray();images.clear();if(imagePreview!=null){imagePreview.dismiss();imagePreview=null;}rows.begin();rows.end();editor.setText("");}
     private void newConversation() {
         if (closed || busy || running()) return;
         epoch++; historyEpoch++; pollingNow = loadingHistory = failedHistory = false;
@@ -120,15 +130,20 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         menu.content.addView(new NativeAgentModelMenu(ui,agentArray(),new NativeModelSelection(backend,model,effort),chat==null?"":chat.optString("backend"),false,memory,next->{boolean changed=!backend.equals(next.backend);backend=next.backend;model=next.model;effort=next.effort;if(changed){permission="";loadPermissions();}controls();}),new LinearLayout.LayoutParams(-1,-2));menu.show(composer.model,true);
     }
     private String permissionURL(){return url("permissions")+"&backend="+android.net.Uri.encode(backend)+(chat==null?"":"&chat_id="+android.net.Uri.encode(chat.optString("id")));}
-    private boolean permissionReady(){JSONArray modes=permissionCatalog==null?null:permissionCatalog.optJSONArray("modes");if(modes!=null)for(int i=0;i<modes.length();i++){JSONObject mode=modes.optJSONObject(i);if(mode!=null&&mode.optString("id").equals(permission)&&mode.optBoolean("available"))return true;}return false;}
+    private boolean noTools(){return backend.equals("deepseek-harness");}
+    private boolean permissionReady(){if(noTools())return true;JSONArray modes=permissionCatalog==null?null:permissionCatalog.optJSONArray("modes");if(modes!=null)for(int i=0;i<modes.length();i++){JSONObject mode=modes.optJSONObject(i);if(mode!=null&&mode.optString("id").equals(permission)&&mode.optBoolean("available"))return true;}return false;}
     private void loadPermissions(){
-        if(!canAsk||agent()==null)return;int request=++permissionEpoch;loadingPermission=true;failedPermission=false;permissionCatalog=null;
+        int request=++permissionEpoch;loadingPermission=failedPermission=false;permissionCatalog=null;
+        // DSH Wiki admission is the host's fixed no-tools workflow, not a CLI permission mode.
+        if(noTools()){permission="";controls();return;}
+        if(!canAsk||agent()==null)return;loadingPermission=true;
         read.read(permissionURL(),(value,failure)->{if(closed||request!=permissionEpoch)return;loadingPermission=false;failedPermission=failure!=null||value==null;permissionCatalog=value;if(value!=null)permission=value.optString("current",value.optString("default",backend.equals("claude")?"acceptEdits":"ask"));else fail(failure);controls();});
     }
     private void choosePermission(){
+        if(noTools())return;
         NativePermissionMenu menu=new NativePermissionMenu(ui,backend,permission,permissionCatalog,loadingPermission,failedPermission,value->{String selectedBackend=backend;int request=++permissionEpoch;busy=true;controls();write.write(permissionURL(),json("mode",value),(catalog,failure)->{if(closed||request!=permissionEpoch)return;busy=false;if(failure!=null||catalog==null)fail(failure);else if(backend.equals(selectedBackend)){permissionCatalog=catalog;permission=catalog.optString("current",value);}controls();});},this::loadPermissions);menu.show(composer.permission);
     }
-    private void pickFiles(){if(picker==null||closed||busy)return;int request=epoch;picker.pick(value->{if(closed||request!=epoch)return;int bytes=0;for(int i=0;i<files.length();i++)bytes+=files.optJSONObject(i).optInt("size");for(int i=0;i<value.length();i++)bytes+=value.optJSONObject(i).optInt("size");if(files.length()+value.length()>6||bytes>16*1024*1024){showError(ui.t("Attach at most 6 files, up to 16 MB total"));return;}for(int i=0;i<value.length();i++)files.put(value.opt(i));renderFiles();controls();},this::fail);}
+    private void pickFiles(){if(picker==null||closed||busy||noTools())return;int request=epoch;picker.pick(value->{if(closed||request!=epoch||noTools())return;int bytes=0;for(int i=0;i<files.length();i++)bytes+=files.optJSONObject(i).optInt("size");for(int i=0;i<value.length();i++)bytes+=value.optJSONObject(i).optInt("size");if(files.length()+value.length()>6||bytes>16*1024*1024){showError(ui.t("Attach at most 6 files, up to 16 MB total"));return;}for(int i=0;i<value.length();i++)files.put(value.opt(i));renderFiles();controls();},this::fail);}
     private void renderFiles(){
         composer.attachments.removeAllViews();composer.attachmentScroll.setVisibility(files.length()==0?GONE:VISIBLE);
         for(int i=0;i<files.length();i++){JSONObject file=files.optJSONObject(i);NativeAttachmentCard card=new NativeAttachmentCard(ui,file.optString("name"),file.optString("media_type"),file.optString("excerpt"),null,()->preview(file),()->{if(busy)return;JSONArray kept=new JSONArray();for(int j=0;j<files.length();j++)if(files.optJSONObject(j)!=file)kept.put(files.optJSONObject(j));files=kept;renderFiles();controls();});if(card.image!=null)loadImage(card.image,file,512,null);composer.attachments.addView(card);}
@@ -138,24 +153,47 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
     private void preview(JSONObject file){if(!file.optString("media_type").startsWith("image/"))return;if(imagePreview!=null)imagePreview.dismiss();imagePreview=new NativeImagePreview(ui,file.optString("name"),()->{});imagePreview.show();imagePreview.content.download.setVisibility(GONE);loadImage(imagePreview.content.image,file,2048,imagePreview.completion());}
     private boolean running(){return chat!=null&&chat.optString("status").equals("running");}
     private JSONObject turn(){JSONArray list=chat==null?null:chat.optJSONArray("turns");return list==null||list.length()==0?null:list.optJSONObject(list.length()-1);}
+    private boolean canSupplement(){return wikiSteering&&chat!=null&&chat.optString("backend").equals("deepseek-harness");}
+    private boolean canControl(){return chat!=null&&!chat.optBoolean("archived")&&chat.optBoolean("can_control",canAsk);}
+    private boolean canStop(){return canControl()&&chat.optBoolean("can_stop",true);}
+    private boolean recovering(){JSONObject state=chat==null?null:chat.optJSONObject("agent_state");return state!=null&&state.optString("status").equals("recovering");}
     private void controls(){
-        boolean writable=!closed&&canAsk&&agent()!=null;
+        boolean writable=!closed&&(chat==null?canAsk:canControl())&&agent()!=null;
         working.setText(running()?ui.t("Working…"):"Wiki");
+        deliveryControls.setVisibility(running()&&canSupplement()?VISIBLE:GONE);
+        boolean canDeliver=writable&&!busy&&contextAvailable&&!recovering()&&files.length()==0&&!editor.getText().toString().trim().isEmpty();
+        supplement.setEnabled(canDeliver&&running()&&canSupplement());queue.setEnabled(canDeliver&&running()&&canSupplement());
         editor.setEnabled(writable&&!busy);composer.commands.bind(writable,busy,running());
-        send.setKind(running()?(busy?"spinner":"stop"):"send");send.setContentDescription(ui.t(running()?(busy?"Stopping…":"Stop response"):"Send message"));send.setEnabled(!closed&&!busy&&(running()||contextAvailable&&writable&&permissionReady()&&(!editor.getText().toString().trim().isEmpty()||files.length()>0)));
-        composer.add.setEnabled(writable&&!busy&&picker!=null);composer.model.setEnabled(writable&&!busy&&!running());composer.permission.setEnabled(writable&&!busy&&!running());
-        JSONObject chosen=agent()==null?new JSONObject():NativeModelSelection.model(agent(),model);String name=chosen.optString("displayName",model.isEmpty()?ui.t("CLI default"):model);composer.model.bind(name,NativeAgentPresentation.icon(backend),ui.t("Choose agent and model"));String label=NativePermissionMenu.label(ui,backend,permission);composer.permission.bind(label,permission.equals("ask")||permission.equals("manual")?"shield-question":"shield-check",ui.t("Permissions")+": "+label);composer.permission.setDanger(permission.equals("fullAccess")||permission.equals("bypassPermissions"));
+        send.setKind(running()?(busy?"spinner":"stop"):"send");send.setContentDescription(ui.t(running()?(busy?"Stopping…":"Stop response"):"Send message"));send.setEnabled(!closed&&!busy&&(running()?canStop():contextAvailable&&writable&&!recovering()&&permissionReady()&&(!noTools()||files.length()==0)&&(!editor.getText().toString().trim().isEmpty()||files.length()>0)));
+        composer.add.setEnabled(writable&&!busy&&!noTools()&&picker!=null);composer.model.setEnabled(writable&&!busy&&!running());composer.permission.setEnabled(writable&&!busy&&!running()&&!noTools());
+        JSONObject chosen=agent()==null?new JSONObject():NativeModelSelection.model(agent(),model);String name=chosen.optString("displayName",model.isEmpty()?ui.t("CLI default"):model);composer.model.bind(name,NativeAgentPresentation.icon(backend),ui.t("Choose agent and model"));String label=noTools()?ui.t("No tools · Wiki snapshot only"):NativePermissionMenu.label(ui,backend,permission);composer.permission.bind(label,permission.equals("ask")||permission.equals("manual")?"shield-question":"shield-check",ui.t("Permissions")+": "+label);composer.permission.setDanger(!noTools()&&(permission.equals("fullAccess")||permission.equals("bypassPermissions")));
+        for(QueuedQuestion question:queuedQuestions)question.controls();
     }
     private void showError(String text){requestError.update(text,0);error.removeAllViews();if(!text.isEmpty())error.addView(new NativeTurnError(ui,requestError,()->showError("")));error.setVisibility(text.isEmpty()?GONE:VISIBLE);withoutFocusHighlights(error);}
     private void fail(Exception failure){showError(ui.t(failure==null||failure.getMessage()==null?"Project plugin is unavailable":failure.getMessage()));}
-    private void submit(){
+    private void stop(){
+        if(closed||busy||!running()||!canStop())return;
+        JSONObject turn=turn();if(turn!=null)mutate(conversationRoute()+"/stop",json("turn_id",turn.optString("id")),this::acceptSnapshot,()->{});
+    }
+    private void submit(){submit("");}
+    private void submit(String delivery){
         if(closed||busy)return;
-        if(running()){JSONObject turn=turn();if(turn!=null)mutate(conversationRoute()+"/stop",json("turn_id",turn.optString("id")),this::acceptSnapshot,()->{});return;}
-        if (!contextAvailable) return;
-        String question=editor.getText().toString().trim();JSONObject a=agent();if((question.isEmpty()&&files.length()==0)||a==null||!canAsk||!permissionReady()||BaseInputConnection.getComposingSpanStart(editor.getText())>=0)return;
+        if(running()&&delivery.isEmpty()){
+            if(canSupplement()&&!editor.getText().toString().trim().isEmpty())delivery="steer";
+            else{stop();return;}
+        }
+        if (!contextAvailable||recovering()||noTools()&&files.length()>0||running()&&(!canSupplement()||files.length()>0)||!running()&&!delivery.isEmpty()) return;
+        String question=editor.getText().toString().trim();JSONObject a=agent();if((question.isEmpty()&&files.length()==0)||a==null||!(chat==null?canAsk:canControl())||!running()&&!permissionReady()||BaseInputConnection.getComposingSpanStart(editor.getText())>=0)return;
         String document=scopeValue.equals("document")?path:"",version=revision,selectedModel=model;
-        Runnable sendQuestion = () -> mutate(conversationRoute()+"/messages",
-                json("question",question,"document",document,"revision",version,"model",selectedModel,"backend",backend,"reasoning_effort",effort,"permission_mode",permission,"files",files),
+        JSONObject input=json("question",question,"document",document,"revision",version,"backend",backend);
+        if(files.length()>0)NativeChatState.put(input,"files",files);
+        if(running())NativeChatState.put(input,"delivery",delivery);
+        else{
+            if(!selectedModel.isEmpty())NativeChatState.put(input,"model",selectedModel);
+            if(!effort.isEmpty())NativeChatState.put(input,"reasoning_effort",effort);
+            if(!noTools()&&!permission.isEmpty())NativeChatState.put(input,"permission_mode",permission);
+        }
+        Runnable sendQuestion = () -> mutate(conversationRoute()+"/messages", input,
                 answer->{files=new JSONArray();editor.setText("");renderFiles();acceptSnapshot(answer);},()->{});
         if (chat == null) mutate("conversations", json("backend", a.optString("backend")), value -> {
             acceptSnapshot(value);
@@ -265,6 +303,14 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
                 JSONObject turn = turns.optJSONObject(i); if (turn != null) count += renderTurn(parts, turn);
             }
         }
+        queuedQuestions.clear();
+        JSONArray queued=chat==null?null:chat.optJSONArray("queued_messages");
+        if(queued!=null)for(int i=0;i<queued.length();i++){
+            JSONObject message=queued.optJSONObject(i);if(message==null||message.optString("id").isEmpty())continue;
+            if(queuedQuestions.isEmpty())rows.use(chat.optString("id")+"/queue-heading","",()->ui.text(ui.t("Queued messages"),11,ui.muted));
+            QueuedQuestion question=(QueuedQuestion)rows.use(chat.optString("id")+"/queue/"+message.optString("id"),new JSONArray().put(message).put(running()),()->new QueuedQuestion(message));
+            queuedQuestions.add(question);count++;
+        }
         if (count == 0) rows.use("empty", "", () -> {
             LinearLayout panel = ui.column(); panel.setGravity(Gravity.CENTER); panel.setMinimumHeight(ui.dp(160));
             ImageView icon=ui.decorativeIcon("book_open",25);icon.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));panel.addView(icon);panel.addView(ui.space(10));
@@ -273,6 +319,49 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
             return panel;
         });
         rows.end(); withoutFocusHighlights(log); controls();
+    }
+    private JSONObject queuedMessage(String id){
+        JSONArray messages=chat==null?null:chat.optJSONArray("queued_messages");
+        if(messages!=null)for(int i=0;i<messages.length();i++){JSONObject message=messages.optJSONObject(i);if(message!=null&&id.equals(message.optString("id")))return message;}
+        return null;
+    }
+    private boolean queuedHasAttachments(JSONObject message){JSONArray attachments=message==null?null:message.optJSONArray("attachments");return attachments!=null&&attachments.length()>0;}
+    private void queueAction(String chatID,String id,String action){
+        if(closed||!shown||busy||chat==null||!chatID.equals(chat.optString("id"))||!canControl()||queuedMessage(id)==null)return;
+        if(action.equals("steer")&&(recovering()||running()&&(!canSupplement()||queuedHasAttachments(queuedMessage(id)))))return;
+        mutate(conversationRoute()+"/queue",json("id",id,"action",action),this::acceptSnapshot,()->{});
+    }
+    private final class QueuedQuestion extends LinearLayout {
+        final String chatID,id;
+        final Button send;
+        final NativeUi.IconButton delete;
+        QueuedQuestion(JSONObject message){
+            super(ui.context);setOrientation(VERTICAL);chatID=chat.optString("id");id=message.optString("id");
+            setTag(id);setPadding(0,ui.dp(8),0,ui.dp(8));
+            TextView body=ui.text(questionText(message.optString("message")),13,ui.text);body.setTextIsSelectable(true);ui.lineHeight(body,1.5f);
+            body.setPadding(ui.dp(12),ui.dp(9),ui.dp(12),ui.dp(9));body.setBackground(ui.shape(ui.sidebar,10,0));addView(body,new LinearLayout.LayoutParams(-1,-2));
+            JSONArray attachments=message.optJSONArray("attachments");
+            if(attachments!=null&&attachments.length()>0){List<String> names=new ArrayList<>();for(int i=0;i<attachments.length();i++)names.add(attachments.optString(i));addView(ui.text(ui.t("Attachments")+": "+String.join(", ",names),11,ui.muted));}
+            String failure=message.optString("send_error");
+            if(!failure.isEmpty()){
+                addView(new NativeDeliveryStatus(ui,"failed",null));
+                TextView detail=ui.text(ui.t(failure),12,ui.error);detail.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);addView(detail);
+            }
+            LinearLayout actions=ui.row();actions.setGravity(Gravity.END);
+            send=ui.quietButton(ui.t(running()?"Steer":"Send now"),()->queueAction(chatID,id,"steer"));ui.setButtonIcon(send,"corner_down_right",14,false);actions.addView(send);
+            delete=ui.icon("trash",15,ui.t("Delete queued message"),()->queueAction(chatID,id,"delete"));
+            LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(ui.dp(32),ui.dp(32));at.leftMargin=ui.dp(8);actions.addView(delete,at);addView(actions);
+        }
+        void controls(){
+            boolean writable=!closed&&shown&&!busy&&chat!=null&&chatID.equals(chat.optString("id"))&&canControl()&&queuedMessage(id)!=null;
+            boolean attached=running()&&queuedHasAttachments(queuedMessage(id));send.setVisibility(attached?GONE:VISIBLE);
+            send.setEnabled(writable&&!attached&&!recovering()&&(!running()||canSupplement()));delete.setEnabled(writable);
+        }
+    }
+    private String questionText(String text){
+        String marker="\n\n<app-context>\nWiki reader context: ";int context=text.lastIndexOf(marker);
+        if(text.startsWith("Wiki question:\n"))return text.substring("Wiki question:\n".length());
+        return text.startsWith("/wiki ask ")?text.substring(10,context<0?text.length():context):text;
     }
     private void author(LinearLayout row, boolean user) {
         TextView label=ui.text(user?ui.t("You"):"Wiki",10,ui.muted);
@@ -308,9 +397,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
     private View turnBody(JSONArray parts, JSONObject turn) {
         LinearLayout row = ui.column();
         for(NativeTurnExchange exchange:NativeTurnExchange.split(parts,0,parts.length())){
-            String text=NativeUserRow.text(parts,exchange.start,exchange.inputEnd);
-            String marker="\n\n<app-context>\nWiki reader context: ";int context=text.lastIndexOf(marker);
-            if(text.startsWith("/wiki ask "))text=text.substring(10,context<0?text.length():context);
+            String text=questionText(NativeUserRow.text(parts,exchange.start,exchange.inputEnd));
             List<NativeAttachmentCards.Item> files=sentFiles(parts,turn,exchange);
             if(!text.trim().isEmpty()||!files.isEmpty()){
                 author(row,true);
