@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -59,6 +60,30 @@ func TestAgentDelegationWaitRechecksLogin(t *testing.T) {
 	case next := <-f.runner.continued:
 		t.Fatalf("parent resumed after login revocation: %+v", next)
 	default:
+	}
+}
+
+func TestAgentDelegationWaitConfirmedTerminalNeedsNoRenewedGrant(t *testing.T) {
+	t.Parallel()
+	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
+	f.runner.continuationGate = make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := f.start(t, ctx)
+	child := waitDelegationSignal(t, f.runner.childStarted)
+	waitDelegationSignal(t, f.runner.parentReturned)
+	close(f.runner.childRelease)
+	waitDelegationSignal(t, f.runner.continued)
+	if f.a.turnRunning(child.ChatID) {
+		t.Fatal("continuation started before the child terminal callback")
+	}
+	// 终态已经通过生产查询交付；注销后不能为了清理已结束的任务延长旧授权。
+	if _, err := f.a.store.db.Exec(`DELETE FROM auth_sessions WHERE token_hash=?`, f.identity.TokenHash); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := waitDelegationSignal(t, done); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "cleanup is unconfirmed") {
+		t.Fatalf("confirmed terminal task required renewed cleanup authority: %v", err)
 	}
 }
 

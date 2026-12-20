@@ -1217,7 +1217,7 @@ final class NativeMeetingWindow extends Dialog {
         return false;
     }
     private static String agentLabel(String backend) {
-        return switch (backend) { case "codex" -> "Codex"; case "claude" -> "Claude Code"; default -> ""; };
+        return switch (backend) { case "codex" -> "Codex"; case "claude" -> "Claude Code"; case "deepseek-harness" -> "DeepSeek Harness"; default -> ""; };
     }
     private void transcript() {
         search = new EditText(ui.context); search.setSingleLine(); search.setTextSize(14);
@@ -1459,7 +1459,7 @@ final class NativeMeetingWindow extends Dialog {
                 if (!active()) return;
                 JSONArray agents = result.optJSONArray("agents");
                 if (agents == null) { showStatus(ui.t("meetings.loadNotesAgentsFailed"), true); return; }
-                JSONArray offered = eligibleNotesAgents(agents);
+                JSONArray offered = eligibleNotesAgents(agents, forDialogue);
                 if (offered.length() == 0) {
                     showStatus(ui.t(forDialogue ? "No agents available." : "meetings.noNotesAgents"), true);
                     return;
@@ -1490,7 +1490,7 @@ final class NativeMeetingWindow extends Dialog {
             else generateNotes(id, choice, retryChat);
         }
     }
-    private static JSONArray eligibleNotesAgents(JSONArray agents) {
+    private static JSONArray eligibleNotesAgents(JSONArray agents, boolean forDialogue) {
         JSONArray offered = new JSONArray();
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < agents.length(); i++) {
@@ -1501,6 +1501,12 @@ final class NativeMeetingWindow extends Dialog {
             // 旧服务端仅返回后端名称，不能将其当作确认可用的 CLI 默认模型。
             if (catalog == null) continue;
             JSONArray models = catalog.optJSONArray("models");
+            if ("deepseek-harness".equals(backend)) {
+                JSONObject workflows = agent.optJSONObject("workflows");
+                if (workflows == null || !"default".equals(workflows.optString("configuration"))
+                        || !Boolean.TRUE.equals(workflows.opt(forDialogue ? "dialogue" : "notes"))
+                        || !forDialogue && !Boolean.TRUE.equals(workflows.opt("sections")) || models == null || models.length() != 0) continue;
+            }
             if (models == null && !catalog.isNull("models")) continue;
             if (models != null && models.length() > 0) {
                 boolean hasModel = false;

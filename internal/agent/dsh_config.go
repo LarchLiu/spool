@@ -143,37 +143,48 @@ func (r *DSHRunner) Catalog(ctx context.Context) (chatmodel.CodexCatalog, error)
 	return result, nil
 }
 func (r *DSHRunner) ConfigCatalog(ctx context.Context, cwd string, draft ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error) {
+	options, _, err := r.ConfigCatalogWithDefaults(ctx, cwd, draft...)
+	return options, err
+}
+
+// ConfigCatalogWithDefaults 通过内部通道传递已验证的原生默认权限，
+// 不将其发布为公共候选值；它是准入依据，不是会话状态。
+func (r *DSHRunner) ConfigCatalogWithDefaults(ctx context.Context, cwd string, draft ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, string, error) {
 	if _, err := WorkingDirectory(cwd); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	h, release, err := r.acquire(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer release()
 	models, permissions, err := dshReadCatalogs(ctx, h.client)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	current := models.Default
 	if len(draft) > 0 {
 		if raw, ok := draft[0]["model"]; ok {
 			value, err := dshConfigString(raw)
 			if err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			var found bool
 			current, found = models.selection(value)
 			if !found {
-				return nil, errors.New("DSH model is unavailable")
+				return nil, "", errors.New("DSH model is unavailable")
 			}
 		}
 	}
 	options := models.options(permissions, current, permissions.DefaultPreset)
+	permission := ""
+	if permissions.DefaultPreset != "" && dshConfigAccepts(options, "permission", permissions.DefaultPreset) {
+		permission = permissions.DefaultPreset
+	}
 	for i := range options {
 		options[i].CurrentValue = nil
 	}
-	return options, nil
+	return options, permission, nil
 }
 
 func dshConfigString(raw json.RawMessage) (string, error) {

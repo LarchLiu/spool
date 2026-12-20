@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,7 +127,7 @@ func TestParentReviewHumanTakeoverRejectsLateAndForgedDecisions(t *testing.T) {
 	}
 }
 
-func TestParentReviewStoppingOrDisablingHandsOffWithoutStoppingChild(t *testing.T) {
+func TestParentReviewDisablingHandsOffAndStoppingCancelsOwnedChild(t *testing.T) {
 	t.Parallel()
 	for _, stop := range []bool{false, true} {
 		t.Run(map[bool]string{false: "disable", true: "stop"}[stop], func(t *testing.T) {
@@ -147,9 +148,25 @@ func TestParentReviewStoppingOrDisablingHandsOffWithoutStoppingChild(t *testing.
 			f.a.liveMu.Unlock()
 			if stop {
 				cancel()
-				if err := waitDelegationSignal(t, done); err != context.Canceled {
+				if err := waitDelegationSignal(t, done); !errors.Is(err, context.Canceled) {
 					t.Fatalf("parent stop: %v", err)
 				}
+				// 父 Stop 必须等待本回合实际准入的 child 终止，不能留下旧审批。
+				if f.a.turnRunning(child.ChatID) {
+					t.Fatal("parent stop returned before its owned child ended")
+				}
+				finished, ok := f.a.store.runtimeTurn(child.ChatID)
+				if !ok || finished.ID != child.TurnID || finished.Status != chatmodel.StatusStopped || finished.PendingApproval != nil {
+					t.Fatalf("stopped child retained native approval: %+v", finished)
+				}
+				body, err := f.a.remoteAgentAuthorized(t.Context(), f.identity, f.chat.ID, "", remoteAgentOperation{Server: localAgentServer,
+					federationAgentPayload: federationAgentPayload{Operation: "task", TaskID: f.runner.tasks[0].ID}}, nil)
+				var task remoteAgentTask
+				if err != nil || json.Unmarshal(body, &task) != nil || task.Status != "stopped" || task.TurnID != child.TurnID {
+					t.Fatalf("child stop receipt was not confirmed: %s %v", body, err)
+				}
+				f.a.turns.Wait()
+				return
 			} else {
 				if err := f.a.store.SaveDelegationPreferences(f.identity.User.ID, DelegationPreferences{}); err != nil {
 					t.Fatal(err)
@@ -169,10 +186,8 @@ func TestParentReviewStoppingOrDisablingHandsOffWithoutStoppingChild(t *testing.
 			}
 			close(f.runner.childRelease)
 			close(f.runner.continuationGate)
-			if !stop {
-				if err := waitDelegationSignal(t, done); err != nil {
-					t.Fatal(err)
-				}
+			if err := waitDelegationSignal(t, done); err != nil {
+				t.Fatal(err)
 			}
 			f.a.turns.Wait()
 		})

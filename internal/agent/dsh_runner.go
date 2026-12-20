@@ -41,18 +41,19 @@ type DSHRunner struct {
 	commandClock         uint64
 }
 type dshChat struct {
-	run        *dshActiveRun
-	state      chatmodel.AgentState
-	session    string
-	busy       bool
-	mcpMounted bool
-	cancel     context.CancelFunc
-	done       chan struct{}
-	approve    chatmodel.ApprovalHandler
-	turnCtx    context.Context
-	cleanupErr error
-	library    *agentLibrary
-	request    AgentRequest
+	run           *dshActiveRun
+	state         chatmodel.AgentState
+	session       string
+	policyAttempt *dshPolicyAttempt // 只记录本次 reservation 的 prepare 身份，不沿用旧 session。
+	busy          bool
+	mcpMounted    bool
+	cancel        context.CancelFunc
+	done          chan struct{}
+	approve       chatmodel.ApprovalHandler
+	turnCtx       context.Context
+	cleanupErr    error
+	library       *agentLibrary
+	request       AgentRequest
 }
 
 func NewDSHRunner() *DSHRunner {
@@ -288,6 +289,12 @@ func (r *DSHRunner) Close() error {
 	r.commandCatalog = nil
 	r.clearStaleChildrenLocked(nil)
 	cleanupErr := r.cleanupErr
+	for _, chat := range r.chats {
+		if errors.Is(chat.cleanupErr, errDSHEphemeralCleanupUnverified) {
+			// 独立内存进程不是共享 Host 的子 scope；其未确认清理必须保留。
+			cleanupErr = errors.Join(cleanupErr, chat.cleanupErr)
+		}
+	}
 	r.mu.Unlock()
 	if h != nil {
 		hostErr := h.Close()
@@ -351,8 +358,8 @@ func validateDSHRequest(q AgentRequest) error {
 	if q.Backend != chatmodel.BackendDSH || !chatmodel.ValidID(q.ChatID) {
 		return errors.New("invalid DSH chat")
 	}
-	if q.StageReadOnly || q.SummaryOnly || q.NotesOnly || q.ReapAfterTurn || q.SystemPrompt != "" || q.MeetingReceiver != "" || len(q.WritableDirectories) > 0 {
-		return errors.New("DSH does not support this input or isolation requirement")
+	if err := validateDSHPolicy(q); err != nil {
+		return err
 	}
 	if q.MCP != nil {
 		if _, err := buildDSHCodeModeMCPSpec(q.MCP); err != nil {
@@ -411,6 +418,7 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 			return nil, nil, nil, errors.New("DSH session MCP bridge operation is in progress")
 		}
 	}
+	chat.policyAttempt = nil
 	callCtx, cancel := context.WithCancel(ctx)
 	chat.busy = true
 	chat.cancel = cancel
@@ -434,6 +442,7 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 		}
 		chat.approve = nil
 		chat.request = AgentRequest{}
+		chat.policyAttempt = nil
 		chat.turnCtx = nil
 		chat.run = nil
 		close(chat.done)
@@ -480,7 +489,25 @@ func (r *DSHRunner) activateSession(ctx context.Context, q AgentRequest, chat *d
 		id = chat.session
 		r.mu.Unlock()
 	}
-	if id == "" {
+	if dshNeedsPolicy(q) {
+		r.mu.Lock()
+		host := r.host
+		r.mu.Unlock()
+		if host == nil || host.client != c {
+			return nil, empty, errors.New("DSH workflow Host generation is unavailable")
+		}
+		id, err = host.preparePolicy(ctx, q, id, cwd)
+		if id != "" {
+			r.mu.Lock()
+			chat.policyAttempt = &dshPolicyAttempt{sessionID: id, lease: dshPolicyLease(q)}
+			r.mu.Unlock()
+		}
+		if err != nil {
+			// 响应丢失也按尝试身份确认释放，不绑定未确认的会话；
+			// Prepare/Configure 等非 Run 调用也必须保留失败清理的门控。
+			return nil, empty, errors.Join(err, r.releasePolicyAttempt(host, q, chat))
+		}
+	} else if id == "" {
 		var created struct {
 			SessionID string `json:"sessionId"`
 		}
@@ -988,11 +1015,21 @@ func startDSHFollowReader(stream *dshStream, observers ...func(dshFollowIncoming
 }
 
 func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEvent) error) (result AgentResult, runErr error) {
+	if dshNeedsPolicy(q) && dshPolicyLease(q) == "" {
+		q.InputID = chatmodel.NewID()
+	}
 	chat, ctx, release, err := r.reserve(ctx, q)
 	if err != nil {
 		return result, err
 	}
 	defer release()
+	if dshNeedsMemory(q) {
+		result, runErr = r.runDSHEphemeral(ctx, q, emit)
+		if errors.Is(runErr, errDSHEphemeralCleanupUnverified) {
+			r.markPolicyCleanup(chat, runErr)
+		}
+		return result, runErr
+	}
 	uploads, err := readDSHAttachments(q)
 	if err != nil {
 		return result, err
@@ -1003,6 +1040,12 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	}
 	defer unref()
 	c := h.client
+	if dshNeedsPolicy(q) {
+		defer func() {
+			runErr = errors.Join(runErr, r.releasePolicyAttempt(h, q, chat))
+			result.AgentState = r.Snapshot(q.ChatID)
+		}()
+	}
 	stream, opening, err := r.prepare(ctx, q, chat, c)
 	if err != nil {
 		result.AgentState = r.Snapshot(q.ChatID)
@@ -1111,10 +1154,14 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	hostPlanning := newDSHHostPlanning(q, opening.Cursor, permPlan, nativePlanMode)
 	defer hostPlanning.close()
 
-	requestID := "spool-" + q.TurnID
-	if q.TurnID == "" {
-		requestID = "spool-" + chatmodel.NewID()
+	inputID := q.InputID
+	if inputID == "" {
+		inputID = q.TurnID
 	}
+	if inputID == "" {
+		inputID = chatmodel.NewID()
+	}
+	requestID := "spool-" + inputID
 	var run *dshActiveRun
 	if goalWork != nil {
 		run = newDSHGoalRun(q, c, ctx, id)

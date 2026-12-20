@@ -15,10 +15,19 @@ import (
 
 type agentDelegationWaitKey struct{}
 
+type agentDelegationOwnedTask struct {
+	grant    agentMCPGrant
+	turn     string
+	terminal bool
+}
+
 type agentDelegationWait struct {
 	mu       sync.Mutex
 	pending  map[agentTaskPeerRef]agentMCPGrant
 	reviewed map[agentTaskPeerRef]string
+	// 交付终态只删除 pending；所有权必须保留至父回合真正结束。
+	owned  map[agentTaskPeerRef]agentDelegationOwnedTask
+	frozen bool
 }
 
 func (s *agentDelegationWait) observe(grant agentMCPGrant, operation remoteAgentOperation, body json.RawMessage) {
@@ -32,12 +41,40 @@ func (s *agentDelegationWait) observe(grant agentMCPGrant, operation remoteAgent
 	ref := agentTaskPeerRef{Server: operation.Server, TaskID: task.ID}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if operation.Operation == "delegate" {
+	if operation.Operation == "delegate" && !s.frozen {
 		if s.pending == nil {
 			s.pending = make(map[agentTaskPeerRef]agentMCPGrant)
 		}
 		s.pending[ref] = grant
+		if s.owned == nil {
+			s.owned = make(map[agentTaskPeerRef]agentDelegationOwnedTask)
+		}
+		if _, exists := s.owned[ref]; !exists {
+			s.owned[ref] = agentDelegationOwnedTask{grant: grant, turn: task.TurnID}
+		}
 	}
+	s.recordTaskLocked(ref, task.TurnID, task.Status)
+}
+
+func (s *agentDelegationWait) recordTaskLocked(ref agentTaskPeerRef, turn, status string) {
+	owner, exists := s.owned[ref]
+	if !exists || s.frozen || owner.turn != "" && owner.turn != turn {
+		return
+	}
+	if owner.turn == "" {
+		owner.turn = turn
+	}
+	owner.terminal = delegationTaskTerminal(status)
+	s.owned[ref] = owner
+}
+
+func (s *agentDelegationWait) recordTask(ref agentTaskPeerRef, task remoteAgentTask) {
+	if task.ID != ref.TaskID {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recordTaskLocked(ref, task.TurnID, task.Status)
 }
 
 func (s *agentDelegationWait) needsReview(ref agentTaskPeerRef, task remoteAgentTask) bool {
@@ -102,6 +139,9 @@ func (a *App) awaitAgentDelegationBatch(ctx context.Context, state *agentDelegat
 					wait = 1
 				}
 				task, err := a.queryAgentDelegation(queryCtx, ref, grant, wait)
+				if err == nil {
+					state.recordTask(ref, task)
+				}
 				responses <- response{ref: ref, task: task, err: err}
 			})
 		}
@@ -165,6 +205,7 @@ func (a *App) awaitAgentDelegationBatch(ctx context.Context, state *agentDelegat
 		if err != nil {
 			return nil, fmt.Errorf("Could not read delegated task %s before continuation: %w", ref.TaskID, err)
 		}
+		state.recordTask(ref, task)
 		if delegationTaskPending(task.Status) && !state.needsReview(ref, task) {
 			continue
 		}
@@ -205,12 +246,18 @@ func (a *App) queryAgentDelegation(ctx context.Context, ref agentTaskPeerRef, gr
 	return task, err
 }
 
-func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (combined agent.AgentResult, runErr error) {
 	state, _ := ctx.Value(agentDelegationWaitKey{}).(*agentDelegationWait)
 	if state != nil {
-		defer a.handoffRemainingReviews(state, request.Backend)
+		defer func() {
+			if runErr != nil || ctx.Err() != nil {
+				runErr = errors.Join(runErr, ctx.Err(), a.stopOwnedAgentDelegations(state))
+			} else {
+				state.freezeOwned()
+			}
+			a.handoffRemainingReviews(state, request.Backend)
+		}()
 	}
-	var combined agent.AgentResult
 	for round := 0; ; round++ {
 		forward := emit
 		if round > 0 && emit != nil {
@@ -226,11 +273,15 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 		if round == 0 {
 			combined = result
 		} else {
-			combined.Text += result.Text
-			combined.Parts = append(combined.Parts, result.Parts...)
+			if request.Backend == chatmodel.BackendDSH {
+				mergeDSHDelegationResult(&combined, result)
+			} else {
+				combined.Text += result.Text
+				combined.Parts = append(combined.Parts, result.Parts...)
+				combined.PartsFinal = false
+			}
 			combined.Activities = append(combined.Activities, result.Activities...)
 			combined.Steered += 1 + result.Steered
-			combined.PartsFinal = false
 			if result.SessionID != "" {
 				combined.SessionID = result.SessionID
 			}
@@ -278,6 +329,7 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 		if err != nil {
 			return combined, err
 		}
+		request.InputID = inputID
 		if err := a.appendDelegationContinuation(ctx, request, inputID); err != nil {
 			return combined, err
 		}
@@ -299,6 +351,10 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 			identity, _ := ctx.Value(agentIdentityKey{}).(authIdentity)
 			request.ConfigDefaults = saved
 			request.ReconcileConfig = a.acpConfigReconciler(identity, current, saved, nil)
+		} else if request.Backend == chatmodel.BackendDSH {
+			// DSH 续接沿用已验证的动态配置，不重新注入旧 CLI permission 参数。
+			request.NativeSessionPath = ""
+			request.Model, request.ReasoningEffort, request.PermissionMode = "", "", ""
 		} else {
 			request.NativeSessionPath = current.NativeSessionPath
 			if combined.PermissionMode != "" {

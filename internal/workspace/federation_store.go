@@ -95,6 +95,11 @@ CREATE TABLE IF NOT EXISTS federation_agent_calls(
  user_id TEXT NOT NULL REFERENCES users(id),origin_chat TEXT NOT NULL,peer_id TEXT NOT NULL,request_id TEXT NOT NULL,
  body TEXT NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(user_id,peer_id,request_id)
 );
+CREATE TABLE IF NOT EXISTS federation_agent_admissions(
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,peer_id TEXT NOT NULL,
+ request_id TEXT NOT NULL,origin_chat TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ peer_generation TEXT NOT NULL,fingerprint TEXT NOT NULL,PRIMARY KEY(user_id,peer_id,request_id)
+);
 CREATE INDEX IF NOT EXISTS federation_agent_calls_recent ON federation_agent_calls(user_id,origin_chat,updated_at,peer_id,request_id);
 CREATE INDEX IF NOT EXISTS federation_agent_calls_local_recent ON federation_agent_calls(user_id,origin_chat,updated_at,request_id) WHERE peer_id='local';
 `

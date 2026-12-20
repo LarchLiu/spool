@@ -161,6 +161,15 @@ func (r *Runner) DSHConfigCatalog(ctx context.Context, cwd string, settings ...c
 	}
 	return r.DSH.ConfigCatalog(ctx, cwd, settings...)
 }
+
+// DSHConfigCatalogWithDefaults 提供内部委派准入通道；
+// 公共配置目录仍不包含已确认的会话值。
+func (r *Runner) DSHConfigCatalogWithDefaults(ctx context.Context, cwd string, settings ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, string, error) {
+	if r.DSH == nil {
+		return nil, "", errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.ConfigCatalogWithDefaults(ctx, cwd, settings...)
+}
 func (r *Runner) DSHCatalog(ctx context.Context) (chatmodel.CodexCatalog, error) {
 	if r.DSH == nil {
 		return chatmodel.CodexCatalog{}, errors.New("DSH adapter is unavailable")

@@ -1020,10 +1020,12 @@ public class NativeMeetingTest {
                 idle(0);
                 assertText(dialog.body, ui.t("meetings.notesConfirm"));
                 var codex = modelOption(dialog, "Codex model");
-                var claude = modelOption(dialog, "Claude model");
-                assertFalse(codex.isSelected()); assertFalse(claude.isSelected()); assertFalse(confirm.isEnabled());
+                assertFalse(codex.isSelected()); assertFalse(confirm.isEnabled());
                 assertNull(find(dialog.body, v -> v instanceof NativeReasoningSlider));
                 assertNull(find(dialog.body, v -> ui.t("CLI default").equals(v.getContentDescription())));
+                modelOption(dialog, "Claude").performClick();
+                var claude = modelOption(dialog, "Claude model");
+                assertFalse(claude.isSelected()); assertFalse(confirm.isEnabled());
                 assertTrue(claude.performClick());
                 assertText(dialog.body, ui.t("meetings.notesSendTo", "agent", "Claude Code"));
                 assertNotNull(find(dialog.body, v -> v instanceof TextView text
@@ -1061,6 +1063,112 @@ public class NativeMeetingTest {
                 layoutMeeting(root, 360); idle(250);
                 ProjectPluginScreenshots.capture(root, "meetings-ui", "android-notes-360");
                 assertEquals(1, api.posts);
+            } finally { window.dismiss(); }
+        }
+    }
+
+    @Test @Config(sdk = {26, 35})
+    public void verifiedDSHMeetingNotesUseAnExplicitNativeDefault() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new NotesApi("codex", "deepseek-harness");
+            var window = notesWindow(ui, api);
+            try {
+                View root = window.getWindow().getDecorView();
+                assertText(root, ui.t("meetings.notes")).performClick();
+                String generate = ui.t("meetings.generateNotes");
+                assertText(root, generate).performClick(); idle(0);
+                NativeDialog dialog = latestNotesDialog();
+                View confirm = assertText(dialog.actions, generate);
+                assertFalse(confirm.isEnabled());
+                modelOption(dialog, "Codex").performClick();
+                modelOption(dialog, "Codex model");
+                modelOption(dialog, "DeepSeek Harness").performClick();
+                View defaultOption = modelOption(dialog, ui.t("Default"));
+                assertFalse(defaultOption.isSelected());
+                assertNull(find(dialog.body, view -> view instanceof NativeReasoningSlider));
+                assertTrue(defaultOption.performClick());
+                assertText(dialog.body, ui.t("meetings.notesSendTo", "agent", "DeepSeek Harness"));
+                assertTrue(confirm.isEnabled());
+                assertEquals(0, api.posts);
+                confirm.performClick(); idle(0);
+                assertEquals(1, api.posts);
+                assertEquals("deepseek-harness", api.backend);
+                assertEquals("", api.model);
+                assertEquals("", api.effort);
+                assertText(root, ui.t("meetings.notesGeneratedBy", "agent", "DeepSeek Harness"));
+            } finally { window.dismiss(); }
+        }
+    }
+
+    @Test @Config(sdk = {26, 35})
+    public void unverifiedDSHMeetingRowsStayHiddenWithoutChangingLegacySelection() throws Exception {
+        for (int scenario = 0; scenario < 6; scenario++) {
+            try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+                var ui = new NativeUi(controller.get(), false, "en");
+                var api = new NotesApi("codex", "deepseek-harness");
+                switch (scenario) {
+                    case 0 -> api.dshPreflight = false;
+                    case 1 -> api.dshNotes = false;
+                    case 2 -> api.dshSections = false;
+                    case 3 -> api.dshConfiguration = "dynamic";
+                    case 4 -> api.dshStaticModel = true;
+                    case 5 -> { api.dshNotes = false; api.dshSections = false; api.dshDialogue = true; }
+                    default -> throw new AssertionError(scenario);
+                }
+                var window = notesWindow(ui, api);
+                try {
+                    View root = window.getWindow().getDecorView();
+                    assertText(root, ui.t("meetings.notes")).performClick();
+                    String generate = ui.t("meetings.generateNotes");
+                    assertText(root, generate).performClick(); idle(0);
+                    NativeDialog dialog = latestNotesDialog();
+                    View confirm = assertText(dialog.actions, generate);
+                    assertFalse(confirm.isEnabled());
+                    assertNull("Unexpected DSH row in scenario " + scenario,
+                            find(dialog.body, view -> "agent-tab:deepseek-harness".equals(view.getTag())));
+                    assertTrue(modelOption(dialog, "Codex model").performClick());
+                    assertTrue(confirm.isEnabled());
+                    assertEquals(0, api.posts);
+                } finally { window.dismiss(); }
+            }
+        }
+    }
+
+    @Test @Config(sdk = {26, 35})
+    public void dialogueOnlyDSHPreflightUsesTheExistingDialogueDefaultRequest() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new DialogueApi();
+            api.notesAgents = new NotesApi("deepseek-harness");
+            api.notesAgents.dshNotes = api.notesAgents.dshSections = false;
+            var auth = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "mock-token", "en");
+            var window = new NativeMeetingWindow(ui, project, NativeMeetingCapture.get(controller.get()), "Project", () -> auth,
+                    Runnable::run, (title, failed) -> fail("Unexpected capture start"), id -> fail("Unexpected chat"), "meeting",
+                    (login, scope) -> api);
+            window.show();
+            try {
+                idle(0);
+                View root = window.getWindow().getDecorView();
+                assertText(root, ui.t("meetings.dialogue")).performClick(); idle(0);
+                String generate = ui.t("meetings.dialogueGenerate");
+                assertText(root, generate).performClick(); idle(0);
+                NativeDialog dialog = latestNotesDialog();
+                View confirm = assertText(dialog.actions, generate);
+                assertFalse(confirm.isEnabled());
+                modelOption(dialog, "DeepSeek Harness");
+                assertTrue(modelOption(dialog, ui.t("Default")).performClick());
+                assertNull(find(dialog.body, view -> view instanceof NativeReasoningSlider));
+                assertText(dialog.body, ui.t("meetings.dialogueSendTo", "agent", "DeepSeek Harness"));
+                assertTrue(confirm.isEnabled());
+                confirm.performClick(); idle(0);
+                assertEquals(1, api.generations);
+                assertEquals(5, api.generation.length());
+                assertEquals("deepseek-harness", api.generation.getString("backend"));
+                assertEquals("", api.generation.getString("model"));
+                assertEquals("", api.generation.getString("reasoning_effort"));
+                assertEquals(2, api.generation.getInt("speaker_count"));
+                assertFalse(api.generation.has("config_options"));
             } finally { window.dismiss(); }
         }
     }
@@ -1374,6 +1482,7 @@ public class NativeMeetingTest {
         int revision = 1, generations, nameEdits, detectedSpeakerCount;
         long duration = 6_000, maxDuration = 60 * 60_000L;
         boolean reviewUnavailable;
+        NotesApi notesAgents = new NotesApi("codex");
         JSONObject generation;
         JSONArray names = new JSONArray();
         final List<Long> reads = new ArrayList<>(), audio = new ArrayList<>();
@@ -1392,7 +1501,7 @@ public class NativeMeetingTest {
                         .put("speakers", new JSONObject().put("historic", "Historic name"))
                         .put("segments", new JSONArray().put(new JSONObject().put("id", "original").put("speaker", "historic")
                                 .put("text", "Original transcript").put("start_ms", 0).put("end_ms", 1_000)));
-                case "notes-agents" -> new NotesApi("codex").request(id, action, body);
+                case "notes-agents" -> notesAgents.request(id, action, body);
                 case "generate-dialogue" -> {
                     generation = body; generations++; names = body.getJSONArray("speaker_names"); status = "pending";
                     yield new JSONObject().put("status", status);
@@ -1490,6 +1599,8 @@ public class NativeMeetingTest {
         int posts;
         String backend = "", model = "", effort = "";
         boolean reject, retry, discoveryFails, legacy, emptyCatalog;
+        boolean dshPreflight = true, dshNotes = true, dshSections = true, dshDialogue = true, dshStaticModel;
+        String dshConfiguration = "default";
         boolean canManage = true;
         NotesApi(String... agents) { this.agents = List.of(agents); }
         NativeMeetingApi open() {
@@ -1518,11 +1629,14 @@ public class NativeMeetingTest {
                         JSONObject option = new JSONObject().put("backend", agent);
                         if (!legacy) {
                             JSONArray models = new JSONArray();
-                            if (!emptyCatalog) models.put(new JSONObject().put("model", agent + "-model")
+                            if (!emptyCatalog && (!agent.equals("deepseek-harness") || dshStaticModel)) models.put(new JSONObject().put("model", agent + "-model")
                                     .put("displayName", agent.equals("codex") ? "Codex model" : "Claude model")
                                     .put("supportedReasoningEfforts", new JSONArray().put(new JSONObject().put("reasoningEffort", "low"))
                                             .put(new JSONObject().put("reasoningEffort", "high"))));
                             option.put("enabled", true).put("installed", true).put("catalog", new JSONObject().put("models", models));
+                            if (agent.equals("deepseek-harness") && dshPreflight)
+                                option.put("workflows", new JSONObject().put("notes", dshNotes).put("sections", dshSections)
+                                        .put("dialogue", dshDialogue).put("configuration", dshConfiguration));
                         }
                         options.put(option);
                     }

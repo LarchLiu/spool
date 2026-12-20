@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -30,7 +31,29 @@ import {
 import { chooseModel, type ModelSelection } from "./model-selection";
 import { MarkdownMessage } from "./markdown-message";
 import type { MessageKey, Translator } from "./i18n";
-import type { Agent, Chat, Project, RemoteCallGroupMetadata } from "./types";
+import type { Agent, AgentConfigCatalog, AgentConfigSelection, Chat, Project, RemoteCallGroupMetadata } from "./types";
+import { useAgentConfig, type AgentConfigRequest } from "./use-agent-config";
+import { isAgentConfigCatalog, optionalAgentConfigOptions } from "./agent-config";
+
+const dshBackend = "deepseek-harness";
+type DSHDelegationProbe = {
+  backend: typeof dshBackend;
+  schema_version: number;
+  peer_generation: string;
+  capabilities: { dynamic_config: boolean; delegation: boolean; config_dependencies: boolean };
+};
+type RemoteConfigCatalog = AgentConfigCatalog & Pick<DSHDelegationProbe, "capabilities" | "peer_generation"> & {
+  dependencies: Record<string, string | boolean>;
+};
+function validProbe(value: DSHDelegationProbe) {
+  return value?.backend === dshBackend && value.schema_version === 1 && !!value.peer_generation &&
+    value.capabilities?.dynamic_config === true && value.capabilities.delegation === true && value.capabilities.config_dependencies === true;
+}
+const configKey = (values: Record<string, string | boolean>) =>
+  JSON.stringify(Object.fromEntries(Object.entries(values).sort(([a], [b]) => a.localeCompare(b))));
+export function remoteConfigOptions(values: Record<string, string | boolean>) {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => typeof value === "boolean" || typeof value === "string" && value !== ""));
+}
 
 type Server = {
   id: string;
@@ -49,6 +72,7 @@ export type RemoteTask = {
   agent: Chat["backend"];
   model?: string;
   reasoning_effort?: string;
+  config_options?: Record<string, string | boolean>;
   status: string;
   text?: string;
   progress?: string;
@@ -134,14 +158,18 @@ export function useRemoteAgents({
   // loss of composer access or a failed refresh so known server names remain available.
   const [directory, setDirectory] = useState<{
     account: string;
+    scope: string;
     servers: Server[];
   }>();
-  const serversLoaded = !!account && directory?.account === account;
+  const serversLoaded = !!account && directory?.account === account && directory.scope === scope;
   const servers = serversLoaded && directory ? directory.servers : noServers;
   const [menuServer, setMenuServer] = useState<Server>();
   const [projects, setProjects] = useState<Project[]>([]);
   const [target, setTarget] = useState<RemoteTarget>();
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [probe, setProbe] = useState<DSHDelegationProbe>();
+  const [configSelection, setConfigSelection] = useState<AgentConfigSelection>();
+  const [resumeConfig, setResumeConfig] = useState<Record<string, string | boolean>>();
   const [selection, setSelection] = useState<ModelSelection>({
     backend: "codex",
     model: "",
@@ -210,6 +238,9 @@ export function useRemoteAgents({
       lifetime.current = new AbortController();
       setTarget(undefined);
       setAgents([]);
+      setProbe(undefined);
+      setConfigSelection(undefined);
+      setResumeConfig(undefined);
       liveCalls.current.clear();
       publishCalls();
       setBusy(false);
@@ -225,6 +256,9 @@ export function useRemoteAgents({
     lifetime.current = new AbortController();
     liveCalls.current.clear();
     publishCalls();
+    setProbe(undefined);
+    setConfigSelection(undefined);
+    setResumeConfig(undefined);
     retry.current = undefined;
     setBusy(false);
   }, [enabled]);
@@ -238,12 +272,13 @@ export function useRemoteAgents({
         if (!controller.signal.aborted)
           setDirectory({
             account,
+            scope,
             servers: value.filter((server) => server.id !== localDestination),
           });
       })
       .catch(fail);
     return () => controller.abort();
-  }, [enabled, account, focused && query !== null]);
+  }, [enabled, account, scope, focused && query !== null]);
   const rows = (menuServer ? projects : servers).filter((item) =>
     `${item.name} ${"summary" in item ? item.summary?.text : ""}`
       .toLocaleLowerCase()
@@ -284,33 +319,77 @@ export function useRemoteAgents({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [open, menuServer?.id]);
+  }, [open, account, originChat, scope, menuServer?.id]);
   useEffect(() => {
     setAgents([]);
-    if (!target) return;
+    setProbe(undefined);
+    if (!enabled || !target) return;
     const controller = new AbortController();
-    void operation<Agent[]>(
-      "agents",
-      { server: target.server.id, project: target.project.id },
-      controller.signal,
-    )
-      .then((value) => {
-        if (controller.signal.aborted) return;
-        setAgents(value);
-        const first = value.find((item) => item.installed && item.enabled);
-        if (first && !target.conversation)
-          setSelection(
-            chooseModel(
-              first,
-              first.catalog.defaultModel ||
-                first.catalog.models[0]?.model ||
-                "",
-            ),
-          );
-      })
-      .catch(fail);
+    const fields = { server: target.server.id, project: target.project.id };
+    let discovered = false;
+    const publish = (value: Agent[]) => {
+      if (controller.signal.aborted) return;
+      setAgents(value);
+      const first = value.find((item) => item.installed && item.enabled);
+      const keepSelection = discovered;
+      discovered = true;
+      if (first && !target.conversation)
+        setSelection(previous => keepSelection && value.some(item => item.backend === previous.backend && item.enabled && item.installed)
+          ? previous : first.backend === dshBackend ? { backend: dshBackend, model: "", effort: "" }
+          : chooseModel(first, first.catalog.defaultModel || first.catalog.models[0]?.model || ""));
+    };
+    // Legacy discovery never receives extension fields. A failed probe hides only
+    // DSH, and is not an affirmative capability answer or a delegation receipt.
+    void operation<Agent[]>("agents", fields, controller.signal).then(value => {
+      publish(value.filter(item => item.backend !== dshBackend));
+      return operation<DSHDelegationProbe>("dsh-delegation", { server: fields.server }, controller.signal);
+    }).then(value => {
+      if (!validProbe(value)) throw new Error("Invalid DSH delegation capabilities");
+      if (controller.signal.aborted) return;
+      setProbe(value);
+      return operation<Agent[]>("agents-dynamic", fields, controller.signal).then(publish);
+    }).catch(error => { if (!controller.signal.aborted) fail(error); });
     return () => controller.abort();
-  }, [target?.server.id, target?.project.id, !!target?.conversation]);
+  }, [enabled, account, originChat, scope, target?.server.id, target?.project.id]);
+  const chosen = agents.find((item) => item.backend === selection.backend);
+  const configRequest = useCallback<AgentConfigRequest>(async <T,>(path: string, _body?: unknown, signal?: AbortSignal) => {
+    if (!enabled || !target || !probe || !validProbe(probe) || !path.startsWith("/agents/config?"))
+      throw new Error("DSH configuration is not negotiated");
+    const params = new URLSearchParams(path.slice(path.indexOf("?") + 1));
+    if (params.get("backend") !== dshBackend || params.get("project_id") !== target.project.id)
+      throw new Error("Remote configuration target changed");
+    const values = JSON.parse(params.get("config_options") || "{}") as Record<string, string | boolean>;
+    const catalog = await api<RemoteConfigCatalog>("/federation/agents", {
+      operation: "config", server: target.server.id, project: target.project.id, agent: dshBackend,
+      ...(originChat ? { origin_chat: originChat } : {}),
+      ...(target.conversation ? { conversation_id: target.conversation } : {}),
+      ...(Object.keys(values).length ? { config_options: values } : {}),
+    }, signal);
+    if (!isAgentConfigCatalog(catalog) || !catalog.scope || catalog.peer_generation !== probe.peer_generation ||
+      catalog.capabilities?.dynamic_config !== true || catalog.capabilities.delegation !== true ||
+      catalog.capabilities.config_dependencies !== true || !catalog.dependencies || configKey(catalog.dependencies) !== configKey(values))
+      throw new Error("Remote configuration capabilities or dependencies changed");
+    return catalog as T;
+  }, [enabled, account, originChat, scope, target?.server.id, target?.project.id, target?.conversation, probe]);
+  const config = useAgentConfig({
+    scope: JSON.stringify([account, originChat, scope, target?.server.id, probe?.peer_generation]),
+    executionScope: target?.conversation || "", projectID: target?.project.id || "", chatID: "",
+    backend: selection.backend, enabled: enabled && !!target && !!probe && !!chosen?.enabled && !!chosen?.installed && !disabled && !busy,
+    previewEnabled: enabled && !!target && !!probe && !disabled && !busy,
+    agent: chosen, selection: configSelection, catalogDependencies: true, request: configRequest,
+    onDraft: value => {
+      if (!value) { setConfigSelection(undefined); return; }
+      const values = remoteConfigOptions(value.values);
+      setConfigSelection(Object.keys(values).length ? configKey(values) === configKey(value.values) ? value : { ...value, values } : undefined);
+    }, onState: () => {},
+  });
+  // Continuation receipts are restored only after this exact target's catalog
+  // validates them. They never enter a different server/account/parent draft.
+  useEffect(() => {
+    if (!resumeConfig || !config.catalog || config.catalog.source === "unavailable" || config.error || config.loading) return;
+    setConfigSelection({ backend: dshBackend, scope: config.draftScope, values: resumeConfig });
+    setResumeConfig(undefined);
+  }, [resumeConfig, config.catalog, config.draftScope, config.error, config.loading]);
   useLayoutEffect(() => {
     if (!enabled || !originChat) return;
     const controller = new AbortController();
@@ -474,6 +553,8 @@ export function useRemoteAgents({
       onDraft(draft.replace(/@[^\s]*$/, "@"));
     } else {
       if (!item.can_create) return;
+      setConfigSelection(undefined);
+      setResumeConfig(undefined);
       setTarget({ server: menuServer, project: item as Project });
       onDraft(consumeRemoteMention(draft));
       setMenuServer(undefined);
@@ -523,13 +604,15 @@ export function useRemoteAgents({
   };
   const send = async (message: string, origin = originChat) => {
     if (!target) throw new Error("No remote target selected");
-    if (!target.project.can_create) throw new Error("Read-only");
+    if (!enabled || disabled || !target.project.can_create) throw new Error("Read-only");
+    if (selection.backend === dshBackend && (!probe || !config.catalog || config.source === "unavailable" || config.loading || config.error || config.selectionPending || config.invalidDraftIDs.length || resumeConfig))
+      throw new Error("DSH configuration is not ready");
     const fields = {
       server: target.server.id,
       project: target.project.id,
       agent: selection.backend,
-      model: selection.model,
-      reasoning_effort: selection.effort,
+      ...(selection.backend === dshBackend ? optionalAgentConfigOptions(dshBackend, config.resolveSelection(configSelection).selection)
+        : { model: selection.model, reasoning_effort: selection.effort }),
       conversation_id: target.conversation ?? "",
       message,
       origin_chat: origin,
@@ -552,6 +635,8 @@ export function useRemoteAgents({
         request_id: receipt.id,
         wait_seconds: 1,
       });
+      if (!task?.task_id || !task.conversation_id || !task.status)
+        throw new Error("Invalid remote delegation receipt");
       if (!signal.aborted && current.current === source) {
         const call = {
           server: receipt.server,
@@ -570,6 +655,7 @@ export function useRemoteAgents({
         const entry = liveCalls.current.get(id);
         if (!receipt.observed || (entry && actionable(entry)))
           setTarget({ ...target, conversation: task.conversation_id });
+        setConfigSelection(undefined);
         retry.current = undefined;
       }
       return task;
@@ -598,6 +684,8 @@ export function useRemoteAgents({
     const project = projects.find((item) => item.id === call.task.project_id);
     if (!project || !actionable(entry)) return false;
     if (!project.can_create) throw new Error("Read-only");
+    setConfigSelection(undefined);
+    setResumeConfig(call.task.agent === dshBackend && call.task.config_options && Object.keys(call.task.config_options).length ? call.task.config_options : undefined);
     setTarget({
       server: servers.find((item) => item.id === call.server) ?? {
         id: call.server,
@@ -624,20 +712,25 @@ export function useRemoteAgents({
     });
     if (actionable(entry)) return value;
   };
-  const chosen = agents.find((item) => item.backend === selection.backend);
   return {
     contextKey: JSON.stringify([account, originChat, scope]),
     servers,
     target,
-    clearTarget: () => setTarget(undefined),
-    newConversation: () =>
-      target && setTarget({ ...target, conversation: undefined }),
+    clearTarget: () => { setTarget(undefined); setConfigSelection(undefined); setResumeConfig(undefined); },
+    newConversation: () => { setConfigSelection(undefined); setResumeConfig(undefined); target && setTarget({ ...target, conversation: undefined }); },
     agents,
     selection,
     setSelection,
+    config,
+    configPreview: { ...config.preview, choose: (...args: Parameters<typeof config.preview.choose>) => {
+      if (!config.preview.choose(...args)) return false;
+      setSelection({ backend: args[0].backend, model: "", effort: "" });
+      return true;
+    } },
     busy,
     ready:
-      !!chosen?.enabled && !!chosen?.installed && !!target?.project.can_create,
+      enabled && !!chosen?.enabled && !!chosen?.installed && !!target?.project.can_create &&
+      (selection.backend !== dshBackend || !!probe && !!config.catalog && config.source !== "unavailable" && !config.loading && !config.error && !config.selectionPending && !config.invalidDraftIDs.length && !resumeConfig),
     open,
     menuServer,
     rows,

@@ -90,7 +90,26 @@ export type MeetingDialogueReview = {
 };
 
 export type MeetingSuggestion = { title: string; description?: string };
-export type MeetingNotesAgent = Pick<Agent, "backend" | "catalog" | "enabled" | "installed">;
+export type MeetingNotesAgent = Pick<Agent, "backend" | "catalog" | "enabled" | "installed"> & {
+  workflows?: { notes: boolean; sections: boolean; dialogue: boolean; configuration: "default" };
+};
+
+// 保留旧目录契约；只有服务端确认当前会议工作流和原生默认配置时才提供 DSH。
+export function eligibleMeetingNotesAgents(agents: MeetingNotesAgent[], workflow: "notes" | "dialogue") {
+  return (["codex", "claude", "deepseek-harness"] as const).flatMap(backend => {
+    const agent = Array.isArray(agents) && agents.find(agent => agent?.backend === backend && agent.enabled === true &&
+      agent.installed === true && agent.catalog && typeof agent.catalog === "object" && !Array.isArray(agent.catalog));
+    if (!agent) return [];
+    if (backend === "deepseek-harness") return agent.workflows?.configuration === "default" && agent.workflows[workflow] === true &&
+      (workflow !== "notes" || agent.workflows.sections === true) && Array.isArray(agent.catalog.models) && agent.catalog.models.length === 0
+      ? [agent] : [];
+    const models = agent.catalog.models;
+    if (models == null) return [agent];
+    if (!Array.isArray(models)) return [];
+    const valid = models.filter(model => typeof model?.model === "string" && model.model.length > 0 && typeof model.displayName === "string");
+    return models.length && !valid.length ? [] : [{ ...agent, catalog: { ...agent.catalog, models: valid } }];
+  });
+}
 export type MeetingNotesLink = {
   notes_chat_id: string;
   backend?: Backend;

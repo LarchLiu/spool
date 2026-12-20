@@ -3,6 +3,155 @@ import test from "node:test";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
 
 const chrome = process.env.CHROME_BIN;
+
+// Real production hooks and model/permission controls, with loopback HTTP only.
+test("remote DSH negotiates dynamic options and fences defaults, errors and parent changes", { skip: !chrome, timeout: 60000 }, async context => {
+  requireRunTemp();
+  const result = await Bun.build({
+    entrypoints: ["spool-remote-config-fixture"], target: "browser",
+    plugins: [{ name: "remote-config-fixture", setup(build) {
+      build.onResolve({ filter: /\?url&no-inline$/ }, args => ({ path: args.path, namespace: "asset" }));
+      build.onLoad({ filter: /.*/, namespace: "asset" }, () => ({ loader: "js", contents: 'export default "/unused";' }));
+      build.onResolve({ filter: /^spool-remote-config-fixture$/ }, () => ({ path: "fixture", namespace: "fixture" }));
+      build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ loader: "tsx", resolveDir: new URL("..", import.meta.url).pathname, contents: `
+        import React, {useState} from 'react'; import {createRoot} from 'react-dom/client';
+        import {useRemoteAgents, RemoteTargetMenu, RemoteTargetChip} from './src/remote-agents.tsx';
+        import {AgentModelMenu} from './src/agent-model-menu.tsx';
+        import {AgentConfigOptions} from './src/agent-config-controls.tsx';
+        import {translator} from './src/i18n.ts'; const t=translator('en'); window.errors=[];
+        function Fixture(){
+          const [draft,setDraft]=useState('@'),[parent,setParent]=useState('parent'),[account,setAccount]=useState('account'),[scope,setScope]=useState('source-server/project');
+          const remote=useRemoteAgents({account,originChat:parent,scope,enabled:true,draft,focused:true,disabled:false,
+            onDraft:setDraft,onError:error=>window.errors.push(String(error))});
+          window.remote=remote; window.changeParent=setParent; window.changeAccount=setAccount; window.changeScope=setScope;
+          return <><textarea id="chat-message" value={draft} onChange={event=>setDraft(event.target.value)}/>
+            {remote.open&&<RemoteTargetMenu remote={remote} t={t}/>}<RemoteTargetChip remote={remote} t={t}/>
+            {remote.target&&<><AgentModelMenu inline agents={remote.agents} selection={remote.selection} agentConfig={remote.config}
+              agentConfigPreview={remote.target.conversation?undefined:remote.configPreview} t={t} onChange={remote.setSelection}/>
+              {remote.selection.backend==='deepseek-harness'&&<AgentConfigOptions config={remote.config} options={remote.config.options.filter(option=>option.category==='permission')}
+                backend="deepseek-harness" t={t} onError={error=>window.errors.push(String(error))}/>}
+              <button disabled={!remote.ready||remote.busy} onClick={()=>remote.send('Short remote request').catch(error=>window.errors.push(String(error)))}>Send remote</button>
+              <output>{remote.selection.backend}</output></>}
+          </>;
+        }createRoot(document.getElementById('root')).render(<Fixture/>);
+      ` }));
+    } }],
+  });
+  assert.equal(result.success, true, result.logs.map(String).join("\n"));
+  const bundle = await result.outputs[0].text();
+  const styles = await Bun.file(new URL("../src/style.css", import.meta.url)).text();
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/fixture.js") return new Response(bundle, { headers: { "content-type": "text/javascript" } });
+    if (path === "/style.css") return new Response(styles + '\n#root{display:block;position:relative;margin:40px 16px 0;width:calc(100% - 32px)}.model-popover{position:static;transform:none;width:100%;max-width:none}.remote-target-menu{position:fixed;inset:24px 16px auto;max-height:240px}', { headers: { "content-type": "text/css" } });
+    return new Response('<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body><main id="root"></main><script type="module" src="/fixture.js"></script></body></html>', { headers: { "content-type": "text/html" } });
+  } });
+  context.after(() => server.stop(true));
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  context.after(() => browser.close());
+  const capabilities = { dynamic_config: true, delegation: true, config_dependencies: true };
+  const legacy = { backend: "codex", enabled: true, installed: true, catalog: { defaultModel: "codex-one", models: [{ model: "codex-one", displayName: "Codex One" }] } };
+  const dsh = { backend: "deepseek-harness", enabled: true, installed: true, capabilities: { config_catalog: true }, catalog: { models: [] } };
+  const option = (id, category, values) => ({ id, name: id, category, type: "select", current_value: null, options: values.map(value => ({ value, name: value })) });
+  for (const scenario of ["selected", "default", "old", "404", "generation", "isolation", "account", "server", "backend", "late"]) await context.test(scenario, async check => {
+    const page = await browser.newPage({ viewport: { width: scenario === "selected" ? 390 : 1000, height: 800 } });
+    check.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    const requests = [], pageErrors = [];
+    let releaseCatalog;
+    check.after(() => releaseCatalog?.());
+    page.on("pageerror", error => pageErrors.push(error.message));
+    await page.route("**/api/federation/agents", async route => {
+      const input = route.request().postDataJSON(); requests.push(input); let output;
+      if (input.operation === "servers") output = [{ id: "peer", name: "Trusted Peer" }];
+      else if (input.operation === "projects") output = [{ id: "target", name: "Target Project", can_create: true }];
+      else if (input.operation === "calls") output = [];
+      else if (input.operation === "agents") { assert.ok(!("config_options" in input)); output = [legacy]; }
+      else if (input.operation === "dsh-delegation") {
+        if (scenario === "old") { await route.fulfill({ status: 404, json: { error: "Unsupported operation" } }); return; }
+        output = { backend: "deepseek-harness", schema_version: 1, peer_generation: "one", capabilities };
+      } else if (input.operation === "agents-dynamic") output = [legacy, dsh];
+      else if (input.operation === "config") {
+        assert.equal(input.agent, "deepseek-harness");
+        if (scenario === "404") { await route.fulfill({ status: 404, json: { error: "Catalog unavailable" } }); return; }
+        const values = input.config_options || {};
+        if (scenario === "late") await new Promise(resolve => { releaseCatalog = resolve; });
+        output = { source: "candidate", scope: "catalog", capabilities, peer_generation: scenario === "generation" ? "two" : "one", dependencies: values,
+          config_options: [option("model", "model", ["model-one", "model-two"]), option("provider", "other", ["provider-one"]),
+            option("effort", "thought_level", values.model === "model-two" ? ["high"] : ["low"]), option("permission", "permission", ["ask", "auto"])] };
+      } else if (input.operation === "delegate") {
+        output = { task_id: input.request_id, request_id: input.request_id, conversation_id: "child", project_id: "target", agent: input.agent, status: "completed" };
+      } else throw new Error("Unexpected operation " + input.operation);
+      if (scenario === "late") await route.fulfill({ json: output }).catch(() => {});
+      else await route.fulfill({ json: output });
+    });
+    await page.goto(server.url.href);
+    await page.getByRole("option", { name: /Trusted Peer/ }).click();
+    await page.getByRole("option", { name: /Target Project/ }).click();
+    if (scenario === "old") {
+      await page.waitForFunction(() => window.errors.length > 0);
+      assert.equal(await page.getByRole("tab", { name: "DeepSeek Harness" }).count(), 0);
+      await page.getByRole("button", { name: "Send remote" }).click();
+      await page.waitForFunction(() => window.remote.target.conversation==='child');
+      const sent = requests.find(input => input.operation === "delegate");
+      assert.equal(sent.agent, "codex"); assert.equal(sent.model, "codex-one"); assert.ok(!("config_options" in sent));
+    } else {
+      await page.getByRole("tab", { name: "DeepSeek Harness" }).click();
+      if (scenario === "late") {
+        await page.getByText("Loading agent settings…", { exact: true }).waitFor();
+        await page.evaluate(() => window.changeParent('different-parent'));
+        releaseCatalog?.();
+        await page.waitForFunction(() => !window.remote.target && !window.remote.config.catalog && Object.keys(window.remote.config.choices).length===0);
+        assert.ok(!requests.some(input => input.operation === "delegate"));
+      } else if (["404", "generation"].includes(scenario)) {
+        await page.getByRole("alert").waitFor();
+        // Choose the backend default, then fail closed on the unconfirmed catalog.
+        await page.getByRole("button", { name: "Default", exact: true }).click();
+        await page.waitForFunction(() => window.remote.selection.backend === 'deepseek-harness');
+        assert.equal(await page.getByRole("button", { name: "Send remote" }).isDisabled(), true);
+        assert.ok(!requests.some(input => input.operation === "delegate"));
+      } else {
+        await page.getByRole("radio", { name: "model-two", exact: true }).click();
+        await page.waitForFunction(() => window.remote.selection.backend === 'deepseek-harness' && window.remote.config.options.some(option=>option.id==='effort'&&option.options[0].value==='high') && window.remote.ready);
+        if (scenario === "selected") {
+          await page.getByRole("radio", { name: "provider-one", exact: true }).click();
+          await page.waitForFunction(() => window.remote.ready && window.remote.config.choices.provider==='provider-one');
+          await page.getByRole("radio", { name: "ask", exact: true }).click();
+          await page.waitForFunction(() => window.remote.ready && window.remote.config.choices.permission==='ask');
+        }
+        if (scenario === "default") {
+          await page.getByRole("radiogroup", { name: "model", exact: true }).getByRole("radio", { name: "Default", exact: true }).click();
+          await page.waitForFunction(() => window.remote.ready && !window.remote.config.choices.model);
+        }
+        if (["isolation", "account", "server"].includes(scenario)) {
+          await page.evaluate(scenario => {
+            if (scenario === "account") window.changeAccount('different-account');
+            else if (scenario === "server") window.changeScope('different-source-server/project');
+            else window.changeParent('different-parent');
+          }, scenario);
+          await page.waitForFunction(() => !window.remote.target && Object.keys(window.remote.config.choices).length===0);
+          assert.ok(!requests.some(input => input.operation === "delegate"));
+        } else {
+          if (scenario === "backend") {
+            await page.getByRole("tab", { name: "Codex", exact: true }).click();
+            await page.getByRole("button", { name: "Codex One", exact: true }).click();
+          }
+          await page.getByRole("button", { name: "Send remote" }).click();
+          await page.waitForFunction(() => window.remote.target.conversation==='child');
+          const sent = requests.find(input => input.operation === "delegate");
+          if (scenario === "backend") {
+            assert.equal(sent.agent, "codex"); assert.equal(sent.model, "codex-one"); assert.ok(!("config_options" in sent));
+          } else {
+            assert.equal(sent.agent, "deepseek-harness"); assert.ok(!("model" in sent)); assert.ok(!("reasoning_effort" in sent));
+            assert.deepEqual(sent.config_options, scenario === "default" ? undefined : { model: "model-two", provider: "provider-one", permission: "ask" });
+          }
+        }
+      }
+    }
+    assert.deepEqual(pageErrors, []);
+  });
+});
 const receipt = (id, conversation, status, updated, fields = {}) => ({
   server: "server-b",
   request_id: id,

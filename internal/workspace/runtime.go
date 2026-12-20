@@ -62,7 +62,7 @@ type Service struct {
 	relay               *relayRuntime
 	relayRegistering    bool
 	relayDevices        *relay.Devices
-	descriptionCalls    map[string]context.CancelFunc
+	descriptionCalls    map[string]*descriptionCall
 	adminHost           AdminHost
 	adminHostMu         sync.RWMutex
 	adminPairings       map[string]adminRelayPairing
@@ -453,8 +453,8 @@ func (s *Service) Restart() error {
 
 func (s *Service) stopLocked() error {
 	s.clearAdminPairingsLocked()
-	for _, cancel := range s.descriptionCalls {
-		cancel()
+	for _, call := range s.descriptionCalls {
+		call.cancel()
 	}
 	s.stopWebProxyDetectionLocked()
 	s.webProxyCheck = nil

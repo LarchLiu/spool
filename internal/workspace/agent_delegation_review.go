@@ -15,7 +15,7 @@ import (
 const federationParentReviewCapability = "parent-review-capability"
 
 func isParentReviewDelegation(operation string) bool {
-	return operation == "delegate" || isFederationCollaborationDelegate(operation) || requiresFederationWorkspace(operation)
+	return operation == "delegate" || isFederationCollaborationDelegate(operation) || requiresFederationWorkspace(operation) || isDSHFederationDelegation(operation)
 }
 
 func (a *App) negotiateParentReview(ctx context.Context, identity authIdentity, peer FederationPeer, authorize func() error) bool {
@@ -453,7 +453,7 @@ func (a *App) parentReviewCapabilities(grant agentMCPGrant) []codeModeCapability
 	return []codeModeCapability{read, write}
 }
 
-// 父回合停止/失败不会新建后台回合；只把尚未处理的审核转交人工。
+// 父回合停止／失败先清理实际 owned 任务；本函数只转交剩余审核，不新建后台回合。
 func (a *App) handoffRemainingReviews(state *agentDelegationWait, backend chatmodel.Backend) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

@@ -34,6 +34,9 @@ type dshHost struct {
 	bridgeDir     string
 	bridgeSecret  string
 	bridgeInfo    DSHMCPBridgeInfo
+	policyEnabled bool
+	policyDir     string
+	policySecret  string
 	once          sync.Once
 	closeErr      error
 	eventsDone    chan struct{}
@@ -101,15 +104,27 @@ func startDSHHost(ctx context.Context, binary, home string, enableMCPBridge bool
 			args = append([]string{"--patch", bridgeAssets.patchPath}, args...)
 		}
 	}
+	// companion 从 Host 启动起固定存在；仅在 prepare 时安装会话级策略。
+	// 工作流预检不能改变共享配置或重启仍被普通回合引用的 Host。
+	policyAssets, err := prepareDSHPolicyAssets()
+	if err != nil {
+		if bridgeAssets != nil {
+			_ = os.RemoveAll(bridgeAssets.dir)
+		}
+		return nil, err
+	}
+	args = append([]string{args[0], args[1], "--patch", policyAssets.patchPath}, args[2:]...)
 	cleanupAssets := func() {
 		if bridgeAssets != nil {
 			_ = os.RemoveAll(bridgeAssets.dir)
+		}
+		if policyAssets != nil {
+			_ = os.RemoveAll(policyAssets.dir)
 		}
 	}
 	// 进程寿命由共享 Host 管理，启动请求结束不能终止其他聊天。
 	cmd := dshCommand(context.Background(), binary, home, args...)
 	// 固定启动目录与实际继承环境，后续相对 DSH_HOME 解析不受进程状态变化影响。
-	var err error
 	cmd.Dir, err = os.Getwd()
 	if err != nil {
 		cleanupAssets()
@@ -118,6 +133,10 @@ func startDSHHost(ctx context.Context, binary, home string, enableMCPBridge bool
 	cmd.Env = stripEnvVar(cmd.Environ(), dshBridgeSecretEnv)
 	if bridgeAssets != nil {
 		cmd.Env = append(cmd.Env, dshBridgeSecretEnv+"="+bridgeAssets.secret)
+	}
+	cmd.Env = stripEnvVar(cmd.Env, dshPolicySecretEnv)
+	if policyAssets != nil {
+		cmd.Env = append(cmd.Env, dshPolicySecretEnv+"="+policyAssets.secret)
 	}
 	cmd.WaitDelay = 2 * time.Second
 	control, err := configureDSHCommand(cmd)
@@ -146,6 +165,9 @@ func startDSHHost(ctx context.Context, binary, home string, enableMCPBridge bool
 	if bridgeAssets != nil {
 		h.bridgeDir = bridgeAssets.dir
 		h.bridgeSecret = bridgeAssets.secret
+	}
+	if policyAssets != nil {
+		h.policyEnabled, h.policyDir, h.policySecret = true, policyAssets.dir, policyAssets.secret
 	}
 	if err = cmd.Start(); err != nil {
 		_ = stdout.Close()
@@ -324,14 +346,19 @@ func (h *dshHost) Close() error {
 		h.bridgeDir = ""
 		h.bridgeSecret = ""
 		h.bridgeMu.Unlock()
-		if bridgeDir != "" {
+		policyDir := h.policyDir
+		h.policyDir, h.policySecret = "", ""
+		for _, dir := range []string{bridgeDir, policyDir} {
+			if dir == "" {
+				continue
+			}
 			if confirmedExit {
-				_ = os.RemoveAll(bridgeDir)
+				_ = os.RemoveAll(dir)
 			} else {
 				done := h.done
 				go func() {
 					<-done
-					_ = os.RemoveAll(bridgeDir)
+					_ = os.RemoveAll(dir)
 				}()
 			}
 		}

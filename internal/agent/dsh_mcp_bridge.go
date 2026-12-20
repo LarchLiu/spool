@@ -920,7 +920,7 @@ func remainingDSHCleanupAfterHostExit(err error) error {
 		return nil
 	}
 	switch err.(type) {
-	case *DSHMCPBridgeError, *dshSubagentCleanupError:
+	case *DSHMCPBridgeError, *dshSubagentCleanupError, *dshPolicyCleanupError:
 		return nil
 	}
 	if multi, ok := err.(interface{ Unwrap() []error }); ok {

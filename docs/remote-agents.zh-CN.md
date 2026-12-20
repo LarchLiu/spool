@@ -10,6 +10,8 @@ A 查询的是**当前登录用户在 B 有权访问的项目**，包含项目�
 
 选择项目后可以发现 B 的 Agent 安装状态、版本、说明、模型 ID、提供方说明、维护的模型说明、默认模型和推理强度。说明在 B 的[项目与 Agent 设置](descriptions.zh-CN.md)中维护。提交任务时再次验证模型、推理强度及项目权限。
 
+DeepSeek Harness 使用独立能力协商和真实动态配置目录，不套用 Codex／Claude 的静态模型菜单。支持的 Desktop、Web/PWA 和 Android 可选择目标 DSH 的模型与思考配置；旧服务器或未知能力不显示 DSH，也不自动改用其他 Agent。选择已有 worktree 或续接会话后重新读取其配置，草稿绑定服务器、账号、父聊天、项目、会话和依赖。空／默认 `config_options` 省略，目标项目权限默认不能被覆盖。需要子任务消息的 DSH 委派要求目标管理员已开启 MCP bridge；普通无消息授权的远端 HTTP 调用不额外依赖该开关。
+
 ## 用户使用 `@`
 
 在消息输入框中输入 `@`，与 `/` 菜单类似，弹出互信服务器列表。服务器行右侧的 `>` 表示可进入该服务器的项目列表。支持输入筛选、上下键选择、Enter/Tab 确认、左方向键返回和 Escape 关闭。
@@ -38,7 +40,10 @@ Android 使用原生输入框弹窗提供同样的 `@ → 服务器 > → 项目
 | --- | --- | --- |
 | `federation.servers` | 列出本机 `local` 及当前用户可用的互信目标 | 可选 `before`, `limit` |
 | `federation.projects` | 查找本机和有权访问的跨服项目；也可限定单服 | 可选 `query`, `server`, `before`, `limit` |
-| `federation.agents` | 列出目标项目的可用 Agent、模型、说明及推理选项 | `server`, `project`，可选 `before`, `limit` |
+| `federation.agents` | 列出目标项目的旧式 Agent、模型、说明及推理选项 | `server`, `project`，可选 `before`, `limit` |
+| `federation.dsh-delegation` | 协商 DSH 委派与动态配置支持，不执行任务 | `server` |
+| `federation.agents-dynamic` | 协商成功后发现包含 DSH 的可用 Agent | `server`, `project`，可选 `before`, `limit` |
+| `federation.config` | 读取指定项目／工作区／子会话的 DSH 配置与依赖 | `server`, `project`, `agent`，可选 `config_options`, `workspace_id`, `conversation_id` |
 | `federation.workspaces` | 列出目标项目已有的 Git worktree | `server`, `project`，可选 `before`, `limit` |
 | `federation.delegate` | 发起新任务或续接同一父会话已委派的子会话 | `server`, `project`, `agent`, `message`, `request_id`，可选 `workspace_id` |
 | `federation.task` | 查询单个任务，完成后返回最终答复 | `server`, `task_id`，可选 `wait_seconds`（最多 25 秒） |
@@ -100,9 +105,9 @@ MCP 创建的委派和用户 `@` 发起的远端调用都能在父会话的「Ag
 
 ## 任务、重试与审批
 
-委派返回持久化的 `task_id`、`conversation_id`、状态与结果。状态包括 `running`、`awaiting_approval`、`completed`、`failed`、`stopped` 和 `interrupted`。并行时，主 Agent 先启动所有可并行的任务，再按各自的 `task_id` 调用 `federation.task`，每次最多等 25 秒。两次等待之间也可以查收留言。主 Agent 应保持当前回合运行，直到本轮委派全部结束并检查结果后再交付；`awaiting_approval` 仍是未完成状态。如果主 Agent 提前返回，Spool 会在当前回合内跟踪尚未完成的委派，有终态结果就先交回同一 Agent 检查，其他任务继续运行，不另开主回合、不依赖用户追加消息。本机委派没有固定总执行期限，用户停止、宿主退出和权限检查仍有效。用户可停止等待。串行交接和返修由主 Agent 根据结果显式发起。
+委派返回持久化的 `task_id`、`conversation_id`、状态与结果。状态包括 `running`、`awaiting_approval`、`completed`、`failed`、`stopped` 和 `interrupted`。并行时，主 Agent 先启动所有可并行的任务，再按各自的 `task_id` 调用 `federation.task`，每次最多等 25 秒。两次等待之间也可以查收留言。主 Agent 应保持当前回合运行，直到本轮委派全部结束并检查结果后再交付；`awaiting_approval` 仍是未完成状态。如果主 Agent 提前返回，Spool 会在当前回合内跟踪尚未完成的委派，有终态结果就先交回同一 Agent 检查，其他任务继续运行，不另开主回合、不依赖用户追加消息。本机委派没有固定总执行期限，用户停止、宿主退出和权限检查仍有效。停止当前主回合时，宿主仅取消该回合实际发起、尚未确认终态的子任务并等待回执；不会误停其他父回合或同一子会话新的执行轮次。失联或清理未确认会如实报错。串行交接和返修由主 Agent 根据结果显式发起。
 
-重试相同任务时保留相同的 `request_id`。远端按来源服务器、来源用户和请求 ID 去重。内容一致时恢复原任务，内容不同则拒绝。若 B 的确认响应丢失而写权限和目标线路仍有效，A 用同一请求 ID 自动重试一次。重新取得访问授权后可用同一请求 ID 找回任务，不恢复旧登录或旧对端配置下的组内通信授权。若任务因 B 正在更新或目标会话正忙而在启动前被拒绝，可用同一请求 ID 重试。B 重启后失去运行进程的任务标记为 `interrupted`，不会自动重新执行。
+重试相同任务时保留相同的 `request_id`。DSH 在发送前保存 durable admission，结果未知时只恢复查询，不自动重投或重复创建；显式动态选择纳入请求指纹。下述旧式 CLI 路径保留原有重试方式。远端按来源服务器、来源用户和请求 ID 去重。内容一致时恢复原任务，内容不同则拒绝。若 B 的确认响应丢失而写权限和目标线路仍有效，A 用同一请求 ID 自动重试一次。重新取得访问授权后可用同一请求 ID 找回任务，不恢复旧登录或旧对端配置下的组内通信授权。若任务因 B 正在更新或目标会话正忙而在启动前被拒绝，可用同一请求 ID 重试。B 重启后失去运行进程的任务标记为 `interrupted`，不会自动重新执行。
 
 远端 Agent 走 B 正常的原生执行和审批链路。`awaiting_approval` 时用户可在 A 的调用记录或 B 的聊天中处理审批。代审默认关闭。开启当前账号的代审及远端范围后，A 先协商 B 的支持能力，只有明确支持才发送新的可选策略字段；旧端降级人工。`federation.approvals` / `federation.review` 只作用于当前主回合已委派的真实请求，B 保留原生验证、父子绑定和一次性消费；子 Agent 不能自批。未知操作、权限提升和真实用户输入必须人工，用户可接管，迟到的 Agent 决策不能覆盖。审计保留授权外部账号，同时标注主 Agent 或人工来源；不会扩大原生权限。
 

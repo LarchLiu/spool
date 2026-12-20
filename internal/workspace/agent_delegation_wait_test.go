@@ -531,13 +531,27 @@ func TestAgentDelegationWaitStopsWithParent(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := f.start(t, ctx)
-	waitDelegationSignal(t, f.runner.childStarted)
+	child := waitDelegationSignal(t, f.runner.childStarted)
 	waitDelegationSignal(t, f.runner.parentReturned)
+	// 错误目标回合不能借用本 parent 的任务 ID 停止正在运行的 child。
+	ref := agentTaskPeerRef{Server: localAgentServer, TaskID: f.runner.tasks[0].ID}
+	owner := agentDelegationOwnedTask{grant: agentMCPGrant{identity: f.identity, chat: f.chat.ID}, turn: chatmodel.NewID()}
+	if err := f.a.stopOwnedAgentDelegation(t.Context(), ref, owner); err == nil || !f.a.turnRunning(child.ChatID) {
+		t.Fatalf("mismatched target turn was stopped: %v", err)
+	}
 	cancel()
 	if err := waitDelegationSignal(t, done); !errors.Is(err, context.Canceled) {
 		t.Fatalf("waiting did not cancel: %v", err)
 	}
-	close(f.runner.childRelease)
+	if f.a.turnRunning(child.ChatID) {
+		t.Fatal("parent cancellation returned before its owned child stopped")
+	}
+	body, err := f.a.remoteAgentAuthorized(t.Context(), f.identity, f.chat.ID, "", remoteAgentOperation{Server: localAgentServer,
+		federationAgentPayload: federationAgentPayload{Operation: "task", TaskID: ref.TaskID}}, nil)
+	var task remoteAgentTask
+	if err != nil || json.Unmarshal(body, &task) != nil || task.Status != "stopped" {
+		t.Fatalf("child terminal callback was not confirmed: %s %v", body, err)
+	}
 	select {
 	case next := <-f.runner.continued:
 		t.Fatalf("stopped parent restarted: %+v", next)

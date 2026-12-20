@@ -523,8 +523,29 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 	if err := chatmodel.ValidateAgentConfigOptions(options); err != nil {
 		return agentInputError{err: err}
 	}
-	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin || len(input.writableDirectories) > 0 || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || len(input.MCPServers) > 0 {
+	// 写文件的自动化仍独立门控，不受普通子代理回合
+	// 或显式选择的 Kanban 引用数据准入影响。
+	if chat.AutomationChat || len(input.writableDirectories) > 0 || len(input.MCPServers) > 0 {
 		return agentInputError{err: errors.New("DeepSeek Harness does not support this input or workflow")}
+	}
+	if chat.ProjectPlugin != "" {
+		if chat.ProjectPlugin != "wiki" || !input.wikiQuestion || input.dshWiki == nil || len(input.files) != 0 {
+			return agentInputError{err: errors.New("DeepSeek Harness does not support this input or workflow")}
+		}
+		parent := context.Background()
+		if len(parents) > 0 && parents[0] != nil {
+			parent = parents[0]
+		}
+		return a.validateDSHWikiQuestion(parent, chat, input)
+	}
+	if len(input.KanbanThreadIDs) > 0 {
+		parent := context.Background()
+		if len(parents) > 0 && parents[0] != nil {
+			parent = parents[0]
+		}
+		if err := a.store.validateKanbanReferences(parent, chat.ProjectID, chat.ID, input.KanbanThreadIDs); err != nil {
+			return agentInputError{err: err}
+		}
 	}
 	isLibrarySkill, err := a.validateDSHLibraryInput(chat, input)
 	if err != nil {
@@ -540,11 +561,36 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 	return a.validateDSHSkill(parent, chat, input)
 }
 
+// preflightDSHWorkflow 不以配置目录或启用标志替代 runner 已验证的执行策略。
+// 必须在预留工作前调用；runner 会安装同一策略，并在输入时重验 BeforeTranscript。
+func preflightDSHWorkflow(ctx context.Context, runner agent.AgentRunner, request agent.AgentRequest) error {
+	if request.Backend != chatmodel.BackendDSH {
+		return nil
+	}
+	preflight, ok := runner.(interface {
+		DSHPreflight(context.Context, agent.AgentRequest) error
+	})
+	if !ok {
+		return errors.New("DeepSeek Harness execution policy is unavailable for this workflow")
+	}
+	return preflight.DSHPreflight(ctx, request)
+}
+
 func (a *App) configureDSHRequest(ctx context.Context, request *agent.AgentRequest) error {
 	if request.Model == "" && request.ReasoningEffort == "" && request.PermissionMode == "" {
 		return nil
 	}
-	host := a.store.dshRunner()
+	var host interface {
+		DSHConfigCatalog(context.Context, string, ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error)
+	}
+	if a.runner != nil {
+		host, _ = a.runner.(interface {
+			DSHConfigCatalog(context.Context, string, ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error)
+		})
+	}
+	if host == nil {
+		host = a.store.dshRunner()
+	}
 	if host == nil {
 		return errors.New("DeepSeek Harness is unavailable")
 	}

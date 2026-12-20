@@ -3867,7 +3867,7 @@ public final class MainActivity extends Activity {
         boolean awaitingDSHIdentity = dshPreparation != null && dshPreparation.prepared;
         boolean stopping = activeTurn != null && (stoppingTurns.contains(activeTurn.optString("id"))
                 || activeSubmission(activeTurn) != null && pendingSend.stopRequested);
-        if (remoteAgents != null) remoteAgents.bind(authEpoch + "\n" + serverProfiles.selected + "\n" + projectID + "\n" + draftVersion,
+        if (remoteAgents != null) remoteAgents.bind(authEpoch + "\n" + serverProfiles.selected + "\n" + (user == null ? "" : user.optString("id")) + "\n" + projectID + "\n" + draftVersion,
                 chatID, user != null && user.optString("source_server_id").isEmpty() && !routeLoginRequired,
                 foreground && !destroyed && !preparingDSH && !awaitingDSHIdentity, writable(), busy, running, federationTargets);
         boolean remote = writable() && remoteAgents != null && remoteAgents.targeted();
@@ -3912,9 +3912,9 @@ public final class MainActivity extends Activity {
         if (!TextUtils.equals(composer.getHint(), hint)) composer.setHint(hint);
         composerView.add.setEnabled(canAddAttachments());
         modelButton.setEnabled(!preparingDSH && !busy && !agentConfig.saving() && !remoteBusy && !running && writable());
-        permissionButton.setEnabled(!preparingDSH && !busy && !agentConfig.saving() && !remoteBusy && !remote && !running && writable());
+        permissionButton.setEnabled(!preparingDSH && !busy && !agentConfig.saving() && !remoteBusy && (!remote || remoteAgents.usesDynamicConfig()) && !running && writable());
         modelButton.setVisibility(projectID.isEmpty() ? View.GONE : View.VISIBLE);
-        permissionButton.setVisibility(projectID.isEmpty() || remote ? View.GONE : View.VISIBLE);
+        permissionButton.setVisibility(projectID.isEmpty() || remote && !remoteAgents.usesDynamicConfig() ? View.GONE : View.VISIBLE);
         boolean hasDraft = !NativeGoalCommand.trim(composer.getText().toString()).isEmpty() || !draft().files.isEmpty();
         boolean showStop = showStop(activeTurn, hasDraft);
         if (voiceClip != null) {
@@ -3977,8 +3977,13 @@ public final class MainActivity extends Activity {
         permissionButton.setDanger(permission.equals("bypassPermissions") || permission.equals("fullAccess"));
         if (remote) {
             NativeModelSelection remoteModel = remoteAgents.selection;
-            modelButton.bind(remoteModel.model.isEmpty() ? ui.t("CLI default") : remoteModel.model,
-                    NativeAgentPresentation.icon(remoteModel.backend), ui.t("Choose agent and model"));
+            String remoteLabel = remoteAgents.usesDynamicConfig() ? remoteAgents.modelLabel() : remoteModel.model.isEmpty() ? ui.t("CLI default") : remoteModel.model;
+            modelButton.bind(remoteLabel, NativeAgentPresentation.icon(remoteModel.backend), ui.t("Choose agent and model") + ": " + remoteLabel);
+            if (remoteAgents.usesDynamicConfig()) {
+                String remotePermission = remoteAgents.permissionLabel();
+                permissionButton.bind(remotePermission, "shield-question", ui.t("Permissions") + ": " + remotePermission);
+                permissionButton.setDanger(false);
+            }
         }
     }
 
@@ -6169,6 +6174,7 @@ public final class MainActivity extends Activity {
     }
 
     private void choosePermission() {
+        if (remoteAgents != null && remoteAgents.targeted()) { remoteAgents.choosePermission(); return; }
         if (NativeAgentPresentation.supportsAgentConfig(backend)) { showAgentConfigSettings(); return; }
         if (permissionMenu != null && permissionMenu.popover.isShowing()) { permissionMenu.popover.dismiss(); return; }
         if (permissionCatalog == null && !permissionLoading && !permissionFailed) loadPermissions();

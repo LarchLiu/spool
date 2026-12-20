@@ -187,6 +187,107 @@ func TestMeetingDialogueReviewAtomicBatches(t *testing.T) {
 	}
 }
 
+func TestMeetingDialogueReviewPreflightFailureDoesNotStarveOtherBackends(t *testing.T) {
+	f := newDialogueReviewFixture(t, 1)
+	f.exec(t, `UPDATE project_meeting_dialogue SET backend='deepseek-harness',model='',reasoning_effort='' WHERE meeting_id=?`, f.id)
+	f.exec(t, `UPDATE project_meetings SET created_at=1 WHERE id=?`, f.id)
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendDSH, chatmodel.BackendClaude} {
+		if err := f.s.saveAgent(AgentInfo{Backend: backend, Enabled: true, Installed: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := newDSHWorkflowTestRunner(`{"corrections":[]}`)
+	preflights := 0
+	failure := errors.New("DSH policy unavailable")
+	r.preflight = func(agent.AgentRequest) error {
+		preflights++
+		if preflights == 1 {
+			return failure
+		}
+		return nil
+	}
+	a := NewApp(f.s, r, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	var ready []dialogueReviewFixture
+	for i, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude, chatmodel.BackendDSH} {
+		next := f
+		next.id = seedMeetingForNotes(t, f.s, f.owner.ID, f.project.ID, meetingComplete, "done", "Other meeting")
+		model, effort := "", ""
+		if backend == chatmodel.BackendCodex {
+			model, effort = "other-model", "high"
+		}
+		f.exec(t, `UPDATE project_meetings SET created_at=? WHERE id=?`, i+2, next.id)
+		f.exec(t, `INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status,revision,request_user,backend,model,reasoning_effort,review_pending)
+			VALUES(?,2,'complete',1,?,?,?,?,1)`, next.id, f.owner.ID, backend, model, effort)
+		f.exec(t, `INSERT INTO project_meeting_dialogue_lines(meeting_id,idx,start_ms,end_ms,text,speaker) VALUES(?,1,100,150,'Other meeting',1)`, next.id)
+		ready = append(ready, next)
+	}
+	// 模拟上次中断留下的 checkpoint；准入失败不能将其保留为可发布结果。
+	f.exec(t, `INSERT INTO project_meeting_dialogue_review_batches(meeting_id,revision,batch_idx,fingerprint,corrections)
+		VALUES(?,1,0,'old','[]')`, f.id)
+	if ran, err := a.runPendingMeetingDialogueReview(t.Context()); ran || !errors.Is(err, failure) {
+		t.Fatalf("preflight failure: ran=%v err=%v", ran, err)
+	}
+	if out := f.status(t, a, f.owner.ID); out.Status != "failed" || f.checkpointCount(t) != 0 || f.corrected(t, 1).Valid {
+		t.Fatalf("rejected review was not terminal without publication: %+v", out)
+	}
+	for _, next := range ready {
+		if ran, err := a.runPendingMeetingDialogueReview(t.Context()); !ran || err != nil {
+			t.Fatalf("later review blocked: ran=%v err=%v", ran, err)
+		}
+		if out := next.status(t, a, f.owner.ID); out.Status != "complete" {
+			t.Fatalf("later backend did not complete: %+v", out)
+		}
+	}
+	if ran, err := a.runPendingMeetingDialogueReview(t.Context()); ran || err != nil || len(r.calls) != len(ready) || preflights != 3 {
+		t.Fatalf("terminal review was retried: ran=%v err=%v calls=%d preflights=%d", ran, err, len(r.calls), preflights)
+	}
+}
+
+func TestMeetingDialogueReviewPreflightFailurePreservesCanceledOrReplacedRequest(t *testing.T) {
+	for _, scenario := range []string{"canceled", "revision replaced", "selection replaced", "write failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newDialogueReviewFixture(t, 1)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if scenario == "write failed" {
+				f.exec(t, `CREATE TRIGGER fail_review_preflight BEFORE INSERT ON project_meeting_dialogue_review
+					BEGIN SELECT RAISE(ABORT,'simulated terminal write failure'); END`)
+			}
+			failure := errors.New("policy rejected")
+			_, err := f.s.claimMeetingDialogueReview(ctx, func(ctx context.Context, tx *sql.Tx, job meetingDialogueReviewJob) error {
+				switch scenario {
+				case "canceled":
+					cancel()
+				case "revision replaced":
+					if _, err := tx.ExecContext(ctx, `UPDATE project_meeting_dialogue SET revision=revision+1 WHERE meeting_id=?`, job.id); err != nil {
+						t.Fatal(err)
+					}
+				case "selection replaced":
+					if _, err := tx.ExecContext(ctx, `UPDATE project_meeting_dialogue SET model='replacement' WHERE meeting_id=?`, job.id); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return failure
+			})
+			if !errors.Is(err, failure) {
+				t.Fatalf("preflight failure hidden: %v", err)
+			}
+			var pending bool
+			var reviews int
+			if err := f.s.db.QueryRow(`SELECT review_pending FROM project_meeting_dialogue WHERE meeting_id=?`, f.id).Scan(&pending); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.db.QueryRow(`SELECT COUNT(*) FROM project_meeting_dialogue_review WHERE meeting_id=?`, f.id).Scan(&reviews); err != nil {
+				t.Fatal(err)
+			}
+			if !pending || reviews != 0 {
+				t.Fatalf("failed claim partially persisted or terminated another request: pending=%v reviews=%d", pending, reviews)
+			}
+		})
+	}
+}
+
 func dialogueReviewBatchFirstID(t *testing.T, req agent.AgentRequest) int {
 	t.Helper()
 	var input struct {

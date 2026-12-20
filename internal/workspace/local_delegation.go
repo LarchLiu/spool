@@ -27,16 +27,17 @@ const (
 
 type localDelegationInput struct {
 	Project       string
-	Backend       chatmodel.Backend `json:"agent"`
-	Model         string            `json:"model"`
-	Effort        string            `json:"reasoning_effort"`
-	Message       string            `json:"message"`
-	Context       string            `json:"context"`
-	RequestID     string            `json:"request_id"`
-	Conversation  string            `json:"conversation_id"`
-	WorkspaceID   string            `json:"workspace_id,omitempty"`
-	Collaboration string            `json:"collaboration,omitempty"`
-	Title         string            `json:"title,omitempty"`
+	Backend       chatmodel.Backend             `json:"agent"`
+	Model         string                        `json:"model"`
+	Effort        string                        `json:"reasoning_effort"`
+	ConfigOptions chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
+	Message       string                        `json:"message"`
+	Context       string                        `json:"context"`
+	RequestID     string                        `json:"request_id"`
+	Conversation  string                        `json:"conversation_id"`
+	WorkspaceID   string                        `json:"workspace_id,omitempty"`
+	Collaboration string                        `json:"collaboration,omitempty"`
+	Title         string                        `json:"title,omitempty"`
 	autoApproved  bool
 }
 
@@ -53,6 +54,13 @@ func (a *App) localDelegationProject(grant agentMCPGrant, project string) (Proje
 }
 
 func (a *App) localDelegationPermission(ctx context.Context, in localDelegationInput, directory string) (string, error) {
+	if in.Backend == chatmodel.BackendDSH {
+		options, nativeDefault, err := a.dshDelegationCatalog(ctx, directory, in.ConfigOptions)
+		if err != nil {
+			return "", err
+		}
+		return a.dshDelegationPermission(in.Project, options, nativeDefault)
+	}
 	catalog, err := a.permissionCatalogForDirectory(ctx, chatmodel.Session{ProjectID: in.Project, Backend: in.Backend}, directory)
 	if err != nil {
 		return "", errors.New("Permission discovery is unavailable")
@@ -74,6 +82,14 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	}
 	if err := validateRemoteAgentWorkspace(remoteAgentOperation{federationAgentPayload: federationAgentPayload{Operation: "delegate"}, Title: in.Title}); err != nil {
 		return empty, err
+	}
+	var configErr error
+	in.ConfigOptions, configErr = normalizeDelegationConfig(in.ConfigOptions)
+	if configErr != nil {
+		return empty, configErr
+	}
+	if in.Backend != chatmodel.BackendDSH && len(in.ConfigOptions) != 0 {
+		return empty, errors.New("Dynamic configuration requires DeepSeek Harness delegation")
 	}
 	user := grant.identity.User.ID
 	if _, err := a.codeModeSession(grant); err != nil || !a.agentMCP.writesAllowed(grant) {
@@ -108,6 +124,9 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	if task, err := lookup(); err != nil || replay(task) {
 		return task, err
 	}
+	if err := a.checkDSHDelegationMessages(in.Backend, true); err != nil {
+		return empty, err
+	}
 	p, err := a.localDelegationProject(grant, in.Project)
 	if err != nil {
 		return empty, err
@@ -115,9 +134,11 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	if !a.enabled(in.Backend) {
 		return empty, errors.New("Selected agent is unavailable")
 	}
-	options := chatmodel.CodexOptions{Model: in.Model, ReasoningEffort: in.Effort}
-	if err := a.validateSelection(ctx, chatmodel.Session{Backend: in.Backend}, options); err != nil {
-		return empty, err
+	options := chatmodel.CodexOptions{Model: in.Model, ReasoningEffort: in.Effort, ConfigOptions: in.ConfigOptions}
+	if in.Backend != chatmodel.BackendDSH {
+		if err := a.validateSelection(ctx, chatmodel.Session{Backend: in.Backend}, options); err != nil {
+			return empty, err
+		}
 	}
 	workspace, err := a.localDelegationWorkspaceSelection(ctx, grant, p, in)
 	if err != nil {
@@ -142,9 +163,20 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		}
 		return nil
 	}
+	if in.Backend == chatmodel.BackendDSH {
+		options, _, err = a.prepareDSHDelegation(ctx, in.Project, workspace.Directory, options)
+		if err != nil {
+			return empty, err
+		}
+	}
 	permission, err := a.localDelegationPermission(ctx, in, workspace.Directory)
 	if err != nil {
 		return empty, err
+	}
+	if in.Backend == chatmodel.BackendDSH {
+		if err := a.checkDSHDelegationContinuation(in.Conversation, permission); err != nil {
+			return empty, err
+		}
 	}
 	detail := fmt.Sprintf("Server: Local\nProject: %q (%s)\nAgent: %s\nModel: %q\nReasoning effort: %q\nAgent permission mode: %q\nWorkspace: %q (%q)\nConversation to continue: %q\nCollaboration: %s\n\nMessage:\n%q\n\nContext:\n%q", chatmodel.Clip(p.Name, 256), p.ID, in.Backend, in.Model, in.Effort, permission, workspace.Name, workspace.Directory, in.Conversation, agentCollaborationDetail(in.Collaboration), in.Message, in.Context)
 	preferences, err := a.store.DelegationPreferences(user)
@@ -181,6 +213,23 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		return empty, err
 	}
 	checkPermission := func(ctx context.Context) error {
+		if err := a.checkDSHDelegationMessages(in.Backend, true); err != nil {
+			return err
+		}
+		if in.Backend == chatmodel.BackendDSH {
+			if _, _, err := a.prepareDSHDelegation(ctx, in.Project, workspace.Directory, options); err != nil {
+				return err
+			}
+			if in.Conversation != "" {
+				chat, ok := a.store.getSession(in.Conversation)
+				if !ok {
+					return errDelegationWorkspaceUnavailable
+				}
+				if err := a.preflightDSHDelegationContinuation(ctx, chat, workspace.Directory); err != nil {
+					return err
+				}
+			}
+		}
 		current, err := a.localDelegationPermission(ctx, in, workspace.Directory)
 		if err != nil {
 			return err
@@ -435,7 +484,7 @@ func (a *App) reserveLocalDelegation(ctx context.Context, grant agentMCPGrant, p
 	if taskID == "" {
 		taskID = chatmodel.NewID()
 	}
-	task = remoteAgentTask{ID: taskID, RequestID: in.RequestID, Conversation: child.ID, Project: project.ID, ProjectName: project.Name, Backend: in.Backend, Model: in.Model, Effort: in.Effort, Status: "failed", Error: "The child turn did not start", UpdatedAt: now, WorkspaceID: workspace.ID}
+	task = remoteAgentTask{ID: taskID, RequestID: in.RequestID, Conversation: child.ID, Project: project.ID, ProjectName: project.Name, Backend: in.Backend, Model: in.Model, Effort: in.Effort, ConfigOptions: in.ConfigOptions, Status: "failed", Error: "The child turn did not start", UpdatedAt: now, WorkspaceID: workspace.ID}
 	body, _ := json.Marshal(task)
 	if prior.ID == "" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO federation_agent_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)`, task.ID, localAgentServer, user, grant.chat, grant.turn, in.RequestID, fingerprint, child.ID, task.Status, string(body), now); err != nil {
@@ -522,7 +571,7 @@ func (a *App) callLocalAgentCodeMode(ctx context.Context, grant agentMCPGrant, o
 			return nil, errors.New("The local agent runner is unavailable")
 		}
 		task, err := a.delegateLocalAgent(ctx, grant, localDelegationInput{
-			Project: request.Project, Backend: request.Backend, Model: request.Model, Effort: request.Effort,
+			Project: request.Project, Backend: request.Backend, Model: request.Model, Effort: request.Effort, ConfigOptions: request.ConfigOptions,
 			Message: request.Message, Context: request.Context, RequestID: request.RequestID, Conversation: request.Conversation,
 			WorkspaceID: request.WorkspaceID, Collaboration: operation.Collaboration, Title: operation.Title,
 		})
@@ -586,7 +635,14 @@ func (a *App) localAgentOperation(ctx context.Context, identity authIdentity, pa
 		if err == nil && request.Operation == federationProjectsPage {
 			value, err = federationCodeModeProjects(projects, request)
 		}
-	case federationAgentsPage, "agents":
+	case federationDSHCapability:
+		value = dshFederationSupport(localAgentServer)
+	case "config":
+		var catalog federationDSHConfigCatalog
+		catalog, err = a.delegationDSHCatalog(ctx, user, parent, localAgentServer, user, request)
+		catalog.PeerGeneration = localAgentServer
+		value = catalog
+	case federationAgentsPage, "agents", federationDynamicAgents, federationDynamicAgentsPage:
 		if a.runner == nil || !a.store.CanAccessProject(user, request.Project) {
 			return nil, errors.New("Project or local runner unavailable")
 		}
@@ -595,12 +651,18 @@ func (a *App) localAgentOperation(ctx context.Context, identity authIdentity, pa
 		if err == nil {
 			available := agents[:0]
 			for _, info := range agents {
-				if info.Enabled && info.Installed {
+				supported := info.Backend != chatmodel.BackendDSH
+				if info.Backend == chatmodel.BackendDSH && (request.Operation == federationDynamicAgents || request.Operation == federationDynamicAgentsPage) {
+					project, e := a.store.Project(request.Project)
+					supported = e == nil && a.checkDSHDelegationMessages(info.Backend, true) == nil && a.dshDelegationAvailable(ctx, project.Path) == nil
+					info.Catalog = chatmodel.CodexCatalog{Models: []chatmodel.CodexModel{}}
+				}
+				if supported && info.Enabled && info.Installed {
 					available = append(available, info)
 				}
 			}
 			value = available
-			if request.Operation == federationAgentsPage {
+			if request.Operation == federationAgentsPage || request.Operation == federationDynamicAgentsPage {
 				value, err = federationCodeModeAgents(available, request)
 			}
 		}
@@ -661,6 +723,9 @@ func (a *App) localAgentOperation(ctx context.Context, identity authIdentity, pa
 	}
 	if err := authorize(); err != nil {
 		return nil, err
+	}
+	if (request.Operation == federationDynamicAgents || request.Operation == federationDynamicAgentsPage || request.Operation == "config") && !a.store.CanAccessProject(user, request.Project) {
+		return nil, os.ErrPermission
 	}
 	if task, ok := value.(remoteAgentTask); ok {
 		// Keep the call receipt recoverable if a process restart interrupted it.

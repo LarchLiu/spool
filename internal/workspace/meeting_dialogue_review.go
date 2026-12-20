@@ -131,7 +131,7 @@ type meetingDialogueReviewJob struct {
 	receiver                 string
 }
 
-func (s *Store) claimMeetingDialogueReview(ctx context.Context) (meetingDialogueReviewJob, error) {
+func (s *Store) claimMeetingDialogueReview(ctx context.Context, preflights ...func(context.Context, *sql.Tx, meetingDialogueReviewJob) error) (meetingDialogueReviewJob, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return meetingDialogueReviewJob{}, err
@@ -149,6 +149,19 @@ func (s *Store) claimMeetingDialogueReview(ctx context.Context) (meetingDialogue
 	if err != nil {
 		return job, err
 	}
+	for _, preflight := range preflights {
+		if err := preflight(ctx, tx, job); err != nil {
+			// 取消调度不改变请求；其他预检失败属于该请求的终态，
+			// 否则最早的候选会在每次调度时阻塞后续会议。
+			if ctx.Err() != nil {
+				return job, err
+			}
+			if failure := failPendingMeetingDialogueReview(ctx, tx, job); failure != nil {
+				return job, errors.Join(err, failure)
+			}
+			return job, errors.Join(err, tx.Commit())
+		}
+	}
 	job.lease = chatmodel.NewID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO project_meeting_dialogue_review(meeting_id,revision,status,lease,lease_until)
 		VALUES(?,?,'running',?,?) ON CONFLICT(meeting_id) DO UPDATE SET revision=excluded.revision,status='running',
@@ -161,6 +174,28 @@ func (s *Store) claimMeetingDialogueReview(ctx context.Context) (meetingDialogue
 		return job, err
 	}
 	return job, tx.Commit()
+}
+
+// 预检尚未取得运行租约；只终止仍与候选快照匹配的待审阅请求。
+func failPendingMeetingDialogueReview(ctx context.Context, tx *sql.Tx, job meetingDialogueReviewJob) error {
+	res, err := tx.ExecContext(ctx, `UPDATE project_meeting_dialogue AS d SET review_pending=0
+		WHERE d.meeting_id=? AND d.status='complete' AND d.review_pending=1 AND d.revision=?
+		AND d.request_user=? AND `+meetingDialogueReviewSpeakerCount+`=? AND d.backend=? AND d.model=? AND d.reasoning_effort=? AND d.from_chat=? AND d.meeting_receiver=?`,
+		job.id, job.revision, job.user, job.speakers, job.backend, job.options.Model, job.options.ReasoningEffort, job.fromChat, job.receiver)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return errMeetingDialogueReviewStale
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO project_meeting_dialogue_review(meeting_id,revision,status)
+		VALUES(?,?,'failed') ON CONFLICT(meeting_id) DO UPDATE SET revision=excluded.revision,status='failed',
+		lease='',lease_until=0,updated_count=0`, job.id, job.revision); err != nil {
+		return err
+	}
+	return deleteMeetingDialogueReviewCheckpoints(ctx, tx, job)
 }
 
 func (job meetingDialogueReviewJob) check(ctx context.Context, tx *sql.Tx) error {
@@ -432,8 +467,42 @@ func parseMeetingDialogueCorrections(raw string, batch meetingDialogueReviewBatc
 	return changes, nil
 }
 
+// 在取得持久化审阅租约前，验证提供方是否支持内存执行。
+func (a *App) preflightMeetingDialogueReview(ctx context.Context, tx *sql.Tx, job meetingDialogueReviewJob) error {
+	if job.backend != chatmodel.BackendDSH {
+		return nil
+	}
+	// 持久化对话任务没有动态配置列，只能精确还原其模型和思考级别字段，
+	// 不得丢弃其他配置选择。
+	if len(job.options.ConfigOptions) != 0 {
+		return errDSHDialogueConfig
+	}
+	info, binary, err := a.meetingNotesAgent(ctx, tx, job.backend)
+	if err != nil {
+		return err
+	}
+	if err := validateMeetingSelection(info, job.options, job.fromChat); err != nil {
+		return err
+	}
+	directory, err := meetingNotesDirectory(a.store.Root())
+	if err != nil {
+		return err
+	}
+	request := agent.AgentRequest{ChatID: chatmodel.NewID(), Backend: job.backend, Binary: binary, WorkingDirectory: directory,
+		Prompt: `{"speaker_count":1,"segments":[]}`, Model: job.options.Model, ReasoningEffort: job.options.ReasoningEffort,
+		SystemPrompt: meetingDialogueReviewInstructions, NotesOnly: true, DialogueReview: true, StageReadOnly: true, ReapAfterTurn: true,
+		BeforeTranscript: func(ctx context.Context) error {
+			_, err := readManagedMeeting(ctx, tx, job.user, job.project, job.id)
+			return err
+		}}
+	if err := a.configureDSHRequest(ctx, &request); err != nil {
+		return err
+	}
+	return preflightDSHWorkflow(ctx, a.runner, request)
+}
+
 func (a *App) runPendingMeetingDialogueReview(ctx context.Context) (bool, error) {
-	job, err := a.store.claimMeetingDialogueReview(ctx)
+	job, err := a.store.claimMeetingDialogueReview(ctx, a.preflightMeetingDialogueReview)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -504,6 +573,15 @@ func (a *App) runMeetingDialogueReview(ctx context.Context, job meetingDialogueR
 				}
 				return err
 			},
+		}
+		if job.backend == chatmodel.BackendDSH {
+			request.MeetingReceiver = ""
+			if err := a.configureDSHRequest(ctx, &request); err != nil {
+				return err
+			}
+			if err := preflightDSHWorkflow(ctx, a.runner, request); err != nil {
+				return err
+			}
 		}
 		turn, cancel := context.WithTimeout(ctx, meetingDialogueReviewBatchTimeout)
 		result, err := a.runner.Run(turn, request, nil)

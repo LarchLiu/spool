@@ -193,7 +193,9 @@ func (a *App) codeModeSession(grant agentMCPGrant) (chatmodel.Session, error) {
 		if err != nil {
 			return chatmodel.Session{}, err
 		}
-		if chat.Backend == chatmodel.BackendDSH {
+		// 消息 scope 返回最小会话视图；后端门控必须读取真实会话，不能依赖其空 Backend。
+		stored, ok := a.store.getSession(grant.chat)
+		if !ok || stored.Backend == chatmodel.BackendDSH && !a.dshMCPBridgeEnabled() {
 			return chatmodel.Session{}, errors.New("Conversation access denied")
 		}
 		return chat, nil

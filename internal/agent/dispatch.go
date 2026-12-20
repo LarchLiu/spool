@@ -364,6 +364,15 @@ func (r *Runner) PermissionModesWithLibrary(ctx context.Context, b chatmodel.Bac
 	}
 	return chatmodel.PermissionCatalog{Backend: b, Modes: []chatmodel.PermissionMode{}, Commands: commands}, nil
 }
+
+// DSHPreflight 验证实际执行能力，不创建会话或发送输入。
+func (r *Runner) DSHPreflight(ctx context.Context, q AgentRequest) error {
+	if r.DSH == nil {
+		return errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.Preflight(ctx, q)
+}
+
 func (r *Runner) ForkNativeSession(ctx context.Context, q AgentRequest) (ForkedSession, error) {
 	if q.Backend == chatmodel.BackendDSH {
 		if r.DSH == nil {

@@ -41,6 +41,7 @@ import {
   type MeetingPatch,
 } from "./meetings-api";
 import {
+  eligibleMeetingNotesAgents,
   localMeetingForProject,
   matchingSegments,
   meetingDialogueSpeakerName,
@@ -99,9 +100,10 @@ async function findMeetingProject(id: string, signal: AbortSignal) {
 const notesAgentNames = {
   codex: "Codex",
   claude: "Claude Code",
-} as const satisfies Record<"codex" | "claude", string>;
+  "deepseek-harness": "DeepSeek Harness",
+} as const satisfies Record<"codex" | "claude" | "deepseek-harness", string>;
 function notesAgentName(backend: Backend) {
-  return backend === "codex" || backend === "claude" ? notesAgentNames[backend] : undefined;
+  return backend === "codex" || backend === "claude" || backend === "deepseek-harness" ? notesAgentNames[backend] : undefined;
 }
 
 function usePoll<T>(
@@ -1979,34 +1981,13 @@ function MeetingAgentDialog({
       try {
         const { agents } = await load(request.signal);
         if (!request.signal.aborted)
-          setAvailable(
-            (["codex", "claude"] as const).flatMap((backend) => {
-              const agent = Array.isArray(agents) && agents.find((agent) =>
-                agent?.backend === backend && agent.enabled === true &&
-                agent.installed === true && agent.catalog &&
-                typeof agent.catalog === "object" && !Array.isArray(agent.catalog),
-              );
-              // A backend-only response predates model selection. Allow a CLI
-              // default only when the server confirms this Agent's catalog.
-              if (!agent) return [];
-              const models = agent.catalog.models;
-              if (models == null) return [agent];
-              if (!Array.isArray(models)) return [];
-              const valid = models.filter((model) =>
-                typeof model?.model === "string" && model.model.length > 0 &&
-                typeof model.displayName === "string",
-              );
-              return models.length && !valid.length
-                ? []
-                : [{ ...agent, catalog: { ...agent.catalog, models: valid } }];
-            }),
-          );
+          setAvailable(eligibleMeetingNotesAgents(agents, disclosure));
       } catch (error) {
         if (!request.signal.aborted && !invalidate(error)) setFailed(true);
       }
     })();
     return () => request.abort();
-  }, [load, invalidate, retry]);
+  }, [load, invalidate, retry, disclosure]);
 
   const description = `meeting-${disclosure}-disclosure`;
   return (

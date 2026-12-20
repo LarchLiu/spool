@@ -51,6 +51,8 @@ type messageInput struct {
 	voiceReceipt    *voiceSubmissionKey
 	// Wiki fixes the assistant command and passes the user's question as its body.
 	wikiQuestion bool
+	// Only the Wiki host route can supply an authorized DSH snapshot scope.
+	dshWiki *dshWikiQuestionScope
 	// Only the ordinary chat composer opts in. Generated prompts, including
 	// delegation instructions and quoted context, are not project references.
 	kanbanReferences bool

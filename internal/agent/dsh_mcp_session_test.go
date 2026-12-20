@@ -76,7 +76,7 @@ func TestDSHMCPSessionSpecAndValidation(t *testing.T) {
 		t.Fatalf("expected duplicate_server error, got %v", dupErr)
 	}
 
-	// validateDSHRequest accepts valid built-in Code Mode MCP while still rejecting malformed MCP, 5B workflows, and 4B Library fields.
+	// 保留 MCP／隔离请求校验；可信系统提示和回合回收由 5B 策略 companion 安装。
 	validReq := AgentRequest{
 		ChatID:  chatmodel.NewID(),
 		Backend: chatmodel.BackendDSH,
@@ -94,8 +94,7 @@ func TestDSHMCPSessionSpecAndValidation(t *testing.T) {
 		{"stage_read_only", AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, MCP: validReq.MCP, StageReadOnly: true}},
 		{"summary_only", AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, MCP: validReq.MCP, SummaryOnly: true}},
 		{"notes_only", AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, MCP: validReq.MCP, NotesOnly: true}},
-		{"reap_after_turn", AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, MCP: validReq.MCP, ReapAfterTurn: true}},
-		{"system_prompt", AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, MCP: validReq.MCP, SystemPrompt: "override"}},
+		{"no_tools_mcp", AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, MCP: validReq.MCP, DSHNoTools: true}},
 		{"meeting_receiver", AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, MCP: validReq.MCP, MeetingReceiver: "m1"}},
 		{"writable_dirs", AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, MCP: validReq.MCP, WritableDirectories: []string{"/tmp"}}},
 		{"library_mcps", AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, MCP: validReq.MCP, Library: library.Runtime{MCPs: []library.Entry{{ID: "m1"}}}}},

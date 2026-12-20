@@ -273,6 +273,62 @@ func TestDSHConfigRegressionCatalogUsesDraftModel(t *testing.T) {
 	}
 }
 
+func TestDSHConfigRegressionVerifiedDefaultStaysInternal(t *testing.T) {
+	for _, preset := range []string{"read-only", "workspace-write", "", "missing", "custom", "auto"} {
+		t.Run(preset, func(t *testing.T) {
+			f := newDSHConfigRegressionFixture(t, dshSelection{})
+			original := f.server.Config.Handler
+			f.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				if request.URL.Path != "/api/permissionPresets/catalog" {
+					original.ServeHTTP(w, request)
+					return
+				}
+				var envelope struct {
+					RPCID string `json:"rpcId"`
+				}
+				if err := json.NewDecoder(request.Body).Decode(&envelope); err != nil {
+					t.Error(err)
+					return
+				}
+				value := map[string]any{"defaultPreset": preset, "options": []any{
+					map[string]any{"value": "read-only", "name": "Read"}, map[string]any{"value": "workspace-write", "name": "Write"},
+					map[string]any{"value": "custom", "name": "Custom"}, map[string]any{"value": "auto", "name": "Auto"},
+				}}
+				_ = json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": envelope.RPCID, "result": map[string]any{"ok": true, "value": value}})
+			})
+			r := &Runner{DSH: f.runner(t)}
+			settings := dshConfigRegressionSettings(dshModelID("fixture", "second"), "high")
+			options, permission, err := r.DSHConfigCatalogWithDefaults(t.Context(), f.cwd, settings)
+			want := ""
+			if preset == "read-only" || preset == "workspace-write" {
+				want = preset
+			}
+			if err != nil || permission != want {
+				t.Fatalf("permission=%q want=%q err=%v", permission, want, err)
+			}
+			public, err := r.DSHConfigCatalog(t.Context(), f.cwd, settings)
+			if err != nil || !reflect.DeepEqual(public, options) {
+				t.Fatalf("public catalog diverged: %+v %v", public, err)
+			}
+			for _, option := range public {
+				if option.CurrentValue != nil {
+					t.Fatalf("native default leaked into public current value: %+v", option)
+				}
+			}
+			if len(dshConfigRegressionWrites(f)) != 0 {
+				t.Fatal("catalog changed native settings")
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			for _, method := range f.requests {
+				if strings.HasPrefix(method, "session/") {
+					t.Fatalf("catalog touched native session: %s", method)
+				}
+			}
+		})
+	}
+}
+
 func TestDSHConfigRegressionCatalogRejectsInvalidModel(t *testing.T) {
 	f := newDSHConfigRegressionFixture(t, dshSelection{})
 	r := f.runner(t)

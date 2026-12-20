@@ -18,14 +18,17 @@ export type AgentConfigPreview = {
   enabled?: boolean;
   selection?: AgentConfigSelection;
   request?: AgentConfigRequest;
+  catalogDependencies?: boolean;
   choose: (agent: ConfigAgent, catalog: AgentConfigCatalog, values: Record<string, string | boolean>, resetIDs?: readonly string[]) => boolean;
 };
 
 // 仅保留当前作用域的目录；导航、账号或 Agent 变化取消读写请求。
 // 菜单展开不参与依赖，也不触发 Agent 准备或目录发现。
-export function useAgentConfig({ scope, executionScope, projectID, chatID, backend, enabled, previewEnabled = enabled, agent, state, selection, previewChat, onDraft, onState, onUserDraft, request = configRequest }: {
+export function useAgentConfig({ scope, executionScope, projectID, chatID, backend, enabled, previewEnabled = enabled, agent, state, selection, previewChat, catalogDependencies = false, onDraft, onState, onUserDraft, request = configRequest }: {
   scope: string; executionScope?: string; projectID: string; chatID: string; backend: Backend; enabled: boolean;
   previewEnabled?: boolean; previewChat?: AgentConfigPreview["chat"];
+  // Federated catalogs depend on every explicit option, not just the model.
+  catalogDependencies?: boolean;
   agent?: ConfigAgent; state?: AgentState; selection?: AgentConfigSelection;
   onDraft: (selection: AgentConfigSelection | undefined) => void;
   onState: (state: AgentState) => void;
@@ -40,7 +43,10 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
     && (!selection.scope || selection.scope.startsWith(baseScope + "\0")
       || !!selection.adoption && selection.adoption.chatID === chatID
         && selection.adoption.identity === configBaseScope(scope, projectID, backend, agent)) ? selection.values.model : "";
-  const catalogKey = key + "\0" + catalogModel;
+  const catalogValues = catalogDependencies && selection?.backend === backend && (!selection.scope || selection.scope.startsWith(baseScope + "\0"))
+    ? selection.values : catalogModel ? { model: catalogModel } : {};
+  const catalogQuery = JSON.stringify(Object.fromEntries(Object.entries(catalogValues).sort(([a], [b]) => a.localeCompare(b))));
+  const catalogKey = key + "\0" + (catalogDependencies ? catalogQuery : catalogModel);
   const currentCatalog = useRef(catalogKey); currentCatalog.current = catalogKey;
   const advertised = agent?.capabilities?.config_catalog === true;
   const active = enabled && supportsAgentConfig(backend);
@@ -60,7 +66,7 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
     let cancelled = false, controller: AbortController | undefined, timeout: ReturnType<typeof setTimeout> | undefined;
     const params = new URLSearchParams({ project_id: projectID, backend });
     if (chatID) params.set("chat_id", chatID);
-    if (catalogModel) params.set("config_options", JSON.stringify({ model: catalogModel }));
+    if (Object.keys(catalogValues).length) params.set("config_options", catalogQuery);
     const load = () => {
       if (cancelled || controller) return;
       const loading = new AbortController(); controller = loading;
@@ -239,7 +245,7 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
     retry: () => setRevision(value => value + 1),
     catalog: directory,
     preview: {
-      scope, executionScope, projectID, chat: previewChat, enabled: previewEnabled && !chatID && !previewChat?.id, selection, request,
+      scope, executionScope, projectID, chat: previewChat, enabled: previewEnabled && !chatID && !previewChat?.id, selection, request, catalogDependencies,
       choose: (target: ConfigAgent, catalog: AgentConfigCatalog, values: Record<string, string | boolean>, resetIDs?: readonly string[]) => {
         const defaultOnly = catalog.source === "unavailable" && Object.keys(values).length === 0 && resetIDs !== undefined;
         if (!previewEnabled || chatID || previewChat?.id || current.current !== key || pending.current || !availableConfigAgent(target)
@@ -275,7 +281,7 @@ export function useAgentConfigPreview(target: AgentConfigPreview | undefined, ag
     scope: target?.scope || "", executionScope: target?.executionScope,
     projectID: target?.projectID || "", chatID: "", backend: agent?.backend || "codex",
     enabled: !!target && target.enabled !== false && !target.chat?.id && availableConfigAgent(agent), agent,
-    selection: target?.selection, request: target?.request,
+    selection: target?.selection, request: target?.request, catalogDependencies: target?.catalogDependencies,
     onDraft: () => {}, onState: () => {},
   });
   if (!target || !availableConfigAgent(agent)) return undefined;

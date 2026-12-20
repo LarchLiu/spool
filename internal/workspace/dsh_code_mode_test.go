@@ -139,7 +139,7 @@ func TestDSHCodeModeGatesAndDomainBoundaryMatrix(t *testing.T) {
 		}
 	}
 
-	// 3. Verify per-domain allowlist and Batch 5B exclusions through production dispatcher.
+	// 3. Verify per-domain admission through the production dispatcher.
 	mcp, grant, release, turn := dshCodeModeActivateTurn(t, app, adminID, chat.ID, "inspect project and settings")
 	defer release()
 	if mcp == nil || mcp.URL == "" || mcp.Token == "" {
@@ -158,7 +158,8 @@ func TestDSHCodeModeGatesAndDomainBoundaryMatrix(t *testing.T) {
 	mustExpose := []string{
 		"wiki.search", "wiki.read", "wiki.skill",
 		"kanban.list", "kanban.read", "kanban.create", "kanban.update",
-		"meetings.search", "meetings.status",
+		"meetings.search", "meetings.status", "meetings.generate_dialogue", "meetings.generate_notes",
+		"federation.projects", "federation.agents", "federation.delegate", "federation.task",
 		"admin.settings.get", "admin.settings.status", "admin.settings.operations.list",
 	}
 	for _, id := range mustExpose {
@@ -167,28 +168,22 @@ func TestDSHCodeModeGatesAndDomainBoundaryMatrix(t *testing.T) {
 		}
 	}
 
-	mustExclude := []string{
-		"federation.projects", "federation.agents", "federation.delegate",
-		"federation.task", "federation.send", "federation.inbox", "federation.peers",
-		"meetings.generate_dialogue", "meetings.generate_notes",
-	}
-	for _, id := range mustExclude {
-		if capIDs[id] {
-			t.Fatalf("DSH Code Mode must NOT expose Batch 5B capability %q", id)
-		}
+	// Exposed workflow capabilities still enforce their production schemas and
+	// grants; listing one is never admission to create a task or generation.
+	for _, id := range []string{"federation.delegate", "meetings.generate_dialogue", "meetings.generate_notes"} {
 		if _, err := app.callCodeModeCapability(t.Context(), grant, id, json.RawMessage(`{}`)); err == nil {
-			t.Fatalf("callCodeModeCapability(%q) must fail for DSH chat", id)
+			t.Fatalf("callCodeModeCapability(%q) accepted an invalid workflow request", id)
 		}
 	}
 	searchFed, err := app.searchCodeMode(grant, json.RawMessage(`{"query":"federation","limit":10}`))
 	if err != nil {
 		t.Fatalf("searchCodeMode(federation): %v", err)
 	}
-	if len(searchFed.Capabilities) != 0 {
-		t.Fatalf("searchCodeMode must return zero federation capabilities for DSH, got %+v", searchFed.Capabilities)
+	if len(searchFed.Capabilities) == 0 {
+		t.Fatalf("searchCodeMode did not expose authorized federation capabilities for DSH: %+v", searchFed.Capabilities)
 	}
 
-	// Verify initialize instructions omit federation delegation & meeting generation claims.
+	// Instructions describe supported workflows without bypassing confirmation.
 	initReq, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, mcp.URL, bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`)))
 	initReq.Header.Set("Content-Type", "application/json")
 	initReq.Header.Set("Authorization", "Bearer "+mcp.Token)
@@ -206,8 +201,8 @@ func TestDSHCodeModeGatesAndDomainBoundaryMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 	initResp.Body.Close()
-	if strings.Contains(initBody.Result.Instructions, "federation.delegate") {
-		t.Fatalf("DSH MCP initialize instructions must not advertise federation.delegate: %q", initBody.Result.Instructions)
+	if !strings.Contains(initBody.Result.Instructions, "federation.delegate") || !strings.Contains(initBody.Result.Instructions, "originating user must confirm") {
+		t.Fatalf("DSH MCP instructions omitted workflow admission boundaries: %q", initBody.Result.Instructions)
 	}
 
 	// 4. Exercise real production capabilities across all allowed domains.

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -331,19 +332,23 @@ func (a *App) checkMeetingSource(ctx context.Context, tx *sql.Tx, grant agentMCP
 	if !a.liveMu.TryLock() {
 		return errors.New("The source chat is changing; try again")
 	}
-	current, err := meetingSelectionFromTurn(a.live[grant.chat], grant, backend)
+	current, err := a.meetingSelectionFromTurn(a.live[grant.chat], grant, backend)
 	a.liveMu.Unlock()
-	if err != nil || current.backend != selection.backend || current.receiver != selection.receiver || current.options.Model != selection.options.Model || current.options.ReasoningEffort != selection.options.ReasoningEffort {
+	if err != nil || current.backend != selection.backend || current.receiver != selection.receiver || current.dialogueUnsupported != selection.dialogueUnsupported || current.options.Model != selection.options.Model || current.options.ReasoningEffort != selection.options.ReasoningEffort ||
+		!maps.EqualFunc(current.options.ConfigOptions, selection.options.ConfigOptions, func(a, b json.RawMessage) bool { return string(a) == string(b) }) {
 		return errMeetingForbidden
 	}
 	return nil
 }
 
 type meetingChatSelection struct {
-	backend  chatmodel.Backend
-	options  chatmodel.CodexOptions
-	receiver string
+	backend             chatmodel.Backend
+	options             chatmodel.CodexOptions
+	receiver            string
+	dialogueUnsupported bool // Existing dialogue jobs persist only model/thought-level selections.
 }
+
+var errDSHDialogueConfig = errors.New("DeepSeek Harness dialogue review cannot preserve additional provider, permission or other dynamic choices; use the meeting workflow's default or model/thought-level configuration")
 
 func meetingSelectionFromTurn(turn chatmodel.Turn, grant agentMCPGrant, backend chatmodel.Backend) (meetingChatSelection, error) {
 	if turn.ID != grant.turn || turn.UserID != grant.identity.User.ID || turn.Status != chatmodel.StatusRunning || turn.Backend != backend {
@@ -353,10 +358,75 @@ func meetingSelectionFromTurn(turn chatmodel.Turn, grant agentMCPGrant, backend 
 	if options.Model == "" {
 		options.Model = turn.Model
 	}
+	if backend == chatmodel.BackendDSH {
+		options.ConfigOptions = chatmodel.AgentConfigSettings{}
+		for id, value := range turn.ConfigOptions {
+			if id != "permission" {
+				options.ConfigOptions[id] = append(json.RawMessage(nil), value...)
+			}
+		}
+		if chatmodel.ValidateAgentConfigOptions(options) != nil {
+			return meetingChatSelection{}, errMeetingNotesSelection
+		}
+		return meetingChatSelection{backend: backend, options: options}, nil
+	}
 	if !backend.Valid() || chatmodel.ValidateCodexOptions(options) != nil {
 		return meetingChatSelection{}, errMeetingNotesSelection
 	}
-	return meetingChatSelection{backend, options, turn.MeetingReceiver}, nil
+	return meetingChatSelection{backend: backend, options: options, receiver: turn.MeetingReceiver}, nil
+}
+
+func (a *App) meetingSelectionFromTurn(turn chatmodel.Turn, grant agentMCPGrant, backend chatmodel.Backend) (meetingChatSelection, error) {
+	selection, err := meetingSelectionFromTurn(turn, grant, backend)
+	if err != nil || backend != chatmodel.BackendDSH {
+		return selection, err
+	}
+	host := a.store.dshRunner()
+	if host == nil {
+		return meetingChatSelection{}, errMeetingNotesAgent
+	}
+	state := host.DSHSnapshot(grant.chat)
+	if state == nil || !state.Connected {
+		return meetingChatSelection{}, errMeetingNotesAgent
+	}
+	return dshMeetingSelectionState(selection, turn.ConfigOptions, state.ConfigOptions), nil
+}
+
+func dshMeetingSelectionState(selection meetingChatSelection, explicit chatmodel.AgentConfigSettings, options []chatmodel.AgentConfigOption) meetingChatSelection {
+	categories := map[string]string{}
+	for _, option := range options {
+		categories[option.ID] = option.Category
+		if option.Category == "permission" || option.ID == "permission" {
+			delete(selection.options.ConfigOptions, option.ID)
+			continue // Notes always use their own deny-all policy, never the source permission.
+		}
+		value, isString := option.CurrentValue.(string)
+		if option.CurrentValue == nil || isString && value == "" {
+			continue
+		}
+		if option.Category == "model" && isString {
+			selection.options.Model = value
+		}
+		if option.Category == "thought_level" && isString {
+			selection.options.ReasoningEffort = value
+		}
+		if raw, err := json.Marshal(option.CurrentValue); err == nil {
+			selection.options.ConfigOptions[option.ID] = raw
+		}
+	}
+	for id := range explicit {
+		if category := categories[id]; category != "model" && category != "thought_level" {
+			selection.dialogueUnsupported = true
+		}
+	}
+	for id, raw := range selection.options.ConfigOptions {
+		var value string
+		category := categories[id]
+		if (category != "model" && category != "thought_level") || json.Unmarshal(raw, &value) != nil {
+			selection.dialogueUnsupported = true
+		}
+	}
+	return selection
 }
 
 func (a *App) codeModeMeetingSelection(grant agentMCPGrant, project string) (meetingChatSelection, error) {
@@ -369,7 +439,7 @@ func (a *App) codeModeMeetingSelection(grant agentMCPGrant, project string) (mee
 	}
 	a.liveMu.Lock()
 	defer a.liveMu.Unlock()
-	return meetingSelectionFromTurn(a.live[grant.chat], grant, chat.Backend)
+	return a.meetingSelectionFromTurn(a.live[grant.chat], grant, chat.Backend)
 }
 
 func (a *App) confirmCodeModeMeeting(ctx context.Context, grant agentMCPGrant, m meetingRow, selection meetingChatSelection, title string, disclosure ...chatmodel.ApprovalMessage) (*meetingChatApproval, error) {
@@ -451,6 +521,9 @@ func (a *App) generateCodeModeDialogue(ctx context.Context, grant agentMCPGrant,
 	if err != nil {
 		return nil, err
 	}
+	if selection.backend == chatmodel.BackendDSH && selection.dialogueUnsupported {
+		return nil, errDSHDialogueConfig
+	}
 	body := meetingDialogueRequest{SpeakerCount: input.Count, SpeakerNames: names, Backend: selection.backend,
 		Model: selection.options.Model, ReasoningEffort: selection.options.ReasoningEffort}
 	available, limit := a.meetingDialogueCapability(ctx)
@@ -464,7 +537,7 @@ func (a *App) generateCodeModeDialogue(ctx context.Context, grant agentMCPGrant,
 		if err != nil || existing != "" {
 			return err
 		}
-		return a.checkMeetingDialogueReady(ctx, tx, m, body, available, limit, true)
+		return a.checkMeetingDialogueReady(ctx, tx, project, m, body, available, limit, true)
 	})
 	if err != nil {
 		return nil, err

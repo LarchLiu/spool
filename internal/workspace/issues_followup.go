@@ -17,6 +17,9 @@ import (
 // Follow-ups atomically reserve their labels too. A scheduled recovery cannot
 // overlap an assignee continuing the old chat or reclaim a still-running turn.
 func (a *App) startIssueFollowup(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) error {
+	if chat.Backend == chatmodel.BackendDSH {
+		return errDSHIssuePolicy
+	}
 	if a.automation == nil {
 		return fmt.Errorf("issue scheduler is unavailable")
 	}

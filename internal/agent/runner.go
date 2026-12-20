@@ -20,8 +20,12 @@ import (
 const maxStderrBytes = 8 * 1024
 
 type AgentRequest struct {
-	ChatID              string
-	TurnID              string // application turn ID, distinct from the provider's turn ID
+	ChatID string
+	TurnID string // application turn ID, distinct from the provider's turn ID
+	// InputID 是宿主续接输入身份，不改变应用 TurnID，也不由公共请求指定。
+	InputID string `json:"-"`
+	// DSHNoTools 为宿主只读工作流禁用全部原生工具，普通持久历史仍可保留。
+	DSHNoTools          bool `json:"-"`
 	Backend             chatmodel.Backend
 	Binary              string
 	WorkingDirectory    string

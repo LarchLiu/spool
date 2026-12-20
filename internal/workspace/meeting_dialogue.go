@@ -339,6 +339,9 @@ func (s *Store) renameMeetingDialogueSpeakers(ctx context.Context, user, project
 }
 
 func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id string, body meetingDialogueRequest) (string, error) {
+	if body.Backend == chatmodel.BackendDSH && body.approval != nil && body.approval.selection.dialogueUnsupported {
+		return "", errDSHDialogueConfig
+	}
 	available, limit := a.meetingDialogueCapability(ctx)
 	tx, err := a.store.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -365,7 +368,7 @@ func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id stri
 		return status, err
 	}
 	fromChat := body.approval != nil
-	if err := a.checkMeetingDialogueReady(ctx, tx, m, body, available, limit, fromChat); err != nil {
+	if err := a.checkMeetingDialogueReady(ctx, tx, projectID, m, body, available, limit, fromChat); err != nil {
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status,request_user,backend,model,reasoning_effort,request_names,from_chat,meeting_receiver)
@@ -408,7 +411,7 @@ func meetingDialogueRequestState(ctx context.Context, tx *sql.Tx, m meetingRow, 
 	return "", nil
 }
 
-func (a *App) checkMeetingDialogueReady(ctx context.Context, tx *sql.Tx, m meetingRow, body meetingDialogueRequest, available bool, limit int, fromChat bool) error {
+func (a *App) checkMeetingDialogueReady(ctx context.Context, tx *sql.Tx, project string, m meetingRow, body meetingDialogueRequest, available bool, limit int, fromChat bool) error {
 	if !canGenerateMeetingDialogue(m) || m.DurationMs > limit || !available {
 		return errMeetingDialogueUnavailable
 	}
@@ -423,7 +426,15 @@ func (a *App) checkMeetingDialogueReady(ctx context.Context, tx *sql.Tx, m meeti
 	if err != nil {
 		return err
 	}
-	return validateMeetingSelection(info, chatmodel.CodexOptions{Model: body.Model, ReasoningEffort: body.ReasoningEffort}, fromChat)
+	options := chatmodel.CodexOptions{Model: body.Model, ReasoningEffort: body.ReasoningEffort}
+	if err := validateMeetingSelection(info, options, fromChat); err != nil {
+		return err
+	}
+	if body.Backend == chatmodel.BackendDSH {
+		return a.preflightMeetingDialogueReview(ctx, tx, meetingDialogueReviewJob{
+			id: m.ID, project: project, user: m.OwnerID, backend: body.Backend, options: options, fromChat: fromChat})
+	}
+	return nil
 }
 
 func readMeetingDialoguePage(ctx context.Context, tx *sql.Tx, id string, after int) ([]meetingDialogueLine, int, error) {

@@ -20,6 +20,10 @@ type issueScheduler struct {
 	run      issues.Command
 }
 
+// DSH code execution needs verified full filesystem/shell enforcement and an
+// additional task-ledger root. Native permission presets alone do not prove it.
+var errDSHIssuePolicy = errors.New("DeepSeek Harness Issues automation requires verified full execution isolation and task worktree support")
+
 func (a *App) startIssueScheduler(instance string) {
 	a.automation = &issueScheduler{instance: instance, run: a.store.RunIssueCommand, active: map[string]bool{}}
 	a.turnMu.Lock()
@@ -70,6 +74,11 @@ func (a *App) scheduleIssues(ctx context.Context, now time.Time) {
 	for _, p := range projects {
 		v := p.Issues
 		if !v.Enabled || p.Archived || v.NextRunAt > now.UnixMilli() {
+			continue
+		}
+		if v.Backend == chatmodel.BackendDSH {
+			// Do not reserve labels, advance the schedule, create a task/chat, or
+			// claim a ledger before the full execution policy can be established.
 			continue
 		}
 		a.turnMu.Lock()
@@ -149,6 +158,9 @@ func (a *App) runIssueRound(ctx context.Context, p Project) error {
 
 func (a *App) runIssueLabelRound(ctx context.Context, p Project, label string, batch *issueBatch) (runErr error) {
 	v := p.Issues
+	if v.Backend == chatmodel.BackendDSH {
+		return errDSHIssuePolicy
+	}
 	if !a.store.CanAccessProject(v.UserID, p.ID) {
 		return fmt.Errorf("自动化聊天归属账号已禁用或不是项目成员，请在 Projects 中重新配置")
 	}

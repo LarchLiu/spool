@@ -28,7 +28,7 @@ public class MainActivityRemoteAgentsTest {
     private static String envelope(int status, Object value) { return json("status", status, "body", value.toString()).toString(); }
     private static JSONArray targets() { return new JSONArray().put(json("id", "server-b", "name", "Trusted B")); }
     private static final class Fixture {
-        boolean trusted = true, failDelegate, projectWritable = true, bothAgents, historyOnly, revokeLocal, callsUnavailable;
+        boolean trusted = true, failDelegate, projectWritable = true, bothAgents, historyOnly, revokeLocal, callsUnavailable, dynamic, configUnavailable, changedGeneration;
         JSONObject task, localTask, localReceipt, remoteReceipt;
         String remoteMessage = "";
         int delegatedTurns;
@@ -61,6 +61,22 @@ public class MainActivityRemoteAgentsTest {
                     case "servers": return envelope(200, trusted ? targets() : new JSONArray());
                     case "projects": return envelope(200, new JSONArray().put(json("id", "read-only", "name", "Read project", "can_create", false))
                             .put(json("id", "project-b", "name", "Build project", "can_create", projectWritable, "summary", json("text", "Remote purpose"))));
+                    case "dsh-delegation":
+                        return dynamic ? envelope(200, json("backend", "deepseek-harness", "schema_version", 1, "peer_generation", "peer-one", "capabilities", dynamicCapabilities()))
+                                : envelope(400, json("error", "Unsupported operation"));
+                    case "agents-dynamic":
+                        return envelope(200, new JSONArray().put(json("backend", "deepseek-harness", "enabled", true, "installed", true,
+                                "capabilities", json("config_catalog", true), "catalog", json("models", new JSONArray()))));
+                    case "config":
+                        if (configUnavailable) return envelope(404, json("error", "Remote configuration unavailable"));
+                        JSONObject choices = input.optJSONObject("config_options");
+                        boolean alternate = choices != null && choices.optString("model").equals("model-two");
+                        JSONArray options = new JSONArray().put(configOption("model", "Model", "model", "model-one", "Model One", "model-two", "Model Two"))
+                                .put(configOption("provider", "Provider", "other", "provider-one", "Provider One"))
+                                .put(configOption("effort", "Effort", "thought_level", alternate ? "high" : "low", alternate ? "High" : "Low"))
+                                .put(configOption("permission", "Permission", "permission", "ask", "Ask", "auto", "Auto"));
+                        return envelope(200, json("source", "candidate", "scope", "remote-catalog", "config_options", options,
+                                "dependencies", choices == null ? new JSONObject() : choices, "capabilities", dynamicCapabilities(), "peer_generation", changedGeneration ? "peer-two" : "peer-one"));
                     case "agents":
                         JSONArray agents = new JSONArray().put(json("backend", "codex", "enabled", true, "installed", true,
                             "summary", json("text", "Remote agent guidance"), "catalog", json("defaultModel", "remote-model", "models", new JSONArray().put(json("model", "remote-model",
@@ -110,6 +126,12 @@ public class MainActivityRemoteAgentsTest {
                 }
             } catch (org.json.JSONException error) { throw new AssertionError(error); }
         }
+        static JSONObject dynamicCapabilities() { return json("dynamic_config", true, "delegation", true, "config_dependencies", true); }
+        static JSONObject configOption(String id, String name, String category, String... choices) {
+            JSONArray options = new JSONArray();
+            for (int i = 0; i < choices.length; i += 2) options.put(json("value", choices[i], "name", choices[i + 1]));
+            return json("id", id, "name", name, "category", category, "type", "select", "current_value", JSONObject.NULL, "options", options);
+        }
         static JSONObject chat(String id) { return json("id", id, "project_id", "project-one", "backend", "codex", "can_control", true, "status", "completed", "turns", new JSONArray()); }
     }
     private void prepare(MainActivityGoalTest.Harness h, Fixture fixture) {
@@ -136,9 +158,9 @@ public class MainActivityRemoteAgentsTest {
         h.composer().input.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code)); idle();
     }
     private void chooseProject(MainActivityGoalTest.Harness h, String project) {
-        open(h, "Analyze @Trust"); h.io.run();
-        row(h, "Trusted B").performClick(); h.io.run();
-        row(h, project).performClick(); h.io.run();
+        open(h, "Analyze @Trust"); drain(h);
+        row(h, "Trusted B").performClick(); drain(h);
+        row(h, project).performClick(); drain(h);
         assertEquals("Analyze", h.composer().input.getText().toString());
     }
     private View button(View view, String name) {
@@ -165,15 +187,65 @@ public class MainActivityRemoteAgentsTest {
     }
     private NativeDialog dialog(MainActivityGoalTest.Harness h) { return ReflectionHelpers.getField(h.get("remoteAgents"), "dialog"); }
 
+    @Test public void dynamicDSHUsesRemoteCatalogAndOmitsDefaults() throws Exception {
+        for (boolean choose : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture(); fixture.dynamic = true; prepare(h, fixture);
+            chooseProject(h, "Build project");
+            NativeRemoteAgents remote = h.get("remoteAgents");
+            assertEquals("deepseek-harness", remote.selection.backend); assertTrue(remote.ready());
+            assertEquals(View.VISIBLE, h.composer().permission.getVisibility());
+            if (choose) {
+                h.composer().model.performClick();
+                NativePopover popup = ((NativeUi) h.get("ui")).activePopover;
+                View model = popup.content.findViewWithTag("config:model:model-two");
+                assertNotNull(allText(popup.content), model); model.performClick(); drain(h);
+                JSONObject directory = ReflectionHelpers.getField(remote, "configDirectory");
+                assertEquals("high", directory.getJSONArray("config_options").getJSONObject(2).getJSONArray("options").getJSONObject(0).getString("value"));
+                View provider = popup.content.findViewWithTag("config:provider:provider-one");
+                assertNotNull(allText(popup.content), provider); provider.performClick(); drain(h);
+                popup.dismiss(); h.composer().permission.performClick();
+                popup = ((NativeUi) h.get("ui")).activePopover;
+                View permission = popup.content.findViewWithTag("config:permission:ask");
+                assertNotNull(allText(popup.content), permission); permission.performClick(); drain(h); popup.dismiss();
+            }
+            h.send("Remote DSH request"); drain(h);
+            JSONObject sent = fixture.requests.stream().filter(input -> input.optString("operation").equals("delegate")).findFirst().orElseThrow();
+            assertEquals("deepseek-harness", sent.getString("agent"));
+            assertFalse(sent.has("model")); assertFalse(sent.has("reasoning_effort"));
+            assertEquals(choose, sent.has("config_options"));
+            if (choose) {
+                JSONObject values = sent.getJSONObject("config_options");
+                assertEquals("model-two", values.getString("model")); assertEquals("provider-one", values.getString("provider")); assertEquals("ask", values.getString("permission"));
+                assertEquals(3, values.length());
+            }
+            assertTrue(fixture.requests.stream().anyMatch(input -> input.optString("operation").equals("dsh-delegation")));
+            assertTrue(fixture.requests.stream().noneMatch(input -> input.optString("operation").equals("agents") && input.has("config_options")));
+        }
+    }
+
+    @Test public void remoteDSHCatalogFailureOrGenerationChangeNeverDelegates() throws Exception {
+        for (boolean generation : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture(); fixture.dynamic = true; fixture.configUnavailable = !generation; fixture.changedGeneration = generation;
+            prepare(h, fixture); chooseProject(h, "Build project");
+            NativeRemoteAgents remote = h.get("remoteAgents");
+            assertFalse(remote.ready()); assertFalse(h.composer().send.isEnabled());
+            h.send("Must not run"); drain(h);
+            assertTrue(fixture.requests.stream().noneMatch(input -> input.optString("operation").equals("delegate")));
+            h.set("chatID", "other-parent"); h.set("chat", Fixture.chat("other-parent")); h.call("updateComposer");
+            assertFalse(remote.targeted());
+            assertEquals(0, ((JSONObject) ReflectionHelpers.getField(remote, "configChoices")).length());
+        }
+    }
+
     @Test public void mentionSelectsAuthorizedProjectPreservesTextAndDelegatesWithoutLocalAgent() throws Exception {
         for (boolean existing : new boolean[] {true, false}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(existing)) {
             Fixture fixture = new Fixture(); prepare(h, fixture);
-            open(h, "Analyze @Trust"); h.io.run();
+            open(h, "Analyze @Trust"); drain(h);
             screenshot(h, "mention-servers");
             assertTrue(h.composer().input.hasFocus());
-            row(h, "Trusted B").performClick(); h.io.run();
+            row(h, "Trusted B").performClick(); drain(h);
             screenshot(h, "mention-projects");
-            key(h, KeyEvent.KEYCODE_DPAD_LEFT); row(h, "Trusted B").performClick(); h.io.run();
+            key(h, KeyEvent.KEYCODE_DPAD_LEFT); row(h, "Trusted B").performClick(); drain(h);
             assertTrue(row(h, "Read project").detail.getText().toString().contains("Read-only"));
             assertFalse(row(h, "Read project").isEnabled());
             row(h, "Read project").performClick(); key(h, KeyEvent.KEYCODE_ENTER); key(h, KeyEvent.KEYCODE_TAB);
@@ -182,7 +254,7 @@ public class MainActivityRemoteAgentsTest {
             assertTrue(h.composer().commands.menu.isShowing());
             assertTrue(h.io.jobs.isEmpty());
             assertTrue(fixture.requests.stream().noneMatch(input -> input.optString("operation").equals("agents")));
-            row(h, "Build project").performClick(); h.io.run();
+            row(h, "Build project").performClick(); drain(h);
             assertEquals("Analyze", h.composer().input.getText().toString()); assertTrue(h.composer().send.isEnabled());
             h.composer().model.performClick();
             NativePopover popup = ((NativeUi) h.get("ui")).activePopover;
@@ -190,7 +262,7 @@ public class MainActivityRemoteAgentsTest {
             popup.dismiss();
             fixture.failDelegate = true; h.send("Inspect remote project"); drain(h);
             assertEquals("Inspect remote project", h.composer().input.getText().toString());
-            h.call("sendOrStop"); h.io.run();
+            h.call("sendOrStop"); drain(h);
             List<JSONObject> sent = fixture.requests.stream().filter(input -> input.optString("operation").equals("delegate")).toList();
             assertEquals(2, sent.size()); assertEquals(sent.get(0).getString("request_id"), sent.get(1).getString("request_id"));
             JSONObject input = sent.get(1);
@@ -215,14 +287,14 @@ public class MainActivityRemoteAgentsTest {
             h.composer().input.setText("Keep this draft");
             button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1").performClick();
             callRow(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
-            button(dialog(h).body, "Continue conversation").performClick(); h.io.run();
+            button(dialog(h).body, "Continue conversation").performClick(); drain(h);
             assertFalse(((NativeRemoteAgents) h.get("remoteAgents")).targeted());
             assertEquals("Keep this draft", h.composer().input.getText().toString());
             assertTrue(h.io.jobs.isEmpty());
             assertTrue(fixture.requests.stream().noneMatch(input -> input.optString("operation").equals("agents") || input.optString("operation").equals("delegate")));
             assertNotNull(button(dialog(h).body, "Remote history"));
             fixture.projectWritable = true;
-            button(dialog(h).body, "Continue conversation").performClick(); h.io.run(); h.io.run();
+            button(dialog(h).body, "Continue conversation").performClick(); drain(h); drain(h);
             assertTrue(((NativeRemoteAgents) h.get("remoteAgents")).ready());
             assertEquals("Keep this draft", h.composer().input.getText().toString());
         }
@@ -231,7 +303,7 @@ public class MainActivityRemoteAgentsTest {
     @Test public void remoteResultsApprovalsHistoryAndContinuationUseTheNativeTaskPanel() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             Fixture fixture = new Fixture(); prepare(h, fixture); chooseProject(h, "Build project");
-            h.send("Work remotely"); h.io.run();
+            h.send("Work remotely"); drain(h);
             View calls = button(h.composer(), "Agent calls · 1 conversations · 1 executions · Approval required 1"); assertNotNull(calls); calls.performClick();
             callRow(dialog(h).body, "@Trusted B/Build project · Approval required").performClick();
             assertNull(button(dialog(h).body, "Use result as context"));
@@ -240,18 +312,18 @@ public class MainActivityRemoteAgentsTest {
             fixture.remoteReceipt = new JSONObject(fixture.task.toString()).put("status", "running").put("updated_at", 1);
             fixture.remoteReceipt.remove("pending_approval");
             fixture.task.put("updated_at", 1000).put("progress", "New live progress");
-            tick(); h.io.run();
+            tick(); drain(h);
             assertSame("Receipt polling must not replace the human's approval form", confirm, checkbox(dialog(h).body));
-            h.io.run();
+            drain(h);
             assertTrue(allText(dialog(h).body).contains("New live progress"));
             assertSame("New progress must not replace the human's approval form", confirm, checkbox(dialog(h).body));
             assertTrue(confirm.isChecked());
             fixture.remoteReceipt = null;
-            View allow = button(dialog(h).body, "Allow once"); assertNotNull(allow); allow.performClick(); h.io.run(); h.io.run();
+            View allow = button(dialog(h).body, "Allow once"); assertNotNull(allow); allow.performClick(); drain(h); drain(h);
             assertNotNull(button(dialog(h).body, "Use result as context"));
-            button(dialog(h).body, "Remote history").performClick(); h.io.run();
+            button(dialog(h).body, "Remote history").performClick(); drain(h);
             assertTrue(allText(dialog(h).body).contains("Latest remote history"));
-            button(dialog(h).body, "Load older messages").performClick(); h.io.run();
+            button(dialog(h).body, "Load older messages").performClick(); drain(h);
             assertTrue(allText(dialog(h).body).contains("Earlier remote history")); dialog(h).dismiss();
             button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1").performClick();
             callRow(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
@@ -261,12 +333,12 @@ public class MainActivityRemoteAgentsTest {
             assertFalse(context.toString().contains("Working remotely")); assertFalse(((NativeRemoteAgents) h.get("remoteAgents")).targeted());
             button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1").performClick();
             callRow(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
-            button(dialog(h).body, "Continue conversation").performClick(); h.io.run(); h.io.run();
-            h.send("Follow up"); h.io.run();
+            button(dialog(h).body, "Continue conversation").performClick(); drain(h); drain(h);
+            h.send("Follow up"); drain(h);
             assertEquals("remote-conversation", fixture.requests.stream().filter(input -> input.optString("operation").equals("delegate")).reduce((first, last) -> last).orElseThrow().getString("conversation_id"));
             button(h.composer(), "Agent calls · 1 conversations · 2 executions · Approval required 1").performClick();
             callRow(dialog(h).body, "@Trusted B/Build project · Approval required").performClick();
-            button(dialog(h).body, "Stop response").performClick(); h.io.run();
+            button(dialog(h).body, "Stop response").performClick(); drain(h);
             assertNull(button(dialog(h).body, "Use result as context"));
         }
     }
@@ -281,7 +353,7 @@ public class MainActivityRemoteAgentsTest {
                 Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
                 button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1").performClick();
                 callRow(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
-                button(dialog(h).body, "Continue conversation").performClick(); h.io.run(); h.io.run();
+                button(dialog(h).body, "Continue conversation").performClick(); drain(h); drain(h);
             } else {
                 chooseProject(h, "Build project");
                 h.composer().model.performClick();
@@ -289,14 +361,14 @@ public class MainActivityRemoteAgentsTest {
                 View claudeTab = description(allAgents.content, "Claude"); assertNotNull(claudeTab); claudeTab.performClick();
                 assertNotNull(description(allAgents.content, "Claude Remote Model"));
                 description(allAgents.content, "Codex").performClick(); allAgents.dismiss();
-                h.send("Initial remote task"); h.io.run();
+                h.send("Initial remote task"); drain(h);
             }
             h.composer().model.performClick();
             NativePopover menu = ((NativeUi) h.get("ui")).activePopover;
             assertNull("A continued Codex conversation cannot select Claude", description(menu.content, "Claude Remote Model"));
             View model = description(menu.content, "Other Remote Model");
             assertNotNull("Models within the conversation's Agent stay available", model); model.performClick(); menu.dismiss();
-            h.send("Continue with another model"); h.io.run();
+            h.send("Continue with another model"); drain(h);
             JSONObject continued = fixture.requests.stream().filter(input -> input.optString("operation").equals("delegate")).reduce((first, last) -> last).orElseThrow();
             assertEquals("remote-conversation", continued.getString("conversation_id"));
             assertEquals("codex", continued.getString("agent")); assertEquals("other-remote-model", continued.getString("model"));
@@ -304,7 +376,7 @@ public class MainActivityRemoteAgentsTest {
             h.composer().model.performClick(); menu = ((NativeUi) h.get("ui")).activePopover;
             View claudeTab = description(menu.content, "Claude"); assertNotNull(claudeTab); claudeTab.performClick();
             View claude = description(menu.content, "Claude Remote Model"); assertNotNull(claude); claude.performClick(); menu.dismiss();
-            h.send("New task for Claude"); h.io.run();
+            h.send("New task for Claude"); drain(h);
             JSONObject created = fixture.requests.stream().filter(input -> input.optString("operation").equals("delegate")).reduce((first, last) -> last).orElseThrow();
             assertEquals("", created.getString("conversation_id")); assertEquals("claude", created.getString("agent"));
         }
@@ -312,7 +384,7 @@ public class MainActivityRemoteAgentsTest {
 
     @Test public void lateProjectRepliesCannotRestoreTargetsAfterNavigation() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            Fixture fixture = new Fixture(); prepare(h, fixture); open(h, "@Trust"); h.io.run();
+            Fixture fixture = new Fixture(); prepare(h, fixture); open(h, "@Trust"); drain(h);
             row(h, "Trusted B").performClick(); assertEquals(1, h.io.jobs.size());
             Runnable delayed = h.io.jobs.remove(0);
             ReflectionHelpers.callInstanceMethod(h.activity, "newChat", ReflectionHelpers.ClassParameter.from(String.class, "project-one"));
@@ -324,12 +396,12 @@ public class MainActivityRemoteAgentsTest {
 
     @Test public void sendSelectsTheOpenMentionAndRoutesSlashCommandsToTheRemoteAgent() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            Fixture fixture = new Fixture(); prepare(h, fixture); open(h, "@Trust"); h.io.run();
-            h.call("sendOrStop"); h.io.run();
-            key(h, KeyEvent.KEYCODE_DPAD_DOWN); h.call("sendOrStop"); h.io.run();
+            Fixture fixture = new Fixture(); prepare(h, fixture); open(h, "@Trust"); drain(h);
+            h.call("sendOrStop"); drain(h);
+            key(h, KeyEvent.KEYCODE_DPAD_DOWN); h.call("sendOrStop"); drain(h);
             assertTrue(((NativeRemoteAgents) h.get("remoteAgents")).targeted());
             h.composer().input.setText("/review remote changes"); idle();
-            assertFalse(h.composer().commands.menu.isShowing()); h.call("sendOrStop"); h.io.run();
+            assertFalse(h.composer().commands.menu.isShowing()); h.call("sendOrStop"); drain(h);
             assertEquals("/review remote changes", fixture.requests.stream().filter(input -> input.optString("operation").equals("delegate")).findFirst().orElseThrow().getString("message"));
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/messages") || call.get(1).endsWith("/commands")));
         }
@@ -338,9 +410,9 @@ public class MainActivityRemoteAgentsTest {
     @Test public void mentionMatchingNoServerIsSentAsTextWithoutAnMcpField() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             Fixture fixture = new Fixture(); prepare(h, fixture);
-            h.composer().input.setText("Ask @nobody"); idle(); h.io.run();
+            h.composer().input.setText("Ask @nobody"); idle(); drain(h);
             assertFalse("A mention that matches no server opens no list", h.composer().commands.menu.isShowing());
-            h.call("sendOrStop"); h.io.run();
+            h.call("sendOrStop"); drain(h);
             List<String> request = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow();
             JSONObject input = new JSONObject(request.get(2));
             assertEquals("Ask @nobody", input.getString("message"));
@@ -443,7 +515,7 @@ public class MainActivityRemoteAgentsTest {
                 tick(); h.io.run();
                 assertSame(confirm, checkbox(dialog(h).body));
                 assertTrue(confirm.isChecked());
-                h.io.run();
+                drain(h);
                 assertNull(checkbox(dialog(h).body));
                 fixture.localTask = latest;
                 latest.getJSONObject("pending_approval").put("id", "replacement-approval").put("title", "Replacement approval");
@@ -517,13 +589,13 @@ public class MainActivityRemoteAgentsTest {
             callRow(dialog(h).body, "Local / Project · Running").performClick();
             assertTrue(allText(dialog(h).body).contains("Visible before revocation"));
             fixture.callsUnavailable = true;
-            tick(); h.io.run();
+            tick(); drain(h);
             assertTrue(allText(dialog(h).body).contains("Visible before revocation"));
             button(dialog(h).body, "Conversation history").performClick();
             assertEquals(1, h.io.jobs.size());
             Runnable lateHistory = h.io.jobs.remove(0);
             fixture.callsUnavailable = false; fixture.revokeLocal = true;
-            tick(); h.io.run();
+            tick(); drain(h);
             assertNotNull(button(h.composer(), "Agent calls · 1 conversations · 1 executions · Completed 1"));
             assertNotNull(callRow(dialog(h).body, "@Trusted B/Build project · Completed"));
             assertFalse(allText(dialog(h).body).contains("Local / Project"));

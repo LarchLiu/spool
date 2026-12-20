@@ -476,7 +476,7 @@ func (s *Store) createSessionWithLibrary(user, project string, backend chatmodel
 	if !backend.Valid() {
 		return chatmodel.Session{}, fmt.Errorf("unsupported agent backend")
 	}
-	if backend == chatmodel.BackendDSH && (!s.agentEnabled(backend) || plugin != "") {
+	if backend == chatmodel.BackendDSH && (!s.agentEnabled(backend) || plugin != "" && plugin != "wiki") {
 		return chatmodel.Session{}, fmt.Errorf("DeepSeek Harness is unavailable for this workflow")
 	}
 	if backend.IsACP() {

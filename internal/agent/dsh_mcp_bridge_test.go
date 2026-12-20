@@ -74,7 +74,9 @@ func TestDSHMCPBridgeReuseKeyAndValidation(t *testing.T) {
 	}{
 		{"resource_revision", func(s *DSHMCPServerSpec) { s.ResourceRevision = "rev-2" }},
 		{"credential_revision", func(s *DSHMCPServerSpec) { s.CredentialRevision = "cred-2" }},
-		{"header_value", func(s *DSHMCPServerSpec) { s.Headers = map[string]string{"Authorization": "Bearer secret-beta", "X-Tenant": "t1"} }},
+		{"header_value", func(s *DSHMCPServerSpec) {
+			s.Headers = map[string]string{"Authorization": "Bearer secret-beta", "X-Tenant": "t1"}
+		}},
 		{"tool_loading", func(s *DSHMCPServerSpec) { s.ToolLoading = "on-demand" }},
 		{"url", func(s *DSHMCPServerSpec) { s.URL = "http://127.0.0.1:41002/mcp" }},
 	}
@@ -319,7 +321,7 @@ func TestDSHMCPBridgeFakeHostPatchArgsHandshakeAndCleanup(t *testing.T) {
 		}
 	})
 
-	// 1. Disabled by default: zero --patch flag, zero secret env.
+	// 1. MCP 默认禁用；固定 policy companion 仍加载自己的 patch。
 	r := NewDSHRunner()
 	r.ConfigureDSH(writeDSHFakeBridgeBinary(t, f.server.URL, recordDisabled), t.TempDir())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -331,8 +333,8 @@ func TestDSHMCPBridgeFakeHostPatchArgsHandshakeAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read disabled args: %v", err)
 	}
-	if strings.Contains(string(rawDisabled), "--patch") || !strings.Contains(string(rawDisabled), "SECRET=\n") {
-		t.Fatalf("disabled bridge should not pass --patch or secret, got:\n%s", rawDisabled)
+	if !strings.Contains(string(rawDisabled), "policy.patch.yml") || strings.Contains(string(rawDisabled), "bridge.patch.yml") || !strings.Contains(string(rawDisabled), "SECRET=\n") {
+		t.Fatalf("disabled MCP bridge should only pass the policy patch, without an MCP secret, got:\n%s", rawDisabled)
 	}
 
 	// 2. Enable bridge while host is idle: host recreates with --patch + secret, handshake succeeds, sync/status/unmount work concurrently.

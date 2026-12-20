@@ -1875,7 +1875,7 @@ function App() {
   const remote = useRemoteAgents({
     account: user?.id || "",
     originChat: chatID,
-    scope: JSON.stringify([project, draftVersion]),
+    scope: JSON.stringify([serverSelection, desktopSelection, project, draftVersion]),
     enabled: composerWritable && !!user && !user.source_server_id,
     draft,
     focused: commandFocused,
@@ -3645,7 +3645,7 @@ function App() {
   } : undefined;
   const remoteModelSelectionMemory = useMemo(
     () => new ModelSelectionMemory(),
-    [serverSelection, user?.id, remote.target?.server.id, remote.target?.project.id],
+    [serverSelection, user?.id, remote.contextKey, remote.target?.server.id, remote.target?.project.id, remote.target?.conversation],
   );
   const currentModel = (remote.target ? remote.agents.find(item => item.backend === remote.selection.backend)?.catalog.models || [] : models).find((m) => m.model === composerSelection.model);
   useEffect(() => {
@@ -4584,15 +4584,15 @@ function App() {
                   onComplete={() => document.getElementById("chat-message")?.focus({ preventScroll: true })}
                   t={t}
                 />
-                {project && !remote.target && (
+                {project && (!remote.target || remote.selection.backend === "deepseek-harness") && (
                   <PermissionPicker
-                    backend={backend}
+                    backend={remote.target ? remote.selection.backend : backend}
                     value={permissions}
-                    agentConfig={supportsAgentConfig(backend) ? { ...agentConfig, saving: agentConfig.saving || dshPreparing } : undefined}
+                    agentConfig={remote.target ? remote.config : supportsAgentConfig(backend) ? { ...agentConfig, saving: agentConfig.saving || dshPreparing } : undefined}
                     onConfigError={fail}
                     t={t}
                     disabled={
-                      !composerWritable || chat?.status === "running" || posting || agentConfig.saving
+                      !composerWritable || (!remote.target && chat?.status === "running") || posting || (remote.target ? remote.busy : agentConfig.saving)
                     }
                     open={permissionOpen}
                     onOpen={(open) => {
@@ -4616,8 +4616,8 @@ function App() {
                               )
                         }
                         selection={composerSelection}
-                        agentConfig={!remote.target && supportsAgentConfig(backend) ? { ...agentConfig, saving: agentConfig.saving || dshPreparing } : undefined}
-                        agentConfigPreview={!remote.target && canCreate && !chatID && composerWritable ? agentConfig.preview : undefined}
+                        agentConfig={remote.target ? remote.config : supportsAgentConfig(backend) ? { ...agentConfig, saving: agentConfig.saving || dshPreparing } : undefined}
+                        agentConfigPreview={remote.target ? !remote.target.conversation ? remote.configPreview : undefined : canCreate && !chatID && composerWritable ? agentConfig.preview : undefined}
                         onConfigError={fail}
                         memory={remote.target ? remoteModelSelectionMemory : modelSelectionMemory}
                         currentBackend={

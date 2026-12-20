@@ -1550,6 +1550,12 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 			return err
 		}
 	}
+	if chat.Backend == chatmodel.BackendDSH && input.dshWiki != nil {
+		if err := a.validateDSHInput(chat, input, options, parent); err != nil {
+			return err
+		}
+		parent = context.WithValue(parent, dshWikiQuestionKey{}, input.dshWiki)
+	}
 	if chat.Backend.IsACP() {
 		if input.agentIdentity != nil {
 			if err := a.checkACPSource(parent, *input.agentIdentity, chat.ID); err != nil {
@@ -1703,12 +1709,16 @@ func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.Ag
 		}
 	}
 	chat, _ := a.store.getContext(ctx, id)
-	if chat.Backend == chatmodel.BackendDSH {
+	if chat.Backend == chatmodel.BackendDSH && !isMeetingNotesChat(chat) {
 		var opts chatmodel.CodexOptions
 		if len(options) > 0 {
 			opts = options[0]
 		}
-		if err := a.validateDSHInput(chat, messageInput{Message: prompt}, opts, ctx); err != nil {
+		input := messageInput{Message: prompt}
+		if scope, ok := ctx.Value(dshWikiQuestionKey{}).(*dshWikiQuestionScope); ok {
+			input.wikiQuestion, input.dshWiki = true, scope
+		}
+		if err := a.validateDSHInput(chat, input, opts, ctx); err != nil {
 			return agent.AgentResult{}, err
 		}
 	}
@@ -1955,13 +1965,14 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 	if guard, ok := ctx.Value(federationDelegationGuardKey{}).(federationDelegationGuard); ok {
 		// Code Mode delegates ordinary prompts. Direct remote chats can also use
 		// native commands and keep the provider process as in a normal chat.
-		_, request.ReapAfterTurn = ctx.Value(agentTaskMessagesKey{}).(agentTaskMessageScope)
+		_, scoped := ctx.Value(agentTaskMessagesKey{}).(agentTaskMessageScope)
+		request.ReapAfterTurn = scoped || chat.Backend == chatmodel.BackendDSH
 		request.BeforeTranscript = func(ctx context.Context) error { return guard(ctx, directory) }
 		if err := request.BeforeTranscript(ctx); err != nil {
 			return finish(agent.AgentResult{}, err)
 		}
 	}
-	if !isNotes {
+	if !isNotes && !(chat.Backend == chatmodel.BackendDSH && chat.ProjectPlugin == "wiki") {
 		request.Library, err = a.store.ChatLibrary(chat.ProjectID, chat.ID, prompt)
 		if err != nil {
 			return finish(agent.AgentResult{}, err)
@@ -1973,12 +1984,20 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			return finish(agent.AgentResult{}, err)
 		}
 	}
-	if chat.Backend == chatmodel.BackendDSH {
-		if err := a.validateDSHInput(chat, messageInput{Message: prompt, files: files, writableDirectories: writableDirectories}, chatmodel.CodexOptions{Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort, ConfigOptions: turn.ConfigOptions}, ctx); err != nil {
+	if chat.Backend == chatmodel.BackendDSH && !isNotes {
+		input := messageInput{Message: prompt, files: files, writableDirectories: writableDirectories}
+		if scope, ok := ctx.Value(dshWikiQuestionKey{}).(*dshWikiQuestionScope); ok {
+			input.wikiQuestion, input.dshWiki = true, scope
+		}
+		if err := a.validateDSHInput(chat, input, chatmodel.CodexOptions{Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort, ConfigOptions: turn.ConfigOptions}, ctx); err != nil {
 			return finish(agent.AgentResult{}, err)
 		}
-		if request.SystemPrompt != "" {
-			return finish(agent.AgentResult{}, errors.New("DeepSeek Harness does not support additional system instructions"))
+		// 关联的 Kanban JSON 是引用数据，不是可信系统策略；
+		// 保留原始用户文本，并使用同一原生输入标识。
+		kanbanReference := request.SystemPrompt
+		request.SystemPrompt = ""
+		if kanbanReference != "" {
+			request.Prompt = prompt + "\n\n<project-thread-reference-data>\n" + kanbanReference + "</project-thread-reference-data>"
 		}
 		saved, err := a.store.agentConfigChoices(chat.ID)
 		if err != nil {
@@ -2008,6 +2027,18 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				if err != nil || user.User.ID != identity.User.ID || !a.store.CanControlChat(identity.User.ID, chat.ID) {
 					return errors.New("Conversation access denied")
 				}
+			}
+			if current.ProjectID != chat.ProjectID || current.ProjectPlugin != chat.ProjectPlugin {
+				return errors.New("DeepSeek Harness workflow changed")
+			}
+			if kanbanReference != "" {
+				latest, err := a.store.kanbanSystemPrompt(ctx, current)
+				if err != nil || latest != kanbanReference {
+					return errors.New("Project thread reference data changed before input")
+				}
+			}
+			if current.ProjectPlugin == "wiki" {
+				return ctx.Err() // Wiki 的无工具快照会在下方独立重验。
 			}
 			return a.recheckDSHLibrary(current, prompt, request.Library)
 		}
@@ -2098,6 +2129,12 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		if mcp != nil {
 			request.RestrictHostWrites = func() { a.restrictAgentMCPWrites(mcp, turn.ID) }
 			request.SetHostPlanning = a.agentMCPPlanningCallback(mcp, turn.ID)
+		}
+	}
+	if chat.Backend == chatmodel.BackendDSH && chat.ProjectPlugin == "wiki" {
+		scope, _ := ctx.Value(dshWikiQuestionKey{}).(*dshWikiQuestionScope)
+		if err := a.configureDSHWikiQuestion(ctx, chat, scope, &request); err != nil {
+			return finish(agent.AgentResult{}, err)
 		}
 	}
 	if isNotes {
@@ -2402,8 +2439,8 @@ func (s *Store) acpAgentCapabilities(backend chatmodel.Backend) chatmodel.AgentC
 func chatStreamSignature(turn chatmodel.Turn, turns []chatmodel.Turn, history *chatmodel.HistoryState, status chatmodel.SessionStatus, transcript chatmodel.Transcript, nativeHistory *chatmodel.NativeHistorySource, updated int64, queued ...chatmodel.QueuedMessage) [sha256.Size]byte {
 	data, _ := json.Marshal(struct {
 		Turn          chatmodel.Turn
-		Turns         []chatmodel.Turn               `json:",omitempty"`
-		History       *chatmodel.HistoryState        `json:",omitempty"`
+		Turns         []chatmodel.Turn        `json:",omitempty"`
+		History       *chatmodel.HistoryState `json:",omitempty"`
 		Status        chatmodel.SessionStatus
 		Transcript    chatmodel.Transcript
 		NativeHistory *chatmodel.NativeHistorySource `json:",omitempty"`
