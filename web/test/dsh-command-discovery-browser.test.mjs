@@ -16,6 +16,12 @@ const localized = {
 };
 const options = [{ id: "model", name: "Model", category: "model", type: "select", current_value: "alpha", options: [{ value: "alpha", name: "Alpha" }] }];
 
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 test("已连接 DSH 自动发现 slash，目录临时占用自动恢复，真实空目录不循环准备", {
   timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
 }, async context => {
@@ -32,9 +38,11 @@ test("已连接 DSH 自动发现 slash，目录临时占用自动恢复，真实
     check.after(() => page.close());
     const writes = [], errors = [];
     let discovered = !!labels || scenario === "empty" || scenario === "read-error" || scenario === "busy", identityFails = false, directoryReads = 0, identityReads = 0;
-    let holdDirectory = false, releaseDirectory;
-    const directoryGate = new Promise(resolve => { releaseDirectory = resolve; });
-    check.after(() => releaseDirectory());
+    let identityGate, identityStarted, directoryGate, directoryStarted;
+    check.after(() => {
+      identityGate?.resolve(); identityStarted?.resolve();
+      directoryGate?.resolve(); directoryStarted?.resolve();
+    });
     const state = { status: "ready", connected: true, capabilities: caps, config_options: options };
     if (scenario === "reconnect") await page.addInitScript(() => {
       const Original = window.EventSource;
@@ -72,13 +80,20 @@ test("已连接 DSH 自动发现 slash，目录临时占用自动恢复，真实
       else if (path === "/api/chats/chat") {
         identityReads++;
         if (identityFails) { identityFails = false; return route.fulfill({ status: 503, json: { error: "Identity unavailable" } }); }
+        if (identityGate) {
+          identityStarted.resolve();
+          await identityGate.promise;
+        }
         value = chat;
       } else if (path === "/api/permissions") {
         if (++directoryReads === 1) {
           if (scenario === "read-error") return route.fulfill({ status: 503, json: { error: "Directory unavailable" } });
           if (scenario === "busy") return route.fulfill({ status: 409, json: { error: "Native session busy", code: "dsh_session_busy" } });
         }
-        if (holdDirectory) await directoryGate;
+        if (directoryGate) {
+          directoryStarted.resolve();
+          await directoryGate.promise;
+        }
         value = { backend, commandSource: "native", modes: [],
           ...(scenario === "legacy" ? {} : { commands_ready: discovered }),
           commands: labels ? [plan, permission, feedback, skill] : scenario === "empty" ? [] : discovered ? [plan, skill] : [skill] };
@@ -124,25 +139,39 @@ test("已连接 DSH 自动发现 slash，目录临时占用自动恢复，真实
       await menu.locator('[data-command="plan"]').waitFor();
       assert.equal(writes.length, 1);
       const beforeReads = identityReads, beforeDirectory = directoryReads;
-      holdDirectory = true;
+      identityGate = deferred(); identityStarted = deferred();
+      directoryGate = deferred(); directoryStarted = deferred();
       state.status = "not_prepared"; state.connected = false;
       await page.evaluate(chat => window.injectChat(chat), chat);
+      await identityStarted.promise;
       await menu.getByRole("status").waitFor();
-      await page.waitForFunction(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(writes.length, 2, "同来源断线必须重新 POST Prepare，不复用上轮完整成功状态");
       assert.equal(identityReads, beforeReads + 1, "新一轮只读取一次完整身份");
+      assert.equal(directoryReads, beforeDirectory, "完整身份响应挂起时不能开始目录读取");
+      identityGate.resolve(); identityGate = undefined;
+      // 等待真实目录 handler 开始；两帧渲染不能保证后续网络请求已到达。
+      await directoryStarted.promise;
       assert.ok(directoryReads > beforeDirectory, "身份成功后开始目录读取");
       await page.waitForTimeout(250);
       assert.equal(writes.length, 2, "慢目录读取不会触发自动 Prepare 循环");
       assert.equal(identityReads, beforeReads + 1, "慢目录读取不重复身份 GET");
-      holdDirectory = false; releaseDirectory();
+      directoryGate.resolve(); directoryGate = undefined;
       await menu.locator('[data-command="plan"]').waitFor();
       assert.equal(writes.length, 2);
+      directoryGate = deferred(); directoryStarted = deferred();
       discovered = false; chat.native_history.source_id = "replacement";
       await page.evaluate(chat => window.injectChat(chat), chat);
+      await directoryStarted.promise;
       await menu.getByRole("status").waitFor();
-      await menu.locator('[data-command="plan"]').waitFor();
+      assert.equal(writes.length, 2, "新来源先只读目录，确认未就绪后才重新准备");
+      const initialDirectory = directoryGate;
+      directoryGate = deferred(); directoryStarted = deferred();
+      initialDirectory.resolve();
+      await directoryStarted.promise;
       assert.equal(writes.length, 3, "新来源不能沿用旧来源的发现已尝试标记");
+      directoryGate.resolve(); directoryGate = undefined;
+      await menu.locator('[data-command="plan"]').waitFor();
+      assert.equal(await menu.getByRole("status").count(), 0);
     } else if (scenario === "read-error" || scenario === "busy") {
       await menu.locator('[data-command="plan"]').waitFor();
       assert.equal(directoryReads, 2, "目录临时失败自动重读 GET");
