@@ -154,6 +154,7 @@ func (p *panel) revealServerDialog() {
 		return
 	}
 	p.serverDialogOpen = true
+	_ = serverDialogVisibility.EmitPage(p.serverDialog.Page(), true)
 	p.syncRemoteSessionForeground(p.desktopNotificationFocused())
 	p.sendDesktopAppearance(p.serverDialog)
 	p.window.Invalidate()

@@ -68,7 +68,7 @@ test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用�
       const request = route.request();
       const path = new URL(request.url()).pathname.replace(/^\/web\/[a-z0-9]+/, "");
       let value = {};
-      if (path === "/api/version") value = { version: "fixture", server_name: "测试服务器" };
+      if (path === "/api/version") value = { version: scenario.remote ? "remote-fixture" : "fixture", server_name: "测试服务器" };
       else if (path === "/api/me") {
         meCalls++;
         value = {
@@ -107,6 +107,11 @@ test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用�
     const dialog = page.getByRole("dialog", { name: "服务器设置", exact: true });
     await dialog.waitFor();
     await page.getByText(`${scenario.desktop && scenario.remote ? "办公室" : "测试服务器"} · 测试账号`, { exact: true }).waitFor();
+    await page.waitForFunction(
+      (version) =>
+        document.querySelector(".server-version")?.textContent?.includes(version),
+      scenario.remote ? "remote-fixture" : "fixture",
+    );
     assert.equal(meCalls, 1);
     assert.equal(await dialog.getByText("主题", { exact: true }).count(), 0);
     if (scenario.legacy) {

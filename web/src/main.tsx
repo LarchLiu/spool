@@ -3676,6 +3676,7 @@ function App() {
       key={JSON.stringify([desktopSelection, user.id])}
       serverName={desktopServerName}
       accountName={userName(displayUser || user)}
+      serverVersion={ready ? version : undefined}
       t={t}
       onClose={() => setServerSettingsOpen(false)}
     >

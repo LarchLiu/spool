@@ -81,6 +81,9 @@ export function ServerDialog() {
   const [saved, setSaved] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState("");
+  const [serverVersion, setServerVersion] = useState<{ key: string; value?: string }>({ key: "" });
+  const [dialogVisible, setDialogVisible] = useState(false);
+  const [versionEpoch, setVersionEpoch] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const [pairing, setPairing] = useState("");
   const [fingerprint, setFingerprint] = useState("");
@@ -172,6 +175,7 @@ export function ServerDialog() {
     const receive = (event: Event) => {
       const next = (event as CustomEvent<ServerDialogSnapshot>).detail;
       active.current = true;
+      setVersionEpoch((value) => value + 1);
       viewEpoch.current++;
       pollAbort.current?.abort();
       operation.current = false;
@@ -191,7 +195,12 @@ export function ServerDialog() {
     };
     window.addEventListener("spool:server-dialog", receive);
     const hidden = (event: Event) => {
-      if ((event as CustomEvent<boolean>).detail === false) {
+      const visible = (event as CustomEvent<boolean>).detail;
+      setDialogVisible(visible);
+      if (visible) {
+        active.current = true;
+        setVersionEpoch((value) => value + 1);
+      } else {
         active.current = false;
         pollAbort.current?.abort();
       }
@@ -255,6 +264,30 @@ export function ServerDialog() {
       window.removeEventListener("keydown", escape);
     };
   }, []);
+  const versionKey = JSON.stringify([snapshot?.server.id, snapshot?.server.mode, snapshot?.server.address,
+    snapshot?.server.direct, snapshot?.server.tailscale, snapshot?.server.relay, snapshot?.active,
+    snapshot?.status === "connected" || snapshot?.status === "login"]);
+  const canReadVersion = !!snapshot?.server.id && snapshot.active && (snapshot.status === "connected" || snapshot.status === "login");
+  useEffect(() => {
+    if (!dialogVisible || !canReadVersion || !snapshot) {
+      setServerVersion({ key: versionKey, value: "" });
+      return;
+    }
+    const abort = new AbortController();
+    let current = true;
+    setServerVersion({ key: versionKey });
+    const timeout = setTimeout(() => {
+      if (current) setServerVersion({ key: versionKey, value: "" });
+      abort.abort();
+    }, 5000);
+    void serverDialogCallWith<string>({ signal: abort.signal }, "Version", snapshot.server.id)
+      .then(value => {
+        if (current && !abort.signal.aborted) setServerVersion({ key: versionKey, value: typeof value === "string" ? value.trim() : "" });
+      }, () => {
+        if (current && !abort.signal.aborted) setServerVersion({ key: versionKey, value: "" });
+      }).finally(() => clearTimeout(timeout));
+    return () => { current = false; clearTimeout(timeout); abort.abort(); };
+  }, [versionKey, dialogVisible, versionEpoch]);
   const ready = !!draft || !!error;
   useEffect(() => {
     if (!ready || !content.current) return;
@@ -449,6 +482,10 @@ export function ServerDialog() {
             <X size={19} />
           </button>
         </header>
+        {draft?.id && <p className="server-version" aria-live="polite">
+          {t("Server version: {version}", { version: serverVersion.key === versionKey && serverVersion.value !== undefined
+            ? serverVersion.value || t("Unavailable") : t(canReadVersion ? "Loading…" : "Unavailable") })}
+        </p>}
         <SettingsError message={error} t={t} />
         {!draft ? (
           <Hint>{t("Working…")}</Hint>

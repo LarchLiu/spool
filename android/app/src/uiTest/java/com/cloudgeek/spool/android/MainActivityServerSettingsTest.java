@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.os.Looper;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import java.io.File;
@@ -86,6 +87,122 @@ public class MainActivityServerSettingsTest {
             assertFalse(dialog.isShowing()); assertNull(f.dialog());
             assertFalse(f.h.<Boolean>get("settingsOpen"));
             assertEquals(1, f.profiles.entries.size()); assertEquals(selected, f.profiles.selected);
+        }
+    }
+
+    private static void candidate(Fixture f, ServerProfiles.Server server, spoolnet.Client client) {
+        ConnectionPlan plan = new ConnectionPlan("https://fixture.invalid", "", ConnectionMode.DIRECT);
+        server.plan = plan;
+        f.h.set("workspaceReady", true);
+        ReflectionHelpers.callInstanceMethod(f.h.activity, "routes",
+                ReflectionHelpers.ClassParameter.from(ServerProfiles.Server.class, server));
+        Object runtime = f.h.<java.util.Map<String, Object>>get("serverRuntimes").get(server.id);
+        ConnectionRecovery.Snapshot health = new ConnectionRecovery.Snapshot("Running", "Verified", "", "", "");
+        ReflectionHelpers.setField(runtime, "candidate", new ConnectionRouter.Candidate<>(
+                new ConnectionPlan.Endpoint(ConnectionMode.DIRECT, plan.direct), client, health, null, false));
+    }
+
+    private static void versionResponse(String version) {
+        MainActivityGoalTest.ShadowClient.responder = call -> {
+            try { return new JSONObject().put("status", 200).put("body", new JSONObject().put("version", version).toString()).toString(); }
+            catch (Exception error) { throw new AssertionError(error); }
+        };
+    }
+
+    @Test public void serverVersionUsesTheConnectedClientAndAvoidsDuplicateReads() throws Exception {
+        try (Fixture f = new Fixture()) {
+            spoolnet.Client client = f.h.get("client");
+            candidate(f, f.profiles.active(), client);
+            versionResponse("0.1.52");
+            f.h.call("openSettings");
+            NativeServerSettings settings = f.identity();
+            assertEquals("Server version: Loading…", settings.versionText.getText().toString());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.reads.size());
+            assertEquals(1, f.h.io.jobs.size());
+            f.h.call("updateConnectionSettings"); f.h.call("updateConnectionSettings");
+            assertEquals(1, MainActivityGoalTest.ShadowClient.reads.size());
+            assertEquals(1, f.h.io.jobs.size());
+
+            f.h.io.run();
+            assertEquals("Server version: 0.1.52", settings.versionText.getText().toString());
+            assertEquals(java.util.Arrays.asList("GET", "/api/version", "", "", "en"), MainActivityGoalTest.ShadowClient.calls.get(0));
+        }
+    }
+
+    @Test public void lateVersionResultCannotReplaceTheNewlySelectedServer() throws Exception {
+        try (Fixture f = new Fixture()) {
+            candidate(f, f.profiles.active(), f.h.get("client"));
+            int[] replies = {0};
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try {
+                    String version = ++replies[0] == 1 ? "0.1.51" : "0.1.52";
+                    return new JSONObject().put("status", 200).put("body", new JSONObject().put("version", version).toString()).toString();
+                } catch (Exception error) { throw new AssertionError(error); }
+            };
+            f.h.call("openSettings");
+            spoolnet.ReadRequest oldRead = MainActivityGoalTest.ShadowClient.reads.get(0);
+            f.h.io.jobs.remove(0).run(); // Complete the request, but leave its UI callback queued.
+
+            ServerProfiles.Server next = f.profiles.add("Other");
+            candidate(f, next, new spoolnet.Client("unused", "https://fixture.invalid"));
+            f.profiles.selected = next.id;
+            f.h.set("connectionPlan", next.plan); f.h.set("connectionDraft", next.plan);
+            f.h.call("settingsPage");
+            assertTrue(MainActivityGoalTest.ShadowClient.canceledReads.contains(oldRead));
+            assertEquals(2, MainActivityGoalTest.ShadowClient.reads.size());
+            assertEquals(1, f.h.io.jobs.size());
+            assertEquals("Server version: Loading…", f.identity().versionText.getText().toString());
+
+            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("Server version: Loading…", f.identity().versionText.getText().toString());
+            f.h.io.run();
+            assertEquals("Server version: 0.1.52", f.identity().versionText.getText().toString());
+        }
+    }
+
+    @Test public void versionFailureAndTimeoutOnlyShowUnavailableAndCancelTheRead() throws Exception {
+        try (Fixture f = new Fixture()) {
+            spoolnet.Client client = f.h.get("client");
+            ServerProfiles.Server server = f.profiles.active();
+            candidate(f, server, client);
+            f.h.call("openSettings");
+            spoolnet.ReadRequest failedRead = MainActivityGoalTest.ShadowClient.reads.get(0);
+            MainActivityGoalTest.ShadowClient.readFailure = new java.io.IOException("offline");
+            f.h.io.run();
+            assertEquals("Server version: Unavailable", f.identity().versionText.getText().toString());
+            assertTrue(f.h.<Boolean>get("connected"));
+            assertSame(client, f.h.get("client"));
+            Object runtime = f.h.<java.util.Map<String, Object>>get("serverRuntimes").get(server.id);
+            assertSame(client, ((ConnectionRouter.Candidate<?>) ReflectionHelpers.getField(runtime, "candidate")).client);
+            assertEquals("connected", ReflectionHelpers.callInstanceMethod(f.h.activity, "serverConnectionState",
+                    ReflectionHelpers.ClassParameter.from(ServerProfiles.Server.class, server)));
+            assertFalse(MainActivityGoalTest.ShadowClient.canceledReads.contains(failedRead));
+
+            f.h.call("closeSettings");
+            f.h.call("openSettings");
+            spoolnet.ReadRequest timedRead = MainActivityGoalTest.ShadowClient.reads.get(1);
+            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idleFor(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals("Server version: Unavailable", f.identity().versionText.getText().toString());
+            assertTrue(MainActivityGoalTest.ShadowClient.canceledReads.contains(timedRead));
+            assertEquals(1, f.h.io.jobs.size());
+            f.h.io.run();
+            assertEquals("Server version: Unavailable", f.identity().versionText.getText().toString());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+    }
+
+    @Test public void closingSettingsCancelsAnOutstandingVersionRead() throws Exception {
+        try (Fixture f = new Fixture()) {
+            candidate(f, f.profiles.active(), f.h.get("client"));
+            f.h.call("openSettings");
+            spoolnet.ReadRequest read = MainActivityGoalTest.ShadowClient.reads.get(0);
+            NativeSettings dialog = f.dialog();
+            dialog.content.close.performClick();
+            assertFalse(f.h.<Boolean>get("settingsOpen"));
+            assertTrue(MainActivityGoalTest.ShadowClient.canceledReads.contains(read));
+            assertEquals(1, f.h.io.jobs.size());
+            f.h.io.run();
+            assertNull(f.dialog());
         }
     }
 

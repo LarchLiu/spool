@@ -616,6 +616,7 @@
   "Updates": "更新",
   "Check for updates": "检查更新",
   "Current version: {version}": "当前版本：{version}",
+  "Server version: {version}": "服务器版本：{version}",
   "Updates are signed and downloaded from GitHub Releases. Running chats always block installation and restart.": "更新从 GitHub Releases 下载并验证签名。有聊天任务运行时，禁止安装更新和重启。",
   "Updates are unavailable in development builds or read-only installations. Install an official release in a writable location.": "开发版本或只读安装位置不支持自动更新，请将正式发布版本安装到可写入的位置。",
   "Last checked: {time}": "上次检查：{time}",

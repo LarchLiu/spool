@@ -3,7 +3,10 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { UpdateCheckInterval } from "../.test-build/components/web/src/update-controls.js";
-import { AppearanceDialog } from "../.test-build/components/web/src/appearance-dialog.js";
+import {
+  AppearanceDialog,
+  ServerSettingsDialog,
+} from "../.test-build/components/web/src/appearance-dialog.js";
 
 const t = (key, values = {}) => key.replace(/\{([^}]+)\}/g, (_, name) => String(values[name] ?? `{${name}}`));
 const intervals = [30, 60, 360, 720, 1440];
@@ -27,6 +30,15 @@ test("automatic checks can be disabled without losing the chosen interval", () =
   }));
   assert.equal((html.match(/disabled=""/g) ?? []).length, 5);
   assert.match(html, /aria-pressed="true"[^>]*>24 hours<\/button>/);
+});
+
+test("server settings identify the remote server version and handle unavailable values", () => {
+  const render = (serverVersion) => renderToStaticMarkup(createElement(ServerSettingsDialog, {
+    serverName: "Office", accountName: "Test account", serverVersion, t, onClose() {}, children: null,
+  }));
+  assert.match(render("4.2.1"), /Server version: 4\.2\.1/);
+  assert.match(render(undefined), /Server version: Loading…/);
+  assert.match(render(""), /Server version: Unavailable/);
 });
 
 test("browser settings show the running version even while saving", () => {

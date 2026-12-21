@@ -616,6 +616,7 @@
   "Updates": "アップデート",
   "Check for updates": "アップデートを確認",
   "Current version: {version}": "バージョン：{version}",
+  "Server version: {version}": "サーバーバージョン：{version}",
   "Updates are signed and downloaded from GitHub Releases. Running chats always block installation and restart.": "GitHub Releases から署名付き更新を取得します。チャットの実行中はインストールと再起動を行いません。",
   "Updates are unavailable in development builds or read-only installations. Install an official release in a writable location.": "開発ビルドや読み取り専用の場所では更新できません。正式版を書き込み可能な場所にインストールしてください。",
   "Last checked: {time}": "最終確認：{time}",

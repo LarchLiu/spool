@@ -69,12 +69,14 @@ function SettingsDialog({
 export function ServerSettingsDialog({
   serverName,
   accountName,
+  serverVersion,
   t,
   onClose,
   children,
 }: {
   serverName: string;
   accountName: string;
+  serverVersion?: string;
   t: Translator;
   onClose: () => void;
   children: ReactNode;
@@ -89,6 +91,12 @@ export function ServerSettingsDialog({
     >
       <p>
         {serverName} · {accountName}
+      </p>
+      <p className="server-version" aria-live="polite">
+        {t("Server version: {version}", {
+          version: serverVersion?.trim() ||
+            t(serverVersion === undefined ? "Loading…" : "Unavailable"),
+        })}
       </p>
       {children}
     </SettingsDialog>

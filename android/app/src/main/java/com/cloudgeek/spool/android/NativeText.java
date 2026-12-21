@@ -529,7 +529,6 @@ final class NativeText {
             case "Meeting is unavailable": return "会议不可用。";
             case "Meeting notes already use a different model selection": return "本场会议已使用另一组 Agent、模型或思考等级生成纪要和待办。";
             case "Meeting notes are unavailable": return "会议纪要不可用。";
-            case "Meeting notes require exactly one backend: codex or claude": return "生成会议纪要和待办时必须选择一个 Agent：Codex 或 Claude Code。";
             case "Meeting suggestion is unavailable": return "这条会议待办建议已不可用。";
             case "Meeting transcription is not available": return "会议转写不可用。";
             case "Message": return "消息";
@@ -825,6 +824,7 @@ final class NativeText {
             case "Server connection": return "服务器连接";
             case "Server identity (SHA-256)": return "服务器身份（SHA-256）";
             case "Server settings": return "服务器设置";
+            case "Server version: {version}": return "服务器版本：{version}";
             case "Servers": return "服务器";
             case "Session directory": return "会话目录";
             case "Session directory is unavailable": return "会话目录已不可用";
@@ -837,14 +837,14 @@ final class NativeText {
             case "Sharing a phone needs Android 11 or later.": return "共享手机需要 Android 11 或更高版本。";
             case "Sharing the phone stopped unexpectedly.": return "手机共享意外中止。";
             case "Sharing this phone": return "正在共享这部手机";
-            case "Show less": return "收起";
-            case "Show more": return "显示更多";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "Show less": return "收起";
+            case "Show more": return "显示更多";
             case "Show project chats": return "显示项目会话";
             case "Show secret": return "显示私密值";
             case "Show threads": return "显示 Thread";
@@ -1043,15 +1043,15 @@ final class NativeText {
             case "Web panel": return "Web";
             case "Welcome back": return "欢迎回来";
             case "What shall we build today?": return "今天，我们做点什么？";
-            case "What would you like to know?": return "想了解什么？";
-            case "Wiki": return "Wiki";
-            case "Wiki artifacts are incomplete or damaged": return "Wiki 产物不完整或已损坏";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "What would you like to know?": return "想了解什么？";
+            case "Wiki": return "Wiki";
+            case "Wiki artifacts are incomplete or damaged": return "Wiki 产物不完整或已损坏";
             case "Wiki conversation": return "Wiki 问答";
             case "Wiki history is incomplete. Some saved versions are unavailable.": return "Wiki 历史不完整，部分已保存的版本不可用。";
             case "Wiki is updating. Showing the last published version.": return "Wiki 正在更新，当前显示最近发布的版本。";
@@ -1762,7 +1762,6 @@ final class NativeText {
             case "Meeting is unavailable": return "会議を利用できません。";
             case "Meeting notes already use a different model selection": return "この会議の議事録とタスクには、別のエージェント、モデル、または推論レベルが選択されています。";
             case "Meeting notes are unavailable": return "会議の議事録を利用できません。";
-            case "Meeting notes require exactly one backend: codex or claude": return "議事録とタスクを作成するには、Codex または Claude Code のいずれかを選択してください。";
             case "Meeting suggestion is unavailable": return "このタスク候補は利用できません。";
             case "Meeting transcription is not available": return "会議の文字起こしを利用できません。";
             case "Message": return "メッセージ";
@@ -2058,6 +2057,7 @@ final class NativeText {
             case "Server connection": return "サーバー接続";
             case "Server identity (SHA-256)": return "Server identity (SHA-256)";
             case "Server settings": return "サーバー設定";
+            case "Server version: {version}": return "サーバーバージョン：{version}";
             case "Servers": return "サーバー";
             case "Session directory": return "セッションディレクトリ";
             case "Session directory is unavailable": return "セッションディレクトリを利用できません";
@@ -2070,14 +2070,14 @@ final class NativeText {
             case "Sharing a phone needs Android 11 or later.": return "スマートフォンの共有には Android 11 以降が必要です。";
             case "Sharing the phone stopped unexpectedly.": return "スマートフォンの共有が予期せず停止しました。";
             case "Sharing this phone": return "このスマートフォンを共有中";
-            case "Show less": return "折りたたむ";
-            case "Show more": return "さらに表示";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "Show less": return "折りたたむ";
+            case "Show more": return "さらに表示";
             case "Show project chats": return "プロジェクトのチャットを表示";
             case "Show secret": return "秘密の値を表示";
             case "Show threads": return "Thread を表示";
@@ -2276,15 +2276,15 @@ final class NativeText {
             case "Web panel": return "Web";
             case "Welcome back": return "おかえりなさい";
             case "What shall we build today?": return "今日は何を作りましょう？";
-            case "What would you like to know?": return "何を知りたいですか？";
-            case "Wiki": return "Wiki";
-            case "Wiki artifacts are incomplete or damaged": return "Wiki の成果物が不完全または破損しています";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "What would you like to know?": return "何を知りたいですか？";
+            case "Wiki": return "Wiki";
+            case "Wiki artifacts are incomplete or damaged": return "Wiki の成果物が不完全または破損しています";
             case "Wiki conversation": return "Wiki の会話";
             case "Wiki history is incomplete. Some saved versions are unavailable.": return "Wiki の履歴が不完全です。一部の保存済みバージョンを利用できません。";
             case "Wiki is updating. Showing the last published version.": return "Wiki を更新中です。最新の公開済みバージョンを表示しています。";

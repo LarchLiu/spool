@@ -616,6 +616,7 @@
   "Updates": "Updates",
   "Check for updates": "Check for updates",
   "Current version: {version}": "Current version: {version}",
+  "Server version: {version}": "Server version: {version}",
   "Updates are signed and downloaded from GitHub Releases. Running chats always block installation and restart.": "Updates are signed and downloaded from GitHub Releases. Running chats always block installation and restart.",
   "Updates are unavailable in development builds or read-only installations. Install an official release in a writable location.": "Updates are unavailable in development builds or read-only installations. Install an official release in a writable location.",
   "Last checked: {time}": "Last checked: {time}",

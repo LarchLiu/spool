@@ -341,6 +341,13 @@ public final class MainActivity extends Activity {
     private boolean desktopAvailable;
     private NativeConnectionSettings connectionSettings;
     private NativeServerSettings serverSettings;
+    private spoolnet.ReadRequest serverVersionRead;
+    private Runnable serverVersionTimeout;
+    private NativeServerSettings serverVersionView;
+    private Client serverVersionClient;
+    private ConnectionPlan serverVersionPlan;
+    private boolean serverVersionEnabled, serverVersionDone;
+    private String serverVersionState = "";
     private ServerProfiles.Server newServer;
     private LinearLayout serverDelete;
     private NativeAdbSettings adbSettings;
@@ -1453,7 +1460,79 @@ public final class MainActivity extends Activity {
         updateComposer();
     }
 
+    private void cancelServerVersionRead() {
+        if (serverVersionTimeout != null) main.removeCallbacks(serverVersionTimeout);
+        serverVersionTimeout = null;
+        if (serverVersionRead != null) serverVersionRead.cancel();
+        serverVersionRead = null;
+        serverVersionView = null;
+        serverVersionClient = null;
+        serverVersionPlan = null;
+        serverVersionState = "";
+    }
+
+    private void refreshServerVersion() {
+        if (!settingsOpen || serverSettings == null || settingsServer() == null) return;
+        ServerProfiles.Server server = settingsServer();
+        ServerRuntime runtime = serverRuntimes.get(server.id);
+        ConnectionRouter.Candidate<Client> candidate = runtime == null ? null : runtime.candidate;
+        Client captured = candidate == null ? null : candidate.client;
+        ConnectionPlan plan = server.plan;
+        boolean enabled = server.enabled;
+        String state = serverConnectionState(server);
+        if (serverVersionView == serverSettings && serverVersionClient == captured
+                && serverVersionPlan == plan && serverVersionEnabled == enabled && serverVersionState.equals(state)
+                && (serverVersionRead != null || serverVersionDone)) return;
+        cancelServerVersionRead();
+        serverVersionView = serverSettings;
+        serverVersionClient = captured;
+        serverVersionPlan = plan;
+        serverVersionEnabled = enabled;
+        serverVersionState = state;
+        serverVersionDone = false;
+        long token = serverSettings.beginVersionLoad();
+        String id = server.id, loc = locale();
+        if (!enabled || captured == null || !serverProfiles.entries.contains(server)
+                || !(state.equals("connected") || state.equals("login"))) {
+            serverSettings.bindVersion(token, id, "");
+            serverVersionDone = true;
+            return;
+        }
+        spoolnet.ReadRequest read = captured.newRead("/api/version", "", loc);
+        serverVersionRead = read;
+        serverVersionTimeout = () -> {
+            if (serverVersionRead == read && serverVersionView == serverSettings && settingsOpen) {
+                read.cancel(); serverVersionRead = null; serverVersionTimeout = null; serverVersionDone = true;
+                serverSettings.bindVersion(token, id, "");
+            }
+        };
+        main.postDelayed(serverVersionTimeout, 5000);
+        io.execute(() -> {
+            String version = "";
+            try {
+                Object response = decodeResponse(read.run());
+                if (response instanceof JSONObject) version = ((JSONObject) response).optString("version");
+            } catch (Exception ignored) { /* A version hint never changes connection health. */ }
+            String result = version;
+            main.post(() -> {
+                if (serverVersionRead != read || serverVersionView != serverSettings || !settingsOpen
+                        || settingsServer() != server || server.plan != plan || server.enabled != enabled
+                        || runtime == null || runtime.candidate == null || runtime.candidate.client != captured
+                        || !state.equals(serverConnectionState(server))) return;
+                if (serverVersionTimeout != null) main.removeCallbacks(serverVersionTimeout);
+                serverVersionTimeout = null; serverVersionRead = null; serverVersionDone = true;
+                serverSettings.bindVersion(token, id, result);
+            });
+        });
+    }
+
     private void dismissSettingsDialog() {
+        cancelServerVersionRead();
+        serverVersionView = null;
+        serverVersionClient = null;
+        serverVersionPlan = null;
+        serverVersionState = "";
+        serverVersionDone = false;
         if (settingsDialog == null) return;
         settingsDialog.dismiss();
         settingsDialog = null;
@@ -2485,6 +2564,7 @@ public final class MainActivity extends Activity {
         settingsDialog.content.title.setText(saved ? server.displayName() + " · " + settingsUi.t("Settings") : settingsUi.t("Add server"));
         serverSettings.bind(server);
         serverDelete.setVisibility(saved ? View.VISIBLE : View.GONE);
+        refreshServerVersion();
     }
 
     private void settingsAdditions(NativeUi settingsUi, LinearLayout body, ConnectionPlan initialPlan) {
@@ -3579,6 +3659,7 @@ public final class MainActivity extends Activity {
 
     private void updateConnectionSettings() {
         if (!settingsOpen || connectionText == null) return;
+        refreshServerVersion();
         if (newServer != null) {
             ConnectionPlan plan = connectionSettings.plan();
             connectionSettings.bind(plan.selected, false, false, false, !plan.tailscale.isEmpty(), Map.of(), "");
