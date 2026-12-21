@@ -222,10 +222,17 @@ func (c *dshClient) write(ctx context.Context, v any) error {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.ctx.Err() != nil {
 		return c.failure()
 	}
-	return c.socket.Write(ctx, websocket.MessageText, body)
+	// WebSocket 会在写入 context 取消时关闭整条连接。已经开始的 mux 帧
+	// 使用连接生命周期和短期限完成，不让单个请求取消中断其他流。
+	writeCtx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
+	defer cancel()
+	return c.socket.Write(writeCtx, websocket.MessageText, body)
 }
 func (c *dshClient) open(ctx context.Context, endpoint string, args any) (*dshStream, error) {
 	return c.openStream(ctx, endpoint, args, false)

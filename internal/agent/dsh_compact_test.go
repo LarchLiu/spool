@@ -293,8 +293,9 @@ func TestDSHCompactJournalReadbackCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || result.Status != "unknown" || ctx.Err() != context.Canceled {
 		t.Fatalf("cancelled readback falsely confirmed: result=%+v err=%v ctx=%v", result, err, ctx.Err())
 	}
-	if dshCountRPC(f.commands.f, "commands/execute") != 1 || dshCountRPC(f.commands.f, "session/cancel") != 0 || r.host.client.ctx.Err() != nil {
-		t.Fatal("cancelled readback replayed command or interrupted settled maintenance")
+	executes, cancels := dshCountRPC(f.commands.f, "commands/execute"), dshCountRPC(f.commands.f, "session/cancel")
+	if executes != 1 || cancels != 0 || r.host.client.ctx.Err() != nil {
+		t.Fatalf("cancelled readback replayed command or interrupted settled maintenance: executes=%d cancels=%d host=%v failure=%v reads=%d", executes, cancels, r.host.client.ctx.Err(), r.host.client.failure(), reads.Load())
 	}
 }
 
