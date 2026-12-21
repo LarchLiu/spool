@@ -379,7 +379,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	wireMessages, retiredWireMessages := map[string]string{}, map[string]bool{}
 	messagePhases := make(map[string]string)
 	turnTextMessages := []string{}
-	currentMessage, lastTextMessage := "", ""
+	currentMessage, lastTextMessage, lastAssistantMessage := "", "", ""
 	messageStarted := false
 	messageNumber := 0
 	newMessage := func() string {
@@ -501,6 +501,19 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 					followups.observeCall(item)
 				}
 			}
+		}
+		if value["type"] == "user" && stringValue(value["parent_tool_use_id"]) == "" && value["historical"] != true && !claudeCompactionRecord(value) {
+			message, _ := value["message"].(map[string]any)
+			content, _ := message["content"].([]any)
+			for _, block := range content {
+				item, _ := block.(map[string]any)
+				if stringValue(item["type"]) == "tool_result" {
+					followups.observeToolResult(item)
+				}
+			}
+		}
+		if value["type"] == "system" && value["subtype"] == "status" && value["status"] == "requesting" && stringValue(value["parent_tool_use_id"]) == "" {
+			followups.observeRequest(value)
 		}
 		if value["type"] == claudeTaskStepEvent {
 			event, ok := value["event"].(claudeStepEvent)
@@ -726,6 +739,12 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				if value["subtype"] == "status" && value["status"] == nil && value["permissionMode"] != nil {
 					continue
 				}
+				if value["subtype"] == "status" && value["status"] == "requesting" {
+					seq := followups.takeRequest(value)
+					if turns.reply != claudeForeignReply && turns.reply != claudeNoReply && turns.admitsResult(value, claudeInputIDs(value), false) {
+						followups.absorbRequest(seq, turns.replyInputs)
+					}
+				}
 				if err := emit(AgentEvent{Type: "compaction", Compacting: value["subtype"] == "status" && value["status"] == "compacting"}); err != nil {
 					return result, err, false
 				}
@@ -761,6 +780,8 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				if currentMessage == "" {
 					currentMessage = newMessage()
 				}
+				followups.absorb(currentMessage, turns.replyInputs)
+				lastAssistantMessage = currentMessage
 				streamedThinking = ""
 			case "message_delta":
 				delta, _ := value["event"].(map[string]any)["delta"].(map[string]any)
@@ -804,6 +825,8 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			if id == "" {
 				id = newMessage()
 			}
+			followups.absorb(id, turns.replyInputs)
+			lastAssistantMessage = id
 			if uuid := stringValue(value["uuid"]); uuid != "" {
 				wireMessages[uuid] = id
 			}
@@ -895,6 +918,16 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			if claudeCompactionRecord(value) {
 				continue
 			}
+			if body := claudeToolUseResultMap(value); body != nil {
+				taskID := stringValue(itemField(body, "backgroundTaskId", "agentId", "task_id"))
+				outputPath := stringValue(itemField(body, "backgroundOutputPath", "outputFile", "output_file"))
+				runID := stringValue(body["run_id"])
+				if runID == "" {
+					runID = stringValue(value["run_id"])
+				}
+				followups.output(taskID, runID, outputPath)
+			}
+			admitted := turns.reply != claudeForeignReply && turns.reply != claudeNoReply && turns.admitsResult(value, claudeInputIDs(value), false)
 			message, _ := value["message"].(map[string]any)
 			content, _ := message["content"].([]any)
 			for _, block := range content {
@@ -902,8 +935,11 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				if stringValue(item["type"]) != "tool_result" {
 					continue
 				}
-				if turns.reply != claudeForeignReply && turns.reply != claudeNoReply && turns.admitsResult(value, claudeInputIDs(value), false) {
+				if admitted {
 					followups.result(item, value)
+					followups.toolResult(item, lastAssistantMessage, turns.replyInputs)
+				} else {
+					followups.discardToolResult(item)
 				}
 				if handled, taskErr := tasks.result(item, value, taskEmit); handled || taskErr != nil {
 					if taskErr != nil {
@@ -913,7 +949,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				}
 				name := seenActivity[stringValue(item["tool_use_id"])]
 				part := claudeToolResultPart(item)
-				if diff := claudeToolResultDiff(value["toolUseResult"]); diff != "" {
+				if diff := claudeToolResultDiff(claudeToolUseResultValue(value)); diff != "" {
 					part.Text = strings.TrimSpace(strings.TrimSpace(part.Text) + "\n" + diff)
 				}
 				if part.Text == "" && part.Native == nil && len(part.Images) == 0 {
@@ -999,7 +1035,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			// 主回复读取的任务结果和自动轮次覆盖的通知均由所属 result 结算，
 			// 不能在此追认答复过程中到达但尚未被处理的其它通知。
 			followups.settle(ids)
-			currentMessage, lastTextMessage, messageStarted, streamedThinking = "", "", false, ""
+			currentMessage, lastTextMessage, lastAssistantMessage, messageStarted, streamedThinking = "", "", "", false, ""
 			turnTextMessages = turnTextMessages[:0]
 		}
 	}

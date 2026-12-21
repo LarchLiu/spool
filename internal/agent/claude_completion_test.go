@@ -836,3 +836,420 @@ func TestClaudeCompletionForegroundSubagentMissingTerminalDoesNotDeadlock(t *tes
 		})
 	}
 }
+
+func TestClaudeCompletionMidTurnAbsorbedWithoutRead(t *testing.T) {
+	for _, mode := range []string{
+		"bg-bash-requesting",
+		"bg-subagent-requesting",
+		"between-tool-result-and-requesting",
+		"legacy-next-assistant",
+		"legacy-stream-message-start",
+		"multiple-bg-absorbed",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fgCall := claudeCompletionToolCall("fg-1", "Bash", map[string]any{"command": "echo ok"})
+				fgCall["message"].(map[string]any)["id"] = "msg-fg"
+				fgResult := claudeCompletionToolResult("fg-1")
+				final := claudeReplyText("", "All done")
+				final["message"].(map[string]any)["id"] = "msg-final"
+				final["message"].(map[string]any)["stop_reason"] = "end_turn"
+
+				frames := []map[string]any{}
+				switch mode {
+				case "bg-bash-requesting":
+					frames = append(frames,
+						map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{map[string]any{"task_id": "bg1", "run_id": "1"}}},
+						map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+						fgCall,
+						map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "1", "status": "completed", "output_file": "/tasks/bg1.output"},
+						map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}},
+						fgResult,
+						map[string]any{"type": "system", "subtype": "status", "status": "requesting"},
+						final,
+					)
+				case "bg-subagent-requesting":
+					spawn := claudeCompletionToolCall("spawn-1", "Agent", map[string]any{"description": "Inspect", "run_in_background": true})
+					spawn["message"].(map[string]any)["id"] = "msg-spawn"
+					spawnRes := claudeCompletionToolResult("spawn-1")
+					spawnRes["tool_use_result"] = map[string]any{"isAsync": true, "status": "async_launched", "agentId": "sub1", "outputFile": "/tasks/sub1.output"}
+					frames = append(frames,
+						spawn,
+						map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{map[string]any{"task_id": "sub1", "run_id": "1"}}},
+						map[string]any{"type": "system", "subtype": "task_started", "task_id": "sub1", "run_id": "1", "tool_use_id": "spawn-1", "task_type": "local_agent", "is_backgrounded": true},
+						spawnRes,
+						map[string]any{"type": "system", "subtype": "status", "status": "requesting"},
+						fgCall,
+						map[string]any{"type": "system", "subtype": "task_notification", "task_id": "sub1", "run_id": "1", "tool_use_id": "spawn-1", "status": "completed", "output_file": "/tasks/sub1.output"},
+						map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}},
+						fgResult,
+						map[string]any{"type": "system", "subtype": "status", "status": "requesting"},
+						final,
+					)
+				case "between-tool-result-and-requesting":
+					frames = append(frames,
+						map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+						fgCall,
+						fgResult,
+						map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "1", "status": "completed", "output_file": "/tasks/bg1.output"},
+						map[string]any{"type": "system", "subtype": "status", "status": "requesting"},
+						final,
+					)
+				case "legacy-next-assistant":
+					frames = append(frames,
+						map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+						fgCall,
+						map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "1", "status": "completed", "output_file": "/tasks/bg1.output"},
+						fgResult,
+						final,
+					)
+				case "legacy-stream-message-start":
+					frames = append(frames,
+						map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+						fgCall,
+						map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "1", "status": "completed", "output_file": "/tasks/bg1.output"},
+						fgResult,
+						map[string]any{"type": "stream_event", "event": map[string]any{"type": "message_start", "message": map[string]any{"id": "msg-final"}}},
+						final,
+					)
+				case "multiple-bg-absorbed":
+					frames = append(frames,
+						map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{
+							map[string]any{"task_id": "bg1", "run_id": "1"},
+							map[string]any{"task_id": "bg2", "run_id": "1"},
+						}},
+						map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+						map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg2", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+						fgCall,
+						map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "1", "status": "completed", "output_file": "/tasks/bg1.output"},
+						map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg2", "run_id": "1", "status": "completed", "output_file": "/tasks/bg2.output"},
+						map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}},
+						fgResult,
+						map[string]any{"type": "system", "subtype": "status", "status": "requesting"},
+						final,
+					)
+				}
+				p, finished, _ := startClaudeCompletion(t, frames)
+				assertClaudeCompletionPending(t, finished)
+				var input map[string]any
+				if err := json.Unmarshal(p.stdin.(*approvalWriter).Bytes(), &input); err != nil {
+					t.Fatal(err)
+				}
+				p.messages <- claudeReplyResult(stringValue(input["uuid"]), "All done")
+				synctest.Wait()
+				select {
+				case res := <-finished:
+					if res.err != nil || !res.reusable || res.result.Text != "All done" {
+						t.Fatalf("mid-turn absorbed notification did not settle cleanly: %+v", res)
+					}
+				default:
+					t.Fatal("mid-turn absorbed notification left session hanging waiting for an automatic follow-up")
+				}
+			})
+		})
+	}
+}
+
+func TestClaudeCompletionLateNotificationAfterRequestingWaitsForFollowup(t *testing.T) {
+	t.Run("one-absorbed-one-late", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			fgCall := claudeCompletionToolCall("fg-1", "Bash", map[string]any{"command": "echo ok"})
+			fgCall["message"].(map[string]any)["id"] = "msg-fg"
+			final := claudeReplyText("", "Main done")
+			final["message"].(map[string]any)["id"] = "msg-final"
+			final["message"].(map[string]any)["stop_reason"] = "end_turn"
+			p, finished, _ := startClaudeCompletion(t, []map[string]any{
+				map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{
+					map[string]any{"task_id": "bg1", "run_id": "1"},
+					map[string]any{"task_id": "bg2", "run_id": "1"},
+				}},
+				map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+				map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg2", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+				fgCall,
+				map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "1", "status": "completed"},
+				map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{map[string]any{"task_id": "bg2", "run_id": "1"}}},
+				claudeCompletionToolResult("fg-1"),
+				map[string]any{"type": "system", "subtype": "status", "status": "requesting"},
+				// bg2 finishes AFTER requesting (during final API call) so it must trigger a follow-up.
+				map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg2", "run_id": "1", "status": "completed"},
+				map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}},
+				final,
+			})
+			var input map[string]any
+			if err := json.Unmarshal(p.stdin.(*approvalWriter).Bytes(), &input); err != nil {
+				t.Fatal(err)
+			}
+			p.messages <- claudeReplyResult(stringValue(input["uuid"]), "Main done")
+			synctest.Wait()
+			assertClaudeCompletionPending(t, finished)
+			auto := NewSteerID()
+			p.messages <- claudeReplyText(auto, " Second done")
+			p.messages <- claudeReplyResult(auto, " Second done")
+			res := <-finished
+			if res.err != nil || !res.reusable || res.result.Text != "Main done Second done" {
+				t.Fatalf("late notification after requesting lost its follow-up: %+v", res)
+			}
+		})
+	})
+
+	t.Run("same-message-chunk-does-not-absorb", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			fgCall := claudeCompletionToolCall("fg-1", "Bash", map[string]any{"command": "echo ok"})
+			fgCall["message"].(map[string]any)["id"] = "msg-same"
+			sameChunk := claudeReplyText("", "Partial")
+			sameChunk["message"].(map[string]any)["id"] = "msg-same"
+			p, finished, _ := startClaudeCompletion(t, []map[string]any{
+				map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+				fgCall,
+				map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "1", "status": "completed"},
+				claudeCompletionToolResult("fg-1"),
+				sameChunk,
+			})
+			var input map[string]any
+			if err := json.Unmarshal(p.stdin.(*approvalWriter).Bytes(), &input); err != nil {
+				t.Fatal(err)
+			}
+			p.messages <- claudeReplyResult(stringValue(input["uuid"]), "Partial")
+			synctest.Wait()
+			assertClaudeCompletionPending(t, finished)
+			auto := NewSteerID()
+			p.messages <- claudeReplyText(auto, " Follow-up")
+			p.messages <- claudeReplyResult(auto, " Follow-up")
+			res := <-finished
+			if res.err != nil || !res.reusable || res.result.Text != "Partial Follow-up" {
+				t.Fatalf("same-message chunk prematurely absorbed notification: %+v", res)
+			}
+		})
+	})
+
+	t.Run("approval-replay-preserves-requesting-order", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			release := make(chan struct{})
+			fgCall := claudeCompletionToolCall("fg-1", "Bash", map[string]any{"command": "echo ok"})
+			fgCall["message"].(map[string]any)["id"] = "msg-fg"
+			p := &agentProcess{initialized: true, sessionID: NewSteerID(), permissionMode: chatmodel.DefaultPermissionMode("claude"), ctx: ctx,
+				stdin: &approvalWriter{}, messages: make(chan map[string]any, 16), done: make(chan struct{}), queued: []map[string]any{
+					{"type": "system", "subtype": "task_started", "task_id": "shell", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+					fgCall,
+					{"type": "control_request", "request_id": "permission", "parent_tool_use_id": "spawn-child", "request": map[string]any{
+						"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "child-command", "agent_id": "child", "input": map[string]any{"command": "go version"},
+					}},
+				}}
+			finished := make(chan claudeCompletionResult, 1)
+			go func() {
+				res, err, reusable := p.runClaude(ctx, AgentRequest{Backend: "claude", Prompt: "Run", Approve: func(ctx context.Context, _ chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
+					select {
+					case <-release:
+						return chatmodel.ApprovalResponse{Decision: "deny"}, nil
+					case <-ctx.Done():
+						return chatmodel.ApprovalResponse{}, ctx.Err()
+					}
+				}}, func(AgentEvent) error { return nil })
+				finished <- claudeCompletionResult{res, err, reusable}
+			}()
+			synctest.Wait()
+			// Tool result and requesting arrive BEFORE task_notification while approval blocks.
+			p.messages <- claudeCompletionToolResult("fg-1")
+			p.messages <- map[string]any{"type": "system", "subtype": "status", "status": "requesting"}
+			p.messages <- map[string]any{"type": "system", "subtype": "task_notification", "task_id": "shell", "run_id": "1", "status": "completed"}
+			final := claudeReplyText("", "Main")
+			final["message"].(map[string]any)["id"] = "msg-final"
+			p.messages <- final
+			p.messages <- claudeReplyResult("", "Main")
+			synctest.Wait()
+			close(release)
+			synctest.Wait()
+			assertClaudeCompletionPending(t, finished)
+			auto := NewSteerID()
+			p.messages <- claudeReplyText(auto, " Follow-up")
+			p.messages <- claudeReplyResult(auto, " Follow-up")
+			res := <-finished
+			if res.err != nil || !res.reusable || res.result.Text != "Main Follow-up" {
+				t.Fatalf("approval replay misordered requesting vs task_notification: %+v", res)
+			}
+		})
+	})
+}
+
+func TestClaudeCompletionMidTurnAbsorbedInSteerAndAutomaticTurns(t *testing.T) {
+	t.Run("steer-turn-absorbs-mid-turn", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			p, finished, _ := startClaudeCompletion(t, []map[string]any{
+				map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{map[string]any{"task_id": "bg1", "run_id": "1"}}},
+				map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+			})
+			var input map[string]any
+			if err := json.Unmarshal(p.stdin.(*approvalWriter).Bytes(), &input); err != nil {
+				t.Fatal(err)
+			}
+			mainID := stringValue(input["uuid"])
+			p.messages <- claudeReplyText(mainID, "Started")
+			p.messages <- claudeReplyResult(mainID, "Started")
+			synctest.Wait()
+			assertClaudeCompletionPending(t, finished)
+
+			steerID := NewSteerID()
+			if err := p.steerClaude(steerID, AgentRequest{Prompt: "Check something"}); err != nil {
+				t.Fatal(err)
+			}
+			p.messages <- claudeCommandState(steerID, "started")
+			fgCall := claudeCompletionToolCall("fg-steer", "Bash", map[string]any{"command": "echo hi"})
+			fgCall["user_message_uuid"] = steerID
+			fgCall["message"].(map[string]any)["id"] = "msg-steer-1"
+			p.messages <- fgCall
+			p.messages <- map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "1", "status": "completed"}
+			p.messages <- map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}}
+			p.messages <- claudeCompletionToolResult("fg-steer")
+			p.messages <- map[string]any{"type": "system", "subtype": "status", "status": "requesting", "user_message_uuids": []any{steerID}}
+			steerAnswer := claudeReplyText(steerID, " Steered done")
+			steerAnswer["message"].(map[string]any)["id"] = "msg-steer-2"
+			p.messages <- steerAnswer
+			p.messages <- claudeReplyResult(steerID, " Steered done")
+			synctest.Wait()
+			select {
+			case res := <-finished:
+				if res.err != nil || !res.reusable || res.result.Text != "Started Steered done" {
+					t.Fatalf("steer turn mid-turn absorption failed: %+v", res)
+				}
+			default:
+				t.Fatal("steer turn mid-turn absorption left session hanging")
+			}
+		})
+	})
+
+	t.Run("automatic-turn-absorbs-second-task", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			p, finished, _ := startClaudeCompletion(t, []map[string]any{
+				map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{
+					map[string]any{"task_id": "bg1", "run_id": "1"},
+					map[string]any{"task_id": "bg2", "run_id": "1"},
+				}},
+				map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+				map[string]any{"type": "system", "subtype": "task_started", "task_id": "bg2", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+			})
+			var input map[string]any
+			if err := json.Unmarshal(p.stdin.(*approvalWriter).Bytes(), &input); err != nil {
+				t.Fatal(err)
+			}
+			mainID := stringValue(input["uuid"])
+			p.messages <- claudeReplyText(mainID, "Started")
+			p.messages <- claudeReplyResult(mainID, "Started")
+			synctest.Wait()
+			assertClaudeCompletionPending(t, finished)
+
+			p.messages <- map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "1", "status": "completed"}
+			p.messages <- map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{map[string]any{"task_id": "bg2", "run_id": "1"}}}
+			autoID := NewSteerID()
+			fgCall := claudeCompletionToolCall("fg-auto", "Bash", map[string]any{"command": "echo check"})
+			fgCall["user_message_uuid"] = autoID
+			fgCall["message"].(map[string]any)["id"] = "msg-auto-1"
+			p.messages <- fgCall
+			// bg2 completes during the automatic turn's foreground tool.
+			p.messages <- map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bg2", "run_id": "1", "status": "completed"}
+			p.messages <- map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}}
+			p.messages <- claudeCompletionToolResult("fg-auto")
+			p.messages <- map[string]any{"type": "system", "subtype": "status", "status": "requesting"}
+			autoAnswer := claudeReplyText(autoID, " Both done")
+			autoAnswer["message"].(map[string]any)["id"] = "msg-auto-2"
+			p.messages <- autoAnswer
+			p.messages <- claudeReplyResult(autoID, " Both done")
+			synctest.Wait()
+			select {
+			case res := <-finished:
+				if res.err != nil || !res.reusable || res.result.Text != "Started Both done" {
+					t.Fatalf("automatic turn mid-turn absorption failed: %+v", res)
+				}
+			default:
+				t.Fatal("automatic turn mid-turn absorption left session hanging")
+			}
+		})
+	})
+}
+
+func TestClaudeCompletionSnakeCaseToolUseResult(t *testing.T) {
+	t.Run("task-output", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			read := claudeCompletionToolResult("poll")
+			read["tool_use_result"] = map[string]any{
+				"retrieval_status": "success",
+				"task":             map[string]any{"task_id": "shell", "run_id": "1", "status": "completed"},
+			}
+			p, finished, _ := startClaudeCompletion(t, []map[string]any{
+				{"type": "system", "subtype": "task_started", "task_id": "shell", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+				{"type": "system", "subtype": "task_notification", "task_id": "shell", "run_id": "1", "status": "completed"},
+				claudeCompletionToolCall("poll", "TaskOutput", map[string]any{"task_id": "shell"}),
+				read,
+				claudeReplyResult("", "Done"),
+			})
+			_ = p
+			select {
+			case res := <-finished:
+				if res.err != nil || !res.reusable || res.result.Text != "Done" {
+					t.Fatalf("snake_case tool_use_result did not settle TaskOutput: %+v", res)
+				}
+			default:
+				t.Fatal("snake_case tool_use_result left TaskOutput pending")
+			}
+		})
+	})
+
+	t.Run("background-output-path-fallback", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			launchRes := claudeCompletionToolResult("launch")
+			launchRes["tool_use_result"] = map[string]any{
+				"backgroundTaskId":     "shell",
+				"backgroundOutputPath": "/tasks/shell.output",
+			}
+			p, finished, _ := startClaudeCompletion(t, []map[string]any{
+				claudeCompletionToolCall("launch", "Bash", map[string]any{"command": "sleep 1", "run_in_background": true}),
+				{"type": "system", "subtype": "task_started", "task_id": "shell", "run_id": "1", "task_type": "local_bash", "is_backgrounded": true},
+				launchRes,
+				// task_notification omits output_file; Read matches via backgroundOutputPath captured from tool_use_result.
+				{"type": "system", "subtype": "task_notification", "task_id": "shell", "run_id": "1", "status": "completed"},
+				claudeCompletionToolCall("read", "Read", map[string]any{"file_path": "/tasks/shell.output"}),
+				claudeCompletionToolResult("read"),
+				claudeReplyResult("", "Done"),
+			})
+			_ = p
+			select {
+			case res := <-finished:
+				if res.err != nil || !res.reusable || res.result.Text != "Done" {
+					t.Fatalf("backgroundOutputPath from tool_use_result did not settle Read: %+v", res)
+				}
+			default:
+				t.Fatal("backgroundOutputPath from tool_use_result left Read pending")
+			}
+		})
+	})
+
+	t.Run("async-agent-metadata", func(t *testing.T) {
+		var tasks claudeTasks
+		var last *chatmodel.Part
+		emit := func(event AgentEvent) error {
+			if event.Part != nil && event.Part.Native != nil {
+				copy := *event.Part
+				last = &copy
+			}
+			return nil
+		}
+		if handled, err := tasks.call(map[string]any{"id": "spawn-1", "name": "Agent", "input": map[string]any{"description": "Inspect"}}, "", emit); !handled || err != nil {
+			t.Fatalf("tasks.call failed: handled=%v err=%v", handled, err)
+		}
+		record := claudeCompletionToolResult("spawn-1")
+		record["tool_use_result"] = map[string]any{
+			"isAsync":         true,
+			"status":          "async_launched",
+			"agentId":         "agent-42",
+			"totalDurationMs": float64(150),
+		}
+		item := record["message"].(map[string]any)["content"].([]any)[0].(map[string]any)
+		if handled, err := tasks.result(item, record, emit); !handled || err != nil {
+			t.Fatalf("tasks.result failed: handled=%v err=%v", handled, err)
+		}
+		if last == nil || last.Native == nil || last.Native.Task == nil || !last.Native.Task.Background || last.Native.Task.ID != "agent-42" || last.Native.Status != chatmodel.ToolRunning || last.Native.DurationMs != 150 {
+			t.Fatalf("snake_case tool_use_result did not update async agent metadata: %+v", last)
+		}
+	})
+}

@@ -276,7 +276,7 @@ func (tasks *claudeTasks) result(item, record map[string]any, emit func(AgentEve
 	if task == nil {
 		return false, nil
 	}
-	body, _ := record["toolUseResult"].(map[string]any)
+	body := claudeToolUseResultMap(record)
 	if !tasks.matchesRun(task, stringValue(body["run_id"])) || !tasks.matchesRun(task, stringValue(record["run_id"])) {
 		return true, nil
 	}
