@@ -20,6 +20,7 @@ import type { MessageKey } from "./i18n";
 import { defaultPreferences } from "./preferences";
 import { usePresentation } from "./use-presentation";
 import {
+  createSettingsPoller,
   hasSettingsBridge,
   settingsCall,
   settingsCallWith,
@@ -27,6 +28,7 @@ import {
   settingsSections,
   settingsSectionLabel,
   subscribeSettingsSection,
+  subscribeSettingsStartup,
   subscribeSettingsVisibility,
   type SettingsSection,
   type SettingsSnapshot,
@@ -117,6 +119,7 @@ export function SettingsApp() {
   const [data, setData] = useState<SettingsSnapshot>();
   const snapshot = useRef<SettingsSnapshot>(undefined);
   const [section, setSection] = useState<SettingsSection>("Service");
+  const sectionRevision = useRef(0);
   const [busy, setBusy] = useState(false);
   const [pendingScope, setPendingScope] = useState<SettingsSection>();
   const [saving, setSaving] = useState(false);
@@ -127,22 +130,39 @@ export function SettingsApp() {
   const revision = useRef(0);
   const content = useRef<HTMLElement>(null);
   const available = hasSettingsBridge();
-  const acceptSnapshot = useCallback((next: SettingsSnapshot) => {
-    const shared = snapshot.current
-      ? shareSettingsSnapshot(snapshot.current, next)
-      : next;
-    if (shared !== snapshot.current) {
-      snapshot.current = shared;
-      setData(shared);
-    }
-    return shared;
-  }, []);
+  const startupUpdate = useRef({ revision: 0, enabled: false });
+  const acceptSnapshot = useCallback(
+    (
+      next: SettingsSnapshot,
+      startupRevision = startupUpdate.current.revision,
+    ) => {
+      // 请求发出之后收到的系统状态推送比该请求里的缓存更新，不能被旧回复覆盖。
+      if (startupRevision !== startupUpdate.current.revision) {
+        next = { ...next, open_at_login: startupUpdate.current.enabled };
+        delete next.open_at_login_loading;
+      }
+      const shared = snapshot.current
+        ? shareSettingsSnapshot(snapshot.current, next)
+        : next;
+      if (shared !== snapshot.current) {
+        snapshot.current = shared;
+        setData(shared);
+      }
+      return shared;
+    },
+    [],
+  );
   const pollRequest = useRef(0);
   const pollAbort = useRef<AbortController | undefined>(undefined);
+  const pollerRef = useRef<ReturnType<typeof createSettingsPoller> | undefined>(
+    undefined,
+  );
   const visible = useRef(true);
   const refresh = useCallback(
     async (initial = false) => {
       const generation = revision.current;
+      const navigation = sectionRevision.current;
+      const startupRevision = startupUpdate.current.revision;
       const request = ++pollRequest.current;
       pollAbort.current?.abort();
       if (operation.current) return;
@@ -160,9 +180,11 @@ export function SettingsApp() {
           request !== pollRequest.current
         )
           return;
-        acceptSnapshot(next);
+        acceptSnapshot(next, startupRevision);
+        if (initial) setError("");
         if (
           initial &&
+          navigation === sectionRevision.current &&
           settingsSections.includes(next.section as SettingsSection)
         )
           setSection(next.section as SettingsSection);
@@ -180,37 +202,58 @@ export function SettingsApp() {
   }, [section]);
   useEffect(() => {
     if (!available) return;
-    void refresh(true);
-    const timer = setInterval(() => {
-      if (visible.current && !document.hidden) void refresh();
-    }, 3000);
+    const poller = createSettingsPoller({
+      intervalMs: 3000,
+      isActive: () => visible.current && !document.hidden,
+      poll: () => refresh(!snapshot.current),
+    });
+    pollerRef.current = poller;
+    poller.start();
     const visibility = subscribeSettingsVisibility((next) => {
       visible.current = next;
-      if (next) void refresh();
-      // The first snapshot prepares the page behind chat before it is shown.
-      // Cancel later polling reads, but let this initial preload finish.
-      else if (snapshot.current) pollAbort.current?.abort();
+      if (next) poller.trigger();
+      else {
+        poller.pause();
+        // The first snapshot prepares the page behind chat before it is shown.
+        // Cancel later polling reads, but let this initial preload finish.
+        if (snapshot.current) pollAbort.current?.abort();
+      }
     });
     const pageVisibility = () => {
       if (document.hidden) {
+        poller.pause();
         if (snapshot.current) pollAbort.current?.abort();
-      } else if (visible.current) void refresh();
+      } else if (visible.current) poller.trigger();
     };
     document.addEventListener("visibilitychange", pageVisibility);
     const unsubscribe = subscribeSettingsSection((next) => {
+      sectionRevision.current++;
       setSection(next);
       setSaved(false);
-      void refresh();
+      poller.trigger();
+    });
+    const unsubscribeStartup = subscribeSettingsStartup((enabled) => {
+      startupUpdate.current = {
+        revision: startupUpdate.current.revision + 1,
+        enabled,
+      };
+      const current = snapshot.current;
+      if (!current) return;
+      const next: SettingsSnapshot = { ...current, open_at_login: enabled };
+      delete next.open_at_login_loading;
+      acceptSnapshot(next);
     });
     return () => {
-      clearInterval(timer);
+      poller.stop();
+      if (pollerRef.current === poller) pollerRef.current = undefined;
       pollRequest.current++;
       pollAbort.current?.abort();
       unsubscribe();
+      unsubscribeStartup();
       visibility();
       document.removeEventListener("visibilitychange", pageVisibility);
     };
-  }, [available, refresh]);
+  }, [available, acceptSnapshot, refresh]);
   useEffect(() => {
     if (!saved) return;
     const timer = setTimeout(() => setSaved(false), 2500);
@@ -231,8 +274,9 @@ export function SettingsApp() {
         if (autosave || relayConsent) setSaveError("");
         setSaved(false);
         try {
+          const startupRevision = startupUpdate.current.revision;
           const next = await settingsCall<SettingsSnapshot>("Execute", command);
-          const shared = acceptSnapshot(next);
+          const shared = acceptSnapshot(next, startupRevision);
           if (command.kind.startsWith("save-") || relayConsent) setSaved(true);
           return shared;
         } catch (e) {
@@ -263,6 +307,7 @@ export function SettingsApp() {
   });
   const navigate = useCallback(
     (next: SettingsSection) => {
+      sectionRevision.current++;
       setSection(next);
       setSaved(false);
       setError("");
@@ -352,7 +397,10 @@ export function SettingsApp() {
                 >
                   {knownMessage(saveError || error, t)}
                   {!data && (
-                    <button type="button" onClick={() => void refresh(true)}>
+                    <button
+                      type="button"
+                      onClick={() => pollerRef.current?.trigger()}
+                    >
                       {t("Retry")}
                     </button>
                   )}

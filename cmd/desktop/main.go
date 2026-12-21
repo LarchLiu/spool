@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -67,6 +68,7 @@ type panel struct {
 	serverDialogHeight     float32
 	serverPairing          *spoolnet.PairingSession
 	quitting               bool
+	quittingAtomic         atomic.Bool
 	meetingRecorder        *desktopMeetingRecorder
 	quitWaiting            bool
 	systemSessionEnding    bool
@@ -75,6 +77,7 @@ type panel struct {
 	logo                   *ui.Bitmap
 	preferences            workspace.UIPreferences
 	startup                desktopLoginItem
+	startupState           desktopStartupState
 	appliedPreferences     workspace.UIPreferences
 	tab                    string
 	message                string
@@ -354,6 +357,9 @@ func runDesktop() (runErr error) {
 		p.window.OnFocus(func() {
 			p.setDesktopNotificationFocused(true)
 			p.restoreDesktopFocus()
+			if p.tab == "Appearance" {
+				p.refreshStartupAsync()
+			}
 		})
 		p.window.OnRestore(func() {
 			p.restoreDesktopFocus()

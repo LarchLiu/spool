@@ -139,3 +139,53 @@ func TestAdminStartupCallbacksRejectUnavailableDesktopAndCanceledContext(t *test
 		t.Fatalf("unavailable or canceled callback reached the OS: %v", item.writes)
 	}
 }
+
+func TestAdminStartupRevalidatesAfterSlowReadBeforeExecutionGuard(t *testing.T) {
+	for _, scenario := range []string{"canceled", "stopping"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			p := &panel{}
+			item := &testDesktopLoginItem{onRead: func() {
+				if scenario == "canceled" {
+					cancel()
+				} else {
+					p.quittingAtomic.Store(true)
+				}
+			}}
+			calls := 0
+			err := p.applyAdminStartupWith(ctx, item, true, false, func(write func() error) error {
+				calls++
+				return write()
+			}, p.quittingAtomic.Load)
+			if err == nil || calls != 0 || len(item.writes) != 0 {
+				t.Fatalf("invalidated read reached guard/native setter: calls=%d writes=%v err=%v", calls, item.writes, err)
+			}
+		})
+	}
+}
+
+func TestAdminStartupWriteUpdatesCachedDesktopStateAndHonorsAtomicStopping(t *testing.T) {
+	var events []bool
+	item := &testDesktopLoginItem{}
+	p := &panel{
+		startup:      item,
+		startupState: desktopStartupState{notify: func(enabled bool) { events = append(events, enabled) }},
+	}
+	if err := p.applyAdminStartup(t.Context(), true, false, func(mutate func() error) error { return mutate() }); err != nil {
+		t.Fatal(err)
+	}
+	if enabled, loading := p.startupSnapshot(); !enabled || loading {
+		t.Fatalf("admin startup write did not update desktop cache: enabled=%v loading=%v", enabled, loading)
+	}
+	if len(events) != 1 || !events[0] {
+		t.Fatalf("admin startup write did not publish update: %v", events)
+	}
+	p.quittingAtomic.Store(true)
+	if err := p.applyAdminStartup(t.Context(), false, true, func(mutate func() error) error { return mutate() }); err == nil {
+		t.Fatal("atomic stopping flag did not reject admin startup write")
+	}
+	if len(item.writes) != 1 {
+		t.Fatalf("write occurred after stopping flag was set: %v", item.writes)
+	}
+}

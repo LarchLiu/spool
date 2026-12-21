@@ -567,6 +567,9 @@ func (p *panel) selectTab(tab string) {
 		p.flushServiceSetting()
 	}
 	p.tab = tab
+	if tab == "Appearance" {
+		p.refreshStartupAsync()
+	}
 	p.setDesktopNotificationFocused(p.desktopNotificationFocused())
 	if p.window != nil {
 		if p.settingsView != nil {

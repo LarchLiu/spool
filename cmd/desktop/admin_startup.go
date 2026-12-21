@@ -40,36 +40,66 @@ func adminStartupUI[T any](ctx context.Context, p *panel, fn func() (T, error)) 
 }
 
 func (p *panel) getAdminStartup(ctx context.Context) (bool, error) {
-	return adminStartupUI(ctx, p, func() (bool, error) { return p.loginItem().OpenAtLogin(), nil })
+	item, err := adminStartupUI(ctx, p, func() (desktopLoginItem, error) { return p.loginItem(), nil })
+	if err != nil {
+		return false, err
+	}
+	read := p.beginStartupRead(item)
+	select {
+	case <-read.done:
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if p.quittingAtomic.Load() {
+			return false, errors.New("Desktop is stopping")
+		}
+		return read.enabled, read.err
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
 }
 
 func (p *panel) setAdminStartup(ctx context.Context, enabled, expected bool, apply func(func() error) error) error {
-	_, err := adminStartupUI(ctx, p, func() (bool, error) {
-		return false, p.applyAdminStartup(ctx, enabled, expected, apply)
-	})
-	return err
+	item, err := adminStartupUI(ctx, p, func() (desktopLoginItem, error) { return p.loginItem(), nil })
+	if err != nil {
+		return err
+	}
+	return p.applyAdminStartupWith(ctx, item, enabled, expected, apply, p.quittingAtomic.Load)
 }
 
 func (p *panel) applyAdminStartup(ctx context.Context, enabled, expected bool, apply func(func() error) error) error {
+	return p.applyAdminStartupWith(ctx, p.loginItem(), enabled, expected, apply, func() bool {
+		return p.quitting || p.quittingAtomic.Load()
+	})
+}
+
+func (p *panel) applyAdminStartupWith(ctx context.Context, item desktopLoginItem, enabled, expected bool, apply func(func() error) error, stopping func() bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if p.quitting {
+	if stopping() {
 		return errors.New("Desktop is stopping")
-	}
-	if p.loginItem().OpenAtLogin() != expected {
-		return errors.New("settings_changed")
 	}
 	if apply == nil {
 		return errors.New("Startup request is missing its execution guard")
 	}
-	return apply(func() error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if p.quitting {
-			return errors.New("Desktop is stopping")
-		}
-		return p.setOpenAtLogin(enabled)
+	return p.withStartupItem(ctx, item, func() error {
+		return p.setOpenAtLoginLocked(item, enabled, &expected, func(write func() error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if stopping() {
+				return errors.New("Desktop is stopping")
+			}
+			return apply(func() error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if stopping() {
+					return errors.New("Desktop is stopping")
+				}
+				return write()
+			})
+		})
 	})
 }

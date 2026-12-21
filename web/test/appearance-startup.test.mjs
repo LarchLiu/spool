@@ -113,6 +113,23 @@ test("an unavailable startup field hides the option in older Desktop snapshots",
   assert.doesNotMatch(html, /Open at login|>Startup</);
 });
 
+test("startup loading state disables only the Open at login switch", () => {
+  const current = props(false);
+  current.data.open_at_login_loading = true;
+  const toggle = startupToggle(AppearancePage(current));
+  assert.ok(toggle);
+  assert.equal(toggle.props.disabled, true);
+  const html = renderToStaticMarkup(createElement(AppearancePage, current));
+  assert.match(
+    html,
+    /role="switch" aria-label="Open at login" aria-checked="false" disabled=""/,
+  );
+  assert.match(
+    html,
+    /role="switch" aria-label="Enable notifications" aria-checked="false"(?! disabled)/,
+  );
+});
+
 test("Web and PWA appearance settings do not offer Desktop startup", () => {
   const html = renderToStaticMarkup(
     createElement(AppearanceDialog, {

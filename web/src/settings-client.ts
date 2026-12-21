@@ -182,6 +182,7 @@ export type SettingsSnapshot = {
   settings: ServerSettings;
   preferences: UIPreferences;
   open_at_login?: boolean;
+  open_at_login_loading?: boolean;
   notifications_enabled?: boolean;
   notifications_supported?: boolean;
   update_preferences: UpdatePreferences;
@@ -470,6 +471,80 @@ export function subscribeSettingsVisibility(
       listener(value === true),
     ) ?? (() => {})
   );
+}
+export function subscribeSettingsStartup(listener: (enabled: boolean) => void) {
+  return (
+    runtime()?.on("spool:settings-startup", (value) => {
+      if (typeof value === "boolean") listener(value);
+    }) ?? (() => {})
+  );
+}
+export function createSettingsPoller(options: {
+  intervalMs: number;
+  isActive: () => boolean;
+  poll: (initial: boolean) => Promise<void>;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (id: unknown) => void;
+}) {
+  const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer =
+    options.clearTimer ??
+    ((id) => clearTimeout(id as ReturnType<typeof setTimeout>));
+  let disposed = false;
+  let inFlight = false;
+  let requested = false;
+  let timer: unknown;
+  const cancelTimer = () => {
+    if (timer !== undefined) {
+      clearTimer(timer);
+      timer = undefined;
+    }
+  };
+  const schedule = () => {
+    cancelTimer();
+    if (disposed || inFlight || !options.isActive()) return;
+    timer = setTimer(() => {
+      timer = undefined;
+      void run(false);
+    }, options.intervalMs);
+  };
+  const run = async (initial: boolean) => {
+    if (disposed) return;
+    cancelTimer();
+    if (!initial && !options.isActive()) return;
+    if (inFlight) {
+      requested = true;
+      return;
+    }
+    inFlight = true;
+    try {
+      await options.poll(initial);
+    } finally {
+      inFlight = false;
+      // 导航、显隐等事件只合并为一次后续刷新，不能中断或叠加慢快照。
+      const again = requested;
+      requested = false;
+      if (!disposed && again && options.isActive()) void run(false);
+      else schedule();
+    }
+  };
+  return {
+    start() {
+      void run(true);
+    },
+    trigger() {
+      void run(false);
+    },
+    pause() {
+      requested = false;
+      cancelTimer();
+    },
+    stop() {
+      disposed = true;
+      requested = false;
+      cancelTimer();
+    },
+  };
 }
 export function newPerson(firstLocalPerson = false): PersonDraft {
   return {

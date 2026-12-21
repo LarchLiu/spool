@@ -149,6 +149,7 @@ func (p *panel) meetingServerKey(id string) string {
 // 统一等待截图和录音退出，避免两个独立的回调把更新重启降级为普通退出。
 func (p *panel) prepareDesktopQuit(event *mygo.QuitEvent, runOnMain func(func()), quit, relaunch func()) {
 	p.quitting = true
+	p.quittingAtomic.Store(true)
 	p.systemSessionEnding = p.systemSessionEnding || event.SessionEnding
 	screenshot := p.cancelScreenshotForQuit()
 	var meeting <-chan struct{}

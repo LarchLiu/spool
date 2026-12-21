@@ -94,6 +94,7 @@ export function settingsPageDataEqual(
       return (
         a.preferences === b.preferences &&
         a.open_at_login === b.open_at_login &&
+        a.open_at_login_loading === b.open_at_login_loading &&
         a.notifications_enabled === b.notifications_enabled &&
         a.notifications_supported === b.notifications_supported
       );

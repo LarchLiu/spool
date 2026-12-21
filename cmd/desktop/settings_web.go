@@ -31,6 +31,7 @@ const settingsPageURL = "mygo://localhost/desktop.html"
 
 var settingsSection = mygo.NewEvent[string]("spool:settings-section")
 var settingsVisibility = mygo.NewEvent[bool]("spool:settings-visible")
+var settingsStartup = mygo.NewEvent[bool]("spool:settings-startup")
 
 func desktopVersion() string {
 	if version := mygo.App.Version(); version != "" {
@@ -148,6 +149,7 @@ type settingsSnapshot struct {
 	Settings               workspace.Settings                     `json:"settings"`
 	Preferences            workspace.UIPreferences                `json:"preferences"`
 	OpenAtLogin            bool                                   `json:"open_at_login"`
+	OpenAtLoginLoading     bool                                   `json:"open_at_login_loading,omitempty"`
 	NotificationsEnabled   bool                                   `json:"notifications_enabled"`
 	NotificationsSupported bool                                   `json:"notifications_supported"`
 	UpdatePreferences      workspace.UpdatePreferences            `json:"update_preferences"`
@@ -413,7 +415,10 @@ func settingsUIRequest[T any](ctx context.Context, p *panel, caller, current *my
 func (s *desktopSettings) Snapshot(ctx context.Context) (settingsSnapshot, error) {
 	p := s.panel
 	v, err := settingsUI(ctx, p, func() (settingsSnapshot, error) {
-		v := settingsSnapshot{Section: p.tab, Message: p.message, Updates: p.updates.State(), Version: desktopVersion(), OpenAtLogin: p.loginItem().OpenAtLogin(), NotificationsSupported: p.notificationsSupported}
+		if p.tab == "Appearance" && !p.startupLoaded() {
+			p.refreshStartupAsync()
+		}
+		v := settingsSnapshot{Section: p.tab, Message: p.message, Updates: p.updates.State(), Version: desktopVersion(), NotificationsSupported: p.notificationsSupported}
 		v.GitHubState, v.GitHubLogin = string(p.github.status.State), p.github.status.Login
 		v.GitHubMessage = p.tr(p.github.message(), "user", p.github.status.Login)
 		if p.runtimeDiagnostics != nil {
@@ -477,6 +482,7 @@ func (s *desktopSettings) Snapshot(ctx context.Context) (settingsSnapshot, error
 	}
 	v.GitHubPath, err = store.GitHubCLIPath()
 	v.Status, v.Database = p.service.Status(), store.DatabasePath()
+	v.OpenAtLogin, v.OpenAtLoginLoading = p.startupSnapshot()
 	return v, err
 }
 
@@ -924,7 +930,14 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 			err = store.SaveUIPreferences("", command.Preferences) // legacy full replacement
 		}
 	case "save-open-at-login":
-		_, err = settingsUI(ctx, p, func() (bool, error) { return true, p.setOpenAtLogin(command.Enabled) })
+		var item desktopLoginItem
+		item, err = settingsUI(ctx, p, func() (desktopLoginItem, error) { return p.loginItem(), nil })
+		if err == nil {
+			err = p.setSettingsOpenAtLogin(ctx, item, command.Enabled, func(run func() error) error {
+				_, e := settingsUI(ctx, p, func() (bool, error) { return true, run() })
+				return e
+			})
+		}
 	case "save-notifications":
 		if command.Enabled {
 			err = p.testSystemNotification(ctx)

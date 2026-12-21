@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createSettingsPoller,
   hasSettingsBridge,
   settingsCall,
   settingsCallWith,
   subscribeSettingsSection,
+  subscribeSettingsStartup,
   newPerson,
   personForSave,
   newProject,
@@ -118,6 +120,122 @@ test("native navigation accepts only known settings sections", (t) => {
   assert.deepEqual(selected, settingsSections);
   off();
   assert.equal(removed, true);
+});
+
+test("startup state subscription accepts only booleans and unsubscribes cleanly", (t) => {
+  let handler,
+    removed = false;
+  mockRuntime(t, {
+    call() {},
+    on(event, listener) {
+      assert.equal(event, "spool:settings-startup");
+      handler = listener;
+      return () => {
+        removed = true;
+      };
+    },
+  });
+  const received = [];
+  const off = subscribeSettingsStartup((enabled) => received.push(enabled));
+  for (const value of [true, false, "true", 1, null, undefined]) handler(value);
+  assert.deepEqual(received, [true, false]);
+  off();
+  assert.equal(removed, true);
+});
+
+test("settings poller runs sequentially without overlapping slow snapshots", async () => {
+  let active = true;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const calls = [];
+  const resolvers = [];
+  const poller = createSettingsPoller({
+    intervalMs: 3000,
+    isActive: () => active,
+    poll: (initial) => {
+      calls.push(initial);
+      return new Promise((resolve) => resolvers.push(resolve));
+    },
+    setTimer(fn, ms) {
+      assert.equal(ms, 3000);
+      const id = nextTimerId++;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimer(id) {
+      timers.delete(id);
+    },
+  });
+  poller.start();
+  assert.deepEqual(calls, [true]);
+  assert.equal(timers.size, 0);
+
+  // 慢快照执行期间的事件不会取消当前请求，也不会开启第二个并发请求。
+  poller.trigger();
+  poller.trigger();
+  assert.deepEqual(calls, [true]);
+  assert.equal(timers.size, 0);
+  resolvers.shift()();
+  await Promise.resolve();
+  assert.deepEqual(calls, [true, false]);
+  assert.equal(timers.size, 0);
+  resolvers.shift()();
+  await Promise.resolve();
+  assert.equal(timers.size, 1);
+
+  // Firing the scheduled timer starts the next poll and waits until it finishes to re-arm.
+  const [[id, fn]] = [...timers.entries()];
+  timers.delete(id);
+  fn();
+  assert.deepEqual(calls, [true, false, false]);
+  assert.equal(timers.size, 0);
+
+  // Pausing while hidden suppresses re-arming when the in-flight poll finishes.
+  active = false;
+  poller.pause();
+  resolvers.shift()();
+  await Promise.resolve();
+  assert.equal(timers.size, 0);
+
+  // Returning to active triggers an immediate poll and resumes sequential scheduling.
+  active = true;
+  poller.trigger();
+  assert.deepEqual(calls, [true, false, false, false]);
+  resolvers.shift()();
+  await Promise.resolve();
+  assert.equal(timers.size, 1);
+
+  poller.stop();
+  assert.equal(timers.size, 0);
+});
+
+test("停止或隐藏设置页会清除慢请求期间合并的后续刷新", async () => {
+  for (const mode of ["pause", "stop"]) {
+    let active = true;
+    let calls = 0;
+    let finish;
+    const timers = new Set();
+    const poller = createSettingsPoller({
+      intervalMs: 3000,
+      isActive: () => active,
+      poll: () => {
+        calls++;
+        return new Promise(resolve => { finish = resolve; });
+      },
+      setTimer(fn) { timers.add(fn); return fn; },
+      clearTimer(id) { timers.delete(id); },
+    });
+    poller.start();
+    poller.trigger();
+    assert.equal(calls, 1);
+    if (mode === "pause") active = false;
+    poller[mode]();
+    finish();
+    await Promise.resolve();
+    assert.equal(calls, 1, mode);
+    assert.equal(timers.size, 0, mode);
+    poller.stop();
+  }
 });
 
 test("cancelable reads reach the native context without canceling committed commands", async (t) => {

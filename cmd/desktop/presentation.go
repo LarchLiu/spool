@@ -123,9 +123,13 @@ func (p *panel) appearanceView(c *ui.Context) {
 		}
 	}
 	ui.Text(c, p.tr("Startup")).Bold()
-	enabled := p.loginItem().OpenAtLogin()
-	if ui.Checkbox(c, &enabled, p.tr("Open at login")).Disabled(p.busy).Changed() {
-		p.action(func() error { return p.setOpenAtLogin(enabled) })
+	enabled, loading := p.startupSnapshot()
+	if loading {
+		p.refreshStartupAsync()
+	}
+	if ui.Checkbox(c, &enabled, p.tr("Open at login")).Disabled(p.busy || loading).Changed() {
+		item := p.loginItem()
+		p.action(func() error { return p.setOpenAtLoginWith(item, enabled) })
 	}
 	ui.Text(c, p.tr("Start Spool automatically when you log in to your computer.")).Wrap()
 }

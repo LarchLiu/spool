@@ -165,6 +165,7 @@ test("page dependencies distinguish presence, membership, settings and appearanc
     ],
     [(next) => (next.preferences.theme = "dark"), ["Appearance"]],
     [(next) => (next.open_at_login = true), ["Appearance"]],
+    [(next) => (next.open_at_login_loading = true), ["Appearance"]],
     [(next) => (next.notifications_enabled = false), ["Appearance"]],
     [(next) => (next.database = "/fixture/spool.db"), ["About"]],
     [(next) => (next.settings.idle_minutes = 30), ["Service", "About"]],

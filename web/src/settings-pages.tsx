@@ -1547,6 +1547,7 @@ export function AppearancePage({ data, run, t }: PageProps) {
             <Toggle
               label={t("Open at login")}
               value={data.open_at_login}
+              disabled={data.open_at_login_loading === true}
               onChange={(enabled) =>
                 void run({ kind: "save-open-at-login", enabled })
               }
