@@ -112,9 +112,9 @@ public class MainActivityDSHOperationsTest {
             }
         }
     }
-    @Test public void archiveAndRestoreUseNavigationAndEmptyBodiesWithAccessibleProjectEntry() throws Exception {
+    @Test public void archiveUsesNavigationAndEmptyBodyWithoutProjectShortcut() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            JSONObject chat = seed(h, false, true);
+            seed(h, false, true);
             h.<NativeUi.Header>get("workspaceHeader").titleAction.performClick(); NativeChatMenu menu = h.get("chatMenu");
             assertTrue(labeled(menu.popup.content, "Delete").isEmpty()); labeled(menu.popup.content, "Archive").get(0).performClick();
             MainActivityGoalTest.ShadowClient.response = envelope(200, navigation(h, new JSONArray())); h.io.run();
@@ -122,18 +122,8 @@ public class MainActivityDSHOperationsTest {
             JSONObject project = h.<JSONArray>get("projects").getJSONObject(0);
             NativeSidebar sidebar = ReflectionHelpers.callInstanceMethod(h.activity, "createSidebar");
             ReflectionHelpers.callInstanceMethod(h.activity, "bindSidebar", ReflectionHelpers.ClassParameter.from(NativeSidebar.class, sidebar));
-            View entry = labeled(sidebar, "Archived chats: " + project.optString("name")).get(0); assertTrue(entry.performClick());
-            JSONObject archived = NativeChatState.copy(chat).put("archived", true).put("can_control", true);
-            JSONObject readOnly = NativeChatState.copy(archived).put("id", "readonly").put("title", "Read-only archived").put("can_control", false);
-            MainActivityGoalTest.ShadowClient.response = envelope(200, new JSONArray().put(archived).put(readOnly)); h.io.run();
-            NativeArchivedChatsDialog dialog = h.get("archivedChatsDialog");
-            View denied = labeled(dialog.body, "Restore chat: Read-only archived").get(0); assertFalse(denied.isEnabled());
-            denied.performClick(); assertTrue(h.io.jobs.isEmpty());
-            View restore = labeled(dialog.body, "Restore chat: DSH conversation").get(0); restore.performClick();
-            JSONObject restored = NativeChatState.copy(chat).put("archived", false);
-            MainActivityGoalTest.ShadowClient.response = envelope(200, navigation(h, new JSONArray().put(restored))); h.io.run();
-            List<String> request = MainActivityGoalTest.ShadowClient.calls.get(2); assertEquals("/api/chats/chat-one/unarchive", request.get(1)); assertEquals(0, new JSONObject(request.get(2)).length());
-            assertEquals(1, h.<JSONArray>get("chats").length());
+            assertTrue(labeled(sidebar, "Archived chats: " + project.optString("name")).isEmpty());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty());
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).equals("/api/chats/chat-one") || call.get(1).endsWith("/messages")));
         }
     }
@@ -194,23 +184,21 @@ public class MainActivityDSHOperationsTest {
             assertEquals("Keep selected chat draft", h.composer().input.getText().toString()); assertEquals(1, h.<JSONArray>get("chats").length());
         }
     }
-    @Test public void disabledOrUninstalledAgentsHideAndRejectArchiveEntry() throws Exception {
+    @Test public void disabledOrUninstalledAgentsDoNotExposeArchiveEntry() throws Exception {
         for (String unavailable : List.of("enabled", "installed")) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            seed(h, false, true); JSONObject project = h.<JSONArray>get("projects").getJSONObject(0);
-            NativeSidebar before = sidebar(h); View stale = labeled(before, "Archived chats: Project").get(0);
+            seed(h, false, true);
+            assertTrue(labeled(sidebar(h), "Archived chats: Project").isEmpty());
             h.<JSONArray>get("agents").getJSONObject(0).put(unavailable, false);
-            assertTrue(labeled(sidebar(h), "Archived chats: Project").isEmpty()); stale.performClick();
-            ReflectionHelpers.callInstanceMethod(h.activity, "openArchivedChats", ReflectionHelpers.ClassParameter.from(JSONObject.class, project));
-            assertNull(h.get("archivedChatsDialog")); assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            assertTrue(labeled(sidebar(h), "Archived chats: Project").isEmpty());
+            assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
         }
     }
-    @Test public void nonDSHArchiveCapabilityDoesNotExposeOrOpenArchivedChats() throws Exception {
+    @Test public void nonDSHArchiveCapabilityDoesNotExposeArchivedChats() throws Exception {
         for (String backend : List.of("codex", "claude", "acp:antigravity")) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            seed(h, false, true); JSONObject project = h.<JSONArray>get("projects").getJSONObject(0);
+            seed(h, false, true);
             h.<JSONArray>get("agents").getJSONObject(0).put("backend", backend);
             assertTrue(labeled(sidebar(h), "Archived chats: Project").isEmpty());
-            ReflectionHelpers.callInstanceMethod(h.activity, "openArchivedChats", ReflectionHelpers.ClassParameter.from(JSONObject.class, project));
-            assertNull(h.get("archivedChatsDialog")); assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
         }
     }
     @Test public void oldDSHDoesNotExposeArchiveEntryOrRequests() throws Exception {

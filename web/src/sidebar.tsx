@@ -97,8 +97,6 @@ type Props = SidebarPins & {
   onRename: (chat: Chat, title: string) => Promise<void>;
   onArchive: (chat: Chat) => Promise<void>;
   onFork?: (chat: Chat) => Promise<void>;
-  archivedChatsAvailable?: boolean;
-  onArchivedChats?: (project: Project) => void;
   onDelete: (chat: Chat) => Promise<void>;
   onError: (error: unknown) => void;
   onNew: (project?: string) => void;
@@ -414,8 +412,6 @@ export function Sidebar(props: Props) {
                         t={t}
                       />
                       <div className="project-actions">
-                        {props.archivedChatsAvailable && <button type="button" className="project-plugin icon" disabled={!authenticated}
-                          title={t("Archived chats")} aria-label={`${t("Archived chats")}: ${p.name}`} onClick={() => props.onArchivedChats?.(p)}><Archive size={14} /></button>}
                         <button
                           type="button"
                           className="project-plugin icon"

@@ -125,10 +125,9 @@ import { PeopleGroupPicker } from "./people-group-picker";
 import { OnlinePeopleMenu } from "./online-people-menu";
 import { ChatTitleMenu } from "./chat-title-menu";
 import { canReadDSHSubagents, DSHSubagentsPanel } from "./dsh-subagents";
-import { chatForkRequest, canImportNativeChat, nativeBindRequest, turnForkMode, turnForkRequest, chatHasPendingApproval, agentControl, chatAgentControl, agentName, isACP, supportsAgentConfig, nativeMessageOptions, availableAgent } from "./agent-presentation";
+import { chatForkRequest, canImportNativeChat, nativeBindRequest, turnForkMode, turnForkRequest, chatHasPendingApproval, agentControl, chatAgentControl, agentName, isACP, supportsAgentConfig, nativeMessageOptions } from "./agent-presentation";
 import { nativeHistoryMetadata } from "./native-history";
 import { NativeHistoryNotice } from "./native-history-notice";
-import { ArchivedChatsDialog } from "./archived-chats";
 import { useAgentLibrary } from "./use-agent-library";
 import { activeCommandOperation, canReadDSHCommands, dshCatalogCommands, dshCommandAction, dshCommandsRefreshKey, dshLibraryCapabilitiesKey, dshOperationStatus, dshResultNotices, executeDSHControl, refreshDSHControlChat, stopDSHOperation, useDSHCommands } from "./use-dsh-commands";
 import { canPrepareDSHCommands, prepareDSHCommands, shouldPrepareDSHCommands, type DSHPreparation } from "./dsh-preparation";
@@ -284,7 +283,6 @@ function App() {
   }, [preferences]);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
-  const [archivedProject, setArchivedProject] = useState<Project>();
   const [adbPairings, setADBPairings] = useState<ADBPairingInvitation[]>([]);
   const [version, setVersion] = useState("");
   const [serverName, setServerName] = useState("Home");
@@ -1050,7 +1048,6 @@ function App() {
       setChatID("");
       setAppearanceOpen(false);
       setAvatarOpen(false);
-      setArchivedProject(undefined);
       composerSession.current++;
       pendingComposer.current = null;
       voiceSessionRequests.current.abort();
@@ -2392,17 +2389,6 @@ function App() {
       if (current()) openChat(result.chat);
     } catch (error) { if (current()) fail(error instanceof Error ? error : new Error(t("Could not import chat"))); }
     finally { submission.current = false; setPosting(false); }
-  }
-  const archivedChatsAvailable = agents.some(agent => agent.backend === "deepseek-harness" && availableAgent(agent) && agent.capabilities?.archive === true);
-  async function restoreChat(target: ChatMetadata) {
-    if (!user || target.can_control !== true || !target.archived || target.backend !== "deepseek-harness" || !archivedChatsAvailable)
-      throw new Error(t("Could not restore chat"));
-    const owner = user.id, session = composerSession.current;
-    const navigation = await api<Navigation>(`/chats/${encodeURIComponent(target.id)}/unarchive`, {});
-    if (activeUser.current !== owner || session !== composerSession.current) return;
-    sidebarPreferences.accept(navigation.sidebar);
-    setProjects(navigation.projects);
-    setChats(old => mergeNavigationChats(old, navigation.chats));
   }
   async function forkFromTurn(target: Chat, turn: Turn) {
     if (submission.current || posting || delivering || !turnForkMode(target, turn) || target.status === "running" || hasRunningTurn(target) || target.queued_messages?.length || chatHasPendingApproval(target) || target.automation_chat || !user || !canCreate || !canEditChat(target, user.id)) return;
@@ -3834,8 +3820,6 @@ function App() {
         onArchive={(chat) => removeChat(chat, "archive")}
         onFork={forkChat}
         agents={agents}
-        archivedChatsAvailable={archivedChatsAvailable}
-        onArchivedChats={setArchivedProject}
         onDelete={(chat) => removeChat(chat, "delete")}
         onError={(error) => {
           if (activeUser.current === user!.id) fail(error);
@@ -4016,8 +4000,6 @@ function App() {
         {user && chat?.id === chatID && canReadDSHSubagents(chat) && <DSHSubagentsPanel
           key={JSON.stringify([user.id, serverSelection, desktopSelection, chat.id, chat.project_id, chat.native_history?.source_id, chat.native_session_id])}
           chat={chat} writable={composerWritable && chat.can_control === true && !remote.target} t={t} />}
-        {archivedProject && user && archivedChatsAvailable && <ArchivedChatsDialog
-          key={`${serverSelection}:${user.id}:${archivedProject.id}`} project={archivedProject} t={t} onRestore={restoreChat} onClose={() => setArchivedProject(undefined)} />}
         {supportsAgentConfig(backend) && activeLibrarySource.error && <div role="alert" className="native-history-notice">{useDSHCommandCatalog ? t("Could not load agent commands. Please retry.") : activeLibrarySource.error}<button onClick={activeLibrarySource.retry}>{t("Retry")}</button></div>}
         {serverStart ? (
           <DesktopServerWelcome t={t} name={desktopServerName} state={desktopConnectionState} onConnect={connectServer} />

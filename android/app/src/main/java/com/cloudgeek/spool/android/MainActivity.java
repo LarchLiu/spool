@@ -221,7 +221,6 @@ public final class MainActivity extends Activity {
     private NativeDSHSubagents subagentsPanel;
     private String subagentsScope = "";
     private int subagentsViewVersion;
-    private NativeArchivedChatsDialog archivedChatsDialog;
     private String chatMenuTarget = "";
     private String chatActionPending = "";
     private NativeAgentModelMenu modelMenu;
@@ -4180,7 +4179,6 @@ public final class MainActivity extends Activity {
         target.meetingRecording(visibleMeeting());
         target.localRecordingsAvailable(!meetingCapture.pendingRecordings(meetingLogin()).isEmpty());
         target.notifications(showWorkspace ? sessionNotifications : new NativeSessionNotifications());
-        target.archivedChats(signedIn && archiveAvailable(), this::openArchivedChats);
         target.bind(signedIn ? person(user.optString("id")) : new JSONObject(), showWorkspace ? projects : new JSONArray(),
                 showWorkspace ? chats : new JSONArray(), showWorkspace ? projectID : "", showWorkspace ? chatID : "",
                 showWorkspace && chat != null && array(chat, "turns").length() == 0 ? backend : "", busy, !signedIn && showWorkspace);
@@ -4387,8 +4385,6 @@ public final class MainActivity extends Activity {
     }
 
     private void closeChatMenu() {
-        if (archivedChatsDialog != null) archivedChatsDialog.dismiss();
-        archivedChatsDialog = null;
         if (chatMenu != null) chatMenu.dismiss();
         chatMenu = null;
         chatMenuTarget = "";
@@ -4504,38 +4500,6 @@ public final class MainActivity extends Activity {
             }
         }, this::toast);
         chatMenu.show(anchor);
-    }
-
-    private boolean archiveAvailable() {
-        for (int i = 0; i < agents.length(); i++) {
-            JSONObject agent = at(agents, i), capabilities = agent.optJSONObject("capabilities");
-            if ("deepseek-harness".equals(agent.optString("backend")) && NativeAgentPresentation.available(agent)
-                    && capabilities != null && capabilities.optBoolean("archive")) return true;
-        }
-        return false;
-    }
-    private void openArchivedChats(JSONObject project) {
-        if (user == null || routeLoginRequired || !connected || !archiveAvailable()) return;
-        if (archivedChatsDialog != null) archivedChatsDialog.dismiss();
-        final String projectID = project.optString("id");
-        archivedChatsDialog = new NativeArchivedChatsDialog(ui, project.optString("name"), new NativeArchivedChatsDialog.Actions() {
-            public boolean canRestore(JSONObject target) {
-                return target.optBoolean("can_control") && NativeAgentPresentation.control(target, agentByBackend(target.optString("backend")), "archive");
-            }
-            public void read(java.util.function.Consumer<JSONArray> done, java.util.function.Consumer<Exception> failed) {
-                api("/projects/" + Uri.encode(projectID) + "/archived-chats", null, value -> done.accept((JSONArray) value), failed);
-            }
-            public void restore(JSONObject target, java.util.function.Consumer<Exception> done) {
-                if (!canRestore(target) || !target.optBoolean("archived") || !"deepseek-harness".equals(target.optString("backend"))) {
-                    done.accept(new IOException(ui.t("Could not restore chat"))); return;
-                }
-                api("/chats/" + Uri.encode(target.optString("id")) + "/unarchive", object(), value -> {
-                    if (workspaceData != null) workspaceData.navigationChanged();
-                    acceptNavigation((JSONObject) value); done.accept(null);
-                }, done);
-            }
-        });
-        archivedChatsDialog.show();
     }
 
     private void restoreSidebarPreferences() {
