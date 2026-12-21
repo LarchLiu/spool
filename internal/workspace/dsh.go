@@ -490,16 +490,35 @@ func (s *Store) restoreDSHWikiHistory(chat *chatmodel.Session) error {
 	return nil
 }
 
+// 离线运行器快照不能覆盖已核验的历史配置，也不能令只读来源获得控制能力。
+func dshSnapshotWithHistory(chat chatmodel.Session, state *chatmodel.AgentState, capabilities chatmodel.AgentCapabilities) *chatmodel.AgentState {
+	if state == nil {
+		state = &chatmodel.AgentState{Status: "not_prepared", Capabilities: capabilities, ConfigOptions: []chatmodel.AgentConfigOption{}}
+	}
+	if !state.Connected && chat.AgentState != nil && len(chat.AgentState.ConfigOptions) > 0 {
+		retained := *state
+		retained.ConfigOptions = chat.AgentState.ConfigOptions
+		retained.Capabilities.Config = chat.AgentState.Capabilities.Config
+		state = &retained
+	}
+	if chat.LocalSession {
+		local := *state
+		local.Status, local.Connected = "native_history", false
+		local.Capabilities = chatmodel.AgentCapabilities{HistoryBind: true, Config: len(local.ConfigOptions) > 0}
+		return &local
+	}
+	return state
+}
+
 func (s *Store) readDSHHistory(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
 	chat.Turns = []chatmodel.Turn{}
 	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "dsh-native"}
 	chat.History = nil
+	var state *chatmodel.AgentState
 	if host := s.dshRunner(); host != nil {
-		chat.AgentState = host.DSHSnapshot(chat.ID)
+		state = host.DSHSnapshot(chat.ID)
 	}
-	if chat.AgentState == nil {
-		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilitiesFor(s.dshMCPBridgeEnabled()), ConfigOptions: []chatmodel.AgentConfigOption{}}
-	}
+	chat.AgentState = dshSnapshotWithHistory(chat, state, dshSessionCapabilitiesFor(s.dshMCPBridgeEnabled()))
 	if chat.NativeSessionID == "" {
 		return chat, nil
 	}
@@ -580,9 +599,13 @@ func (s *Store) projectDSHHistory(chat chatmodel.Session, native agent.DSHHistor
 	if chat.AgentState == nil {
 		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilitiesFor(s.dshMCPBridgeEnabled()), ConfigOptions: []chatmodel.AgentConfigOption{}}
 	}
-	if chat.LocalSession {
-		chat.AgentState = &chatmodel.AgentState{Status: "native_history", Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}, ConfigOptions: []chatmodel.AgentConfigOption{}}
+	if !chat.AgentState.Connected && native.ConfigOptions != nil {
+		state := *chat.AgentState
+		state.ConfigOptions = append([]chatmodel.AgentConfigOption{}, native.ConfigOptions...)
+		state.Capabilities.Config = len(state.ConfigOptions) > 0
+		chat.AgentState = &state
 	}
+	chat.AgentState = dshSnapshotWithHistory(chat, chat.AgentState, dshSessionCapabilitiesFor(s.dshMCPBridgeEnabled()))
 	if native.Title != "" {
 		chat.Title = native.Title
 	}
@@ -781,7 +804,7 @@ func (a *App) configureDSHRequest(ctx context.Context, request *agent.AgentReque
 	return nil
 }
 
-func (a *App) dshConfigurationCatalog(ctx context.Context, chat chatmodel.Session, settings chatmodel.AgentConfigSettings) (agentConfigCatalog, error) {
+func (a *App) dshConfigurationCatalog(ctx context.Context, chat chatmodel.Session, settings chatmodel.AgentConfigSettings, request agent.AgentRequest) (agentConfigCatalog, error) {
 	result := agentConfigCatalog{Source: "unavailable", ConfigOptions: []chatmodel.AgentConfigOption{}}
 	host := a.store.dshRunner()
 	if host == nil || !a.enabled(chat.Backend) {
@@ -795,8 +818,15 @@ func (a *App) dshConfigurationCatalog(ctx context.Context, chat chatmodel.Sessio
 	if err != nil {
 		return result, err
 	}
+	if err := request.BeforeTranscript(ctx); err != nil {
+		return result, err
+	}
 	result.ConfigOptions, err = host.DSHConfigCatalog(ctx, directory, mergeAgentConfigChoices(saved, settings))
 	if err != nil {
+		if state := host.DSHSnapshot(chat.ID); chat.ID != "" && len(settings) == 0 && state != nil && state.Connected {
+			result.Source, result.ConfigOptions = "confirmed", state.ConfigOptions
+			return result, nil
+		}
 		return result, err
 	}
 	if result.ConfigOptions == nil {
@@ -824,8 +854,15 @@ func (a *App) dshConfigurationCatalog(ctx context.Context, chat chatmodel.Sessio
 	sum := sha256.Sum256(scope)
 	result.Scope = fmt.Sprintf("%x", sum[:16])
 	if chat.ID != "" && len(settings) == 0 {
+		state := host.DSHSnapshot(chat.ID)
+		if (state == nil || !state.Connected) && chat.NativeSessionID != "" {
+			// 历史值只用于展示；部分配置不能替换完整候选 schema。
+			result.HistoryConfigOptions, _ = a.dshReadHistoryConfig(ctx, request)
+		}
+		// 补读期间可能已完成准备或配置，迟到响应始终优先采用最新实时状态。
 		if state := host.DSHSnapshot(chat.ID); state != nil && state.Connected {
 			result.Source, result.ConfigOptions = "confirmed", state.ConfigOptions
+			result.HistoryConfigOptions = nil
 		}
 	}
 	return result, nil
@@ -835,16 +872,32 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 	varyAgentProfiles(w)
 	host := a.store.dshRunner()
 	if r.Method == http.MethodGet && action == "agent" {
-		state := chat.AgentState
+		request, err := a.dshHistoryConfigRequest(chat, identity, false)
+		if err != nil {
+			dshConfigReadError(w, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), dshConfigReadTimeout)
+		defer cancel()
+		var state *chatmodel.AgentState
 		if host != nil {
 			state = host.DSHSnapshot(chat.ID)
 		}
-		if state == nil {
-			state = &chatmodel.AgentState{Status: "not_prepared", Capabilities: a.dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
+		if state == nil || !state.Connected {
+			if options, _ := a.dshReadHistoryConfig(ctx, request); len(options) > 0 {
+				retained := *dshSnapshotWithHistory(chat, state, a.dshSessionCapabilities())
+				retained.ConfigOptions, retained.Capabilities.Config = options, true
+				chat.AgentState = &retained
+			}
 		}
-		if chat.LocalSession {
-			state = &chatmodel.AgentState{Status: "native_history", Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}, ConfigOptions: []chatmodel.AgentConfigOption{}}
+		if err := request.BeforeTranscript(r.Context()); err != nil {
+			dshConfigReadError(w, err)
+			return
 		}
+		if host != nil {
+			state = host.DSHSnapshot(chat.ID)
+		}
+		state = dshSnapshotWithHistory(chat, state, a.dshSessionCapabilities())
 		apiJSON(w, 200, dshAgentStateForClient(r, state))
 		return
 	}

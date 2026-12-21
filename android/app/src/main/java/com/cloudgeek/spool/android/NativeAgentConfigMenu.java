@@ -103,7 +103,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
             if (option != null && "model".equals(NativeAgentConfig.category(backend, option))
                     && ("boolean".equals(option.optString("type"))
                     || "select".equals(option.optString("type")) && (NativeAgentConfig.selectChoices(option).length() > 0
-                    || !candidate() && option.opt("current_value") instanceof String))) return true;
+                    || option.opt("current_value") instanceof String))) return true;
         }
         return false;
     }
@@ -119,7 +119,17 @@ final class NativeAgentConfigMenu extends LinearLayout {
 
     private boolean modelDraft() { return "deepseek-harness".equals(backend) && partition == NativeAgentConfig.Partition.MODEL; }
     private JSONObject schemaState() { return modelDraft() && draft.has("model") ? null : state; }
-    private JSONArray options() { return NativeAgentConfig.partitionOptions(backend, partition, schemaState(), directory); }
+    private JSONArray options() { return NativeAgentConfig.partitionOptions(backend, partition, schemaState(), directory, !modelDraft() || !draft.has("model")); }
+
+    private boolean validSchemaChoice(String id, Object value) {
+        if (!NativeAgentConfig.schemaKnown(schemaState(), directory)) return NativeAgentConfig.validChoice(option(id), value);
+        JSONArray options = NativeAgentConfig.schemaOptions(schemaState(), directory);
+        for (int i = 0; i < options.length(); i++) {
+            JSONObject option = options.optJSONObject(i);
+            if (option != null && id.equals(option.optString("id"))) return NativeAgentConfig.validChoice(option, value);
+        }
+        return false;
+    }
 
     private boolean candidate() {
         return !NativeAgentConfig.schemaKnown(schemaState(), null) && directory != null && "candidate".equals(directory.optString("source"));
@@ -263,7 +273,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
     private Object current(JSONObject option) {
         // 与 Web optionValue 一致：陈旧的待提交值不属于当前选项时回退确认值，不能退化成列表。
         Object value = draft == null ? null : draft.opt(option.optString("id"));
-        return NativeAgentConfig.validChoice(option, value) ? value : candidate() ? null : option.opt("current_value");
+        return NativeAgentConfig.validChoice(option, value) && validSchemaChoice(option.optString("id"), value) ? value : option.opt("current_value");
     }
 
     private String details(JSONObject option, String description) {
@@ -276,10 +286,10 @@ final class NativeAgentConfigMenu extends LinearLayout {
     }
 
     private void choice(LinearLayout target, JSONObject option, String name, String description, Object value, boolean model) {
-        boolean baseline = value != null && !candidate() && value.equals(option.opt("current_value"));
+        boolean baseline = value != null && value.equals(option.opt("current_value"));
         boolean active = value == null ? !NativeAgentConfig.typed(option, current(option)) : value.equals(current(option));
         String detail = details(option, description);
-        Runnable click = () -> { if (value == null || baseline && (localDraft() || !NativeAgentConfig.editable(state, directory) || !NativeAgentConfig.validChoice(option, value))) resetDraft(option.optString("id")); else choose(option.optString("id"), value); };
+        Runnable click = () -> { if (value == null || baseline && (localDraft() || !NativeAgentConfig.editable(state, directory) || !validSchemaChoice(option.optString("id"), value))) resetDraft(option.optString("id")); else choose(option.optString("id"), value); };
         ModelRowKey key = new ModelRowKey(option.optString("id"), value);
         String tag = "config:" + key.id() + ":" + (value == null ? "default" : model && "default".equals(value) ? "string:default" : value);
         View row;
@@ -302,7 +312,8 @@ final class NativeAgentConfigMenu extends LinearLayout {
         row.setTooltipText(detail.isEmpty() ? null : detail);
         row.setContentDescription(detail.isEmpty() ? name : name + ", " + detail);
         NativePopover.checkableButtonAccessibility(row);
-        boolean actionable = enabled && !busy && currentDirectory() && (baseline || NativeAgentConfig.editable(state, directory));
+        boolean actionable = enabled && !busy && currentDirectory() && (baseline || NativeAgentConfig.editable(state, directory)
+                && (value == null || validSchemaChoice(option.optString("id"), value)));
         if (model && "deepseek-harness".equals(backend)) {
             // 原生 setEnabled(false) 会清掉键盘焦点；保留焦点，用无障碍禁用语义和事件守卫阻止操作。
             row.setFocusableInTouchMode(true); row.setEnabled(true);
@@ -323,7 +334,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
         String type = option.optString("type");
         if (generic && !option.optString("description").isEmpty()) target.addView(ui.text(option.optString("description"), 11, ui.muted));
         if (!type.equals("select") && !type.equals("boolean")) return;
-        if (!candidate() && "select".equals(type) && option.opt("current_value") instanceof String
+        if ("select".equals(type) && option.opt("current_value") instanceof String
                 && NativeAgentConfig.choiceIndex(option, option.opt("current_value")) < 0)
             choice(target, option, ui.t("Confirmed: {value}", "value", option.optString("current_value")), "", option.opt("current_value"), model);
         if (partition != NativeAgentConfig.Partition.PERMISSION && (candidate() || modelDraft()))
@@ -358,7 +369,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
         int index = NativeAgentConfig.choiceIndex(option, value);
         boolean candidate = candidate();
         boolean unspecified = candidate && (value == null || value == JSONObject.NULL);
-        boolean customBaseline = !candidate && option.opt("current_value") instanceof String
+        boolean customBaseline = option.opt("current_value") instanceof String
                 && NativeAgentConfig.choiceIndex(option, option.opt("current_value")) < 0;
         if (!"select".equals(option.optString("type")) || choices.length() < 2 || groups.size() > 1 || customBaseline || index < 0 && !unspecified) {
             LinearLayout.LayoutParams border = new LinearLayout.LayoutParams(-1, ui.dp(1));
@@ -399,10 +410,10 @@ final class NativeAgentConfigMenu extends LinearLayout {
 
     private void choose(String id, Object value) {
         JSONObject option = option(id);
-        if (localDraft() && !candidate() && option != null && value != null && value.equals(option.opt("current_value"))) {
+        if (localDraft() && option != null && value != null && value.equals(option.opt("current_value"))) {
             resetDraft(id); return;
         }
-        if (!NativeAgentConfig.editable(state, directory)) return;
+        if (!NativeAgentConfig.editable(state, directory) || !validSchemaChoice(id, value)) return;
         JSONObject settings = NativeChatState.copy(draft);
         NativeChatState.put(settings, id, value);
         // 已连接会话只更新一个真实配置 ID；未连接会话保留全部本地选择。

@@ -27,6 +27,10 @@ type workspaceDSHSessionsRunner struct {
 	forkErr         error
 	validationErr   error
 	historyHook     func(context.Context, string) error
+	configHook      func(context.Context, agent.AgentRequest) error
+	configAfter     func(agent.AgentRequest)
+	configCalls     int
+	catalogHook     func(context.Context) error
 	validateHook    func(context.Context, agent.AgentRequest) error
 	archiveIDsErr   error
 	archiveIDsHook  func(context.Context) error
@@ -50,6 +54,40 @@ func (r *workspaceDSHSessionsRunner) DSHHistory(ctx context.Context, id string) 
 	h.Turns = append([]chatmodel.Turn{}, h.Turns...)
 	return h, nil
 }
+func (r *workspaceDSHSessionsRunner) DSHConfigCatalog(ctx context.Context, cwd string, draft ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error) {
+	if r.catalogHook != nil {
+		if err := r.catalogHook(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return r.workspaceDSHRunner.DSHConfigCatalog(ctx, cwd, draft...)
+}
+
+func (r *workspaceDSHSessionsRunner) DSHHistoryConfig(ctx context.Context, q agent.AgentRequest) ([]chatmodel.AgentConfigOption, error) {
+	if r.configHook != nil {
+		if err := r.configHook(ctx, q); err != nil {
+			return nil, err
+		}
+	}
+	if err := q.BeforeTranscript(ctx); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	r.configCalls++
+	h, ok := r.histories[q.NativeSessionID]
+	r.mu.Unlock()
+	if !ok || h.WorkingDirectory != q.WorkingDirectory {
+		return nil, errDSHSourceChanged
+	}
+	if r.configAfter != nil {
+		r.configAfter(q)
+	}
+	if err := q.BeforeTranscript(ctx); err != nil {
+		return nil, err
+	}
+	return append([]chatmodel.AgentConfigOption{}, h.ConfigOptions...), nil
+}
+
 func (r *workspaceDSHSessionsRunner) DSHValidateSession(ctx context.Context, q agent.AgentRequest) error {
 	if err := q.BeforeTranscript(ctx); err != nil {
 		return err
@@ -156,6 +194,83 @@ func (r *workspaceDSHSessionsRunner) setArchive(ctx context.Context, q agent.Age
 	defer r.mu.Unlock()
 	r.archived[q.NativeSessionID] = value
 	return nil
+}
+
+func dshHistoricalConfig() []chatmodel.AgentConfigOption {
+	return []chatmodel.AgentConfigOption{
+		{ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: "history-model", Options: []chatmodel.AgentConfigChoice{{Value: "history-model", Name: "History model"}}},
+		{ID: "reasoning_effort", Name: "Reasoning", Category: "thought_level", Type: "select", CurrentValue: "high", Options: []chatmodel.AgentConfigChoice{{Value: "high", Name: "High"}}},
+		{ID: "permission", Name: "Permissions", Category: "permission", Type: "select", CurrentValue: "read-only", Options: []chatmodel.AgentConfigChoice{{Value: "read-only", Name: "Read only"}}},
+	}
+}
+
+func assertDSHHistoricalConfig(t *testing.T, state *chatmodel.AgentState) {
+	t.Helper()
+	data, _ := json.Marshal(state)
+	if state == nil || state.Connected || len(state.ConfigOptions) != 3 || state.ConfigOptions[0].CurrentValue != "history-model" || state.ConfigOptions[1].CurrentValue != "high" || state.ConfigOptions[2].CurrentValue != "read-only" {
+		t.Fatalf("lost historical configuration: %s", data)
+	}
+}
+
+func TestDSHHistoricalConfigSurvivesOfflineSnapshotsAndCatalog(t *testing.T) {
+	s, app, chat, runner, request := dshSessionsHarness(t)
+	history := runner.histories[chat.NativeSessionID]
+	history.ConfigOptions = dshHistoricalConfig()
+	runner.histories[chat.NativeSessionID] = history
+	runner.state = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}
+	for _, path := range []string{"/api/chats/" + chat.ID, "/api/chats/" + chat.ID + "/agent"} {
+		w := request("GET", path, "")
+		if w.Code != 200 {
+			t.Fatal(path, w.Code, w.Body.String())
+		}
+		if strings.HasSuffix(path, "/agent") {
+			var state chatmodel.AgentState
+			if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil {
+				t.Fatal(err)
+			}
+			assertDSHHistoricalConfig(t, &state)
+		} else {
+			var loaded chatmodel.Session
+			if err := json.Unmarshal(w.Body.Bytes(), &loaded); err != nil {
+				t.Fatal(err)
+			}
+			assertDSHHistoricalConfig(t, loaded.AgentState)
+			assertDSHHistoricalConfig(t, app.snapshot(loaded).AgentState)
+			previous := *loaded.AgentState
+			previous.Connected = true
+			loaded.AgentState = &previous
+			assertDSHHistoricalConfig(t, app.snapshot(loaded).AgentState)
+			if !previous.Connected {
+				t.Fatal("snapshot mutated shared agent state")
+			}
+		}
+	}
+	path := "/api/agents/config?project_id=" + chat.ProjectID + "&backend=" + string(chat.Backend)
+	for _, query := range []struct{ suffix, source string }{
+		{"&chat_id=" + chat.ID, "candidate"},
+		{"&chat_id=" + chat.ID + "&config_options=%7B%22model%22%3A%22provider%2Fmodel%22%7D", "candidate"},
+		{"", "candidate"},
+	} {
+		w := request("GET", path+query.suffix, "")
+		var catalog agentConfigCatalog
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &catalog) != nil || catalog.Source != query.source {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if query.suffix == "&chat_id="+chat.ID {
+			assertDSHHistoricalConfig(t, &chatmodel.AgentState{ConfigOptions: catalog.HistoryConfigOptions})
+		} else if len(catalog.HistoryConfigOptions) != 0 {
+			t.Fatal("draft/new chat inherited historical values", w.Body.String())
+		}
+		for _, option := range catalog.ConfigOptions {
+			if option.CurrentValue != nil {
+				t.Fatal("candidate exposed a confirmed value", w.Body.String())
+			}
+		}
+	}
+	choices, err := s.agentConfigChoices(chat.ID)
+	if err != nil || len(choices) != 0 || runner.prepares != 0 || runner.configures != 0 {
+		t.Fatalf("history changed execution configuration: choices=%v prepares=%d configures=%d err=%v", choices, runner.prepares, runner.configures, err)
+	}
 }
 
 func dshSessionHistory(id, cwd string) agent.DSHHistory {
@@ -311,7 +426,9 @@ func TestDSHArchiveRoundTripAndAuthorization(t *testing.T) {
 func TestDSHExternalDiscoveryReadonlyImportAndHomeChange(t *testing.T) {
 	s, app, chat, runner, request := dshSessionsHarness(t)
 	sourceID := "external:opaque/session"
-	runner.histories[sourceID] = dshSessionHistory(sourceID, runner.histories[chat.NativeSessionID].WorkingDirectory)
+	history := dshSessionHistory(sourceID, runner.histories[chat.NativeSessionID].WorkingDirectory)
+	history.ConfigOptions = dshHistoricalConfig()
+	runner.histories[sourceID] = history
 	if err := s.syncLocalSessionsContext(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
@@ -327,6 +444,16 @@ func TestDSHExternalDiscoveryReadonlyImportAndHomeChange(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &local); err != nil || local.AgentState == nil || !local.AgentState.Capabilities.HistoryBind || local.CanControl == nil || *local.CanControl {
 		t.Fatal(w.Body.String(), err)
 	}
+	assertDSHHistoricalConfig(t, local.AgentState)
+	if !local.AgentState.Capabilities.Config || local.AgentState.Capabilities.Commands || local.AgentState.Capabilities.Resume {
+		t.Fatal("historical configuration granted local session control")
+	}
+	w = request("GET", "/api/chats/"+localID+"/agent", "")
+	var localState chatmodel.AgentState
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &localState) != nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	assertDSHHistoricalConfig(t, &localState)
 	for _, action := range []string{"messages", "rename", "fork", "agent/config", "archive"} {
 		w = request("POST", "/api/chats/"+localID+"/"+action, `{}`)
 		if w.Code != 409 && w.Code != 403 {
@@ -354,6 +481,7 @@ func TestDSHExternalDiscoveryReadonlyImportAndHomeChange(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Chat.LocalSession || result.Chat.NativeSessionID != "" || strings.Contains(w.Body.String(), sourceID) || len(result.Chat.Transcript.Parts) != 4 || result.Chat.NativeHistory == nil || result.Chat.NativeHistory.Version != "v:1" || result.Chat.Archived == nil || *result.Chat.Archived || result.Chat.AgentState == nil || !result.Chat.AgentState.Capabilities.Fork || result.Chat.CanControl == nil || !*result.Chat.CanControl {
 		t.Fatal(w.Body.String(), err)
 	}
+	assertDSHHistoricalConfig(t, result.Chat.AgentState)
 	var storedNative, storedSource, storedVersion string
 	if err := s.db.QueryRow(`SELECT s.native_session_id,b.source,binding.source_version FROM sessions s JOIN dsh_chat_bindings b ON b.chat_id=s.id JOIN dsh_history_bindings binding ON binding.chat_id=s.id WHERE s.id=? AND binding.source_id=?`, result.Chat.ID, localID).Scan(&storedNative, &storedSource, &storedVersion); err != nil || storedNative != sourceID || storedSource != s.dshSourceEnvironment() || storedVersion != "v:1" {
 		t.Fatal(storedNative, storedSource, storedVersion, err)

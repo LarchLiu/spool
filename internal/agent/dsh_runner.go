@@ -117,8 +117,23 @@ func (r *DSHRunner) SetIdleTimeout(idle time.Duration) {
 	r.mu.Unlock()
 }
 func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
-	r.gate.Lock()
+	// 总期限也覆盖共享 Host 的准入等待，不能在其他准备操作后才开始计时。
+	if !r.gate.TryLock() {
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for locked := false; !locked; {
+			select {
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			case <-ticker.C:
+				locked = r.gate.TryLock()
+			}
+		}
+	}
 	defer r.gate.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	r.mu.Lock()
 	if r.closed || r.cleanupErr != nil {
 		err := r.cleanupErr

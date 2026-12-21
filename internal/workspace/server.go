@@ -553,7 +553,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/permissions" && (r.Method == "GET" || r.Method == "POST"):
 		a.permissionResponse(w, r, id.User.ID, r.URL.Query().Get("project_id"), "")
 	case path == "/api/agents/config" && r.Method == "GET":
-		a.agentConfigCatalogResponse(w, r, id.User.ID)
+		a.agentConfigCatalogResponse(w, r, id)
 	case path == "/api/agents" && r.Method == "GET":
 		agents, err := a.store.Agents()
 		if err != nil {
@@ -714,15 +714,11 @@ func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprova
 	a.liveMu.Lock()
 	defer a.liveMu.Unlock()
 	if chat.Backend == chatmodel.BackendDSH {
+		var state *chatmodel.AgentState
 		if host := a.store.dshRunner(); host != nil {
-			chat.AgentState = host.DSHSnapshot(chat.ID)
+			state = host.DSHSnapshot(chat.ID)
 		}
-		if chat.AgentState == nil {
-			chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: a.dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
-		}
-		if chat.LocalSession {
-			chat.AgentState = &chatmodel.AgentState{Status: "native_history", Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}, ConfigOptions: []chatmodel.AgentConfigOption{}}
-		}
+		chat.AgentState = dshSnapshotWithHistory(chat, state, a.dshSessionCapabilities())
 	}
 	if chat.Backend.IsACP() {
 		chat = a.acpSnapshotLocked(chat, viewer)

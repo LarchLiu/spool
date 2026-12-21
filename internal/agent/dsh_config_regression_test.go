@@ -454,6 +454,30 @@ func TestDSHConfigRegressionHistoryClosesFollowBeforeFixedPages(t *testing.T) {
 	var pages atomic.Int32
 	original := f.server.Config.Handler
 	f.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/models/catalog" || r.URL.Path == "/api/permissionPresets/catalog" {
+			t.Error("body history requested optional catalog")
+			http.Error(w, "optional catalog unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path == "/api/session/projections" {
+			var envelope struct {
+				RPCID string `json:"rpcId"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&envelope); err != nil {
+				t.Error(err)
+				return
+			}
+			projection := map[string]any{"kind": "sequenced", "asOfSeq": 3, "values": map[string]any{
+				"permissions": map[string]any{"currentValue": "read-only"},
+				"modelSelection": map[string]any{
+					"lastUsed": dshSelection{Provider: "fixture", Model: "first", ReasoningEffort: "high"},
+					"next":     dshSelection{Provider: "fixture", Model: "second"},
+				},
+			}}
+			_ = json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": envelope.RPCID,
+				"result": map[string]any{"ok": true, "value": projection}})
+			return
+		}
 		if r.URL.Path == "/api/remote.mux" {
 			socket, err := websocket.Accept(w, r, nil)
 			if err != nil {
@@ -535,5 +559,36 @@ func TestDSHConfigRegressionHistoryClosesFollowBeforeFixedPages(t *testing.T) {
 	c.mu.Unlock()
 	if active != 0 {
 		t.Fatalf("history left %d streams active", active)
+	}
+	values := map[string]any{}
+	for _, option := range history.ConfigOptions {
+		values[option.ID] = option.CurrentValue
+	}
+	if values["model"] != dshModelID("fixture", "first") || values["reasoning_effort"] != "high" || values["permission"] != "read-only" {
+		t.Fatalf("history used next/default configuration: %v", values)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, method := range f.requests {
+		if method == "session/selectModel" || method == "permissionPresets/set" || method == "session/create" || method == "session/prompt" {
+			t.Fatalf("history wrote native configuration: %s", method)
+		}
+	}
+}
+
+func TestDSHHistoryConfigurationDoesNotInventDefaults(t *testing.T) {
+	var models dshCatalog
+	if err := json.Unmarshal([]byte(dshConfigRegressionCatalog), &models); err != nil {
+		t.Fatal(err)
+	}
+	var projection dshProjection
+	projection.Values.ModelSelection.Next = &dshSelection{Provider: "fixture", Model: "second", ReasoningEffort: "low"}
+	if options := dshHistoryConfigOptions(models, dshPermissionCatalog{}, projection); len(options) != 0 {
+		t.Fatalf("missing historical values became current defaults: %+v", options)
+	}
+	projection.Values.ModelSelection.LastUsed = &dshSelection{Provider: "fixture", Model: "first"}
+	options := dshHistoryConfigOptions(models, dshPermissionCatalog{}, projection)
+	if len(options) != 2 || options[0].CurrentValue != dshModelID("fixture", "first") || options[1].CurrentValue != "" {
+		t.Fatalf("missing historical effort became today's default: %+v", options)
 	}
 }

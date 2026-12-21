@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	chatmodel "spool/internal/model"
@@ -8,12 +9,14 @@ import (
 
 // 目录只复用已确认的安全配置；候选选项不是另一个会话的当前选择。
 type agentConfigCatalog struct {
-	Source        string                        `json:"source"`
-	ConfigOptions []chatmodel.AgentConfigOption `json:"config_options"`
-	Scope         string                        `json:"scope,omitempty"`
+	Source               string                        `json:"source"`
+	ConfigOptions        []chatmodel.AgentConfigOption `json:"config_options"`
+	HistoryConfigOptions []chatmodel.AgentConfigOption `json:"history_config_options,omitempty"`
+	Scope                string                        `json:"scope,omitempty"`
 }
 
-func (a *App) agentConfigCatalogResponse(w http.ResponseWriter, r *http.Request, user string) {
+func (a *App) agentConfigCatalogResponse(w http.ResponseWriter, r *http.Request, identity authIdentity) {
+	user := identity.User.ID
 	chat := chatmodel.Session{ProjectID: r.URL.Query().Get("project_id"), Backend: chatmodel.Backend(r.URL.Query().Get("backend"))}
 	if !requireClientBackend(w, r, chat.Backend) {
 		return
@@ -43,6 +46,7 @@ func (a *App) agentConfigCatalogResponse(w http.ResponseWriter, r *http.Request,
 	}
 	var catalog agentConfigCatalog
 	var err error
+	var dshDraft bool
 	if chat.Backend == chatmodel.BackendDSH {
 		var settings chatmodel.AgentConfigSettings
 		if raw := r.URL.Query().Get("config_options"); raw != "" {
@@ -51,7 +55,19 @@ func (a *App) agentConfigCatalogResponse(w http.ResponseWriter, r *http.Request,
 				return
 			}
 		}
-		catalog, err = a.dshConfigurationCatalog(r.Context(), chat, settings)
+		dshDraft = len(settings) > 0
+		request, requestErr := a.dshHistoryConfigRequest(chat, identity, true)
+		if requestErr != nil {
+			dshConfigReadError(w, requestErr)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), dshConfigReadTimeout)
+		defer cancel()
+		catalog, err = a.dshConfigurationCatalog(ctx, chat, settings, request)
+		if checkErr := request.BeforeTranscript(r.Context()); checkErr != nil {
+			dshConfigReadError(w, checkErr)
+			return
+		}
 	} else {
 		catalog, err = a.store.acpConfigurationCatalog(user, chat)
 	}
@@ -59,10 +75,20 @@ func (a *App) agentConfigCatalogResponse(w http.ResponseWriter, r *http.Request,
 		apiError(w, 503, "Agent configuration is unavailable")
 		return
 	}
-	// I/O 完成后再次检查来源登录由路由负责，项目／聊天权限不能使用陈旧快照。
-	if !a.store.CanAccessProject(user, chat.ProjectID) || chat.ID != "" && !a.store.CanControlChat(user, chat.ID) || chat.ID == "" && !a.store.CanCreateChat(user, chat.ProjectID) {
+	// I/O 完成后重验登录和权限，不能使用请求开始时的陈旧快照。
+	current, authErr := a.store.authenticateHash(identity.TokenHash)
+	if authErr != nil || current.User.ID != user || !a.store.CanAccessProject(user, chat.ProjectID) || chat.ID != "" && !a.store.CanControlChat(user, chat.ID) || chat.ID == "" && !a.store.CanCreateChat(user, chat.ProjectID) {
 		apiError(w, 403, "Agent configuration access denied")
 		return
+	}
+	if chat.Backend == chatmodel.BackendDSH && !dshDraft && chat.ID != "" {
+		if host := a.store.dshRunner(); host != nil {
+			if state := host.DSHSnapshot(chat.ID); state != nil && state.Connected {
+				catalog.Source = "confirmed"
+				catalog.ConfigOptions = append([]chatmodel.AgentConfigOption{}, state.ConfigOptions...)
+				catalog.HistoryConfigOptions = nil
+			}
+		}
 	}
 	varyAgentProfiles(w)
 	apiJSON(w, 200, catalog)

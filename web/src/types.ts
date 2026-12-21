@@ -13,7 +13,7 @@ export type RemoteCallGroupMetadata = {
 export type Backend = "codex" | "claude" | "deepseek-harness" | `acp:${string}`;
 export type AgentCapabilities = { config?: boolean; config_catalog?: boolean; resume?: boolean; rename?: boolean; delete?: boolean; archive?: boolean; mcp?: boolean; media?: boolean; steering?: boolean; fork?: boolean; fork_from_reply?: boolean; history_bind?: boolean; library_mcp?: boolean; library_stdio?: boolean; library_sse?: boolean; library_skills?: boolean; commands?: boolean; native_skills?: boolean };
 export type AgentConfigOption = { id: string; name: string; description?: string; category?: string; type: string; current_value: string | boolean | null; options?: { value: string; name: string; group?: string; description?: string }[] };
-export type AgentConfigCatalog = { source: "confirmed" | "candidate" | "unavailable"; config_options: AgentConfigOption[]; scope?: string };
+export type AgentConfigCatalog = { source: "confirmed" | "candidate" | "unavailable"; config_options: AgentConfigOption[]; history_config_options?: AgentConfigOption[]; scope?: string };
 export type AgentConfigSelection = {
   backend: Backend;
   scope?: string;

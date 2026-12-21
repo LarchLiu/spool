@@ -526,6 +526,7 @@ final class NativeAgentConfigController {
                 JSONObject fresh = directory == null ? new JSONObject() : NativeChatState.copy(directory);
                 NativeChatState.put(fresh, "source", "confirmed");
                 NativeChatState.put(fresh, "config_options", NativeChatState.copy((JSONObject) value).optJSONArray("config_options"));
+                fresh.remove("history_config_options");
                 cancelDirectory(); directory = fresh; directoryOwner = host.client(); directoryError = ""; directoryNeedsRefresh = false;
             }
             host.acceptState(id, selected, session, value, "/agent".equals(path));

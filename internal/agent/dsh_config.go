@@ -343,6 +343,7 @@ type DSHHistory struct {
 	SessionID, WorkingDirectory, Title string
 	Turns                              []chatmodel.Turn
 	Parts                              []chatmodel.Part
+	ConfigOptions                      []chatmodel.AgentConfigOption
 	Version, Status                    string
 }
 type dshHeader struct {
@@ -464,11 +465,93 @@ func dshHistory(ctx context.Context, c *dshClient, id string) (DSHHistory, error
 	if projection.Values.Title != nil {
 		result.Title = *projection.Values.Title
 	}
+	// 只展示同一历史快照的原生配置；不能把 next 或今天的默认模型当作上次实际使用。
+	if projection.Kind == "sequenced" && projection.AsOfSeq == opening.Cursor {
+		// 正文、附件和完成回合不依赖今天的目录；名称补全仅由轻量配置接口负责。
+		result.ConfigOptions = dshHistoryConfigOptions(dshCatalog{}, dshPermissionCatalog{}, projection)
+	}
 	if err := dshSubagentHistoryProjection(ctx, c, opening, records, &result); err != nil {
 		return DSHHistory{}, err
 	}
 	return result, nil
 }
+func dshHistoryConfigOptions(models dshCatalog, permissions dshPermissionCatalog, projection dshProjection) []chatmodel.AgentConfigOption {
+	current := projection.Values.ModelSelection.LastUsed
+	selection := dshSelection{}
+	if current != nil {
+		selection = *current
+	}
+	options := models.options(permissions, selection, projection.Values.Permissions.CurrentValue)
+	result := []chatmodel.AgentConfigOption{}
+	thought := false
+	for _, option := range options {
+		switch option.Category {
+		case "model":
+			if selection.Provider == "" || selection.Model == "" {
+				continue
+			}
+			if _, known := models.selection(dshModelID(selection.Provider, selection.Model)); !known {
+				option.Options = append(option.Options, chatmodel.AgentConfigChoice{Value: dshModelID(selection.Provider, selection.Model), Name: selection.Model, Group: selection.Provider})
+			}
+		case "thought_level":
+			// 空历史值仍表示 Agent 默认，不能补成当前目录的默认深度。
+			option.CurrentValue = selection.ReasoningEffort
+			thought = true
+		case "permission":
+			if projection.Values.Permissions.CurrentValue == "" {
+				continue
+			}
+		}
+		result = append(result, option)
+	}
+	if !thought && selection.ReasoningEffort != "" {
+		result = append(result, chatmodel.AgentConfigOption{ID: "reasoning_effort", Name: "Reasoning", Category: "thought_level", Type: "select", CurrentValue: selection.ReasoningEffort,
+			Options: []chatmodel.AgentConfigChoice{{Value: selection.ReasoningEffort, Name: selection.ReasoningEffort}}})
+	}
+	return result
+}
+
+// HistoryConfig 只读配置投影，不读取日志、订阅 follow 或准备原生会话。
+func (r *DSHRunner) HistoryConfig(ctx context.Context, q AgentRequest) ([]chatmodel.AgentConfigOption, error) {
+	if !validDSHID(q.NativeSessionID) {
+		return nil, errors.New("invalid DSH session ID")
+	}
+	if err := q.checkBeforeTranscript(ctx); err != nil {
+		return nil, err
+	}
+	h, release, err := r.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	check := r.metadataHostCheck(h)
+	if err := check(ctx); err != nil {
+		return nil, err
+	}
+	if err := q.checkBeforeTranscript(ctx); err != nil {
+		return nil, err
+	}
+	var raw json.RawMessage
+	if err := h.client.call(ctx, "session/projections", dshArgs(map[string]any{"sessionId": q.NativeSessionID}), &raw); err != nil {
+		return nil, err
+	}
+	var projection dshProjection
+	var sequence struct {
+		AsOfSeq *int64 `json:"asOfSeq"`
+	}
+	if json.Unmarshal(raw, &projection) != nil || json.Unmarshal(raw, &sequence) != nil || sequence.AsOfSeq == nil || projection.Kind != "sequenced" || projection.AsOfSeq < -1 || projection.AsOfSeq > dshMaxSafeInteger || !sameCleanDSHDirectory(projection.Values.WorkingDirectory, q.WorkingDirectory) {
+		return nil, errors.New("DSH configuration source is unavailable")
+	}
+	models, permissions, _ := dshReadCatalogs(ctx, h.client)
+	if err := check(ctx); err != nil {
+		return nil, err
+	}
+	if err := q.checkBeforeTranscript(ctx); err != nil {
+		return nil, err
+	}
+	return dshHistoryConfigOptions(models, permissions, projection), nil
+}
+
 func (r *DSHRunner) History(ctx context.Context, id string) (DSHHistory, error) {
 	if !validDSHID(id) {
 		return DSHHistory{}, errors.New("invalid DSH session ID")

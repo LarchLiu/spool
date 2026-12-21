@@ -195,6 +195,8 @@ test("真实 ACP/DSH composer 复用模型与权限入口、候选与默认请�
       await page.getByRole("button", { name: "Permissions: Plan", exact: true }).waitFor();
       assert.equal(await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).getAttribute("aria-checked"), "true");
       await page.getByRole("radio", { name: "New model", exact: true }).click();
+      if (backend === "deepseek-harness") await page.waitForFunction(() =>
+        document.querySelector('[data-config-id="model"] [aria-checked="true"]')?.getAttribute("aria-disabled") === "false");
       await page.keyboard.press("Escape");
       await page.locator("#chat-message").fill("Hello with candidate configuration");
       await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/messages")), page.locator("#chat-message").press("Enter")]);
@@ -226,6 +228,8 @@ test("真实 ACP/DSH composer 复用模型与权限入口、候选与默认请�
     await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
     await page.getByRole("radio", { name: "New model", exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[data-config-id="model"] [aria-checked="true"]')?.textContent === 'New model');
+    if (backend === "deepseek-harness") await page.waitForFunction(() =>
+      document.querySelector('[data-config-id="model"] [aria-checked="true"]')?.getAttribute("aria-disabled") === "false");
     await page.keyboard.press("Escape");
     await page.locator("#chat-message").fill("Hello after changing agent model");
     await Promise.all([

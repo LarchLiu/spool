@@ -63,12 +63,60 @@ final class NativeAgentConfig {
     }
 
     static JSONArray allOptions(JSONObject state, JSONObject directory) {
+        return allOptions(state, directory, true);
+    }
+
+    private static JSONArray allOptions(JSONObject state, JSONObject directory, boolean includeHistory) {
         if (stateSchemaKnown(state)) return state.optJSONArray("config_options");
-        if (schemaKnown(null, directory)) return directory.optJSONArray("config_options");
-        // 已保留的元信息仅用于展示；读取失败时不能据此证明本地草稿失效。
-        JSONArray retained = state == null ? null : state.optJSONArray("config_options");
-        if (configSupported(state) && retained != null && retained.length() > 0) return retained;
-        return new JSONArray();
+        JSONArray history = null;
+        if (includeHistory) {
+            // 显式历史目录（包括空数组）比离线快照更新；历史只能补展示值，不能提供执行 schema。
+            if (directory != null && directory.has("history_config_options")) history = directory.optJSONArray("history_config_options");
+            else if (configSupported(state)) history = state.optJSONArray("config_options");
+        }
+        if (!schemaKnown(null, directory)) return history == null ? new JSONArray() : history;
+        JSONArray schema = schemaOptions(null, directory);
+        if (history == null || history.length() == 0) return schema;
+        JSONArray result = new JSONArray();
+        Set<String> ids = new HashSet<>();
+        for (int i = 0; i < schema.length(); i++) {
+            JSONObject option = schema.optJSONObject(i);
+            if (option == null) continue;
+            JSONObject display = NativeChatState.copy(option);
+            String id = option.optString("id"); ids.add(id);
+            if (!typed(option, option.opt("current_value"))) for (int j = 0; j < history.length(); j++) {
+                JSONObject baseline = history.optJSONObject(j);
+                if (baseline != null && id.equals(baseline.optString("id")) && option.optString("type").equals(baseline.optString("type"))
+                        && typed(option, baseline.opt("current_value"))) {
+                    NativeChatState.put(display, "current_value", baseline.opt("current_value"));
+                    retainCurrentName(display, baseline); break;
+                }
+            }
+            result.put(display);
+        }
+        for (int i = 0; i < history.length(); i++) {
+            JSONObject baseline = history.optJSONObject(i);
+            if (baseline == null || !typed(baseline, baseline.opt("current_value")) || !ids.add(baseline.optString("id"))) continue;
+            JSONObject display = NativeChatState.copy(baseline);
+            retainCurrentName(display, baseline);
+            // 已退出目录的配置仅展示历史基线，不再展示旧菜单中可选的其他值。
+            if ("select".equals(display.optString("type"))) NativeChatState.put(display, "options", new JSONArray());
+            result.put(display);
+        }
+        return result;
+    }
+
+    // 历史名称只补摘要，不把已退出目录的原生 JSON 模型 ID 加回可提交 choices。
+    private static void retainCurrentName(JSONObject display, JSONObject baseline) {
+        Object value = display.opt("current_value");
+        JSONArray choices = baseline.optJSONArray("options");
+        if (value == null || !value.equals(baseline.opt("current_value")) || choices == null) return;
+        for (int i = 0; i < choices.length(); i++) {
+            JSONObject choice = choices.optJSONObject(i);
+            if (choice != null && value.equals(choice.opt("value"))) {
+                NativeChatState.put(display, "history_current_name", choice.optString("name")); return;
+            }
+        }
     }
 
     static JSONArray schemaOptions(JSONObject state, JSONObject directory) {
@@ -77,7 +125,11 @@ final class NativeAgentConfig {
     }
 
     static JSONArray partitionOptions(String backend, Partition partition, JSONObject state, JSONObject directory) {
-        JSONArray result = new JSONArray(), options = allOptions(state, directory);
+        return partitionOptions(backend, partition, state, directory, true);
+    }
+
+    static JSONArray partitionOptions(String backend, Partition partition, JSONObject state, JSONObject directory, boolean includeHistory) {
+        JSONArray result = new JSONArray(), options = allOptions(state, directory, includeHistory);
         for (int i = 0; i < options.length(); i++) {
             JSONObject option = options.optJSONObject(i);
             if (option != null && partition(backend, option) == partition) result.put(option);
@@ -139,13 +191,18 @@ final class NativeAgentConfig {
                 JSONObject choice = choices.optJSONObject(i);
                 if (choice != null && value.equals(choice.opt("value"))) return choice.optString("name", (String) value);
             }
+            if (value.equals(option.opt("current_value")) && option.opt("history_current_name") instanceof String)
+                return option.optString("history_current_name");
             return ui.t("Unknown: {value}", "value", (String) value);
         }
         return defaultLabel(ui, backend);
     }
 
     static String label(NativeUi ui, String backend, Partition partition, JSONObject state, JSONObject directory, JSONObject draft) {
-        JSONArray options = allOptions(state, directory);
+        return label(ui, backend, partition, allOptions(state, directory), draft);
+    }
+
+    private static String label(NativeUi ui, String backend, Partition partition, JSONArray options, JSONObject draft) {
         for (boolean pending : new boolean[] {true, false}) {
             for (String group : partition == Partition.MODEL ? new String[] {"model"} : new String[] {"permission", "permissions", "mode"}) {
                 for (int i = 0; i < options.length(); i++) {
@@ -160,11 +217,12 @@ final class NativeAgentConfig {
     }
 
     static String modelSummary(NativeUi ui, String backend, JSONObject state, JSONObject directory, JSONObject choices) {
-        String model = label(ui, backend, Partition.MODEL, state, directory, choices);
+        boolean modelDraft = "deepseek-harness".equals(backend) && choices != null && choices.opt("model") instanceof String;
+        // 目标模型草稿不能继承旧历史模型的思考等级，匹配目录中的真实 current_value 仍可展示。
+        JSONArray options = allOptions(modelDraft ? null : state, directory, !modelDraft);
+        String model = label(ui, backend, Partition.MODEL, options, choices);
         if (!"deepseek-harness".equals(backend)) return model;
-        if (directory == null && state == null && choices != null && choices.opt("model") instanceof String)
-            model = choices.optString("model");
-        JSONArray options = allOptions(state, directory);
+        if (directory == null && modelDraft) model = choices.optString("model");
         for (int i = 0; i < options.length(); i++) {
             JSONObject option = options.optJSONObject(i);
             if (option == null || !"thought_level".equals(category(backend, option))) continue;
@@ -181,14 +239,24 @@ final class NativeAgentConfig {
         String source = value.optString("source"); JSONArray options = value.optJSONArray("config_options");
         if (!(source.equals("candidate") || source.equals("confirmed") || source.equals("unavailable")) || options == null
                 || source.equals("unavailable") && options.length() != 0) throw new IOException("Invalid agent configuration catalog");
+        validateOptions(options, source.equals("candidate"));
+        if (value.has("history_config_options")) {
+            JSONArray history = value.optJSONArray("history_config_options");
+            if (history == null) throw new IOException("Invalid agent configuration history");
+            validateOptions(history, false);
+        }
+        return value;
+    }
+
+    private static void validateOptions(JSONArray options, boolean candidate) throws IOException {
         Set<String> ids = new HashSet<>();
         for (int i = 0; i < options.length(); i++) {
             JSONObject option = options.optJSONObject(i);
             if (option == null || !(option.opt("id") instanceof String) || option.optString("id").isEmpty() || !ids.add(option.optString("id"))
                     || !option.has("current_value") || !(option.opt("name") instanceof String)
                     || !(option.optString("type").equals("select") || option.optString("type").equals("boolean"))
-                    || source.equals("candidate") && !option.isNull("current_value")
-                    || source.equals("confirmed") && !typed(option, option.opt("current_value")))
+                    || candidate && !option.isNull("current_value")
+                    || !candidate && !typed(option, option.opt("current_value")))
                 throw new IOException("Invalid agent configuration option");
             if (option.optString("type").equals("select")) {
                 JSONArray choices = option.optJSONArray("options");
@@ -199,6 +267,5 @@ final class NativeAgentConfig {
                 }
             }
         }
-        return value;
     }
 }

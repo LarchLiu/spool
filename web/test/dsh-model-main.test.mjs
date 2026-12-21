@@ -56,6 +56,8 @@ for (const connected of [true, false]) test(`真实 DSH ${connected ? "已连接
       if (model) { saving(); await saveGate; }
       const confirmed = connected && !model;
       result = { source: confirmed ? "confirmed" : "candidate", scope: "native", config_options: options(model || selected).map(option => ({ ...option, current_value: confirmed ? option.current_value : null })) };
+      if (connected) result.history_config_options = options(models[5].value).map(option => ({ ...option,
+        current_value: option.id === "reasoning_effort" ? "low" : option.current_value }));
     }
     else if (path === "/api/chats/chat") result = chat();
     else if (path.endsWith("/workspace")) result = { path: "/fixture", kind: "main", branch: "main", workspaces: [], available: true };
@@ -156,5 +158,125 @@ for (const connected of [true, false]) test(`真实 DSH ${connected ? "已连接
   assert.equal(Object.hasOwn(payload, "model"), false);
   assert.equal(Object.hasOwn(payload, "reasoning_effort"), false);
   assert.equal(writes.some(write => write.path.endsWith("/agent/config")), false);
+  assert.deepEqual(errors, []);
+});
+
+for (const scenario of ["partial-history", "empty-history", "retired-model", "legacy-history", "offline-history", "local-history"]) test(`真实 Main DSH ${scenario} 独立显示历史配置，离线切换会话不串值或授权旧 choices`, {
+  timeout: 30_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
+}, async context => {
+  const server = await createTestViteServer(context, { root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
+    logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" } });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  context.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5_000);
+  const local = scenario === "local-history", retired = scenario === "retired-model";
+  const errors = [], writes = [], reads = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const histories = [
+    { id: "history-one", title: "First DSH history", model: retired ? "retired/model" : models[22].value,
+      name: retired ? "Retired model" : models[22].name, effort: retired ? "retired-depth" : "high", thinking: retired ? "Retired depth" : "High", permission: "allow" },
+    { id: "history-two", title: "Second DSH history", model: models[4].value, name: models[4].name, effort: "low", thinking: "Low", permission: "ask" },
+  ];
+  const expectedTitle = history => ["partial-history", "empty-history"].includes(scenario)
+    ? "Default · Default" : history.name + " · " + history.thinking;
+  const expectedPermission = history => scenario === "empty-history" ? "Default" : history.permission === "allow" ? "Allow" : "Ask";
+  const config = history => options(history.model).map(option => ({ ...option,
+    current_value: option.id === "reasoning_effort" ? history.effort : option.current_value,
+    ...(history.model === "retired/model" ? { options: [{ value: option.current_value === history.model ? history.model : history.effort,
+      name: option.id === "model" ? history.name : history.thinking }] } : {}),
+  })).concat({ id: "permission", name: "Permissions", category: "permission", type: "select", current_value: history.permission,
+    options: [{ value: "ask", name: "Ask" }, { value: "allow", name: "Allow" }] });
+  const stateConfig = history => retired ? config(history).filter(option => option.category === "permission")
+    : config(scenario === "partial-history" ? { ...history, permission: "ask" } : history);
+  const chat = history => ({ id: history.id, project_id: "project", backend, title: history.title, status: "ready", updated_at: 1,
+    local_session: local, can_edit: !local, can_control: !local, turns: [], transcript: { parts: [] },
+    agent_state: { status: "disconnected", connected: false, capabilities, config_options: stateConfig(history) },
+    native_history: { source_id: history.id, version: "v1", status: "available" } });
+  await page.routeWebSocket("**/api/events?*", () => {});
+  await page.route("**/api/**", async route => {
+    const request = route.request(), url = new URL(request.url()), path = url.pathname;
+    const history = histories.find(history => path.includes("/" + history.id)) || histories[0];
+    let result = {};
+    if (request.method() === "POST") {
+      if (path === "/api/federation/agents") return route.fulfill({ json: [] });
+      writes.push({ path, body: request.postDataJSON() });
+      if (path.endsWith("/messages")) return route.fulfill({ json: chat(history) });
+      return route.fulfill({ status: 400, json: { error: "History browsing must not write" } });
+    }
+    if (path.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream", body: "event: snapshot\ndata: " + JSON.stringify(chat(history)) + "\n\n" });
+    if (path === "/api/version") result = { version: "test" };
+    else if (path === "/api/me") result = { user: { id: "owner", nickname: "Owner" }, csrf: "fixture" };
+    else if (path === "/api/navigation") result = { projects: [{ id: "project", name: "Project", archived: false, can_create: true }], chats: histories.map(chat), sidebar: {} };
+    else if (path === "/api/agents") result = [{ backend, enabled: true, installed: true, version: "test", capabilities, catalog: { models: [] } }];
+    else if (path === "/api/profiles") result = { revision: 1, people: [] };
+    else if (path === "/api/agents/config") {
+      const selected = histories.find(history => history.id === url.searchParams.get("chat_id"));
+      reads.push({ chat: selected?.id, values: JSON.parse(url.searchParams.get("config_options") || "{}") });
+      if (selected && (local || scenario === "offline-history")) return route.fulfill({ status: local ? 404 : 503, json: { error: "History catalog offline" } });
+      result = { source: "candidate", scope: selected?.id, config_options: config({ ...histories[1], model: models[0].value })
+        .map(option => ({ ...option, current_value: null })),
+        ...(selected && scenario !== "legacy-history" ? { history_config_options: scenario === "empty-history" ? [] : config(selected).filter(option => retired || option.category === "permission") } : {}) };
+    } else if (histories.some(history => path === "/api/chats/" + history.id)) result = chat(history);
+    else if (path.endsWith("/workspace")) result = { path: "/fixture", kind: "main", branch: "main", workspaces: [], available: true };
+    else if (path.endsWith("/files")) result = { path: ".", entries: [] };
+    else if (/\/(online|people|kanban-items|commands)$/.test(path)) result = [];
+    await route.fulfill({ json: result }).catch(() => {});
+  });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?project=project&chat=history-one`);
+  const model = page.getByRole("button", { name: "Choose agent and model", exact: true });
+  await page.waitForFunction(title => document.querySelector(".picker-summary")?.title === title, expectedTitle(histories[0]));
+  await page.getByRole("button", { name: "Permissions: " + expectedPermission(histories[0]), exact: true }).waitFor();
+  if (!local) await model.click();
+  if (["partial-history", "empty-history"].includes(scenario)) {
+    assert.equal(await page.locator('[data-config-id="model"] [role="radio"]').count(), models.length + 1,
+      "部分或空历史只影响 baseline，完整 candidate 模型菜单不能被替换");
+    assert.equal(await model.getAttribute("title"), "Default · Default", "独立历史存在时不能补入旧 state 的 model/effort");
+  }
+  if (process.env.SPOOL_UI_ARTIFACT_DIR) {
+    await mkdir(process.env.SPOOL_UI_ARTIFACT_DIR, { recursive: true });
+    await page.screenshot({ path: join(process.env.SPOOL_UI_ARTIFACT_DIR, `history-${scenario}.png`) });
+  }
+  if (retired) {
+    const confirmed = page.getByRole("radio", { name: "Confirmed: retired/model", exact: true });
+    await confirmed.waitFor();
+    await page.getByRole("radio", { name: "Confirmed: retired-depth", exact: true }).waitFor();
+    assert.equal(await page.getByRole("radio", { name: "Retired model", exact: true }).count(), 0, "历史模型不能成为可选 candidate");
+    await confirmed.click();
+    assert.equal(await model.getAttribute("title"), "Retired model · Retired depth", "历史行只撤回草稿，不授权提交历史值");
+  }
+  if (scenario === "partial-history" || retired) {
+    await page.getByRole("radio", { name: models[25].name, exact: true }).click();
+    await page.waitForFunction(name => document.querySelector(".picker-summary")?.title === name + " · Default", models[25].name);
+    await page.getByRole("button", { name: "Permissions: Allow", exact: true }).waitFor();
+    await page.waitForFunction(() => document.querySelector('[data-config-id="model"] [aria-checked="true"]')?.getAttribute("aria-disabled") === "false");
+    assert.deepEqual(reads.at(-1).values, { model: models[25].value }, "目录请求只带显式模型草稿，不带历史 effort 或 metadata");
+    assert.equal(await page.getByRole("radio", { name: "Confirmed: retired-depth", exact: true }).count(), 0, "模型草稿不串旧模型历史");
+  }
+  await page.keyboard.press("Escape");
+  await page.getByRole("region", { name: "Projects", exact: true }).getByRole("button", { name: /Second DSH history/ }).click();
+  await page.getByRole("button", { name: "Chat options: Second DSH history", exact: true }).waitFor();
+  await page.waitForFunction(title => document.querySelector(".picker-summary")?.title === title, expectedTitle(histories[1]));
+  await page.getByRole("button", { name: "Permissions: " + expectedPermission(histories[1]), exact: true }).waitFor();
+  await page.getByRole("region", { name: "Projects", exact: true }).getByRole("button", { name: /First DSH history/ }).click();
+  await page.getByRole("button", { name: "Chat options: First DSH history", exact: true }).waitFor();
+  await page.waitForFunction(title => document.querySelector(".picker-summary")?.title === title, expectedTitle(histories[0]));
+  await page.getByRole("button", { name: "Permissions: " + expectedPermission(histories[0]), exact: true }).waitFor();
+  assert.deepEqual(writes, [], "历史浏览、撤回历史行和两会话切换不写配置");
+  if (scenario === "partial-history" || retired) {
+    await model.click();
+    await page.getByRole("radio", { name: models[25].name, exact: true }).click();
+    await page.waitForFunction(name => document.querySelector(".picker-summary")?.title === name + " · Default", models[25].name);
+    await page.keyboard.press("Escape");
+    await page.locator("#chat-message").fill("Apply current candidate only");
+    const sent = page.waitForRequest(request => new URL(request.url()).pathname === "/api/chats/history-one/messages");
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    const payload = (await sent).postDataJSON();
+    assert.deepEqual(payload.config_options, { model: models[25].value }, "实际发送只包含候选目录中的显式草稿，不携带历史模型、深度或权限");
+    assert.equal(Object.hasOwn(payload, "history_config_options"), false, "新增字段仅属于响应");
+    assert.equal(writes.some(write => write.path.endsWith("/agent/config")), false);
+  }
   assert.deepEqual(errors, []);
 });

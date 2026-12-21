@@ -112,12 +112,16 @@ func TestDSHLibraryCapabilitiesGatedByBridge(t *testing.T) {
 	app := NewApp(store, runner, "", "")
 	t.Cleanup(func() { _ = app.Close() })
 
+	_, identity, err := store.login(user.Username, "test-password-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
 	fetchCaps := func(header string) chatmodel.AgentCapabilities {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/api/chats/"+chat.ID+"/agent", nil)
 		req.Header.Set("X-Spool-Client-Capabilities", header)
 		rec := httptest.NewRecorder()
-		app.dshAgentResponse(rec, req, authIdentity{User: user}, chat, "agent")
+		app.dshAgentResponse(rec, req, identity, chat, "agent")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET agent status=%d body=%s", rec.Code, rec.Body.String())
 		}

@@ -9,6 +9,8 @@ export type AgentConfigControls = {
   options: AgentConfigOption[];
   displayCatalog?: AgentConfigCatalog;
   permissionCatalog?: AgentConfigCatalog;
+  // 独立已核验值只用于展示，不参与 choices 或执行 schema。
+  baselineOptions?: AgentConfigOption[];
   choices: Record<string, string | boolean>;
   applyingChoices?: Record<string, string | boolean>;
   editable: boolean;
@@ -27,10 +29,13 @@ export type AgentConfigControls = {
   resetDraft: (ids?: string | readonly string[]) => void;
   retry: () => void;
 };
+function baselineOption(config: AgentConfigControls, option: AgentConfigOption) {
+  return config.baselineOptions?.find(baseline => baseline.id === option.id) || (config.source === "confirmed" ? option : undefined);
+}
 function optionValue(config: AgentConfigControls, option: AgentConfigOption) {
   const pending = config.applyingChoices?.[option.id] ?? config.choices[option.id];
   const validPending = option.type === "boolean" ? typeof pending === "boolean" : option.options?.some(choice => choice.value === pending);
-  return validPending ? pending : agentConfigValue(option, config.source);
+  return validPending ? pending : baselineOption(config, option)?.current_value ?? agentConfigValue(option, config.source);
 }
 function valueLabel(option: AgentConfigOption, value: string | boolean | null, t: Translator, emptyLabel = t("Agent default")): string {
   if (value === null) return emptyLabel;
@@ -38,11 +43,14 @@ function valueLabel(option: AgentConfigOption, value: string | boolean | null, t
   return option.options?.find(choice => choice.value === value)?.name || t("Unknown: {value}", { value: String(value) });
 }
 function optionLabel(config: AgentConfigControls, option: AgentConfigOption | undefined, t: Translator, emptyLabel = t("Agent default")) {
-  return option ? valueLabel(option, optionValue(config, option), t, emptyLabel) : emptyLabel;
+  if (!option) return emptyLabel;
+  const value = optionValue(config, option), baseline = baselineOption(config, option);
+  return valueLabel(baseline && value === baseline.current_value && !option.options?.some(choice => choice.value === value) ? baseline : option, value, t, emptyLabel);
 }
 function confirmedTitle(config: AgentConfigControls, option: AgentConfigOption, t: Translator) {
-  return config.source === "confirmed" && Object.hasOwn(config.choices, option.id)
-    ? t("Confirmed: {value}", { value: valueLabel(option, option.current_value, t) }) : undefined;
+  const baseline = baselineOption(config, option);
+  return baseline && Object.hasOwn(config.choices, option.id)
+    ? t("Confirmed: {value}", { value: valueLabel(baseline, baseline.current_value, t) }) : undefined;
 }
 export function agentConfigModelOptions(backend: string, options: AgentConfigOption[]) {
   return options.filter(option => agentConfigCategory(backend, option) === "model" &&
@@ -53,7 +61,8 @@ export function agentConfigDefaultLabel(backend: string, t: Translator) {
 }
 export function agentConfigModelLabel(config: AgentConfigControls | undefined, t: Translator, backend = "") {
   const fallback = agentConfigDefaultLabel(backend, t);
-  return config ? optionLabel(config, (config.displayCatalog?.config_options ?? config.options).find(item => agentConfigCategory(backend, item) === "model"), t, fallback) : fallback;
+  return config ? optionLabel({ ...config, source: config.displayCatalog?.source ?? config.source },
+    (config.displayCatalog?.config_options ?? config.options).find(item => agentConfigCategory(backend, item) === "model"), t, fallback) : fallback;
 }
 export function agentConfigThinkingLabel(config: AgentConfigControls | undefined, t: Translator, backend: string) {
   if (!config) return "";
@@ -111,9 +120,9 @@ export function AgentConfigOptions({ config, options = config.options, backend =
       const choices = option.type === "boolean"
         ? [{ value: true, name: t("On"), group: undefined, description: undefined }, { value: false, name: t("Off"), group: undefined, description: undefined }]
         : option.options || [];
-      const confirmed = config.source === "confirmed";
-      const localBaseline = confirmed && (config.localBaseline || !config.editable);
-      const missingBaseline = confirmed && !choices.some(choice => choice.value === option.current_value);
+      const baseline = baselineOption(config, option);
+      const localBaseline = !!baseline && (config.localBaseline || !config.editable);
+      const missingBaseline = !!baseline && !choices.some(choice => choice.value === baseline.current_value);
       const canReset = !disabled && !config.saving && (config.editable || Object.hasOwn(config.choices, option.id));
       const groups = [...new Set(choices.map(choice => choice.group || ""))];
       return <div key={option.id} className="agent-config-section" role="group" aria-label={option.name} title={confirmedTitle(config, option, t)} data-config-id={option.id} data-category={agentConfigCategory(backend, option)}>
@@ -130,19 +139,19 @@ export function AgentConfigOptions({ config, options = config.options, backend =
           {allowDefault && (config.source === "candidate" || preserveFocus) && <button type="button" role="radio" aria-checked={value === null}
             className={rowClass(value === null)} {...unavailable(disabled || !config.editable || !!config.saving)}
             onClick={() => { if (config.editable) reset(option.id); }}>{rowLabel(agentConfigDefaultLabel(backend, t))}{value === null && <Check size={rowStyle === "model" ? 14 : 15} />}</button>}
-          {missingBaseline && <button type="button" role="radio" aria-checked={value === option.current_value}
-            className={rowClass(value === option.current_value)} {...unavailable(!canReset)}
-            onClick={() => { if (canReset) reset(option.id); }}>{rowLabel(t("Confirmed: {value}", { value: String(option.current_value) }))}
-            {value === option.current_value && <Check size={rowStyle === "model" ? 14 : 15} />}</button>}
+          {missingBaseline && <button type="button" role="radio" aria-checked={value === baseline.current_value}
+            className={rowClass(value === baseline.current_value)} {...unavailable(!canReset)}
+            onClick={() => { if (canReset) reset(option.id); }}>{rowLabel(t("Confirmed: {value}", { value: String(baseline.current_value) }))}
+            {value === baseline.current_value && <Check size={rowStyle === "model" ? 14 : 15} />}</button>}
           {groups.map(group => <div key={group} role={group ? "group" : undefined} aria-label={group || undefined}>
             {group && <h4>{group}</h4>}
             {choices.filter(choice => (choice.group || "") === group).map(choice => {
-              const blocked = localBaseline && choice.value === option.current_value
+              const blocked = localBaseline && choice.value === baseline?.current_value
                 ? !canReset : disabled || !config.editable || !!config.saving;
               return <button key={String(choice.value)} type="button" role="radio"
                 aria-checked={value === choice.value} className={rowClass(value === choice.value)} {...unavailable(blocked)}
                 title={choice.description || option.description} aria-description={rowStyle === "model" ? choice.description || option.description : undefined}
-                onClick={() => { if (!blocked) { if (localBaseline && choice.value === option.current_value) reset(option.id); else choose({ [option.id]: choice.value }); } }}>
+                onClick={() => { if (!blocked) { if (localBaseline && choice.value === baseline?.current_value) reset(option.id); else choose({ [option.id]: choice.value }); } }}>
                 {rowLabel(choice.name, choice.description)}{value === choice.value && <Check size={rowStyle === "model" ? 14 : 15} />}
               </button>;
             })}
@@ -179,7 +188,7 @@ export function AgentThinkingControls({ config, backend, disabled = false, t, on
 }) {
   const options = config.displayCatalog?.config_options ?? config.options;
   const displayOnly = !!config.displayCatalog && !config.options.some(option => agentConfigCategory(backend, option) === "thought_level");
-  if (displayOnly) config = { ...config, source: config.displayCatalog?.source ?? config.source, localBaseline: false, editable: false };
+  config = { ...config, source: config.displayCatalog?.source ?? config.source, ...(displayOnly ? { localBaseline: false, editable: false } : {}) };
   return <>{options.filter(option => agentConfigCategory(backend, option) === "thought_level").map(option => {
     if (option.type !== "select" && option.type !== "boolean") return null;
     const choices = option.options || [];
@@ -201,7 +210,7 @@ export function AgentThinkingControls({ config, backend, disabled = false, t, on
             if (candidate && position === 0) config.resetDraft(option.id);
             else {
               const next = choices[position - (candidate ? 1 : 0)].value;
-              if (config.source === "confirmed" && config.localBaseline && next === option.current_value) config.resetDraft(option.id);
+              if (config.localBaseline && next === baselineOption(config, option)?.current_value) config.resetDraft(option.id);
               else void config.change({ [option.id]: next }).catch(onError);
             }
           }} />

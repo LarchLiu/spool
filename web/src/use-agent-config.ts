@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { supportsAgentConfig } from "./agent-presentation";
 import type { AgentConfigCatalog, AgentConfigSelection, Agent, AgentState, Backend } from "./types";
-import { agentConfigCategory, agentConfigBaseScope as configBaseScope, agentConfigDraftSections, agentConfigScopesMatch, adoptAgentConfigSelection, invalidAgentConfigIDs, isAgentConfigCatalog, normalizeAgentConfigSelection, resolveAgentConfigSelection } from "./agent-config";
+import { agentConfigCategory, agentConfigBaseScope as configBaseScope, agentConfigDraftSections, agentConfigSection, agentConfigScopesMatch, adoptAgentConfigSelection, invalidAgentConfigIDs, isAgentConfigCatalog, normalizeAgentConfigSelection, resolveAgentConfigSelection } from "./agent-config";
 
 export type AgentConfigRequest = <T>(path: string, body?: unknown, signal?: AbortSignal) => Promise<T>;
 const configRequest: AgentConfigRequest = async (path, body, signal) => {
@@ -117,12 +117,23 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
   const trustedCatalog = useLiveSchema ? stateCatalog : directory?.source !== "unavailable" ? directory : undefined;
   const baseline = !catalogModel && state?.capabilities?.config === true && stateCatalog?.config_options.length ? stateCatalog : undefined;
   const displayCatalog = trustedCatalog || baseline || directory;
-  const source: AgentConfigCatalog["source"] = displayCatalog?.source || "unavailable";
-  const options = displayCatalog?.config_options || [];
-  // 展示快照共用一个 catalog；目标模型 schema 与 session 已确认权限保持独立。
-  const modelDisplayCatalog = backend === "deepseek-harness"
-    ? displayCatalog ?? (active && modelDisplay.current?.key === key ? modelDisplay.current.catalog : undefined)
-    : undefined;
+  const dsh = backend === "deepseek-harness";
+  // 独立历史数组整体优先（包括空数组）；字段缺省才回退离线状态，实时状态仍优先。
+  // 展示基线不替换当前执行目录，也不借旧状态补全已明确返回的部分历史。
+  const history = liveState ? stateCatalog!.config_options : directory?.history_config_options ?? stateCatalog?.config_options ?? [];
+  const baselineOptions = dsh && !useLiveSchema ? history.filter(option =>
+    !catalogModel || agentConfigSection(backend, option) === "permission") : undefined;
+  const executionCatalog = dsh ? trustedCatalog : displayCatalog;
+  const source: AgentConfigCatalog["source"] = executionCatalog?.source || "unavailable";
+  const options = executionCatalog?.config_options || [];
+  // 快照只维持模型行；草稿模型不能继承旧模型当前值，历史专有 ID 没有可提交 choices。
+  const snapshot = trustedCatalog || (active && modelDisplay.current?.key === key ? modelDisplay.current.catalog : undefined);
+  const modelDisplayCatalog: AgentConfigCatalog | undefined = dsh && (snapshot || baselineOptions?.length) ? {
+    source: catalogModel ? "candidate" : snapshot?.source || "unavailable",
+    config_options: [...(snapshot?.config_options || []).map(option => catalogModel ? { ...option, current_value: null } : option),
+      ...(baselineOptions || []).filter(option => !snapshot?.config_options.some(current => current.id === option.id))
+        .map(option => ({ ...option, options: [] }))],
+  } : undefined;
   const identity = configBaseScope(scope, projectID, backend, agent);
   const awaitingDirectory = active && advertised && (result.key !== catalogKey || !!result.loading);
   const resolveSelection = (value?: AgentConfigSelection) => {
@@ -134,7 +145,7 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
       trustedOptions, `${baseScope}\0`);
     const invalidIDs = !resolved.pending && saved?.backend === backend && trustedOptions ? invalidAgentConfigIDs(trustedOptions, saved.values) : [];
     const pending = resolved.pending || !!saved && saved.backend === backend && Object.keys(saved.values).length > 0 && !useLiveSchema &&
-      (awaitingDirectory || !!catalogModel && !trustedCatalog);
+      (awaitingDirectory || dsh && !trustedCatalog);
     const scopeStale = !pending && !!saved && saved.backend === backend && !!saved.scope &&
       (!agentConfigScopesMatch(saved.scope, draftScope) || preserveDraft && !saved.scope.startsWith(baseScope + "\0"));
     return { ...resolved, selection: saved, pending, scopeStale, invalidIDs, stale: scopeStale || invalidIDs.length > 0 };
@@ -143,7 +154,8 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
   latestSelection.current = resolved.selection;
   const staleDraft = resolved.scopeStale;
   const choices = resolved.selection?.backend === backend && !staleDraft ? resolved.selection.values : {};
-  const editable = active && !resolved.pending && (source === "candidate" || !!baseline || liveState && state?.capabilities?.config === true);
+  const editable = active && !resolved.pending && (!dsh || !!trustedCatalog) &&
+    (source === "candidate" || !!baseline || liveState && state?.capabilities?.config === true);
   useEffect(() => {
     if (resolved.selection !== selection) onDraft(resolved.selection);
   }, [selection, resolved.selection]);
@@ -189,6 +201,7 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
   const change = async (values: Record<string, string | boolean>): Promise<boolean> => {
     if (!editable || resolved.pending || pending.current || current.current !== key) return false;
     if (!Object.keys(values).length) return clear();
+    if (dsh && (!trustedCatalog || invalidAgentConfigIDs(trustedCatalog.config_options, values).length)) return false;
     const localModel = backend === "deepseek-harness" && Object.keys(values).every(id => {
       const option = options.find(option => option.id === id);
       return !!option && ["model", "thought_level"].includes(agentConfigCategory(backend, option));
@@ -217,8 +230,8 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
   };
 
   return {
-    source, options, displayCatalog: modelDisplayCatalog,
-    permissionCatalog: backend === "deepseek-harness" ? stateCatalog : undefined,
+    source, options, displayCatalog: modelDisplayCatalog, baselineOptions,
+    permissionCatalog: modelDisplayCatalog,
     // 仅展示正在应用的值；执行、归一化与提交继续使用已确认 schema 和真实草稿。
     applyingChoices: backend === "deepseek-harness" && active && save.key === key && save.pending ? save.values : undefined,
     choices, editable, localBaseline: !liveState, staleDraft, draftScope,
@@ -253,7 +266,8 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
       choose: (target: ConfigAgent, catalog: AgentConfigCatalog, values: Record<string, string | boolean>, resetIDs?: readonly string[]) => {
         const defaultOnly = catalog.source === "unavailable" && Object.keys(values).length === 0 && resetIDs !== undefined;
         if (!previewEnabled || chatID || previewChat?.id || current.current !== key || pending.current || !availableConfigAgent(target)
-          || !isAgentConfigCatalog(catalog) || catalog.source !== "candidate" && !defaultOnly) return false;
+          || !isAgentConfigCatalog(catalog) || catalog.source !== "candidate" && !defaultOnly
+          || target.backend === "deepseek-harness" && invalidAgentConfigIDs(catalog.config_options, values).length) return false;
         const targetBase = configBaseScope(scope, projectID, target.backend, target, executionScope);
         const targetScope = `${targetBase}\0${catalog.scope || ""}`;
         const saved = latestSelection.current;

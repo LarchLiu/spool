@@ -7,17 +7,23 @@ export function isAgentConfigCatalog(value: unknown): value is AgentConfigCatalo
   if (!["confirmed", "candidate", "unavailable"].includes(catalog.source) || !Array.isArray(catalog.config_options) ||
     (catalog.scope !== undefined && typeof catalog.scope !== "string")) return false;
   if (catalog.source === "unavailable" && catalog.config_options.length) return false;
+  return validAgentConfigOptions(catalog.config_options, catalog.source) &&
+    (catalog.history_config_options === undefined || Array.isArray(catalog.history_config_options) &&
+      validAgentConfigOptions(catalog.history_config_options, "confirmed"));
+}
+
+function validAgentConfigOptions(options: AgentConfigOption[], source: AgentConfigCatalog["source"]) {
   const ids = new Set<string>();
-  return catalog.config_options.every(option => {
+  return options.every(option => {
     if (!option || typeof option.id !== "string" || !option.id || ids.has(option.id) ||
       typeof option.name !== "string" || typeof option.type !== "string" ||
       (option.category !== undefined && typeof option.category !== "string") ||
       (option.description !== undefined && typeof option.description !== "string")) return false;
     ids.add(option.id);
     // 候选目录只是 schema，不得带入其他会话的当前选择。
-    if (catalog.source === "candidate" ? option.current_value !== null :
+    if (source === "candidate" ? option.current_value !== null :
       !["string", "boolean"].includes(typeof option.current_value)) return false;
-    if (catalog.source === "confirmed" && ((option.type === "select" && typeof option.current_value !== "string") ||
+    if (source === "confirmed" && ((option.type === "select" && typeof option.current_value !== "string") ||
       (option.type === "boolean" && typeof option.current_value !== "boolean"))) return false;
     return option.options === undefined || Array.isArray(option.options) && option.options.every(choice => choice &&
       typeof choice.value === "string" && typeof choice.name === "string" &&

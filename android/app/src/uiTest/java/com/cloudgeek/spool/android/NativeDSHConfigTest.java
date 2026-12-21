@@ -28,6 +28,19 @@ public class NativeDSHConfigTest {
         return new JSONObject().put("source", "candidate").put("scope", "same-native-source").put("config_options", options);
     }
 
+    private JSONArray historyOptions(String model) throws Exception {
+        JSONArray options = NativeChatState.copy(catalog(model)).getJSONArray("config_options");
+        options.getJSONObject(0).put("current_value", model);
+        if (options.length() > 1) options.getJSONObject(1).put("current_value", model + "-effort");
+        return options;
+    }
+
+    private void useDSH(MainActivityGoalTest.Harness h) throws Exception {
+        h.set("backend", "deepseek-harness"); h.set("permissionCatalog", null);
+        h.set("agents", new JSONArray("[{backend:'deepseek-harness',version:'one',enabled:true,installed:true,capabilities:{config_catalog:true}}]"));
+        h.<JSONObject>get("chat").put("backend", "deepseek-harness");
+    }
+
     private String response(JSONObject value) throws Exception {
         return new JSONObject().put("status", 200).put("body", value.toString()).toString();
     }
@@ -190,7 +203,7 @@ public class NativeDSHConfigTest {
 
     @Test public void connectedReasoningSelectionStaysLocalUntilExplicitPrepare() throws Exception {
         for (boolean succeeds : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            JSONObject directory = catalog("alpha").put("source", "confirmed");
+            JSONObject directory = catalog("alpha").put("source", "confirmed").put("history_config_options", historyOptions("retired"));
             directory.getJSONArray("config_options").getJSONObject(0).put("current_value", "alpha");
             directory.getJSONArray("config_options").getJSONObject(1).put("current_value", "alpha-effort");
             JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true}}")
@@ -216,6 +229,7 @@ public class NativeDSHConfigTest {
             MainActivityGoalTest.ShadowClient.response = succeeds ? response(accepted) : "{status:409,body:'{error:rejected}'}"; h.io.run();
             assertFalse(config.saving()); assertEquals("Alpha · Default", summary.label.getText().toString());
             assertEquals(succeeds ? 0 : 1, config.choices().length()); assertEquals(succeeds, results.get(0) == null);
+            assertEquals(!succeeds, config.directory.has("history_config_options"));
             List<String> write = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("POST")).findFirst().orElseThrow();
             assertEquals("/api/chats/chat-one/agent", write.get(1));
             assertEquals("", new JSONObject(write.get(2)).getJSONObject("config_options").getString("reasoning_effort"));
@@ -253,6 +267,172 @@ public class NativeDSHConfigTest {
             assertEquals("/api/chats/chat-one/agent/config", request.get(1));
             JSONObject sent = new JSONObject(request.get(2)).getJSONObject("config_options"); assertEquals(1, sent.length()); assertEquals("allow", sent.getString("permission"));
         }
+    }
+
+    @Test public void historicalConfigShowsModelReasoningAndPermissionWithoutConnecting() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject historical = catalog("beta").put("source", "confirmed");
+            historical.getJSONArray("config_options").getJSONObject(0).put("current_value", "beta");
+            historical.getJSONArray("config_options").getJSONObject(1).put("current_value", "beta-effort");
+            historical.getJSONArray("config_options").put(new JSONObject("{id:'permission',name:'Permissions',category:'permission',type:'select',current_value:'allow',options:[{value:'ask',name:'Ask'},{value:'allow',name:'Allow'}]}"));
+            JSONObject state = new JSONObject("{status:'disconnected',connected:false,capabilities:{config:true}}")
+                    .put("config_options", NativeChatState.copy(historical).getJSONArray("config_options"));
+            h.set("backend", "deepseek-harness"); h.set("permissionCatalog", null);
+            h.set("agents", new JSONArray("[{backend:'deepseek-harness',version:'one',enabled:true,installed:true,capabilities:{config_catalog:true}}]"));
+            h.<JSONObject>get("chat").put("backend", "deepseek-harness").put("agent_state", state);
+            h.call("updateComposer");
+            NativeUi.ChoiceButton model = h.get("modelButton"), permission = h.get("permissionButton");
+            assertEquals("Beta · beta effort", model.label.getText().toString());
+            assertEquals("Allow", permission.label.getText().toString());
+            MainActivityGoalTest.ShadowClient.response = response(historical); h.io.run();
+            assertEquals("Beta · beta effort", model.label.getText().toString());
+            assertEquals("Allow", permission.label.getText().toString());
+            assertFalse(h.<JSONObject>get("chat").getJSONObject("agent_state").getBoolean("connected"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
+            assertEquals(0, h.<NativeAgentConfigController>get("agentConfig").choices().length());
+        }
+    }
+
+    @Test public void candidateCatalogShowsIndependentHistoryAndLegacyOfflineBaselineWithoutSubmittingIt() throws Exception {
+        for (boolean explicitHistory : new boolean[] {true, false}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            useDSH(h);
+            JSONArray retained = historyOptions(explicitHistory ? "alpha" : "beta");
+            JSONObject state = new JSONObject("{status:'disconnected',connected:false,capabilities:{config:true}}")
+                    .put("config_options", retained);
+            h.<JSONObject>get("chat").put("agent_state", state);
+            JSONObject directory = catalog("beta");
+            if (explicitHistory) directory.put("history_config_options", historyOptions("beta"));
+            String original = directory.toString();
+            h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run(); h.call("showModelMenu");
+            NativeAgentConfigController config = h.get("agentConfig"); NativeUi.ChoiceButton summary = h.get("modelButton");
+            NativeAgentModelMenu menu = h.get("modelMenu");
+            assertEquals("candidate", config.directory.getString("source"));
+            assertEquals("Beta · beta effort", summary.label.getText().toString());
+            assertTrue(menu.findViewWithTag("config:model:beta").isSelected());
+            assertFalse(menu.findViewWithTag("config:model:default").isSelected());
+            assertNotNull(menu.findViewWithTag("config:model:alpha"));
+            assertEquals(original, directory.toString());
+            for (int i = 0; i < NativeAgentConfig.schemaOptions(state, config.directory).length(); i++)
+                assertTrue(NativeAgentConfig.schemaOptions(state, config.directory).getJSONObject(i).isNull("current_value"));
+            assertEquals(0, config.choices().length());
+            if (explicitHistory) {
+                JSONObject emptyHistory = NativeChatState.copy(directory).put("history_config_options", new JSONArray());
+                assertEquals("Default", NativeAgentConfig.modelSummary(new NativeUi(h.activity, false, "en"), "deepseek-harness", state, emptyHistory, new JSONObject()));
+            }
+            assertEquals("alpha", NativeAgentConfig.modelSummary(new NativeUi(h.activity, false, "en"), "deepseek-harness", state, null, new JSONObject("{model:'alpha'}")));
+            choose(h, "Alpha"); assertTrue(config.pending());
+            JSONObject target = catalog("alpha");
+            if (explicitHistory) target.put("history_config_options", historyOptions("beta"));
+            MainActivityGoalTest.ShadowClient.response = response(target); h.io.run();
+            assertEquals("Alpha", summary.label.getText().toString());
+            assertFalse(config.choices().has("reasoning_effort"));
+            assertTrue(menu.findViewWithTag("config:model:alpha").isSelected());
+            assertFalse(menu.findViewWithTag("config:model:beta").isSelected());
+            assertTrue(views(menu).stream().filter(view -> view instanceof android.widget.TextView)
+                    .noneMatch(view -> ((android.widget.TextView) view).getText().toString().contains("beta effort")));
+            assertFalse(h.<JSONObject>get("chat").getJSONObject("agent_state").getBoolean("connected"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+        }
+    }
+
+    @Test public void permissionOnlyHistoryKeepsCompleteCandidateModelMenu() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            useDSH(h);
+            JSONObject permission = new JSONObject("{id:'permission',name:'Permissions',category:'permission',type:'select',current_value:'allow',options:[{value:'ask',name:'Ask'},{value:'allow',name:'Allow'}]}");
+            JSONObject directory = catalog("alpha").put("history_config_options", new JSONArray().put(permission));
+            directory.getJSONArray("config_options").put(NativeChatState.copy(permission).put("current_value", JSONObject.NULL));
+            h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run(); h.call("showModelMenu");
+            NativeAgentConfigController config = h.get("agentConfig"); NativeAgentModelMenu menu = h.get("modelMenu");
+            assertTrue(h.<NativeAgentConfigMenu>get("agentConfigModelMenu").hasModelChoices());
+            assertNotNull(menu.findViewWithTag("config:model:alpha")); assertNotNull(menu.findViewWithTag("config:model:beta"));
+            assertEquals("Default", h.<NativeUi.ChoiceButton>get("modelButton").label.getText().toString());
+            assertEquals("Allow", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
+            h.<View>get("permissionButton").performClick();
+            View allowed = h.<NativeAgentConfigMenu>get("agentConfigPermissionMenu").findViewWithTag("config:permission:allow");
+            assertNotNull(allowed); assertTrue(allowed.isSelected());
+            allowed.performClick(); assertEquals(0, config.choices().length());
+            choose(h, "Beta"); MainActivityGoalTest.ShadowClient.response = response(catalog("beta")); h.io.run();
+            assertEquals("beta", config.choices().getString("model")); assertFalse(config.choices().has("permission"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+        }
+    }
+
+    @Test public void retiredHistoryRemainsVisibleButCannotAuthorizeModelOrEffortSubmission() throws Exception {
+        for (String candidateModel : new String[] {"alpha", "plain"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            useDSH(h);
+            JSONObject directory = catalog(candidateModel).put("history_config_options", historyOptions("retired"));
+            h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run(); h.call("showModelMenu");
+            NativeAgentConfigController config = h.get("agentConfig"); NativeAgentModelMenu menu = h.get("modelMenu");
+            String summary = h.<NativeUi.ChoiceButton>get("modelButton").label.getText().toString();
+            assertTrue(summary, summary.contains("retired")); assertTrue(summary, summary.contains("retired effort"));
+            View oldModel = menu.findViewWithTag("config:model:retired"), oldEffort = menu.findViewWithTag("config:reasoning_effort:retired-effort");
+            assertNotNull(oldModel); assertTrue(oldModel.isSelected()); assertNotNull(oldEffort); assertTrue(oldEffort.isSelected());
+            assertFalse(menu.findViewWithTag("config:model:default").isSelected());
+            assertTrue(views(menu).stream().noneMatch(view -> view instanceof NativeReasoningSlider));
+            JSONObject invalid = new JSONObject("{model:'retired',reasoning_effort:'retired-effort'}");
+            assertEquals(java.util.Set.of("model", "reasoning_effort"), NativeAgentConfig.invalidChoices(null, config.directory, invalid));
+            assertEquals(0, NativeAgentConfig.normalizedChoices(null, config.directory, invalid).length());
+            List<Exception> rejected = new ArrayList<>();
+            config.configure(invalid, NativeAgentConfig.Partition.MODEL, rejected::add);
+            config.prepare(invalid, rejected::add);
+            assertEquals(2, rejected.size()); assertTrue(rejected.stream().allMatch(error -> error != null));
+            oldModel.performClick(); oldEffort.performClick();
+            assertEquals(0, config.choices().length()); assertTrue(h.io.jobs.isEmpty());
+            choose(h, "Beta");
+            MainActivityGoalTest.ShadowClient.response = response(catalog("beta").put("history_config_options", historyOptions("retired"))); h.io.run();
+            assertEquals("Beta", h.<NativeUi.ChoiceButton>get("modelButton").label.getText().toString());
+            assertNull(menu.findViewWithTag("config:model:retired")); assertNull(menu.findViewWithTag("config:reasoning_effort:retired-effort"));
+            MainActivityGoalTest.ShadowClient.response = response(NativeChatState.copy(h.get("chat")));
+            h.send("Use only the valid model"); h.io.run();
+            List<String> write = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow();
+            JSONObject submitted = new JSONObject(write.get(2)).getJSONObject("config_options");
+            assertEquals(1, submitted.length()); assertEquals("beta", submitted.getString("model"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/agent/config")));
+        }
+    }
+
+    @Test public void retiredNativeModelKeepsRecordedNamesWithoutExpandingSubmissionSchema() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            useDSH(h);
+            String nativeModel = new JSONArray().put("old-provider").put("old-model").toString();
+            JSONArray history = historyOptions("retired");
+            history.getJSONObject(0).put("current_value", nativeModel).getJSONArray("options")
+                    .put(new JSONObject().put("value", nativeModel).put("name", "Recorded model"));
+            history.getJSONObject(1).put("current_value", "ultra").getJSONArray("options")
+                    .put(new JSONObject().put("value", "ultra").put("name", "Recorded reasoning"));
+            JSONObject directory = catalog("alpha").put("history_config_options", history);
+            h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run();
+            assertEquals("Recorded model · Recorded reasoning", h.<NativeUi.ChoiceButton>get("modelButton").label.getText().toString());
+            JSONObject draft = new JSONObject().put("model", nativeModel).put("reasoning_effort", "ultra");
+            assertEquals(java.util.Set.of("model", "reasoning_effort"), NativeAgentConfig.invalidChoices(null, directory, draft));
+            assertEquals(0, NativeAgentConfig.normalizedChoices(null, directory, draft).length());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+        }
+    }
+
+    @Test public void optionalHistoryMetadataIsValidatedSeparatelyFromExecutableCandidates() throws Exception {
+        JSONObject legacy = catalog("alpha"); assertSame(legacy, NativeAgentConfig.validateDirectoryResponse(legacy));
+        JSONObject confirmed = catalog("beta").put("source", "confirmed").put("config_options", historyOptions("beta"));
+        assertSame(confirmed, NativeAgentConfig.validateDirectoryResponse(confirmed));
+        for (JSONArray history : new JSONArray[] {new JSONArray(), historyOptions("retired"),
+                new JSONArray("[{id:'permission',name:'Permissions',type:'select',current_value:'',options:[]},{id:'enabled',name:'Enabled',type:'boolean',current_value:false}]")}) {
+            JSONObject value = NativeChatState.copy(legacy).put("history_config_options", history);
+            assertSame(value, NativeAgentConfig.validateDirectoryResponse(value));
+        }
+        for (Object history : new Object[] {JSONObject.NULL, new JSONObject(), "not an array", new JSONArray("[null]"),
+                new JSONArray("[{id:'model',name:'Model',type:'select',current_value:null,options:[]}]"),
+                new JSONArray("[{id:'model',name:'Model',type:'select',current_value:1,options:[]}]"),
+                new JSONArray("[{id:'flag',name:'Flag',type:'boolean',current_value:'true'}]"),
+                new JSONArray("[{id:'model',name:'Model',type:'select',current_value:'retired',options:[{value:1}]}]"),
+                new JSONArray("[{id:'model',name:'Model',type:'select',current_value:'retired'}]"),
+                new JSONArray("[{id:'flag',name:'Flag',type:'boolean',current_value:true},{id:'flag',name:'Flag',type:'boolean',current_value:false}]")}) {
+            try { NativeAgentConfig.validateDirectoryResponse(NativeChatState.copy(legacy).put("history_config_options", history)); fail("Invalid history accepted: " + history); }
+            catch (java.io.IOException expected) {}
+        }
+        JSONObject invalidCandidate = NativeChatState.copy(legacy).put("history_config_options", historyOptions("beta"));
+        invalidCandidate.getJSONArray("config_options").getJSONObject(0).put("current_value", "alpha");
+        try { NativeAgentConfig.validateDirectoryResponse(invalidCandidate); fail("History cannot relax candidate validation"); }
+        catch (java.io.IOException expected) {}
     }
 
     @Test public void modelSummaryUsesSelectedReasoningAndNaturalComposerWidth() throws Exception {
