@@ -216,10 +216,11 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if frame.Endpoint == "$events" {
-				f.send(s, map[string]any{"type": "ready", "clientId": "generation-1", "host": map[string]any{"home": f.cwd}})
+				// ready 帧表示 stream 已可寻址；先登记，避免测试收到 ready 后仍查不到 stream。
 				f.mu.Lock()
 				f.streams[key] = s
 				f.mu.Unlock()
+				f.send(s, map[string]any{"type": "ready", "clientId": "generation-1", "host": map[string]any{"home": f.cwd}})
 				continue
 			}
 			if frame.Endpoint != "session/follow" {

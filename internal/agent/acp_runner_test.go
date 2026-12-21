@@ -195,6 +195,7 @@ func TestACPRunnerStopAndBusyIsolation(t *testing.T) {
 		finished <- err
 	}()
 	<-started
+	waitACPPromptSubmitted(t, runner, request.ChatID)
 	if _, err := runner.Run(t.Context(), request, nil); err == nil {
 		t.Fatal("concurrent same-chat prompt accepted")
 	}
@@ -262,6 +263,7 @@ func TestACPRunnerCancelTimeoutReapsProcess(t *testing.T) {
 		finished <- err
 	}()
 	<-started
+	waitACPPromptSubmitted(t, runner, request.ChatID)
 	start := time.Now()
 	runner.Stop(request.ChatID)
 	select {
@@ -509,6 +511,16 @@ func waitACPFile(t *testing.T, request AgentRequest, name string) []byte {
 	}
 }
 
+// waitACPPromptSubmitted 确认单 writer 已越过 prompt 帧。对端输出可能先于宿主
+// 收到写入确认；此时直接 Stop 会把未确认的提交按 fail-closed 断开连接。
+func waitACPPromptSubmitted(t *testing.T, runner *ACPRunner, chatID string) {
+	t.Helper()
+	process := currentACPProcess(t, runner, chatID)
+	if err := process.connection.Notify(t.Context(), "fixture/write-barrier", nil); err != nil {
+		t.Fatal("ACP prompt submission barrier failed", err)
+	}
+}
+
 func TestACPRunnerBlockedOutputStillSendsCancel(t *testing.T) {
 	request, profile := acpFixture(t)
 	request.Prompt = "block"
@@ -532,6 +544,7 @@ func TestACPRunnerBlockedOutputStillSendsCancel(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("fixture did not produce output")
 	}
+	waitACPPromptSubmitted(t, runner, request.ChatID)
 	runner.Stop(request.ChatID)
 	waitACPFile(t, request, "acp-cancel-seen")
 	releaseOnce.Do(func() { close(release) })
@@ -576,6 +589,8 @@ func TestACPRunnerChatsStopIndependently(t *testing.T) {
 		return finished
 	}
 	firstDone, secondDone := start(first), start(second)
+	waitACPPromptSubmitted(t, runner, first.ChatID)
+	waitACPPromptSubmitted(t, runner, second.ChatID)
 	runner.Stop(first.ChatID)
 	select {
 	case err := <-firstDone:
