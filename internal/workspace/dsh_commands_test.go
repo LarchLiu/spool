@@ -198,6 +198,7 @@ type workspaceDSHCommandRunner struct {
 	prompts        []string
 	catalogErr     error
 	commandsReady  bool
+	afterCatalog   func()
 	afterCommand   func()
 	commandHandler func(context.Context, agent.AgentRequest, string) (agent.DSHCommandResult, error)
 }
@@ -207,9 +208,14 @@ func (r *workspaceDSHCommandRunner) DSHCommands(ctx context.Context, q agent.Age
 		return nil, false, err
 	}
 	r.commandMu.Lock()
-	defer r.commandMu.Unlock()
 	r.catalogReads++
-	return []chatmodel.SlashCommand{{Name: "plan", Description: "Plan", Kind: "control", Builtin: true}, {Name: "summarize", Description: "Native summary", Kind: "skill", Scope: "native"}}, r.commandsReady, r.catalogErr
+	after := r.afterCatalog
+	ready, catalogErr := r.commandsReady, r.catalogErr
+	r.commandMu.Unlock()
+	if after != nil {
+		after()
+	}
+	return []chatmodel.SlashCommand{{Name: "plan", Description: "Plan", Kind: "control", Builtin: true}, {Name: "summarize", Description: "Native summary", Kind: "skill", Scope: "native"}}, ready, catalogErr
 }
 
 func (r *workspaceDSHCommandRunner) DSHCommand(ctx context.Context, q agent.AgentRequest, command string) (agent.DSHCommandResult, error) {
@@ -509,11 +515,12 @@ func TestDSHCommandsBusyAndUnavailableDirectory(t *testing.T) {
 		defer release()
 		for _, operation := range []struct{ method, path, body string }{{"GET", "/api/permissions?project_id=" + chat.ProjectID + "&backend=deepseek-harness&chat_id=" + chat.ID, ""}, {"POST", "/api/chats/" + chat.ID + "/commands", `{"command":"/plan"}`}} {
 			w := request(operation.method, operation.path, operation.body)
-			if w.Code != 409 || runner.catalogReads != 0 || len(runner.commands) != 0 {
-				t.Fatal(w.Code, w.Body.String())
+			wantStatus := http.StatusConflict
+			if operation.method == "GET" {
+				wantStatus = http.StatusOK
 			}
-			if operation.method == "GET" && !strings.Contains(w.Body.String(), `"code":"dsh_session_busy"`) {
-				t.Fatal("读取占用缺少可恢复错误码", w.Body.String())
+			if w.Code != wantStatus || runner.catalogReads != 1 || len(runner.commands) != 0 {
+				t.Fatal("只读目录不能占用执行租约，控制仍须独占", w.Code, w.Body.String())
 			}
 		}
 	})
@@ -534,6 +541,32 @@ func TestDSHCommandsBusyAndUnavailableDirectory(t *testing.T) {
 		if w.Code != 503 || strings.Contains(w.Body.String(), `"commands":[]`) || len(runner.commands) != 0 {
 			t.Fatal("directory failure became empty success", w.Code, w.Body.String())
 		}
+	})
+	t.Run("conversation-changed-vs-access-denied", func(t *testing.T) {
+		t.Run("changed", func(t *testing.T) {
+			s, _, chat, runner, request := dshCommandsHarness(t)
+			runner.afterCatalog = func() {
+				if _, err := s.db.Exec(`UPDATE sessions SET native_session_id='dsh-rebound' WHERE id=?`, chat.ID); err != nil {
+					t.Error(err)
+				}
+			}
+			w := request("GET", "/api/permissions?project_id="+chat.ProjectID+"&backend=deepseek-harness&chat_id="+chat.ID, "")
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "DeepSeek Harness conversation changed") {
+				t.Fatalf("expected 409 on conversation change, got %d %s", w.Code, w.Body.String())
+			}
+		})
+		t.Run("revoked", func(t *testing.T) {
+			s, _, chat, runner, request := dshCommandsHarness(t)
+			runner.afterCatalog = func() {
+				if _, err := s.db.Exec(`DELETE FROM project_members WHERE project_id=? AND user_id=?`, chat.ProjectID, chat.UserID); err != nil {
+					t.Error(err)
+				}
+			}
+			w := request("GET", "/api/permissions?project_id="+chat.ProjectID+"&backend=deepseek-harness&chat_id="+chat.ID, "")
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Conversation access denied") {
+				t.Fatalf("expected 403 on access revocation, got %d %s", w.Code, w.Body.String())
+			}
+		})
 	})
 }
 

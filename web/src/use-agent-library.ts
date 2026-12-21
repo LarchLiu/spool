@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, APIError } from "./api";
 import type { Backend, PermissionCatalog } from "./types";
 import { supportsAgentConfig } from "./agent-presentation";
+
+function agentLibraryError(error: unknown, backend: Backend) {
+  if (error instanceof APIError && error.code === "permission_discovery_unavailable") {
+    return backend === "deepseek-harness"
+      ? "DeepSeek Harness Library resources are unavailable"
+      : "Could not load agent settings";
+  }
+  return error instanceof Error ? error.message : String(error);
+}
 
 // Agent 目录读取不启用原生 permission 模式，也不准备或恢复 Agent。
 export function useAgentLibrary(
@@ -10,6 +19,7 @@ export function useAgentLibrary(
   chatID: string,
   backend: Backend,
   enabled: boolean,
+  paused = false,
 ) {
   const [state, setState] = useState<{
     key: string;
@@ -21,9 +31,9 @@ export function useAgentLibrary(
   const current = useRef(key);
   current.current = key;
   useEffect(() => {
-    if (!enabled || !projectID || !supportsAgentConfig(backend)) return;
+    if (!enabled || paused || !projectID || !supportsAgentConfig(backend)) return;
     const controller = new AbortController();
-    setState({ key, loading: true });
+    setState((previous) => ({ key, catalog: previous.key === key ? previous.catalog : undefined, loading: true }));
     const params = new URLSearchParams({ project_id: projectID, backend });
     if (chatID) params.set("chat_id", chatID);
     api<PermissionCatalog>(
@@ -40,14 +50,14 @@ export function useAgentLibrary(
       })
       .catch((error) => {
         if (!controller.signal.aborted && current.current === key)
-          setState({ key, loading: false, error: error.message });
+          setState({ key, loading: false, error: agentLibraryError(error, backend) });
       });
     return () => controller.abort();
-  }, [key, projectID, chatID, backend, enabled, revision]);
+  }, [key, projectID, chatID, backend, enabled, revision, paused]);
   return {
     catalog: enabled && state.key === key ? state.catalog : undefined,
-    loading: enabled && state.key === key && state.loading,
-    error: enabled && state.key === key ? state.error : undefined,
+    loading: enabled && !paused && state.key === key && state.loading,
+    error: enabled && !paused && state.key === key ? state.error : undefined,
     retry: () => setRevision((value) => value + 1),
   };
 }

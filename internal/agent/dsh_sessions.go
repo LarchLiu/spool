@@ -129,18 +129,26 @@ func dshRootSession(origin, parent string) bool { return origin == "" && parent 
 // 使用实际 Host 的有效存储目录，而非表示系统用户目录的 ready.host.home。
 // 元数据操作在连接 generation 失效后不重新连接，也不重放请求。
 func (r *DSHRunner) metadataHostCheck(h *dshHost) func(context.Context) error {
-	r.mu.Lock()
-	binary, home, mcpBridge, client := r.binary, r.home, r.mcpBridgeEnabled, h.client
-	r.mu.Unlock()
+	checkLocked := r.metadataHostCheckLocked(h)
 	return func(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		r.mu.Lock()
+		err := checkLocked()
+		r.mu.Unlock()
+		return err
+	}
+}
+
+func (r *DSHRunner) metadataHostCheckLocked(h *dshHost) func() error {
+	r.mu.Lock()
+	binary, home, mcpBridge, client := r.binary, r.home, r.mcpBridgeEnabled, h.client
+	r.mu.Unlock()
+	return func() error {
 		current := !r.closed && r.host == h && h.client == client &&
 			r.binary == binary && r.home == home && r.hostHome == home &&
 			r.mcpBridgeEnabled == mcpBridge && r.hostMCPBridge == mcpBridge
-		r.mu.Unlock()
 		if !current || client.ctx.Err() != nil || !filepath.IsAbs(h.home) {
 			return errors.New("DSH metadata source generation changed; operation was not replayed")
 		}

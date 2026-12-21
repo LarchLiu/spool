@@ -9,24 +9,25 @@ import (
 
 // AgentCapabilities 是宿主已接线的能力，不是 Agent 广告能力或用户授权。
 type AgentCapabilities struct {
-	Config        bool `json:"config"`
-	ConfigCatalog bool `json:"config_catalog,omitempty"`
-	Resume        bool `json:"resume"`
-	Rename        bool `json:"rename"`
-	Archive       bool `json:"archive,omitempty"`
-	Delete        bool `json:"delete"`
-	MCP           bool `json:"mcp"`
-	Media         bool `json:"media"`
-	Steering      bool `json:"steering"`
-	Fork          bool `json:"fork"`
-	ForkFromReply bool `json:"fork_from_reply,omitempty"`
-	LibraryMCP    bool `json:"library_mcp,omitempty"`
-	LibraryStdio  bool `json:"library_stdio,omitempty"`
-	LibrarySSE    bool `json:"library_sse,omitempty"`
-	LibrarySkills bool `json:"library_skills,omitempty"`
-	HistoryBind   bool `json:"history_bind,omitempty"`
-	Commands      bool `json:"commands,omitempty"`
-	NativeSkills  bool `json:"native_skills,omitempty"`
+	Config                  bool `json:"config"`
+	ConfigCatalog           bool `json:"config_catalog,omitempty"`
+	Resume                  bool `json:"resume"`
+	Rename                  bool `json:"rename"`
+	Archive                 bool `json:"archive,omitempty"`
+	Delete                  bool `json:"delete"`
+	MCP                     bool `json:"mcp"`
+	Media                   bool `json:"media"`
+	Steering                bool `json:"steering"`
+	Fork                    bool `json:"fork"`
+	ForkFromReply           bool `json:"fork_from_reply,omitempty"`
+	LibraryMCP              bool `json:"library_mcp,omitempty"`
+	LibraryStdio            bool `json:"library_stdio,omitempty"`
+	LibrarySSE              bool `json:"library_sse,omitempty"`
+	LibrarySkills           bool `json:"library_skills,omitempty"`
+	HistoryBind             bool `json:"history_bind,omitempty"`
+	Commands                bool `json:"commands,omitempty"`
+	NativeSkills            bool `json:"native_skills,omitempty"`
+	CommandCatalogWhileBusy bool `json:"command_catalog_while_busy,omitempty"`
 }
 
 // AgentConfigOption 发布可编辑字段的公共投影，不包含 provider 私有元数据。

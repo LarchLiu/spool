@@ -5890,13 +5890,15 @@ public final class MainActivity extends Activity {
     }
 
     private boolean agentCapability(String agentBackend, String capability) {
-        JSONObject state = chat != null && agentBackend.equals(chat.optString("backend")) ? chat.optJSONObject("agent_state") : null;
+        JSONObject state = !chatID.isEmpty() && chat != null && chatID.equals(chat.optString("id"))
+                && agentBackend.equals(chat.optString("backend")) ? chat.optJSONObject("agent_state") : null;
         JSONObject capabilities = NativeLibraryMcps.capabilities(state, agentByBackend(agentBackend));
         return capabilities != null && capabilities.optBoolean(capability);
     }
 
     private JSONObject libraryCapabilities(String agentBackend) {
-        JSONObject state = chat != null && agentBackend.equals(chat.optString("backend")) ? chat.optJSONObject("agent_state") : null;
+        JSONObject state = !chatID.isEmpty() && chat != null && chatID.equals(chat.optString("id"))
+                && agentBackend.equals(chat.optString("backend")) ? chat.optJSONObject("agent_state") : null;
         return NativeLibraryMcps.capabilities(state, agentByBackend(agentBackend));
     }
 
@@ -6067,10 +6069,15 @@ public final class MainActivity extends Activity {
     private void suspendAgentConfigDirectory() { agentConfig.suspendDirectory(); agentConfigPreview.suspendDirectory(); }
 
     private void suspendPermissionReads() {
-        if (permissionRead == null && permissionRetry == null && !permissionFailed) return;
+        if (permissionRead == null && permissionRetry == null && !permissionLoading && !permissionFailed) return;
+        boolean changed = permissionLoading || permissionFailed;
         cancelPermissionRead();
         ++permissionRequest;
         permissionLoading = permissionFailed = false;
+        if (changed && !destroyed && composer != null) {
+            updatePermissionMenu();
+            updateComposer();
+        }
     }
 
     private void invalidatePermissions() {
@@ -6097,6 +6104,10 @@ public final class MainActivity extends Activity {
 
     private boolean canReadPermissions() {
         if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared) return false;
+        // 旧服务端的目录仍占执行槽；新服务端允许运行中只读。
+        if ("deepseek-harness".equals(backend) && !agentCapability(backend, "command_catalog_while_busy")
+                && !chatID.isEmpty() && chat != null && chatID.equals(chat.optString("id"))
+                && (!NativeChatOperations.idle(chat) || NativeChatState.hasCommandOperation(chat))) return false;
         if ("deepseek-harness".equals(backend)) return (canReadDSHCommands()
                 || chatID.isEmpty() && !projectID.isEmpty() && canCreateInProject() && (libraryMcpSupported(backend) || librarySkillsSupported()))
                 && foreground && !destroyed && !routeLoginRequired
@@ -6114,11 +6125,49 @@ public final class MainActivity extends Activity {
         loadPermissions();
     }
 
+    private void refreshPermissionsKeepingCatalog() {
+        if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared) return;
+        if (!permissionReadScope.isEmpty() && !permissionReadScope.equals(permissionScope())) invalidatePermissions();
+        if (!canReadPermissions()) { suspendPermissionReads(); return; }
+        cancelPermissionRead();
+        permissionReadScope = permissionScope();
+        readPermissions(0, true);
+    }
+
+    private void syncDSHPermissionsForTransition(JSONObject previous, JSONObject next) {
+        if (!"deepseek-harness".equals(backend)) { ensurePermissions(); return; }
+        boolean sameChat = previous != null && next != null && !next.optString("id").isEmpty()
+                && next.optString("id").equals(previous.optString("id"));
+        boolean concurrent = agentCapability(backend, "command_catalog_while_busy");
+        boolean mustInvalidate = (sameChat && (NativeChatState.hasCommandOperation(previous) && !NativeChatState.hasCommandOperation(next)
+                || NativeChatState.newTerminalCommandResult(previous, next)))
+                || ((previous == null || sameChat) && NativeLibraryMcps.libraryCapabilitiesChanged(
+                        NativeLibraryMcps.capabilities(previous == null ? null : previous.optJSONObject("agent_state"), agentByBackend(backend)),
+                        libraryCapabilities(backend)));
+        boolean shouldRefresh = sameChat && (concurrent
+                ? NativeChatState.hasRunningTurn(previous) && !NativeChatState.hasRunningTurn(next)
+                : !NativeChatOperations.idle(previous) && NativeChatOperations.idle(next));
+        if (mustInvalidate) {
+            invalidatePermissions();
+            ensurePermissions();
+        } else if (shouldRefresh) {
+            refreshPermissionsKeepingCatalog();
+        } else {
+            ensurePermissions();
+        }
+    }
+
+    private void reconcileLocalChat(JSONObject next) {
+        JSONObject previous = chat;
+        chat = NativeChatState.reconcile(chat, next);
+        syncDSHPermissionsForTransition(previous, chat);
+    }
+
     private void loadPermissions() {
         if (!canReadPermissions()) return;
         cancelPermissionRead();
         permissionReadScope = permissionScope();
-        readPermissions(0);
+        readPermissions(0, false);
     }
 
     private boolean currentPermissionRead(int request, String scope) {
@@ -6126,13 +6175,17 @@ public final class MainActivity extends Activity {
     }
 
     private void readPermissions(int attempt) {
+        readPermissions(attempt, false);
+    }
+
+    private void readPermissions(int attempt, boolean keepCatalog) {
         int request = ++permissionRequest;
         String scope = permissionReadScope;
         Client captured = client;
         boolean nativeDirectory = "deepseek-harness".equals(backend);
         spoolnet.ReadRequest read = captured.newRead("/api" + permissionPath(), csrf, locale());
         permissionRead = read;
-        permissionCatalog = null;
+        if (!keepCatalog) permissionCatalog = null;
         permissionLoading = true;
         permissionFailed = false;
         updatePermissionMenu();
@@ -6240,6 +6293,7 @@ public final class MainActivity extends Activity {
     private void permissionReadFailed(int request, String scope, Client captured, int attempt, Exception error) {
         cancelPermissionRead();
         if (error instanceof ApiFailure && ((ApiFailure) error).status == 401) { expire(); return; }
+        permissionCatalog = null;
         permissionLoading = false;
         permissionFailed = true;
         updatePermissionMenu();
@@ -6521,7 +6575,7 @@ public final class MainActivity extends Activity {
                     delivering = false;
                     localDeliveries.remove(local);
                     if (selected == selectionEpoch && target.equals(chatID) && !result.optString("id").isEmpty()) {
-                        chat = NativeChatState.reconcile(chat, result); renderChat();
+                        reconcileLocalChat(result); renderChat();
                     }
                     updateComposer();
                 });
@@ -7032,7 +7086,7 @@ public final class MainActivity extends Activity {
                 // with its original chat; only the accepted voice submission moves to the fork.
                 composer.setText(draft().text); renderFiles();
             }
-            chat = NativeChatState.reconcile(chat, result);
+            reconcileLocalChat(result);
             if (!sending.retry && sending.delivery == null && sending.configChoices.length() > 0) {
                 agentConfig.clearSubmitted(sending.draft.agentConfig, sending.configScope, sending.configChoices);
                 NativeAgentConfigController.DraftScope nextScope = agentConfig.draftScope();
@@ -7133,7 +7187,7 @@ public final class MainActivity extends Activity {
         beginDelivery(false); goalError = ""; updateComposer();
         api("/chats/" + Uri.encode(target) + "/queue", object("id", id, "action", action, "before_id", before), value -> {
             delivering = false;
-            if (selected == selectionEpoch && target.equals(chatID)) { chat = NativeChatState.reconcile(chat, (JSONObject) value); renderChat(); }
+            if (selected == selectionEpoch && target.equals(chatID)) { reconcileLocalChat((JSONObject) value); renderChat(); }
             updateComposer();
         }, failure -> {
             delivering = false;
@@ -7182,7 +7236,7 @@ public final class MainActivity extends Activity {
                 delivering = false; editingQueue = false;
                 editedQueueDrafts.put(target, restored);
                 if (target.equals(chatID)) {
-                    chat = NativeChatState.reconcile(chat, (JSONObject) next); renderChat();
+                    reconcileLocalChat((JSONObject) next); renderChat();
                 }
                 updateComposer();
             }, failed);
@@ -7237,7 +7291,7 @@ public final class MainActivity extends Activity {
             delivering = false;
             if (voiceQueueEditor == dialog) closeVoiceQueueEditor();
             if (origin.current(authEpoch, selectionEpoch, selectionKey())) {
-                chat = NativeChatState.reconcile(chat, (JSONObject) value); renderChat();
+                reconcileLocalChat((JSONObject) value); renderChat();
             }
             updateComposer();
         }, error -> {
@@ -7480,7 +7534,7 @@ public final class MainActivity extends Activity {
                                             chatID = result.optString("id");
                                             sending.adopt(chatID); ++selectionEpoch;
                                         }
-                                        chat = NativeChatState.reconcile(chat, result);
+                                        reconcileLocalChat(result);
                                         agentConfig.clearSubmitted(currentDraft.agentConfig, configScope, configChoices);
                                         NativeAgentConfigController.DraftScope nextScope = agentConfig.draftScope();
                                         if (!configScope.equals(nextScope)) agentConfig.clearSubmitted(currentDraft.agentConfig, nextScope, configChoices);
@@ -7575,7 +7629,7 @@ public final class MainActivity extends Activity {
         api("/chats/" + Uri.encode(target) + "/stop", object("turn_id", turnID), value -> {
             stoppingTurns.remove(pendingID); stoppingTurns.remove(turnID);
             chats = NativeChatState.reconcileList(chats, (JSONObject) value);
-            if (target.equals(chatID)) { chat = NativeChatState.reconcile(chat, (JSONObject) value); renderChat(); }
+            if (target.equals(chatID)) { reconcileLocalChat((JSONObject) value); renderChat(); }
             updateComposer();
         }, failure -> {
             stoppingTurns.remove(pendingID); stoppingTurns.remove(turnID);
@@ -8221,13 +8275,7 @@ public final class MainActivity extends Activity {
             // 不直接采用会话模式，重新发现以保留服务端的项目默认值优先规则。
             if (followedBackend || !previousPermission.equals(nextPermission)) invalidatePermissions();
         }
-        if ("deepseek-harness".equals(backend) && (NativeChatState.hasRunningTurn(previous) && !NativeChatState.hasRunningTurn(chat)
-                || NativeChatState.hasCommandOperation(previous) && !NativeChatState.hasCommandOperation(chat)
-                || NativeChatState.newTerminalCommandResult(previous, chat)
-                || NativeLibraryMcps.libraryCapabilitiesChanged(
-                        NativeLibraryMcps.capabilities(previous == null ? null : previous.optJSONObject("agent_state"), agentByBackend(backend)),
-                        libraryCapabilities(backend)))) invalidatePermissions();
-        ensurePermissions();
+        syncDSHPermissionsForTransition(previous, chat);
         if (!merge.unchanged) { pendingRebinds = merge.changedTurns; renderChat(); }
         else updateChatRefresh();
         renderNavigation();

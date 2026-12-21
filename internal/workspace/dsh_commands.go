@@ -15,6 +15,26 @@ import (
 	chatmodel "spool/internal/model"
 )
 
+var (
+	errDSHCommandAccessDenied = errors.New("Conversation access denied")
+	errDSHCommandChatChanged  = errors.New("DeepSeek Harness conversation changed")
+)
+
+func dshCommandPrecheckError(w http.ResponseWriter, err error, readOnly bool) {
+	switch {
+	case errors.Is(err, errDSHCommandAccessDenied):
+		apiError(w, http.StatusForbidden, "Conversation access denied")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		if readOnly {
+			permissionDiscoveryUnavailable(w)
+		} else {
+			apiError(w, http.StatusGatewayTimeout, "DeepSeek Harness command request did not complete")
+		}
+	default:
+		apiError(w, http.StatusConflict, "DeepSeek Harness conversation changed")
+	}
+}
+
 // 原生命令与 Skills 不使用 Library 资源，也不复用 CLI 的控制执行路径。
 type dshCommandRunner interface {
 	DSHCommands(context.Context, agent.AgentRequest) ([]chatmodel.SlashCommand, bool, error)
@@ -46,20 +66,20 @@ func (a *App) dshCommandRequest(chat chatmodel.Session, identity *authIdentity, 
 		}
 		latest, exists := a.store.getSession(chat.ID)
 		if !exists || !a.dshCommandChat(latest) || latest.ProjectID != chat.ProjectID || latest.NativeSessionID != chat.NativeSessionID || !a.enabled(latest.Backend) || a.store.dshSourceEnvironment() != source || a.store.nativeSessionArchived(latest.Backend, latest.NativeSessionID) {
-			return errors.New("DeepSeek Harness conversation changed")
+			return errDSHCommandChatChanged
 		}
 		if identity != nil {
 			current, err := a.store.authenticateHash(identity.TokenHash)
 			if err != nil || current.User.ID != identity.User.ID || !a.store.CanControlChat(identity.User.ID, latest.ID) {
-				return errors.New("Conversation access denied")
+				return errDSHCommandAccessDenied
 			}
 		}
 		if err := a.store.checkDSHBinding(latest); err != nil {
-			return err
+			return errDSHCommandChatChanged
 		}
 		currentDirectory, err := a.store.sessionDirectory(latest)
 		if err != nil || !sameCleanPath(directory, currentDirectory) || idle && (latest.Status == chatmodel.StatusRunning || len(a.queuedMessages(chat.ID)) > 0) {
-			return errors.New("DeepSeek Harness conversation changed")
+			return errDSHCommandChatChanged
 		}
 		return nil
 	}
@@ -135,24 +155,22 @@ func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, 
 		apiError(w, http.StatusServiceUnavailable, "agent service is stopping")
 		return
 	}
-	release, err := a.acquireNativeSessionLease(chat)
-	if err != nil {
-		a.turnMu.Unlock()
-		apiJSON(w, http.StatusConflict, map[string]string{"code": "dsh_session_busy", "error": "DeepSeek Harness native session is busy"})
-		return
-	}
+	// 只读目录由 runner 前后核验来源，不与执行命令争抢原生会话租约。
 	a.turns.Add(1)
 	a.turnMu.Unlock()
 	defer a.turns.Done()
-	defer release()
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	if err := request.BeforeTranscript(ctx); err != nil {
-		apiError(w, http.StatusForbidden, "Conversation access denied")
+		dshCommandPrecheckError(w, err, true)
 		return
 	}
 	commands, ready, err := runner.DSHCommands(ctx, request)
 	if err != nil {
+		if errors.Is(err, errDSHCommandAccessDenied) || errors.Is(err, errDSHCommandChatChanged) {
+			dshCommandPrecheckError(w, err, true)
+			return
+		}
 		// 确定性目录与来源拒绝保留错误码，客户端只能显式重读，不能按 5xx 自动恢复。
 		status, code := http.StatusBadGateway, "invalid_permission_catalog"
 		if errors.Is(err, agent.ErrDSHCommandSourceRejected) {
@@ -168,7 +186,7 @@ func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, 
 		return
 	}
 	if err := request.BeforeTranscript(ctx); err != nil {
-		apiError(w, http.StatusForbidden, "Conversation access denied")
+		dshCommandPrecheckError(w, err, true)
 		return
 	}
 	catalog(commands, ready)
@@ -251,7 +269,7 @@ func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat ch
 		return nil
 	}
 	if err := request.BeforeTranscript(ctx); err != nil {
-		apiError(w, http.StatusForbidden, "Conversation access denied")
+		dshCommandPrecheckError(w, err, false)
 		return
 	}
 	result, err := runner.DSHCommand(ctx, request, strings.TrimSpace(input.Command))
@@ -271,7 +289,7 @@ func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat ch
 		return
 	}
 	if err := request.BeforeTranscript(ctx); err != nil {
-		apiError(w, http.StatusForbidden, "Conversation access denied")
+		dshCommandPrecheckError(w, err, false)
 		return
 	}
 	if result.PermissionUpdated {
@@ -330,7 +348,10 @@ func (a *App) validateDSHSkill(ctx context.Context, chat chatmodel.Session, inpu
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := request.BeforeTranscript(ctx); err != nil {
-		return agentInputError{err: errors.New("Conversation access denied")}
+		if errors.Is(err, errDSHCommandAccessDenied) {
+			return agentInputError{err: errDSHCommandAccessDenied}
+		}
+		return agentInputError{err: errDSHCommandChatChanged}
 	}
 	if err := runner.DSHValidateSkill(ctx, request, input.Message, len(input.files) != 0); err != nil {
 		if errors.Is(err, agent.ErrDSHCommandRejected) {

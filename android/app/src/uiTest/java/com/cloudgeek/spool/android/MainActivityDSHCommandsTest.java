@@ -123,6 +123,127 @@ public class MainActivityDSHCommandsTest {
         }
     }
 
+    @Test public void returningToBusyChatDefersDirectoryOnOlderServersUntilIdleAndKeepsConfirmedPermissions() throws Exception {
+        for (boolean cached : new boolean[] {false, true}) for (String busy : List.of("status", "turn", "queue", "approval", "operation"))
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                JSONObject chat = seed(h, true);
+                if (busy.equals("status")) chat.put("status", "running");
+                if (busy.equals("turn")) chat.put("turns", new JSONArray().put(new JSONObject().put("id", "turn").put("status", "running")));
+                if (busy.equals("queue")) chat.put("queued_messages", new JSONArray().put(new JSONObject().put("id", "queued")));
+                if (busy.equals("approval")) chat.getJSONObject("agent_state").put("pending_approval", new JSONObject().put("id", "approval"));
+                if (busy.equals("operation")) chat.put("command_operation", new JSONObject().put("id", "11111111-1111-4111-8111-111111111111")
+                        .put("command", "/goal").put("status", "running").put("started_at", 1));
+                JSONObject cachedCatalog = h.get("permissionCatalog");
+                if (cached) h.call("ensurePermissions"); else directory(h);
+                assertTrue(busy, h.io.jobs.isEmpty()); assertFalse(h.<Boolean>get("permissionLoading"));
+                assertFalse(h.<Boolean>get("permissionFailed")); assertDynamicConfigUnchanged(h, chat);
+                if (cached) assertSame(cachedCatalog, h.get("permissionCatalog"));
+                JSONObject idle = NativeChatState.copy(chat).put("updated_at", chat.optDouble("updated_at", 0) + 1)
+                        .put("status", "ready").put("turns", new JSONArray()).put("queued_messages", new JSONArray());
+                if (busy.equals("turn")) idle.put("turns", new JSONArray().put(new JSONObject().put("id", "turn").put("status", "completed")));
+                idle.put("command_operation", JSONObject.NULL); idle.getJSONObject("agent_state").remove("pending_approval");
+                receive(h, "snapshot", idle);
+                MainActivityGoalTest.ShadowClient.response = response(200, catalog()); complete(h);
+                List<List<String>> reads = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).startsWith("/api/permissions?")).toList();
+                assertEquals(busy + " cached=" + cached, 1, reads.size()); assertEquals("GET", reads.get(0).get(0));
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/agent")
+                        || call.get(1).endsWith("/messages") || call.get(1).endsWith("/commands")));
+                assertFalse(h.<Boolean>get("permissionFailed")); assertDynamicConfigUnchanged(h, chat);
+            }
+    }
+
+    @Test public void busyChatReadsDirectoryWhenServerSupportsConcurrentCatalogs() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject chat = seed(h, true);
+            chat.put("status", "running").getJSONObject("agent_state").getJSONObject("capabilities").put("command_catalog_while_busy", true);
+            directory(h);
+            assertTrue(h.<Boolean>get("permissionLoading"));
+            MainActivityGoalTest.ShadowClient.response = response(200, catalog()); complete(h);
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            assertEquals("GET", MainActivityGoalTest.ShadowClient.calls.get(0).get(0));
+            assertFalse(h.<Boolean>get("permissionFailed")); assertDynamicConfigUnchanged(h, chat);
+        }
+    }
+
+    @Test public void staleBusyChatDoesNotBlockNewDraftDirectoryReadAndSuspendRefreshesComposer() throws Exception {
+        // Stale busy chat object must not pause a new draft's Library directory read.
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject busy = seed(h, true).put("status", "running");
+            h.set("agents", new JSONArray().put(new JSONObject()
+                    .put("backend", "deepseek-harness").put("enabled", true).put("installed", true)
+                    .put("capabilities", new JSONObject().put("config", true).put("config_catalog", true).put("commands", true).put("native_skills", true).put("library_mcp", true))));
+            h.set("chat", busy);
+            h.set("chatID", "");
+            h.set("permissionCatalog", null);
+            assertTrue(ReflectionHelpers.callInstanceMethod(h.activity, "canReadPermissions"));
+        }
+
+        // Suspending an in-flight read when a busy snapshot arrives clears the loading state and refreshes the slash menu.
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject chat = seed(h, true);
+            directory(h);
+            h.composer().input.requestFocus(); h.composer().input.setText("/"); h.composer().input.setSelection(1);
+            assertTrue(h.<Boolean>get("permissionLoading"));
+            JSONObject running = NativeChatState.copy(chat).put("updated_at", chat.optDouble("updated_at", 0) + 1).put("status", "running");
+            receive(h, "snapshot", running);
+            assertFalse(h.<Boolean>get("permissionLoading"));
+            assertFalse(h.<Boolean>get("permissionFailed"));
+        }
+    }
+
+    @Test public void localQueueDeleteToIdleTriggersDeferredReadAndConcurrentQueueEmptySkipsRedundantRead() throws Exception {
+        // Older server: deleting the last queued message via local queueAction triggers the deferred directory read.
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject chat = seed(h, true);
+            chat.put("queued_messages", new JSONArray().put(new JSONObject().put("id", "queued-1").put("message", "later")));
+            directory(h);
+            assertTrue(h.io.jobs.isEmpty());
+            JSONObject idle = NativeChatState.copy(chat).put("updated_at", chat.optDouble("updated_at", 0) + 1)
+                    .put("queued_messages", new JSONArray());
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try {
+                    if (call.get(1).endsWith("/queue")) return response(200, idle);
+                    if (call.get(1).startsWith("/api/permissions?")) return response(200, catalog());
+                    return response(404, new JSONObject().put("error", "unexpected"));
+                } catch (Exception error) { throw new AssertionError(error); }
+            };
+            ReflectionHelpers.callInstanceMethod(h.activity, "queueAction",
+                    ReflectionHelpers.ClassParameter.from(String.class, "queued-1"),
+                    ReflectionHelpers.ClassParameter.from(String.class, "delete"),
+                    ReflectionHelpers.ClassParameter.from(String.class, ""));
+            complete(h);
+            List<List<String>> reads = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).startsWith("/api/permissions?")).toList();
+            assertEquals(1, reads.size());
+            assertNotNull(h.get("permissionCatalog"));
+        }
+
+        // Concurrent server: draining a queue without a completed turn keeps the cached catalog without an extra GET.
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject chat = seed(h, true);
+            chat.getJSONObject("agent_state").getJSONObject("capabilities").put("command_catalog_while_busy", true);
+            chat.put("queued_messages", new JSONArray().put(new JSONObject().put("id", "queued-1").put("message", "later")));
+            JSONObject cachedCatalog = h.get("permissionCatalog");
+            JSONObject idle = NativeChatState.copy(chat).put("updated_at", chat.optDouble("updated_at", 0) + 1)
+                    .put("queued_messages", new JSONArray());
+            receive(h, "snapshot", idle);
+            assertTrue(h.io.jobs.isEmpty());
+            assertSame(cachedCatalog, h.get("permissionCatalog"));
+        }
+
+        // Older server: refreshing from busy -> idle keeps the previous catalog while loading to avoid flicker.
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject chat = seed(h, true).put("status", "running");
+            JSONObject cachedCatalog = h.get("permissionCatalog");
+            JSONObject idle = NativeChatState.copy(chat).put("updated_at", chat.optDouble("updated_at", 0) + 1).put("status", "ready");
+            receive(h, "snapshot", idle);
+            assertTrue(h.<Boolean>get("permissionLoading"));
+            assertSame(cachedCatalog, h.get("permissionCatalog"));
+            MainActivityGoalTest.ShadowClient.response = response(200, catalog()); complete(h);
+            assertFalse(h.<Boolean>get("permissionLoading"));
+            assertNotNull(h.get("permissionCatalog"));
+        }
+    }
+
     @Test public void catalogFailureRetryReloadsOnlyGetAndDoesNotReplayPreparation() throws Exception {
         for (boolean prepareFirst : new boolean[] {false, true}) for (int status : new int[] {403, 503})
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {

@@ -6,9 +6,147 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestDSHCommandsReadDuringActiveReservation(t *testing.T) {
+	f, r := newDSHCommandsFixture(t)
+	q := dshMetadataRequest(f.f)
+	if _, err := r.Prepare(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	chat, active, release, err := r.reserve(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := r.bind(q, chat, q.NativeSessionID); err != nil {
+		t.Fatal(err)
+	}
+	f.f.mu.Lock()
+	f.f.pending[q.NativeSessionID] = true
+	f.metadata.queue[q.NativeSessionID] = true
+	f.metadata.pendingInput[q.NativeSessionID] = true
+	f.f.opens, f.f.requests, f.f.args = nil, nil, nil
+	f.afterSkills = func() {
+		// 普通运行事件推进历史，不能使目录读取失效。
+		f.f.records[q.NativeSessionID] = append(f.f.records[q.NativeSessionID], dshTestRecord(0, "message/start", "{}"))
+	}
+	f.f.mu.Unlock()
+	commands, ready, err := r.Commands(t.Context(), q)
+	if err != nil || !ready || len(commands) != 2 {
+		t.Fatalf("active directory: commands=%+v ready=%t err=%v", commands, ready, err)
+	}
+	if active.Err() != nil || !chat.busy || r.sessions[q.NativeSessionID] != q.ChatID || chat.run != nil {
+		t.Fatal("directory changed the active reservation")
+	}
+	if dshCountRPC(f.f, "commands/list") != 0 || dshCountRPC(f.f, "session/state") != 0 {
+		t.Fatal("directory restored the Agent or required idle state")
+	}
+	assertDSHMetadataPassive(t, f.f)
+}
+
+func TestDSHCommandsReadRevalidatesSourceWhileHistoryAdvances(t *testing.T) {
+	for _, scenario := range []string{"revoked", "cwd", "archive", "generation"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, r := newDSHCommandsFixture(t)
+			q := dshMetadataRequest(f.f)
+			var revoked atomic.Bool
+			q.BeforeTranscript = func(context.Context) error {
+				if revoked.Load() {
+					return errors.New("read revoked")
+				}
+				return nil
+			}
+			f.afterSkills = func() {
+				switch scenario {
+				case "revoked":
+					revoked.Store(true)
+				case "cwd":
+					f.metadata.cwd[q.NativeSessionID] = t.TempDir()
+				case "archive":
+					f.metadata.archived[q.NativeSessionID] = true
+				case "generation":
+					r.ConfigureDSH("changed-launcher", "changed-home")
+				}
+			}
+			if commands, _, err := r.Commands(t.Context(), q); err == nil || len(commands) != 0 {
+				t.Fatalf("changed %s published a directory: %+v %v", scenario, commands, err)
+			}
+			if len(r.chats) != 0 || len(r.sessions) != 0 {
+				t.Fatal("directory created an execution reservation")
+			}
+			assertDSHMetadataPassive(t, f.f)
+		})
+	}
+}
+
+func TestDSHCommandsFailurePreservesValidCacheOnCancelOrSingleRequestRevoke(t *testing.T) {
+	for _, scenario := range []string{"cancel-during-skills", "revoked-after-skills"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, r := newDSHCommandsFixture(t)
+			q := dshMetadataRequest(f.f)
+			if _, err := r.Prepare(t.Context(), q); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var revoked atomic.Bool
+			failing := q
+			failing.BeforeTranscript = func(context.Context) error {
+				if revoked.Load() {
+					return errors.New("caller revoked")
+				}
+				return nil
+			}
+			f.f.mu.Lock()
+			f.afterSkills = func() {
+				if scenario == "cancel-during-skills" {
+					cancel()
+				} else {
+					revoked.Store(true)
+				}
+			}
+			f.f.mu.Unlock()
+			if _, _, err := r.Commands(ctx, failing); err == nil {
+				t.Fatalf("expected %s to fail", scenario)
+			}
+			f.f.mu.Lock()
+			f.afterSkills = nil
+			f.f.mu.Unlock()
+			commands, ready, err := r.Commands(t.Context(), q)
+			if err != nil || !ready || len(commands) != 2 {
+				t.Fatalf("shared cache lost after %s: commands=%+v ready=%t err=%v", scenario, commands, ready, err)
+			}
+		})
+	}
+}
+
+func TestDSHCommandsCachedLookupRejectsReboundSession(t *testing.T) {
+	f, r := newDSHCommandsFixture(t)
+	q := dshMetadataRequest(f.f)
+	if _, err := r.Prepare(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := r.commandScope(q, r.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if descriptors := r.cachedCommands(scope); len(descriptors) == 0 {
+		t.Fatal("expected cached commands before rebind")
+	}
+	r.mu.Lock()
+	r.chats[q.ChatID] = &dshChat{session: "dsh-rebound-other"}
+	r.mu.Unlock()
+	if descriptors := r.cachedCommands(scope); descriptors != nil {
+		t.Fatalf("returned stale cached commands after rebind: %+v", descriptors)
+	}
+	if _, _, err := r.Commands(t.Context(), q); !errors.Is(err, ErrDSHCommandSourceRejected) {
+		t.Fatalf("expected source rejection after rebind, got: %v", err)
+	}
+}
 
 func TestDSHCommandsPreparedMissingCacheDoesNotBlockPrompt(t *testing.T) {
 	for _, scenario := range []string{"discovery-failed", "cache-missing"} {

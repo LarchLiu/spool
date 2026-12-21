@@ -234,6 +234,8 @@ CUA 的默认 30 秒审批超时属于挂载 `ui-cua` 的 Web／Desktop 组合�
 
 ## 9. 模型、权限、命令与媒体
 
+命令目录 GET 使用独立的被动读取路径，不申请 Spool 原生会话租约，也不占用 Runner 执行槽。读取 Skills 前后核验当前授权、来源 home／Host generation、原生 session、工作目录、root 身份、格式与归档状态；普通历史游标前进、运行、队列和待审批不阻断读取。控制命令与配置写入继续执行原有独占和空闲检查。服务端以 command_catalog_while_busy=true 发布此能力；Desktop／Web/PWA 和 Android 对旧服务端继续延后读取，空闲后自动刷新。
+
 - 新版从 `models/catalog` 读取 provider 分组、模型、默认值及 reasoning efforts，旧版使用档案指定的旧接口。保留实际 provider／model／effort ID，不硬编码 `off/low/high/max`，不复用其他 Agent 的默认值。
 - `models/initializeDefaultModel` 会修改默认值，不用于发现。消息发送或会话准备时将所选模型应用到当前 session，等待确认并回读权威值；模型变化后重新验证 effort 和图片能力。
 - 模型与思考等级采用与 Codex／Claude 一致的本地选择流程：新草稿和已连接 chat 都先更新本地配置，普通消息／语音发送或会话准备时通过非空 `config_options` 一次应用，不因每次选择立即 POST `/agent/config`。权限设置保留独立保存语义，摘要与菜单始终展示当前 session 的已确认权限，不因目标模型目录刷新或失败回退到默认值。底部按钮按“模型名 · 实际思考等级”自然测宽，沿用共享窄屏规则；浮层在展开时定位，不随摘要长短移动。

@@ -204,6 +204,7 @@ type dshCommandsFixture struct {
 	listFailure        bool
 	listWait           <-chan struct{}
 	skillFailure       bool
+	afterSkills        func()
 	businessError      bool
 	wrongLog           bool
 	noLogs             bool
@@ -311,6 +312,9 @@ func (m *dshCommandsFixture) serve(w http.ResponseWriter, r *http.Request) {
 			bad()
 		}
 		value = map[string]any{"skills": m.skills}
+		if m.afterSkills != nil {
+			m.afterSkills()
+		}
 	case "session/state":
 		active := !m.cold[id]
 		for _, open := range m.f.opens {
@@ -723,8 +727,8 @@ func TestDSHCommandsQueuedUserAndUnknownItemsRemainBusy(t *testing.T) {
 			f, r := newDSHCommandsFixture(t)
 			f.queueOverride = json.RawMessage(test.queue)
 			q := dshMetadataRequest(f.f)
-			if _, _, err := r.Commands(t.Context(), q); err == nil {
-				t.Fatal("待执行或未知队列项不能通过目录检查")
+			if _, _, err := r.Commands(t.Context(), q); err != nil {
+				t.Fatal("只读目录不应依赖队列空闲", err)
 			}
 			if _, err := r.Command(t.Context(), q, "/plan"); err == nil {
 				t.Fatal("待执行或未知队列项不能执行控制命令")
@@ -919,8 +923,10 @@ func TestDSHCommandsSourceAndIdleBoundaries(t *testing.T) {
 			case "revoked":
 				q.BeforeTranscript = func(context.Context) error { return errors.New("control revoked") }
 			}
-			if _, _, err := r.Commands(context.Background(), q); err == nil {
-				t.Fatal("directory accepted invalid source")
+			_, _, err := r.Commands(context.Background(), q)
+			readable := boundary == "queue" || boundary == "pending" || boundary == "running" || boundary == "unknown-state"
+			if readable && err != nil || !readable && err == nil {
+				t.Fatalf("directory source boundary %s: %v", boundary, err)
 			}
 			if _, err := r.Command(context.Background(), q, "/plan"); err == nil {
 				t.Fatal("control accepted invalid source")

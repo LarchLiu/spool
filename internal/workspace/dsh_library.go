@@ -61,18 +61,19 @@ func dshAgentStateForClient(r *http.Request, state *chatmodel.AgentState) *chatm
 // HTTP (streamable-http) and stdio are supported; SSE remains explicitly false.
 func dshSessionCapabilitiesFor(bridgeEnabled bool) chatmodel.AgentCapabilities {
 	caps := chatmodel.AgentCapabilities{
-		Steering:      true,
-		Config:        true,
-		ConfigCatalog: true,
-		Resume:        true,
-		Rename:        true,
-		Archive:       true,
-		Media:         true,
-		Fork:          true,
-		ForkFromReply: true,
-		HistoryBind:   true,
-		Commands:      true,
-		NativeSkills:  true,
+		Steering:                true,
+		Config:                  true,
+		ConfigCatalog:           true,
+		Resume:                  true,
+		Rename:                  true,
+		Archive:                 true,
+		Media:                   true,
+		Fork:                    true,
+		ForkFromReply:           true,
+		HistoryBind:             true,
+		Commands:                true,
+		NativeSkills:            true,
+		CommandCatalogWhileBusy: true,
 	}
 	if bridgeEnabled {
 		caps.MCP = true

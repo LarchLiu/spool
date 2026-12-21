@@ -363,7 +363,7 @@ func (r *DSHRunner) Snapshot(id string) *chatmodel.AgentState {
 	return state
 }
 func dshCapabilities() chatmodel.AgentCapabilities {
-	return chatmodel.AgentCapabilities{Steering: true, Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Archive: true, Commands: true, NativeSkills: true}
+	return chatmodel.AgentCapabilities{Steering: true, Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Archive: true, Commands: true, NativeSkills: true, CommandCatalogWhileBusy: true}
 }
 func (r *DSHRunner) capabilitiesLocked() chatmodel.AgentCapabilities {
 	caps := dshCapabilities()

@@ -1956,12 +1956,15 @@ function App() {
     if (!preparingOperation.executionPath) preparingOperation.executionPath = dshExecutionPath;
     if (!preparingOperation.source) preparingOperation.source = chat?.native_history?.source_id;
   }
-  const useDSHCommandCatalog = backend === "deepseek-harness" && !!chatID && chat?.id === chatID && !!chat.native_history?.source_id && canReadDSHCommands(chat, backend, dshCapabilities);
+  const currentChat = chatID && chat?.id === chatID ? chat : null;
+  const useDSHCommandCatalog = backend === "deepseek-harness" && !!currentChat && !!currentChat.native_history?.source_id && canReadDSHCommands(currentChat, backend, dshCapabilities);
+  const dshDirectoryPaused = backend === "deepseek-harness" && dshCapabilities?.command_catalog_while_busy !== true && !!currentChat && (currentChat.status === "running" || hasRunningTurn(currentChat) ||
+    !!currentChat.queued_messages?.length || chatHasPendingApproval(currentChat) || !!commandOperation || compactBusy);
   const dshCommands = useDSHCommands(JSON.stringify([draftKey, serverSelection, desktopSelection, backend, agentComposerScope(chatID),
     selectedAgent?.version, selectedAgent?.config_revision, sessionWorkspace.selection?.latest.path,
     dshCapabilities?.commands, dshCapabilities?.native_skills, dshAdvertisedLibraryKey, dshNegotiatedLibraryKey]), project, chatID,
     !!user && composerWritable && selectedAvailable && !remote.target && !dshPreparing && useDSHCommandCatalog,
-    dshCommandsRefreshKey(chat));
+    dshCommandsRefreshKey(chat), dshDirectoryPaused);
   useEffect(() => {
     if (!useDSHCommandCatalog || !user || !composerWritable || !selectedAvailable || remote.target || dshPreparing ||
       activeAgentState?.status !== "ready" || !selectedAgent?.capabilities || dshAdvertisedLibraryKey === dshNegotiatedLibraryKey) return;
@@ -1992,14 +1995,14 @@ function App() {
     chat.agent_state?.connected !== true || chat.agent_state.status !== "ready" || !!dshPrepareError || dshCommands.catalog?.commands_ready === false);
   const nativeDSHCommands = useMemo(() => chat?.native_history?.source_id ? dshCatalogCommands(dshCommands.catalog, dshCapabilities) : [],
     [dshCommands.catalog, dshCapabilities, chat?.native_history?.source_id]);
-  const libraryCaps = libraryCapabilities(chat?.agent_state, selectedAgent);
-  const libraryMCPCapable = libraryMCPAvailable(backend, chat?.agent_state, selectedAgent);
+  const libraryCaps = libraryCapabilities(currentChat?.agent_state, selectedAgent);
+  const libraryMCPCapable = libraryMCPAvailable(backend, currentChat?.agent_state, selectedAgent);
   const librarySkillsSupported = supportsAgentConfig(backend) && libraryCaps?.library_skills === true;
   // 已准备好的 DSH 会话共用 dshCommands 的唯一 /permissions 请求，避免并发争抢原生会话租约。
   const dshLibraryFallbackEligible = backend !== "deepseek-harness" || (!useDSHCommandCatalog && !dshPreparing && (!chatID || (chat?.id === chatID && canReadDSHCommands(chat, backend, dshCapabilities))));
   const agentLibrary = useAgentLibrary(JSON.stringify([draftKey, serverSelection, backend,
     dshLibraryCapabilitiesKey(libraryCaps), backend === "deepseek-harness" ? dshAdvertisedLibraryKey : undefined]), project, chatID, backend,
-    !!user && composerWritable && selectedAvailable && !remote.target && supportsAgentConfig(backend) && (libraryMCPCapable || librarySkillsSupported) && dshLibraryFallbackEligible);
+    !!user && composerWritable && selectedAvailable && !remote.target && supportsAgentConfig(backend) && (libraryMCPCapable || librarySkillsSupported) && dshLibraryFallbackEligible, dshDirectoryPaused);
   const activeLibrarySource = useDSHCommandCatalog ? dshCommands : agentLibrary;
   const libraryCatalog = useMemo(() => libraryMCPCapable ? libraryMCPTransportCatalog(
     supportsAgentConfig(backend) ? activeLibrarySource.catalog?.library : permissions.catalog?.library, backend, t("This MCP transport is not supported by this agent"), libraryCaps) : undefined,
@@ -4017,7 +4020,7 @@ function App() {
         {user && chat?.id === chatID && canReadDSHSubagents(chat) && <DSHSubagentsPanel
           key={JSON.stringify([user.id, serverSelection, desktopSelection, chat.id, chat.project_id, chat.native_history?.source_id, chat.native_session_id])}
           chat={chat} writable={composerWritable && chat.can_control === true && !remote.target} t={t} />}
-        {supportsAgentConfig(backend) && activeLibrarySource.error && <div role="alert" className="native-history-notice">{useDSHCommandCatalog ? t("Could not load agent commands. Please retry.") : activeLibrarySource.error}<button onClick={activeLibrarySource.retry}>{t("Retry")}</button></div>}
+        {supportsAgentConfig(backend) && activeLibrarySource.error && <div role="alert" className="native-history-notice">{useDSHCommandCatalog ? t("Could not load agent commands. Please retry.") : activeLibrarySource.error === "Invalid Agent Library catalog" || activeLibrarySource.error === "DeepSeek Harness Library resources are unavailable" || activeLibrarySource.error === "Could not load agent settings" ? t(activeLibrarySource.error) : activeLibrarySource.error}<button onClick={activeLibrarySource.retry}>{t("Retry")}</button></div>}
         {serverStart ? (
           <DesktopServerWelcome t={t} name={desktopServerName} state={desktopConnectionState} onConnect={connectServer} />
         ) : <>

@@ -18,7 +18,7 @@ func TestDSHCommandDiscoveryDiagnostics(t *testing.T) {
 			q := dshMetadataRequest(f.f)
 			switch scenario {
 			case "source":
-				f.metadata.missingState = true
+				f.metadata.cwd[q.NativeSessionID] = t.TempDir()
 			case "skills":
 				f.skills[0].ModelInvocable = nil
 			case "private-error":
@@ -63,6 +63,19 @@ func TestDSHCommandDiscoveryReasonProtectsDynamicErrors(t *testing.T) {
 	} {
 		if reason := dshCommandDiscoveryReason(input); strings.Contains(reason, "fixture-private") || strings.Contains(reason, "/private/home") {
 			t.Fatalf("动态上游错误未脱敏: %s", reason)
+		}
+	}
+	for _, fixed := range []string{
+		"invalid DSH chat",
+		"invalid DSH session ID",
+		"DSH command directory does not accept input",
+		"DSH command source differs from the authorized chat",
+		"DSH command source binding changed",
+		"DSH command directory is unavailable",
+		"DSH command directory has invalid or conflicting names",
+	} {
+		if reason := dshCommandDiscoveryReason(dshCommandSourceError(errors.New(fixed))); reason != fixed {
+			t.Fatalf("固定诊断错误被降级: got=%q want=%q", reason, fixed)
 		}
 	}
 }

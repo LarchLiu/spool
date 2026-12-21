@@ -31,20 +31,24 @@ test("已连接 DSH 自动发现 slash，目录临时占用自动恢复，真实
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
-  for (const scenario of ["missing", "empty", "failed", "legacy", "read-error", "busy", "reconnect", ...Object.keys(localized)]) await context.test(scenario, async check => {
+  for (const scenario of ["missing", "empty", "failed", "legacy", "read-error", "busy", "reconnect",
+    "running-return", "running-cached", "running-no-source", "running-live", "running-live-error", "running-live-command-error", ...Object.keys(localized)]) await context.test(scenario, async check => {
     const labels = localized[scenario];
+    const running = scenario.startsWith("running-");
+    const capabilities = { ...caps, ...(scenario === "running-no-source" || scenario === "running-live-error" ? { library_mcp: true, library_skills: true } : {}),
+      ...(scenario.startsWith("running-live") ? { command_catalog_while_busy: true } : {}) };
     const page = await browser.newPage({ locale: labels ? scenario : "en" });
     page.setDefaultTimeout(6000);
     check.after(() => page.close());
     const writes = [], errors = [];
-    let discovered = !!labels || scenario === "empty" || scenario === "read-error" || scenario === "busy", identityFails = false, directoryReads = 0, identityReads = 0;
+    let discovered = running || !!labels || scenario === "empty" || scenario === "read-error" || scenario === "busy", identityFails = false, directoryReads = 0, identityReads = 0;
     let identityGate, identityStarted, directoryGate, directoryStarted;
     check.after(() => {
       identityGate?.resolve(); identityStarted?.resolve();
       directoryGate?.resolve(); directoryStarted?.resolve();
     });
-    const state = { status: "ready", connected: true, capabilities: caps, config_options: options };
-    if (scenario === "reconnect") await page.addInitScript(() => {
+    const state = { status: "ready", connected: true, capabilities, config_options: options };
+    if (scenario === "reconnect" || running) await page.addInitScript(() => {
       const Original = window.EventSource;
       window.chatSources = [];
       window.EventSource = class extends Original {
@@ -53,9 +57,10 @@ test("已连接 DSH 自动发现 slash，目录临时占用自动恢复，真实
       window.injectChat = chat => window.chatSources.filter(source => source.url.includes("/chats/chat/events"))
         .forEach(source => source.dispatchEvent(new MessageEvent("snapshot", { data: JSON.stringify(chat) })));
     });
-    const chat = { id: "chat", project_id: "project", backend, title: "Discovery", status: "ready", updated_at: 1,
+    const chat = { id: "chat", project_id: "project", backend, title: "Discovery", status: running && scenario !== "running-cached" ? "running" : "ready", updated_at: 1,
       origin_kind: "user", can_control: true, can_edit: true, turns: [], transcript: { parts: [] }, agent_state: state,
       native_history: { source_id: "native", status: "available", version: "v1" } };
+    if (scenario === "running-no-source" || scenario === "running-live-error") delete chat.native_history;
     page.on("pageerror", error => errors.push(error.message));
     await page.routeWebSocket("**/api/events?*", () => {});
     await page.route("**/api/**", async route => {
@@ -74,7 +79,7 @@ test("已连接 DSH 自动发现 slash，目录临时占用自动恢复，真实
       else if (path === "/api/version") value = { version: "test" };
       else if (path === "/api/me") value = { user: { id: "owner", nickname: "Owner" }, csrf: "fixture" };
       else if (path === "/api/navigation") value = { projects: [{ id: "project", name: "Project" }], chats: [chat], sidebar: {} };
-      else if (path === "/api/agents") value = [{ backend, enabled: true, installed: true, version: "test", capabilities: caps, catalog: { models: [] } }];
+      else if (path === "/api/agents") value = [{ backend, enabled: true, installed: true, version: "test", capabilities, catalog: { models: [] } }];
       else if (path === "/api/profiles") value = { revision: 1, people: [] };
       else if (path === "/api/agents/config") value = { source: "confirmed", scope: "source", config_options: options };
       else if (path === "/api/chats/chat") {
@@ -86,6 +91,10 @@ test("已连接 DSH 自动发现 slash，目录临时占用自动恢复，真实
         }
         value = chat;
       } else if (path === "/api/permissions") {
+        if (scenario === "running-live-error" || scenario === "running-live-command-error") {
+          directoryReads++;
+          return route.fulfill({ status: 503, json: { error: "Permission discovery is unavailable", code: "permission_discovery_unavailable" } });
+        }
         if (++directoryReads === 1) {
           if (scenario === "read-error") return route.fulfill({ status: 503, json: { error: "Directory unavailable" } });
           if (scenario === "busy") return route.fulfill({ status: 409, json: { error: "Native session busy", code: "dsh_session_busy" } });
@@ -107,7 +116,41 @@ test("已连接 DSH 自动发现 slash，目录临时占用自动恢复，真实
     const editor = page.locator("#chat-message");
     await editor.fill("/");
     const menu = page.getByRole("listbox", { name: labels?.menu || "Chat commands", exact: true });
-    if (labels) {
+    if (scenario === "running-live-error" || scenario === "running-live-command-error") {
+      const expectedError = scenario === "running-live-error"
+        ? "DeepSeek Harness Library resources are unavailable"
+        : "Could not load agent commands. Please retry.";
+      await page.locator('.native-history-notice[role="alert"]').filter({ hasText: expectedError }).waitFor();
+      assert.equal(await page.getByText("Permission discovery is unavailable", { exact: true }).count(), 0);
+      assert.deepEqual(writes, []);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (running) {
+      if (scenario === "running-cached") {
+        await menu.locator('[data-command="plan"]').waitFor();
+        chat.status = "running"; chat.updated_at++;
+        await page.evaluate(chat => window.injectChat(chat), chat);
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await menu.locator('[data-command="plan"]').count(), 1, "运行中保留同来源的已加载目录");
+      }
+      const before = directoryReads;
+      // 重载丢失客户端目录，与切走再切回需要重新读取目录的情况相同。
+      await page.reload();
+      await editor.fill("/");
+      if (scenario === "running-live") await menu.locator('[data-command="plan"]').waitFor();
+      await page.waitForTimeout(250);
+      if (scenario === "running-live") assert.ok(directoryReads > before, "新服务端运行中重新进入会话直接读取目录");
+      else assert.equal(directoryReads, before, "旧服务端运行中重新进入会话延后读取目录");
+      assert.equal(await menu.getByRole("option", { name: "Retry", exact: true }).count(), 0);
+      assert.equal(await page.locator(".native-history-notice[role=alert]").count(), 0);
+      chat.status = "ready"; chat.updated_at++;
+      chat.native_history = { source_id: "native", status: "available", version: "v1" };
+      await page.evaluate(chat => window.injectChat(chat), chat);
+      await menu.locator('[data-command="plan"]').waitFor();
+      assert.ok(directoryReads > before, "空闲后自动只读刷新目录");
+      assert.deepEqual(writes, [], "切换会话与恢复目录不重放准备或消息");
+    } else if (labels) {
       const permissionRow = menu.locator('[data-command="permission"]');
       const feedbackRow = menu.locator('[data-command="feedback"]');
       await permissionRow.waitFor();

@@ -256,26 +256,27 @@ export function dshResultNotices(results: CommandResult[] | undefined, t: Transl
 }
 
 // 原生目录独立于 Library，只读请求不准备或恢复 Agent。
-export function useDSHCommands(key: string, projectID: string, chatID: string, enabled: boolean, refreshKey: string) {
+export function useDSHCommands(key: string, projectID: string, chatID: string, enabled: boolean, refreshKey: string, paused = false) {
   const [state, setState] = useState<{ key: string; catalog?: PermissionCatalog; loading: boolean; error?: string }>({ key: "", loading: false });
   const [revision, setRevision] = useState(0);
   const current = useRef(key);
   current.current = key;
   useEffect(() => {
-    if (!enabled || !projectID || !chatID) return;
+    // 兼容仍要求空闲的旧服务端；暂停时保留同作用域目录。
+    if (!enabled || paused || !projectID || !chatID) return;
     const controller = new AbortController();
-    setState({ key, loading: true });
+    setState(previous => ({ key, catalog: previous.key === key ? previous.catalog : undefined, loading: true }));
     void readDSHCommands(projectID, chatID, controller.signal, () => current.current === key,
       catalog => setState({ key, catalog, loading: false })).catch(error => {
         if (!controller.signal.aborted && current.current === key)
           setState({ key, loading: false, error: error.message });
       });
     return () => controller.abort();
-  }, [key, projectID, chatID, enabled, refreshKey, revision]);
+  }, [key, projectID, chatID, enabled, refreshKey, revision, paused]);
   return {
     catalog: enabled && state.key === key ? state.catalog : undefined,
-    loading: enabled && state.key === key && state.loading,
-    error: enabled && state.key === key ? state.error : undefined,
+    loading: enabled && !paused && state.key === key && state.loading,
+    error: enabled && !paused && state.key === key ? state.error : undefined,
     retry: () => setRevision(value => value + 1),
   };
 }

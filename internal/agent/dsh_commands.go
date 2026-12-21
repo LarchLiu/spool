@@ -159,9 +159,36 @@ func (r *DSHRunner) forgetCommands(id string) {
 	r.mu.Unlock()
 }
 
+func (r *DSHRunner) forgetCommandsIfScope(scope dshCommandScope) {
+	r.mu.Lock()
+	if entry, ok := r.commandCatalog[scope.chat]; ok && entry.scope == scope {
+		delete(r.commandCatalog, scope.chat)
+	}
+	r.mu.Unlock()
+}
+
+func (r *DSHRunner) commandBindingValidLocked(chatID, nativeID string) bool {
+	chat := r.chats[chatID]
+	if chat != nil && chat.session != "" && chat.session != nativeID {
+		return false
+	}
+	if owner := r.sessions[nativeID]; owner != "" && owner != chatID {
+		return false
+	}
+	return true
+}
+
 func (r *DSHRunner) cachedCommands(scope dshCommandScope) []dshCommandDescriptor {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !r.commandBindingValidLocked(scope.chat, scope.native) ||
+		r.closed || scope.host == nil || r.host != scope.host || scope.host.client != scope.client ||
+		scope.client == nil || scope.client.ctx.Err() != nil {
+		if entry, ok := r.commandCatalog[scope.chat]; ok && entry.scope == scope {
+			delete(r.commandCatalog, scope.chat)
+		}
+		return nil
+	}
 	entry, ok := r.commandCatalog[scope.chat]
 	if !ok || entry.scope != scope {
 		delete(r.commandCatalog, scope.chat)
@@ -493,31 +520,107 @@ func (r *DSHRunner) Commands(ctx context.Context, q AgentRequest) (_ []chatmodel
 		r.forgetCommands(q.ChatID)
 		return []chatmodel.SlashCommand{}, false, nil
 	}
+	if !validDSHID(q.NativeSessionID) {
+		return nil, false, dshCommandSourceError(errors.New("invalid DSH session ID"))
+	}
 	stage = "source_session"
-	lease, err := r.directorySession(ctx, q)
+	cwd, err := WorkingDirectory(q.WorkingDirectory)
+	if err != nil {
+		return nil, false, dshCommandSourceError(err)
+	}
+	h, release, err := r.acquire(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	defer lease.release()
-	stage = "skills_list"
-	skills, err := dshReadSkills(lease.ctx, lease.host.client, q.NativeSessionID)
+	defer release()
+	scope, err := r.commandScope(q, h)
 	if err != nil {
-		r.forgetCommands(q.ChatID)
+		return nil, false, dshCommandSourceError(err)
+	}
+	checkHostLocked := r.metadataHostCheckLocked(h)
+	checkHost := func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		r.mu.Lock()
+		err := checkHostLocked()
+		r.mu.Unlock()
+		return err
+	}
+	invalidateIfDeterministic := func(err error) {
+		readErr := dshCommandReadFailure(err)
+		if errors.Is(readErr, ErrDSHCommandCatalogInvalid) || errors.Is(readErr, ErrDSHCommandSourceRejected) {
+			r.forgetCommandsIfScope(scope)
+		}
+	}
+	// 目录不占用执行槽，也不绑定、激活或恢复会话。前后只核验来源与授权；
+	// 历史游标前进、排队输入和审批不改变只读目录的归属。
+	check := func() error {
+		if err := q.checkBeforeTranscript(ctx); err != nil {
+			return err
+		}
+		if err := checkHost(ctx); err != nil {
+			return err
+		}
+		r.mu.Lock()
+		valid := r.commandBindingValidLocked(q.ChatID, q.NativeSessionID)
+		r.mu.Unlock()
+		if !valid {
+			return dshCommandSourceError(errors.New("DSH command source differs from the authorized chat"))
+		}
+		if _, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false); err != nil {
+			return err
+		}
+		if err := q.checkBeforeTranscript(ctx); err != nil {
+			return err
+		}
+		return checkHost(ctx)
+	}
+	if err := check(); err != nil {
+		invalidateIfDeterministic(err)
+		return nil, false, err
+	}
+	stage = "skills_list"
+	skills, err := dshReadSkills(ctx, h.client, q.NativeSessionID)
+	if err != nil {
+		invalidateIfDeterministic(err)
 		return nil, false, err
 	}
 	stage = "source_recheck"
-	if err := lease.check(lease.ctx, true); err != nil {
-		r.forgetCommands(q.ChatID)
+	if err := check(); err != nil {
+		invalidateIfDeterministic(err)
 		return nil, false, err
 	}
 	stage = "command_scope"
-	scope, err := r.commandScope(q, lease.host)
-	if err != nil {
+	// rc.3 的 commands/list 会恢复 Agent，active 预检无法阻止原生客户端随后停用。
+	// GET 只读取作用域匹配的缓存，并在同一临界区核验 host generation 与会话绑定。
+	r.mu.Lock()
+	var descriptors []dshCommandDescriptor
+	if err := checkHostLocked(); err != nil {
+		r.mu.Unlock()
 		return nil, false, err
 	}
-	// rc.3 的 commands/list 会恢复 Agent，active 预检无法阻止原生客户端随后停用。
-	// GET 只读取作用域匹配的缓存，缓存缺失须由显式准备或命令执行重新发现。
-	descriptors := r.cachedCommands(scope)
+	if !r.commandBindingValidLocked(scope.chat, scope.native) {
+		if entry, ok := r.commandCatalog[scope.chat]; ok && entry.scope == scope {
+			delete(r.commandCatalog, scope.chat)
+		}
+		r.mu.Unlock()
+		return nil, false, dshCommandSourceError(errors.New("DSH command source differs from the authorized chat"))
+	}
+	if entry, ok := r.commandCatalog[scope.chat]; ok {
+		if entry.scope == scope {
+			r.commandClock++
+			entry.used = r.commandClock
+			r.commandCatalog[scope.chat] = entry
+			descriptors = append([]dshCommandDescriptor{}, entry.descriptors...)
+		} else {
+			delete(r.commandCatalog, scope.chat)
+		}
+	}
+	r.mu.Unlock()
+	if err := q.checkBeforeTranscript(ctx); err != nil {
+		return nil, false, err
+	}
 	return dshDirectory(descriptors, skills), descriptors != nil, nil
 }
 

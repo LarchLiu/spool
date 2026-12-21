@@ -29,7 +29,14 @@ func dshCommandDiscoveryReason(err error) string {
 	}
 	// 完整匹配本地固定错误，不能以 DSH 前缀放行动态错误文本。
 	switch err.Error() {
-	case "DSH command idle state is unknown",
+	case "invalid DSH chat",
+		"invalid DSH session ID",
+		"DSH command directory does not accept input",
+		"DSH command source differs from the authorized chat",
+		"DSH command source binding changed",
+		"DSH command directory is unavailable",
+		"DSH command directory has invalid or conflicting names",
+		"DSH command idle state is unknown",
 		"DSH command directory source history changed",
 		"DSH session already has pending work",
 		"DSH chat is busy",
