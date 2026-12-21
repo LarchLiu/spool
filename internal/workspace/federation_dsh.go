@@ -18,29 +18,95 @@ const (
 	federationDynamicAgentsPage = "agents-dynamic-page"
 	federationDSHDelegate       = "delegate-dsh"
 	federationDSHRecover        = "delegate-dsh-recover"
+	federationACPCapability     = "acp-delegation"
+	federationACPAgents         = "agents-acp"
+	federationACPAgentsPage     = "agents-acp-page"
+	federationACPDelegate       = "delegate-acp"
+	federationACPRecover        = "delegate-acp-recover"
 )
 
 var errRemoteDSHUnsupported = errors.New("Remote server does not support DeepSeek Harness delegation")
+var errRemoteACPUnsupported = errors.New("Remote server does not support Antigravity delegation")
 
-type federationDSHCapabilities struct {
+type federationDelegationCapabilities struct {
 	DynamicConfig      bool `json:"dynamic_config"`
 	Delegation         bool `json:"delegation"`
 	ConfigDependencies bool `json:"config_dependencies"`
 }
 
-type federationDSHSupport struct {
-	Backend        chatmodel.Backend         `json:"backend"`
-	SchemaVersion  int                       `json:"schema_version"`
-	Capabilities   federationDSHCapabilities `json:"capabilities"`
-	PeerGeneration string                    `json:"peer_generation"`
+type federationDelegationSupport struct {
+	Backend        chatmodel.Backend                `json:"backend"`
+	SchemaVersion  int                              `json:"schema_version"`
+	Capabilities   federationDelegationCapabilities `json:"capabilities"`
+	PeerGeneration string                           `json:"peer_generation"`
 }
 
-func dshFederationSupport(generation string) federationDSHSupport {
-	return federationDSHSupport{chatmodel.BackendDSH, 1, federationDSHCapabilities{true, true, true}, generation}
+func federationDelegationSupportFor(backend chatmodel.Backend, generation string) federationDelegationSupport {
+	return federationDelegationSupport{backend, 1, federationDelegationCapabilities{true, true, true}, generation}
 }
 
-func validDSHFederationSupport(s federationDSHSupport) bool {
-	return s.Backend == chatmodel.BackendDSH && s.SchemaVersion == 1 && s.Capabilities == (federationDSHCapabilities{true, true, true})
+func validFederationDelegationSupport(backend chatmodel.Backend, s federationDelegationSupport) bool {
+	return s.Backend == backend && s.SchemaVersion == 1 && s.Capabilities == (federationDelegationCapabilities{true, true, true})
+}
+
+// dynamicDelegationBackend reports the dynamic-configuration Agent family that
+// owns an operation. Empty means the operation is not dynamic-delegated.
+func dynamicDelegationBackend(operation string, backend chatmodel.Backend) chatmodel.Backend {
+	switch operation {
+	case federationDSHCapability, federationDynamicAgents, federationDynamicAgentsPage, federationDSHDelegate, federationDSHRecover:
+		return chatmodel.BackendDSH
+	case federationACPCapability, federationACPAgents, federationACPAgentsPage, federationACPDelegate, federationACPRecover:
+		return chatmodel.BackendAntigravity
+	case "config":
+		if isDynamicDelegationBackend(backend) {
+			return backend
+		}
+	}
+	return ""
+}
+
+func isDynamicDelegationBackend(backend chatmodel.Backend) bool {
+	return backend == chatmodel.BackendDSH || backend == chatmodel.BackendAntigravity
+}
+
+func isACPFederationDelegation(operation string) bool {
+	return operation == federationACPDelegate || operation == federationACPRecover
+}
+
+func isDynamicFederationDelegation(operation string) bool {
+	return isDSHFederationDelegation(operation) || isACPFederationDelegation(operation)
+}
+
+func dynamicDelegationCapability(backend chatmodel.Backend) string {
+	if backend == chatmodel.BackendDSH {
+		return federationDSHCapability
+	}
+	return federationACPCapability
+}
+
+func dynamicDelegationRecovery(backend chatmodel.Backend) string {
+	if backend == chatmodel.BackendAntigravity {
+		return federationACPRecover
+	}
+	return federationDSHRecover
+}
+
+func dynamicDelegationName(backend chatmodel.Backend) string {
+	if backend == chatmodel.BackendAntigravity {
+		return "Antigravity"
+	}
+	return "DeepSeek Harness"
+}
+
+func (a *App) delegationDynamicCatalog(ctx context.Context, user, parent, peer, subject string, request federationAgentPayload) (federationDelegationCatalog, error) {
+	switch request.Backend {
+	case chatmodel.BackendDSH:
+		return a.delegationDSHCatalog(ctx, user, parent, peer, subject, request)
+	case chatmodel.BackendAntigravity:
+		return a.acpDelegationCatalog(ctx, user, parent, peer, subject, request)
+	default:
+		return federationDelegationCatalog{}, errors.New("Agent configuration access denied")
+	}
 }
 
 // 目录、配置目录与准入共用此检查；预检验证实际原生安装和自有回合清理能力，
@@ -239,15 +305,15 @@ func (a *App) checkDSHDelegationContinuation(chat, permission string) error {
 	return nil
 }
 
-type federationDSHConfigCatalog struct {
+type federationDelegationCatalog struct {
 	agentConfigCatalog
-	Dependencies   chatmodel.AgentConfigSettings `json:"dependencies"`
-	Capabilities   federationDSHCapabilities     `json:"capabilities"`
-	PeerGeneration string                        `json:"peer_generation"`
+	Dependencies   chatmodel.AgentConfigSettings    `json:"dependencies"`
+	Capabilities   federationDelegationCapabilities `json:"capabilities"`
+	PeerGeneration string                           `json:"peer_generation"`
 }
 
-func (a *App) delegationDSHCatalog(ctx context.Context, user, parent, peer, subject string, request federationAgentPayload) (federationDSHConfigCatalog, error) {
-	var result federationDSHConfigCatalog
+func (a *App) delegationDSHCatalog(ctx context.Context, user, parent, peer, subject string, request federationAgentPayload) (federationDelegationCatalog, error) {
+	var result federationDelegationCatalog
 	if request.Backend != chatmodel.BackendDSH || !a.store.CanAccessProject(user, request.Project) {
 		return result, errors.New("Agent configuration access denied")
 	}
@@ -350,29 +416,35 @@ func (a *App) delegationDSHCatalog(ctx context.Context, user, parent, peer, subj
 	if result.Dependencies == nil {
 		result.Dependencies = chatmodel.AgentConfigSettings{}
 	}
-	result.Capabilities = dshFederationSupport("").Capabilities
+	result.Capabilities = federationDelegationSupportFor(chatmodel.BackendDSH, "").Capabilities
 	return result, nil
 }
 
-func (a *App) probeRemoteDSH(ctx context.Context, identity authIdentity, peer FederationPeer, authorize func() error) (federationDSHSupport, error) {
-	var result federationDSHSupport
+// probeRemoteDynamicDelegation negotiates the exact dynamic-configuration
+// Agent family. An old peer's explicit unknown-operation reply maps to the
+// corresponding unsupported error; no other backend is used as a fallback.
+func (a *App) probeRemoteDynamicDelegation(ctx context.Context, identity authIdentity, peer FederationPeer, backend chatmodel.Backend, authorize func() error) (federationDelegationSupport, error) {
+	var result federationDelegationSupport
 	ticket, err := a.store.federationIssue(identity, peer.ID)
 	if err != nil {
 		return result, err
 	}
-	probe := federationAgentPayload{Operation: federationDSHCapability}
+	probe := federationAgentPayload{Operation: dynamicDelegationCapability(backend)}
 	answer, err := a.federationSendAuthorized(ctx, peer, federationMessage{Action: federationAgentAction, Value: ticket, Agent: &probe}, authorize)
 	if err != nil {
-		return result, fmt.Errorf("Could not verify DeepSeek Harness delegation support: %w", err)
+		return result, fmt.Errorf("Could not verify dynamic agent delegation support: %w", err)
 	}
 	if answer.Agent.Error == federationUnknownOperation && len(answer.Agent.Result) == 0 {
+		if backend == chatmodel.BackendAntigravity {
+			return result, errRemoteACPUnsupported
+		}
 		return result, errRemoteDSHUnsupported
 	}
 	if answer.Agent.Error != "" {
 		return result, errors.New(answer.Agent.Error)
 	}
-	if json.Unmarshal(answer.Agent.Result, &result) != nil || !validDSHFederationSupport(result) {
-		return result, errors.New("Invalid DeepSeek Harness capability response")
+	if json.Unmarshal(answer.Agent.Result, &result) != nil || !validFederationDelegationSupport(backend, result) {
+		return result, errors.New("Invalid dynamic agent capability response")
 	}
 	if err := authorize(); err != nil {
 		return result, err

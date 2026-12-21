@@ -28,7 +28,7 @@ public class MainActivityRemoteAgentsTest {
     private static String envelope(int status, Object value) { return json("status", status, "body", value.toString()).toString(); }
     private static JSONArray targets() { return new JSONArray().put(json("id", "server-b", "name", "Trusted B")); }
     private static final class Fixture {
-        boolean trusted = true, failDelegate, projectWritable = true, bothAgents, historyOnly, revokeLocal, callsUnavailable, dynamic, configUnavailable, changedGeneration;
+        boolean trusted = true, failDelegate, projectWritable = true, bothAgents, historyOnly, revokeLocal, callsUnavailable, dynamic, acp, configUnavailable, changedGeneration, codexDisabled, leakACPInDynamic, acpUnavailableDefaultOnly;
         JSONObject task, localTask, localReceipt, remoteReceipt;
         String remoteMessage = "";
         int delegatedTurns;
@@ -65,20 +65,39 @@ public class MainActivityRemoteAgentsTest {
                         return dynamic ? envelope(200, json("backend", "deepseek-harness", "schema_version", 1, "peer_generation", "peer-one", "capabilities", dynamicCapabilities()))
                                 : envelope(400, json("error", "Unsupported operation"));
                     case "agents-dynamic":
-                        return envelope(200, new JSONArray().put(json("backend", "deepseek-harness", "enabled", true, "installed", true,
-                                "capabilities", json("config_catalog", true), "catalog", json("models", new JSONArray()))));
+                        JSONArray dynamicAgents = new JSONArray().put(json("backend", "deepseek-harness", "enabled", true, "installed", true,
+                                "capabilities", json("config_catalog", true), "catalog", json("models", new JSONArray())));
+                        if (leakACPInDynamic) dynamicAgents.put(json("backend", "acp:antigravity", "enabled", true, "installed", true,
+                                "capabilities", json("config_catalog", true), "catalog", json("models", new JSONArray())));
+                        return envelope(200, dynamicAgents);
+                    case "acp-delegation":
+                        return acp ? envelope(200, json("backend", "acp:antigravity", "schema_version", 1, "peer_generation", "peer-one", "capabilities", dynamicCapabilities()))
+                                : envelope(400, json("error", "Unsupported operation"));
+                    case "agents-acp":
+                        return acp ? envelope(200, new JSONArray().put(json("backend", "acp:antigravity", "enabled", true, "installed", true,
+                                "capabilities", json("config_catalog", true), "catalog", json("models", new JSONArray()))))
+                                : envelope(400, json("error", "Unsupported operation"));
                     case "config":
                         if (configUnavailable) return envelope(404, json("error", "Remote configuration unavailable"));
                         JSONObject choices = input.optJSONObject("config_options");
+                        if ("acp:antigravity".equals(input.optString("agent")) && acpUnavailableDefaultOnly) {
+                            return envelope(200, json("source", "unavailable", "scope", "acp-empty", "config_options", new JSONArray(),
+                                    "dependencies", choices == null ? new JSONObject() : choices, "capabilities", dynamicCapabilities(), "peer_generation", "peer-one"));
+                        }
                         boolean alternate = choices != null && choices.optString("model").equals("model-two");
                         JSONArray options = new JSONArray().put(configOption("model", "Model", "model", "model-one", "Model One", "model-two", "Model Two"))
                                 .put(configOption("provider", "Provider", "other", "provider-one", "Provider One"))
                                 .put(configOption("effort", "Effort", "thought_level", alternate ? "high" : "low", alternate ? "High" : "Low"))
                                 .put(configOption("permission", "Permission", "permission", "ask", "Ask", "auto", "Auto"));
+                        if ("acp:antigravity".equals(input.optString("agent"))) {
+                            options = new JSONArray().put(configOption("model", "Model", "model", "model-one", "Model One", "model-two", "Model Two"))
+                                    .put(configOption("effort", "Effort", "thought_level", alternate ? "high" : "low", alternate ? "High" : "Low"))
+                                    .put(configOption("speed", "Speed", "speed", "false", "Off", "true", "On"));
+                        }
                         return envelope(200, json("source", "candidate", "scope", "remote-catalog", "config_options", options,
                                 "dependencies", choices == null ? new JSONObject() : choices, "capabilities", dynamicCapabilities(), "peer_generation", changedGeneration ? "peer-two" : "peer-one"));
                     case "agents":
-                        JSONArray agents = new JSONArray().put(json("backend", "codex", "enabled", true, "installed", true,
+                        JSONArray agents = new JSONArray().put(json("backend", "codex", "enabled", !codexDisabled, "installed", true,
                             "summary", json("text", "Remote agent guidance"), "catalog", json("defaultModel", "remote-model", "models", new JSONArray().put(json("model", "remote-model",
                                     "displayName", "Remote Model", "summary", json("text", "Remote model guidance"), "defaultReasoningEffort", "low",
                                     "supportedReasoningEfforts", new JSONArray().put(json("reasoningEffort", "low")).put(json("reasoningEffort", "high")))))));
@@ -220,6 +239,94 @@ public class MainActivityRemoteAgentsTest {
             }
             assertTrue(fixture.requests.stream().anyMatch(input -> input.optString("operation").equals("dsh-delegation")));
             assertTrue(fixture.requests.stream().noneMatch(input -> input.optString("operation").equals("agents") && input.has("config_options")));
+        }
+    }
+
+    @Test public void dynamicACPNegotiatesItsOwnCatalogAndOmitsLegacyFields() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture(); fixture.acp = true; prepare(h, fixture);
+            chooseProject(h, "Build project");
+            NativeRemoteAgents remote = h.get("remoteAgents");
+            assertEquals("codex", remote.selection.backend);
+            assertTrue(fixture.requests.stream().anyMatch(input -> input.optString("operation").equals("acp-delegation")));
+            assertTrue(fixture.requests.stream().anyMatch(input -> input.optString("operation").equals("agents-acp")));
+
+            h.composer().model.performClick();
+            NativePopover popup = ((NativeUi) h.get("ui")).activePopover;
+            View acpTab = description(popup.content, "Antigravity");
+            assertNotNull(allText(popup.content), acpTab);
+            acpTab.performClick();
+            drain(h);
+            JSONObject requested = fixture.requests.stream()
+                    .filter(input -> input.optString("operation").equals("config"))
+                    .reduce((first, second) -> second).orElseThrow();
+            assertEquals("acp:antigravity", requested.getString("agent"));
+
+            View model = popup.content.findViewWithTag("config:model:model-two");
+            assertNotNull(allText(popup.content), model);
+            model.performClick();
+            drain(h);
+            assertEquals("acp:antigravity", remote.selection.backend);
+            assertTrue(remote.ready());
+            assertEquals(View.GONE, h.composer().permission.getVisibility());
+
+            h.send("Remote ACP request"); drain(h);
+            JSONObject sent = fixture.requests.stream()
+                    .filter(input -> input.optString("operation").equals("delegate"))
+                    .findFirst().orElseThrow();
+            assertEquals("acp:antigravity", sent.getString("agent"));
+            assertFalse(sent.has("model"));
+            assertFalse(sent.has("reasoning_effort"));
+            assertTrue(sent.has("config_options"));
+            assertEquals("model-two", sent.getJSONObject("config_options").getString("model"));
+        }
+    }
+
+    @Test public void dynamicAgentSwitchingFiltersUnnegotiatedACPAndGuardsStalePopupTarget() throws Exception {
+        // 1. Unnegotiated ACP in agents-dynamic is filtered out.
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture(); fixture.dynamic = true; fixture.leakACPInDynamic = true; prepare(h, fixture);
+            chooseProject(h, "Build project");
+            NativeRemoteAgents remote = h.get("remoteAgents");
+            JSONArray listed = ReflectionHelpers.getField(remote, "agents");
+            for (int i = 0; i < listed.length(); i++) {
+                assertNotEquals("acp:antigravity", listed.getJSONObject(i).optString("backend"));
+            }
+        }
+        // 2. Disabled legacy codex switches automatically to available ACP, and unavailable empty catalog allows default delegation.
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture(); fixture.acp = true; fixture.codexDisabled = true; fixture.acpUnavailableDefaultOnly = true; prepare(h, fixture);
+            chooseProject(h, "Build project");
+            NativeRemoteAgents remote = h.get("remoteAgents");
+            assertEquals("acp:antigravity", remote.selection.backend);
+            assertTrue(remote.ready());
+            h.send("Default ACP request"); drain(h);
+            JSONObject sent = fixture.requests.stream().filter(input -> input.optString("operation").equals("delegate")).findFirst().orElseThrow();
+            assertEquals("acp:antigravity", sent.getString("agent"));
+            assertFalse(sent.has("config_options"));
+        }
+        // 3. Previewing ACP while DSH is selected loads ACP catalog, hides DSH controls below, and rejects stale popup changes after conversation drift.
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture(); fixture.dynamic = true; fixture.acp = true; fixture.leakACPInDynamic = true; prepare(h, fixture);
+            chooseProject(h, "Build project");
+            NativeRemoteAgents remote = h.get("remoteAgents");
+            assertEquals("deepseek-harness", remote.selection.backend);
+            JSONArray listed = ReflectionHelpers.getField(remote, "agents");
+            int acpCount = 0;
+            for (int i = 0; i < listed.length(); i++) if ("acp:antigravity".equals(listed.getJSONObject(i).optString("backend"))) ++acpCount;
+            assertEquals(1, acpCount);
+            h.composer().model.performClick();
+            NativePopover popup = ((NativeUi) h.get("ui")).activePopover;
+            View acpTab = description(popup.content, "Antigravity");
+            assertNotNull(allText(popup.content), acpTab);
+            acpTab.performClick(); drain(h);
+            // Previewing ACP must load ACP's model choices and must not render DSH's provider/effort options.
+            assertNotNull(allText(popup.content), popup.content.findViewWithTag("config:model:model-two"));
+            assertNull(popup.content.findViewWithTag("config:provider:provider-one"));
+            // Simulate conversation drift while popup is open: clicking preview model must be rejected.
+            ReflectionHelpers.setField(remote, "conversation", "drifted-conversation");
+            popup.content.findViewWithTag("config:model:model-two").performClick(); drain(h);
+            assertEquals("deepseek-harness", remote.selection.backend);
         }
     }
 

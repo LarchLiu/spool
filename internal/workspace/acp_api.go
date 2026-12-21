@@ -230,6 +230,10 @@ func (a *App) checkACPSource(ctx context.Context, identity authIdentity, chat st
 
 // 协调回调属于同一次 reservation；落库前再次确认登录、目标和原生绑定。
 func (a *App) acpConfigReconciler(identity authIdentity, chat chatmodel.Session, saved, requested chatmodel.AgentConfigSettings) func(context.Context, []string) error {
+	return a.acpConfigReconcilerWithGuard(identity, chat, saved, requested, nil)
+}
+
+func (a *App) acpConfigReconcilerWithGuard(identity authIdentity, chat chatmodel.Session, saved, requested chatmodel.AgentConfigSettings, check func(context.Context) error) func(context.Context, []string) error {
 	return func(ctx context.Context, invalid []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -238,7 +242,11 @@ func (a *App) acpConfigReconciler(identity authIdentity, chat chatmodel.Session,
 		if !ok || current.Backend != chat.Backend || !a.enabled(current.Backend) {
 			return errors.New("ACP conversation changed during preparation; no message was sent")
 		}
-		if identity.TokenHash != "" {
+		if check != nil {
+			if err := check(ctx); err != nil {
+				return err
+			}
+		} else if identity.TokenHash != "" {
 			if err := a.checkACPSource(ctx, identity, chat.ID); err != nil {
 				return err
 			}
@@ -308,7 +316,9 @@ func (a *App) validateACPInput(chat chatmodel.Session, input messageInput, optio
 	if err := chatmodel.ValidateAgentConfigOptions(options); err != nil {
 		return agentInputError{err: err}
 	}
-	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin && (!chat.LocalSession || chat.Delegated) || len(input.writableDirectories) > 0 || input.PermissionMode != "" || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || input.Delivery == "steer" {
+	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin && (!chat.LocalSession || chat.Delegated) &&
+		(input.agentTaskMessages == nil || input.agentTaskMessages.peer != localAgentServer) ||
+		len(input.writableDirectories) > 0 || input.PermissionMode != "" || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || input.Delivery == "steer" {
 		return agentInputError{err: errors.New("ACP does not support this input or workflow; no message was sent")}
 	}
 	if len(input.files) > 0 {
@@ -375,7 +385,12 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		}
 		return result, runErr
 	}
-	if err := a.validateACPInput(chat, messageInput{Message: turn.Prompt, files: files, writableDirectories: writable}, chatmodel.CodexOptions{Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort, ConfigOptions: turn.ConfigOptions}); err != nil {
+	scope, hasMessageScope := ctx.Value(agentTaskMessagesKey{}).(agentTaskMessageScope)
+	input := messageInput{Message: turn.Prompt, files: files, writableDirectories: writable}
+	if hasMessageScope {
+		input.agentTaskMessages = &scope
+	}
+	if err := a.validateACPInput(chat, input, chatmodel.CodexOptions{Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort, ConfigOptions: turn.ConfigOptions}); err != nil {
 		return finish(agent.AgentResult{}, err)
 	}
 	identity, _ := ctx.Value(agentIdentityKey{}).(authIdentity)
@@ -385,6 +400,18 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 	directory, err := a.store.sessionDirectory(chat)
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
+	}
+	localChild := chat.OriginKind == localAgentOrigin
+	var localExecution localDelegationExecution
+	if localChild {
+		if !hasMessageScope || scope.peer != localAgentServer {
+			return finish(agent.AgentResult{}, errors.New("The local child turn is not authorized"))
+		}
+		var ok bool
+		localExecution, ok = ctx.Value(localDelegationExecutionKey{}).(localDelegationExecution)
+		if !ok || !sameCleanPath(localExecution.directory, directory) {
+			return finish(agent.AgentResult{}, errDelegationWorkspaceUnavailable)
+		}
 	}
 	saved, err := a.store.agentConfigChoices(chat.ID)
 	if err != nil {
@@ -410,8 +437,68 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		}
 		return agent.ValidateACPHTTPMCP(current)
 	}
+	federationGuard, hasFederationGuard := ctx.Value(federationDelegationGuardKey{}).(federationDelegationGuard)
+	checkAuthority := func(callCtx context.Context) error {
+		if err := callCtx.Err(); err != nil {
+			return err
+		}
+		if !a.enabled(chat.Backend) {
+			return errors.New("ACP profile is unavailable")
+		}
+		if identity.TokenHash != "" {
+			if err := a.checkACPSource(callCtx, identity, chat.ID); err != nil {
+				return err
+			}
+		}
+		if hasFederationGuard {
+			if err := federationGuard(callCtx, directory); err != nil {
+				return err
+			}
+		}
+		if localChild || hasMessageScope {
+			// One transaction, one connection: local and message authority must
+			// be checked together without leaving a second open transaction.
+			if localChild {
+				if err := localExecution.check(callCtx); err != nil {
+					return err
+				}
+				if err := localExecution.checkMode(callCtx); err != nil {
+					return err
+				}
+			}
+			tx, err := a.store.db.BeginTx(callCtx, nil)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			if localChild {
+				var allowed bool
+				if err := tx.QueryRowContext(callCtx, `SELECT EXISTS(SELECT 1 FROM session_workspaces w JOIN projects p ON p.id=?
+					WHERE w.session_id=? AND w.directory=? AND p.archived=0 AND EXISTS(SELECT 1 FROM project_members m
+					WHERE m.project_id=p.id AND m.user_id=? AND COALESCE((SELECT access FROM project_member_own_access
+					WHERE project_id=p.id AND user_id=m.user_id),'create')='create'))`, chat.ProjectID, chat.ID, directory, chat.UserID).Scan(&allowed); err != nil {
+					return err
+				}
+				if !allowed {
+					return os.ErrPermission
+				}
+			}
+			if hasMessageScope {
+				grant := agentMCPGrant{chat: chat.ID, turn: turn.ID, messageTask: &scope}
+				grant.identity.User.ID = scope.user
+				if err := a.checkChildAgentMessageScope(callCtx, tx, grant); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	request := agent.AgentRequest{ChatID: chat.ID, TurnID: turn.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: turn.Prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort,
-		ConfigOptions: turn.ConfigOptions, ConfigDefaults: saved, ReconcileConfig: a.acpConfigReconciler(identity, chat, saved, nil), Library: resources}
+		ConfigOptions: turn.ConfigOptions, ConfigDefaults: saved, ReconcileConfig: a.acpConfigReconcilerWithGuard(identity, chat, saved, nil, checkAuthority), Library: resources}
+	// Delegated ACP children are bounded to their delegated conversation and any
+	// turn-scoped message grant. Mirror the DSH child lifecycle so the runner
+	// releases its process after success instead of retaining an idle child.
+	request.ReapAfterTurn = hasMessageScope || chat.Delegated
 	request.Files, err = a.materializeAttachments(chat.ID, files)
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
@@ -424,23 +511,28 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 			}
 		}
 	}
-	lease, err := a.prepareACPMCP(ctx, identity, chat.ID, turn.ID)
-	if err != nil {
-		return finish(agent.AgentResult{}, err)
-	}
-	defer lease.close()
-	if lease != nil {
-		request.MCP = lease.config
-		request.RestrictHostWrites = lease.restrict
+	var lease *acpMCPLease
+	messageRelease := func() {}
+	if hasMessageScope {
+		request.MCP, messageRelease, err = a.agentTaskMessageMCPGrant(ctx, scope, chat.ID, turn.ID)
+		if err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+		defer messageRelease()
+	} else {
+		lease, err = a.prepareACPMCP(ctx, identity, chat.ID, turn.ID)
+		if err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+		defer lease.close()
+		if lease != nil {
+			request.MCP = lease.config
+			request.RestrictHostWrites = lease.restrict
+		}
 	}
 	request.BeforeTranscript = func(ctx context.Context) error {
-		if !a.enabled(chat.Backend) {
-			return errors.New("ACP profile is unavailable")
-		}
-		if identity.TokenHash != "" {
-			if err := a.checkACPSource(ctx, identity, chat.ID); err != nil {
-				return err
-			}
+		if err := checkAuthority(ctx); err != nil {
+			return err
 		}
 		if err := checkResources(); err != nil {
 			return err
@@ -448,16 +540,14 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		if err := a.store.captureAntigravityTurn(ctx, chat.ID, turn.ID); err != nil {
 			return err
 		}
-		return lease.activate()
+		if lease != nil {
+			return lease.activate()
+		}
+		return nil
 	}
 	request.Approve = func(ctx context.Context, approval chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
-		if !a.enabled(chat.Backend) {
+		if err := checkAuthority(ctx); err != nil {
 			return chatmodel.ApprovalResponse{}, context.Canceled
-		}
-		if identity.TokenHash != "" {
-			if err := a.checkACPSource(ctx, identity, chat.ID); err != nil {
-				return chatmodel.ApprovalResponse{}, context.Canceled
-			}
 		}
 		if err := checkResources(); err != nil {
 			return chatmodel.ApprovalResponse{}, context.Canceled

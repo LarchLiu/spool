@@ -47,14 +47,18 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         boolean observed;
         SendReceipt(String key, String server) { this.key = key; this.server = server; }
     }
-    private int epoch, projectRequest, agentRequest, serverRequest, configRequest;
+    private int epoch, projectRequest, agentRequest, serverRequest, configRequest, previewConfigRequest;
     private static final String DSH = "deepseek-harness";
-    private String peerGeneration = "", configScope = "", configError = "";
+    private static final String ACP = "acp:antigravity";
+    private String peerGeneration = "", acpPeerGeneration = "", configBackend = "", configScope = "", configError = "";
     private JSONObject configDirectory, configChoices = new JSONObject(), continuationChoices;
     private boolean configLoading;
+    private String previewConfigBackend = "", previewConfigScope = "", previewConfigError = "";
+    private JSONObject previewConfigDirectory;
+    private boolean previewConfigLoading;
     private NativePopover modelPopover, permissionPopover;
     private NativeAgentModelMenu modelMenu;
-    private NativeAgentConfigMenu configMenu, permissionMenu;
+    private NativeAgentConfigMenu configMenu, previewConfigMenu, permissionMenu;
     private boolean enabled, active, writable, posting, running, busy, serversLoaded, serversLoading, projectsLoading, polling, scheduled;
     private JSONArray servers = new JSONArray(), projects = new JSONArray(), agents = new JSONArray();
     // Keep an entry identity only while the authorized list continuously includes it.
@@ -120,7 +124,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         clearConfig();
         if (modelPopover != null) modelPopover.dismiss();
         if (permissionPopover != null) permissionPopover.dismiss();
-        modelMenu = null; configMenu = permissionMenu = null;
+        modelMenu = null; configMenu = previewConfigMenu = permissionMenu = null;
         ++epoch; ++projectRequest; ++agentRequest; ++serverRequest; main.removeCallbacks(poll); closeDialog();
         busy = serversLoading = serversLoaded = polling = projectsLoading = scheduled = false;
         menuServer = targetServer = targetProject = null;
@@ -136,7 +140,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     boolean busy() { return busy; }
     boolean ready() {
         if (!enabled || !targeted() || busy || !writable || running) return false;
-        if (DSH.equals(selection.backend) && (!dynamicReady() || continuationChoices != null)) return false;
+        if (isDynamic(selection.backend) && (!dynamicReady() || continuationChoices != null)) return false;
         boolean available = false;
         for (int i = 0; i < agents.length(); i++) {
             JSONObject agent = at(agents, i);
@@ -252,42 +256,79 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         request("agents", json("server", serverID, "project", projectID), value -> {
             if (version != agentRequest || !targeted() || !targetServer.optString("id").equals(serverID) || !targetProject.optString("id").equals(projectID)) return;
             agents = (JSONArray) value;
-            if (keep == null) for (int i = 0; i < agents.length(); i++) {
-                JSONObject agent = at(agents, i);
-                if (!agent.optBoolean("enabled") || !agent.optBoolean("installed")) continue;
-                selection = NativeModelSelection.chat(agents, json("backend", agent.optString("backend"))); break;
-            }
-            // Probe failure is not an empty/successful capability answer. Legacy
-            // agents remain available, while DSH never comes from the v1 list.
+            // Legacy discovery advertises only Codex/Claude. Dynamic Agents are
+            // added after their own negotiated capability and dedicated directory.
             JSONArray legacy = new JSONArray();
-            for (int i = 0; i < agents.length(); i++) if (!DSH.equals(at(agents, i).optString("backend"))) legacy.put(at(agents, i));
+            for (int i = 0; i < agents.length(); i++) if (!isDynamic(at(agents, i).optString("backend"))) legacy.put(at(agents, i));
             agents = legacy;
-            request("dsh-delegation", json("server", serverID), response -> {
-                if (version != agentRequest || !(response instanceof JSONObject probe) || !validProbe(probe)) {
-                    if (version == agentRequest) host.error(new java.io.IOException("Invalid DSH delegation capabilities"));
-                    return;
-                }
-                peerGeneration = probe.optString("peer_generation");
-                request("agents-dynamic", json("server", serverID, "project", projectID), dynamic -> {
-                    if (version != agentRequest || !(dynamic instanceof JSONArray)) return;
-                    agents = (JSONArray) dynamic;
-                    if (keep == null && findAgent(selection.backend) == null) for (int i = 0; i < agents.length(); ++i) {
-                        JSONObject agent = at(agents, i);
-                        if (agent.optBoolean("enabled") && agent.optBoolean("installed")) {
-                            selection = NativeModelSelection.chat(agents, json("backend", agent.optString("backend"))); break;
-                        }
-                    }
-                    if (DSH.equals(selection.backend)) loadConfig();
-                    changed();
-                });
-            }, error -> { if (version == agentRequest) { host.error(error); changed(); } });
+            if (keep == null) chooseFirstAvailableAgent();
             changed();
+            probeDSHAgents(version, serverID, projectID, keep == null);
+            probeACPAgents(version, serverID, projectID, keep == null);
         });
         changed();
     }
 
+    private void chooseFirstAvailableAgent() {
+        for (int i = 0; i < agents.length(); i++) {
+            JSONObject agent = at(agents, i);
+            if (!agent.optBoolean("enabled") || !agent.optBoolean("installed")) continue;
+            selection = NativeModelSelection.chat(agents, json("backend", agent.optString("backend"))); return;
+        }
+    }
+
+    private void probeDSHAgents(int version, String serverID, String projectID, boolean chooseWhenMissing) {
+        request("dsh-delegation", json("server", serverID), response -> {
+            if (version != agentRequest) return;
+            if (!(response instanceof JSONObject probe) || !validProbe(probe, DSH)) {
+                host.error(new java.io.IOException("Invalid DSH delegation capabilities"));
+                changed(); return;
+            }
+            peerGeneration = probe.optString("peer_generation");
+            request("agents-dynamic", json("server", serverID, "project", projectID), dynamic -> {
+                if (version != agentRequest) return;
+                if (!(dynamic instanceof JSONArray)) return;
+                JSONArray incoming = (JSONArray) dynamic;
+                JSONArray next = new JSONArray();
+                for (int i = 0; i < incoming.length(); i++) {
+                    JSONObject entry = at(incoming, i);
+                    if (!ACP.equals(entry.optString("backend"))) next.put(entry);
+                }
+                for (int i = 0; i < agents.length(); i++) {
+                    JSONObject existing = at(agents, i);
+                    if (ACP.equals(existing.optString("backend"))) next.put(existing);
+                }
+                agents = next;
+                if (chooseWhenMissing && !selectedAgentAvailable()) chooseFirstAvailableAgent();
+                if (DSH.equals(selection.backend)) loadConfig();
+                changed();
+            }, error -> { if (version == agentRequest) { host.error(error); changed(); } });
+        }, error -> { if (version == agentRequest) { host.error(error); changed(); } });
+    }
+
+    private void probeACPAgents(int version, String serverID, String projectID, boolean chooseWhenMissing) {
+        request("acp-delegation", json("server", serverID), response -> {
+            if (version != agentRequest) return;
+            // An older peer that does not know the ACP capability simply does
+            // not show Antigravity. Its DSH capability/result is unaffected.
+            if (!(response instanceof JSONObject probe) || !validProbe(probe, ACP)) { changed(); return; }
+            acpPeerGeneration = probe.optString("peer_generation");
+            request("agents-acp", json("server", serverID, "project", projectID), dynamic -> {
+                if (version != agentRequest || !(dynamic instanceof JSONArray)) return;
+                JSONArray next = new JSONArray();
+                for (int i = 0; i < agents.length(); i++) if (!ACP.equals(at(agents, i).optString("backend"))) next.put(at(agents, i));
+                for (int i = 0; i < ((JSONArray) dynamic).length(); i++) if (ACP.equals(at((JSONArray) dynamic, i).optString("backend"))) next.put(at((JSONArray) dynamic, i));
+                agents = next;
+                if (chooseWhenMissing && !selectedAgentAvailable()) chooseFirstAvailableAgent();
+                if (ACP.equals(selection.backend)) loadConfig();
+                changed();
+            }, error -> { if (version == agentRequest) changed(); });
+        }, error -> { if (version == agentRequest) changed(); });
+    }
+
     void chooseModel() {
         if (!targeted() || busy) return;
+        clearPreviewConfig();
         JSONArray available = agents;
         if (!conversation.isEmpty()) {
             available = new JSONArray();
@@ -298,31 +339,51 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         }
         NativePopover menu = NativePopover.model(ui);
         modelPopover = menu;
+        menu.dismissed = this::clearPreviewConfig;
         modelMenu = new NativeAgentModelMenu(ui, available, selection, conversation.isEmpty() ? "" : selection.backend, true, modelSelectionMemory, value -> {
-            if (!selection.backend.equals(value.backend)) { ++configRequest; configChoices = new JSONObject(); configScope = ""; configDirectory = null; configLoading = false; configError = ""; }
+            boolean switched = !selection.backend.equals(value.backend);
+            if (switched) {
+                clearPreviewConfig();
+                resetConfigValues();
+            }
             selection = value;
-            if (DSH.equals(value.backend)) loadConfig();
+            if (switched) {
+                if (modelMenu != null) modelMenu.bindAgentConfigPreview("", null);
+                if (configMenu != null) configMenu.setBackend(isDynamic(value.backend) ? value.backend : DSH);
+                if (isDynamic(value.backend)) loadConfig();
+            }
             changed();
         });
         menu.content.addView(modelMenu, new LinearLayout.LayoutParams(-1, -2));
         configMenu = newConfigMenu(menu, NativeAgentConfig.Partition.MODEL);
-        configMenu.bind(null, configDirectory, configChoices, configLoading, configError, dynamicReady() && !posting && writable);
+        configMenu.bind(null, configDirectory, configChoices, configLoading, configError, dynamicReadyFor(configMenu.currentBackend()) && !posting && writable);
         modelMenu.bindAgentConfig(configMenu);
         modelMenu.previewAgentConfig(backend -> {
-            if (DSH.equals(backend) && conversation.isEmpty() && !peerGeneration.isEmpty()) {
-                modelMenu.bindAgentConfigPreview(DSH, configMenu);
-                loadConfig();
+            if (backend.isEmpty() || !conversation.isEmpty() || !isDynamic(backend) || dynamicGenerationFor(backend).isEmpty()) {
+                clearPreviewConfig();
+                modelMenu.bindAgentConfigPreview("", null);
+                return;
             }
+            if (!backend.equals(previewConfigBackend) || previewConfigMenu == null) {
+                clearPreviewConfig();
+                previewConfigMenu = newPreviewConfigMenu(menu, backend);
+                loadPreviewConfigFor(backend);
+            }
+            modelMenu.bindAgentConfigPreview(backend, previewConfigMenu);
+            bindConfigMenus();
         });
         bindConfigMenus();
         menu.show(composer.model, true);
     }
 
-    boolean usesDynamicConfig() { return targeted() && DSH.equals(selection.backend) && !peerGeneration.isEmpty(); }
-    String modelLabel() { return NativeAgentConfig.modelSummary(ui, DSH, null, configDirectory, configChoices); }
-    String permissionLabel() { return NativeAgentConfig.label(ui, DSH, NativeAgentConfig.Partition.PERMISSION, null, configDirectory, configChoices); }
+    private static boolean isDynamic(String backend) { return DSH.equals(backend) || ACP.equals(backend); }
+    private String dynamicBackend() { return isDynamic(selection.backend) ? selection.backend : ""; }
+    boolean usesDynamicConfig() { return targeted() && isDynamic(selection.backend) && !dynamicGenerationFor(selection.backend).isEmpty(); }
+    boolean usesDynamicPermission() { return usesDynamicConfig() && DSH.equals(selection.backend); }
+    String modelLabel() { return NativeAgentConfig.modelSummary(ui, dynamicBackend(), null, configDirectory, configChoices); }
+    String permissionLabel() { return NativeAgentConfig.label(ui, dynamicBackend(), NativeAgentConfig.Partition.PERMISSION, null, configDirectory, configChoices); }
     void choosePermission() {
-        if (!usesDynamicConfig() || busy || posting || !writable) return;
+        if (!usesDynamicPermission() || busy || posting || !writable) return;
         NativePopover menu = NativePopover.permission(ui); permissionPopover = menu;
         permissionMenu = newConfigMenu(menu, NativeAgentConfig.Partition.PERMISSION);
         permissionMenu.bind(null, configDirectory, configChoices, configLoading, configError, dynamicReady() && !posting && writable);
@@ -331,43 +392,144 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     }
     private NativeAgentConfigMenu newConfigMenu(NativePopover menu, NativeAgentConfig.Partition partition) {
         final int source = epoch;
-        final String target = configTarget();
-        return new NativeAgentConfigMenu(ui, menu, DSH, partition, null, false, new NativeAgentConfigMenu.Actions() {
+        final String sessionTarget = configSessionTarget();
+        final String initialDshGen = peerGeneration, initialAcpGen = acpPeerGeneration;
+        String initial = dynamicBackend();
+        if (initial.isEmpty()) initial = DSH;
+        final NativeAgentConfigMenu[] holder = new NativeAgentConfigMenu[1];
+        NativeAgentConfigMenu created = new NativeAgentConfigMenu(ui, menu, initial, partition, null, false, new NativeAgentConfigMenu.Actions() {
+            private String backend() { return holder[0].currentBackend(); }
+            private String expectedGeneration(String active) {
+                return DSH.equals(active) ? initialDshGen : ACP.equals(active) ? initialAcpGen : "";
+            }
+            private boolean sameTarget() {
+                String active = backend();
+                String generation = expectedGeneration(active);
+                return source == epoch
+                        && sessionTarget.equals(configSessionTarget())
+                        && !generation.isEmpty()
+                        && generation.equals(dynamicGenerationFor(active))
+                        && configTargetFor(active).equals(configTarget());
+            }
             public void change(JSONObject settings, Consumer<Exception> done) {
-                if (source != epoch || !target.equals(configTarget()) || !dynamicReady() || busy || posting || !writable) {
+                String active = backend();
+                if (!sameTarget() || !dynamicReadyFor(active) || busy || posting || !writable) {
                     done.accept(new java.io.IOException(ui.t("Chat session changed. Try again."))); return;
                 }
                 if (!NativeAgentConfig.invalidChoices(null, configDirectory, settings).isEmpty()) {
                     done.accept(new java.io.IOException("Invalid remote Agent configuration")); return;
                 }
-                selection = new NativeModelSelection(DSH, "", "");
+                selection = new NativeModelSelection(active, "", "");
                 if (modelMenu != null) modelMenu.bind(selection);
                 configChoices = explicitChoices(settings);
-                loadConfig(); changed(); done.accept(null);
+                loadConfigFor(active); changed(); done.accept(null);
             }
             public void resetDraft(String id, Consumer<Exception> done) {
-                if (source != epoch || !target.equals(configTarget()) || busy || posting || !writable) {
+                if (!sameTarget() || busy || posting || !writable) {
                     done.accept(new java.io.IOException(ui.t("Chat session changed. Try again."))); return;
                 }
                 configChoices = copy(configChoices); configChoices.remove(id);
-                if (DSH.equals(selection.backend)) loadConfig();
+                loadConfigFor(backend());
                 changed(); done.accept(null);
             }
-            public void retry() { if (source == epoch && target.equals(configTarget())) loadConfig(); }
+            public void retry() {
+                if (sameTarget()) loadConfigFor(backend());
+            }
         }, host::error);
+        holder[0] = created;
+        return created;
+    }
+    private NativeAgentConfigMenu newPreviewConfigMenu(NativePopover menu, String backend) {
+        final int source = epoch;
+        final String sessionTarget = configSessionTarget();
+        final String generation = dynamicGenerationFor(backend);
+        NativeAgentConfigMenu created = new NativeAgentConfigMenu(ui, menu, backend, NativeAgentConfig.Partition.MODEL, null, false, new NativeAgentConfigMenu.Actions() {
+            private boolean sameTarget() {
+                return source == epoch
+                        && sessionTarget.equals(configSessionTarget())
+                        && !generation.isEmpty()
+                        && generation.equals(dynamicGenerationFor(backend))
+                        && backend.equals(previewConfigBackend);
+            }
+            private void adoptSelection(JSONObject settings) {
+                JSONObject adoptedDirectory = previewConfigDirectory;
+                clearPreviewConfig();
+                resetConfigValues();
+                selection = new NativeModelSelection(backend, "", "");
+                configBackend = backend;
+                configDirectory = adoptedDirectory;
+                configChoices = explicitChoices(settings);
+                configScope = configKeyFor(backend);
+                if (configMenu != null) configMenu.setBackend(backend);
+                if (modelMenu != null) {
+                    modelMenu.bindAgentConfigPreview("", null);
+                    modelMenu.bind(selection);
+                }
+                loadConfigFor(backend);
+                changed();
+            }
+            public void change(JSONObject settings, Consumer<Exception> done) {
+                if (!sameTarget() || !previewReadyFor(backend) || busy || posting || !writable) {
+                    done.accept(new java.io.IOException(ui.t("Chat session changed. Try again."))); return;
+                }
+                if (!NativeAgentConfig.invalidChoices(null, previewConfigDirectory, settings).isEmpty()) {
+                    done.accept(new java.io.IOException("Invalid remote Agent configuration")); return;
+                }
+                adoptSelection(settings);
+                done.accept(null);
+            }
+            public void resetDraft(String id, Consumer<Exception> done) {
+                if (!sameTarget() || !previewReadyFor(backend) || busy || posting || !writable) {
+                    done.accept(new java.io.IOException(ui.t("Chat session changed. Try again."))); return;
+                }
+                adoptSelection(new JSONObject());
+                done.accept(null);
+            }
+            public void retry() {
+                if (sameTarget()) loadPreviewConfigFor(backend);
+            }
+        }, host::error);
+        created.modelChoicesOnly();
+        return created;
     }
     private JSONObject findAgent(String backend) {
         for (int i = 0; i < agents.length(); ++i) if (backend.equals(at(agents, i).optString("backend"))) return at(agents, i);
         return null;
     }
-    private void clearConfig() {
-        ++configRequest; peerGeneration = configScope = configError = "";
+    private boolean selectedAgentAvailable() {
+        JSONObject current = findAgent(selection.backend);
+        return current != null && current.optBoolean("enabled") && current.optBoolean("installed");
+    }
+    private void clearPreviewConfig() {
+        ++previewConfigRequest;
+        previewConfigBackend = previewConfigScope = previewConfigError = "";
+        previewConfigLoading = false; previewConfigDirectory = null; previewConfigMenu = null;
+    }
+    private void resetConfigValues() {
+        ++configRequest;
+        configBackend = configScope = configError = "";
         configLoading = false; configDirectory = null; configChoices = new JSONObject(); continuationChoices = null;
     }
-    private String configTarget() {
-        return new JSONArray().put(scope).put(chat).put(targetServer == null ? "" : targetServer.optString("id"))
-                .put(targetProject == null ? "" : targetProject.optString("id")).put(conversation).put(peerGeneration).toString();
+    private void clearConfig() {
+        peerGeneration = acpPeerGeneration = "";
+        clearPreviewConfig();
+        resetConfigValues();
     }
+    private String dynamicGenerationFor(String backend) {
+        return DSH.equals(backend) ? peerGeneration : ACP.equals(backend) ? acpPeerGeneration : "";
+    }
+    private String configSessionTarget() {
+        return new JSONArray().put(scope).put(chat)
+                .put(targetServer == null ? "" : targetServer.optString("id"))
+                .put(targetProject == null ? "" : targetProject.optString("id"))
+                .put(conversation).toString();
+    }
+    private String configTargetFor(String backend) {
+        return new JSONArray().put(scope).put(chat).put(targetServer == null ? "" : targetServer.optString("id"))
+                .put(targetProject == null ? "" : targetProject.optString("id")).put(conversation)
+                .put(backend).put(dynamicGenerationFor(backend)).toString();
+    }
+    private String configTarget() { return configTargetFor(configBackend); }
     private static String dependencyKey(JSONObject values) {
         Map<String, Object> ordered = new java.util.TreeMap<>();
         values.keys().forEachRemaining(id -> ordered.put(id, values.opt(id)));
@@ -381,26 +543,45 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         });
         return result;
     }
-    private String configKey() { return configTarget() + "\n" + dependencyKey(configChoices); }
-    private boolean dynamicReady() {
-        return enabled && !peerGeneration.isEmpty() && configDirectory != null && !configLoading && configError.isEmpty()
-                && configScope.equals(configKey()) && NativeAgentConfig.schemaKnown(null, configDirectory)
+    private String configKey() { return configKeyFor(configBackend); }
+    private String configKeyFor(String backend) { return configTargetFor(backend) + "\n" + dependencyKey(configChoices); }
+    private static boolean acpDefaultOnlyCatalog(String backend, JSONObject directory, JSONObject choices) {
+        if (!ACP.equals(backend) || directory == null || !"unavailable".equals(directory.optString("source"))) return false;
+        JSONArray options = directory.optJSONArray("config_options");
+        return options != null && options.length() == 0 && (choices == null || choices.length() == 0);
+    }
+    private boolean dynamicReadyFor(String backend) {
+        if (!enabled || !isDynamic(backend) || dynamicGenerationFor(backend).isEmpty()
+                || !backend.equals(configBackend) || configDirectory == null || configLoading || !configError.isEmpty()
+                || !configScope.equals(configKeyFor(backend))) return false;
+        if (acpDefaultOnlyCatalog(backend, configDirectory, configChoices)) return true;
+        return NativeAgentConfig.schemaKnown(null, configDirectory)
                 && NativeAgentConfig.invalidChoices(null, configDirectory, configChoices).isEmpty();
     }
+    private boolean previewReadyFor(String backend) {
+        if (!enabled || !isDynamic(backend) || dynamicGenerationFor(backend).isEmpty()
+                || !backend.equals(previewConfigBackend) || previewConfigDirectory == null || previewConfigLoading || !previewConfigError.isEmpty()
+                || !previewConfigScope.equals(configTargetFor(backend))) return false;
+        if (acpDefaultOnlyCatalog(backend, previewConfigDirectory, null)) return true;
+        return NativeAgentConfig.schemaKnown(null, previewConfigDirectory);
+    }
+    private boolean dynamicReady() { return dynamicReadyFor(dynamicBackend()); }
     private static boolean validCapabilities(JSONObject value) {
         JSONObject capabilities = value == null ? null : value.optJSONObject("capabilities");
         return capabilities != null && Boolean.TRUE.equals(capabilities.opt("dynamic_config"))
                 && Boolean.TRUE.equals(capabilities.opt("delegation")) && Boolean.TRUE.equals(capabilities.opt("config_dependencies"));
     }
-    private static boolean validProbe(JSONObject value) {
-        return DSH.equals(value.optString("backend")) && value.optInt("schema_version") == 1
+    private static boolean validProbe(JSONObject value, String backend) {
+        return backend.equals(value.optString("backend")) && value.optInt("schema_version") == 1
                 && !value.optString("peer_generation").isEmpty() && validCapabilities(value);
     }
-    private void loadConfig() {
-        if (!enabled || !targeted() || peerGeneration.isEmpty()) return;
-        final String key = configKey(), target = configTarget(), generation = peerGeneration;
+    private void loadConfig() { loadConfigFor(dynamicBackend()); }
+    private void loadConfigFor(String backend) {
+        if (!enabled || !targeted() || !isDynamic(backend) || dynamicGenerationFor(backend).isEmpty()) return;
+        configBackend = backend;
+        final String key = configKey(), target = configTarget(), generation = dynamicGenerationFor(backend);
         final JSONObject values = copy(configChoices);
-        JSONObject fields = json("server", targetServer.optString("id"), "project", targetProject.optString("id"), "agent", DSH);
+        JSONObject fields = json("server", targetServer.optString("id"), "project", targetProject.optString("id"), "agent", backend);
         if (!conversation.isEmpty()) put(fields, "conversation_id", conversation);
         if (values.length() > 0) put(fields, "config_options", values);
         int version = ++configRequest; configLoading = true; configError = ""; changed();
@@ -413,14 +594,19 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                     throw new java.io.IOException("Remote configuration capabilities or dependencies changed");
                 if (configDirectory != null && !configDirectory.optString("scope").equals(catalog.optString("scope")) && configChoices.length() > 0) {
                     configChoices = new JSONObject(); configDirectory = null; configLoading = false;
-                    host.error(new java.io.IOException("Remote configuration scope changed")); loadConfig(); return;
+                    host.error(new java.io.IOException("Remote configuration scope changed")); loadConfigFor(backend); return;
                 }
                 configDirectory = catalog; configScope = key; configLoading = false;
                 configChoices = NativeAgentConfig.normalizedChoices(null, catalog, configChoices);
-                if (!key.equals(configKey())) { loadConfig(); return; }
+                if (!key.equals(configKey())) { loadConfigFor(backend); return; }
                 if (continuationChoices != null) {
-                    configChoices = NativeAgentConfig.normalizedChoices(null, catalog, continuationChoices); continuationChoices = null;
-                    loadConfig(); return;
+                    JSONObject pending = continuationChoices; continuationChoices = null;
+                    if (ACP.equals(backend) && "unavailable".equals(catalog.optString("source")) && pending.length() > 0) {
+                        host.error(new java.io.IOException("Previous remote Agent configuration could not be restored because the configuration catalog is unavailable; using Agent defaults"));
+                        changed(); return;
+                    }
+                    configChoices = NativeAgentConfig.normalizedChoices(null, catalog, pending);
+                    loadConfigFor(backend); return;
                 }
                 changed();
             } catch (java.io.IOException error) { configLoading = false; configError = error.getMessage(); host.error(error); changed(); }
@@ -430,14 +616,44 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             host.error(error); changed();
         });
     }
+    private void loadPreviewConfigFor(String backend) {
+        if (!enabled || !targeted() || !isDynamic(backend) || dynamicGenerationFor(backend).isEmpty()) return;
+        previewConfigBackend = backend;
+        final String target = configTargetFor(backend), generation = dynamicGenerationFor(backend);
+        JSONObject fields = json("server", targetServer.optString("id"), "project", targetProject.optString("id"), "agent", backend);
+        if (!conversation.isEmpty()) put(fields, "conversation_id", conversation);
+        int version = ++previewConfigRequest; previewConfigLoading = true; previewConfigError = ""; changed();
+        request("config", fields, response -> {
+            if (version != previewConfigRequest || !backend.equals(previewConfigBackend) || !target.equals(configTargetFor(backend))) return;
+            try {
+                JSONObject catalog = NativeAgentConfig.validateDirectoryResponse(response);
+                if (catalog.optString("scope").isEmpty() || !generation.equals(catalog.optString("peer_generation")) || !validCapabilities(catalog)
+                        || catalog.optJSONObject("dependencies") == null || !dependencyKey(new JSONObject()).equals(dependencyKey(catalog.optJSONObject("dependencies"))))
+                    throw new java.io.IOException("Remote configuration capabilities or dependencies changed");
+                previewConfigDirectory = catalog; previewConfigScope = target; previewConfigLoading = false;
+                changed();
+            } catch (java.io.IOException error) {
+                previewConfigLoading = false; previewConfigError = error.getMessage(); host.error(error); changed();
+            }
+        }, error -> {
+            if (version != previewConfigRequest || !backend.equals(previewConfigBackend) || !target.equals(configTargetFor(backend))) return;
+            previewConfigLoading = false; previewConfigError = error.getMessage() == null ? error.toString() : error.getMessage();
+            host.error(error); changed();
+        });
+    }
     private void bindConfigMenus() {
-        boolean editable = dynamicReady() && !busy && !posting && writable;
+        boolean editable = dynamicReadyFor(configMenu == null ? "" : configMenu.currentBackend()) && !busy && !posting && writable;
         if (modelPopover != null && modelPopover.isShowing() && configMenu != null) {
             configMenu.bind(null, configDirectory, configChoices, configLoading, configError, editable);
+            if (previewConfigMenu != null && !previewConfigBackend.isEmpty()) {
+                boolean previewEditable = previewReadyFor(previewConfigBackend) && !busy && !posting && writable;
+                previewConfigMenu.bind(null, previewConfigDirectory, new JSONObject(), previewConfigLoading, previewConfigError, previewEditable);
+            }
             if (modelMenu != null) modelMenu.refreshAgentConfig();
         }
+        boolean permissionEditable = dynamicReady() && !busy && !posting && writable;
         if (permissionPopover != null && permissionPopover.isShowing() && permissionMenu != null)
-            permissionMenu.bind(null, configDirectory, configChoices, configLoading, configError, editable);
+            permissionMenu.bind(null, configDirectory, configChoices, configLoading, configError, permissionEditable);
     }
 
     void send(String message, boolean attachments, Consumer<Boolean> done) {
@@ -445,7 +661,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         if (attachments) { host.error(new IllegalArgumentException(ui.t("Remote calls currently accept text only"))); return; }
         JSONObject fields = json("server", targetServer.optString("id"), "project", targetProject.optString("id"),
                 "agent", selection.backend, "conversation_id", conversation, "message", message);
-        if (DSH.equals(selection.backend)) {
+        if (isDynamic(selection.backend)) {
             JSONObject values = explicitChoices(configChoices);
             if (values.length() > 0) put(fields, "config_options", values);
         } else { put(fields, "model", selection.model); put(fields, "reasoning_effort", selection.effort); }
@@ -473,8 +689,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 }
                 if (!receipt.observed || actionable(previous)) conversation = task.optString("conversation_id");
                 retry = null;
-                configChoices = new JSONObject(); configDirectory = null; ++configRequest;
-                busy = false; if (DSH.equals(selection.backend)) loadConfig();
+                resetConfigValues();
+                busy = false; if (isDynamic(selection.backend)) loadConfig();
                 done.accept(true); changed(); schedule();
             }, error -> { busy = false; host.error(error); done.accept(false); changed(); });
         }, error -> { if (source == epoch) { busy = false; host.error(error); done.accept(false); changed(); } });
@@ -571,7 +787,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 targetServer = targetProject = null; conversation = ""; agents = new JSONArray(); clearConfig();
             });
             if (!conversation.isEmpty()) {
-                android.widget.Button fresh = ui.button(ui.t("New remote conversation"), false, () -> { conversation = ""; configChoices = new JSONObject(); configDirectory = null; continuationChoices = null; ++configRequest; if (DSH.equals(selection.backend)) loadConfig(); changed(); });
+                android.widget.Button fresh = ui.button(ui.t("New remote conversation"), false, () -> { conversation = ""; resetConfigValues(); if (isDynamic(selection.backend)) loadConfig(); changed(); });
                 fresh.setEnabled(!busy && !posting && !running && writable); controls.addView(fresh);
             }
         }
@@ -799,7 +1015,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             JSONObject target = find(servers, server);
             chooseTarget(target == null ? json("id", server, "name", server) : target, project, task.optString("conversation_id"),
                     new NativeModelSelection(task.optString("agent"), task.optString("model"), task.optString("reasoning_effort")));
-            if (DSH.equals(task.optString("agent")) && task.optJSONObject("config_options") != null)
+            if (isDynamic(task.optString("agent")) && task.optJSONObject("config_options") != null)
                 continuationChoices = explicitChoices(task.optJSONObject("config_options"));
             closeDialog(); composer.input.requestFocus();
         });

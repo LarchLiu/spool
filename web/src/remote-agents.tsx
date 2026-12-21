@@ -36,19 +36,32 @@ import { useAgentConfig, type AgentConfigRequest } from "./use-agent-config";
 import { isAgentConfigCatalog, optionalAgentConfigOptions } from "./agent-config";
 
 const dshBackend = "deepseek-harness";
-type DSHDelegationProbe = {
-  backend: typeof dshBackend;
+const acpDelegationBackend = "acp:antigravity";
+type DynamicDelegationBackend = typeof dshBackend | typeof acpDelegationBackend;
+function isDynamicDelegationBackend(value: string): value is DynamicDelegationBackend {
+  return value === dshBackend || value === acpDelegationBackend;
+}
+type DynamicDelegationProbe = {
+  backend: DynamicDelegationBackend;
   schema_version: number;
   peer_generation: string;
   capabilities: { dynamic_config: boolean; delegation: boolean; config_dependencies: boolean };
 };
-type RemoteConfigCatalog = AgentConfigCatalog & Pick<DSHDelegationProbe, "capabilities" | "peer_generation"> & {
+type RemoteConfigCatalog = AgentConfigCatalog & Pick<DynamicDelegationProbe, "capabilities" | "peer_generation"> & {
   dependencies: Record<string, string | boolean>;
 };
-function validProbe(value: DSHDelegationProbe) {
-  return value?.backend === dshBackend && value.schema_version === 1 && !!value.peer_generation &&
+function validProbe(value: DynamicDelegationProbe | undefined, backend: DynamicDelegationBackend): value is DynamicDelegationProbe {
+  return value?.backend === backend && value.schema_version === 1 && !!value.peer_generation &&
     value.capabilities?.dynamic_config === true && value.capabilities.delegation === true && value.capabilities.config_dependencies === true;
 }
+const delegationProbeOperations: Record<DynamicDelegationBackend, string> = {
+  [dshBackend]: "dsh-delegation",
+  [acpDelegationBackend]: "acp-delegation",
+};
+const delegationAgentOperations: Record<DynamicDelegationBackend, string> = {
+  [dshBackend]: "agents-dynamic",
+  [acpDelegationBackend]: "agents-acp",
+};
 const configKey = (values: Record<string, string | boolean>) =>
   JSON.stringify(Object.fromEntries(Object.entries(values).sort(([a], [b]) => a.localeCompare(b))));
 export function remoteConfigOptions(values: Record<string, string | boolean>) {
@@ -167,14 +180,17 @@ export function useRemoteAgents({
   const [projects, setProjects] = useState<Project[]>([]);
   const [target, setTarget] = useState<RemoteTarget>();
   const [agents, setAgents] = useState<Agent[]>([]);
-  const [probe, setProbe] = useState<DSHDelegationProbe>();
+  const [probe, setProbe] = useState<DynamicDelegationProbe>();
+  const [acpProbe, setAcpProbe] = useState<DynamicDelegationProbe>();
   const [configSelection, setConfigSelection] = useState<AgentConfigSelection>();
-  const [resumeConfig, setResumeConfig] = useState<Record<string, string | boolean>>();
+  const [resumeConfig, setResumeConfig] = useState<{ backend: DynamicDelegationBackend; values: Record<string, string | boolean> }>();
   const [selection, setSelection] = useState<ModelSelection>({
     backend: "codex",
     model: "",
     effort: "",
   });
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const [calls, setCalls] = useState<RemoteCall[]>([]);
   const liveCalls = useRef(new Map<string, LiveCall>());
   const publishCalls = () =>
@@ -239,6 +255,7 @@ export function useRemoteAgents({
       setTarget(undefined);
       setAgents([]);
       setProbe(undefined);
+      setAcpProbe(undefined);
       setConfigSelection(undefined);
       setResumeConfig(undefined);
       liveCalls.current.clear();
@@ -257,6 +274,7 @@ export function useRemoteAgents({
     liveCalls.current.clear();
     publishCalls();
     setProbe(undefined);
+    setAcpProbe(undefined);
     setConfigSelection(undefined);
     setResumeConfig(undefined);
     retry.current = undefined;
@@ -323,59 +341,113 @@ export function useRemoteAgents({
   useEffect(() => {
     setAgents([]);
     setProbe(undefined);
+    setAcpProbe(undefined);
     if (!enabled || !target) return;
     const controller = new AbortController();
     const fields = { server: target.server.id, project: target.project.id };
-    let discovered = false;
-    const publish = (value: Agent[]) => {
+    const publish = (value: Agent[], keepExisting = false) => {
       if (controller.signal.aborted) return;
       setAgents(value);
       const first = value.find((item) => item.installed && item.enabled);
-      const keepSelection = discovered;
-      discovered = true;
       if (first && !target.conversation)
-        setSelection(previous => keepSelection && value.some(item => item.backend === previous.backend && item.enabled && item.installed)
-          ? previous : first.backend === dshBackend ? { backend: dshBackend, model: "", effort: "" }
+        setSelection(previous => keepExisting && value.some(item => item.backend === previous.backend && item.enabled && item.installed)
+          ? previous : isDynamicDelegationBackend(first.backend) ? { backend: first.backend, model: "", effort: "" }
           : chooseModel(first, first.catalog.defaultModel || first.catalog.models[0]?.model || ""));
     };
-    // Legacy discovery never receives extension fields. A failed probe hides only
-    // DSH, and is not an affirmative capability answer or a delegation receipt.
-    void operation<Agent[]>("agents", fields, controller.signal).then(value => {
-      publish(value.filter(item => item.backend !== dshBackend));
-      return operation<DSHDelegationProbe>("dsh-delegation", { server: fields.server }, controller.signal);
-    }).then(value => {
-      if (!validProbe(value)) throw new Error("Invalid DSH delegation capabilities");
-      if (controller.signal.aborted) return;
-      setProbe(value);
-      return operation<Agent[]>("agents-dynamic", fields, controller.signal).then(publish);
-    }).catch(error => { if (!controller.signal.aborted) fail(error); });
+    // Legacy discovery never receives extension fields. Each dynamic Agent is
+    // advertised only after its dedicated capability negotiation. DSH probe
+    // failure keeps the historical error path; Antigravity is an optional
+    // extension, so an old peer that rejects its probe simply hides ACP.
+    const probeDynamic = async (backend: DynamicDelegationBackend) => {
+      const value = await operation<DynamicDelegationProbe>(
+        delegationProbeOperations[backend], { server: fields.server }, controller.signal,
+      );
+      if (!validProbe(value, backend)) throw new Error(`Invalid ${backend} delegation capabilities`);
+      return value;
+    };
+    void (async () => {
+      try {
+        const legacy = await operation<Agent[]>("agents", fields, controller.signal);
+        if (controller.signal.aborted) return;
+        publish(legacy.filter(item => !isDynamicDelegationBackend(item.backend)));
+        const [dsh, acp] = await Promise.allSettled([
+          probeDynamic(dshBackend), probeDynamic(acpDelegationBackend),
+        ]);
+        if (controller.signal.aborted) return;
+        if (dsh.status === "rejected") fail(dsh.reason);
+        const [dshAgents, acpAgents] = await Promise.allSettled([
+          dsh.status === "fulfilled"
+            ? operation<Agent[]>(delegationAgentOperations[dshBackend], fields, controller.signal)
+            : Promise.resolve<Agent[]>([]),
+          acp.status === "fulfilled"
+            ? operation<Agent[]>(delegationAgentOperations[acpDelegationBackend], fields, controller.signal)
+            : Promise.resolve<Agent[]>([]),
+        ]);
+        if (controller.signal.aborted) return;
+        let combined = legacy.filter(item => !isDynamicDelegationBackend(item.backend));
+        if (dsh.status === "fulfilled") {
+          if (dshAgents.status === "fulfilled") {
+            combined = [
+              ...combined.filter(item => item.backend !== dshBackend),
+              ...dshAgents.value.filter(item => item.backend === dshBackend),
+            ];
+          } else {
+            fail(dshAgents.reason);
+          }
+        }
+        if (acp.status === "fulfilled") {
+          if (acpAgents.status === "fulfilled") {
+            combined = [
+              ...combined.filter(item => item.backend !== acpDelegationBackend),
+              ...acpAgents.value.filter(item => item.backend === acpDelegationBackend),
+            ];
+          } else {
+            fail(acpAgents.reason);
+          }
+        }
+        // Commit both negotiated probes and the merged directory together so a
+        // later ACP probe never changes the composite scope mid-DSH config load.
+        if (dsh.status === "fulfilled") setProbe(dsh.value);
+        if (acp.status === "fulfilled") setAcpProbe(acp.value);
+        publish(combined, true);
+      } catch (error) {
+        if (!controller.signal.aborted) fail(error);
+      }
+    })();
     return () => controller.abort();
   }, [enabled, account, originChat, scope, target?.server.id, target?.project.id]);
   const chosen = agents.find((item) => item.backend === selection.backend);
+  const dynamicBackend = isDynamicDelegationBackend(selection.backend) ? selection.backend : undefined;
+  const activeProbe = dynamicBackend === acpDelegationBackend ? acpProbe : dynamicBackend === dshBackend ? probe : undefined;
+  const dynamicProbeValid = !!dynamicBackend && validProbe(activeProbe, dynamicBackend);
+  const anyDynamicProbe = validProbe(probe, dshBackend) || validProbe(acpProbe, acpDelegationBackend);
   const configRequest = useCallback<AgentConfigRequest>(async <T,>(path: string, _body?: unknown, signal?: AbortSignal) => {
-    if (!enabled || !target || !probe || !validProbe(probe) || !path.startsWith("/agents/config?"))
-      throw new Error("DSH configuration is not negotiated");
+    if (!enabled || !target || !path.startsWith("/agents/config?"))
+      throw new Error("Agent configuration is not negotiated");
     const params = new URLSearchParams(path.slice(path.indexOf("?") + 1));
-    if (params.get("backend") !== dshBackend || params.get("project_id") !== target.project.id)
+    const requested = params.get("backend");
+    if (!requested || !isDynamicDelegationBackend(requested) || params.get("project_id") !== target.project.id)
       throw new Error("Remote configuration target changed");
+    const requestedProbe = requested === acpDelegationBackend ? acpProbe : probe;
+    if (!validProbe(requestedProbe, requested)) throw new Error("Agent configuration is not negotiated");
     const values = JSON.parse(params.get("config_options") || "{}") as Record<string, string | boolean>;
     const catalog = await api<RemoteConfigCatalog>("/federation/agents", {
-      operation: "config", server: target.server.id, project: target.project.id, agent: dshBackend,
+      operation: "config", server: target.server.id, project: target.project.id, agent: requested,
       ...(originChat ? { origin_chat: originChat } : {}),
       ...(target.conversation ? { conversation_id: target.conversation } : {}),
       ...(Object.keys(values).length ? { config_options: values } : {}),
     }, signal);
-    if (!isAgentConfigCatalog(catalog) || !catalog.scope || catalog.peer_generation !== probe.peer_generation ||
+    if (!isAgentConfigCatalog(catalog) || !catalog.scope || catalog.peer_generation !== requestedProbe.peer_generation ||
       catalog.capabilities?.dynamic_config !== true || catalog.capabilities.delegation !== true ||
       catalog.capabilities.config_dependencies !== true || !catalog.dependencies || configKey(catalog.dependencies) !== configKey(values))
       throw new Error("Remote configuration capabilities or dependencies changed");
     return catalog as T;
-  }, [enabled, account, originChat, scope, target?.server.id, target?.project.id, target?.conversation, probe]);
+  }, [enabled, account, originChat, scope, target?.server.id, target?.project.id, target?.conversation, probe, acpProbe]);
   const config = useAgentConfig({
-    scope: JSON.stringify([account, originChat, scope, target?.server.id, probe?.peer_generation]),
+    scope: JSON.stringify([account, originChat, scope, target?.server.id, probe?.peer_generation, acpProbe?.peer_generation]),
     executionScope: target?.conversation || "", projectID: target?.project.id || "", chatID: "",
-    backend: selection.backend, enabled: enabled && !!target && !!probe && !!chosen?.enabled && !!chosen?.installed && !disabled && !busy,
-    previewEnabled: enabled && !!target && !!probe && !disabled && !busy,
+    backend: selection.backend, enabled: enabled && !!target && dynamicProbeValid && !!chosen?.enabled && !!chosen?.installed && !disabled && !busy,
+    previewEnabled: enabled && !!target && anyDynamicProbe && !disabled && !busy,
     agent: chosen, selection: configSelection, catalogDependencies: true, request: configRequest,
     onDraft: value => {
       if (!value) { setConfigSelection(undefined); return; }
@@ -386,10 +458,20 @@ export function useRemoteAgents({
   // Continuation receipts are restored only after this exact target's catalog
   // validates them. They never enter a different server/account/parent draft.
   useEffect(() => {
-    if (!resumeConfig || !config.catalog || config.catalog.source === "unavailable" || config.error || config.loading) return;
-    setConfigSelection({ backend: dshBackend, scope: config.draftScope, values: resumeConfig });
+    if (!resumeConfig) return;
+    if (resumeConfig.backend !== dynamicBackend) {
+      setResumeConfig(undefined);
+      return;
+    }
+    if (!config.catalog || config.error || config.loading) return;
+    if (config.catalog.source === "unavailable" && Object.keys(resumeConfig.values).length) {
+      setResumeConfig(undefined);
+      fail(new Error("Previous remote Agent configuration could not be restored because the configuration catalog is unavailable; using Agent defaults"));
+      return;
+    }
+    setConfigSelection({ backend: resumeConfig.backend, scope: config.draftScope, values: resumeConfig.values });
     setResumeConfig(undefined);
-  }, [resumeConfig, config.catalog, config.draftScope, config.error, config.loading]);
+  }, [resumeConfig, dynamicBackend, config.catalog, config.draftScope, config.error, config.loading]);
   useLayoutEffect(() => {
     if (!enabled || !originChat) return;
     const controller = new AbortController();
@@ -605,13 +687,13 @@ export function useRemoteAgents({
   const send = async (message: string, origin = originChat) => {
     if (!target) throw new Error("No remote target selected");
     if (!enabled || disabled || !target.project.can_create) throw new Error("Read-only");
-    if (selection.backend === dshBackend && (!probe || !config.catalog || config.source === "unavailable" || config.loading || config.error || config.selectionPending || config.invalidDraftIDs.length || resumeConfig))
-      throw new Error("DSH configuration is not ready");
+    if (dynamicBackend && !dynamicDelegationReady)
+      throw new Error(`${dynamicBackend} configuration is not ready`);
     const fields = {
       server: target.server.id,
       project: target.project.id,
       agent: selection.backend,
-      ...(selection.backend === dshBackend ? optionalAgentConfigOptions(dshBackend, config.resolveSelection(configSelection).selection)
+      ...(dynamicBackend ? optionalAgentConfigOptions(dynamicBackend, config.resolveSelection(configSelection).selection)
         : { model: selection.model, reasoning_effort: selection.effort }),
       conversation_id: target.conversation ?? "",
       message,
@@ -685,7 +767,8 @@ export function useRemoteAgents({
     if (!project || !actionable(entry)) return false;
     if (!project.can_create) throw new Error("Read-only");
     setConfigSelection(undefined);
-    setResumeConfig(call.task.agent === dshBackend && call.task.config_options && Object.keys(call.task.config_options).length ? call.task.config_options : undefined);
+    setResumeConfig(isDynamicDelegationBackend(call.task.agent) && call.task.config_options && Object.keys(call.task.config_options).length
+      ? { backend: call.task.agent, values: call.task.config_options } : undefined);
     setTarget({
       server: servers.find((item) => item.id === call.server) ?? {
         id: call.server,
@@ -712,6 +795,21 @@ export function useRemoteAgents({
     });
     if (actionable(entry)) return value;
   };
+  const acpDefaultOnly = dynamicBackend === acpDelegationBackend && config.source === "unavailable" &&
+    !configSelection && Object.keys(config.resolveSelection(configSelection).selection?.values ?? {}).length === 0 &&
+    (!resumeConfig || resumeConfig.backend !== acpDelegationBackend || !Object.keys(resumeConfig.values).length);
+  const dynamicDelegationReady = !dynamicBackend || (
+    dynamicProbeValid && !!config.catalog && (config.source !== "unavailable" || acpDefaultOnly) &&
+    !config.loading && !config.error && !config.selectionPending && !config.invalidDraftIDs.length && !resumeConfig
+  );
+  const updateSelection = (next: ModelSelection) => {
+    if (next.backend !== selectionRef.current.backend) {
+      setConfigSelection(undefined);
+      setResumeConfig(undefined);
+    }
+    selectionRef.current = next;
+    setSelection(next);
+  };
   return {
     contextKey: JSON.stringify([account, originChat, scope]),
     servers,
@@ -720,17 +818,20 @@ export function useRemoteAgents({
     newConversation: () => { setConfigSelection(undefined); setResumeConfig(undefined); target && setTarget({ ...target, conversation: undefined }); },
     agents,
     selection,
-    setSelection,
+    setSelection: updateSelection,
     config,
     configPreview: { ...config.preview, choose: (...args: Parameters<typeof config.preview.choose>) => {
       if (!config.preview.choose(...args)) return false;
-      setSelection({ backend: args[0].backend, model: "", effort: "" });
+      const next: ModelSelection = { backend: args[0].backend, model: "", effort: "" };
+      selectionRef.current = next;
+      setResumeConfig(undefined);
+      setSelection(next);
       return true;
     } },
     busy,
     ready:
       enabled && !!chosen?.enabled && !!chosen?.installed && !!target?.project.can_create &&
-      (selection.backend !== dshBackend || !!probe && !!config.catalog && config.source !== "unavailable" && !config.loading && !config.error && !config.selectionPending && !config.invalidDraftIDs.length && !resumeConfig),
+      dynamicDelegationReady,
     open,
     menuServer,
     rows,

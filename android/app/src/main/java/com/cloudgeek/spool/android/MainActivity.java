@@ -3912,9 +3912,9 @@ public final class MainActivity extends Activity {
         if (!TextUtils.equals(composer.getHint(), hint)) composer.setHint(hint);
         composerView.add.setEnabled(canAddAttachments());
         modelButton.setEnabled(!preparingDSH && !busy && !agentConfig.saving() && !remoteBusy && !running && writable());
-        permissionButton.setEnabled(!preparingDSH && !busy && !agentConfig.saving() && !remoteBusy && (!remote || remoteAgents.usesDynamicConfig()) && !running && writable());
+        permissionButton.setEnabled(!preparingDSH && !busy && !agentConfig.saving() && !remoteBusy && (!remote || remoteAgents.usesDynamicPermission()) && !running && writable());
         modelButton.setVisibility(projectID.isEmpty() ? View.GONE : View.VISIBLE);
-        permissionButton.setVisibility(projectID.isEmpty() || remote && !remoteAgents.usesDynamicConfig() ? View.GONE : View.VISIBLE);
+        permissionButton.setVisibility(projectID.isEmpty() || remote && !remoteAgents.usesDynamicPermission() ? View.GONE : View.VISIBLE);
         boolean hasDraft = !NativeGoalCommand.trim(composer.getText().toString()).isEmpty() || !draft().files.isEmpty();
         boolean showStop = showStop(activeTurn, hasDraft);
         if (voiceClip != null) {
@@ -3979,7 +3979,7 @@ public final class MainActivity extends Activity {
             NativeModelSelection remoteModel = remoteAgents.selection;
             String remoteLabel = remoteAgents.usesDynamicConfig() ? remoteAgents.modelLabel() : remoteModel.model.isEmpty() ? ui.t("CLI default") : remoteModel.model;
             modelButton.bind(remoteLabel, NativeAgentPresentation.icon(remoteModel.backend), ui.t("Choose agent and model") + ": " + remoteLabel);
-            if (remoteAgents.usesDynamicConfig()) {
+            if (remoteAgents.usesDynamicPermission()) {
                 String remotePermission = remoteAgents.permissionLabel();
                 permissionButton.bind(remotePermission, "shield-question", ui.t("Permissions") + ": " + remotePermission);
                 permissionButton.setDanger(false);

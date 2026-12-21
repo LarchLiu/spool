@@ -163,7 +163,7 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	fail := func(err error) *federationAgentPayload {
 		answer.Result = nil
 		var refusal *dshDelegationAdmissionRefusal
-		if request.Operation == federationDSHDelegate && errors.As(err, &refusal) {
+		if (request.Operation == federationDSHDelegate || request.Operation == federationACPDelegate) && errors.As(err, &refusal) {
 			answer.Result = json.RawMessage(dshFederationNoTaskResult)
 		}
 		answer.Error = err.Error()
@@ -196,15 +196,15 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	if err != nil || verified.Subject == nil {
 		return fail(errFederationDenied)
 	}
-	if request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability || request.Operation == federationDSHCapability {
+	if request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability || request.Operation == federationDSHCapability || request.Operation == federationACPCapability {
 		// 探测只返回协议支持情况，不创建联邦用户，也不读取项目。
 		current, err := federationPeer(a.store.db, peer.ID)
 		if err != nil || !current.Accept || current.generation != peer.generation {
 			return fail(errFederationDenied)
 		}
 		answer.Result = json.RawMessage(`true`)
-		if request.Operation == federationDSHCapability {
-			answer.Result, _ = json.Marshal(dshFederationSupport(peer.generation))
+		if backend := dynamicDelegationBackend(request.Operation, ""); backend != "" {
+			answer.Result, _ = json.Marshal(federationDelegationSupportFor(backend, peer.generation))
 		}
 		return answer
 	}
@@ -244,7 +244,7 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		return nil
 	}
 	authorizeWrite := func() error { return authorize(ctx, a.store.db) }
-	if !isDSHFederationDelegation(request.Operation) && request.Operation != "config" && requiresFederationWorkspace(request.Operation) != (request.WorkspaceID != "") ||
+	if !isDynamicFederationDelegation(request.Operation) && request.Operation != "config" && requiresFederationWorkspace(request.Operation) != (request.WorkspaceID != "") ||
 		request.WorkspaceID != "" && !validDelegationWorkspaceID(request.WorkspaceID) {
 		return fail(errDelegationWorkspaceUnavailable)
 	}
@@ -263,7 +263,8 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		}
 		var agents []AgentInfo
 		agents, err = a.store.Agents()
-		// ACP 的受限委派工作流尚未开放；旧 peer 不接收未知身份。
+		// Legacy peers only receive Codex/Claude from the agents operation.
+		// DSH is added only after the dedicated capability negotiation.
 		native := make([]AgentInfo, 0, len(agents))
 		for _, info := range agents {
 			if info.Backend.Native() {
@@ -281,8 +282,15 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		if err == nil && (request.Operation == federationAgentsPage || request.Operation == federationDynamicAgentsPage) {
 			result, err = federationCodeModeAgents(agents, request)
 		}
+	case federationACPAgents, federationACPAgentsPage:
+		var agents []AgentInfo
+		agents, err = a.acpDelegationAgents(identity.User.ID, request.Project)
+		result = agents
+		if err == nil && request.Operation == federationACPAgentsPage {
+			result, err = federationCodeModeAgents(agents, request)
+		}
 	case "config":
-		result, err = a.delegationDSHCatalog(ctx, identity.User.ID, request.OriginChat, peer.ID, verified.Subject.ID, request)
+		result, err = a.delegationDynamicCatalog(ctx, identity.User.ID, request.OriginChat, peer.ID, verified.Subject.ID, request)
 	case "workspaces":
 		if !a.store.CanAccessProject(identity.User.ID, request.Project) {
 			return fail(errors.New("Project access denied"))
@@ -308,12 +316,12 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		// 在序列化和大小检查前裁剪；远程权限设置不需要人类资源菜单。
 		catalog.Commands, catalog.Library = nil, nil
 		result = catalog
-	case "delegate", federationAgentCollaborativeDelegate, federationAgentRecoverDelegate, federationAgentWorkspaceDelegate, federationAgentWorkspaceRecover, federationDSHDelegate, federationDSHRecover:
+	case "delegate", federationAgentCollaborativeDelegate, federationAgentRecoverDelegate, federationAgentWorkspaceDelegate, federationAgentWorkspaceRecover, federationDSHDelegate, federationDSHRecover, federationACPDelegate, federationACPRecover:
 		if (isFederationCollaborationDelegate(request.Operation) || request.Operation == federationAgentWorkspaceRecover || request.Operation == federationAgentWorkspaceDelegate && request.OriginTurn != "") &&
 			(request.OriginTurn == "" || request.OriginChat == "" || chatmodel.ParseSlashCommand(request.Message) != nil) {
 			return fail(errFederationDenied)
 		}
-		if (requiresFederationWorkspace(request.Operation) || isDSHFederationDelegation(request.Operation)) && request.OriginChat == "" || request.OriginTurn != "" && request.Permission != "" {
+		if (requiresFederationWorkspace(request.Operation) || isDynamicFederationDelegation(request.Operation)) && request.OriginChat == "" || request.OriginTurn != "" && request.Permission != "" {
 			return fail(errFederationDenied)
 		}
 		result, err = a.delegateFederationAgent(ctx, peer, identity, request, *verified.Subject, checked, func(ctx context.Context) error { return authorize(ctx, a.store.db) })
@@ -349,13 +357,13 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	if err != nil {
 		return fail(err)
 	}
-	if request.Operation == federationDynamicAgents || request.Operation == federationDynamicAgentsPage || request.Operation == "config" {
+	if request.Operation == federationDynamicAgents || request.Operation == federationDynamicAgentsPage || request.Operation == federationACPAgents || request.Operation == federationACPAgentsPage || request.Operation == "config" {
 		if err := authorizeWrite(); err != nil || !a.store.CanAccessProject(identity.User.ID, request.Project) {
 			return fail(errFederationDenied)
 		}
 	}
 	// 旧操作的回执保持旧格式；只有双方认识的新委派操作才返回组回合。
-	if task, ok := result.(remoteAgentTask); ok && !isFederationCollaborationDelegate(request.Operation) && !requiresFederationWorkspace(request.Operation) && !isDSHFederationDelegation(request.Operation) {
+	if task, ok := result.(remoteAgentTask); ok && !isFederationCollaborationDelegate(request.Operation) && !requiresFederationWorkspace(request.Operation) && !isDynamicFederationDelegation(request.Operation) {
 		task.CollaborationTurn = ""
 		result = task
 	}
@@ -375,7 +383,7 @@ func requiresFederationWorkspace(operation string) bool {
 }
 
 func isFederationRecovery(operation string) bool {
-	return operation == federationAgentRecoverDelegate || operation == federationAgentWorkspaceRecover || operation == federationDSHRecover
+	return operation == federationAgentRecoverDelegate || operation == federationAgentWorkspaceRecover || operation == federationDSHRecover || operation == federationACPRecover
 }
 
 // Negotiation and the source turn are not part of the task identity, so
@@ -397,16 +405,25 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	// 提交失败仍属于结果未知。
 	priorAbsent := false
 	defer func() {
-		if resultErr != nil && request.Operation == federationDSHDelegate && priorAbsent {
+		if resultErr != nil && (request.Operation == federationDSHDelegate || request.Operation == federationACPDelegate) && priorAbsent {
 			resultErr = &dshDelegationAdmissionRefusal{resultErr}
 		}
 	}()
 	var empty remoteAgentTask
-	if request.Backend.HasAgentConfig() && request.Backend != chatmodel.BackendDSH {
+	if request.Backend.IsACP() && !isACPDelegationBackend(request.Backend) {
 		return empty, errors.New("This Agent is unavailable for delegation")
 	}
-	if (request.Backend == chatmodel.BackendDSH) != isDSHFederationDelegation(request.Operation) || request.Backend != chatmodel.BackendDSH && len(request.ConfigOptions) != 0 {
-		return empty, errRemoteDSHUnsupported
+	if isDynamicDelegationBackend(request.Backend) {
+		matched := request.Backend == chatmodel.BackendDSH && isDSHFederationDelegation(request.Operation) ||
+			request.Backend == chatmodel.BackendAntigravity && isACPFederationDelegation(request.Operation)
+		if !matched {
+			if request.Backend == chatmodel.BackendAntigravity {
+				return empty, errRemoteACPUnsupported
+			}
+			return empty, errRemoteDSHUnsupported
+		}
+	} else if isDynamicFederationDelegation(request.Operation) || len(request.ConfigOptions) != 0 {
+		return empty, errors.New("Dynamic configuration requires a negotiated dynamic Agent")
 	}
 	var configErr error
 	request.ConfigOptions, configErr = normalizeDelegationConfig(request.ConfigOptions)
@@ -477,7 +494,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	if err := a.checkDSHDelegationMessages(request.Backend, messageScoped); err != nil {
 		return empty, err
 	}
-	if request.Backend != chatmodel.BackendDSH {
+	if !isDynamicDelegationBackend(request.Backend) {
 		if err := chatmodel.ValidateCodexOptions(chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.Effort}); err != nil {
 			return empty, err
 		}
@@ -492,7 +509,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		return empty, err
 	}
 	for _, info := range agents {
-		if request.Backend == chatmodel.BackendDSH || info.Backend != request.Backend {
+		if isDynamicDelegationBackend(request.Backend) || info.Backend != request.Backend {
 			continue
 		}
 		if request.Model != "" {
@@ -563,11 +580,18 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		return empty, errDelegationWorkspaceUnavailable
 	}
 	options := chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.Effort, ConfigOptions: request.ConfigOptions}
-	catalog, err := a.permissionCatalogForDirectory(ctx, chat, workspace.Directory)
-	if err != nil {
-		return empty, errors.New("Remote permission discovery is unavailable")
+	acpScope := acpDelegationScope{project: project, directory: workspace.Directory}
+	if !newChat {
+		acpScope.conversation = chat.ID
 	}
 	permission := request.Permission
+	var catalog chatmodel.PermissionCatalog
+	if request.Backend != chatmodel.BackendAntigravity {
+		catalog, err = a.permissionCatalogForDirectory(ctx, chat, workspace.Directory)
+		if err != nil {
+			return empty, errors.New("Remote permission discovery is unavailable")
+		}
+	}
 	if request.Backend == chatmodel.BackendDSH {
 		options, permission, err = a.prepareDSHDelegation(ctx, request.Project, workspace.Directory, options)
 		if err != nil {
@@ -586,15 +610,29 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 			catalog.Modes = append(catalog.Modes, chatmodel.PermissionMode{ID: "", Available: true})
 		}
 	}
-	if permission == "" {
-		// 普通远端续接沿用会话当前模式，MCP 委派则使用项目默认模式。
-		permission = catalog.Current
-		if request.OriginTurn != "" || permission == "" {
-			permission = catalog.Default
+	if request.Backend == chatmodel.BackendAntigravity {
+		if request.Permission != "" {
+			return empty, errors.New("Antigravity delegation does not accept permission_mode; use its Agent configuration")
 		}
-	}
-	if err := catalog.Validate(permission); err != nil {
-		return empty, err
+		if err := a.acpDelegationAvailable(request.Backend); err != nil {
+			return empty, err
+		}
+		if err := a.prepareACPDelegation(ctx, request, acpScope); err != nil {
+			return empty, err
+		}
+		options.ConfigOptions = request.ConfigOptions
+		permission = ""
+	} else {
+		if permission == "" {
+			// 普通远端续接沿用会话当前模式，MCP 委派则使用项目默认模式。
+			permission = catalog.Current
+			if request.OriginTurn != "" || permission == "" {
+				permission = catalog.Default
+			}
+		}
+		if err := catalog.Validate(permission); err != nil {
+			return empty, err
+		}
 	}
 	// A stopping or updating server starts no turn. Say so before creating a
 	// conversation that would stay behind empty.
@@ -632,6 +670,22 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 				}
 			}
 		}
+		if request.Backend == chatmodel.BackendAntigravity {
+			if err := a.acpDelegationAvailable(request.Backend); err != nil {
+				return err
+			}
+			scope := acpDelegationScope{project: project, workspaceID: workspace.ID, directory: workspace.Directory}
+			if existing {
+				current, ok := a.store.getSession(chat.ID)
+				if !ok || current.ProjectID != project.ID || current.Backend != request.Backend {
+					return errors.New("Agent configuration conversation changed")
+				}
+				scope.conversation = chat.ID
+			}
+			if err := a.prepareACPDelegation(ctx, request, scope); err != nil {
+				return err
+			}
+		}
 		if existing && !a.store.CanControlChat(identity.User.ID, chat.ID) {
 			return errors.New("Remote conversation is read-only")
 		}
@@ -660,7 +714,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	}
 	task := remoteAgentTask{ID: chatmodel.NewID(), RequestID: request.RequestID, Conversation: chat.ID, WorkspaceID: workspace.ID, Project: chat.ProjectID, ProjectName: project.Name, Backend: chat.Backend, Model: request.Model, Effort: request.Effort, ConfigOptions: request.ConfigOptions, Status: "running", UpdatedAt: time.Now().UnixMilli()}
 	task.ParentReview = request.ParentReview
-	if request.Operation == federationAgentCollaborativeDelegate || request.Operation == federationAgentWorkspaceDelegate || request.Operation == federationDSHDelegate && request.OriginTurn != "" {
+	if request.Operation == federationAgentCollaborativeDelegate || request.Operation == federationAgentWorkspaceDelegate || (isDSHFederationDelegation(request.Operation) || isACPFederationDelegation(request.Operation)) && request.OriginTurn != "" {
 		task.CollaborationTurn = request.OriginTurn
 	}
 	if unstarted != nil {
@@ -1069,8 +1123,11 @@ func (a *App) authorizeRemoteAgentSource(ctx context.Context, identity authIdent
 }
 
 func validateRemoteAgentWorkspace(operation remoteAgentOperation) error {
-	if len(operation.ConfigOptions) != 0 && (operation.Backend != chatmodel.BackendDSH || operation.Operation != "delegate" && operation.Operation != "config") {
-		return errors.New("config_options is only accepted for DeepSeek Harness delegation or config")
+	if len(operation.ConfigOptions) != 0 && (!isDynamicDelegationBackend(operation.Backend) || operation.Operation != "delegate" && operation.Operation != "config") {
+		return errors.New("config_options is only accepted for a negotiated dynamic Agent delegation or config")
+	}
+	if operation.Backend == chatmodel.BackendAntigravity && (operation.Operation == "delegate" || operation.Operation == "config") && (operation.Model != "" || operation.Effort != "") {
+		return errors.New("Antigravity delegation uses config_options; model and reasoning_effort must be empty")
 	}
 	if err := chatmodel.ValidateAgentConfigOptions(chatmodel.CodexOptions{ConfigOptions: operation.ConfigOptions}); err != nil {
 		return err
@@ -1116,7 +1173,7 @@ func (a *App) remoteAgent(ctx context.Context, identity authIdentity, originChat
 // a delegation (write) can turn into a task query (read) while waiting.
 func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, originChat, originTurn string, operation remoteAgentOperation, authorizeTurn func(string) error) (json.RawMessage, error) {
 	switch operation.Operation {
-	case federationAgentCollaborativeDelegate, federationAgentRecoverDelegate, federationAgentWorkspaceDelegate, federationAgentWorkspaceRecover, federationAgentWorkspaceCapability, federationDSHDelegate, federationDSHRecover, "peer-list", "peer-send", "peer-inbox":
+	case federationAgentCollaborativeDelegate, federationAgentRecoverDelegate, federationAgentWorkspaceDelegate, federationAgentWorkspaceRecover, federationAgentWorkspaceCapability, federationDSHDelegate, federationDSHRecover, federationACPDelegate, federationACPRecover, "peer-list", "peer-send", "peer-inbox":
 		return nil, errFederationDenied
 	}
 	if err := validateRemoteAgentWorkspace(operation); err != nil {
@@ -1133,7 +1190,7 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 			return nil, err
 		}
 	}
-	if originChat == "" && operation.Operation != "servers" && operation.Operation != "projects" && operation.Operation != "agents" && operation.Operation != "permissions" && operation.Operation != "workspaces" && operation.Operation != federationDSHCapability && operation.Operation != federationDynamicAgents && operation.Operation != "config" && operation.Operation != "calls" {
+	if originChat == "" && operation.Operation != "servers" && operation.Operation != "projects" && operation.Operation != "agents" && operation.Operation != "permissions" && operation.Operation != "workspaces" && operation.Operation != federationDSHCapability && operation.Operation != federationACPCapability && operation.Operation != federationDynamicAgents && operation.Operation != federationACPAgents && operation.Operation != "config" && operation.Operation != "calls" {
 		return nil, errors.New("Select a parent conversation before calling a remote agent")
 	}
 	if operation.Operation == "servers" {
@@ -1159,8 +1216,8 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 	if configErr != nil {
 		return nil, configErr
 	}
-	if len(request.ConfigOptions) != 0 && (request.Backend != chatmodel.BackendDSH || request.Operation != "delegate" && request.Operation != "config") {
-		return nil, errors.New("Dynamic configuration requires DeepSeek Harness delegation or catalog")
+	if len(request.ConfigOptions) != 0 && (!isDynamicDelegationBackend(request.Backend) || request.Operation != "delegate" && request.Operation != "config") {
+		return nil, errors.New("Dynamic configuration requires a dynamic Agent delegation or catalog")
 	}
 	request.OriginChat, request.OriginTurn, request.Result, request.Error, request.Wait = originChat, originTurn, nil, "", 0
 	request.ParentReview = false
@@ -1201,15 +1258,18 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 		request.Operation = federationAgentCollaborativeDelegate
 	}
 	if request.Operation == "delegate" || isFederationCollaborationDelegate(request.Operation) || requiresFederationWorkspace(request.Operation) {
-		if request.Backend == chatmodel.BackendDSH {
+		switch request.Backend {
+		case chatmodel.BackendDSH:
 			request.Operation = federationDSHDelegate
+		case chatmodel.BackendAntigravity:
+			request.Operation = federationACPDelegate
 		}
 	}
 	deadline := time.Now().Add(time.Duration(min(max(operation.WaitSeconds, 0), federationAgentClientWaitSeconds)) * time.Second)
 	var workspacePeerGeneration string
 	var reviewPeerGeneration string
-	var dshPeerGeneration string
-	var dshSendClaimed, dshSendCreated bool
+	dynamicPeerGenerations := map[chatmodel.Backend]string{}
+	var dynamicSendClaimed, dynamicSendCreated bool
 	var known json.RawMessage
 	failed := func(err error) (json.RawMessage, error) {
 		if known != nil {
@@ -1228,10 +1288,10 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 	}()
 	policyAudited := false
 	for retried := false; ; {
-		dshDelegating := isDSHFederationDelegation(request.Operation)
-		requiresWorkspace := requiresFederationWorkspace(request.Operation) || dshDelegating && request.WorkspaceID != ""
-		negotiating := isFederationCollaborationDelegate(request.Operation) || (requiresWorkspace || dshDelegating) && wantsCollaboration
-		delegating := request.Operation == "delegate" || negotiating || requiresWorkspace || dshDelegating
+		dynamicDelegating := isDynamicFederationDelegation(request.Operation)
+		requiresWorkspace := requiresFederationWorkspace(request.Operation) || dynamicDelegating && request.WorkspaceID != ""
+		negotiating := isFederationCollaborationDelegate(request.Operation) || (requiresWorkspace || dynamicDelegating) && wantsCollaboration
+		delegating := request.Operation == "delegate" || negotiating || requiresWorkspace || dynamicDelegating
 		if request.Operation == "task" {
 			// The target holds the query open. Rounding up never polls in a spin.
 			request.Wait = min(federationAgentWaitSeconds, int((max(time.Until(deadline), 0)+time.Second-1)/time.Second))
@@ -1256,7 +1316,7 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 				return errFederationDenied
 			}
 			currentOperation := operationForAgentAuthorization(request.Operation)
-			if requiresWorkspace || dshDelegating {
+			if requiresWorkspace || dynamicDelegating {
 				currentOperation = "delegate"
 			}
 			if authorizeTurn == nil {
@@ -1297,17 +1357,18 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 			}
 			return nil
 		}
-		if (dshDelegating || request.Operation == federationDSHCapability || request.Operation == federationDynamicAgents || request.Operation == federationDynamicAgentsPage || request.Operation == "config") && dshPeerGeneration != peer.generation {
-			support, err := a.probeRemoteDSH(ctx, identity, peer, authorizeExchange)
+		probeBackend := dynamicDelegationBackend(request.Operation, request.Backend)
+		if probeBackend != "" && dynamicPeerGenerations[probeBackend] != peer.generation {
+			support, err := a.probeRemoteDynamicDelegation(ctx, identity, peer, probeBackend, authorizeExchange)
 			if err != nil {
 				return failed(err)
 			}
-			dshPeerGeneration = peer.generation
-			if request.Operation == federationDSHCapability {
+			dynamicPeerGenerations[probeBackend] = peer.generation
+			if request.Operation == dynamicDelegationCapability(probeBackend) {
 				return json.Marshal(support)
 			}
 		}
-		if delegating && wantsCollaboration && reviewPeerGeneration != peer.generation {
+		if delegating && wantsCollaboration && !isACPFederationDelegation(request.Operation) && reviewPeerGeneration != peer.generation {
 			request.ParentReview = a.negotiateParentReview(ctx, identity, peer, authorizeExchange)
 			reviewPeerGeneration = peer.generation
 		}
@@ -1317,7 +1378,7 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 				request.ParentReview = false
 			}
 		}
-		if requiresWorkspace && !dshDelegating && workspacePeerGeneration != peer.generation {
+		if requiresWorkspace && !dynamicDelegating && workspacePeerGeneration != peer.generation {
 			if err := a.probeRemoteWorkspaceSelection(ctx, identity, peer, authorizeExchange); err != nil {
 				return failed(err)
 			}
@@ -1341,8 +1402,8 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 			request.OriginTurn = reservation.ad.turn
 			if reservation.taskID != "" || reservation.detached {
 				request.Operation = federationAgentRecoverDelegate
-				if dshDelegating {
-					request.Operation = federationDSHRecover
+				if dynamicDelegating {
+					request.Operation = dynamicDelegationRecovery(request.Backend)
 				} else if requiresWorkspace {
 					request.Operation = federationAgentWorkspaceRecover
 				}
@@ -1352,28 +1413,28 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 		if err != nil {
 			return failed(err)
 		}
-		if dshDelegating && !dshSendClaimed {
+		if dynamicDelegating && !dynamicSendClaimed {
 			if err := authorizeExchange(); err != nil {
 				return failed(err)
 			}
-			dshSendCreated, err = a.reserveDSHFederationSend(ctx, identity, peer, request)
+			dynamicSendCreated, err = a.reserveDSHFederationSend(ctx, identity, peer, request)
 			if err != nil {
 				return failed(err)
 			}
-			dshSendClaimed = true
-			if !dshSendCreated {
-				request.Operation = federationDSHRecover
+			dynamicSendClaimed = true
+			if !dynamicSendCreated {
+				request.Operation = dynamicDelegationRecovery(request.Backend)
 			}
 		}
 		var uncertain bool
 		answer, err := a.federationSendTracked(ctx, peer, federationMessage{Action: federationAgentAction, Value: ticket, Agent: &request}, authorizeExchange, &uncertain)
 		if err != nil {
-			if dshDelegating {
-				if dshSendCreated && !uncertain {
+			if dynamicDelegating {
+				if dynamicSendCreated && !uncertain {
 					a.releaseDSHFederationSend(identity, peer, request)
 				}
 				unresolved = unresolved || uncertain && negotiating
-				return failed(fmt.Errorf("DeepSeek Harness delegation was not confirmed; retry request_id %s for recovery only: %w", request.RequestID, err))
+				return failed(fmt.Errorf("%s delegation was not confirmed; retry request_id %s for recovery only: %w", dynamicDelegationName(request.Backend), request.RequestID, err))
 			}
 			if !uncertain || !delegating || isFederationRecovery(request.Operation) {
 				return failed(err)
@@ -1390,8 +1451,8 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 			return nil, fmt.Errorf("Remote server did not confirm the delegation. Retry with request_id %s to recover it without running the task twice", request.RequestID)
 		}
 		if answer.Agent.Error != "" {
-			refusedWithoutReceipt := dshDelegating && dshFederationRejectedWithoutReceipt(*answer.Agent)
-			if refusedWithoutReceipt && dshSendCreated && !unresolved && !isFederationRecovery(request.Operation) {
+			refusedWithoutReceipt := dynamicDelegating && dshFederationRejectedWithoutReceipt(*answer.Agent)
+			if refusedWithoutReceipt && dynamicSendCreated && !unresolved && !isFederationRecovery(request.Operation) {
 				a.releaseDSHFederationSend(identity, peer, request)
 			}
 			if len(answer.Agent.Result) != 0 && !refusedWithoutReceipt || answer.Agent.Error == federationResultTooLarge {
@@ -1402,7 +1463,10 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 				return failed(errors.New("Invalid remote agent response"))
 			}
 			if answer.Agent.Error == federationUnknownOperation {
-				if dshDelegating {
+				if dynamicDelegating {
+					if request.Backend == chatmodel.BackendAntigravity {
+						return failed(errRemoteACPUnsupported)
+					}
 					return failed(errRemoteDSHUnsupported)
 				}
 				// Fallback is optional and only safe after a verified refusal,
@@ -1433,8 +1497,13 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 			return failed(errors.New("Invalid remote agent response"))
 		}
 		if request.Operation == "config" {
-			var catalog federationDSHConfigCatalog
-			if json.Unmarshal(answer.Agent.Result, &catalog) != nil || catalog.Source != "candidate" || catalog.Scope == "" || catalog.ConfigOptions == nil || catalog.Capabilities != dshFederationSupport("").Capabilities || !equalDelegationConfig(catalog.Dependencies, request.ConfigOptions) {
+			var catalog federationDelegationCatalog
+			decodeErr := json.Unmarshal(answer.Agent.Result, &catalog)
+			validSource := catalog.Source == "candidate"
+			if request.Backend == chatmodel.BackendAntigravity {
+				validSource = catalog.Source == "candidate" || catalog.Source == "unavailable" && len(catalog.ConfigOptions) == 0
+			}
+			if decodeErr != nil || !validSource || catalog.Scope == "" || catalog.ConfigOptions == nil || catalog.Capabilities != federationDelegationSupportFor(request.Backend, "").Capabilities || !equalDelegationConfig(catalog.Dependencies, request.ConfigOptions) {
 				return failed(errors.New("Invalid remote Agent configuration catalog"))
 			}
 			catalog.PeerGeneration = peer.generation
@@ -1444,7 +1513,7 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 		if delegating || request.Operation == "task" || request.Operation == "cancel" {
 			if err := json.Unmarshal(answer.Agent.Result, &task); err != nil || !chatmodel.ValidID(task.ID) || !chatmodel.ValidID(task.Conversation) ||
 				task.WorkspaceID != "" && !validDelegationWorkspaceID(task.WorkspaceID) ||
-				delegating && (dshDelegating && !equalDelegationConfig(task.ConfigOptions, request.ConfigOptions) || task.RequestID != request.RequestID || task.Project != request.Project || task.Backend != request.Backend || request.Conversation != "" && task.Conversation != request.Conversation || requiresWorkspace && task.WorkspaceID != request.WorkspaceID) ||
+				delegating && (dynamicDelegating && !equalDelegationConfig(task.ConfigOptions, request.ConfigOptions) || task.RequestID != request.RequestID || task.Project != request.Project || task.Backend != request.Backend || request.Conversation != "" && task.Conversation != request.Conversation || requiresWorkspace && task.WorkspaceID != request.WorkspaceID) ||
 				!delegating && task.ID != request.TaskID {
 				return failed(errors.New("Invalid remote task response"))
 			}

@@ -45,7 +45,7 @@ func agentCollaborationDetail(label string) string {
 }
 
 func operationForAgentAuthorization(operation string) string {
-	if operation == federationAgentCollaborativeDelegate || operation == federationAgentRecoverDelegate {
+	if operation == federationAgentCollaborativeDelegate || operation == federationAgentRecoverDelegate || isDynamicFederationDelegation(operation) {
 		return "delegate"
 	}
 	return operation

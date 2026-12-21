@@ -192,8 +192,8 @@ func TestFederationDSHConfigCatalogAndDurableHTTPRecovery(t *testing.T) {
 	enableFederationDSH(t, f.b)
 	setDSHChildBridge(f.b, true)
 	settings := chatmodel.AgentConfigSettings{"model": json.RawMessage(` "beta" `), "reasoning_effort": json.RawMessage(`"beta-high"`)}
-	var support federationDSHSupport
-	if err := json.Unmarshal(f.call(t, federationDSHCapability, federationAgentPayload{}), &support); err != nil || !validDSHFederationSupport(support) || support.PeerGeneration == "" {
+	var support federationDelegationSupport
+	if err := json.Unmarshal(f.call(t, federationDSHCapability, federationAgentPayload{}), &support); err != nil || !validFederationDelegationSupport(chatmodel.BackendDSH, support) || support.PeerGeneration == "" {
 		t.Fatalf("support: %+v %v", support, err)
 	}
 	var agents []AgentInfo
@@ -212,7 +212,7 @@ func TestFederationDSHConfigCatalogAndDurableHTTPRecovery(t *testing.T) {
 	if !found {
 		t.Fatal("DSH missing from negotiated directory")
 	}
-	var first, second federationDSHConfigCatalog
+	var first, second federationDelegationCatalog
 	catalogRequest := federationAgentPayload{Project: f.project, Backend: chatmodel.BackendDSH, ConfigOptions: settings}
 	if err := json.Unmarshal(f.call(t, "config", catalogRequest), &first); err != nil {
 		t.Fatal(err)
@@ -286,7 +286,7 @@ func TestFederationDSHSelectedWorkspaceCatalogAndContinuation(t *testing.T) {
 	runner.mu.Lock()
 	runner.catalogDirectories = nil
 	runner.mu.Unlock()
-	var catalog federationDSHConfigCatalog
+	var catalog federationDelegationCatalog
 	if err := json.Unmarshal(f.call(t, "config", request), &catalog); err != nil || catalog.Scope == "" {
 		t.Fatalf("catalog: %+v %v", catalog, err)
 	}
@@ -588,7 +588,7 @@ func TestLocalDSHProductionDispatcherConfigPermissionAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := map[string]any{"server": localAgentServer, "project": m.project, "agent": chatmodel.BackendDSH, "config_options": map[string]string{"model": "beta", "reasoning_effort": "beta-high"}}
-	var catalog federationDSHConfigCatalog
+	var catalog federationDelegationCatalog
 	if json.Unmarshal(m.execute(t, "config", args, nil).data(t), &catalog) != nil || len(catalog.ConfigOptions[2].Options) != 1 || catalog.ConfigOptions[2].Options[0].Value != "read" {
 		t.Fatalf("permission menu exceeds default: %+v", catalog)
 	}
@@ -919,7 +919,7 @@ func TestFederationDSHNativeDefaultContinuationWithoutPublicValues(t *testing.T)
 			}
 			catalogArgs := map[string]any{"server": m.peer, "project": m.project, "agent": chatmodel.BackendDSH, "conversation_id": first.Conversation}
 			body := m.execute(t, "config", catalogArgs, nil).data(t)
-			var catalog federationDSHConfigCatalog
+			var catalog federationDelegationCatalog
 			if err := json.Unmarshal(body, &catalog); err != nil {
 				t.Fatal(err)
 			}
@@ -971,7 +971,7 @@ func TestFederationDSHCatalogNormalizesStaleDependenciesButAdmissionIsStrict(t *
 			for _, model := range []string{"beta", "plain"} {
 				settings := map[string]any{"model": model, "reasoning_effort": "alpha-high"}
 				args := map[string]any{"server": m.peer, "project": m.project, "agent": chatmodel.BackendDSH, "config_options": settings}
-				var catalog federationDSHConfigCatalog
+				var catalog federationDelegationCatalog
 				if err := json.Unmarshal(m.execute(t, "config", args, nil).data(t), &catalog); err != nil {
 					t.Fatal(err)
 				}

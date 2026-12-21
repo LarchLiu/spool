@@ -201,7 +201,18 @@ func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (ag
 	if err != nil {
 		return result, nil
 	}
-	fingerprint, _ := acpConfigScopeFingerprint(profile, version, chat.ProjectID, directory)
+	return s.acpConfigurationCatalogForDirectory(chat.ProjectID, chat.Backend, chat.ID, directory, profile, version)
+}
+
+// acpConfigurationCatalogForDirectory looks up a cached catalog for an explicit
+// execution directory, including a delegation worktree. Callers own the
+// permission checks and pass the already-verified Antigravity profile.
+func (s *Store) acpConfigurationCatalogForDirectory(project string, backend chatmodel.Backend, chatID, directory string, profile agent.ACPProfile, version string) (agentConfigCatalog, error) {
+	result := agentConfigCatalog{Source: "unavailable", ConfigOptions: []chatmodel.AgentConfigOption{}}
+	if backend != chatmodel.BackendAntigravity {
+		return result, nil
+	}
+	fingerprint, _ := acpConfigScopeFingerprint(profile, version, project, directory)
 	result.Scope = fingerprint
 	if fingerprint == "" {
 		return result, nil
@@ -218,14 +229,14 @@ func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (ag
 		LEFT JOIN session_workspaces w ON w.session_id=s.id
 		LEFT JOIN projects p ON p.id=s.project_id
 		WHERE s.backend=?
-		ORDER BY CASE WHEN s.id=? THEN 0 WHEN c.fingerprint=? THEN 1 ELSE 2 END,s.updated_at DESC,s.id`, chat.Backend, chat.ID, fingerprint)
+		ORDER BY CASE WHEN s.id=? THEN 0 WHEN c.fingerprint=? THEN 1 ELSE 2 END,s.updated_at DESC,s.id`, backend, chatID, fingerprint)
 	if err != nil {
 		return result, err
 	}
 	defer rows.Close()
 	type directoryScope struct{ project, directory string }
 	// 只在本次读取内复用指纹（包括失败）；同作用域的每份正文仍须独立检查。
-	current := map[directoryScope]string{{chat.ProjectID, directory}: fingerprint}
+	current := map[directoryScope]string{{project, directory}: fingerprint}
 	for rows.Next() {
 		var id, project, directory, savedFingerprint, body string
 		if err = rows.Scan(&id, &project, &directory, &savedFingerprint, &body); err != nil {
@@ -238,7 +249,7 @@ func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (ag
 			currentFP, _ = acpConfigScopeFingerprint(profile, version, project, directory)
 			current[key] = currentFP
 		}
-		if currentFP == "" || currentFP != savedFingerprint || id == chat.ID && currentFP != fingerprint {
+		if currentFP == "" || currentFP != savedFingerprint || id == chatID && currentFP != fingerprint {
 			continue
 		}
 		var state chatmodel.AgentState
@@ -246,7 +257,7 @@ func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (ag
 			continue
 		}
 		result.Source, result.ConfigOptions = "confirmed", state.ConfigOptions
-		if id != chat.ID {
+		if id != chatID {
 			result.Source = "candidate"
 			for i := range result.ConfigOptions {
 				result.ConfigOptions[i].CurrentValue = nil

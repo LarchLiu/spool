@@ -192,7 +192,7 @@ func (m federationMessage) timeout() time.Duration {
 	if m.Agent == nil {
 		return federationTimeout
 	}
-	if m.Agent.Operation == "delegate" || m.Agent.Operation == federationAgentCollaborativeDelegate || m.Agent.Operation == federationAgentWorkspaceDelegate || m.Agent.Operation == "workspaces" || m.Agent.Operation == "permissions" {
+	if m.Agent.Operation == "delegate" || m.Agent.Operation == federationAgentCollaborativeDelegate || m.Agent.Operation == federationAgentWorkspaceDelegate || isDynamicFederationDelegation(m.Agent.Operation) || m.Agent.Operation == "workspaces" || m.Agent.Operation == "permissions" {
 		return federationAgentSlowTimeout
 	}
 	return federationTimeout + time.Duration(min(max(m.Agent.Wait, 0), federationAgentWaitSeconds))*time.Second

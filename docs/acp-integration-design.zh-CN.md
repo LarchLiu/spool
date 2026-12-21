@@ -1,6 +1,6 @@
 # 通用 ACP Agent 接入设计
 
-状态：通用 ACP 公共契约与首个内置 `acp:antigravity` profile 已接线，包含生产分发、动态配置、唯一原生权威历史及 Desktop／Web/PWA／Android 入口。agy 支持显式元信息绑定、第三方 stdio／HTTP／SSE 资源库 MCP、MCP-backed Library Skills 和按能力开放的 rename／完整及指定回复 native fork；暂不支持正文搜索或 agy rewind。ACP 按 **通用 ACP → Antigravity／agy → OpenCode** 推进，OpenCode 尚未注册。DSH 的原生连接器已独立接线，能力与验收范围见其设计文档。Codex／Claude 原生后端保持兼容；真实模型流程需独立验收，不用 SDK 类型或 fixture 代替。
+状态：通用 ACP 公共契约与首个内置 `acp:antigravity` profile 已接线，包含生产分发、动态配置、唯一原生权威历史、本机与互信远端委派及 Desktop／Web/PWA／Android 入口。agy 支持显式元信息绑定、第三方 stdio／HTTP／SSE 资源库 MCP、MCP-backed Library Skills 和按能力开放的 rename／完整及指定回复 native fork；暂不支持正文搜索或 agy rewind。ACP 按 **通用 ACP → Antigravity／agy → OpenCode** 推进，OpenCode 尚未注册。DSH 的原生连接器已独立接线，能力与验收范围见其设计文档。Codex／Claude 原生后端保持兼容；真实模型流程需独立验收，不用 SDK 类型或 fixture 代替。
 
 ACP Agent 的独立接入细则：
 
@@ -140,7 +140,7 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 - agy 原始 Local 会话按项目／来源实际控制权限直接继续原 chat/native ID，不强制绑定个人行。读历史保持无 CLI；发送／准备复核来源身份与登录，不能回退新会话。同来源两入口互斥执行；导航在当前查看者可见的完整来源匹配下抑制副入口，不删除原始记录。零回合 prepared session 保持合法空数组合同，首次客户端快照须统一验证。
 - Spool 自身 HTTP MCP 每轮新令牌，准备时仅握手，prompt 提交前复核再激活，结束永久撤销。agy 接入 stdio／HTTP／SSE ChatLibrary MCP，分别由 `library_stdio`／`library_mcp`／`library_sse` 门控；第三方凭据不使用 Spool bearer，不受 Code Mode 审批约束。`library_skills` 只开放 Spool MCP-backed 按需 loader，不冒充 agy 原生 discovery；未知／失效选择发送前拒绝，不静默丢弃。
 - 本地 delete 先 `StopAndWait` 确认清理，只删除 Spool 记录，不承诺删除 Agent 原生存档。rename 等待 SDK 确认；fork 创建新 native ID 并独立验证，只复制必要元信息。三端入口统一在回复下方；Local 会话也按来源控制与项目创建权限开放。agy AIR 回复 fork 要求运行版本至少 1.5.28 和真实 step 锚点；调用过子智能体时只开放末尾完整 fork。agy rewind=false，三端按能力隐藏；native archive／转换、通用 cursor fork、原生 audio、steering 和强制只读工作流未开放。
-- federation 当前仅广告 native 可委派目录，明确拒绝 ACP 委派；完整 ACP federation 目录／历史协商仍是后续项。
+- federation 的旧 `agents`／`delegate` 协议仍只面向 Codex／Claude；动态委派分别协商 `dsh-delegation` 与 `acp-delegation`，ACP 使用 `agents-acp`（及分页）目录和 `delegate-acp`／`delegate-acp-recover` 操作，首批仅 `acp:antigravity`。ACP 委派目录只包含真实确认的 model／thought_level／speed schema，不提供 permission／mode 覆盖，`model`／`reasoning_effort` 字段必须为空；旧对端不识别协商能力时隐藏目标，未知操作失败关闭。远端委派沿用同一原生会话、工作区和只读历史边界，不开放父 Agent 代审或其他 ACP profile。
 
 ### 3.1 稳定身份
 

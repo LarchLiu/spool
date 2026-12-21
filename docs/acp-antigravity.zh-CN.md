@@ -1,6 +1,6 @@
 # Antigravity ACP 接入
 
-状态：公共 backend `acp:antigravity`、生产 agy profile、原生权威历史及 Desktop／Web/PWA／Android 入口已接线。Codex／Claude 保留原生连接器；[OpenCode](acp-opencode.zh-CN.md) 是后续 ACP profile，[DSH](dsh-integration-design.zh-CN.md) 单独采用原生 HTTP／WebSocket 接入。Antigravity 与 OpenCode 共用 [通用 ACP 设计](acp-integration-design.zh-CN.md) 和独立 [Go SDK](../sdk/acp/README.md)：schema／SDK `1.38.0`，wire 协议整数 `1`。
+状态：公共 backend `acp:antigravity`、生产 agy profile、原生权威历史、federation 委派及 Desktop／Web/PWA／Android 入口已接线。Codex／Claude 保留原生连接器；[OpenCode](acp-opencode.zh-CN.md) 是后续 ACP profile，[DSH](dsh-integration-design.zh-CN.md) 单独采用原生 HTTP／WebSocket 接入。Antigravity 与 OpenCode 共用 [通用 ACP 设计](acp-integration-design.zh-CN.md) 和独立 [Go SDK](../sdk/acp/README.md)：schema／SDK `1.38.0`，wire 协议整数 `1`。
 
 ## 1. 启用与认证
 
@@ -149,7 +149,9 @@ Antigravity ACP 在 `initialize` 中广告 `promptCapabilities.image: true`，�
 
 Antigravity 原生历史 reader 解码 `UserInput.media`（protobuf tag 9：`mime_type` + `data`），仅接受合法且像素数与字节数受限的 PNG／JPEG／GIF／WebP 图片，并按原始媒体槽位配对附件文件名与本地路径（同时剥离 Spool 注入的 Library Skills 目录前缀及显式调用包装）；忽略未来扩展的未知 protobuf 子字段以保持前向兼容，畸形、非图片或超限媒体仍保持 `partial` 标记，不把原始字节写入正文。单步读取上限提升至 24 MiB 并为投影媒体设置独立预算，超限时仅跳过多余图片并标为 `partial`，不截断后续文本与工具回合。服务重启清理临时上传目录后，`/api/chats/:id/attachments` 与 `/api/chats/:id/file?image=1` 可直接从 Antigravity 原生 SQLite 历史按精确附件路径安全恢复图片预览，同时严格禁止读取 `GEMINI_HOME` 与 `~/.gemini` 下的文件。
 
-其他未开放能力包括原生 ACP audio 块发送、fs／terminal 宿主回调、elicitation、agy 原生 Skill 临时 discovery、steering、native 转换／archive、外部 ACP session/list 执行入口、强制只读会议／机器人及 federation 委派工作流；不以第二次 prompt 或本地标记冒充。
+**federation 委派**：本机与互信远端均可通过 `federation.delegate` 委派到内置 Antigravity。双方先分别协商 `acp-delegation`，再用专用 `agents-acp`（及分页）目录发现目标；旧的 `agents` 操作不返回 ACP。旧对端不认识能力探测时隐藏 Antigravity，不自动改用其他 Agent。委派使用真实 ACP 动态配置目录（`federation.config`），只开放 model、thought_level 和 speed；permission 与 mode 不作为委派选项提供或接受，`model`／`reasoning_effort` 也必须为空。目标沿用当前有效的 Antigravity profile／会话默认配置，不能借委派提权。新会话支持已登记 worktree，续接沿用同一原生 session 与目录；幂等请求、发送前持久准入、未知结果的仅恢复查询和子任务留言与 DSH 相同。ACP 子任务不开放父 Agent 代审，原生审批仍需人工；其他 ACP profiles（如 OpenCode）尚不是委派目标，ACP 子任务也不能继续委派。
+
+其他未开放能力包括原生 ACP audio 块发送、fs／terminal 宿主回调、elicitation、agy 原生 Skill 临时 discovery、steering、native 转换／archive、外部 ACP session/list 执行入口及强制只读会议／机器人；不以第二次 prompt 或本地标记冒充。
 
 ## 7. 隔离探测与验收状态
 
@@ -165,6 +167,8 @@ sh tools/run.sh acp-probe bun tools/acp-probe.mjs /path/to/agy
 2026-12-13 当前安装实测：CLI **1.5.29**，initialize 返回 Antigravity ACP Server **1.5.29**、wire **1**，声明 load／resume／HTTP MCP；未登录 session/new 返回结构化 `-32000` 认证门控，进程清理完成。该版本 help stdout 为空，报告 `flags_advertised=false`：固定参数可启动生产握手，但不据此声称遥测／worker 参数的内部效果已独立验证。前期 1.5.27 仅为历史证据，不作为固定支持门槛。
 
 生产 fixture 覆盖公共准备、配置、文本／工具、审批、取消、多轮恢复及持久历史；协议／授权矩阵与三端 UI 分别验证。**真实登录后模型、工具、审批、MCP 和恢复短流程尚未验收，也未发送付费模型 prompt**，需用户另外授权；握手成功不等于模型可用。
+
+federation 委派由生产 dispatcher／真实 ACP hooks 的 fixture 覆盖本机与签名远端能力协商、动态目录、只允许 model／thought_level／speed、默认-only 与拒绝 permission／mode、幂等重试、续接同一 native session、子任务消息范围及销毁；Web/Android 使用模拟目录的浏览器／组件测试。尚未用已登录 agy 的真实模型和跨主机网络发送委派 prompt 验收。
 
 所有检查遵循 [仓库测试与临时目录规则](../AGENTS.md)。
 

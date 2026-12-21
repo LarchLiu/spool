@@ -72,6 +72,12 @@ test("remote DSH negotiates dynamic options and fences defaults, errors and pare
         if (scenario === "old") { await route.fulfill({ status: 404, json: { error: "Unsupported operation" } }); return; }
         output = { backend: "deepseek-harness", schema_version: 1, peer_generation: "one", capabilities };
       } else if (input.operation === "agents-dynamic") output = [legacy, dsh];
+      else if (input.operation === "acp-delegation") {
+        // This suite covers a pre-ACP peer: the optional ACP probe is rejected
+        // and must not affect DSH negotiation or delegation.
+        await route.fulfill({ status: 404, json: { error: "Unsupported operation" } });
+        return;
+      }
       else if (input.operation === "config") {
         assert.equal(input.agent, "deepseek-harness");
         if (scenario === "404") { await route.fulfill({ status: 404, json: { error: "Catalog unavailable" } }); return; }
@@ -355,6 +361,9 @@ test(
                 ],
                 next: "",
               };
+            } else if (input.operation === "acp-delegation") {
+              await route.fulfill({ status: 404, json: { error: "Unsupported operation" } });
+              return;
             } else throw new Error("Unexpected operation " + input.operation);
             await route.fulfill({ json: output });
           });

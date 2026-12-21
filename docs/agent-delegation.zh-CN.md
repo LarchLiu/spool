@@ -4,7 +4,7 @@
 
 ## 选择目标和查看调用
 
-- **本机目标**使用 Spool 宿主上已安装并启用的 Codex 或 Claude Code，与普通聊天复用同一连接器。委派沿用目标项目的 Agent 权限模式和原生审批。
+- **本机目标**使用 Spool 宿主上已安装并启用的 Codex、Claude Code、DeepSeek Harness 或 Antigravity（agy），与普通聊天复用同一连接器。Codex／Claude 沿用目标项目的 Agent 权限模式；DSH／Antigravity 使用各自已确认的动态配置目录，Antigravity 只允许 model／thought_level／speed 覆盖，不会把 permission／mode 交给委派请求修改，不能借委派提权。原生审批默认由用户处理。
 - **远端委派**可选择已连接的互信服务器上有权发起调用的项目，再从该项目可用的 Agent 中选一个。若只想直接给某个远端 Agent 发消息，可以使用 `@`。参见[跨服务器 Agent 调用](remote-agents.zh-CN.md#配置与目标发现)。
 
 委派确认在主聊天里处理。Desktop、Web/PWA 和 Android 都从同一聊天现有的「Agent 调用」入口查看子任务状态、结果及待处理审批，无需打开单独的编排页面。列表按服务器和子会话归组，标题前显示 Agent 图标；同一子会话的返修保留为不同执行轮次，不再重复占据顶层列表。简短标题可由委派的 `title` 提供，旧记录从任务正文提取；查询、停止、审批和导入结果仍绑定所选轮次的 `task_id`。顶部同时统计当前列表的会话数、执行数和整体状态。

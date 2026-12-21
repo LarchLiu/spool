@@ -87,6 +87,11 @@ func (a *App) confirmCodeModeFederation(ctx context.Context, grant agentMCPGrant
 		if len(operation.Model) > 256 || len(operation.Effort) > 80 {
 			return errors.New("Remote model or reasoning setting is too long")
 		}
+		normalizedConfig, err := normalizeDelegationConfig(operation.ConfigOptions)
+		if err != nil {
+			return err
+		}
+		operation.ConfigOptions = normalizedConfig
 		title = "Delegate to a remote agent"
 		collaboration := agentCollaborationDetail(operation.Collaboration) + " (if supported by the target server)"
 		if operation.Collaboration != "" {
@@ -105,7 +110,7 @@ func (a *App) confirmCodeModeFederation(ctx context.Context, grant agentMCPGrant
 		} else if operation.Conversation != "" {
 			workspace = "Existing conversation directory"
 		}
-		detail = fmt.Sprintf("Server: %q (%s)\nProject: %s\nConversation: %s\nWorkspace: %s\nAgent: %s\nModel: %q\nReasoning effort: %q\nRequest: %s\nCollaboration: %s\n\nMessage:\n%q\n\nContext:\n%q", chatmodel.Clip(peer.Name, 256), peer.ID, project, operation.Conversation, workspace, operation.Backend, operation.Model, operation.Effort, operation.RequestID, collaboration, operation.Message, operation.Context)
+		detail = fmt.Sprintf("Server: %q (%s)\nProject: %s\nConversation: %s\nWorkspace: %s\nAgent: %s\nModel: %q\nReasoning effort: %q%s\nRequest: %s\nCollaboration: %s\n\nMessage:\n%q\n\nContext:\n%q", chatmodel.Clip(peer.Name, 256), peer.ID, project, operation.Conversation, workspace, operation.Backend, operation.Model, operation.Effort, formatDelegationConfigDetail(operation.ConfigOptions), operation.RequestID, collaboration, operation.Message, operation.Context)
 	} else {
 		if !chatmodel.ValidID(operation.TaskID) {
 			return errors.New("A valid remote task ID is required")

@@ -21,7 +21,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
     }
 
     private final NativeUi ui;
-    private final String backend;
+    private String backend;
     private final NativeAgentConfig.Partition partition;
     private final Actions actions;
     private final Consumer<Exception> failed;
@@ -64,6 +64,17 @@ final class NativeAgentConfigMenu extends LinearLayout {
         setOrientation(VERTICAL);
         setContentDescription(ui.t(partition == NativeAgentConfig.Partition.PERMISSION ? "Permissions" : "Agent settings"));
         bind(state, null, new JSONObject(), false, "", enabled);
+    }
+
+    String currentBackend() { return backend; }
+
+    void setBackend(String value) {
+        if (backend == null ? value == null : backend.equals(value)) return;
+        backend = value;
+        // The rendered rows carry backend-specific categories and defaults.
+        // Force the next bind to rebuild them rather than reuse the old backend UI.
+        shown = "";
+        render();
     }
 
     void bind(JSONObject value, boolean enabled) {
