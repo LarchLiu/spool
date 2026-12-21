@@ -44,7 +44,8 @@
 .desktop-settings-shell button.settings-destructive {
   color: var(--error-text);
 }
-.desktop-settings-shell :is(input:where(:not([type="checkbox"])), select) {
+.desktop-settings-shell
+  :is(input:where(:not([type="checkbox"], [type="radio"])), select) {
   min-width: 0;
   min-height: 32px;
   border: 1px solid var(--border-strong);

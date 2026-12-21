@@ -39,6 +39,26 @@ export function DesktopSettingsLink({
   );
 }
 
+export function ServerSettingsControl({
+  t,
+  onSettings,
+}: {
+  t: Translator;
+  onSettings: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="icon"
+      onClick={onSettings}
+      aria-label={t("Server settings")}
+      title={t("Server settings")}
+    >
+      <Settings size={16} />
+    </button>
+  );
+}
+
 export function ChatSettingsControl({
   t,
   onAppearance,

@@ -333,7 +333,10 @@ public final class MainActivity extends Activity {
     private String permissionReadScope = "";
     private NativeSettings settingsDialog, appearanceDialog;
     private final NativeDelegationPreferences delegationPreferences = new NativeDelegationPreferences();
-    private LinearLayout delegationSettingsHost;
+    private LinearLayout serverSettingsTabsHost, serverConnectionPanel, delegationSettingsHost;
+    private NativeTabs serverSettingsTabs;
+    private String serverSettingsTab = "connection";
+    private NativeUi delegationSettingsUi;
     private NativeDesktopDialog desktopDialog;
     private boolean desktopAvailable;
     private NativeConnectionSettings connectionSettings;
@@ -1239,6 +1242,7 @@ public final class MainActivity extends Activity {
         settingsOpen = true;
         updatePushView();
         settingsPage();
+        refreshDelegationPreferences();
         monitor.setActive(foreground);
     }
 
@@ -1260,7 +1264,6 @@ public final class MainActivity extends Activity {
         bindAppUpdates();
         if (returnScroll != null) appearanceDialog.restorePosition(returnScroll, pushSettingsEntry);
         appearanceDialog.show();
-        refreshDelegationPreferences();
     }
 
     private String delegationPreferencesScope() {
@@ -1268,47 +1271,109 @@ public final class MainActivity extends Activity {
                 : authEpoch + "\n" + serverProfiles.selected + "\n" + user.optString("id");
     }
 
-    private void updateDelegationSession(JSONObject profile) {
+    private void updateDelegationSession(JSONObject profile) { updateDelegationSession(profile, true); }
+
+    private void updateDelegationSession(JSONObject profile, boolean freshSessionCheck) {
+        String previousScope = delegationPreferences.scope;
+        boolean previousSupported = delegationPreferences.supported;
+        boolean previousCheckCapability = delegationPreferences.checkCapability;
         delegationPreferences.context(delegationPreferencesScope());
-        delegationPreferences.capability(!delegationPreferences.scope.isEmpty() && Boolean.TRUE.equals(profile.opt("delegation_preferences_api")));
+        boolean supported = !delegationPreferences.scope.isEmpty() && Boolean.TRUE.equals(profile.opt("delegation_preferences_api"));
+        boolean checkCapability = !freshSessionCheck && !delegationPreferences.scope.isEmpty();
+        boolean changed = !previousScope.equals(delegationPreferences.scope)
+                || previousSupported != supported
+                || previousCheckCapability != checkCapability;
+        if (!changed && (!supported || delegationPreferences.values != null || delegationPreferences.loading || delegationPreferences.saving)) {
+            return;
+        }
+        delegationPreferences.capability(supported);
+        // A retained session restores identity, but its capabilities may predate login or a server upgrade.
+        if (checkCapability) delegationPreferences.checkCapability = true;
         bindDelegationSettings();
+        if (checkCapability || (supported && delegationPreferences.values == null)) {
+            refreshDelegationPreferences();
+        }
     }
 
     private void bindAppearanceAdditions(LinearLayout body) {
-        delegationSettingsHost = ui.column();
-        body.addView(delegationSettingsHost, new LinearLayout.LayoutParams(-1, -2));
-        bindDelegationSettings();
         bindPushSettings(body);
+    }
+
+    private boolean delegationSettingsCurrent() {
+        return settingsOpen && settingsDialog != null && delegationSettingsHost != null && newServer == null
+                && serverProfiles.selected.equals(delegationSettingsHost.getTag());
     }
 
     private void bindDelegationSettings() {
         delegationPreferences.context(delegationPreferencesScope());
-        if (delegationSettingsHost == null || appearanceDialog == null) return;
+        if (delegationSettingsHost == null || settingsDialog == null) return;
         delegationSettingsHost.removeAllViews();
-        delegationSettingsHost.setVisibility(delegationPreferences.supported ? View.VISIBLE : View.GONE);
-        if (delegationPreferences.supported) delegationSettingsHost.addView(new NativeDelegationPreferences.Content(ui, delegationPreferences,
+        boolean available = delegationSettingsCurrent() && delegationPreferences.supported;
+        if (available) delegationSettingsHost.addView(new NativeDelegationPreferences.Content(delegationSettingsUi, delegationPreferences,
                 this::saveDelegationPreference, this::refreshDelegationPreferences), new LinearLayout.LayoutParams(-1, -2));
+        applyServerSettingsTab();
+    }
+
+    private void selectServerSettingsTab(String tab) {
+        if (tab.equals(serverSettingsTab)) return;
+        serverSettingsTab = tab;
+        applyServerSettingsTab();
+        if (settingsDialog != null) settingsDialog.resetScroll();
+    }
+
+    private void applyServerSettingsTab() {
+        boolean showDelegation = delegationSettingsCurrent() && delegationPreferences.supported;
+        if (!showDelegation) serverSettingsTab = "connection";
+        if (serverSettingsTabsHost != null) {
+            if (showDelegation) {
+                if (serverSettingsTabs == null && delegationSettingsUi != null) {
+                    serverSettingsTabsHost.removeAllViews();
+                    serverSettingsTabs = new NativeTabs(delegationSettingsUi, delegationSettingsUi.t("Settings"), NativeTabs.Size.REGULAR);
+                    serverSettingsTabs.addTab("connection", delegationSettingsUi.t("Connection"), () -> selectServerSettingsTab("connection"));
+                    serverSettingsTabs.addTab("delegation", delegationSettingsUi.t("Delegation automation"), () -> selectServerSettingsTab("delegation"));
+                    serverSettingsTabsHost.addView(serverSettingsTabs, new LinearLayout.LayoutParams(-1, -2));
+                    gap(serverSettingsTabsHost, 16);
+                }
+                if (serverSettingsTabs != null) serverSettingsTabs.select(serverSettingsTab);
+                serverSettingsTabsHost.setVisibility(View.VISIBLE);
+            } else {
+                serverSettingsTabsHost.removeAllViews();
+                serverSettingsTabs = null;
+                serverSettingsTabsHost.setVisibility(View.GONE);
+            }
+        }
+        boolean delegationSelected = showDelegation && "delegation".equals(serverSettingsTab);
+        if (serverConnectionPanel != null) serverConnectionPanel.setVisibility(delegationSelected ? View.GONE : View.VISIBLE);
+        if (delegationSettingsHost != null) delegationSettingsHost.setVisibility(delegationSelected ? View.VISIBLE : View.GONE);
     }
 
     private void refreshDelegationPreferences() {
+        if (!delegationSettingsCurrent()) return;
         delegationPreferences.context(delegationPreferencesScope());
         if (delegationPreferences.scope.isEmpty() || delegationPreferences.loading || delegationPreferences.saving) return;
         final String scope = delegationPreferences.scope;
         if (delegationPreferences.checkCapability) {
-            delegationPreferences.loading = true;
+            delegationPreferences.loading = true; delegationPreferences.error = ""; bindDelegationSettings();
             api("/me", null, value -> {
                 if (!scope.equals(delegationPreferencesScope())) return;
                 delegationPreferences.loading = false;
+                if (!(value instanceof JSONObject)) {
+                    delegationPreferences.capability(false);
+                    delegationPreferences.checkCapability = true;
+                    bindDelegationSettings();
+                    return;
+                }
                 JSONObject profile = (JSONObject) value;
                 JSONObject account = profile.optJSONObject("user");
                 if (account == null || !account.optString("id").equals(user.optString("id"))) {
                     delegationPreferences.capability(false); bindDelegationSettings(); return;
                 }
                 updateDelegationSession(profile);
-                refreshDelegationPreferences();
             }, error -> {
                 if (!scope.equals(delegationPreferencesScope())) return;
-                delegationPreferences.capability(false); bindDelegationSettings(); toast(error);
+                delegationPreferences.capability(false);
+                delegationPreferences.checkCapability = true;
+                bindDelegationSettings(); toast(error);
             });
             return;
         }
@@ -1328,7 +1393,7 @@ public final class MainActivity extends Activity {
 
     private void saveDelegationPreference(String field, boolean enabled) {
         delegationPreferences.context(delegationPreferencesScope());
-        if (!delegationPreferences.supported || delegationPreferences.scope.isEmpty() || delegationPreferences.values == null
+        if (!delegationSettingsCurrent() || !delegationPreferences.supported || delegationPreferences.scope.isEmpty() || delegationPreferences.values == null
                 || delegationPreferences.loading || delegationPreferences.saving) { bindDelegationSettings(); return; }
         final String scope = delegationPreferences.scope;
         JSONObject body = delegationPreferences.values.change(field, enabled);
@@ -1362,7 +1427,6 @@ public final class MainActivity extends Activity {
         appearanceDialog.dismiss(); appearanceDialog = null;
         pushSettingsEntryStatus = null;
         pushSettingsEntry = null;
-        delegationSettingsHost = null;
         updateView = null;
     }
 
@@ -1393,6 +1457,12 @@ public final class MainActivity extends Activity {
         if (settingsDialog == null) return;
         settingsDialog.dismiss();
         settingsDialog = null;
+        serverSettingsTabsHost = null;
+        serverSettingsTabs = null;
+        serverConnectionPanel = null;
+        serverSettingsTab = "connection";
+        delegationSettingsHost = null;
+        delegationSettingsUi = null;
     }
 
     private void loginPage() {
@@ -1496,9 +1566,8 @@ public final class MainActivity extends Activity {
                                     csrf = value.optString("csrf");
                                     federationTargets = value.optJSONArray("federation_targets");
                                     restoreServerWorkspace();
-                                    recordActiveSession(captured, value);
-                                    // /login need not advertise /me capabilities. Verify lazily on opening user settings.
-                                    delegationPreferences.checkCapability = true;
+                                    // /login need not advertise /me capabilities. Verify lazily when it does not declare support.
+                                    recordActiveSession(captured, value, Boolean.TRUE.equals(value.opt("delegation_preferences_api")));
                                     rememberServerName(serverProfiles.active(), value);
                                     loginErrorText = "";
                                     render();
@@ -1840,7 +1909,7 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) {}
         }
         setASRCapability(asr);
-        if (delegationProfile != null) updateDelegationSession(delegationProfile);
+        if (delegationProfile != null) updateDelegationSession(delegationProfile, freshSessionCheck);
         else { delegationPreferences.reset(); bindDelegationSettings(); }
         final int token = generation;
         if (connectionMode != ConnectionMode.DIRECT) monitor.start(client::connectionInfo, snapshot -> {
@@ -2378,10 +2447,12 @@ public final class MainActivity extends Activity {
         if (settingsDialog != null && connectionSettings != null && settingsDialog.matchesAppearance(settingsUi)
                 && server.id.equals(settingsDialog.content.getTag())) {
             bindServerSettings(settingsUi, server);
+            bindDelegationSettings();
             updateConnectionSettings();
             return;
         }
         boolean sameServer = settingsDialog != null && connectionSettings != null && server.id.equals(settingsDialog.content.getTag());
+        if (!sameServer) serverSettingsTab = "connection";
         ConnectionPlan plan = sameServer ? connectionSettings.plan() : newServer == server ? server.plan : connectionDraft;
         String name = sameServer ? serverSettings.name.getText().toString() : server.name;
         ConnectionMode visible = plan.selected;
@@ -2402,7 +2473,9 @@ public final class MainActivity extends Activity {
         bindServerSettings(settingsUi, server);
         serverSettings.name.setText(name);
         connectionSettings.show(visible);
+        bindDelegationSettings();
         updateConnectionSettings();
+        if (show || !sameServer) refreshDelegationPreferences();
     }
 
     private ServerProfiles.Server settingsServer() { return newServer == null ? serverProfiles.active() : newServer; }
@@ -2416,6 +2489,12 @@ public final class MainActivity extends Activity {
 
     private void settingsAdditions(NativeUi settingsUi, LinearLayout body, ConnectionPlan initialPlan) {
         final ServerProfiles.Server server = settingsServer();
+        serverSettingsTabs = null;
+        serverSettingsTabsHost = settingsUi.column();
+        serverSettingsTabsHost.setVisibility(View.GONE);
+        body.addView(serverSettingsTabsHost, new LinearLayout.LayoutParams(-1, -2));
+        serverConnectionPanel = settingsUi.column();
+        body.addView(serverConnectionPanel, new LinearLayout.LayoutParams(-1, -2));
         serverSettings = new NativeServerSettings(settingsUi, server, enabled -> {
             if (server != settingsServer()) return;
             if (newServer == server) {
@@ -2430,8 +2509,8 @@ public final class MainActivity extends Activity {
             if (newServer == server) persistNewServer(server.plan);
             else { saveServers(); settingsPage(); renderNavigation(); }
         });
-        body.addView(serverSettings);
-        gap(body, 16);
+        serverConnectionPanel.addView(serverSettings);
+        gap(serverConnectionPanel, 16);
         connectionSettings = new NativeConnectionSettings(settingsUi, initialPlan, plan -> {
             if (server != settingsServer()) return;
             if (newServer == server) {
@@ -2459,13 +2538,18 @@ public final class MainActivity extends Activity {
         serverInput = connectionSettings.input(connectionSettings.plan().selected);
         connectionText = connectionSettings.diagnostics;
         connectionHint = connectionSettings.note;
-        body.addView(connectionSettings);
+        serverConnectionPanel.addView(connectionSettings);
         serverDelete = settingsUi.column();
         gap(serverDelete, 24);
         Button delete = settingsUi.button(settingsUi.t("Delete server"), false, this::deleteServer);
         delete.setTextColor(settingsUi.error);
         serverDelete.addView(delete, new LinearLayout.LayoutParams(-1, -2));
-        body.addView(serverDelete);
+        serverConnectionPanel.addView(serverDelete);
+        delegationSettingsUi = settingsUi;
+        delegationSettingsHost = settingsUi.column();
+        delegationSettingsHost.setTag(server.id);
+        delegationSettingsHost.setVisibility(View.GONE);
+        body.addView(delegationSettingsHost, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void scanPairing() {
@@ -2546,7 +2630,7 @@ public final class MainActivity extends Activity {
         }));
         render();
         if (next == null || !next.enabled) return;
-        if (runtime != null && runtime.candidate != null) adoptConnection(runtime.candidate);
+        if (runtime != null && runtime.candidate != null) adoptConnection(runtime.candidate, false);
         else if (!connectionPlan.ordered(null).isEmpty()) selectConnections(null, true);
     }
 
@@ -2584,8 +2668,12 @@ public final class MainActivity extends Activity {
     }
 
     private void recordActiveSession(Client captured, JSONObject value) {
+        recordActiveSession(captured, value, true);
+    }
+
+    private void recordActiveSession(Client captured, JSONObject value, boolean freshSessionCheck) {
         setASRCapability(value.optJSONObject("asr"));
-        updateDelegationSession(value);
+        updateDelegationSession(value, freshSessionCheck);
         ServerRuntime runtime = serverRuntimes.get(serverProfiles.selected);
         if (runtime == null) return;
         ++runtime.sessionEpoch;
@@ -2679,9 +2767,13 @@ public final class MainActivity extends Activity {
             ConnectionRouter.Candidate<Client> previous = runtime.candidate;
             JSONObject previousProfile = previous.session == null || !owner.equals(previous.session.userID)
                     ? new JSONObject() : NativePush.object(previous.session.json);
+            // Preserve capabilities from this account's verified profile when parking the workspace.
+            NativeChatState.put(previousProfile, "user", user);
+            NativeChatState.put(previousProfile, "csrf", csrf);
+            NativeChatState.put(previousProfile, "federation_targets", federationTargets);
+            NativeChatState.put(previousProfile, "asr", asrCapability);
             runtime.candidate = new ConnectionRouter.Candidate<>(previous.endpoint, previous.client, previous.health,
-                    new ConnectionRouter.Session(owner, object("user", user, "csrf", csrf, "push_server_id", previousProfile.optString("push_server_id"),
-                            "federation_targets", federationTargets, "asr", asrCapability).toString()));
+                    new ConnectionRouter.Session(owner, previousProfile.toString()), previous.sessionChecked);
         }
     }
 
@@ -2752,7 +2844,7 @@ public final class MainActivity extends Activity {
         if (runtime != null) { connectionRouter = runtime.router; routeStates.putAll(runtime.states); }
         restoreServerWorkspace();
         saveServers(); panel = "sidebar";
-        if (next.enabled && runtime != null && runtime.candidate != null) adoptConnection(runtime.candidate, runtime.candidate.sessionChecked);
+        if (next.enabled && runtime != null && runtime.candidate != null) adoptConnection(runtime.candidate, false);
         else {
             render();
             if (next.enabled && !connectionPlan.ordered(null).isEmpty()) selectConnections(null, true);

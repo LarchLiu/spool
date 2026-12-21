@@ -70,6 +70,11 @@ final class NativeSettings extends Dialog {
 
     int scrollPosition() { return pendingScroll == null ? scroll.getScrollY() : pendingScroll; }
 
+    void resetScroll() {
+        pendingScroll = null;
+        if (scroll != null) scroll.scrollTo(0, 0);
+    }
+
     void restorePosition(int top, android.view.View focus) {
         pendingScroll = top;
         ScrollView current = scroll;

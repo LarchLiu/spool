@@ -396,6 +396,8 @@ export function hasSettingsBridge(surface: unknown = globalThis) {
 type SettingsMethod =
   | "Action"
   | "Snapshot"
+  | "DelegationPreferences"
+  | "SaveDelegationPreferences"
   | "Execute"
   | "ChoosePath"
   | "ReleaseNotes"

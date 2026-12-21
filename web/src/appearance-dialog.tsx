@@ -9,35 +9,28 @@ import {
   type UIPreferences,
 } from "./preferences.js";
 
-export function AppearanceDialog({
-  preferences,
-  saving,
-  version,
+function SettingsDialog({
+  title,
+  titleID,
   t,
-  onChange,
   onClose,
   children,
+  className = "",
 }: {
-  preferences: UIPreferences;
-  saving: boolean;
-  version: string;
+  title: string;
+  titleID: string;
   t: Translator;
-  onChange: (preferences: UIPreferences) => void;
   onClose: () => void;
-  children?: ReactNode;
+  children: ReactNode;
+  className?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
-  const themes = [
-    ["light", "Light", Sun],
-    ["dark", "Dark", Moon],
-    ["system", "Follow system", Monitor],
-  ] as const;
   return (
     <dialog
-      className="appearance-dialog"
+      className={`appearance-dialog ${className}`.trim()}
       ref={dialog}
       onCancel={(event) => {
         event.preventDefault();
@@ -55,10 +48,10 @@ export function AppearanceDialog({
             onClose();
         }
       }}
-      aria-labelledby="appearance-title"
+      aria-labelledby={titleID}
     >
       <div className="dialog-heading">
-        <h2 id="appearance-title">{t("Appearance and language")}</h2>
+        <h2 id={titleID}>{title}</h2>
         <button
           autoFocus
           className="icon"
@@ -68,6 +61,69 @@ export function AppearanceDialog({
           <X size={19} />
         </button>
       </div>
+      {children}
+    </dialog>
+  );
+}
+
+export function ServerSettingsDialog({
+  serverName,
+  accountName,
+  t,
+  onClose,
+  children,
+}: {
+  serverName: string;
+  accountName: string;
+  t: Translator;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <SettingsDialog
+      title={t("Server settings")}
+      titleID="server-settings-title"
+      className="server-settings-dialog"
+      t={t}
+      onClose={onClose}
+    >
+      <p>
+        {serverName} · {accountName}
+      </p>
+      {children}
+    </SettingsDialog>
+  );
+}
+
+export function AppearanceDialog({
+  preferences,
+  saving,
+  version,
+  t,
+  onChange,
+  onClose,
+  children,
+}: {
+  preferences: UIPreferences;
+  saving: boolean;
+  version: string;
+  t: Translator;
+  onChange: (preferences: UIPreferences) => void;
+  onClose: () => void;
+  children?: ReactNode;
+}) {
+  const themes = [
+    ["light", "Light", Sun],
+    ["dark", "Dark", Moon],
+    ["system", "Follow system", Monitor],
+  ] as const;
+  return (
+    <SettingsDialog
+      title={t("Appearance and language")}
+      titleID="appearance-title"
+      t={t}
+      onClose={onClose}
+    >
       <fieldset disabled={saving}>
         <legend>{t("Theme")}</legend>
         <div className="theme-options">
@@ -123,6 +179,6 @@ export function AppearanceDialog({
           <Github size={18} aria-hidden="true" />
         </a>
       </p>
-    </dialog>
+    </SettingsDialog>
   );
 }

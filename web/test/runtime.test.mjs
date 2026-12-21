@@ -31,7 +31,7 @@ import {
   subscribeDesktopServerRecovery,
 } from "../.test-build/runtime.js";
 import { resolveLanguage, resolveTheme } from "../.test-build/preferences.js";
-import { DesktopSettingsLink, ChatSettingsControl } from "../.test-build/components/web/src/desktop-settings.js";
+import { DesktopSettingsLink, ChatSettingsControl, ServerSettingsControl } from "../.test-build/components/web/src/desktop-settings.js";
 
 test("render diagnostics are native-only bounded hints without exception messages", () => {
   const calls = [];
@@ -316,6 +316,20 @@ test("native settings link is desktop-only, localized, and stays in the same pag
   assert.match(html, /aria-label="设置"/);
   assert.match(html, /<span>设置<\/span>/);
   assert.doesNotMatch(html, /target=|onclick=|window\.open/);
+});
+
+test("current server settings opens the account-scoped dialog without native navigation", () => {
+  let opened = 0;
+  const control = ServerSettingsControl({
+    t: (key) => key === "Server settings" ? "服务器设置" : key,
+    onSettings() { opened++; },
+  });
+  const html = renderToStaticMarkup(control);
+  assert.match(html, /^<button[^>]*aria-label="服务器设置"/);
+  assert.match(html, /lucide-settings/);
+  assert.doesNotMatch(html, /href=/);
+  control.props.onClick();
+  assert.equal(opened, 1);
 });
 
 test("footer settings replaces appearance in desktop but preserves the browser control", (t) => {

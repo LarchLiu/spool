@@ -27,13 +27,14 @@ import { nativeHistoryStatusKey } from "./native-history";
 import { UserAvatar } from "./user-avatar";
 import { ChatOperatorAvatars } from "./turn-identity";
 import { PanelResizeHandle } from "./panel-resize-handle";
-import { ChatSettingsControl } from "./desktop-settings";
+import { ChatSettingsControl, ServerSettingsControl } from "./desktop-settings";
 import { DesktopServerAction, DesktopServerTabs } from "./desktop-servers";
 import type { FederationTarget } from "./desktop-federation";
 import { ADBShareControl } from "./adb-share-settings";
 import { RemoteDesktopControl } from "./remote-desktop-settings";
 import {
   isDesktopChat,
+  isLocalDesktopChat,
   isMacDesktop,
   type DesktopServerStatus,
 } from "./runtime";
@@ -101,6 +102,7 @@ type Props = SidebarPins & {
   onError: (error: unknown) => void;
   onNew: (project?: string) => void;
   onSettings: () => void;
+  onServerSettings: () => void;
   onRemoteConnect: () => void;
   remoteConnected: boolean;
   onAvatar: () => void;
@@ -572,6 +574,9 @@ export function Sidebar(props: Props) {
               iconOnly
             />
           )}
+        {authenticated && !isLocalDesktopChat() && (
+          <ServerSettingsControl t={t} onSettings={props.onServerSettings} />
+        )}
         <ChatSettingsControl t={t} onAppearance={props.onSettings} />
         {!identity && props.connectionState && props.onConnect && (
           <DesktopServerAction

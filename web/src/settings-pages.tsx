@@ -35,6 +35,7 @@ import { usePendingSettings, usePendingSettingsSave } from "./settings-pending";
 import { ThemePicker } from "./theme-picker";
 import { VoxlSettings } from "./voxl-settings";
 import { ASRSettings } from "./asr-settings";
+import { DesktopDelegationPreferences } from "./desktop-delegation-preferences";
 import { ADBHostSettings } from "./adb-host-settings";
 import { RelayPairing, RelayRegistration } from "./relay-settings";
 import { CustomSelect } from "./custom-select";
@@ -1342,6 +1343,7 @@ export function AgentsPage(props: PageProps) {
           }
         />
       )}
+      {!agent && <DesktopDelegationPreferences t={props.t} />}
     </>
   );
 }

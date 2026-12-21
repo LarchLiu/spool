@@ -54,7 +54,7 @@ export class DelegationPreferencesClient {
 
   constructor(
     private request: Request,
-    private invalidResponse: string,
+    private invalidResponse: string | (() => string),
   ) {}
 
   snapshot = () => this.state;
@@ -68,6 +68,17 @@ export class DelegationPreferencesClient {
   private update(state: DelegationPreferencesState) {
     this.state = state;
     for (const listener of this.listeners) listener();
+  }
+
+  private invalidMessage() {
+    return typeof this.invalidResponse === "function"
+      ? this.invalidResponse()
+      : this.invalidResponse;
+  }
+
+  clearPreferences() {
+    if (this.state.preferences === undefined) return;
+    this.update({ ...this.state, preferences: undefined });
   }
 
   reset(supported = false) {
@@ -92,7 +103,7 @@ export class DelegationPreferencesClient {
       try {
         preferences = parseDelegationPreferences(response);
       } catch {
-        throw new Error(this.invalidResponse);
+        throw new Error(this.invalidMessage());
       }
       this.update({ ...this.state, preferences, loading: false });
     } catch (error) {
@@ -129,7 +140,7 @@ export class DelegationPreferencesClient {
       try {
         preferences = parseDelegationPreferences(response);
       } catch {
-        throw new Error(this.invalidResponse);
+        throw new Error(this.invalidMessage());
       }
       this.update({ ...this.state, preferences, saving: false });
     } catch (error) {
@@ -143,6 +154,6 @@ export class DelegationPreferencesClient {
   }
 
   private message(error: unknown) {
-    return error instanceof Error ? error.message : this.invalidResponse;
+    return error instanceof Error ? error.message : this.invalidMessage();
   }
 }

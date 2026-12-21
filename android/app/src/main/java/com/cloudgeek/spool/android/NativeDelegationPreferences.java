@@ -72,14 +72,13 @@ final class NativeDelegationPreferences {
         Content(NativeUi ui, NativeDelegationPreferences state, BiConsumer<String, Boolean> change, Runnable retry) {
             super(ui.context);
             setOrientation(VERTICAL);
-            setPadding(0, ui.dp(18), 0, 0);
-            addView(ui.bold(ui.t("Delegation automation"), 12));
             addView(help(ui, "Saved for your current account on this server and shared across your devices. Automation does not expand the account's or agents' permissions."));
             boolean busy = state.loading || state.saving;
             if (state.values != null) {
                 setting(ui, state, "auto_delegate", "Automatically confirm delegated tasks", "Skip confirmation when delegating tasks within the selected scope. This does not grant additional permissions.", change);
                 setting(ui, state, "auto_send", "Automatically confirm messages to subagents", "Skip confirmation when sending messages to subagents within the selected scope. This does not grant additional permissions.", change);
                 setting(ui, state, "parent_review", "Have the parent agent review native subagent actions", "Only reviewable categories of native subagent actions go to the parent agent. Uncertain actions require human review; this is not blanket automatic approval.", change);
+                addView(ui.space(8));
                 addView(ui.bold(ui.t("Automation scope"), 12));
             }
             scope = new RadioGroup(ui.context);

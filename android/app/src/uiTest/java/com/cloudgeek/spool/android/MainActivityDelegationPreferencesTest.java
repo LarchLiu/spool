@@ -45,6 +45,12 @@ public class MainActivityDelegationPreferencesTest {
     private NativeDelegationPreferences.Content content(MainActivityGoalTest.Harness h) {
         return (NativeDelegationPreferences.Content) h.<android.widget.LinearLayout>get("delegationSettingsHost").getChildAt(0);
     }
+    private void openDelegationTab(MainActivityGoalTest.Harness h) {
+        NativeTabs tabs = h.get("serverSettingsTabs");
+        assertNotNull(tabs);
+        assertEquals(View.VISIBLE, h.<View>get("serverSettingsTabsHost").getVisibility());
+        tabs.button("delegation").performClick();
+    }
     private String text(View view) {
         String result = view instanceof TextView ? ((TextView) view).getText().toString() : "";
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) result += "\n" + text(((ViewGroup) view).getChildAt(i));
@@ -56,16 +62,17 @@ public class MainActivityDelegationPreferencesTest {
             assertEquals("/api/delegation-preferences", call.get(1));
             return response(200, initial);
         };
-        h.call("openAppearance"); h.io.run();
+        h.call("openSettings"); h.io.run();
+        openDelegationTab(h);
     }
 
     @Test public void legacyAndUnauthenticatedSettingsDoNotDisplayOrRequestNewPreferences() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
-            capability(h, false); h.call("openAppearance");
+            capability(h, false); h.call("openSettings");
             assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
-            assertFalse(text(h.<NativeSettings>get("appearanceDialog").content).contains("Delegation automation"));
+            assertFalse(text(h.<NativeSettings>get("settingsDialog").content).contains("Delegation automation"));
             assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
-            h.call("closeAppearance"); capability(h, true); h.set("user", null); h.call("openAppearance");
+            h.call("closeSettings"); capability(h, true); h.set("user", null); h.call("openSettings");
             assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
             assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
         }
@@ -84,7 +91,7 @@ public class MainActivityDelegationPreferencesTest {
             List<String> call = MainActivityGoalTest.ShadowClient.calls.get(0);
             assertEquals("GET", call.get(0)); assertEquals("", call.get(2));
             assertEquals("test-csrf", call.get(3));
-            h.call("closeAppearance"); h.call("openAppearance"); h.io.run();
+            h.call("closeSettings"); h.call("openSettings"); h.io.run();
             assertEquals("Reopening settings reads the server again for cross-device changes", 2, MainActivityGoalTest.ShadowClient.calls.size());
         }
     }
@@ -174,6 +181,86 @@ public class MainActivityDelegationPreferencesTest {
         }
     }
 
+    @Test public void delegationRendersOnlyInServerSettingsAndThemeRebindingDoesNotReloadIt() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            capability(h, true);
+            h.call("openAppearance");
+            NativeSettings appearance = h.get("appearanceDialog");
+            assertNotNull(appearance.content.appearance);
+            assertFalse(text(appearance.content).contains("Delegation automation"));
+            assertNull(h.get("delegationSettingsHost"));
+            assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            h.call("closeAppearance");
+
+            install(h, values(true, false));
+            NativeSettings server = h.get("settingsDialog");
+            assertTrue(server.isShowing()); assertNull(server.content.appearance);
+            assertTrue(text(server.content).contains("Delegation automation"));
+            assertTrue(content(h).isShown());
+            assertEquals(3, content(h).switches.size());
+            ReflectionHelpers.callInstanceMethod(h.activity, "updatePreferences",
+                    ReflectionHelpers.ClassParameter.from(String.class, "dark"), ReflectionHelpers.ClassParameter.from(String.class, "ja"));
+            assertSame(server, h.get("settingsDialog")); assertTrue(content(h).switches.get("auto_delegate").isChecked());
+            assertTrue(h.io.jobs.isEmpty()); assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+        }
+    }
+
+    @Test public void addingAServerNeverShowsOrLoadsTheCurrentAccountsDelegationPreferences() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            install(h, values(true, true)); h.call("closeSettings");
+            h.call("addServer");
+            assertEquals("Add server", h.<NativeSettings>get("settingsDialog").content.title.getText().toString());
+            assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
+            assertFalse(text(h.<NativeSettings>get("settingsDialog").content).contains("Delegation automation"));
+            assertTrue(h.io.jobs.isEmpty()); assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            h.call("closeSettings");
+        }
+    }
+
+    @Test public void failedCapabilityChecksCanRetryWhenServerSettingsReopen() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            capability(h, false); h.<NativeDelegationPreferences>get("delegationPreferences").checkCapability = true;
+            MainActivityGoalTest.ShadowClient.responder = call -> response(503, "{error:'Temporarily unavailable'}");
+            h.call("openSettings"); h.io.run();
+            assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
+            h.call("closeSettings");
+            MainActivityGoalTest.ShadowClient.responder = call -> call.get(1).equals("/api/me")
+                    ? response(200, "{user:{id:'alice'},delegation_preferences_api:true}") : response(200, "{auto_delegate:false,auto_send:false,parent_review:false,include_remote:false}");
+            h.call("openSettings"); h.io.run(); h.io.run();
+            openDelegationTab(h);
+            assertTrue(content(h).isShown()); assertEquals(3, content(h).switches.size());
+            assertEquals("/api/me", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
+            assertEquals("/api/me", MainActivityGoalTest.ShadowClient.calls.get(1).get(1));
+            assertEquals("/api/delegation-preferences", MainActivityGoalTest.ShadowClient.calls.get(2).get(1));
+        }
+    }
+
+    @Test public void restoredSessionsLoadDelegationInTheAlreadyOpenServerDialog() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            MainActivityWorkspaceEventsTest.install(h);
+            h.call("clearWorkspace"); h.set("restoringSession", true);
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                String path = call.get(1);
+                if (path.equals("/api/me")) return response(200, "{user:{id:'alice'},csrf:'restored-csrf',delegation_preferences_api:true}");
+                if (path.equals("/api/delegation-preferences")) return response(200, "{auto_delegate:true,auto_send:false,parent_review:false,include_remote:false}");
+                if (path.equals("/api/agents")) return response(200, "[]");
+                return response(200, "{projects:[],chats:[],revision:1,people:[]}");
+            };
+            h.call("openSettings");
+            NativeSettings dialog = h.get("settingsDialog");
+            assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
+            ReflectionHelpers.callInstanceMethod(h.activity, "restoreSession",
+                    ReflectionHelpers.ClassParameter.from(spoolnet.Client.class, h.get("client")),
+                    ReflectionHelpers.ClassParameter.from(int.class, h.<Integer>get("generation")));
+            int turns = 0;
+            while (!h.io.jobs.isEmpty()) { assertTrue(++turns < 100); h.io.jobs.remove(0).run(); Shadows.shadowOf(Looper.getMainLooper()).idle(); }
+            assertSame(dialog, h.get("settingsDialog")); assertTrue(dialog.isShowing());
+            openDelegationTab(h);
+            assertTrue(content(h).isShown()); assertTrue(content(h).switches.get("auto_delegate").isChecked());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/delegation-preferences")).count());
+        }
+    }
+
     @Test public void loginCapabilityProbeUsesMeAndNeverProbesTheNewEndpointOnOldServers() throws Exception {
         for (boolean supported : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
             capability(h, false); h.<NativeDelegationPreferences>get("delegationPreferences").checkCapability = true;
@@ -182,10 +269,109 @@ public class MainActivityDelegationPreferencesTest {
                 assertTrue(supported); assertEquals("/api/delegation-preferences", call.get(1));
                 try { return response(200, values(false, false)); } catch (Exception error) { throw new AssertionError(error); }
             };
-            h.call("openAppearance"); h.io.run();
+            h.call("openSettings"); h.io.run();
             if (supported) { h.io.run(); assertNotNull(content(h)); }
             else { assertTrue(h.io.jobs.isEmpty()); assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility()); }
             assertEquals(supported ? 2 : 1, MainActivityGoalTest.ShadowClient.calls.size());
+        }
+    }
+
+    @Test public void backgroundSessionRevalidationDoesNotReloadOrFlickerLoadedSettings() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            install(h, values(true, false));
+            NativeDelegationPreferences.Content initialView = content(h);
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            capability(h, true);
+            assertSame(initialView, content(h));
+            assertTrue(h.io.jobs.isEmpty());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+        }
+    }
+
+    @Test public void loginWithDeclaredCapabilityDoesNotLeaveStaleCapabilityCheck() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            h.call("openSettings");
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                assertEquals("/api/delegation-preferences", call.get(1));
+                try { return response(200, values(true, false)); } catch (Exception error) { throw new AssertionError(error); }
+            };
+            JSONObject loginProfile = new JSONObject().put("delegation_preferences_api", true);
+            ReflectionHelpers.callInstanceMethod(h.activity, "recordActiveSession",
+                    ReflectionHelpers.ClassParameter.from(spoolnet.Client.class, h.get("client")),
+                    ReflectionHelpers.ClassParameter.from(JSONObject.class, loginProfile),
+                    ReflectionHelpers.ClassParameter.from(boolean.class, true));
+            h.io.run();
+            NativeDelegationPreferences state = h.get("delegationPreferences");
+            assertFalse(state.checkCapability);
+            assertTrue(state.supported);
+            assertTrue(content(h).switches.get("auto_delegate").isChecked());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            assertEquals("/api/delegation-preferences", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
+        }
+    }
+
+    @Test public void nonObjectMeResponseRecoversFromLoadingAndAllowsRetry() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            capability(h, false);
+            h.<NativeDelegationPreferences>get("delegationPreferences").checkCapability = true;
+            MainActivityGoalTest.ShadowClient.responder = call -> response(200, "[]");
+            h.call("openSettings");
+            h.io.run();
+            NativeDelegationPreferences state = h.get("delegationPreferences");
+            assertFalse(state.loading);
+            assertFalse(state.supported);
+            assertTrue(state.checkCapability);
+            assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
+            h.call("closeSettings");
+            MainActivityGoalTest.ShadowClient.responder = call -> call.get(1).equals("/api/me")
+                    ? response(200, "{user:{id:'alice'},delegation_preferences_api:true}")
+                    : response(200, "{auto_delegate:true,auto_send:false,parent_review:false,include_remote:false}");
+            h.call("openSettings");
+            h.io.run();
+            h.io.run();
+            openDelegationTab(h);
+            assertTrue(content(h).isShown());
+            assertTrue(content(h).switches.get("auto_delegate").isChecked());
+        }
+    }
+
+    @Test public void serverSettingsTabsIsolateConnectionAndDelegationAndFallbackWhenUnsupported() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            capability(h, true);
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try { return response(200, values(true, false)); } catch (Exception error) { throw new AssertionError(error); }
+            };
+            h.call("openSettings");
+            h.io.run();
+            assertEquals(View.VISIBLE, h.<View>get("serverSettingsTabsHost").getVisibility());
+            assertEquals(View.VISIBLE, h.<View>get("serverConnectionPanel").getVisibility());
+            assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
+
+            openDelegationTab(h);
+            assertEquals(View.GONE, h.<View>get("serverConnectionPanel").getVisibility());
+            assertEquals(View.VISIBLE, h.<View>get("delegationSettingsHost").getVisibility());
+            assertTrue(content(h).isShown());
+
+            // 切换主题/语言后保留当前选中的委派标签页，且不重复请求服务器。
+            ReflectionHelpers.callInstanceMethod(h.activity, "updatePreferences",
+                    ReflectionHelpers.ClassParameter.from(String.class, "dark"),
+                    ReflectionHelpers.ClassParameter.from(String.class, "ja"));
+            assertEquals(View.GONE, h.<View>get("serverConnectionPanel").getVisibility());
+            assertEquals(View.VISIBLE, h.<View>get("delegationSettingsHost").getVisibility());
+            assertTrue(content(h).isShown());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+
+            h.<NativeTabs>get("serverSettingsTabs").button("connection").performClick();
+            assertEquals(View.VISIBLE, h.<View>get("serverConnectionPanel").getVisibility());
+            assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
+
+            // 停留于委派标签页时若能力失效，应隐藏标签栏并自动回退至连接面板。
+            openDelegationTab(h);
+            capability(h, false);
+            assertEquals(View.GONE, h.<View>get("serverSettingsTabsHost").getVisibility());
+            assertNull(h.get("serverSettingsTabs"));
+            assertEquals(View.VISIBLE, h.<View>get("serverConnectionPanel").getVisibility());
+            assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
         }
     }
 }

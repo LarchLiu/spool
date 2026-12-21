@@ -125,6 +125,72 @@ public class MainActivityServerTabsTest {
         }
     }
 
+    @Test public void delegationSettingsSurviveCachedServerRoundTripsAndRecheckEachSelectedServer() throws Exception {
+        for (boolean officeSupported : new boolean[] {true, false}) try (Fixture f = new Fixture(true)) {
+            java.util.concurrent.atomic.AtomicInteger homeReads = new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicInteger officeReads = new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicInteger homeChecks = new java.util.concurrent.atomic.AtomicInteger();
+            java.util.function.Function<List<String>, String> fallback = MainActivityGoalTest.ShadowClient.responder;
+            clientShadow(f.homeClient).responses = call -> {
+                if (call.get(1).equals("/api/me")) {
+                    homeChecks.incrementAndGet();
+                    return reply(200, "{user:{id:'alice'},csrf:'shared-csrf',server_name:'Home server',delegation_preferences_api:true}");
+                }
+                if (call.get(1).equals("/api/delegation-preferences")) {
+                    homeReads.incrementAndGet();
+                    return reply(200, "{auto_delegate:true,auto_send:true,parent_review:true,include_remote:false}");
+                }
+                return fallback.apply(call);
+            };
+            clientShadow(f.officeClient).responses = call -> {
+                if (call.get(1).equals("/api/me")) return reply(200, "{user:{id:'alice'},csrf:'shared-csrf'"
+                        + (officeSupported ? ",delegation_preferences_api:true}" : "}"));
+                if (call.get(1).equals("/api/delegation-preferences")) {
+                    assertTrue("Old servers must not receive requests to the new endpoint", officeSupported);
+                    officeReads.incrementAndGet();
+                    return reply(200, "{auto_delegate:false,auto_send:false,parent_review:false,include_remote:false}");
+                }
+                return fallback.apply(call);
+            };
+            f.checkDirectRoute(); f.drainConnections(); f.drain();
+            f.h.call("refreshServerConnections"); f.drainConnections(); f.drain();
+            clientShadow(f.homeClient).responseAge = clientShadow(f.officeClient).responseAge = 0;
+            f.h.call("openSettings"); f.drain();
+            assertTrue(delegationContent(f).switches.get("auto_delegate").isChecked());
+            f.h.call("closeSettings");
+
+            f.select(f.office.id);
+            Object homeRuntime = f.h.<Map<String, ?>>get("serverRuntimes").get(f.home);
+            ConnectionRouter.Candidate<Client> cached = ReflectionHelpers.getField(homeRuntime, "candidate");
+            JSONObject parked = new JSONObject(cached.session.json);
+            assertEquals(Boolean.TRUE, parked.opt("delegation_preferences_api"));
+            assertEquals("Home server", parked.getString("server_name"));
+            f.h.call("openSettings"); f.drain();
+            if (officeSupported) assertFalse(delegationContent(f).switches.get("auto_delegate").isChecked());
+            else assertEquals(View.GONE, f.h.<View>get("delegationSettingsHost").getVisibility());
+            assertEquals(officeSupported ? 1 : 0, officeReads.get());
+            NativeSettings officeDialog = f.h.get("settingsDialog");
+            if (!officeSupported) f.h.call("closeSettings");
+
+            int before = homeChecks.get();
+            f.select(f.home);
+            if (officeSupported) {
+                assertSame(officeDialog, f.h.get("settingsDialog"));
+                assertTrue("Another server's values must not appear during capability checks", delegationContent(f).switches.isEmpty());
+            }
+            f.h.call("openSettings"); f.drain();
+            assertEquals("Cached sessions must recheck capabilities on the selected server", before + 1, homeChecks.get());
+            f.h.<NativeTabs>get("serverSettingsTabs").button("delegation").performClick();
+            assertTrue(delegationContent(f).isShown());
+            assertTrue(delegationContent(f).switches.get("auto_delegate").isChecked());
+            assertEquals(2, homeReads.get());
+        }
+    }
+
+    private static NativeDelegationPreferences.Content delegationContent(Fixture f) {
+        return (NativeDelegationPreferences.Content) f.h.<android.widget.LinearLayout>get("delegationSettingsHost").getChildAt(0);
+    }
+
     @Test public void trustedTabsStayWithTheirSignedInServerWhenTheSidebarReopens() throws Exception {
         String target = "b".repeat(52);
         JSONArray targets = new JSONArray().put(new JSONObject().put("id", target).put("name", "Lab"));
