@@ -25,13 +25,17 @@ export function ServerDialogDelegationPreferences({
   serverID,
   visible,
   enabled,
+  onAvailabilityChange,
   t,
 }: {
   serverID: string;
   visible: boolean;
   enabled: boolean;
+  onAvailabilityChange: (available: boolean) => void;
   t: Translator;
 }) {
+  const availabilityChanged = useRef(onAvailabilityChange);
+  availabilityChanged.current = onAvailabilityChange;
   const accountID = useRef("");
   const [account, setAccount] = useState<User>();
   const clientRef = useRef<DelegationPreferencesClient | null>(null);
@@ -69,6 +73,8 @@ export function ServerDialogDelegationPreferences({
           }
         } catch (error) {
           signal?.throwIfAborted();
+          // 读取失败仍保留标签页和重试入口；明确不支持时才隐藏标签。
+          availabilityChanged.current(true);
           const message =
             error instanceof Error ? error.message : String(error);
           if (!body || message === "Sign in to your workspace") clearAccount();
@@ -76,10 +82,12 @@ export function ServerDialogDelegationPreferences({
         }
         signal?.throwIfAborted();
         if (snapshot?.supported === false) {
+          availabilityChanged.current(false);
           clearAccount();
           clientRef.current?.reset(false);
           return;
         }
+        availabilityChanged.current(true);
         if (snapshot?.supported !== true || !snapshot.user?.id) {
           if (!body) clearAccount();
           throw new Error("The server returned an invalid response");

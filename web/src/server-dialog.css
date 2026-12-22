@@ -73,6 +73,9 @@
   height: 32px;
   align-self: flex-start;
 }
+.server-settings-tabs {
+  margin-bottom: 18px;
+}
 .server-dialog-connections {
   margin-top: 16px;
   padding-top: 18px;

@@ -82,9 +82,16 @@ export function ServerDialog() {
   const [saved, setSaved] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState("");
-  const [serverVersion, setServerVersion] = useState<{ key: string; value?: string }>({ key: "" });
+  const [serverVersion, setServerVersion] = useState<{
+    key: string;
+    value?: string;
+  }>({ key: "" });
   const [dialogVisible, setDialogVisible] = useState(false);
   const [versionEpoch, setVersionEpoch] = useState(0);
+  const [settingsTab, setSettingsTab] = useState<"connection" | "delegation">(
+    "connection",
+  );
+  const [delegationAvailable, setDelegationAvailable] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const [pairing, setPairing] = useState("");
   const [fingerprint, setFingerprint] = useState("");
@@ -162,7 +169,13 @@ export function ServerDialog() {
     const epoch = viewEpoch.current;
     void flush().then((saved) => {
       if (saved && epoch === viewEpoch.current) void serverDialogCall("Close");
-      else form.current?.reportValidity();
+      else if (epoch === viewEpoch.current) {
+        // 连接表单校验失败时先显示所属标签，避免聚焦隐藏的无效输入。
+        setSettingsTab("connection");
+        requestAnimationFrame(() => {
+          if (epoch === viewEpoch.current) form.current?.reportValidity();
+        });
+      }
     });
   };
   useEffect(() => {
@@ -177,6 +190,7 @@ export function ServerDialog() {
       const next = (event as CustomEvent<ServerDialogSnapshot>).detail;
       active.current = true;
       setVersionEpoch((value) => value + 1);
+      setSettingsTab("connection");
       viewEpoch.current++;
       pollAbort.current?.abort();
       operation.current = false;
@@ -200,6 +214,7 @@ export function ServerDialog() {
       setDialogVisible(visible);
       if (visible) {
         active.current = true;
+        setSettingsTab("connection");
         setVersionEpoch((value) => value + 1);
       } else {
         active.current = false;
@@ -265,12 +280,44 @@ export function ServerDialog() {
       window.removeEventListener("keydown", escape);
     };
   }, []);
-  const versionKey = JSON.stringify([snapshot?.server.id, snapshot?.server.mode, snapshot?.server.address,
-    snapshot?.server.direct, snapshot?.server.tailscale, snapshot?.server.relay, snapshot?.active,
-    snapshot?.status === "connected" || snapshot?.status === "login"]);
-  const delegationKey = JSON.stringify([snapshot?.server.id, snapshot?.server.mode, snapshot?.server.address,
-    snapshot?.server.direct, snapshot?.server.tailscale, snapshot?.server.relay, snapshot?.server.enabled]);
-  const canReadVersion = !!snapshot?.server.id && snapshot.active && (snapshot.status === "connected" || snapshot.status === "login");
+  const versionKey = JSON.stringify([
+    snapshot?.server.id,
+    snapshot?.server.mode,
+    snapshot?.server.address,
+    snapshot?.server.direct,
+    snapshot?.server.tailscale,
+    snapshot?.server.relay,
+    snapshot?.active,
+    snapshot?.status === "connected" || snapshot?.status === "login",
+  ]);
+  const delegationKey = JSON.stringify([
+    snapshot?.server.id,
+    snapshot?.server.mode,
+    snapshot?.server.address,
+    snapshot?.server.direct,
+    snapshot?.server.tailscale,
+    snapshot?.server.relay,
+    snapshot?.server.enabled,
+  ]);
+  useEffect(() => {
+    setDelegationAvailable(true);
+    setSettingsTab("connection");
+  }, [delegationKey, versionEpoch]);
+  const showSettingsTabs =
+    !!draft?.id &&
+    snapshot?.server.id === draft.id &&
+    snapshot.server.enabled &&
+    delegationAvailable;
+  const selectedSettingsTab = showSettingsTabs ? settingsTab : "connection";
+  const selectSettingsTab = (tab: "connection" | "delegation") => {
+    setSettingsTab(tab);
+    setDeleting(false);
+    document.querySelector(".server-dialog-shell")?.scrollTo(0, 0);
+  };
+  const canReadVersion =
+    !!snapshot?.server.id &&
+    snapshot.active &&
+    (snapshot.status === "connected" || snapshot.status === "login");
   useEffect(() => {
     if (!dialogVisible || !canReadVersion || !snapshot) {
       setServerVersion({ key: versionKey, value: "" });
@@ -283,13 +330,30 @@ export function ServerDialog() {
       if (current) setServerVersion({ key: versionKey, value: "" });
       abort.abort();
     }, 5000);
-    void serverDialogCallWith<string>({ signal: abort.signal }, "Version", snapshot.server.id)
-      .then(value => {
-        if (current && !abort.signal.aborted) setServerVersion({ key: versionKey, value: typeof value === "string" ? value.trim() : "" });
-      }, () => {
-        if (current && !abort.signal.aborted) setServerVersion({ key: versionKey, value: "" });
-      }).finally(() => clearTimeout(timeout));
-    return () => { current = false; clearTimeout(timeout); abort.abort(); };
+    void serverDialogCallWith<string>(
+      { signal: abort.signal },
+      "Version",
+      snapshot.server.id,
+    )
+      .then(
+        (value) => {
+          if (current && !abort.signal.aborted)
+            setServerVersion({
+              key: versionKey,
+              value: typeof value === "string" ? value.trim() : "",
+            });
+        },
+        () => {
+          if (current && !abort.signal.aborted)
+            setServerVersion({ key: versionKey, value: "" });
+        },
+      )
+      .finally(() => clearTimeout(timeout));
+    return () => {
+      current = false;
+      clearTimeout(timeout);
+      abort.abort();
+    };
   }, [versionKey, dialogVisible, versionEpoch]);
   const ready = !!draft || !!error;
   useEffect(() => {
@@ -485,10 +549,17 @@ export function ServerDialog() {
             <X size={19} />
           </button>
         </header>
-        {draft?.id && <p className="server-version" aria-live="polite">
-          {t("Server version: {version}", { version: serverVersion.key === versionKey && serverVersion.value !== undefined
-            ? serverVersion.value || t("Unavailable") : t(canReadVersion ? "Loading…" : "Unavailable") })}
-        </p>}
+        {draft?.id && (
+          <p className="server-version" aria-live="polite">
+            {t("Server version: {version}", {
+              version:
+                serverVersion.key === versionKey &&
+                serverVersion.value !== undefined
+                  ? serverVersion.value || t("Unavailable")
+                  : t(canReadVersion ? "Loading…" : "Unavailable"),
+            })}
+          </p>
+        )}
         <SettingsError message={error} t={t} />
         {!draft ? (
           <Hint>{t("Working…")}</Hint>
@@ -501,285 +572,332 @@ export function ServerDialog() {
             }}
           >
             <fieldset className="server-editor">
-              <section className="server-dialog-identity">
-                <div className="server-name-field">
-                  <Row title={t("Display name (optional)")}>
-                    <input
-                      aria-label={t("Display name (optional)")}
-                      aria-describedby="server-name-help"
-                      data-server-field="name"
-                      value={draft.name}
-                      placeholder={snapshot?.server.server_name || "Home"}
-                      onChange={(event) =>
-                        autosave.edit("name", event.target.value)
-                      }
-                      onBlur={(event) => {
-                        if (event.currentTarget.checkValidity())
-                          autosave.commit("name");
-                      }}
-                      onKeyDown={(event) => commitInput(event, "name")}
-                      maxLength={80}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={busy}
-                    />
-                  </Row>
-                  <p id="server-name-help">
-                    {t(
-                      "Leave blank to use the name from the server's settings.",
-                    )}
-                  </p>
-                </div>
-                <Row title={t("Connect to this server")}>
-                  <Toggle
-                    label={t("Connect to this server")}
-                    value={draft.enabled}
-                    disabled={busy}
-                    onChange={(enabled) => {
-                      autosave.edit("enabled", enabled);
-                      autosave.commit("enabled");
-                    }}
-                  />
-                </Row>
-              </section>
-              <section className="server-dialog-connections">
-                <h2>{t("Server connection")}</h2>
-                <Row title={t("Allow automatic connection switching")}>
-                  <Toggle
-                    label={t("Allow automatic connection switching")}
-                    value={draft.automatic}
-                    disabled={busy}
-                    onChange={(automatic) => {
-                      autosave.edit("automatic", automatic);
-                      autosave.commit("automatic");
-                    }}
-                  />
-                </Row>
+              {showSettingsTabs && (
                 <SegmentedTabs
-                  className="server-connection-tabs"
-                  label={t("Connection mode")}
-                  value={visible}
-                  onChange={setVisible}
-                  options={connectionModes.map((mode) => ({
-                    value: mode,
-                    label: t(names[mode]),
-                    id: `connection-${mode}`,
-                    controls: `connection-panel-${mode}`,
-                    title: `${t(names[mode])} · ${t(statuses[mode === snapshot?.server.mode ? snapshot.status : "disconnected"] || "Disconnected")}`,
-                    icon: (
-                      <span
-                        className="server-status-dot"
-                        data-state={
-                          mode === snapshot?.server.mode
-                            ? snapshot.status
-                            : "disconnected"
-                        }
-                        aria-hidden="true"
-                      />
-                    ),
-                  }))}
+                  className="server-settings-tabs"
+                  label={t("Settings")}
+                  value={selectedSettingsTab}
+                  onChange={selectSettingsTab}
+                  options={[
+                    {
+                      value: "connection",
+                      label: t("Connection"),
+                      id: "server-settings-tab-connection",
+                      controls: "server-settings-panel-connection",
+                    },
+                    {
+                      value: "delegation",
+                      label: t("Delegation automation"),
+                      id: "server-settings-tab-delegation",
+                      controls: "server-settings-panel-delegation",
+                    },
+                  ]}
                 />
-                {connectionModes.map((mode) => (
-                  <section
-                    key={mode}
-                    role="tabpanel"
-                    id={`connection-panel-${mode}`}
-                    aria-labelledby={`connection-${mode}`}
-                    hidden={mode !== visible}
-                  >
-                    <label className="server-connection-field">
+              )}
+              <section
+                role={showSettingsTabs ? "tabpanel" : undefined}
+                id="server-settings-panel-connection"
+                aria-labelledby={
+                  showSettingsTabs
+                    ? "server-settings-tab-connection"
+                    : undefined
+                }
+                hidden={selectedSettingsTab !== "connection"}
+              >
+                <section className="server-dialog-identity">
+                  <div className="server-name-field">
+                    <Row title={t("Display name (optional)")}>
                       <input
-                        type={mode === "relay" ? "text" : "url"}
-                        data-server-field={mode}
-                        aria-label={t(fields[mode])}
-                        value={draft[mode]}
-                        placeholder={
-                          mode === "relay"
-                            ? "spool-pair:…"
-                            : mode === "tailscale"
-                              ? "https://spool.example.ts.net"
-                              : "https://spool.example.com"
+                        aria-label={t("Display name (optional)")}
+                        aria-describedby="server-name-help"
+                        data-server-field="name"
+                        value={draft.name}
+                        placeholder={snapshot?.server.server_name || "Home"}
+                        onChange={(event) =>
+                          autosave.edit("name", event.target.value)
                         }
-                        onChange={(event) => {
-                          autosave.edit(mode, event.target.value);
-                          setPairing("");
-                        }}
                         onBlur={(event) => {
                           if (event.currentTarget.checkValidity())
-                            autosave.commit(mode);
+                            autosave.commit("name");
                         }}
-                        onKeyDown={(event) => commitInput(event, mode)}
+                        onKeyDown={(event) => commitInput(event, "name")}
+                        maxLength={80}
                         autoComplete="off"
                         spellCheck={false}
-                        disabled={busy || draft.federation_relay}
+                        disabled={busy}
                       />
-                    </label>
-                    <div className="server-connection-actions">
-                      <button
-                        className="server-connection-use"
-                        type="button"
-                        disabled={
-                          stopping ||
-                          (!(connectionActive && currentMode === mode) &&
-                            (busy || !draft[mode]?.trim()))
-                        }
-                        onClick={
-                          connectionActive && currentMode === mode
-                            ? () => void disconnect()
-                            : connect
-                        }
-                      >
-                        {t(
-                          connectionActive && currentMode === mode
-                            ? "Disconnect"
-                            : "Connect",
-                        )}
-                      </button>
-                      <div className="server-connection-tools">
-                        {mode !== "direct" && (
-                          <ConnectionControl
-                            active={visible === mode}
-                            label={`${t("Information")}: ${t(names[mode])}`}
-                            icon={<Info size={14} aria-hidden="true" />}
-                          >
-                            {() => (
-                              <div className="server-connection-information">
-                                <h3>{t(names[mode])}</h3>
-                                {mode === snapshot?.server.mode &&
-                                  snapshot.server.id && (
-                                    <p role="status">
-                                      {t(
-                                        statuses[snapshot.status] ||
-                                          "Disconnected",
-                                      )}
-                                      {mode === "relay" && snapshot.active && (
-                                        <>
-                                          <br />
-                                          {t("Connection path")}:{" "}
-                                          {t(
-                                            snapshot.relay_path === "lan"
-                                              ? "LAN direct"
-                                              : snapshot.relay_path === "relay"
-                                                ? "Public relay"
-                                                : "Detecting…",
-                                          )}
-                                        </>
-                                      )}
-                                    </p>
-                                  )}
-                                <p>{t(descriptions[mode])}</p>
-                              </div>
-                            )}
-                          </ConnectionControl>
-                        )}
-                        {mode === "tailscale" && (
-                          <button
-                            className="icon"
-                            type="button"
-                            aria-label={t("Sign in to Tailscale")}
-                            title={t("Sign in to Tailscale")}
-                            disabled={busy || !draft.tailscale?.trim()}
-                            onClick={() =>
-                              void run(async () => {
-                                const epoch = viewEpoch.current;
-                                await save({
-                                  ...autosave.draft,
-                                  mode: "tailscale",
-                                });
-                                if (
-                                  !active.current ||
-                                  epoch !== viewEpoch.current
-                                )
-                                  return;
-                                await serverDialogCall("TailscaleLogin");
-                              })
-                            }
-                          >
-                            <KeyRound size={17} aria-hidden="true" />
-                          </button>
-                        )}
-                        {mode === "relay" && !draft.federation_relay && (
-                          <button
-                            className="icon"
-                            type="button"
-                            aria-label={t("Scan pairing QR code")}
-                            title={t("Scan pairing QR code")}
-                            disabled={busy}
-                            onClick={() => pairingImage.current?.click()}
-                          >
-                            <ScanQrCode size={18} aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </section>
-                ))}
-                <input
-                  ref={pairingImage}
-                  type="file"
-                  accept="image/*"
-                  aria-label={t("Scan pairing QR code")}
-                  hidden
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0];
-                    event.currentTarget.value = "";
-                    if (file) scanPairing(file);
-                  }}
-                />
-                {pairing && (
-                  <div className="server-pairing-status" role="status">
-                    <p>
+                    </Row>
+                    <p id="server-name-help">
                       {t(
-                        pairing === "approved"
-                          ? "Connected"
-                          : "Approve this device on the server to finish pairing.",
+                        "Leave blank to use the name from the server's settings.",
                       )}
                     </p>
-                    {fingerprint && <code>{fingerprint}</code>}
+                  </div>
+                  <Row title={t("Connect to this server")}>
+                    <Toggle
+                      label={t("Connect to this server")}
+                      value={draft.enabled}
+                      disabled={busy}
+                      onChange={(enabled) => {
+                        autosave.edit("enabled", enabled);
+                        autosave.commit("enabled");
+                      }}
+                    />
+                  </Row>
+                </section>
+                <section className="server-dialog-connections">
+                  <h2>{t("Server connection")}</h2>
+                  <Row title={t("Allow automatic connection switching")}>
+                    <Toggle
+                      label={t("Allow automatic connection switching")}
+                      value={draft.automatic}
+                      disabled={busy}
+                      onChange={(automatic) => {
+                        autosave.edit("automatic", automatic);
+                        autosave.commit("automatic");
+                      }}
+                    />
+                  </Row>
+                  <SegmentedTabs
+                    className="server-connection-tabs"
+                    label={t("Connection mode")}
+                    value={visible}
+                    onChange={setVisible}
+                    options={connectionModes.map((mode) => ({
+                      value: mode,
+                      label: t(names[mode]),
+                      id: `connection-${mode}`,
+                      controls: `connection-panel-${mode}`,
+                      title: `${t(names[mode])} · ${t(statuses[mode === snapshot?.server.mode ? snapshot.status : "disconnected"] || "Disconnected")}`,
+                      icon: (
+                        <span
+                          className="server-status-dot"
+                          data-state={
+                            mode === snapshot?.server.mode
+                              ? snapshot.status
+                              : "disconnected"
+                          }
+                          aria-hidden="true"
+                        />
+                      ),
+                    }))}
+                  />
+                  {connectionModes.map((mode) => (
+                    <section
+                      key={mode}
+                      role="tabpanel"
+                      id={`connection-panel-${mode}`}
+                      aria-labelledby={`connection-${mode}`}
+                      hidden={mode !== visible}
+                    >
+                      <label className="server-connection-field">
+                        <input
+                          type={mode === "relay" ? "text" : "url"}
+                          data-server-field={mode}
+                          aria-label={t(fields[mode])}
+                          value={draft[mode]}
+                          placeholder={
+                            mode === "relay"
+                              ? "spool-pair:…"
+                              : mode === "tailscale"
+                                ? "https://spool.example.ts.net"
+                                : "https://spool.example.com"
+                          }
+                          onChange={(event) => {
+                            autosave.edit(mode, event.target.value);
+                            setPairing("");
+                          }}
+                          onBlur={(event) => {
+                            if (event.currentTarget.checkValidity())
+                              autosave.commit(mode);
+                          }}
+                          onKeyDown={(event) => commitInput(event, mode)}
+                          autoComplete="off"
+                          spellCheck={false}
+                          disabled={busy || draft.federation_relay}
+                        />
+                      </label>
+                      <div className="server-connection-actions">
+                        <button
+                          className="server-connection-use"
+                          type="button"
+                          disabled={
+                            stopping ||
+                            (!(connectionActive && currentMode === mode) &&
+                              (busy || !draft[mode]?.trim()))
+                          }
+                          onClick={
+                            connectionActive && currentMode === mode
+                              ? () => void disconnect()
+                              : connect
+                          }
+                        >
+                          {t(
+                            connectionActive && currentMode === mode
+                              ? "Disconnect"
+                              : "Connect",
+                          )}
+                        </button>
+                        <div className="server-connection-tools">
+                          {mode !== "direct" && (
+                            <ConnectionControl
+                              active={visible === mode}
+                              label={`${t("Information")}: ${t(names[mode])}`}
+                              icon={<Info size={14} aria-hidden="true" />}
+                            >
+                              {() => (
+                                <div className="server-connection-information">
+                                  <h3>{t(names[mode])}</h3>
+                                  {mode === snapshot?.server.mode &&
+                                    snapshot.server.id && (
+                                      <p role="status">
+                                        {t(
+                                          statuses[snapshot.status] ||
+                                            "Disconnected",
+                                        )}
+                                        {mode === "relay" &&
+                                          snapshot.active && (
+                                            <>
+                                              <br />
+                                              {t("Connection path")}:{" "}
+                                              {t(
+                                                snapshot.relay_path === "lan"
+                                                  ? "LAN direct"
+                                                  : snapshot.relay_path ===
+                                                      "relay"
+                                                    ? "Public relay"
+                                                    : "Detecting…",
+                                              )}
+                                            </>
+                                          )}
+                                      </p>
+                                    )}
+                                  <p>{t(descriptions[mode])}</p>
+                                </div>
+                              )}
+                            </ConnectionControl>
+                          )}
+                          {mode === "tailscale" && (
+                            <button
+                              className="icon"
+                              type="button"
+                              aria-label={t("Sign in to Tailscale")}
+                              title={t("Sign in to Tailscale")}
+                              disabled={busy || !draft.tailscale?.trim()}
+                              onClick={() =>
+                                void run(async () => {
+                                  const epoch = viewEpoch.current;
+                                  await save({
+                                    ...autosave.draft,
+                                    mode: "tailscale",
+                                  });
+                                  if (
+                                    !active.current ||
+                                    epoch !== viewEpoch.current
+                                  )
+                                    return;
+                                  await serverDialogCall("TailscaleLogin");
+                                })
+                              }
+                            >
+                              <KeyRound size={17} aria-hidden="true" />
+                            </button>
+                          )}
+                          {mode === "relay" && !draft.federation_relay && (
+                            <button
+                              className="icon"
+                              type="button"
+                              aria-label={t("Scan pairing QR code")}
+                              title={t("Scan pairing QR code")}
+                              disabled={busy}
+                              onClick={() => pairingImage.current?.click()}
+                            >
+                              <ScanQrCode size={18} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </section>
+                  ))}
+                  <input
+                    ref={pairingImage}
+                    type="file"
+                    accept="image/*"
+                    aria-label={t("Scan pairing QR code")}
+                    hidden
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = "";
+                      if (file) scanPairing(file);
+                    }}
+                  />
+                  {pairing && (
+                    <div className="server-pairing-status" role="status">
+                      <p>
+                        {t(
+                          pairing === "approved"
+                            ? "Connected"
+                            : "Approve this device on the server to finish pairing.",
+                        )}
+                      </p>
+                      {fingerprint && <code>{fingerprint}</code>}
+                    </div>
+                  )}
+                </section>
+                {draft.id && (
+                  <footer className="server-dialog-footer">
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={busy}
+                      onClick={() => setDeleting(true)}
+                    >
+                      {t("Delete server")}
+                    </button>
+                  </footer>
+                )}
+                {deleting && (
+                  <div className="server-delete-confirm" role="alert">
+                    <p>{t("Delete server {name}?", { name: displayName })}</p>
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          await serverDialogCall("Delete");
+                        })
+                      }
+                    >
+                      {t("Delete server")}
+                    </button>
+                    <button type="button" onClick={() => setDeleting(false)}>
+                      {t("Cancel")}
+                    </button>
                   </div>
                 )}
               </section>
-              {draft.id && snapshot?.server.id === draft.id && (
-                <ServerDialogDelegationPreferences
-                  key={JSON.stringify([delegationKey, versionEpoch])}
-                  serverID={draft.id}
-                  visible={dialogVisible}
-                  enabled={snapshot.server.enabled}
-                  t={t}
-                />
-              )}
-              {draft.id && (
-                <footer className="server-dialog-footer">
-                  <button
-                    type="button"
-                    className="danger"
-                    disabled={busy}
-                    onClick={() => setDeleting(true)}
-                  >
-                    {t("Delete server")}
-                  </button>
-                </footer>
-              )}
-              {deleting && (
-                <div className="server-delete-confirm" role="alert">
-                  <p>{t("Delete server {name}?", { name: displayName })}</p>
-                  <button
-                    type="button"
-                    className="danger"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await serverDialogCall("Delete");
-                      })
-                    }
-                  >
-                    {t("Delete server")}
-                  </button>
-                  <button type="button" onClick={() => setDeleting(false)}>
-                    {t("Cancel")}
-                  </button>
-                </div>
-              )}
+              <section
+                role={showSettingsTabs ? "tabpanel" : undefined}
+                id="server-settings-panel-delegation"
+                aria-labelledby={
+                  showSettingsTabs
+                    ? "server-settings-tab-delegation"
+                    : undefined
+                }
+                hidden={selectedSettingsTab !== "delegation"}
+              >
+                {draft.id && snapshot?.server.id === draft.id && (
+                  <ServerDialogDelegationPreferences
+                    key={JSON.stringify([delegationKey, versionEpoch])}
+                    serverID={draft.id}
+                    visible={dialogVisible}
+                    enabled={snapshot.server.enabled}
+                    onAvailabilityChange={setDelegationAvailable}
+                    t={t}
+                  />
+                )}
+              </section>
             </fieldset>
             <button type="submit" hidden />
           </form>
