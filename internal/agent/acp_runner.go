@@ -456,7 +456,8 @@ func (r *ACPRunner) reserve(request AgentRequest, profile ACPProfile, binary str
 			default:
 			}
 		}
-		matches := alive && sameACPProfile(chat.profile, profile) && chat.binary == binary && chat.directory == request.WorkingDirectory && slices.Equal(chat.env, env) && chat.mcp == requestMCP(request) && chat.libraryKey == libraryKey
+		reuseIdle := request.prepareOnly && request.ReuseIdleProcess && request.MCP == nil && libraryKey == ""
+		matches := alive && sameACPProfile(chat.profile, profile) && chat.binary == binary && chat.directory == request.WorkingDirectory && slices.Equal(chat.env, env) && (reuseIdle || chat.mcp == requestMCP(request) && chat.libraryKey == libraryKey)
 		if request.NativeSessionID != "" && (matches && request.NativeSessionID != p.sessionID() || !matches && !profile.AllowResume && !profile.AllowLoad) {
 			return nil, nil, errors.New("ACP session cannot be restored by this profile; no message was sent")
 		}
@@ -466,6 +467,16 @@ func (r *ACPRunner) reserve(request AgentRequest, profile ACPProfile, binary str
 		if !matches {
 			previous = p
 			chat.process = nil
+		} else if reuseIdle {
+			// 复用已有空闲进程修改配置时保留原进程的 MCP／Library 绑定，下一次显式 Prepare 或新回合仍按实际差异决定是否重建。
+			chat.profile, chat.binary, chat.directory, chat.env, chat.protected = profile, binary, request.WorkingDirectory, env, protected
+			if r.protectedChats == nil {
+				r.protectedChats = make(map[string][]string)
+			}
+			r.protectedChats[request.ChatID] = protected
+			chat.busy, chat.cancelTurn = true, cancel
+			r.runs.Add(1)
+			return chat, nil, nil
 		}
 	} else {
 		if request.NativeSessionID != "" && !profile.AllowResume && !profile.AllowLoad {
@@ -665,6 +676,7 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		return result, err
 	}
 	p := chat.process
+	reusedProcess := p != nil
 	var blocks []acp.ContentBlock
 	if p == nil {
 		r.mu.Lock()
@@ -783,7 +795,7 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		return result, err
 	}
 	if request.prepareOnly {
-		if profile.AllowCommands && request.acpOperation == nil {
+		if profile.AllowCommands && request.acpOperation == nil && !(request.ReuseIdleProcess && reusedProcess) {
 			if err := p.waitCommandsReady(turnCtx, acpInitialCommandsWait); err != nil {
 				return result, err
 			}
@@ -818,6 +830,7 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	}
 	turn := newACPTurn(turnCtx, cancel, request, emit, p)
 	var boundary []acpObservedEvent
+	var boundaryDelivery *acpFrontDelivery
 	var boundaryErr error
 	p.mu.Lock()
 	// 将构造期间到达的完整配置与 active 绑定原子排序；前台使用连接完整凭据集。
@@ -825,7 +838,7 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	turn.readConfig(p.session.ConfigOptions)
 	turn.result.ACPState = p.state.sanitize(turn.protected)
 	if p.observer != nil {
-		boundary, boundaryErr = p.observer.beginFrontLocked(turn)
+		boundary, boundaryDelivery, boundaryErr = p.observer.beginFrontLocked(turn)
 	}
 	p.active = turn
 	p.mu.Unlock()
@@ -865,8 +878,15 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		return result, boundaryErr
 	}
 	if p.observer != nil {
-		if err := p.observer.publish(p.ctx, boundary); err != nil {
-			return result, err
+		if boundaryDelivery != nil {
+			err := func() error {
+				defer p.observer.delivered(boundaryDelivery)
+				<-boundaryDelivery.previous
+				return p.observer.publish(p.ctx, boundary)
+			}()
+			if err != nil {
+				return result, err
+			}
 		}
 		if err := p.observer.frontTasks(turn); err != nil {
 			return result, err

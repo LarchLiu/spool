@@ -4200,7 +4200,7 @@ a.attachment-open {
   cursor: default;
   opacity: 0.5;
 }
-.model-popover[data-config-backend="deepseek-harness"] .model-effort[aria-busy="true"] input:disabled {
+.model-popover .model-effort[aria-busy="true"] input:disabled {
   opacity: 1;
 }
 .effort-ticks {

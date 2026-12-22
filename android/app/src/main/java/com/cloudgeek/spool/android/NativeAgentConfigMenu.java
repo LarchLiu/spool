@@ -26,8 +26,8 @@ final class NativeAgentConfigMenu extends LinearLayout {
     private final Actions actions;
     private final Consumer<Exception> failed;
     private final NativePopover popover;
-    private JSONObject state, directory, draft = new JSONObject();
-    private boolean busy, invoking, enabled, loading, externalModelChoices, modelChoicesOnly;
+    private JSONObject state, directory, draft = new JSONObject(), applying = new JSONObject();
+    private boolean busy, saving, invoking, enabled, loading, externalModelChoices, modelChoicesOnly;
     LinearLayout modelChoicesHost;
     private String operationError = "", error = "", shown = "";
     private final Map<String, ThinkingSection> thinkingSections = new LinkedHashMap<>();
@@ -82,13 +82,18 @@ final class NativeAgentConfigMenu extends LinearLayout {
     }
 
     void bind(JSONObject value, JSONObject directory, JSONObject draft, boolean loading, String error, boolean enabled) {
+        bind(value, directory, draft, new JSONObject(), loading, error, enabled, false);
+    }
+
+    void bind(JSONObject value, JSONObject directory, JSONObject draft, JSONObject applying, boolean loading, String error, boolean enabled, boolean saving) {
         JSONObject schema = "deepseek-harness".equals(backend) && partition == NativeAgentConfig.Partition.MODEL
                 && draft != null && draft.has("model") ? null : value;
         JSONObject normalized = "deepseek-harness".equals(backend) && (loading || !error.isEmpty()) ? NativeChatState.copy(draft)
                 : NativeAgentConfig.normalizedChoices(schema, loading || !error.isEmpty() ? null : directory, draft);
-        String next = String.valueOf(value) + "|" + directory + "|" + loading + "|" + error + "|" + enabled + "|" + normalized;
-        this.state = value; this.directory = directory; this.draft = normalized;
-        this.loading = loading; this.error = error; this.enabled = enabled;
+        JSONObject nextApplying = applying == null ? new JSONObject() : NativeChatState.copy(applying);
+        String next = String.valueOf(value) + "|" + directory + "|" + loading + "|" + error + "|" + enabled + "|" + saving + "|" + normalized + "|" + nextApplying;
+        this.state = value; this.directory = directory; this.draft = normalized; this.applying = nextApplying;
+        this.loading = loading; this.error = error; this.enabled = enabled; this.saving = saving;
         if (next.equals(shown)) return;
         shown = next;
         render();
@@ -204,17 +209,17 @@ final class NativeAgentConfigMenu extends LinearLayout {
             addView(heading);
         }
         if (partition == NativeAgentConfig.Partition.MODEL) {
-            // 状态留在模型目录外；DSH 后台保存不显示状态或预留空行。
+            // 状态留在模型目录外；模型与思考后台保存不插入或预留 Saving… 空行。
             if (status == null) {
                 status = ui.text("", 12, ui.muted); status.setSingleLine(true);
                 status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 addView(status, new LinearLayout.LayoutParams(-1, ui.dp(20)));
             }
-            status.setText(ui.t(busy && !"deepseek-harness".equals(backend) ? "Saving…" : loading ? "Loading agent settings…" : ""));
-            status.setVisibility("deepseek-harness".equals(backend) && status.getText().length() == 0 ? View.GONE : View.VISIBLE);
+            status.setText(ui.t(loading ? "Loading agent settings…" : ""));
+            status.setVisibility(status.getText().length() == 0 ? View.GONE : View.VISIBLE);
         } else {
             if (loading) addView(ui.text(ui.t("Loading agent settings…"), 12, ui.muted));
-            if (busy && !"deepseek-harness".equals(backend)) addView(ui.text(ui.t("Saving…"), 12, ui.muted));
+            if ((busy || saving) && !"deepseek-harness".equals(backend)) addView(ui.text(ui.t("Saving…"), 12, ui.muted));
         }
         if (!error.isEmpty()) {
             addView(ui.text(ui.t("Could not load agent settings") + " · " + error, 12, ui.error));
@@ -271,9 +276,10 @@ final class NativeAgentConfigMenu extends LinearLayout {
     }
 
     private Object current(JSONObject option) {
-        // 与 Web optionValue 一致：陈旧的待提交值不属于当前选项时回退确认值，不能退化成列表。
-        Object value = draft == null ? null : draft.opt(option.optString("id"));
-        return NativeAgentConfig.validChoice(option, value) && validSchemaChoice(option.optString("id"), value) ? value : option.opt("current_value");
+        // 与 Web optionValue 一致：优先展示正在应用的值，陈旧的待提交值不属于当前选项时回退确认值。
+        String id = option.optString("id");
+        Object pending = applying != null && applying.has(id) ? applying.opt(id) : draft == null ? null : draft.opt(id);
+        return NativeAgentConfig.validChoice(option, pending) && validSchemaChoice(id, pending) ? pending : option.opt("current_value");
     }
 
     private String details(JSONObject option, String description) {
@@ -314,8 +320,10 @@ final class NativeAgentConfigMenu extends LinearLayout {
         NativePopover.checkableButtonAccessibility(row);
         boolean actionable = enabled && !busy && currentDirectory() && (baseline || NativeAgentConfig.editable(state, directory)
                 && (value == null || validSchemaChoice(option.optString("id"), value)));
-        if (model && "deepseek-harness".equals(backend)) {
-            // 原生 setEnabled(false) 会清掉键盘焦点；保留焦点，用无障碍禁用语义和事件守卫阻止操作。
+        boolean preserveFocus = model && ("deepseek-harness".equals(backend)
+                || (busy || saving) && currentDirectory() && NativeAgentConfig.editable(state, directory));
+        if (preserveFocus) {
+            // 原生 setEnabled(false) 会清掉键盘焦点并闪烁灰显；保留焦点，用无障碍禁用语义和事件守卫阻止操作。
             row.setFocusableInTouchMode(true); row.setEnabled(true);
             row.setOnClickListener(view -> { if (actionable && currentDirectory()) click.run(); });
             row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -326,7 +334,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
                 }
             });
         } else row.setEnabled(actionable);
-        row.setAlpha(model && "deepseek-harness".equals(backend) ? 1f : actionable ? 1f : .45f);
+        row.setAlpha(preserveFocus ? 1f : actionable ? 1f : .45f);
         if (model) placeModelView(target, row); else target.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 

@@ -184,7 +184,7 @@ export function ComposerModelPicker({
         aria-label={t("Choose agent and model")}
         title={`${name}${effort ? ` · ${effort}` : ""}`}
         aria-expanded={open}
-        disabled={disabled || selection.backend !== "deepseek-harness" && props.agentConfig?.saving}
+        disabled={disabled}
         onClick={() => onOpen(!open)}
       >
         <AgentIcon backend={selection.backend} size={14} />

@@ -23,6 +23,7 @@ final class NativeTurn extends LinearLayout {
     private final boolean renderAnswer;
     private final NativeKeyedViews children;
     private JSONObject current;
+    private JSONArray configOptions;
     private Object bound;
     private NativeTurnPresentation presentation;
     private Runnable activityRowsChanged;
@@ -57,8 +58,15 @@ final class NativeTurn extends LinearLayout {
         this.renderAnswer = renderAnswer; this.activityRowsChanged = activityRowsChanged;
         setOrientation(VERTICAL);
         children = new NativeKeyedViews(this);
-        tick = () -> activity.setSummary(summary(ui, current, answered, System.currentTimeMillis()));
+        tick = () -> activity.setSummary(summary(ui, current, configOptions, answered, System.currentTimeMillis()));
         bind(presentation);
+    }
+
+    void configOptions(JSONArray value) {
+        if (NativeChatState.equivalent(configOptions, value)) return;
+        configOptions = value;
+        if (activity != null && current != null)
+            activity.setSummary(summary(ui, current, configOptions, answered, System.currentTimeMillis()));
     }
 
     void bind(JSONArray parts, int start, int end, JSONObject turn) {
@@ -89,7 +97,7 @@ final class NativeTurn extends LinearLayout {
     void bind(NativeTurnPresentation value) {
         if (presentation == value) return;
         presentation = value; current = value.turn; running = value.running; answered = value.answered;
-        CharSequence summary = summary(ui, current, answered, System.currentTimeMillis());
+        CharSequence summary = summary(ui, current, configOptions, answered, System.currentTimeMillis());
         children.begin();
         NativeActivityList previous = activity;
         activity = (NativeActivityList) children.use("activity", "activity",
@@ -168,6 +176,28 @@ final class NativeTurn extends LinearLayout {
     }
 
     static CharSequence summary(NativeUi ui, JSONObject turn, boolean answered, long now) {
+        return summary(ui, turn, null, answered, now);
+    }
+
+    private static String configChoiceName(String backend, JSONArray options, String category, String value) {
+        if (backend.isEmpty() || value.isEmpty() || options == null || !NativeAgentPresentation.supportsAgentConfig(backend)) return "";
+        for (int i = 0; i < options.length(); i++) {
+            JSONObject option = options.optJSONObject(i);
+            if (option == null || !category.equals(NativeAgentConfig.category(backend, option))
+                    || !"select".equals(option.optString("type"))) continue;
+            JSONArray choices = NativeAgentConfig.selectChoices(option);
+            for (int j = 0; j < choices.length(); j++) {
+                JSONObject choice = choices.optJSONObject(j);
+                if (choice != null && value.equals(choice.optString("value"))) {
+                    String name = choice.optString("name");
+                    if (!name.isEmpty()) return name;
+                }
+            }
+        }
+        return "";
+    }
+
+    static CharSequence summary(NativeUi ui, JSONObject turn, JSONArray configOptions, boolean answered, long now) {
         boolean running = turn.optString("status").equals("running");
         String label;
         if (running && turn.optBoolean("compacting")) label = ui.t("Compacting context…");
@@ -186,8 +216,20 @@ final class NativeTurn extends LinearLayout {
         List<String> metadata = new ArrayList<>();
         String backend = turn.optString("backend");
         if (!backend.isEmpty()) metadata.add(NativeAgentPresentation.name(backend));
-        if (!turn.optString("model").isEmpty()) metadata.add(turn.optString("model"));
-        if (!turn.optString("reasoning_effort").isEmpty()) metadata.add(NativeAgentModelMenu.effortLabel(ui, turn.optString("reasoning_effort")));
+        String model = turn.optString("model");
+        if (!model.isEmpty()) {
+            String named = configChoiceName(backend, configOptions, "model", model);
+            metadata.add(named.isEmpty() ? model : named);
+        }
+        String effort = turn.optString("reasoning_effort");
+        if (!effort.isEmpty()) {
+            String translated = NativeAgentModelMenu.effortLabel(ui, effort);
+            if (translated.equals(effort)) {
+                String named = configChoiceName(backend, configOptions, "thought_level", effort);
+                if (!named.isEmpty()) translated = named;
+            }
+            metadata.add(translated);
+        }
         SpannableStringBuilder text = new SpannableStringBuilder(label);
         if (!metadata.isEmpty()) {
             int start = text.length();

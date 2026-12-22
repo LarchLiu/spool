@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	chatmodel "spool/internal/model"
+	"spool/internal/testutil/agentfixture"
 	"spool/sdk/acp"
 )
 
@@ -211,5 +213,93 @@ func TestACPInheritedConfigurationRPCFailuresAreNotInvalidChoices(t *testing.T) 
 				t.Fatal("RPC 错误被误当旧配置失效", invalid, err)
 			}
 		})
+	}
+}
+
+func TestACPAntigravityCategoryFallbackByExactID(t *testing.T) {
+	raw := []json.RawMessage{
+		json.RawMessage(`{"id":"model","type":"select","currentValue":"gemini-helium"}`),
+		json.RawMessage(`{"id":"thought_level","category":"other","type":"select","currentValue":"high"}`),
+		json.RawMessage(`{"id":"mode","type":"select","currentValue":"plan"}`),
+	}
+	agy := &acpTurn{request: AgentRequest{Backend: chatmodel.BackendAntigravity}}
+	agy.readConfig(raw)
+	if agy.result.Model != "gemini-helium" || agy.result.ReasoningEffort != "high" {
+		t.Fatalf("antigravity readConfig missed fallback IDs: model=%q effort=%q", agy.result.Model, agy.result.ReasoningEffort)
+	}
+	other := &acpTurn{request: AgentRequest{Backend: chatmodel.Backend("acp:other")}}
+	other.readConfig(raw)
+	if other.result.Model != "" || other.result.ReasoningEffort != "" {
+		t.Fatalf("non-antigravity profile should not infer categories from IDs: model=%q effort=%q", other.result.Model, other.result.ReasoningEffort)
+	}
+
+	p := stateProcess(t)
+	p.profile.Backend = chatmodel.BackendAntigravity
+	mode := acp.ConfigOption{ID: "mode", Name: "Mode", Type: "select", CurrentValue: acp.SelectValue("ask"), Options: &acp.SelectOptions{Values: []acp.SelectOption{{Value: "ask", Name: "Ask"}, {Value: "plan", Name: "Plan"}}}}
+	if err := p.client.Registry.SetConfig("root", []acp.ConfigOption{mode}); err != nil {
+		t.Fatal(err)
+	}
+	configRecoveryPeer(t, p, func(string) any {
+		mode.CurrentValue = acp.SelectValue("plan")
+		return acp.SetSessionConfigOptionResult{ConfigOptions: []acp.ConfigOption{mode}}
+	})
+	restricted := false
+	if _, err := p.applyRequestConfig(t.Context(), AgentRequest{
+		Backend:            chatmodel.BackendAntigravity,
+		ConfigOptions:      chatmodel.AgentConfigSettings{"mode": json.RawMessage(`"plan"`)},
+		RestrictHostWrites: func() { restricted = true },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !restricted {
+		t.Fatal("antigravity mode=plan without explicit category did not restrict host writes")
+	}
+}
+
+func TestACPReuseIdleProcessForConfigUpdatesAndExplicitPrepareStillClearsMCP(t *testing.T) {
+	request, profile := acpPublicFixture(t)
+	profile.AllowResume = true
+	profile.AllowLoad = true
+	profile.Env = append(profile.Env, "SPOOL_TEST_ACP_RESUME=1")
+	request.MCP = &MCPServer{URL: "http://127.0.0.1:1/mcp", Token: strings.Repeat("x", 43)}
+	runner := acpTestRunner(t, profile)
+
+	first, _ := runACPFixture(t, runner, request)
+	before := currentACPProcess(t, runner, request.ChatID)
+
+	configReq := AgentRequest{
+		ChatID:           request.ChatID,
+		Backend:          request.Backend,
+		WorkingDirectory: request.WorkingDirectory,
+		NativeSessionID:  first.SessionID,
+		ReuseIdleProcess: true,
+		ConfigOptions:    chatmodel.AgentConfigSettings{"actual-speed-id": json.RawMessage(`false`)},
+	}
+	state, err := runner.Prepare(t.Context(), configReq)
+	if err != nil || state == nil || !state.Connected {
+		t.Fatalf("config Prepare with ReuseIdleProcess failed: state=%+v err=%v", state, err)
+	}
+	if after := currentACPProcess(t, runner, request.ChatID); after != before {
+		t.Fatal("config update cold-restarted the live idle ACP process")
+	}
+	if got := agentfixture.Count(t, request.WorkingDirectory, "session/load"); got != 0 {
+		t.Fatalf("config update unexpectedly triggered session/load: %d", got)
+	}
+	if got := agentfixture.Count(t, request.WorkingDirectory, "session/set_config_option"); got == 0 {
+		t.Fatal("config update did not send session/set_config_option")
+	}
+
+	// 显式 Prepare（ReuseIdleProcess=false）仍必须重建进程并通过 session/load 清空之前注入的 MCP。
+	explicitReq := configReq
+	explicitReq.ReuseIdleProcess = false
+	explicitReq.ConfigOptions = nil
+	if state, err = runner.Prepare(t.Context(), explicitReq); err != nil || state == nil || !state.Connected {
+		t.Fatalf("explicit Prepare failed: state=%+v err=%v", state, err)
+	}
+	if after := currentACPProcess(t, runner, request.ChatID); after == before {
+		t.Fatal("explicit Prepare reused an MCP-bound process instead of clearing MCP")
+	}
+	if got := agentfixture.Count(t, request.WorkingDirectory, "session/load"); got != 1 {
+		t.Fatalf("explicit Prepare did not clear MCP via session/load: %d", got)
 	}
 }

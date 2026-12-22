@@ -4357,6 +4357,7 @@ function App() {
                       }
                       summary={<TurnWorkSummary
                         turn={turn}
+                        configOptions={chat.agent_state?.config_options?.length ? chat.agent_state.config_options : agentConfig.options}
                         t={t}
                         answered={response
                           .slice(response.map((part) => part.role).lastIndexOf("user") + 1)
@@ -4737,7 +4738,7 @@ function App() {
                     onConfigError={fail}
                     t={t}
                     disabled={
-                      !composerWritable || (!remote.target && chat?.status === "running") || posting || (remote.target ? remote.busy : agentConfig.saving)
+                      !composerWritable || (!remote.target && chat?.status === "running") || posting || (remote.target ? remote.busy : dshPreparing || acpPreparing)
                     }
                     open={permissionOpen}
                     onOpen={(open) => {

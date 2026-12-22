@@ -61,7 +61,11 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
   }, [key, active]);
   const [revision, setRevision] = useState(0);
   const catalogGeneration = useRef(0);
-  const [save, setSave] = useState<{ key: string; pending: boolean; error: string; values?: Record<string, string | boolean>; controller?: AbortController }>({ key: "", pending: false, error: "" });
+  const [save, setSave] = useState<{
+    key: string; pending: boolean; error: string;
+    section?: "model" | "permission" | "all";
+    values?: Record<string, string | boolean>; controller?: AbortController;
+  }>({ key: "", pending: false, error: "" });
   const pending = useRef<AbortController | null>(null);
   const latestSelection = useRef(selection);
   useEffect(() => {
@@ -165,7 +169,17 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
     const controller = new AbortController(); pending.current = controller;
     const captured = key;
     const submittedDraft = latestSelection.current?.backend === backend ? latestSelection.current.values : undefined;
-    setSave({ key, pending: true, error: "", values, controller });
+    const keys = Object.keys(values);
+    let section: "model" | "permission" | "all" = "all";
+    if (keys.length) {
+      const sections = new Set(keys.map(id => {
+        const option = options.find(item => item.id === id);
+        if (option) return agentConfigSection(backend, option) === "permission" ? "permission" : "model";
+        return latestSelection.current?.sections?.[id] === "permission" ? "permission" : "model";
+      }));
+      if (sections.size === 1) section = sections.has("permission") ? "permission" : "model";
+    }
+    setSave({ key, pending: true, error: "", section, values, controller });
     try {
       const updated = await request<AgentState>("/chats/" + encodeURIComponent(chatID) + "/agent/config", { config_options: values }, controller.signal);
       if (!controller.signal.aborted && pending.current === controller && current.current === captured) {
@@ -233,7 +247,8 @@ export function useAgentConfig({ scope, executionScope, projectID, chatID, backe
     source, options, displayCatalog: modelDisplayCatalog, baselineOptions,
     permissionCatalog: modelDisplayCatalog,
     // 仅展示正在应用的值；执行、归一化与提交继续使用已确认 schema 和真实草稿。
-    applyingChoices: backend === "deepseek-harness" && active && save.key === key && save.pending ? save.values : undefined,
+    applyingChoices: active && save.key === key && save.pending ? save.values : undefined,
+    savingSection: active && save.key === key && save.pending ? save.section : undefined,
     choices, editable, localBaseline: !liveState, staleDraft, draftScope,
     draftSections: resolved.selection?.backend === backend ? resolved.selection.sections : selection?.backend === backend ? selection.sections : undefined,
     invalidDraftIDs: resolved.invalidIDs,

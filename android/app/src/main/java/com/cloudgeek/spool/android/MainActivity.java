@@ -4106,8 +4106,8 @@ public final class MainActivity extends Activity {
         String hint = composerHint();
         if (!TextUtils.equals(composer.getHint(), hint)) composer.setHint(hint);
         composerView.add.setEnabled(canAddAttachments());
-        modelButton.setEnabled(!preparingAgent && !busy && !agentConfig.saving() && !remoteBusy && !running && writable());
-        permissionButton.setEnabled(!preparingAgent && !busy && !agentConfig.saving() && !remoteBusy && (!remote || remoteAgents.usesDynamicPermission()) && !running && writable());
+        modelButton.setEnabled(!preparingAgent && !busy && !agentConfig.savingAll() && !remoteBusy && !running && writable());
+        permissionButton.setEnabled(!preparingAgent && !busy && !agentConfig.saving(NativeAgentConfig.Partition.PERMISSION) && !remoteBusy && (!remote || remoteAgents.usesDynamicPermission()) && !running && writable());
         modelButton.setVisibility(projectID.isEmpty() ? View.GONE : View.VISIBLE);
         permissionButton.setVisibility(projectID.isEmpty() || remote && !remoteAgents.usesDynamicPermission() ? View.GONE : View.VISIBLE);
         boolean hasDraft = !NativeGoalCommand.trim(composer.getText().toString()).isEmpty() || !draft().files.isEmpty();
@@ -4149,8 +4149,9 @@ public final class MainActivity extends Activity {
         composerView.bindVoiceHoldAction();
         if (queuedView != null) queuedView.bind(writable() && chat != null ? deliveryQueue() : null, activeTurn != null, delivering(), NativeAgentPresentation.control(chat, "steering"));
         boolean usesAgentConfig = NativeAgentPresentation.supportsAgentConfig(backend);
+        JSONObject displayChoices = usesAgentConfig ? agentConfig.displayChoices() : null;
         String modelName = usesAgentConfig ? NativeAgentConfig.modelSummary(ui, backend, agentConfig.schemaState(),
-                "deepseek-harness".equals(backend) && agentConfig.choices().has("model") ? agentConfig.trustedDirectory() : agentConfig.directory, agentConfig.choices())
+                "deepseek-harness".equals(backend) && agentConfig.choices().has("model") ? agentConfig.trustedDirectory() : agentConfig.directory, displayChoices)
                 : model.isEmpty() ? tr("CLI default", "CLI 默认") : model;
         for (int i = 0; !usesAgentConfig && i < agents.length(); i++) {
             JSONObject agent = at(agents, i);
@@ -4165,7 +4166,7 @@ public final class MainActivity extends Activity {
         if (NativeAgentPresentation.supportsAgentConfig(backend)) permission = "";
         String effectivePermission = NativeAgentPresentation.supportsAgentConfig(backend) ? "" : permission.isEmpty() ? backend.equals("claude") ? "acceptEdits" : backend.equals("codex") ? "ask" : "" : permission;
         String permissionName = usesAgentConfig ? NativeAgentConfig.label(ui, backend, NativeAgentConfig.Partition.PERMISSION,
-                currentAgentConfigState(), agentConfig.directory, agentConfig.choices()) : permissionLabel(effectivePermission);
+                currentAgentConfigState(), agentConfig.directory, displayChoices) : permissionLabel(effectivePermission);
         permissionButton.bind(permissionName,
                 usesAgentConfig || effectivePermission.equals("ask") || effectivePermission.equals("manual") ? "shield-question" : "shield-check",
                 tr("Permissions", "权限") + ": " + permissionName);
@@ -5055,6 +5056,11 @@ public final class MainActivity extends Activity {
                         renderAnswer ? null : () -> requestActivityRender(owner, key)));
         response.rebindForTurn(activityState, images);
         response.activityRowsChanged(renderAnswer ? null : () -> requestActivityRender(owner, key));
+        JSONObject pageAgentState = page.optJSONObject("agent_state");
+        JSONArray turnConfigOptions = pageAgentState != null ? pageAgentState.optJSONArray("config_options") : null;
+        if ((turnConfigOptions == null || turnConfigOptions.length() == 0) && agentConfig != null && agentConfig.directory != null)
+            turnConfigOptions = agentConfig.directory.optJSONArray("config_options");
+        response.configOptions(turnConfigOptions);
         response.bind(value);
         String targetChatID = page.optString("id"), targetTurnID = turn.optString("id");
         response.fork(canForkTurn(page, turn) ? () -> forkFromTurn(targetChatID, targetTurnID) : null, forkState.disabled());
@@ -5565,9 +5571,9 @@ public final class MainActivity extends Activity {
     }
 
     private void bindAgentConfigMenu(NativeAgentConfigMenu menu, NativeAgentConfig.Partition partition) {
-        menu.bind(currentAgentConfigState(), agentConfig.directory, agentConfig.choices(),
+        menu.bind(currentAgentConfigState(), agentConfig.directory, agentConfig.choices(), agentConfig.applyingChoices(),
                 agentConfig.directoryLoading || agentConfig.pending(), agentConfig.directoryError, agentConfig.canConfigure()
-                && (!"deepseek-harness".equals(backend) || agentConfig.trustedDirectory() != null));
+                && (!"deepseek-harness".equals(backend) || agentConfig.trustedDirectory() != null), agentConfig.saving(partition));
     }
 
     private boolean canCreateInProject() {

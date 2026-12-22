@@ -131,6 +131,9 @@ approvalWait:
 		}
 		a.liveMu.Unlock()
 		if pending != nil {
+			if current.Model != "provider/模型" || current.ReasoningEffort != "off" {
+				t.Fatalf("canonical observer did not populate running turn metadata: model=%q effort=%q", current.Model, current.ReasoningEffort)
+			}
 			approvalTurn = current.ID
 			body, _ := json.Marshal(map[string]any{"id": pending.ID, "turn_id": current.ID, "decision": "once:opaque"})
 			if w := request("POST", path+"/approvals", string(body)); w.Code != 200 {
@@ -389,5 +392,73 @@ func TestACPMessageConfigOptionsPersistAcrossContinuation(t *testing.T) {
 	latest, _ = s.Get(chat.ID)
 	if got := optionValue(latest.AgentState, "actual-speed-id"); got != true {
 		t.Fatalf("prepare did not update actual-speed-id: %v", got)
+	}
+}
+
+func TestACPConfigUpdateReusesIdleProcessAfterTurnAndPrepareStillRebuilds(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires an executable POSIX process fixture")
+	}
+	fixture := agentfixture.New(t)
+	t.Setenv("HOME", fixture.Directory)
+	t.Setenv("GEMINI_HOME", t.TempDir())
+	profile := agent.AntigravityProfile(fixture.Binary)
+	profile.Args = []string{"--spool-acp-fixture"}
+	profile.Env = []string{"HOME=" + fixture.Directory, "SPOOL_TEST_ACP_FEATURES=1", "SPOOL_TEST_ACP_RESUME=1", "SPOOL_TEST_ACP_LOAD=1", `SPOOL_TEST_ACP_MESSAGE_IDS={"hello":"hello-message"}`}
+	profile.RemoveEnv = []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"}
+	acpRunner, err := agent.NewACPRunner(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := agent.NewRunner(agent.NewCLIRunner(), acpRunner)
+	s := testStore(t)
+	chat := acpStoreChat(t, s)
+	a := NewApp(s, runner, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	cookie, csrf := loginRequest(t, a, "acp-owner")
+	identity, err := s.authenticate(cookie.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), agentIdentityKey{}, identity)
+	post := func(path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := localRequest("POST", path, strings.NewReader(body))
+		r.AddCookie(cookie)
+		r.Header.Set("X-CSRF-Token", csrf)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Spool-Client-Capabilities", "agent-profiles-v1")
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		return w
+	}
+
+	if result, err := a.runTurn(ctx, chat.ID, "hello", nil); err != nil || result.Text != "Hello hello tail\n" {
+		t.Fatalf("turn failed: result=%+v err=%v", result, err)
+	}
+	newBefore := agentfixture.Count(t, fixture.Directory, "session/new")
+	loadBefore := agentfixture.Count(t, fixture.Directory, "session/load")
+	resumeBefore := agentfixture.Count(t, fixture.Directory, "session/resume")
+
+	// 回合刚结束后的 POST /agent/config 必须直接复用空闲进程，不再冷重启或走 session/load。
+	if w := post("/api/chats/"+chat.ID+"/agent/config", `{"config_options":{"actual-speed-id":false}}`); w.Code != 200 {
+		t.Fatalf("agent/config failed: %d %s", w.Code, w.Body.String())
+	}
+	if agentfixture.Count(t, fixture.Directory, "session/new") != newBefore ||
+		agentfixture.Count(t, fixture.Directory, "session/load") != loadBefore ||
+		agentfixture.Count(t, fixture.Directory, "session/resume") != resumeBefore {
+		t.Fatalf("POST /agent/config rebuilt idle process: new=%d->%d load=%d->%d resume=%d->%d",
+			newBefore, agentfixture.Count(t, fixture.Directory, "session/new"),
+			loadBefore, agentfixture.Count(t, fixture.Directory, "session/load"),
+			resumeBefore, agentfixture.Count(t, fixture.Directory, "session/resume"))
+	}
+
+	// 显式 Prepare (POST /agent) 仍必须重建进程并通过 session/load 清空之前回合的 MCP 绑定。
+	if w := post("/api/chats/"+chat.ID+"/agent", `{}`); w.Code != 200 {
+		t.Fatalf("explicit prepare failed: %d %s", w.Code, w.Body.String())
+	}
+	if agentfixture.Count(t, fixture.Directory, "session/load") != loadBefore+1 {
+		t.Fatalf("explicit prepare did not run session/load: before=%d after=%d",
+			loadBefore, agentfixture.Count(t, fixture.Directory, "session/load"))
 	}
 }

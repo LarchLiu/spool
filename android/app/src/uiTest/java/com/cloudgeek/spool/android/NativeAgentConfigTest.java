@@ -1091,7 +1091,11 @@ public class NativeAgentConfigTest {
     private void saveOtherModel(MainActivityGoalTest.Harness h) {
         NativePopover old = h.get("modelPopover"); if (old != null) old.dismiss();
         h.call("showModelMenu"); row(h.get("modelMenu"), "Other model").performClick();
-        assertFalse(h.<View>get("modelButton").isEnabled()); assertFalse(h.<View>get("permissionButton").isEnabled());
+        assertTrue(agentConfig(h).saving(NativeAgentConfig.Partition.MODEL));
+        assertFalse(agentConfig(h).saving(NativeAgentConfig.Partition.PERMISSION));
+        assertTrue(h.<View>get("modelButton").isEnabled());
+        assertTrue(h.<View>get("permissionButton").isEnabled());
+        assertEquals("Other model", h.<NativeUi.ChoiceButton>get("modelButton").label.getText().toString());
     }
 
     @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
@@ -1119,14 +1123,17 @@ public class NativeAgentConfigTest {
                     h.set("chatID", "chat-two"); h.<JSONObject>get("chat").put("id", "chat-two");
                 }
                 h.call("updateComposer");
+                assertFalse(change, agentConfig(h).saving());
                 assertTrue(change, h.<View>get("modelButton").isEnabled()); assertTrue(change, h.<View>get("permissionButton").isEnabled());
                 h.composer().input.setText("Keep new session message"); saveOtherModel(h);
                 if (!posted) old.run();
                 Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-                assertFalse(change, h.<View>get("modelButton").isEnabled()); assertFalse(change, h.<View>get("permissionButton").isEnabled());
+                assertTrue(change, agentConfig(h).saving(NativeAgentConfig.Partition.MODEL));
+                assertTrue(change, h.<View>get("modelButton").isEnabled()); assertTrue(change, h.<View>get("permissionButton").isEnabled());
                 assertEquals("confirmed", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(0).getString("current_value"));
                 assertEquals("Keep new session message", h.composer().input.getText().toString());
                 MainActivityGoalTest.ShadowClient.response = response(connectedModelState("other")); h.io.run();
+                assertFalse(agentConfig(h).saving());
                 assertTrue(h.<View>get("modelButton").isEnabled()); assertTrue(h.<View>get("permissionButton").isEnabled());
                 assertEquals("other", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(0).getString("current_value"));
                 assertEquals(posted || change.equals("selection") || change.equals("streams") ? 2 : 1, MainActivityGoalTest.ShadowClient.calls.size());
@@ -1145,9 +1152,10 @@ public class NativeAgentConfigTest {
             Runnable catalog = h.io.jobs.remove(known ? 1 : 0);
             MainActivityGoalTest.ShadowClient.response = response(candidate().put("scope", known ? "safe-two" : "safe-one"));
             catalog.run(); Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-            assertEquals(known, h.<View>get("modelButton").isEnabled()); assertEquals(known, h.<View>get("permissionButton").isEnabled());
+            assertEquals(!known, agentConfig(h).saving());
             MainActivityGoalTest.ShadowClient.response = response(connectedModelState("other")); h.io.run();
             assertEquals(known ? "confirmed" : "other", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+            assertFalse(agentConfig(h).saving());
             assertTrue(h.<View>get("modelButton").isEnabled()); assertTrue(h.<View>get("permissionButton").isEnabled());
             assertEquals(known ? 3 : 2, MainActivityGoalTest.ShadowClient.calls.size());
         }
@@ -1161,9 +1169,11 @@ public class NativeAgentConfigTest {
                     .put("native_history", new JSONObject("{source_id:'stable-source',version:'body-one'}"));
             catalogAgent(h, false); saveOtherModel(h);
             h.<JSONObject>get("chat").getJSONObject("native_history").put("version", "body-two"); h.call("updateComposer");
-            assertFalse(h.<View>get("modelButton").isEnabled()); assertFalse(h.<View>get("permissionButton").isEnabled());
+            assertTrue(agentConfig(h).saving(NativeAgentConfig.Partition.MODEL));
+            assertTrue(h.<View>get("permissionButton").isEnabled());
             MainActivityGoalTest.ShadowClient.response = response(connectedModelState("other")); h.io.run();
             assertEquals("other", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+            assertFalse(agentConfig(h).saving());
             assertTrue(h.<View>get("modelButton").isEnabled()); assertTrue(h.<View>get("permissionButton").isEnabled());
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
         }
@@ -1345,8 +1355,11 @@ public class NativeAgentConfigTest {
                     h.<View>get("modelButton").performClick(); row(h.get("modelMenu"), "Real model").performClick();
                 } else {
                     NativeAgentConfigMenu menu = permissions(h); row(menu, "Off").performClick();
+                    assertTrue(texts(menu).contains("Saving…"));
                 }
-                assertFalse(h.<View>get("modelButton").isEnabled()); assertFalse(h.<View>get("permissionButton").isEnabled());
+                assertTrue(agentConfig(h).saving(saveModel ? NativeAgentConfig.Partition.MODEL : NativeAgentConfig.Partition.PERMISSION));
+                assertTrue(h.<View>get("modelButton").isEnabled());
+                assertEquals(saveModel, h.<View>get("permissionButton").isEnabled());
                 MainActivityGoalTest.ShadowClient.response = fail ? new JSONObject().put("status", 409).put("body", "{error:'Cannot apply'}").toString() : response(state);
                 h.io.run();
                 JSONObject submitted = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2)).getJSONObject("config_options");
@@ -2159,7 +2172,9 @@ public class NativeAgentConfigTest {
                 assertTrue(slider.dispatchTouchEvent(move));
                 assertSame(slider, views(menu, NativeReasoningSlider.class).get(0));
                 assertSame(parent, slider.getParent());
-                assertTrue(texts(menu).contains("Saving…"));
+                assertTrue(agentConfig(h).saving(NativeAgentConfig.Partition.MODEL));
+                assertTrue(h.<View>get("permissionButton").isEnabled());
+                assertFalse(texts(menu).contains("Saving…"));
                 slider.dispatchTouchEvent(up);
             } finally {
                 press.recycle(); move.recycle(); up.recycle();

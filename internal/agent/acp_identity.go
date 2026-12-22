@@ -55,6 +55,9 @@ func (o *acpObserver) identifyLocked(events []acpObservedEvent) {
 	for i := range events {
 		e := &events[i]
 		e.replay = o.p.replaying
+		if e.event.Type == "model" && e.session == o.p.session.SessionID && o.p.active != nil && o.p.active.ctx.Err() == nil {
+			e.turnID = o.p.active.request.TurnID
+		}
 		s := o.sessions[e.session]
 		if s == nil || e.event.Part == nil {
 			continue

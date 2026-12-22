@@ -228,12 +228,15 @@ func TestACPPublicAnonymousLateSegmentRemainsOriginal(t *testing.T) {
 	current := observedTurn(p, nil)
 	current.request.TurnID = "next-turn"
 	p.mu.Lock()
-	events, err := p.observer.beginFrontLocked(current)
+	events, delivery, err := p.observer.beginFrontLocked(current)
 	p.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.observer.publish(p.ctx, events); err != nil {
+	<-delivery.previous
+	err = p.observer.publish(p.ctx, events)
+	p.observer.delivered(delivery)
+	if err != nil {
 		t.Fatal(err)
 	}
 	subagentUpdate(t, p, "root", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"next"}}`)
@@ -274,10 +277,16 @@ func TestACPPublicAnonymousRunBoundaryPreservesSplitSecret(t *testing.T) {
 	current := observedTurn(p, nil)
 	current.request.TurnID = "new-turn"
 	p.mu.Lock()
-	events, err := p.observer.beginFrontLocked(current)
+	events, delivery, err := p.observer.beginFrontLocked(current)
 	p.mu.Unlock()
-	if err != nil || len(events) != 0 || len(log.snapshot()) != before {
+	if err != nil || len(events) != 1 || events[0].event.Type != "model" || len(log.snapshot()) != before {
 		t.Fatal("Run boundary flushed persistent redaction", events, err)
+	}
+	<-delivery.previous
+	err = p.observer.publish(p.ctx, events)
+	p.observer.delivered(delivery)
+	if err != nil {
+		t.Fatal(err)
 	}
 	subagentUpdate(t, p, "root", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"secret tail"}}`)
 	if current.snapshot().Text != "[redacted] tail" {

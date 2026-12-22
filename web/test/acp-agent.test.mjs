@@ -12,6 +12,8 @@ import { canDeleteChat, canEditChat, reconcileMetadata } from "../src/chat-state
 import { fileURLToPath } from "node:url";
 import { optionalLibraryMCPIDs, libraryMCPAvailable } from "../src/chat-library.ts";
 import { chooseModel, chatSelection, compatibleChatBackend, effortChoices } from "../src/model-selection.ts";
+import { TurnWorkSummary } from "../src/turn-work-summary.tsx";
+import { translator } from "../src/i18n.ts";
 import { createTestViteServer } from "./vite-fixture.mjs";
 
 test("浏览器显式准备和 boolean false 配置，后台审批只在真实点击后提交空 turn_id", {
@@ -1236,7 +1238,33 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
   assert.deepEqual(requests.at(-1).body, { config_options: { thought_level: "budget-m" } });
   assert.equal(await page.getByRole("region", { name: "Choose agent and model", exact: true }).count(), 1);
   try {
-    await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/agent/config')), page.getByRole("radio", { name: "Model Beta", exact: true }).click()]);
+    releaseSave = "wait";
+    const previousSignalSave = signalSave;
+    const modelSaveStarted = new Promise(resolve => { signalSave = resolve; });
+    const betaRow = page.getByRole("radio", { name: "Model Beta", exact: true });
+    const betaBefore = await betaRow.boundingBox();
+    const popoverBefore = await page.locator(".model-popover").boundingBox();
+    await betaRow.click();
+    await modelSaveStarted;
+    signalSave = previousSignalSave;
+    assert.equal(await page.getByText("Saving…", { exact: true }).count(), 0, "ACP 模型保存不插入 Saving… 引起列表跳动");
+    assert.equal(await betaRow.getAttribute("aria-checked"), "true", "模型保存期间乐观展示新选择");
+    assert.equal(await betaRow.getAttribute("aria-disabled"), "true", "模型保存期间以 aria-disabled 保留焦点");
+    assert.equal(await betaRow.evaluate(node => node === document.activeElement), true, "模型保存期间不丢失按钮焦点");
+    assert.deepEqual(await betaRow.boundingBox(), betaBefore, "模型保存期间行几何位置不跳动");
+    assert.deepEqual(await page.locator(".model-popover").boundingBox(), popoverBefore, "模型保存期间浮层位置不跳动");
+    assert.equal(await page.getByRole("button", { name: "Permissions: Ask", exact: true }).isEnabled(), true, "保存模型不禁用或刷新权限按钮");
+    assert.equal(await page.getByRole("button", { name: "Choose agent and model", exact: true }).isEnabled(), true, "后台保存模型不锁定模型按钮");
+    await page.getByRole("button", { name: "Permissions: Ask", exact: true }).click();
+    assert.equal(await page.getByRole("region", { name: "Permissions", exact: true }).getByRole("radio", { name: /^Plan/ }).isDisabled(), true,
+      "保存模型时权限菜单可浏览，但不能展示会被保存互斥拒绝的可操作行");
+    assert.equal(await page.getByText("Saving…", { exact: true }).count(), 0);
+    await openModel();
+    const responsePromise = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/agent/config'));
+    releaseSave();
+    await responsePromise;
+    await page.waitForFunction(() => document.querySelector('button[role="radio"][aria-checked="true"]')?.getAttribute('aria-disabled') !== 'true');
+    assert.deepEqual(await betaRow.boundingBox(), betaBefore, "模型保存完成后行几何位置保持稳定");
   } catch (error) {
     throw new Error(JSON.stringify({ requests, errors, visible: await page.locator('body').innerText() }), { cause: error });
   }
@@ -1389,6 +1417,7 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
   await page.getByText('Saving…', { exact: true }).waitFor();
   await saveStarted;
   assert.equal(await page.getByRole('radio', { name: /^Plan/ }).isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'Choose agent and model', exact: true }).isEnabled(), true, '保存权限不禁用模型按钮');
   releaseSave();
   await page.waitForFunction(() => !document.querySelector('.permission-popover'));
   assert.equal(await page.getByRole('button', { name: 'Permissions: Plan', exact: true }).evaluate(button => button === document.activeElement), true);
@@ -1464,7 +1493,8 @@ test("模型菜单没有专门恢复行，冷目录仍能正常选择 Agent", ()
       else assert.match(html, /aria-pressed="true"><span>Agent default<\/span>/);
       const blocked = render(h(AgentModelControls, { config: { ...config, saving: true }, backend, t, onError: assert.fail }));
       assert.doesNotMatch(blocked, />Clear selection</);
-      if (options.length) assert.match(blocked, /disabled=""/);
+      assert.doesNotMatch(blocked, />Saving…<\/p>/);
+      if (options.length) assert.match(blocked, source === "unavailable" ? /disabled=""/ : /aria-disabled="true"/);
     }
   }
 });
@@ -1535,4 +1565,19 @@ test("Agent 状态与后台审批在旧服务端 metadata 缺失时保留，在�
   const next = reconcileMetadata(legacy, { id: "chat", updated_at: 3, agent_state: state });
   assert.equal(next.agent_state, state);
   assert.equal(next.agent_state.pending_approval, undefined);
+});
+
+test("TurnWorkSummary 解析 Antigravity 模型与思考等级名称并在无目录时原样回退", () => {
+  const zh = translator("zh-CN");
+  const options = [
+    { id: "model", name: "Model", type: "select", current_value: "MODEL_PLACEHOLDER_M37", options: [{ value: "MODEL_PLACEHOLDER_M37", name: "Gemini Helium" }] },
+    { id: "thought_level", name: "Thinking", category: "other", type: "select", current_value: "THOUGHT_HIGH", options: [{ value: "THOUGHT_HIGH", name: "Deep think" }] },
+  ];
+  const turn = { id: "t1", backend: "acp:antigravity", status: "completed", started_at: 1000, finished_at: 6000, model: "MODEL_PLACEHOLDER_M37", reasoning_effort: "THOUGHT_HIGH" };
+  const named = render(h(TurnWorkSummary, { turn, configOptions: options, t: zh, answered: true }));
+  assert.match(named, /Antigravity · Gemini Helium · Deep think/);
+  const localized = render(h(TurnWorkSummary, { turn: { ...turn, reasoning_effort: "high" }, configOptions: options, t: zh, answered: true }));
+  assert.match(localized, /Antigravity · Gemini Helium · 高/);
+  const fallback = render(h(TurnWorkSummary, { turn: { ...turn, model: "gemini-helium", reasoning_effort: "high" }, t: zh, answered: true }));
+  assert.match(fallback, /Antigravity · gemini-helium · 高/);
 });

@@ -42,6 +42,29 @@ public class NativeTurnPresentationTest {
         assertEquals(ui.t("Stopped"), NativeTurn.summary(ui, turn, true, 62000).toString());
     }
 
+    @Test public void antigravityTurnSummaryResolvesChoiceNamesAndFallsBackCleanly() throws Exception {
+        NativeUi ui = new NativeUi(org.robolectric.RuntimeEnvironment.getApplication(), false, true);
+        JSONArray configOptions = new JSONArray("["
+                + "{id:'model',name:'Model',type:'select',current_value:'MODEL_PLACEHOLDER_M37',options:[{value:'MODEL_PLACEHOLDER_M37',name:'Gemini Helium'}]},"
+                + "{id:'thought_level',name:'Thinking',category:'other',type:'select',current_value:'THOUGHT_HIGH',options:[{value:'THOUGHT_HIGH',name:'Deep think'}]}"
+                + "]");
+        JSONObject turn = new JSONObject()
+                .put("backend", "acp:antigravity")
+                .put("status", "completed")
+                .put("started_at", 1000)
+                .put("finished_at", 6000)
+                .put("model", "MODEL_PLACEHOLDER_M37")
+                .put("reasoning_effort", "THOUGHT_HIGH");
+        assertEquals("已工作 5 秒 · Antigravity · Gemini Helium · Deep think",
+                NativeTurn.summary(ui, turn, configOptions, true, 6000).toString());
+        turn.put("reasoning_effort", "high");
+        assertEquals("已工作 5 秒 · Antigravity · Gemini Helium · 高",
+                NativeTurn.summary(ui, turn, configOptions, true, 6000).toString());
+        turn.put("model", "gemini-helium");
+        assertEquals("已工作 5 秒 · Antigravity · gemini-helium · 高",
+                NativeTurn.summary(ui, turn, null, true, 6000).toString());
+    }
+
     @Test public void systemContinuationIsAnActivityAndSeparatesFinalAnswers() throws Exception {
         JSONObject system = new JSONObject().put("role", "system").put("kind", "continuation")
                 .put("text", "System: delegated tasks finished; continuing the assignment");

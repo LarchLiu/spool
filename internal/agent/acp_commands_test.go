@@ -85,7 +85,10 @@ func TestACPRunnerNativeCommandsPrepareRunAndLibraryBypass(t *testing.T) {
 			request.Backend = chatmodel.BackendAntigravity
 			runner := acpTestRunner(t, profile)
 
-			prepared, err := runner.Prepare(t.Context(), request)
+			// 即使配置入口请求复用，首次启动仍须等待延迟到达的命令目录。
+			prepareRequest := request
+			prepareRequest.ReuseIdleProcess = true
+			prepared, err := runner.Prepare(t.Context(), prepareRequest)
 			if err != nil {
 				t.Fatal(err)
 			}

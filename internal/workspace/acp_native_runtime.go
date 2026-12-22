@@ -102,11 +102,12 @@ func recordAntigravityMessage(tx *sql.Tx, chat chatmodel.Session, observed agent
 }
 
 type acpNativeTurn struct {
-	id, native, identity string
-	before, step         int64
-	status               chatmodel.SessionStatus
-	user, kind           string
-	steps                []int64
+	id, native, identity   string
+	before, step           int64
+	status                 chatmodel.SessionStatus
+	model, reasoningEffort string
+	user, kind             string
+	steps                  []int64
 }
 
 type antigravityNativeViewKey struct{}
@@ -127,7 +128,7 @@ func (s *Store) antigravityReadStamp(chat string) (uint64, string, error) {
 }
 
 func (s *Store) antigravityTurnRecords(ctx context.Context, chat string) ([]acpNativeTurn, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT n.turn_id,n.native_id,n.identity,n.before_step,n.turn_step,m.status,COALESCE(a.user_id,''),COALESCE(a.actor_kind,''),e.step FROM acp_native_turns n JOIN acp_turn_metadata m ON m.chat_id=n.chat_id AND m.id=n.turn_id LEFT JOIN turn_actors a ON a.session_id=n.chat_id AND a.turn_id=n.turn_id LEFT JOIN acp_native_messages e ON e.chat_id=n.chat_id AND e.turn_id=n.turn_id AND e.native_id=n.native_id WHERE n.chat_id=? ORDER BY m.started_at,n.turn_id,e.step`, chat)
+	rows, err := s.db.QueryContext(ctx, `SELECT n.turn_id,n.native_id,n.identity,n.before_step,n.turn_step,m.status,m.model,m.reasoning_effort,COALESCE(a.user_id,''),COALESCE(a.actor_kind,''),e.step FROM acp_native_turns n JOIN acp_turn_metadata m ON m.chat_id=n.chat_id AND m.id=n.turn_id LEFT JOIN turn_actors a ON a.session_id=n.chat_id AND a.turn_id=n.turn_id LEFT JOIN acp_native_messages e ON e.chat_id=n.chat_id AND e.turn_id=n.turn_id AND e.native_id=n.native_id WHERE n.chat_id=? ORDER BY m.started_at,n.turn_id,e.step`, chat)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +137,7 @@ func (s *Store) antigravityTurnRecords(ctx context.Context, chat string) ([]acpN
 	for rows.Next() {
 		var value acpNativeTurn
 		var step sql.NullInt64
-		if err = rows.Scan(&value.id, &value.native, &value.identity, &value.before, &value.step, &value.status, &value.user, &value.kind, &step); err != nil {
+		if err = rows.Scan(&value.id, &value.native, &value.identity, &value.before, &value.step, &value.status, &value.model, &value.reasoningEffort, &value.user, &value.kind, &step); err != nil {
 			return nil, err
 		}
 		if len(records) == 0 || records[len(records)-1].id != value.id {
@@ -385,8 +386,20 @@ func (s *Store) reconcileAntigravityTransient(ctx context.Context, chat chatmode
 		if binding.kind == "bot" {
 			turn.UserID = chatmodel.SpoolBotID
 		}
+		if turn.Model == "" {
+			turn.Model = binding.model
+		}
+		if turn.ReasoningEffort == "" {
+			turn.ReasoningEffort = binding.reasoningEffort
+		}
 		if live && committed {
 			turn.Status, turn.FinishedAt = overlay.Status, overlay.FinishedAt
+			if overlay.Model != "" {
+				turn.Model = overlay.Model
+			}
+			if overlay.ReasoningEffort != "" {
+				turn.ReasoningEffort = overlay.ReasoningEffort
+			}
 			if memory != nil {
 				if !viewed(binding.id) {
 					memory.viewUpdatedAt = nextSessionTime(max(latest.UpdatedAt, memory.viewUpdatedAt))

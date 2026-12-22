@@ -59,6 +59,10 @@ func (l *acpMCPLease) activate() error {
 		return errors.New("The originating turn has ended")
 	}
 	// 默认／恢复的模式未必触发配置应用 callback；激活前读取当前权威快照。
+	chat, ok := l.a.store.getSession(l.grant.chat)
+	if !ok {
+		return errors.New("Conversation access denied")
+	}
 	var state *chatmodel.AgentState
 	if host, ok := l.a.runner.(interface {
 		SessionSnapshot(string) (*agent.ACPStateSnapshot, error)
@@ -68,10 +72,8 @@ func (l *acpMCPLease) activate() error {
 			return err
 		}
 		state = agent.PublicAgentState(snapshot)
-	} else if chat, ok := l.a.store.Get(l.grant.chat); ok {
-		state = chat.AgentState
 	} else {
-		return errors.New("Conversation access denied")
+		state = chat.AgentState
 	}
 	r := &l.a.agentMCP
 	r.mu.Lock()
@@ -79,7 +81,7 @@ func (l *acpMCPLease) activate() error {
 	if r.closed || r.grants[tokenHash(l.config.Token)] != l.grant || l.ctx.Err() != nil {
 		return context.Canceled
 	}
-	l.grant.plan = l.grant.plan || acpReadOnlyConfig(state)
+	l.grant.plan = l.grant.plan || acpReadOnlyConfig(chat.Backend, state)
 	l.grant.ctx, l.grant.cancel, l.grant.handshake = l.ctx, l.cancel, false
 	return nil
 }

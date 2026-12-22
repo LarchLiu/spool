@@ -379,7 +379,7 @@ func (p *acpProcess) applyConfigSetting(ctx context.Context, setting acp.ConfigS
 		return false, errors.New("ACP profile configuration is not currently available")
 	}
 	// 模型配置只能降低宿主写权限，不能依据模式名称启用写入。
-	if selected.Category == "mode" && (setting.Value.String == "plan" || setting.Value.String == "review") {
+	if acpConfigCategory(p.profile.Backend, selected.ID, selected.Category) == "mode" && (setting.Value.String == "plan" || setting.Value.String == "review") {
 		request.restrictHostWrites()
 	}
 	if selected.CurrentValue.Type == setting.Value.Type && selected.CurrentValue.String == setting.Value.String && selected.CurrentValue.Boolean == setting.Value.Boolean {

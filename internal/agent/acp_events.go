@@ -91,13 +91,14 @@ func (t *acpTurn) readConfig(options []json.RawMessage) {
 	t.result.Model, t.result.ReasoningEffort = "", ""
 	for _, raw := range options {
 		var option struct {
+			ID           string `json:"id"`
 			Category     string `json:"category"`
 			CurrentValue string `json:"currentValue"`
 		}
 		if json.Unmarshal(raw, &option) != nil {
 			continue
 		}
-		switch option.Category {
+		switch acpConfigCategory(t.request.Backend, option.ID, option.Category) {
 		case "model":
 			t.result.Model = t.clean(option.CurrentValue)
 		case "thought_level":

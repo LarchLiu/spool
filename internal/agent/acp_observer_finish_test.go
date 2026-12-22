@@ -101,6 +101,50 @@ func observerFinishRootEvents(log *acpObservedLog) []AgentEvent {
 	return events
 }
 
+func TestACPObserverPublishesInitialAndUpdatedModelWithTurnIdentity(t *testing.T) {
+	log := &acpObservedLog{}
+	r, request, p, _ := observerFinishRunner(t, ACPChatHooks{OnEvent: log.emit}, func(ctx context.Context, peer *acp.Connection) (any, *acp.RPCError) {
+		if err := observerFinishNotify(ctx, peer, "root", `{"sessionUpdate":"config_option_update","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"beta","options":[{"value":"beta","name":"Beta"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"}]}]}`); err != nil {
+			return nil, err
+		}
+		return acp.PromptResult{StopReason: acp.EndTurn}, nil
+	})
+	request.TurnID = chatmodel.NewID()
+	if err := p.client.Registry.SetConfig("root", []acp.ConfigOption{{ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: acp.SelectValue("alpha"), Options: &acp.SelectOptions{Values: []acp.SelectOption{{Value: "alpha", Name: "Alpha"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	err := p.refreshStateLocked()
+	p.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := r.Run(t.Context(), request, nil)
+	if err != nil || result.Model != "beta" || result.ReasoningEffort != "high" {
+		t.Fatal("foreground model did not follow config notification", result, err)
+	}
+	var models []string
+	for _, event := range log.snapshot() {
+		if event.Event.Type != "model" {
+			continue
+		}
+		if event.TurnID != request.TurnID || event.SessionID != "root" || event.Replay {
+			t.Fatal("model event lost foreground ownership", event)
+		}
+		models = append(models, event.Event.Model)
+	}
+	if !reflect.DeepEqual(models, []string{"alpha", "beta"}) {
+		t.Fatal("canonical stream missed initial or updated model", models)
+	}
+	if err := applyState(t, p, "root", `{"sessionUpdate":"config_option_update","configOptions":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	events := log.snapshot()
+	if event := events[len(events)-2]; event.Event.Type != "model" || event.TurnID != "" {
+		t.Fatal("idle model change acquired the completed turn", event)
+	}
+}
+
 func TestACPObserverFinishRootMatchesRunForEveryStop(t *testing.T) {
 	for _, reason := range []string{"end_turn", "refusal", "cancelled", "max_tokens", "max_turn_requests", "unknown", "rpc-error"} {
 		t.Run(reason, func(t *testing.T) {

@@ -173,7 +173,8 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		return
 	}
 	request := agent.AgentRequest{ChatID: chat.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID,
-		ConfigOptions: input.ConfigOptions, ConfigDefaults: saved, ReconcileConfig: a.acpConfigReconciler(identity, chat, saved, input.ConfigOptions),
+		ConfigOptions: input.ConfigOptions, ConfigDefaults: saved, ReuseIdleProcess: action == "agent/config",
+		ReconcileConfig:  a.acpConfigReconciler(identity, chat, saved, input.ConfigOptions),
 		BeforeTranscript: func(ctx context.Context) error { return a.checkACPSource(ctx, identity, chat.ID) }}
 	state, err := host.Prepare(ctx, request)
 	if err != nil {

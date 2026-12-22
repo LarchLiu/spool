@@ -29,7 +29,7 @@ func (o *acpObserver) sessionLocked(id string) (*acpObservedSession, error) {
 	}
 	s := o.sessions[id]
 	if s == nil {
-		turn := &acpTurn{ctx: o.p.ctx, cancel: func() {}, seed: o.generation + "\x00" + id, tools: make(map[string]acp.ToolCall), protected: append([]string(nil), protected...)}
+		turn := &acpTurn{ctx: o.p.ctx, cancel: func() {}, request: AgentRequest{Backend: o.p.profile.Backend}, seed: o.generation + "\x00" + id, tools: make(map[string]acp.ToolCall), protected: append([]string(nil), protected...)}
 		turn.result.SessionID = id
 		s = &acpObservedSession{turn: turn, owners: make(map[string]*acpTurn), entities: make(map[string]acpEntityIdentity)}
 		if snapshot.ParentID != "" {
@@ -468,12 +468,13 @@ func (o *acpObserver) bind(ctx context.Context) error {
 
 // 调用方持 p.mu；新 prompt 只切换匿名 Part 身份，保留同 session 的未决脱敏前缀。
 // 有 messageId 的旧实体不切段；前台副本也继承前缀，不能泄漏下一 Run 的凭据后半段。
-func (o *acpObserver) beginFrontLocked(front *acpTurn) ([]acpObservedEvent, error) {
+func (o *acpObserver) beginFrontLocked(front *acpTurn) ([]acpObservedEvent, *acpFrontDelivery, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	s := o.sessions[o.p.session.SessionID]
-	if s == nil {
-		return nil, nil
+	id := o.p.session.SessionID
+	s, err := o.sessionLocked(id)
+	if err != nil {
+		return nil, nil, err
 	}
 	s.turn.mu.Lock()
 	if stream := s.turn.textStream; stream != nil && stream.messageID == "" {
@@ -482,8 +483,11 @@ func (o *acpObserver) beginFrontLocked(front *acpTurn) ([]acpObservedEvent, erro
 		front.beginAnonymousPart(stream)
 		front.mu.Unlock()
 	}
+	model := AgentEvent{Type: "model", Model: s.turn.result.Model, ReasoningEffort: s.turn.result.ReasoningEffort, SessionID: id}
 	s.turn.mu.Unlock()
-	return nil, nil
+	// 在释放投影锁前固定初始模型与发布顺序，不能晚于后续配置通知覆盖当前值。
+	events := []acpObservedEvent{{session: id, turnID: front.request.TurnID, replay: o.p.replaying, event: model, state: cloneACPState(s.state)}}
+	return events, o.admitLocked(front), nil
 }
 
 func (o *acpObserver) frontTasks(turn *acpTurn) error {

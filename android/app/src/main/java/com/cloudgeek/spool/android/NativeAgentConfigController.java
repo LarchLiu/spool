@@ -243,7 +243,13 @@ final class NativeAgentConfigController {
     private final class ActiveSave {
         final ReadScope scope = host.readScope();
         final Client owner = host.client();
+        final NativeAgentConfig.Partition partition;
+        final JSONObject applying;
         private String catalogScope = catalogScope();
+        ActiveSave(NativeAgentConfig.Partition partition, JSONObject applying) {
+            this.partition = partition;
+            this.applying = applying == null ? new JSONObject() : NativeChatState.copy(applying);
+        }
         boolean current() {
             if (owner != host.client() || !scope.equals(host.readScope())) return false;
             String known = catalogScope();
@@ -323,6 +329,26 @@ final class NativeAgentConfigController {
     boolean saving() {
         if (save != null && !save.current()) save = null;
         return save != null;
+    }
+
+    boolean saving(NativeAgentConfig.Partition partition) {
+        return saving() && (save.partition == null || save.partition == partition);
+    }
+
+    boolean savingAll() {
+        return saving() && save.partition == null;
+    }
+
+    JSONObject applyingChoices() {
+        return saving() ? NativeChatState.copy(save.applying) : new JSONObject();
+    }
+
+    JSONObject displayChoices() {
+        JSONObject result = NativeChatState.copy(choices());
+        if (saving()) {
+            save.applying.keys().forEachRemaining(id -> NativeChatState.put(result, id, save.applying.opt(id)));
+        }
+        return result;
     }
 
     void clearSave() { save = null; }
@@ -471,7 +497,7 @@ final class NativeAgentConfigController {
         }
         final DraftScope submittedScope = draftScope();
         final JSONObject before = NativeChatState.copy(choices());
-        final ActiveSave active = new ActiveSave();
+        final ActiveSave active = new ActiveSave(null, settings);
         save = active; host.updateComposer();
         JSONObject body = new JSONObject();
         if (settings.length() > 0) NativeChatState.put(body, "config_options", NativeChatState.copy(settings));
@@ -501,7 +527,7 @@ final class NativeAgentConfigController {
             clearDrafts(partition, true); saveDraft(settings); host.updateComposer(); done.accept(null); return;
         }
         final JSONObject before = NativeChatState.copy(choices());
-        final ActiveSave active = new ActiveSave();
+        final ActiveSave active = new ActiveSave(partition, settings);
         save = active; host.updateComposer();
         JSONObject body = NativeChatState.put(new JSONObject(), "config_options", settings);
         updateState("/agent/config", body, active, error -> {

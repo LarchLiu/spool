@@ -39,6 +39,18 @@ func IsACPAuthenticationError(err error) bool {
 	return errors.As(err, &rpc) && rpc != nil && rpc.Code == acp.AuthRequired
 }
 
+// acpConfigCategory 优先使用显式 category；仅对 Antigravity 官方约定的三个精确 ID
+// 在缺失或 "other" 类别时回退，不覆盖明确类别、不泛化其他 profiles。
+func acpConfigCategory(backend chatmodel.Backend, id, category string) string {
+	if backend == chatmodel.BackendAntigravity && (category == "" || category == "other") {
+		switch id {
+		case "model", "thought_level", "mode":
+			return id
+		}
+	}
+	return category
+}
+
 // Prepare 明确准备／恢复会话，但不提交模型 prompt；与 Run 共用 reservation。
 func (r *ACPRunner) Prepare(ctx context.Context, request AgentRequest) (*ACPStateSnapshot, error) {
 	request.prepareOnly = true
@@ -115,7 +127,7 @@ func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentReques
 		}
 		id := ""
 		for _, option := range snapshot.ConfigOptions {
-			if option.Category == category.name {
+			if acpConfigCategory(p.profile.Backend, option.ID, option.Category) == category.name {
 				if id != "" {
 					return nil, errors.New("ACP configuration category is ambiguous")
 				}
@@ -137,7 +149,7 @@ func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentReques
 	keys := make([]string, 0, len(settings))
 	modelIDs := make(map[string]bool)
 	for _, option := range snapshot.ConfigOptions {
-		if option.Category == "model" {
+		if acpConfigCategory(p.profile.Backend, option.ID, option.Category) == "model" {
 			modelIDs[option.ID] = true
 		}
 	}
@@ -174,7 +186,7 @@ func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentReques
 				temporarySchema = make(map[string]acp.ConfigOption, len(before.ConfigOptions))
 				for _, option := range before.ConfigOptions {
 					temporarySchema[option.ID] = option
-					if option.Category == "model" {
+					if acpConfigCategory(p.profile.Backend, option.ID, option.Category) == "model" {
 						var model acp.ConfigValue
 						if raw, exists := request.ConfigDefaults[option.ID]; exists &&
 							(json.Unmarshal(raw, &model) != nil || !sameValue(model, option.CurrentValue)) {

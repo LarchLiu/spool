@@ -582,7 +582,7 @@ func (s *Store) setACPState(chatID, root string, state *chatmodel.AgentState) er
 			return err
 		}
 	}
-	model, effort := acpLegacyChoices(state)
+	model, effort := acpLegacyChoices(chat.Backend, state)
 	if _, err = tx.Exec(`UPDATE sessions SET native_session_path=CASE WHEN ?='' OR native_session_id=? THEN native_session_path ELSE '' END,native_session_id=CASE WHEN ?='' THEN native_session_id ELSE ? END,updated_at=?,model=?,reasoning_effort=? WHERE id=?`, root, root, root, root, nextSessionTime(chat.UpdatedAt), model, effort, chatID); err != nil {
 		return err
 	}
@@ -700,8 +700,9 @@ func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 			return err
 		}
 	}
-	model, effort := acpLegacyChoices(state)
-	if _, err = tx.Exec(`UPDATE sessions SET native_session_path=CASE WHEN native_session_id=? THEN native_session_path ELSE '' END,native_session_id=?,updated_at=?,model=?,reasoning_effort=? WHERE id=?`, observed.RootSessionID, observed.RootSessionID, nextSessionTime(chat.UpdatedAt), model, effort, chat.ID); err != nil {
+	model, effort := acpLegacyChoices(chat.Backend, state)
+	updatedAt := nextSessionTime(chat.UpdatedAt)
+	if _, err = tx.Exec(`UPDATE sessions SET native_session_path=CASE WHEN native_session_id=? THEN native_session_path ELSE '' END,native_session_id=?,updated_at=?,model=?,reasoning_effort=? WHERE id=?`, observed.RootSessionID, observed.RootSessionID, updatedAt, model, effort, chat.ID); err != nil {
 		return err
 	}
 	if err = recordAntigravityMessage(tx, chat, observed, s.acpMemory[chat.ID]); err != nil {
@@ -710,11 +711,36 @@ func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	if observed.Event.Type == "model" && observed.SessionID == observed.RootSessionID && observed.TurnID != "" && !observed.Replay {
+		s.updateACPTurnModelLocked(chat.ID, observed.RootSessionID, observed.TurnID, observed.Event.Model, observed.Event.ReasoningEffort, updatedAt)
+	}
 	if err = s.saveACPPartLocked(chat, observed); err != nil {
 		return err
 	}
 	s.changes.publish(changeNavigation)
 	return nil
+}
+
+func (s *Store) updateACPTurnModelLocked(chatID, root, turnID, model, effort string, updatedAt int64) {
+	changed := false
+	if current, ok := s.runtimeTurn(chatID); ok && current.ID == turnID && (current.Model != model || current.ReasoningEffort != effort) {
+		current = cloneACPTurn(current)
+		current.Model, current.ReasoningEffort = model, effort
+		s.setRuntimeTurn(chatID, current)
+		changed = true
+	}
+	if memory := s.acpMemory[chatID]; memory != nil && (root == "" || memory.root == "" || memory.root == root) {
+		if turn, ok := memory.turns[turnID]; ok && (turn.Model != model || turn.ReasoningEffort != effort) {
+			turn = cloneACPTurn(turn)
+			turn.Model, turn.ReasoningEffort = model, effort
+			memory.setTurn(turn, acpTurnBytes(turn))
+			changed = true
+		}
+		if changed {
+			memory.revision++
+			memory.advanceView(updatedAt)
+		}
+	}
 }
 func (s *Store) finishACPTurnLocked(chat chatmodel.Session, turnID string, result agent.AgentResult, runErr error, status chatmodel.SessionStatus, stoppedBy string) error {
 	turn, ok := s.runtimeTurn(chat.ID)

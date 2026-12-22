@@ -256,6 +256,7 @@ export function PermissionPicker({
   const usesAgentConfig = supportsAgentConfig(backend);
   // 本地目标模型的 candidate 目录不能替换当前会话的已确认权限展示。
   const permissionConfig = agentConfig ? agentConfigPermissionControls(agentConfig) : undefined;
+  const permissionSaving = !!permissionConfig?.saving;
   const options = permissionConfig ? agentConfigOptions(backend, permissionConfig.options, "permission") : [];
   const closeConfig = () => {
     focusConfig.current = true;
@@ -271,7 +272,7 @@ export function PermissionPicker({
       <button
         type="button"
         className={`permission-summary${!usesAgentConfig && value.mode === unrestrictedMode ? " danger" : ""}`}
-        disabled={disabled || value.saving || agentConfig?.saving}
+        disabled={disabled || value.saving || permissionSaving}
         aria-label={`${t("Permissions")}: ${label}`}
         title={`${t("Permissions")}: ${label}`}
         aria-expanded={open}

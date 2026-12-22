@@ -338,6 +338,51 @@ func TestACPNativeHTTPReloadDoesNotResurrectUnmappedOverlay(t *testing.T) {
 	}
 }
 
+func TestACPNativeReconcileRestoresTurnModelAndThoughtLevel(t *testing.T) {
+	s, chat, path := nativeSyncChat(t)
+	turn := nativeSyncBegin(t, s, chat, "prompt")
+	modelEvent := agent.ACPChatEvent{
+		ChatID:        chat.ID,
+		TurnID:        turn.ID,
+		RootSessionID: chat.NativeSessionID,
+		SessionID:     chat.NativeSessionID,
+		Generation:    "gen-1",
+		Event:         agent.AgentEvent{Type: "model", Model: "gemini-helium", ReasoningEffort: "high"},
+	}
+	if err := s.saveACPEvent(modelEvent); err != nil {
+		t.Fatal(err)
+	}
+	live, ok := s.runtimeTurn(chat.ID)
+	if !ok || live.Model != "gemini-helium" || live.ReasoningEffort != "high" {
+		t.Fatalf("live model event did not update running turn metadata: %+v", live)
+	}
+	if err := s.saveACPEvent(nativeSyncEvent(chat, turn, "step-13", "reply")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishTurn(chat.ID, turn.ID, agent.AgentResult{Model: "gemini-helium", ReasoningEffort: "high"}, nil, chatmodel.StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	nativeSyncWrite(t, path, map[int64][]byte{10: nativeAgyStep(19, "prompt"), 13: append(nativeAgyStep(20, "reply"), 4<<3, 3)})
+	got, ok := s.Get(chat.ID)
+	if !ok || len(got.Turns) != 2 || got.Turns[1].ID != turn.ID || got.Turns[1].Model != "gemini-helium" || got.Turns[1].ReasoningEffort != "high" {
+		t.Fatalf("native handover lost turn model/reasoning_effort: %+v", got.Turns)
+	}
+	// 清空内存缓存并重开 Store，确认只读原生历史仍从 acp_turn_metadata 恢复模型与思考水平。
+	root := s.root
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reopened.Close() })
+	got, ok = reopened.Get(chat.ID)
+	if !ok || len(got.Turns) != 2 || got.Turns[1].ID != turn.ID || got.Turns[1].Model != "gemini-helium" || got.Turns[1].ReasoningEffort != "high" {
+		t.Fatalf("reopened native history lost turn model/reasoning_effort: %+v", got.Turns)
+	}
+}
+
 func TestACPNativeBindingRequiresCanonicalUniqueConsistentSteps(t *testing.T) {
 	t.Parallel()
 	for _, id := range []string{"step--1", "step-01", "step-+1", "step-1:chunk", "step-9223372036854775808", "message-1", "step-"} {
