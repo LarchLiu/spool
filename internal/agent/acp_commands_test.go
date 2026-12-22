@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -286,8 +288,8 @@ func TestACPRunnerWikiCommandExpansionAndHistoryRoundTrip(t *testing.T) {
 			t.Fatalf("expected error for %+v", bad)
 		}
 	}
-	if got := fixtureCount(t, request, "session/prompt"); got != 0 {
-		t.Fatalf("rejected /wiki commands sent %d prompts", got)
+	if _, err := os.Stat(filepath.Join(request.WorkingDirectory, "fixture-log.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected /wiki commands started the fixture: %v", err)
 	}
 
 	// Valid /wiki expands via builtinskills and round-trips cleanly through history cleanup,
