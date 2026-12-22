@@ -33,7 +33,7 @@ export function DesktopSettingsLink({
       title={t("Settings")}
     >
       {isLocalDesktopChat() ? <Settings size={16} /> : <Settings2 size={16} />}
-      {updateAvailable && <UpdateIndicator t={t} />}
+      {isLocalDesktopChat() && updateAvailable && <UpdateIndicator t={t} />}
       {!iconOnly && <span>{t("Settings")}</span>}
     </a>
   );

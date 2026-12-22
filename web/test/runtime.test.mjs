@@ -362,20 +362,30 @@ test("footer settings replaces appearance in desktop but preserves the browser c
   assert.ok(remote.includes(`href="${desktopSettingsPath}"`));
 });
 
-test("desktop settings marks available and restart-pending updates with a localized dot", (t) => {
-  globalThis.spoolDesktop = true;
+test("only local desktop settings marks updates with a localized dot", (t) => {
+  const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
   t.after(() => {
     delete globalThis.spoolDesktop;
     delete globalThis.spoolUpdateAvailable;
+    if (originalLocation) Object.defineProperty(globalThis, "location", originalLocation);
+    else delete globalThis.location;
   });
-  for (const available of [false, true, false]) {
-    globalThis.spoolUpdateAvailable = available;
-    const html = renderToStaticMarkup(createElement(ChatSettingsControl, {
-      t: (key) => `translated:${key}`,
-      onAppearance() {},
-    }));
-    assert.equal(html.includes('class="update-indicator"'), available);
-    if (available) assert.match(html, /role="img" aria-label="translated:Update available"/);
+  for (const desktop of [true, false]) {
+    globalThis.spoolDesktop = desktop;
+    for (const pathname of ["/", `/web/${"a".repeat(52)}/`]) {
+      Object.defineProperty(globalThis, "location", { configurable: true, value: { pathname } });
+      for (const available of [false, true, false]) {
+        globalThis.spoolUpdateAvailable = available;
+        const html = renderToStaticMarkup(createElement(ChatSettingsControl, {
+          t: (key) => `translated:${key}`,
+          onAppearance() {},
+        }));
+        const showIndicator = desktop && pathname === "/" && available;
+        assert.equal(html.includes('class="update-indicator"'), showIndicator,
+          `desktop=${desktop}, pathname=${pathname}, available=${available}`);
+        if (showIndicator) assert.match(html, /role="img" aria-label="translated:Update available"/);
+      }
+    }
   }
 });
 
