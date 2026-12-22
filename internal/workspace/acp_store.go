@@ -470,6 +470,22 @@ func saveACPCommandsTx(tx *sql.Tx, chatID, root, generation string, revision uin
 	return err
 }
 
+// 公共修订号与受 revision 围栏保护的目录来自同一事务、同一来源。
+// commands 是 saveACPCommandsTx 序列化的投影，与 ACPCommandsRevision 的哈希输入一致。
+func acpCommandsRevisionTx(tx *sql.Tx, chatID, root, generation string) (string, error) {
+	var known int
+	var commands string
+	err := tx.QueryRow(`SELECT known,commands FROM acp_chat_commands WHERE chat_id=? AND root_id=? AND generation=?`, chatID, root, generation).Scan(&known, &commands)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil || known == 0 {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(commands))
+	return fmt.Sprintf("%x", sum[:8]), nil
+}
+
 func (s *Store) acpCommands(chatID string) ([]chatmodel.SlashCommand, bool, error) {
 	if chatID == "" {
 		return nil, false, nil
@@ -535,25 +551,33 @@ func (s *Store) setACPState(chatID, root string, state *chatmodel.AgentState) er
 	}
 	state = acpMetadataState(state, chat.Backend)
 	fingerprint := s.acpConfigFingerprint(chat)
-	body, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var currentRoot, generation string
+	if err = tx.QueryRow(`SELECT root_id,generation FROM acp_chat_state WHERE chat_id=?`, chatID).Scan(&currentRoot, &generation); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if root != "" {
+		currentRoot = root
+	}
+	// Prepare／配置操作的旧快照不能回退 observer 已发布的公共命令修订号。
+	state.CommandsRevision = ""
+	if state.Capabilities.Commands {
+		if state.CommandsRevision, err = acpCommandsRevisionTx(tx, chatID, currentRoot, generation); err != nil {
+			return err
+		}
+	}
+	body, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
 	if _, err = tx.Exec(`INSERT INTO acp_chat_state(chat_id,root_id,body) VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET root_id=CASE WHEN excluded.root_id='' THEN root_id ELSE excluded.root_id END,body=excluded.body`, chatID, root, string(body)); err != nil {
 		return err
 	}
-	// Prepare／配置操作返回的快照可能落后于已提交的 observer 更新。
-	// 命令目录的唯一写入来源是 saveACPEvent，handler 只保存公共状态。
 	if state.Connected && state.Status == "ready" {
-		var generation string
-		if err = tx.QueryRow(`SELECT generation FROM acp_chat_state WHERE chat_id=?`, chatID).Scan(&generation); err != nil {
-			return err
-		}
 		if err = recordACPConfigScope(tx, chatID, fingerprint, generation, state); err != nil {
 			return err
 		}
@@ -652,6 +676,18 @@ func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 		state.Connected = false
 		state.Status = "disconnected"
 	}
+	if chat.Backend == chatmodel.BackendAntigravity && observed.SessionID == observed.RootSessionID && observed.State != nil {
+		if err = saveACPCommandsTx(tx, chat.ID, observed.RootSessionID, observed.Generation, observed.State.Revision,
+			observed.State.AvailableCommandsKnown, agent.ProjectACPAvailableCommands(observed.State.AvailableCommands)); err != nil {
+			return err
+		}
+	}
+	state.CommandsRevision = ""
+	if state.Capabilities.Commands {
+		if state.CommandsRevision, err = acpCommandsRevisionTx(tx, chat.ID, observed.RootSessionID, observed.Generation); err != nil {
+			return err
+		}
+	}
 	body, err := json.Marshal(state)
 	if err != nil {
 		return err
@@ -662,12 +698,6 @@ func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 	if observed.SessionID == observed.RootSessionID && observed.State != nil {
 		if err = recordACPConfigScope(tx, chat.ID, fingerprint, observed.Generation, state); err != nil {
 			return err
-		}
-		if chat.Backend == chatmodel.BackendAntigravity {
-			if err = saveACPCommandsTx(tx, chat.ID, observed.RootSessionID, observed.Generation, observed.State.Revision,
-				observed.State.AvailableCommandsKnown, agent.ProjectACPAvailableCommands(observed.State.AvailableCommands)); err != nil {
-				return err
-			}
 		}
 	}
 	model, effort := acpLegacyChoices(state)

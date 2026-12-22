@@ -472,12 +472,12 @@ func dshHistoryWithCache(ctx context.Context, c *dshClient, id string, cache *ds
 	}
 	entries, catalogErr := dshProjectionCatalogEntries(projection)
 	if cache != nil {
-		unlock, lockErr := cache.lock(ctx, id)
+		unlock, lockErr := cache.lock(ctx, c, id)
 		if lockErr != nil {
 			return result, lockErr
 		}
 		defer unlock()
-		if entry, ok := cache.get(id, *asOfSeq, digest); ok {
+		if entry, ok := cache.get(c, id, *asOfSeq, digest); ok {
 			if err := ctx.Err(); err != nil {
 				return DSHHistory{}, err
 			}
@@ -557,6 +557,7 @@ func dshHistoryWithCache(ctx context.Context, c *dshClient, id string, cache *ds
 			}
 		}
 		cache.put(&dshHistoryCacheEntry{
+			source:          c,
 			sessionID:       id,
 			cursor:          opening.Cursor,
 			digest:          digest,

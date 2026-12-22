@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"spool/internal/agent"
 	"spool/internal/library"
@@ -166,6 +168,235 @@ func TestAntigravityWorkspaceBindingAndSourceRemoval(t *testing.T) {
 	}
 	if err = reopened.checkAntigravityBinding(t.Context(), chat.ID); err == nil {
 		t.Fatal("missing source silently resumed")
+	}
+}
+
+func TestAntigravityWorkspaceLegacyBindingRevision(t *testing.T) {
+	for _, generation := range []string{"before-commands", "commands-disabled", "commands-enabled"} {
+		t.Run(generation, func(t *testing.T) {
+			s, user, project, source, _ := nativeAgyStore(t, 1)
+			bound, err := s.bindAntigravityHistory(t.Context(), user.ID, project.ID, source.ID, source.NativeHistory.Version, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile, err := antigravityProfileFromReader(s.db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := agent.AntigravityHistoryRoot(profile, project.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var commands *bool
+			if generation != "before-commands" {
+				enabled := generation == "commands-enabled"
+				commands = &enabled
+			}
+			// 固定历史序列化格式，不依赖当前 ACPProfile；旧版本没有
+			// AllowCommands 字段，而不是带值为 false 的同名字段。
+			type legacyProfile struct {
+				Backend       chatmodel.Backend
+				Executable    string
+				Args          []string
+				Env           []string
+				RemoveEnv     []string
+				Revision      string
+				AllowResume   bool
+				AllowLoad     bool
+				AllowCommands *bool `json:",omitempty"`
+				SessionConfig any
+			}
+			body, err := json.Marshal(struct {
+				Profile legacyProfile
+				Root    string
+			}{legacyProfile{profile.Backend, profile.Executable, profile.Args, profile.Env, profile.RemoveEnv, "antigravity-acp-v1", true, true, commands, nil}, root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(body)
+			legacy := fmt.Sprintf("%x", sum[:])
+			if _, err = s.db.Exec(`UPDATE antigravity_native_bindings SET profile_revision=? WHERE chat_id=?`, legacy, bound.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.checkAntigravityBinding(t.Context(), bound.ID); err != nil {
+				t.Fatal("upgrade invalidated unchanged native source", err)
+			}
+			view, ok := s.Get(bound.ID)
+			if !ok || len(view.Turns) != 1 || view.NativeHistory.Status != "complete" {
+				t.Fatalf("legacy binding lost history: %+v", view)
+			}
+			assertAgyNavigation(t, s, user.ID, project.ID, bound.ID)
+			var stored string
+			if err = s.db.QueryRow(`SELECT profile_revision FROM antigravity_native_bindings WHERE chat_id=?`, bound.ID).Scan(&stored); err != nil || stored != legacy {
+				t.Fatal("read rewrote the legacy binding", stored, err)
+			}
+			if err = s.saveAgent(AgentInfo{Backend: chatmodel.BackendAntigravity, Enabled: true, Installed: true, Executable: "different-provider"}); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.checkAntigravityBinding(t.Context(), bound.ID); !errors.Is(err, errAntigravitySourceChanged) {
+				t.Fatal("legacy compatibility accepted changed executable", err)
+			}
+			assertAgyNavigation(t, s, user.ID, project.ID, source.ID, bound.ID)
+		})
+	}
+}
+
+func TestAntigravityProfileFingerprintSeparatesCapabilities(t *testing.T) {
+	t.Setenv("GEMINI_HOME", t.TempDir())
+	directory := t.TempDir()
+	profile := agent.AntigravityProfile("fixture-agy")
+	original, err := antigravityProfileFingerprint(profile, directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capabilities := profile
+	capabilities.AllowResume, capabilities.AllowLoad, capabilities.AllowCommands = false, false, false
+	capabilities.Revision = "new-capability-policy"
+	if current, err := antigravityProfileFingerprint(capabilities, directory); err != nil || current != original {
+		t.Fatal("runner policy changed native source identity", current, err)
+	}
+	otherDirectory, otherRoot := t.TempDir(), t.TempDir()
+	for _, change := range []string{"executable", "args", "env", "remove-env", "root", "directory"} {
+		t.Run(change, func(t *testing.T) {
+			changed, cwd := profile, directory
+			switch change {
+			case "executable":
+				changed.Executable = "different-provider"
+			case "args":
+				changed.Args = []string{"different-source-mode"}
+			case "env":
+				changed.Env = []string{"SOURCE_CONFIG=changed"}
+			case "remove-env":
+				changed.RemoveEnv = []string{"SOURCE_CONFIG"}
+			case "root":
+				changed.Env = []string{"GEMINI_HOME=" + otherRoot}
+			case "directory":
+				cwd = otherDirectory
+			}
+			if current, err := antigravityProfileFingerprint(changed, cwd); err != nil || current == original {
+				t.Fatal("changed source configuration kept its revision", current, err)
+			}
+		})
+	}
+}
+
+func TestAntigravityHistoryCacheRevalidatesAfterGate(t *testing.T) {
+	for _, change := range []string{"db", "wal", "replacement", "missing", "symlink"} {
+		t.Run(change, func(t *testing.T) {
+			s, _, _, chat, path := nativeAgyStore(t, 1)
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if change == "wal" {
+				db.SetMaxOpenConns(1)
+				if _, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first, err := s.readAntigravityLocal(t.Context(), chat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldSource, err := agent.StatAntigravityHistory(t.Context(), path)
+			if err != nil || oldSource.Generation != first.Generation {
+				t.Fatal("fixture generation mismatch", err)
+			}
+			oldDBInfo, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlock, err := s.antigravityCache.lock(t.Context(), path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(unlock) }
+			ctx, cancel := context.WithCancel(t.Context())
+			type result struct {
+				history antigravityHistorySnapshot
+				err     error
+			}
+			done := make(chan result, 1)
+			finished := make(chan struct{})
+			go func() {
+				defer close(finished)
+				history, readErr := s.readAntigravityLocalWithSource(ctx, chat, &oldSource)
+				done <- result{history, readErr}
+			}()
+			defer func() { cancel(); release(); <-finished }()
+			deadline := time.NewTimer(5 * time.Second)
+			defer deadline.Stop()
+			for {
+				s.antigravityCache.mu.Lock()
+				waiting := s.antigravityCache.gates[filepath.Clean(path)].refs == 2
+				s.antigravityCache.mu.Unlock()
+				if waiting {
+					break
+				}
+				select {
+				case <-deadline.C:
+					t.Fatal("reader did not wait for the file gate")
+				case <-time.After(time.Millisecond):
+				}
+			}
+			switch change {
+			case "db", "wal":
+				if _, err = db.Exec(`INSERT INTO steps VALUES(90,?), (93,?)`, nativeAgyStep(19, "gate update"), nativeAgyStep(20, "new gated answer")); err != nil {
+					t.Fatal(err)
+				}
+				current, err := agent.StatAntigravityHistory(t.Context(), path)
+				if err != nil || current.Generation == oldSource.Generation || current.Identity != oldSource.Identity {
+					t.Fatal("append did not change only the generation", current, err)
+				}
+				if change == "wal" {
+					currentDBInfo, err := os.Stat(path)
+					if err != nil || !os.SameFile(oldDBInfo, currentDBInfo) || currentDBInfo.Size() != oldDBInfo.Size() || !currentDBInfo.ModTime().Equal(oldDBInfo.ModTime()) {
+						t.Fatal("WAL-only fixture changed the DB file", err)
+					}
+				}
+			case "replacement":
+				if err = db.Close(); err != nil {
+					t.Fatal(err)
+				}
+				body, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(path+".replacement", body, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Rename(path+".replacement", path); err != nil {
+					t.Fatal(err)
+				}
+			case "missing", "symlink":
+				if err = db.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if change == "symlink" {
+					if err = os.Rename(path, path+".held"); err != nil {
+						t.Fatal(err)
+					}
+					if err = os.Symlink(path+".held", path); err != nil {
+						t.Fatal(err)
+					}
+				} else if err = os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			release()
+			got := <-done
+			if change == "replacement" || change == "missing" || change == "symlink" {
+				if got.err == nil {
+					t.Fatalf("changed source returned stale cached generation %s", got.history.Generation)
+				}
+				return
+			}
+			if got.err != nil || got.history.Generation == first.Generation || len(got.history.Turns) != 2 || got.history.Turns[1].Prompt != "gate update" {
+				t.Fatalf("reader returned pre-gate history: generation=%s old=%s turns=%d err=%v", got.history.Generation, first.Generation, len(got.history.Turns), got.err)
+			}
+		})
 	}
 }
 

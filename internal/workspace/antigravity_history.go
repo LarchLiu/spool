@@ -110,15 +110,68 @@ func antigravityProfileFingerprint(profile agent.ACPProfile, directory string) (
 	if err != nil {
 		return "", err
 	}
+	// 只保存来源配置，不把 runner 能力或会话选项作为来源身份。
+	// 新增 ACP 策略字段不能使已有原生绑定失效。
 	body, err := json.Marshal(struct {
-		Profile agent.ACPProfile
-		Root    string
-	}{profile, root})
+		Backend    chatmodel.Backend
+		Executable string
+		Args       []string
+		Env        []string
+		RemoveEnv  []string
+		Root       string
+		Directory  string
+	}{profile.Backend, profile.Executable, profile.Args, profile.Env, profile.RemoveEnv, root, canonicalDirectory(directory)})
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(body)
-	return fmt.Sprintf("%x", sum[:]), nil
+	return fmt.Sprintf("antigravity-source-v1:%x", sum[:]), nil
+}
+
+func antigravityProfileRevisionMatches(profile agent.ACPProfile, directory, revision string) (bool, error) {
+	current, err := antigravityProfileFingerprint(profile, directory)
+	if err != nil {
+		return false, err
+	}
+	if current == revision {
+		return true, nil
+	}
+	if len(revision) != sha256.Size*2 {
+		return false, nil
+	}
+	root, err := agent.AntigravityHistoryRoot(profile, directory)
+	if err != nil {
+		return false, err
+	}
+	// 固定历史格式，不直接序列化当前 ACPProfile。只兼容已知的旧策略差异，
+	// executable、参数、环境和 provider 根目录仍必须一致；读取不改写旧绑定。
+	legacy := struct {
+		Backend       chatmodel.Backend
+		Executable    string
+		Args          []string
+		Env           []string
+		RemoveEnv     []string
+		Revision      string
+		AllowResume   bool
+		AllowLoad     bool
+		AllowCommands *bool `json:",omitempty"`
+		SessionConfig any
+	}{profile.Backend, profile.Executable, profile.Args, profile.Env, profile.RemoveEnv, "antigravity-acp-v1", true, true, nil, nil}
+	for _, commands := range []*bool{nil, new(bool), new(true)} {
+		legacy.AllowCommands = commands
+		body, marshalErr := json.Marshal(struct {
+			Profile any
+			Root    string
+		}{legacy, root})
+		if marshalErr != nil {
+			return false, marshalErr
+		}
+		sum := sha256.Sum256(body)
+		if fmt.Sprintf("%x", sum[:]) == revision {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *Store) locateAntigravityHistory(ctx context.Context, native, directory string) (string, agent.AntigravityHistorySource, error) {
@@ -195,12 +248,14 @@ func (s *Store) resolveAntigravitySessionWithSource(ctx context.Context, chat ch
 	if boundErr == nil && (native != chat.NativeSessionID || filepath.Clean(storedPath) != cleanPath || canonicalDirectory(storedDir) != canonicalDirectory(directory) || instance != source.Instance || identity != source.Identity || format != source.Format) {
 		return chat, nil, errAntigravitySourceChanged
 	}
-	currentRevision, err := antigravityProfileFingerprint(profile, directory)
-	if err != nil {
-		return chat, nil, err
-	}
-	if revision != "" && revision != currentRevision {
-		return chat, nil, errAntigravitySourceChanged
+	if revision != "" {
+		matches, matchErr := antigravityProfileRevisionMatches(profile, directory, revision)
+		if matchErr != nil {
+			return chat, nil, matchErr
+		}
+		if !matches {
+			return chat, nil, errAntigravitySourceChanged
+		}
 	}
 	if err = s.checkAntigravitySource(ctx, chat, source.Directory); err != nil {
 		return chat, nil, err
@@ -276,10 +331,16 @@ func (s *Store) readAntigravityLocalWithSource(ctx context.Context, chat chatmod
 		return antigravityHistorySnapshot{}, err
 	}
 	defer unlock()
-	if source == nil {
-		if statted, statErr := agent.StatAntigravityHistory(ctx, chat.NativeSessionPath); statErr == nil {
-			source = &statted
+	// 调用方的来源快照早于文件 gate；查缓存前在 gate 内复核 DB/WAL 代次。
+	// stat 失败时不能复用调用方的旧键，reader 仍保留快照与重试围栏。
+	expected := source
+	if statted, statErr := agent.StatAntigravityHistory(ctx, chat.NativeSessionPath); statErr == nil {
+		if expected != nil && !sameAntigravityHistorySource(*expected, statted) {
+			return antigravityHistorySnapshot{}, errAntigravitySourceChanged
 		}
+		source = &statted
+	} else {
+		source = nil
 	}
 	var native agent.AntigravityHistory
 	hit := false
@@ -301,6 +362,9 @@ func (s *Store) readAntigravityLocalWithSource(ctx context.Context, chat chatmod
 		native, err = reader(ctx, chat.NativeSessionPath, profile, resources)
 		if err != nil {
 			return antigravityHistorySnapshot{AntigravityHistory: native}, err
+		}
+		if expected != nil && !sameAntigravityHistorySource(*expected, native.AntigravityHistorySource) {
+			return antigravityHistorySnapshot{}, errAntigravitySourceChanged
 		}
 		if native.Generation != "" && native.Identity != "" {
 			s.antigravityCache.put(antigravityHistoryCacheKey{
@@ -324,6 +388,10 @@ func (s *Store) readAntigravityLocalWithSource(ctx context.Context, chat chatmod
 		return history, err
 	}
 	return history, nil
+}
+
+func sameAntigravityHistorySource(a, b agent.AntigravityHistorySource) bool {
+	return a.SessionID == b.SessionID && a.Instance == b.Instance && a.Identity == b.Identity && a.Format == b.Format && canonicalDirectory(a.Directory) == canonicalDirectory(b.Directory)
 }
 
 func (s *Store) checkAntigravitySource(ctx context.Context, chat chatmodel.Session, directory string) error {

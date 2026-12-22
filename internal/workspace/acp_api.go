@@ -200,6 +200,10 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		apiError(w, 500, "Could not save Agent state")
 		return
 	}
+	// 返回受目录 revision 围栏保护的已存状态，不把 Prepare 的旧修订号发回客户端。
+	if current, ok := a.store.getSession(chat.ID); ok && current.AgentState != nil {
+		public = current.AgentState
+	}
 	// A new provider session may not have a native file yet. Locate metadata
 	// when available, without making preparation depend on its first write.
 	if chat.Backend == chatmodel.BackendAntigravity && chat.NativeSessionPath == "" {

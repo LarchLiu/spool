@@ -54,8 +54,21 @@ func TestACPCommandsHandlerDoesNotOverwriteObserver(t *testing.T) {
 				a.ServeHTTP(w, r)
 				return w
 			}
-			if w := request(http.MethodPost, "/api/chats/"+chat.ID+"/"+action, `{}`); w.Code != http.StatusOK {
-				t.Fatalf("prepare=%d %s", w.Code, w.Body.String())
+			prepared := request(http.MethodPost, "/api/chats/"+chat.ID+"/"+action, `{}`)
+			if prepared.Code != http.StatusOK {
+				t.Fatalf("prepare=%d %s", prepared.Code, prepared.Body.String())
+			}
+			var public chatmodel.AgentState
+			if err := json.Unmarshal(prepared.Body.Bytes(), &public); err != nil {
+				t.Fatal(err)
+			}
+			newRevision := agent.ACPCommandsRevision(true, []acp.AvailableCommand{{Name: "newer"}})
+			if public.CommandsRevision != newRevision {
+				t.Fatalf("prepare public revision=%q, want observer revision %q", public.CommandsRevision, newRevision)
+			}
+			current, ok := s.getSession(chat.ID)
+			if !ok || current.AgentState == nil || current.AgentState.CommandsRevision != newRevision {
+				t.Fatalf("persisted public state regressed after prepare: %+v", current.AgentState)
 			}
 			w := request(http.MethodGet, "/api/permissions?project_id="+chat.ProjectID+"&backend="+string(chatmodel.BackendAntigravity)+"&chat_id="+chat.ID, "")
 			if w.Code != http.StatusOK {
@@ -73,6 +86,18 @@ func TestACPCommandsHandlerDoesNotOverwriteObserver(t *testing.T) {
 			}
 			if _, allowed := a.acpNativeCommand(chat, "newer"); !allowed {
 				t.Fatal("new command failed native admission")
+			}
+			// 提供方确实恢复 A 时，公共修订号必须从 B 变化，通知客户端刷新目录。
+			older := &agent.ACPStateSnapshot{SessionID: "command-root", Connected: true, Revision: 4,
+				AvailableCommandsKnown: true, AvailableCommands: []acp.AvailableCommand{{Name: "older"}}}
+			if err := s.saveACPEvent(agent.ACPChatEvent{ChatID: chat.ID, RootSessionID: older.SessionID,
+				SessionID: older.SessionID, Generation: "command-generation", State: older}); err != nil {
+				t.Fatal(err)
+			}
+			current, ok = s.getSession(chat.ID)
+			oldRevision := agent.ACPCommandsRevision(true, older.AvailableCommands)
+			if !ok || current.AgentState == nil || current.AgentState.CommandsRevision != oldRevision || oldRevision == newRevision {
+				t.Fatalf("restored catalog did not advance public revision: %+v", current.AgentState)
 			}
 		})
 	}
@@ -99,10 +124,17 @@ func TestACPCommandsGenerationAndRevisionFences(t *testing.T) {
 		if err != nil || known != wantKnown || len(commands) != len(names) {
 			t.Fatalf("catalog=(%+v, %t, %v), want known=%t names=%v", commands, known, err, wantKnown, names)
 		}
+		available := make([]acp.AvailableCommand, len(names))
 		for i, name := range names {
 			if commands[i].Name != name {
 				t.Fatalf("catalog=%+v, want %v", commands, names)
 			}
+			available[i] = acp.AvailableCommand{Name: name}
+		}
+		current, ok := s.getSession(chat.ID)
+		wantRevision := agent.ACPCommandsRevision(wantKnown, available)
+		if !ok || current.AgentState == nil || current.AgentState.CommandsRevision != wantRevision {
+			t.Fatalf("public revision=%+v, want %q for authoritative catalog %v", current.AgentState, wantRevision, names)
 		}
 	}
 	// 同代的迟到 observer 快照不能使目录回退。

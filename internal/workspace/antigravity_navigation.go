@@ -128,9 +128,17 @@ func (s *Store) filterAntigravityNavigation(chats []chatmodel.Session) ([]chatmo
 			continue
 		}
 		revision, ok := revisionFor(directory)
-		if !ok || revision != source.profile {
+		if !ok {
 			continue
 		}
+		if revision != source.profile {
+			matches, matchErr := antigravityProfileRevisionMatches(profile, directory, source.profile)
+			if matchErr != nil || !matches {
+				continue
+			}
+		}
+		// 只归一化内存中的比较键，不修改已存储的绑定。
+		source.profile = revision
 		current, e := statFile(source.path)
 		if e != nil || current.SessionID != source.native || canonicalDirectory(current.Directory) != source.directory || current.Instance != source.instance || current.Identity != source.identity || current.Format != source.format {
 			continue

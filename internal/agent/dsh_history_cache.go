@@ -15,18 +15,22 @@ const (
 	dshHistoryCacheBytes   = 64 * 1024 * 1024
 )
 
-// dshHistoryCache caches projected DSH root histories for the active host
-// connection. Entries are validated against the session's sequenced projection
-// cursor and raw projection digest, and cleared whenever the host connection or
-// DSH home/binary configuration changes.
+// dshHistoryCache 缓存当前 host 连接的 DSH 根历史投影。
+// client 标识来源连接的代次，清缓存后晚到的旧读取不能被新 host/home 复用。
+// 条目还按会话的有序投影游标和原始投影摘要校验，连接或配置变化时清除。
 type dshHistoryCache struct {
 	mu       sync.Mutex
-	entries  map[string]*dshHistoryCacheEntry
+	entries  map[dshHistoryCacheKey]*dshHistoryCacheEntry
 	lru      list.List
-	gates    map[string]*dshHistoryGate
+	gates    map[dshHistoryCacheKey]*dshHistoryGate
 	bytes    int
 	maxBytes int
 	maxItems int
+}
+
+type dshHistoryCacheKey struct {
+	source    *dshClient
+	sessionID string
 }
 
 type dshHistoryGate struct {
@@ -35,6 +39,7 @@ type dshHistoryGate struct {
 }
 
 type dshHistoryCacheEntry struct {
+	source          *dshClient
 	sessionID       string
 	cursor          int64
 	digest          [32]byte
@@ -47,15 +52,16 @@ type dshHistoryCacheEntry struct {
 	lru             *list.Element
 }
 
-func (c *dshHistoryCache) lock(ctx context.Context, sessionID string) (func(), error) {
+func (c *dshHistoryCache) lock(ctx context.Context, source *dshClient, sessionID string) (func(), error) {
+	key := dshHistoryCacheKey{source: source, sessionID: sessionID}
 	c.mu.Lock()
 	if c.gates == nil {
-		c.gates = make(map[string]*dshHistoryGate)
+		c.gates = make(map[dshHistoryCacheKey]*dshHistoryGate)
 	}
-	gate := c.gates[sessionID]
+	gate := c.gates[key]
 	if gate == nil {
 		gate = &dshHistoryGate{ch: make(chan struct{}, 1)}
-		c.gates[sessionID] = gate
+		c.gates[key] = gate
 	}
 	gate.refs++
 	c.mu.Unlock()
@@ -63,8 +69,8 @@ func (c *dshHistoryCache) lock(ctx context.Context, sessionID string) (func(), e
 	releaseRef := func() {
 		c.mu.Lock()
 		gate.refs--
-		if gate.refs == 0 && c.gates[sessionID] == gate {
-			delete(c.gates, sessionID)
+		if gate.refs == 0 && c.gates[key] == gate {
+			delete(c.gates, key)
 		}
 		c.mu.Unlock()
 	}
@@ -95,10 +101,10 @@ func (c *dshHistoryCache) limitItemsLocked() int {
 	return dshHistoryCacheEntries
 }
 
-func (c *dshHistoryCache) get(sessionID string, cursor int64, digest [32]byte) (*dshHistoryCacheEntry, bool) {
+func (c *dshHistoryCache) get(source *dshClient, sessionID string, cursor int64, digest [32]byte) (*dshHistoryCacheEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry := c.entries[sessionID]
+	entry := c.entries[dshHistoryCacheKey{source: source, sessionID: sessionID}]
 	if entry == nil || entry.cursor != cursor || entry.digest != digest {
 		return nil, false
 	}
@@ -111,9 +117,10 @@ func (c *dshHistoryCache) put(entry *dshHistoryCacheEntry) {
 		return
 	}
 	entry.bytes = dshHistoryEntryBytes(entry)
+	key := dshHistoryCacheKey{source: entry.source, sessionID: entry.sessionID}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if prev := c.entries[entry.sessionID]; prev != nil {
+	if prev := c.entries[key]; prev != nil {
 		c.removeLocked(prev)
 	}
 	limitBytes := c.limitBytesLocked()
@@ -121,14 +128,14 @@ func (c *dshHistoryCache) put(entry *dshHistoryCacheEntry) {
 		return
 	}
 	if c.entries == nil {
-		c.entries = make(map[string]*dshHistoryCacheEntry)
+		c.entries = make(map[dshHistoryCacheKey]*dshHistoryCacheEntry)
 	}
 	limitItems := c.limitItemsLocked()
 	for (c.bytes+entry.bytes > limitBytes || len(c.entries) >= limitItems) && c.lru.Len() > 0 {
 		c.removeLocked(c.lru.Back().Value.(*dshHistoryCacheEntry))
 	}
 	entry.lru = c.lru.PushFront(entry)
-	c.entries[entry.sessionID] = entry
+	c.entries[key] = entry
 	c.bytes += entry.bytes
 }
 
@@ -155,7 +162,7 @@ func (c *dshHistoryCache) removeLocked(entry *dshHistoryCacheEntry) {
 		return
 	}
 	c.bytes -= entry.bytes
-	delete(c.entries, entry.sessionID)
+	delete(c.entries, dshHistoryCacheKey{source: entry.source, sessionID: entry.sessionID})
 	if entry.lru != nil {
 		c.lru.Remove(entry.lru)
 		entry.lru = nil

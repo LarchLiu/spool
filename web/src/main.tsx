@@ -1709,7 +1709,8 @@ function App() {
     config?: AgentConfigSelection; configRevision: number } | null>(null);
   const dshPrepareFrame = useRef<{ base: string; id: string; allowed: boolean; source?: string; executionPath?: string }>({ base: "", id: "", allowed: false });
   const [dshPrepareStatus, setDSHPrepareStatus] = useState({ key: "", pending: false, error: "" });
-  const acpPreparationRef = useRef<{ base: string; id: string; active: boolean } | null>(null);
+  const acpPreparationRef = useRef<{ base: string; id: string; active: boolean; session: number;
+    config?: AgentConfigSelection; configRevision: number } | null>(null);
   const acpPrepareFrame = useRef({ base: "", id: "", allowed: false });
   const [acpPrepareStatus, setACPPrepareStatus] = useState<{ key: string; pending: boolean; error: string; attempted: boolean;
     operation?: NonNullable<typeof acpPreparationRef.current> }>({ key: "", pending: false, error: "", attempted: false });
@@ -2026,21 +2027,31 @@ function App() {
     librarySkillsSupported), [activeLibrarySource.catalog?.commands, librarySkillsSupported]);
   const nativeACPCommands = useMemo(() => acpNativeCommands(agentLibrary.catalog, acpCommandsSupported),
     [agentLibrary.catalog, acpCommandsSupported]);
+  // 建聊后的目录读取失败时，只允许复用同一作用域、未被用户修改的已验证配置。
+  // 不以旧目录校验新选择，也不把这个例外用于自动准备或普通消息提交。
+  const previousACPPreparation = acpPreparationRef.current;
+  const acpRetryConfig = acpPrepareError && agentConfig.selectionPending && !agentConfig.loading &&
+    previousACPPreparation && !previousACPPreparation.active && previousACPPreparation.base === dshPrepareBase &&
+    previousACPPreparation.id === chatID && previousACPPreparation.session === composerSession.current &&
+    previousACPPreparation.configRevision === (composerDrafts.current.get(draftKey)?.agentConfigRevision || 0) &&
+    previousACPPreparation.config?.adoption?.chatID === chatID &&
+    JSON.stringify(previousACPPreparation.config) === JSON.stringify(draftAgentConfig)
+    ? previousACPPreparation.config : undefined;
   async function prepareACPCommands() {
     const owner = user?.id, selectedProject = project, session = composerSession.current, selectedBackend = backend, origin = selection.current;
     if (!owner || !acpPrepareFrame.current.allowed || acpPreparing || submission.current ||
-      agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || agentConfig.invalidDraftIDs.length) return;
+      agentConfig.saving || agentConfig.selectionPending && !acpRetryConfig || agentConfig.staleDraft || agentConfig.invalidDraftIDs.length) return;
     const previous = acpPreparationRef.current;
     if (previous?.active && previous.base === dshPrepareBase && previous.id === chatID) return;
-    const operation = { base: dshPrepareBase, id: chatID, active: true };
+    const configRevision = composerDrafts.current.get(draftKey)?.agentConfigRevision || 0;
+    let config = acpRetryConfig || agentConfig.resolveSelection(draftAgentConfig).selection;
+    const operation = { base: dshPrepareBase, id: chatID, active: true, session, config, configRevision };
     acpPreparationRef.current = operation;
     const current = () => acpPreparationRef.current === operation && composerSession.current === session &&
       activeBackend.current === selectedBackend && activeUser.current === owner && activeID.current === operation.id &&
       selection.current.project === selectedProject && selection.current.draftVersion === origin.draftVersion &&
       acpPrepareFrame.current.base === operation.base && acpPrepareFrame.current.id === operation.id && acpPrepareFrame.current.allowed;
     const status = (error = "") => ({ key: operation.base + "\0" + operation.id, operation, pending: true, error, attempted: true });
-    let config = agentConfig.resolveSelection(draftAgentConfig).selection;
-    const configRevision = composerDrafts.current.get(draftKey)?.agentConfigRevision || 0;
     setACPPrepareStatus(status());
     try {
       if (!operation.id) {
@@ -2054,6 +2065,7 @@ function App() {
           throw new Error(t("The server returned an invalid response"));
         operation.id = created.id;
         config = agentConfig.adoptChat(created.id, agentComposerScope(created.id), config);
+        operation.config = config;
         const nextKey = composerKey(selectedProject, created.id, owner);
         adoptComposer(draftKey, nextKey);
         const cached = composerDrafts.current.get(nextKey);
@@ -4493,7 +4505,7 @@ function App() {
                 commands={suggestions || []}
                 nativeControls={backend === "deepseek-harness"}
                 preparation={activeCommandRetry ? { pending: backend === "deepseek-harness" ? dshPreparing : acpPreparing,
-                  disabled: compactBusy || posting || agentConfig.saving || agentConfig.selectionPending || agentConfig.staleDraft || !!agentConfig.invalidDraftIDs.length,
+                  disabled: compactBusy || posting || agentConfig.saving || agentConfig.selectionPending && !acpRetryConfig || agentConfig.staleDraft || !!agentConfig.invalidDraftIDs.length,
                   onPrepare: retryActiveCommands } : undefined}
                 message={chatLibrary.open ? undefined : backend === "deepseek-harness" ? (!dshNativeMenu ? undefined : commandOperation ? t(dshOperationStatus(commandOperation)) : compactPending ?
                   t("Native command may have started. Reload this chat to check before trying again.") : dshPreparing || dshNeedsPreparation && !dshPreparationRetry || dshCommands.loading ? t("Loading agent commands…") :

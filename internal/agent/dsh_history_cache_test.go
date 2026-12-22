@@ -218,6 +218,127 @@ func TestDSHHistoryCacheHitInvalidationAndCloneIsolation(t *testing.T) {
 	}
 }
 
+func TestDSHHistoryCacheLateInsertDoesNotCrossSources(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"host", "home"} {
+		for _, warm := range []bool{false, true} {
+			name := change + "/cold"
+			if warm {
+				name = change + "/warm"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				oldSource, _ := newDSHCacheTestFixture(t)
+				newSource, counts := newDSHCacheTestFixture(t)
+				// 两个来源刻意使用相同的会话 ID、游标和原始投影摘要，
+				// 只有 journal 正文不同。
+				newSource.base.cwd = oldSource.base.cwd
+				oldSource.base.records["root"] = dshSimpleRootRecords("OLD_SOURCE_REPLY")
+				newSource.base.records["root"] = dshSimpleRootRecords("NEW_SOURCE_REPLY")
+				runner := oldSource.base.runner(t)
+				oldHost := runner.host
+				t.Cleanup(func() {
+					if err := oldHost.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				replacement := newSource.base.runner(t)
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				check := runner.metadataHostCheck(oldHost)
+				checked, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				var resumeOnce sync.Once
+				resumeOld := func() { resumeOnce.Do(func() { close(resume) }) }
+				var oldHistory DSHHistory
+				var oldErr error
+				go func() {
+					defer close(done)
+					// 在生产缓存读取路径完成最后一次来源校验后、
+					// 发布旧快照之前暂停。
+					oldHistory, oldErr = dshHistoryWithCache(ctx, oldHost.client, "root", &runner.historyCache, func(ctx context.Context) error {
+						if err := check(ctx); err != nil {
+							return err
+						}
+						close(checked)
+						select {
+						case <-resume:
+							return nil
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					})
+				}()
+				t.Cleanup(func() {
+					resumeOld()
+					<-done
+				})
+				select {
+				case <-checked:
+				case <-done:
+					t.Fatalf("old read failed before cache publication: %v", oldErr)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+
+				home := ""
+				if change == "home" {
+					home = t.TempDir()
+					runner.ConfigureDSH(runner.hostBinary, home)
+					replacement.host.home = home
+				}
+				// 安装替换 host 夹具，再通过真实 acquisition 清除新连接的缓存。
+				// 迟到读取直接调用内部缓存路径，不持有会阻止 host 替换的
+				// 活跃 runner 引用。
+				runner.mu.Lock()
+				runner.host = replacement.host
+				runner.hostBinary, runner.hostHome = replacement.hostBinary, home
+				runner.mu.Unlock()
+				_, release, err := runner.acquire(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				release()
+				if err := check(ctx); err == nil {
+					t.Fatal("old metadata source remained valid after replacement")
+				}
+				if warm {
+					history, err := runner.History(ctx, "root")
+					if err != nil || len(history.Turns) != 1 || history.Turns[0].Reply != "NEW_SOURCE_REPLY" {
+						t.Fatalf("new source could not populate its own cache: history=%+v err=%v", history, err)
+					}
+				}
+				resumeOld()
+				<-done
+				if oldErr != nil || len(oldHistory.Turns) != 1 || oldHistory.Turns[0].Reply != "OLD_SOURCE_REPLY" {
+					t.Fatalf("old snapshot did not reach late publication: history=%+v err=%v", oldHistory, oldErr)
+				}
+				_, cursor, digest, err := dshReadProjection(ctx, replacement.host.client, "root")
+				if err != nil || cursor == nil {
+					t.Fatalf("new projection is unavailable: cursor=%v err=%v", cursor, err)
+				}
+				late, ok := runner.historyCache.get(oldHost.client, "root", *cursor, digest)
+				if !ok || late.base.Turns[0].Reply != "OLD_SOURCE_REPLY" {
+					t.Fatal("late old body was not cached with the new source's cursor and digest")
+				}
+				for read := range 2 {
+					history, err := runner.History(ctx, "root")
+					if err != nil || len(history.Turns) != 1 || history.Turns[0].Reply != "NEW_SOURCE_REPLY" {
+						t.Fatalf("read %d reused the old source body: history=%+v err=%v", read, history, err)
+					}
+				}
+				projections, follows := counts.snapshot()
+				wantProjections := 3
+				if warm {
+					wantProjections++
+				}
+				if projections["root"] != wantProjections || follows["root"] != 1 {
+					t.Fatalf("new source cache was not reused: projections=%+v follows=%+v", projections, follows)
+				}
+			})
+		}
+	}
+}
+
 func TestDSHHistoryCacheSubagentReusesRootAndDetectsChildChange(t *testing.T) {
 	t.Parallel()
 	s, counts := newDSHCacheTestFixture(t)
@@ -382,7 +503,7 @@ func TestDSHHistoryCacheRejectsOversizedCatalogFields(t *testing.T) {
 				}
 				cache := &dshHistoryCache{maxBytes: 1024}
 				cache.put(entry)
-				if _, ok := cache.get("root", 0, [32]byte{}); ok || cache.bytes != 0 {
+				if _, ok := cache.get(nil, "root", 0, [32]byte{}); ok || cache.bytes != 0 {
 					t.Fatalf("oversized %s %s was retained: bytes=%d", location, field, cache.bytes)
 				}
 			})
@@ -399,7 +520,7 @@ func TestDSHHistoryCacheRejectsOversizedCatalogFields(t *testing.T) {
 			}
 			cache := &dshHistoryCache{maxBytes: 1024}
 			cache.put(&dshHistoryCacheEntry{sessionID: "root", anchors: map[string]dshHistoryCatalogAnchor{key: anchor}})
-			if _, ok := cache.get("root", 0, [32]byte{}); ok || cache.bytes != 0 {
+			if _, ok := cache.get(nil, "root", 0, [32]byte{}); ok || cache.bytes != 0 {
 				t.Fatalf("oversized anchor %s was retained: bytes=%d", name, cache.bytes)
 			}
 		})
@@ -420,15 +541,15 @@ func TestDSHHistoryCacheCatalogBytesEvictLeastRecentlyUsed(t *testing.T) {
 	}
 	put("first")
 	put("second")
-	if _, ok := cache.get("first", 0, [32]byte{}); !ok {
+	if _, ok := cache.get(nil, "first", 0, [32]byte{}); !ok {
 		t.Fatal("budget should retain two catalog entries")
 	}
 	put("third")
-	if _, ok := cache.get("second", 0, [32]byte{}); ok {
+	if _, ok := cache.get(nil, "second", 0, [32]byte{}); ok {
 		t.Fatal("catalog bytes did not evict the least recently used entry")
 	}
 	for _, id := range []string{"first", "third"} {
-		if _, ok := cache.get(id, 0, [32]byte{}); !ok {
+		if _, ok := cache.get(nil, id, 0, [32]byte{}); !ok {
 			t.Fatalf("recent entry %q was unexpectedly evicted", id)
 		}
 	}

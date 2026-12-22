@@ -250,6 +250,7 @@ public final class MainActivity extends Activity {
         NativeAgentConfigController.DraftScope draftScope = agentConfig.draftScope();
         long configEdits = origin.agentConfig.edits(draftScope);
         String scope = acpPrepareScopeKey();
+        java.util.concurrent.FutureTask<String> request;
     }
 
     /** Prepare 和重试标记共用单向围栏；仅受管聊天的首次身份补全可钉入作用域。 */
@@ -989,6 +990,7 @@ public final class MainActivity extends Activity {
     }
 
     private void detachComposer() {
+        cancelACPPreparation();
         cancelVoiceConfigRead();
         resetVoiceInput();
         closeVoiceQueueEditor();
@@ -5671,11 +5673,20 @@ public final class MainActivity extends Activity {
                 && operation.scope.equals(acpPrepareScopeKey());
     }
 
-    private boolean acpPreparationPending() {
-        if (acpPreparePending && !acpPreparationOwnsScope(acpPreparation)) {
-            acpPreparePending = false;
-            acpPreparation = null;
+    private void cancelACPPreparation() {
+        ACPPreparation operation = acpPreparation;
+        acpPreparation = null;
+        acpPreparePending = acpPrepareFailed = acpPrepareAttempted = false;
+        acpPrepareScope = "";
+        if (operation != null && operation.request != null) {
+            // 撤销排队任务与回调，不关闭共享 Client；已发出的 HTTP 仍绑定原服务器。
+            operation.request.cancel(false);
+            operation.request = null;
         }
+    }
+
+    private boolean acpPreparationPending() {
+        if (acpPreparePending && (!acpPreparationOwnsScope(acpPreparation) || !acpCanPrepareCommands())) cancelACPPreparation();
         return acpPreparePending && acpPrepareScopeKey().equals(acpPrepareScope);
     }
 
@@ -5780,6 +5791,7 @@ public final class MainActivity extends Activity {
         if (operation != acpPreparation) return;
         boolean current = acpPreparationOwnsScope(operation) && acpCanPrepareCommands();
         acpPreparePending = false;
+        operation.request = null;
         acpPreparation = current && failure != null ? operation : null;
         if (!current) { updateComposer(); return; }
         acpPrepareFailed = failure != null;
@@ -5790,24 +5802,36 @@ public final class MainActivity extends Activity {
     }
 
     private void acpPreparationAPI(ACPPreparation operation, String path, JSONObject body, java.util.function.Consumer<Object> done) {
+        if (!acpPreparationOwnsScope(operation) || !acpCanPrepareCommands()) {
+            finishACPPreparation(operation, new IOException(ui.t("Chat session changed. Try again."))); return;
+        }
+        final Client captured = operation.owner;
         final String scope = operation.scope, auth = csrf, loc = locale();
-        io.execute(() -> {
-            if (!acpPreparationOwnsScope(operation) || !acpCanPrepareCommands()) {
-                main.post(() -> finishACPPreparation(operation, new IOException(ui.t("Chat session changed. Try again.")))); return;
-            }
-            try {
-                Object value = request(operation.owner, path, body, auth, loc);
+        final String method = body == null ? "GET" : "POST", target = "/api" + path, payload = body == null ? "" : body.toString();
+        // UI 作用域仅在主线程检查；worker 只发送捕获的服务器与不可变请求快照。
+        java.util.concurrent.FutureTask<String> request = new java.util.concurrent.FutureTask<>(
+                () -> captured.request(method, target, payload, auth, loc)) {
+            @Override protected void done() {
                 main.post(() -> {
-                    if (scope.equals(operation.scope) && acpPreparationOwnsScope(operation) && acpCanPrepareCommands()) done.accept(value);
-                    else finishACPPreparation(operation, new IOException(ui.t("Chat session changed. Try again.")));
-                });
-            } catch (Exception failure) {
-                main.post(() -> {
-                    if (acpPreparationOwnsScope(operation) && failure instanceof ApiFailure && ((ApiFailure) failure).status == 401) expire();
-                    finishACPPreparation(operation, failure);
+                    if (isCancelled() || operation != acpPreparation || operation.request != this) return;
+                    if (!scope.equals(operation.scope) || !acpPreparationOwnsScope(operation) || !acpCanPrepareCommands()) {
+                        finishACPPreparation(operation, new IOException(ui.t("Chat session changed. Try again."))); return;
+                    }
+                    try {
+                        done.accept(decodeResponse(get()));
+                    } catch (Exception error) {
+                        Exception failure = error instanceof java.util.concurrent.ExecutionException && error.getCause() instanceof Exception
+                                ? (Exception) error.getCause() : error;
+                        if (!(failure instanceof ApiFailure) || ((ApiFailure) failure).status < 400 || ((ApiFailure) failure).status >= 500)
+                            connectionFailed(captured);
+                        if (failure instanceof ApiFailure && ((ApiFailure) failure).status == 401) expire();
+                        finishACPPreparation(operation, failure);
+                    }
                 });
             }
-        });
+        };
+        operation.request = request;
+        io.execute(request);
     }
 
     private boolean dshPreparationEligible() {
@@ -8352,6 +8376,7 @@ public final class MainActivity extends Activity {
     }
 
     private void stopStreams() {
+        cancelACPPreparation();
         agentConfig.clearSave();
         suspendAgentConfigDirectory();
         suspendPermissionReads();
@@ -10429,6 +10454,7 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         if (remoteAgents != null) remoteAgents.suspend();
         foreground = false;
+        cancelACPPreparation();
         suspendAgentConfigDirectory();
         suspendPermissionReads();
         updatePushView();

@@ -30,7 +30,7 @@ async function fixture(context, browser, origin, initial = []) {
     const timer = setTimeout(() => { prepareWaiters.delete(check); reject(new Error(`Prepare ${count} did not reach the HTTP fixture`)); }, 8_000);
     prepareWaiters.add(check); check();
   });
-  let failCreate = false, failPrepare = false, hold = false;
+  let failCreate = false, failPrepare = false, hold = false, adoptedCatalogFailure = "";
   page.on("pageerror", error => errors.push(error.message));
   await page.routeWebSocket("**/api/events?*", () => {});
   context.after(async () => { for (const request of prepares) request.gate.resolve(); await page.close(); });
@@ -57,7 +57,12 @@ async function fixture(context, browser, origin, initial = []) {
     else if (path === "/api/navigation") result = { projects: [{ id: "project", name: "Project", can_create: true, archived: false }], chats: [...chats.values()], sidebar: {} };
     else if (path === "/api/agents") result = [{ backend, enabled: true, installed: true, version: "test", capabilities, catalog: { models: [], commands: [] } }];
     else if (path === "/api/profiles") result = { revision: 1, people: [] };
-    else if (path === "/api/agents/config") result = { source: "candidate", scope: "models", config_options: options };
+    else if (path === "/api/agents/config") {
+      if (url.searchParams.get("chat_id") === "created" && adoptedCatalogFailure) {
+        if (adoptedCatalogFailure === "unavailable") result = { source: "unavailable", config_options: [] };
+        else { status = 503; result = { error: "Configuration unavailable" }; }
+      } else result = { source: "candidate", scope: "models", config_options: options };
+    }
     else if (path === "/api/permissions") {
       const known = ready.has(url.searchParams.get("chat_id"));
       result = { backend, modes: [], commandSource: "native", commands_ready: known, commands: known ? nativeCommands : [],
@@ -74,7 +79,8 @@ async function fixture(context, browser, origin, initial = []) {
   await editor.waitFor();
   return { page, editor, requests, errors, prepares, ready, waitForPrepare,
     configure: patch => { if ("failCreate" in patch) failCreate = patch.failCreate;
-      if ("failPrepare" in patch) failPrepare = patch.failPrepare; if ("hold" in patch) hold = patch.hold; } };
+      if ("failPrepare" in patch) failPrepare = patch.failPrepare; if ("hold" in patch) hold = patch.hold;
+      if ("adoptedCatalogFailure" in patch) adoptedCatalogFailure = patch.adoptedCatalogFailure; } };
 }
 
 async function openChat(page, id) {
@@ -151,6 +157,32 @@ test("真实 ACP composer 按需准备草稿并隔离迟到请求", {
       assert.deepEqual(request.body, { config_options: { model: "beta" } }, "准备失败不丢弃已验证的模型草稿");
     assert.equal(writes(f.requests).some(request => request.path.endsWith("/messages")), false);
     assert.equal(await f.editor.inputValue(), "/");
+    assert.deepEqual(f.errors, []);
+  });
+
+  for (const failure of ["error", "unavailable"]) await context.test(`接管后的配置目录 ${failure} 不阻塞显式重试已验证模型`, async check => {
+    const f = await fixture(check, browser, origin);
+    await f.page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+    await f.page.getByRole("radio", { name: "Beta", exact: true }).click();
+    await f.page.keyboard.press("Escape");
+    f.configure({ failPrepare: true, adoptedCatalogFailure: failure });
+    const catalog = f.page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/agents/config" && url.searchParams.get("chat_id") === "created";
+    });
+    await f.editor.fill("/ Preserve this draft");
+    await catalog;
+    const retry = f.page.getByRole("listbox", { name: "Chat commands", exact: true }).getByRole("option", { name: "Retry", exact: true });
+    await retry.waitFor();
+    f.configure({ failPrepare: false });
+    await retry.click();
+    await f.page.locator('[data-command="plan"]').waitFor();
+    const prepared = writes(f.requests).filter(request => request.path.endsWith("/agent"));
+    assert.equal(prepared.length, 2);
+    for (const request of prepared) assert.deepEqual(request.body, { config_options: { model: "beta" } });
+    assert.equal(writes(f.requests).filter(request => request.path === "/api/chats").length, 1);
+    assert.equal(writes(f.requests).some(request => request.path.endsWith("/messages")), false);
+    assert.equal(await f.editor.inputValue(), "/ Preserve this draft");
     assert.deepEqual(f.errors, []);
   });
 
