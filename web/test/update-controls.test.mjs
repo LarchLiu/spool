@@ -32,13 +32,14 @@ test("automatic checks can be disabled without losing the chosen interval", () =
   assert.match(html, /aria-pressed="true"[^>]*>24 hours<\/button>/);
 });
 
-test("server settings identify the remote server version and handle unavailable values", () => {
+test("server settings show an available remote version beside the title", () => {
   const render = (serverVersion) => renderToStaticMarkup(createElement(ServerSettingsDialog, {
     serverName: "Office", accountName: "Test account", serverVersion, t, onClose() {}, children: null,
   }));
-  assert.match(render("4.2.1"), /Server version: 4\.2\.1/);
-  assert.match(render(undefined), /Server version: Loading…/);
-  assert.match(render(""), /Server version: Unavailable/);
+  assert.match(render("4.2.1"), /<h2 id="server-settings-title">Server settings <span class="server-version-title">v4\.2\.1<\/span><\/h2>/);
+  assert.match(render(undefined), /<h2 id="server-settings-title">Server settings<\/h2>/);
+  assert.match(render(""), /<h2 id="server-settings-title">Server settings<\/h2>/);
+  assert.doesNotMatch(render("4.2.1"), /Server version/);
 });
 
 test("browser settings show the running version even while saving", () => {

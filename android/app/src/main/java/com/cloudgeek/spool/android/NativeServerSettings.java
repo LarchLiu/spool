@@ -12,19 +12,19 @@ import java.util.function.Consumer;
 final class NativeServerSettings extends LinearLayout {
     final EditText name;
     final NativeSwitch enabled;
-    final TextView versionText;
-    private final NativeUi ui;
     private final Consumer<String> rename;
+    private final Runnable versionChanged;
     private String savedName;
     private String boundServerID = "", serverVersion = "";
     private long versionToken;
-    private boolean versionLoading, binding;
+    private boolean binding;
     NativeServerSettings(NativeUi ui, ServerProfiles.Server server, Consumer<Boolean> enable, Consumer<String> rename) {
+        this(ui, server, enable, rename, () -> {});
+    }
+    NativeServerSettings(NativeUi ui, ServerProfiles.Server server, Consumer<Boolean> enable, Consumer<String> rename, Runnable versionChanged) {
         super(ui.context); setOrientation(VERTICAL);
-        this.ui = ui;
         this.rename = rename;
-        versionText = ui.text("", 11, ui.muted);
-        ui.fixedLineHeight(versionText, 1.5f);
+        this.versionChanged = versionChanged;
         LinearLayout identity = ui.row(); identity.setGravity(android.view.Gravity.CENTER_VERTICAL);
         TextView caption = ui.text(ui.t("Display name (optional)"), 12, ui.text);
         ui.typography(caption, 12, ui.text, 500);
@@ -48,7 +48,6 @@ final class NativeServerSettings extends LinearLayout {
         enabled = new NativeSwitch(ui, ui.t("Connect to this server")); enabled.setChecked(server.enabled);
         enabled.setOnCheckedChangeListener((button, checked) -> { if (!binding) enable.accept(checked); });
         connection.addView(enabled); addView(connection, new LayoutParams(-1, -2));
-        addView(ui.space(10)); addView(versionText, new LayoutParams(-1, -2));
         bind(server);
         name.setOnFocusChangeListener((view, focused) -> { if (!focused) commitName(); });
         name.setOnEditorActionListener((view, action, event) -> {
@@ -61,35 +60,29 @@ final class NativeServerSettings extends LinearLayout {
         if (!boundServerID.equals(server.id)) {
             boundServerID = server.id;
             serverVersion = "";
-            versionLoading = false;
             ++versionToken;
         }
         savedName = server.name;
         if (!name.hasFocus() && !name.getText().toString().equals(server.name)) name.setText(server.name);
         name.setHint(ServerProfiles.serverName(server.serverName));
         binding = true; enabled.setChecked(server.enabled); binding = false;
-        renderVersion();
+        versionChanged.run();
     }
     long beginVersionLoad() {
-        versionLoading = true;
-        long token = ++versionToken;
-        renderVersion();
-        return token;
+        serverVersion = "";
+        versionChanged.run();
+        return ++versionToken;
     }
     boolean bindVersion(long token, String serverID, String version) {
         if (token != versionToken || !boundServerID.equals(serverID)) return false;
-        versionLoading = false;
         serverVersion = version == null ? "" : version.trim();
-        renderVersion();
+        versionChanged.run();
         return true;
     }
     void bindVersion(String version) {
         bindVersion(++versionToken, boundServerID, version);
     }
-    private void renderVersion() {
-        String value = versionLoading ? ui.t("Loading…") : serverVersion.isEmpty() ? ui.t("Unavailable") : serverVersion;
-        versionText.setText(ui.t("Server version: {version}", "version", value));
-    }
+    String versionSuffix() { return serverVersion.isEmpty() ? "" : "\u2002v" + serverVersion; }
     void commitName() {
         String value = name.getText().toString().trim();
         if (value.equals(savedName)) return;

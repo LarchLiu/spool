@@ -18,9 +18,14 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.text.Editable;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextWatcher;
 import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -2578,10 +2583,29 @@ public final class MainActivity extends Activity {
 
     private void bindServerSettings(NativeUi settingsUi, ServerProfiles.Server server) {
         boolean saved = serverProfiles.entries.contains(server);
-        settingsDialog.content.title.setText(saved ? server.displayName() + " · " + settingsUi.t("Settings") : settingsUi.t("Add server"));
         serverSettings.bind(server);
+        updateServerSettingsTitle(settingsUi, server);
         serverDelete.setVisibility(saved ? View.VISIBLE : View.GONE);
         refreshServerVersion();
+    }
+
+    private void updateServerSettingsTitle(NativeUi settingsUi, ServerProfiles.Server server) {
+        boolean saved = serverProfiles.entries.contains(server);
+        if (!saved) {
+            settingsDialog.content.title.setText(settingsUi.t("Add server"));
+            return;
+        }
+        String title = server.displayName() + " · " + settingsUi.t("Settings");
+        String suffix = serverSettings.versionSuffix();
+        if (suffix.isEmpty()) {
+            settingsDialog.content.title.setText(title);
+            return;
+        }
+        SpannableString styledTitle = new SpannableString(title + suffix);
+        styledTitle.setSpan(new RelativeSizeSpan(0.75f), title.length(), styledTitle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        styledTitle.setSpan(new StyleSpan(android.graphics.Typeface.NORMAL), title.length(), styledTitle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        styledTitle.setSpan(new ForegroundColorSpan(settingsUi.muted), title.length(), styledTitle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        settingsDialog.content.title.setText(styledTitle);
     }
 
     private void settingsAdditions(NativeUi settingsUi, LinearLayout body, ConnectionPlan initialPlan) {
@@ -2605,6 +2629,9 @@ public final class MainActivity extends Activity {
             server.name = name;
             if (newServer == server) persistNewServer(server.plan);
             else { saveServers(); settingsPage(); renderNavigation(); }
+        }, () -> {
+            if (settingsDialog != null && serverSettings != null && server == settingsServer())
+                updateServerSettingsTitle(settingsUi, server);
         });
         serverConnectionPanel.addView(serverSettings);
         gap(serverConnectionPanel, 16);

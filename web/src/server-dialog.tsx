@@ -290,6 +290,8 @@ export function ServerDialog() {
     snapshot?.active,
     snapshot?.status === "connected" || snapshot?.status === "login",
   ]);
+  const currentServerVersion =
+    serverVersion.key === versionKey ? serverVersion.value?.trim() : undefined;
   const delegationKey = JSON.stringify([
     snapshot?.server.id,
     snapshot?.server.mode,
@@ -529,7 +531,21 @@ export function ServerDialog() {
       <div ref={content} className="server-dialog-content">
         <header className="server-dialog-header">
           <h1>
-            {draft?.id ? `${displayName} · ${t("Settings")}` : t("Add server")}
+            {draft?.id ? (
+              <>
+                {displayName} · {t("Settings")}
+                {currentServerVersion && (
+                  <>
+                    {" "}
+                    <span className="server-version-title">
+                      v{currentServerVersion}
+                    </span>
+                  </>
+                )}
+              </>
+            ) : (
+              t("Add server")
+            )}
           </h1>
           <span className="settings-sr-only" role="status">
             {t(
@@ -549,17 +565,6 @@ export function ServerDialog() {
             <X size={19} />
           </button>
         </header>
-        {draft?.id && (
-          <p className="server-version" aria-live="polite">
-            {t("Server version: {version}", {
-              version:
-                serverVersion.key === versionKey &&
-                serverVersion.value !== undefined
-                  ? serverVersion.value || t("Unavailable")
-                  : t(canReadVersion ? "Loading…" : "Unavailable"),
-            })}
-          </p>
-        )}
         <SettingsError message={error} t={t} />
         {!draft ? (
           <Hint>{t("Working…")}</Hint>

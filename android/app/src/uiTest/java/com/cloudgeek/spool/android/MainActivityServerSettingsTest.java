@@ -115,8 +115,7 @@ public class MainActivityServerSettingsTest {
             candidate(f, f.profiles.active(), client);
             versionResponse("0.1.52");
             f.h.call("openSettings");
-            NativeServerSettings settings = f.identity();
-            assertEquals("Server version: Loading…", settings.versionText.getText().toString());
+            assertEquals("Spool · Settings", f.dialog().content.title.getText().toString());
             assertEquals(1, MainActivityGoalTest.ShadowClient.reads.size());
             assertEquals(1, f.h.io.jobs.size());
             f.h.call("updateConnectionSettings"); f.h.call("updateConnectionSettings");
@@ -124,7 +123,13 @@ public class MainActivityServerSettingsTest {
             assertEquals(1, f.h.io.jobs.size());
 
             f.h.io.run();
-            assertEquals("Server version: 0.1.52", settings.versionText.getText().toString());
+            CharSequence title = f.dialog().content.title.getText();
+            assertEquals("Spool · Settings\u2002v0.1.52", title.toString());
+            android.text.Spanned styled = (android.text.Spanned) title;
+            android.text.style.RelativeSizeSpan[] sizes = styled.getSpans("Spool · Settings".length(), title.length(), android.text.style.RelativeSizeSpan.class);
+            assertEquals(1, sizes.length); assertEquals(0.75f, sizes[0].getSizeChange(), 0.001f);
+            android.text.style.StyleSpan[] weights = styled.getSpans("Spool · Settings".length(), title.length(), android.text.style.StyleSpan.class);
+            assertEquals(1, weights.length); assertEquals(android.graphics.Typeface.NORMAL, weights[0].getStyle());
             assertEquals(java.util.Arrays.asList("GET", "/api/version", "", "", "en"), MainActivityGoalTest.ShadowClient.calls.get(0));
         }
     }
@@ -151,12 +156,12 @@ public class MainActivityServerSettingsTest {
             assertTrue(MainActivityGoalTest.ShadowClient.canceledReads.contains(oldRead));
             assertEquals(2, MainActivityGoalTest.ShadowClient.reads.size());
             assertEquals(1, f.h.io.jobs.size());
-            assertEquals("Server version: Loading…", f.identity().versionText.getText().toString());
+            assertEquals("Other · Settings", f.dialog().content.title.getText().toString());
 
             org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle();
-            assertEquals("Server version: Loading…", f.identity().versionText.getText().toString());
+            assertEquals("Other · Settings", f.dialog().content.title.getText().toString());
             f.h.io.run();
-            assertEquals("Server version: 0.1.52", f.identity().versionText.getText().toString());
+            assertEquals("Other · Settings\u2002v0.1.52", f.dialog().content.title.getText().toString());
         }
     }
 
@@ -169,7 +174,7 @@ public class MainActivityServerSettingsTest {
             spoolnet.ReadRequest failedRead = MainActivityGoalTest.ShadowClient.reads.get(0);
             MainActivityGoalTest.ShadowClient.readFailure = new java.io.IOException("offline");
             f.h.io.run();
-            assertEquals("Server version: Unavailable", f.identity().versionText.getText().toString());
+            assertEquals("Spool · Settings", f.dialog().content.title.getText().toString());
             assertTrue(f.h.<Boolean>get("connected"));
             assertSame(client, f.h.get("client"));
             Object runtime = f.h.<java.util.Map<String, Object>>get("serverRuntimes").get(server.id);
@@ -182,11 +187,11 @@ public class MainActivityServerSettingsTest {
             f.h.call("openSettings");
             spoolnet.ReadRequest timedRead = MainActivityGoalTest.ShadowClient.reads.get(1);
             org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idleFor(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertEquals("Server version: Unavailable", f.identity().versionText.getText().toString());
+            assertEquals("Spool · Settings", f.dialog().content.title.getText().toString());
             assertTrue(MainActivityGoalTest.ShadowClient.canceledReads.contains(timedRead));
             assertEquals(1, f.h.io.jobs.size());
             f.h.io.run();
-            assertEquals("Server version: Unavailable", f.identity().versionText.getText().toString());
+            assertEquals("Spool · Settings", f.dialog().content.title.getText().toString());
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
         }
     }

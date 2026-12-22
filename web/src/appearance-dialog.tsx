@@ -11,6 +11,7 @@ import {
 
 function SettingsDialog({
   title,
+  titleSuffix,
   titleID,
   t,
   onClose,
@@ -18,6 +19,7 @@ function SettingsDialog({
   className = "",
 }: {
   title: string;
+  titleSuffix?: string;
   titleID: string;
   t: Translator;
   onClose: () => void;
@@ -51,7 +53,15 @@ function SettingsDialog({
       aria-labelledby={titleID}
     >
       <div className="dialog-heading">
-        <h2 id={titleID}>{title}</h2>
+        <h2 id={titleID}>
+          {title}
+          {titleSuffix && (
+            <>
+              {" "}
+              <span className="server-version-title">{titleSuffix}</span>
+            </>
+          )}
+        </h2>
         <button
           autoFocus
           className="icon"
@@ -84,6 +94,9 @@ export function ServerSettingsDialog({
   return (
     <SettingsDialog
       title={t("Server settings")}
+      titleSuffix={
+        serverVersion?.trim() ? `v${serverVersion.trim()}` : undefined
+      }
       titleID="server-settings-title"
       className="server-settings-dialog"
       t={t}
@@ -91,12 +104,6 @@ export function ServerSettingsDialog({
     >
       <p>
         {serverName} · {accountName}
-      </p>
-      <p className="server-version" aria-live="polite">
-        {t("Server version: {version}", {
-          version: serverVersion?.trim() ||
-            t(serverVersion === undefined ? "Loading…" : "Unavailable"),
-        })}
       </p>
       {children}
     </SettingsDialog>

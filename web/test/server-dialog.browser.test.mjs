@@ -57,9 +57,9 @@ test("Desktop server dialog shows only the current remote version and reloads af
     };
   }, initial);
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/servers.html`);
-  await page.getByText("Server version: Unavailable", { exact: true }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "first · Settings" }).waitFor();
+  assert.equal(await page.getByText(/Server version:/).count(), 0);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("spool:server-dialog-visible", { detail: true })));
-  await page.getByText("Server version: Loading…", { exact: true }).waitFor();
   await page.waitForFunction(() => window.versionRequests.includes("first"));
   await page.evaluate(() => {
     window.spoolServerDialog = {
@@ -68,15 +68,16 @@ test("Desktop server dialog shows only the current remote version and reloads af
     };
     window.dispatchEvent(new CustomEvent("spool:server-dialog", { detail: window.spoolServerDialog }));
   });
-  await page.getByText("Server version: 2.0.0", { exact: true }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "second · Settings v2.0.0" }).waitFor();
   await page.evaluate(() => window.versionReplies.get("first")?.("1.0.0"));
-  assert.equal(await page.getByText("Server version: 2.0.0", { exact: true }).count(), 1);
+  assert.equal(await page.getByRole("heading", { level: 1, name: "second · Settings v2.0.0" }).count(), 1);
+  assert.equal(await page.getByText(/Server version:/).count(), 0);
 
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("spool:server-dialog-visible", { detail: false })));
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("spool:server-dialog-visible", { detail: true })));
   await page.waitForFunction(() => window.versionRequests.filter(id => id === "second").length === 2);
   await page.evaluate(() => window.versionReplies.get("second")?.("2.1.0"));
-  await page.getByText("Server version: 2.1.0", { exact: true }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "second · Settings v2.1.0" }).waitFor();
 
   await page.evaluate(() => {
     window.spoolServerDialog = {
@@ -86,6 +87,6 @@ test("Desktop server dialog shows only the current remote version and reloads af
     };
     window.dispatchEvent(new CustomEvent("spool:server-dialog", { detail: window.spoolServerDialog }));
   });
-  await page.getByText("Server version: Unavailable", { exact: true }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "second · Settings" }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.versionRequests), ["first", "second", "second"]);
 });

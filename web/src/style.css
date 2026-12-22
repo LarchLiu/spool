@@ -4667,6 +4667,12 @@ option {
   font-weight: 600;
   margin: 0;
 }
+.server-version-title {
+  margin-left: 0.4em;
+  font-size: 0.75em;
+  font-weight: 400;
+  color: var(--muted);
+}
 .appearance-dialog fieldset {
   border: 0;
   padding: 0;
