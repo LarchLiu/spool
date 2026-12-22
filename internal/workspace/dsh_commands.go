@@ -125,8 +125,8 @@ func (a *App) dshCommandsResponse(w http.ResponseWriter, r *http.Request, user, 
 		catalog(nil, false)
 		return
 	}
-	chat, ok := a.accessibleChat(user, id)
-	if !ok || chat.ProjectID != projectID || !a.dshCommandChat(chat) || !a.store.CanControlChat(user, id) {
+	chat, ok := a.store.getSession(id)
+	if !ok || !a.store.CanAccessChat(user, id) || chat.ProjectID != projectID || !a.dshCommandChat(chat) || !a.store.CanControlChat(user, id) {
 		apiError(w, http.StatusNotFound, "聊天不存在")
 		return
 	}

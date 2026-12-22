@@ -257,11 +257,8 @@ func dshHistoryReusedChildOwner(id string, records []dshRecord) string {
 	return ""
 }
 
-// dshSubagentHistoryProjection 在普通根日志完整验证后执行。
-// 子会话或目录失败只生成局部任务诊断；调用者取消或 Host generation 失效才拒绝整次读取。
-// 读取始终被动、按地址授权、有界，不向替换后的 Host 重放。
-func dshSubagentHistoryProjection(ctx context.Context, c *dshClient, opening dshFollowFrame, records []dshRecord, history *DSHHistory) error {
-	if opening.Header.Version != 4 || !filepath.IsAbs(opening.Header.CWD) || !dshRootSession(opening.Header.Origin, opening.Header.ParentSession) || opening.Header.ID != history.SessionID {
+func dshValidateRootOpening(opening dshFollowFrame, rootID string) error {
+	if opening.Header.Version != 4 || !filepath.IsAbs(opening.Header.CWD) || !dshRootSession(opening.Header.Origin, opening.Header.ParentSession) || opening.Header.ID != rootID {
 		return errors.New("DSH history source is not an ordinary current-format session")
 	}
 	if projected := opening.Projections.Values.WorkingDirectory; projected != nil && *projected != "" {
@@ -269,25 +266,62 @@ func dshSubagentHistoryProjection(ctx context.Context, c *dshClient, opening dsh
 			return errors.New("DSH history projected working directory differs from its source")
 		}
 	}
+	return nil
+}
+
+func dshHistoryFallbackEntries(records []dshRecord, anchors map[string]dshHistoryCatalogAnchor) []dshCatalogEntry {
+	if len(anchors) == 0 {
+		return nil
+	}
+	var entries []dshCatalogEntry
+	for _, record := range records {
+		entry, ok := dshParseCatalogEvent(record.Event)
+		if ok && anchors[entry.ID].seq == record.Event.Seq {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
+}
+
+// dshSubagentHistoryProjection 在普通根日志完整验证后执行。
+// 子会话或目录失败只生成局部任务诊断；调用者取消或 Host generation 失效才拒绝整次读取。
+// 读取始终被动、按地址授权、有界，不向替换后的 Host 重放。
+func dshSubagentHistoryProjection(ctx context.Context, c *dshClient, opening dshFollowFrame, records []dshRecord, history *DSHHistory) error {
+	if err := dshValidateRootOpening(opening, history.SessionID); err != nil {
+		return err
+	}
 	projectionCtx, cancel := context.WithTimeout(ctx, dshSubagentHistoryBudget)
 	defer cancel()
-	rootID := history.SessionID
 	catalogCtx, cancelCatalog := context.WithTimeout(projectionCtx, dshSubagentHistoryNodeBudget)
-	entries, err := dshHistoryCatalogEntries(catalogCtx, c, rootID)
+	entries, err := dshHistoryCatalogEntries(catalogCtx, c, history.SessionID)
 	cancelCatalog()
-	anchors := dshHistoryCatalog(rootID, records)
-	catalogAvailable := err == nil && (entries != nil || len(anchors) == 0)
+	anchors := dshHistoryCatalog(history.SessionID, records)
+	fallback := dshHistoryFallbackEntries(records, anchors)
+	return dshSubagentHistoryProjectionWithRoot(ctx, c, opening, anchors, fallback, entries, err, history)
+}
+
+func dshSubagentHistoryProjectionWithRoot(ctx context.Context, c *dshClient, opening dshFollowFrame, anchors map[string]dshHistoryCatalogAnchor, fallbackEntries []dshCatalogEntry, entries []dshCatalogEntry, catalogErr error, history *DSHHistory) error {
+	if err := dshValidateRootOpening(opening, history.SessionID); err != nil {
+		return err
+	}
+	rootID := history.SessionID
+	catalogAvailable := catalogErr == nil && (entries != nil || len(anchors) == 0)
 	if !catalogAvailable {
 		// 保留创建事件的局部诊断；没有当前父目录证明时不读任何子正文。
 		// 目录失败不能清空正常根回复。
-		entries = nil
-		for _, record := range records {
-			entry, ok := dshParseCatalogEvent(record.Event)
-			if ok && anchors[entry.ID].seq == record.Event.Seq {
-				entries = append(entries, entry)
-			}
-		}
+		entries = fallbackEntries
 	}
+	if len(entries) == 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if c.ctx.Err() != nil {
+			return errors.New("DSH history source generation changed")
+		}
+		return nil
+	}
+	projectionCtx, cancel := context.WithTimeout(ctx, dshSubagentHistoryBudget)
+	defer cancel()
 	var tasks []dshHistoryTask
 	visited := map[string]bool{rootID: true}
 	nodes := 0

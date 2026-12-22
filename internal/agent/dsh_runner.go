@@ -43,6 +43,7 @@ type DSHRunner struct {
 	retainedLibrary     []func()
 	commandCatalog      map[string]dshCommandCache
 	commandClock        uint64
+	historyCache        dshHistoryCache
 }
 type dshChat struct {
 	run           *dshActiveRun
@@ -75,8 +76,12 @@ func (r *DSHRunner) ConfigureDSH(binary, home string) {
 	defer r.mu.Unlock()
 	if r.binary != strings.TrimSpace(binary) || r.home != home {
 		r.commandCatalog = nil
+		r.historyCache.clear()
 	}
 	r.binary, r.home = strings.TrimSpace(binary), home
+}
+func (r *DSHRunner) SetHistoryCacheBytes(limit int) {
+	r.historyCache.setMaxBytes(limit)
 }
 func (r *DSHRunner) Binary() (string, error) {
 	r.mu.Lock()
@@ -235,6 +240,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 	r.host = h
 	if r.connection != h.client.ctx {
 		r.commandCatalog = nil
+		r.historyCache.clear()
 		r.clearStaleChildrenLocked(h.client.ctx)
 	}
 	r.connection = h.client.ctx
@@ -267,6 +273,7 @@ func (r *DSHRunner) retire(h *dshHost) {
 	}
 	r.host = nil
 	r.commandCatalog = nil
+	r.historyCache.clear()
 	r.clearStaleChildrenLocked(nil)
 	for _, chat := range r.chats {
 		chat.state.Connected = false
@@ -309,6 +316,7 @@ func (r *DSHRunner) Close() error {
 	h := r.host
 	r.host = nil
 	r.commandCatalog = nil
+	r.historyCache.clear()
 	r.clearStaleChildrenLocked(nil)
 	cleanupErr := errors.Join(r.cleanupErr, r.ephemeralCleanupErr)
 	for _, chat := range r.chats {

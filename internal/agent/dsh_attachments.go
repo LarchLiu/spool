@@ -274,8 +274,15 @@ func (r *DSHRunner) Attachment(ctx context.Context, id, partID, cwd string) (cha
 		return chatmodel.Part{}, nil, err
 	}
 	defer release()
-	history, err := dshHistory(ctx, h.client, id)
+	check := r.metadataHostCheck(h)
+	if err := check(ctx); err != nil {
+		return chatmodel.Part{}, nil, err
+	}
+	history, err := dshHistoryWithCache(ctx, h.client, id, &r.historyCache, check)
 	if err != nil {
+		return chatmodel.Part{}, nil, err
+	}
+	if err := check(ctx); err != nil {
 		return chatmodel.Part{}, nil, err
 	}
 	if history.Status != "available" || !sameCleanDSHDirectory(history.WorkingDirectory, cwd) {

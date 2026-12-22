@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,8 +48,9 @@ type dshProjection struct {
 	Kind    string `json:"kind"`
 	AsOfSeq int64  `json:"asOfSeq"`
 	Values  struct {
-		Title            *string `json:"title"`
-		WorkingDirectory string  `json:"workingDirectory"`
+		Title            *string         `json:"title"`
+		WorkingDirectory string          `json:"workingDirectory"`
+		SubagentCatalog  json.RawMessage `json:"subagentCatalog"`
 		ModelSelection   struct {
 			LastUsed *dshSelection `json:"lastUsed"`
 			Next     *dshSelection `json:"next"`
@@ -419,19 +421,78 @@ func dshHistoryRecords(ctx context.Context, c *dshClient, id string, opening dsh
 	return records, nil
 }
 
-func dshHistory(ctx context.Context, c *dshClient, id string) (DSHHistory, error) {
-	result := DSHHistory{SessionID: id, Turns: []chatmodel.Turn{}, Parts: []chatmodel.Part{}}
-	// 被动 follow 前先 stat 来源；重建子任务卡时也不能让旧格式来源
-	// 进入原生准备或迁移。
-	var source struct {
-		Kind    string `json:"kind"`
+func dshReadProjection(ctx context.Context, c *dshClient, id string) (dshProjection, *int64, [32]byte, error) {
+	var raw json.RawMessage
+	if err := c.call(ctx, "session/projections", dshArgs(map[string]any{"sessionId": id}), &raw); err != nil {
+		return dshProjection{}, nil, [32]byte{}, err
+	}
+	var projection dshProjection
+	var seq struct {
 		AsOfSeq *int64 `json:"asOfSeq"`
 	}
-	if err := c.call(ctx, "session/projections", dshArgs(map[string]any{"sessionId": id}), &source); err != nil {
+	if err := json.Unmarshal(raw, &projection); err != nil {
+		return dshProjection{}, nil, [32]byte{}, err
+	}
+	if err := json.Unmarshal(raw, &seq); err != nil {
+		return dshProjection{}, nil, [32]byte{}, err
+	}
+	return projection, seq.AsOfSeq, sha256.Sum256(raw), nil
+}
+
+func dshSequencedProjection(projection dshProjection, asOfSeq *int64) bool {
+	return projection.Kind == "sequenced" && asOfSeq != nil && *asOfSeq >= -1 && *asOfSeq <= dshMaxSafeInteger
+}
+
+func dshProjectionCatalogEntries(projection dshProjection) ([]dshCatalogEntry, error) {
+	if len(projection.Values.SubagentCatalog) == 0 {
+		return nil, nil
+	}
+	var entries []dshCatalogEntry
+	// 子任务目录不是根日志的有效性条件；畸形目录必须走局部任务诊断。
+	if err := json.Unmarshal(projection.Values.SubagentCatalog, &entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func dshHistory(ctx context.Context, c *dshClient, id string) (DSHHistory, error) {
+	return dshHistoryWithCache(ctx, c, id, nil, nil)
+}
+
+func dshHistoryWithCache(ctx context.Context, c *dshClient, id string, cache *dshHistoryCache, check func(context.Context) error) (DSHHistory, error) {
+	result := DSHHistory{SessionID: id, Turns: []chatmodel.Turn{}, Parts: []chatmodel.Part{}}
+	// 被动 follow 前先 stat 来源；重建子任务卡时也不能让旧格式来源
+	// 进入原生准备或迁移。同一次读取复用标题、配置和根子任务目录投影。
+	projection, asOfSeq, digest, err := dshReadProjection(ctx, c, id)
+	if err != nil {
 		return result, err
 	}
-	if source.Kind != "sequenced" || source.AsOfSeq == nil || *source.AsOfSeq < -1 || *source.AsOfSeq > dshMaxSafeInteger {
+	if !dshSequencedProjection(projection, asOfSeq) {
 		return result, errors.New("DSH history source is unavailable or requires migration")
+	}
+	entries, catalogErr := dshProjectionCatalogEntries(projection)
+	if cache != nil {
+		unlock, lockErr := cache.lock(ctx, id)
+		if lockErr != nil {
+			return result, lockErr
+		}
+		defer unlock()
+		if entry, ok := cache.get(id, *asOfSeq, digest); ok {
+			if err := ctx.Err(); err != nil {
+				return DSHHistory{}, err
+			}
+			if c.ctx.Err() != nil {
+				return DSHHistory{}, errors.New("DSH history source generation changed")
+			}
+			cloned := cloneDSHHistory(entry.base)
+			if !entry.hasSubagents {
+				return cloned, nil
+			}
+			if err := dshSubagentHistoryProjectionWithRoot(ctx, c, entry.opening, entry.anchors, entry.fallbackEntries, entries, catalogErr, &cloned); err != nil {
+				return DSHHistory{}, err
+			}
+			return cloned, nil
+		}
 	}
 	stream, err := c.open(ctx, "session/follow", dshArgs(map[string]any{"address": map[string]any{"kind": "session", "sessionId": id}, "activate": false, "maxMessages": 1000}))
 	if err != nil {
@@ -458,20 +519,53 @@ func dshHistory(ctx context.Context, c *dshClient, id string) (DSHHistory, error
 		return result, err
 	}
 	result.Status = "available"
-	var projection dshProjection
-	if err = c.call(ctx, "session/projections", dshArgs(map[string]any{"sessionId": id}), &projection); err != nil {
-		return result, err
+	if opening.Cursor != *asOfSeq {
+		projection, asOfSeq, digest, err = dshReadProjection(ctx, c, id)
+		if err != nil {
+			return result, err
+		}
+		entries, catalogErr = dshProjectionCatalogEntries(projection)
+		if !dshSequencedProjection(projection, asOfSeq) {
+			catalogErr = errors.New("DSH subagent catalog is unavailable")
+		}
 	}
 	if projection.Values.Title != nil {
 		result.Title = *projection.Values.Title
 	}
+	cacheable := cache != nil && dshSequencedProjection(projection, asOfSeq) && *asOfSeq == opening.Cursor
 	// 只展示同一历史快照的原生配置；不能把 next 或今天的默认模型当作上次实际使用。
-	if projection.Kind == "sequenced" && projection.AsOfSeq == opening.Cursor {
+	if dshSequencedProjection(projection, asOfSeq) && *asOfSeq == opening.Cursor {
 		// 正文、附件和完成回合不依赖今天的目录；名称补全仅由轻量配置接口负责。
 		result.ConfigOptions = dshHistoryConfigOptions(dshCatalog{}, dshPermissionCatalog{}, projection)
 	}
-	if err := dshSubagentHistoryProjection(ctx, c, opening, records, &result); err != nil {
+	if err := dshValidateRootOpening(opening, id); err != nil {
 		return DSHHistory{}, err
+	}
+	anchors := dshHistoryCatalog(id, records)
+	fallbackEntries := dshHistoryFallbackEntries(records, anchors)
+	var base DSHHistory
+	if cacheable {
+		base = cloneDSHHistory(result)
+	}
+	if err := dshSubagentHistoryProjectionWithRoot(ctx, c, opening, anchors, fallbackEntries, entries, catalogErr, &result); err != nil {
+		return DSHHistory{}, err
+	}
+	if cacheable {
+		if check != nil {
+			if err := check(ctx); err != nil {
+				return DSHHistory{}, err
+			}
+		}
+		cache.put(&dshHistoryCacheEntry{
+			sessionID:       id,
+			cursor:          opening.Cursor,
+			digest:          digest,
+			opening:         dshCachedOpening(opening),
+			anchors:         anchors,
+			fallbackEntries: fallbackEntries,
+			hasSubagents:    len(entries) > 0 || len(anchors) > 0,
+			base:            base,
+		})
 	}
 	return result, nil
 }
@@ -565,7 +659,7 @@ func (r *DSHRunner) History(ctx context.Context, id string) (DSHHistory, error) 
 	if err := check(ctx); err != nil {
 		return DSHHistory{}, err
 	}
-	history, err := dshHistory(ctx, h.client, id)
+	history, err := dshHistoryWithCache(ctx, h.client, id, &r.historyCache, check)
 	if sourceErr := check(ctx); sourceErr != nil {
 		return DSHHistory{}, sourceErr
 	}

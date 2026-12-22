@@ -251,6 +251,9 @@ func (s *Store) removeDeletedSession(chat chatmodel.Session) error {
 	if chat.Backend == chatmodel.BackendCodex {
 		s.codexHistory.forget(chat.NativeSessionID)
 	}
+	if chat.Backend == chatmodel.BackendAntigravity {
+		s.antigravityCache.forget(chat.NativeSessionPath)
+	}
 	s.deleteSessionVoiceFiles(chat.ID)
 	s.changes.publish(changeNavigation)
 	return nil

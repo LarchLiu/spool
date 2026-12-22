@@ -29,17 +29,9 @@ func (s *Store) captureAntigravityTurn(ctx context.Context, chatID, turnID strin
 	}
 	before := int64(-1)
 	identity := ""
-	resolved, err := s.resolveAntigravitySession(ctx, chat)
+	resolved, source, err := s.resolveAntigravitySessionWithSource(ctx, chat)
 	if err == nil && resolved.NativeSessionPath != "" {
-		profile, e := antigravityProfileFromReader(s.db)
-		if e != nil {
-			return e
-		}
-		resources, e := s.ChatLibrary(chat.ProjectID, chat.ID, "")
-		if e != nil {
-			return e
-		}
-		history, e := agent.ReadAntigravityHistoryForProfile(ctx, resolved.NativeSessionPath, profile, resources)
+		history, e := s.readAntigravityLocalWithSource(ctx, resolved, source)
 		if e != nil {
 			return e
 		}
@@ -337,10 +329,12 @@ func (s *Store) reconcileAntigravityTransient(ctx context.Context, chat chatmode
 			continue
 		}
 		step := history.TurnSteps[id]
-		_, err = s.db.ExecContext(ctx, `UPDATE acp_native_turns SET turn_step=?,identity=? WHERE chat_id=? AND turn_id=? AND native_id=? AND identity=? AND before_step=?`, step, history.Identity, chat.ID, value.id, history.SessionID, value.identity, value.before)
-		if err != nil {
-			s.mu.Unlock()
-			return chat, false, err
+		if value.step != step || value.identity != history.Identity {
+			_, err = s.db.ExecContext(ctx, `UPDATE acp_native_turns SET turn_step=?,identity=? WHERE chat_id=? AND turn_id=? AND native_id=? AND identity=? AND before_step=?`, step, history.Identity, chat.ID, value.id, history.SessionID, value.identity, value.before)
+			if err != nil {
+				s.mu.Unlock()
+				return chat, false, err
+			}
 		}
 		bindings[id] = value
 	}

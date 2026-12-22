@@ -218,6 +218,9 @@ func NewApp(store *Store, runner agent.AgentRunner, _, _ string) *App {
 	store.dshMu.Lock()
 	store.dshHost, _ = runner.(dshHostRunner)
 	store.dshMu.Unlock()
+	if dshCache, ok := runner.(interface{ SetDSHHistoryCacheBytes(int) }); ok && settings.HistoryCacheMiB > 0 {
+		dshCache.SetDSHHistoryCacheBytes(settings.HistoryCacheMiB * 1024 * 1024)
+	}
 	app.federationDial = app.dialFederation
 	app.trustDial = app.dialFederationPath
 	return app
@@ -937,6 +940,12 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 				return
 			}
 		}
+		if a.canSkipChatHydration(r, meta, action) {
+			varyAgentProfiles(w)
+			a.store.setChatCapabilities(&meta, id.User.ID)
+			a.chatAction(w, r, id, meta, action, started)
+			return
+		}
 	}
 	chat, ok := a.accessibleChatContext(r.Context(), id.User.ID, chatID)
 	if !ok {
@@ -948,6 +957,46 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		return
 	}
 	a.chatAction(w, r, id, chat, action, started)
+}
+
+// canSkipChatHydration identifies chat sub-routes that only inspect session
+// metadata or hydrate history themselves (for example SSE startup or explicit
+// native history reloads). Action "file" is excluded because external file
+// authorization inspects hydrated transcript parts.
+func (a *App) canSkipChatHydration(r *http.Request, meta chatmodel.Session, action string) bool {
+	switch action {
+	case "events":
+		return r.Method == http.MethodGet
+	case "workspace", "files", "git":
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !(action == "git" && r.Method == http.MethodPost) {
+			return false
+		}
+		return meta.Backend == chatmodel.BackendDSH || meta.Backend.IsACP() || meta.NativeSessionPath != "" || meta.NativeSessionID == ""
+	case "upload":
+		if r.Method != http.MethodPost {
+			return false
+		}
+		return meta.Backend == chatmodel.BackendDSH || meta.Backend.IsACP() || meta.NativeSessionPath != "" || meta.NativeSessionID == ""
+	case "history":
+		if r.Method != http.MethodGet {
+			return false
+		}
+		before := r.URL.Query().Get("before")
+		if before == "" && meta.Backend == chatmodel.BackendAntigravity && meta.Status != chatmodel.StatusRunning {
+			return true
+		}
+		return strings.HasPrefix(before, "native-") && meta.Backend == chatmodel.BackendCodex && meta.NativeSessionPath != ""
+	case "tool-detail":
+		return r.Method == http.MethodGet && meta.Backend == chatmodel.BackendCodex && !meta.LocalSession && meta.NativeSessionPath != "" && strings.HasPrefix(r.URL.Query().Get("ref"), "native-tool-") && a.store.codexHistory.currentReader() != nil
+	case "tool-image":
+		return (r.Method == http.MethodGet || r.Method == http.MethodHead) && meta.Backend == chatmodel.BackendCodex && !meta.LocalSession && meta.NativeSessionPath != "" && strings.HasPrefix(r.URL.Query().Get("ref"), "native-tool-") && a.store.codexHistory.currentReader() != nil
+	case "agent", "agent/config":
+		return meta.Backend.IsACP()
+	case "library-mcps":
+		return r.Method == http.MethodPut || r.Method == http.MethodDelete
+	default:
+		return false
+	}
 }
 
 // 浏览器 <img>/<audio>/<a download> 无法附带自定义能力头；这些只读资源路由已通过会话成员授权，且不返回 ACP JSON 结构。
@@ -2545,6 +2594,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	cachedCapabilities := chatCapabilities{control: *chat.CanControl, edit: *chat.CanEdit, stop: *chat.CanStop, delete: *chat.CanDelete}
 	cachedAgentCaps := initialAgentCaps[chat.Backend]
 	previousMetadata, _ := json.Marshal(sessionMetadata(dshCommandsForClient(r, chat)))
+	woke := false
 	for {
 		// Poll only indexed metadata. Never decode an entire conversation on every
 		// streaming frame; live replies are already available in memory.
@@ -2583,7 +2633,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		commandChanged := !slices.Equal(cachedCommandResults, commandState.CommandResults) ||
 			(cachedCommandOperation == nil) != (commandState.CommandOperation == nil) ||
 			cachedCommandOperation != nil && commandState.CommandOperation != nil && *cachedCommandOperation != *commandState.CommandOperation
-		needContext := revisionChanged || nativeChanged || pathChanged || agentCapsChanged || commandChanged || meta.LocalSession || cachedTitle != meta.Title || cachedCapabilities != capabilities
+		needContext := revisionChanged || nativeChanged || pathChanged || agentCapsChanged || commandChanged || (meta.LocalSession && woke) || cachedTitle != meta.Title || cachedCapabilities != capabilities
 		if probeIdleNative(meta) && nativeTicker == nil {
 			if !nativeProbe.tracks(nativeBackend, nativePath) {
 				if needContext {
@@ -2756,6 +2806,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 				waiting = false
 			}
 		}
+		woke = true
 	}
 }
 func (a *App) presenceStream(w http.ResponseWriter, r *http.Request) {

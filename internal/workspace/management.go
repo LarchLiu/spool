@@ -265,8 +265,13 @@ func (s *Store) saveSettingsLocked(v Settings) error {
 }
 
 func (s *Store) setHistoryCacheMiB(size int) {
-	s.historyCache.setMaxBytes(size * 1024 * 1024)
-	s.codexHistory.setMaxBytes(size * 1024 * 1024)
+	limit := size * 1024 * 1024
+	s.historyCache.setMaxBytes(limit)
+	s.codexHistory.setMaxBytes(limit)
+	s.antigravityCache.setMaxBytes(limit)
+	if runner, ok := s.dshRunner().(interface{ SetDSHHistoryCacheBytes(int) }); ok {
+		runner.SetDSHHistoryCacheBytes(limit)
+	}
 }
 
 func (s *Store) Users() ([]User, error) {

@@ -180,6 +180,19 @@ func ReadAntigravityHistory(ctx context.Context, path string) (AntigravityHistor
 	return ReadAntigravityHistoryForProfile(ctx, path, ACPProfile{Backend: chatmodel.BackendAntigravity}, library.Runtime{})
 }
 
+// AntigravityProtectionFingerprint hashes the exact redacted values applied
+// by ReadAntigravityHistoryForProfile so memory caches invalidate whenever
+// profile environment or Library secrets change.
+func AntigravityProtectionFingerprint(profile ACPProfile, resources library.Runtime) string {
+	profile.Env = antigravityProfileEnv(profile)
+	protected := protectedACPValues(profile, MCPServer{}, resources)
+	h := sha256.New()
+	for _, value := range protected {
+		_, _ = fmt.Fprintf(h, "%d:%s\x00", len(value), value)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // ReadAntigravityHistoryForProfile supplies the effective profile environment and
 // Library secrets to the pure projection before any text is exposed. No CLI or
 // business hook is invoked; the path must still be verified by the trusted host.

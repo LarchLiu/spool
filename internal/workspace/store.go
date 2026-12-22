@@ -24,12 +24,13 @@ var errSessionConversion = errors.New("Could not convert this chat to another ag
 var errTurnChanged = errors.New("turn changed while agent was running")
 
 type Store struct {
-	changes       changeHub
-	notifications notificationHub
-	updateEvents  chan struct{}
-	historyCache  nativeHistoryCache
-	codexHistory  codexWindows
-	settingsMu    sync.Mutex
+	changes          changeHub
+	notifications    notificationHub
+	updateEvents     chan struct{}
+	historyCache     nativeHistoryCache
+	codexHistory     codexWindows
+	antigravityCache antigravityHistoryCache
+	settingsMu       sync.Mutex
 	// libraryMu 覆盖文件快照读取、发布、数据库提交和版本清理；始终先于 SQL 事务。
 	libraryMu                             sync.Mutex
 	meetingAudioReads, meetingAudioWrites chan struct{}
@@ -227,6 +228,7 @@ func openStore(root string, initialized bool) (*Store, error) {
 	}
 	store.historyCache.setMaxBytes(settings.HistoryCacheMiB * 1024 * 1024)
 	store.codexHistory.setMaxBytes(settings.HistoryCacheMiB * 1024 * 1024)
+	store.antigravityCache.setMaxBytes(settings.HistoryCacheMiB * 1024 * 1024)
 	return store, nil
 }
 
@@ -315,6 +317,7 @@ func (s *Store) Close() error {
 	closeErr := s.db.Close()
 	s.historyCache.clear()
 	s.codexHistory.close()
+	s.antigravityCache.clear()
 	s.acpMemory = nil
 	s.runtimeMu.Lock()
 	clear(s.runtimeTurns)

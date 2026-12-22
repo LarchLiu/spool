@@ -11,6 +11,11 @@ func (r *Runner) ConfigureDSH(binary, home string) {
 		r.DSH.ConfigureDSH(binary, home)
 	}
 }
+func (r *Runner) SetDSHHistoryCacheBytes(limit int) {
+	if r.DSH != nil {
+		r.DSH.SetHistoryCacheBytes(limit)
+	}
+}
 func (r *Runner) ConfigureDSHMCPBridge(enabled bool) {
 	if r.DSH != nil {
 		r.DSH.ConfigureDSHMCPBridge(enabled)
