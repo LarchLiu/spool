@@ -131,8 +131,7 @@ public class NativeAntigravityHistoryTest {
             controller.get().setContentView(row);
             row.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.EXACTLY));
             row.layout(0, 0, 900, 120);
-            assertNotNull(row.open.getTooltipText());
-            assertFalse("editable local native history must not be labeled Read only", row.open.getTooltipText().toString().contains("Read only"));
+            assertEquals(NativeMessageTime.format(item.getLong("updated_at"), "en", System.currentTimeMillis(), java.util.TimeZone.getDefault()).title, row.open.getTooltipText());
             assertFalse(row.open.getContentDescription().toString().contains("Read only"));
             assertNull(row.title.getTooltipText());
             assertNotNull(row.age);
@@ -142,7 +141,8 @@ public class NativeAntigravityHistoryTest {
             tapChild(row, row.age);
             assertEquals("tapping native history timestamp must open chat", 2, opened.get());
             NativeChatLink readOnly = new NativeChatLink(ui, chat().put("title", "Read only history").put("can_edit", false), false, false, "", id -> new JSONObject(), () -> {});
-            assertTrue(readOnly.open.getTooltipText().toString().contains("Read only"));
+            assertFalse(readOnly.open.getTooltipText().toString().contains("Read only"));
+            assertTrue(readOnly.open.getContentDescription().toString().contains("Read only"));
         } finally {
             controller.destroy();
         }

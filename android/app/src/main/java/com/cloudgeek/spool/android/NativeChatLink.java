@@ -24,7 +24,6 @@ final class NativeChatLink extends LinearLayout {
     final String chatID;
     private final NativeUi ui;
     private final String description;
-    private final boolean hasNativeHistory;
     private final long updatedAt;
     private String updatedTitle = "", notificationLabel = "";
     private java.util.TimeZone timestampZone;
@@ -54,7 +53,6 @@ final class NativeChatLink extends LinearLayout {
         spinner = chat.optString("status").equals("running") ? new NativeSpinner(ui, 11, ui.t("Working"), true) : null;
         if (spinner != null) { LayoutParams at = new LayoutParams(ui.dp(11), ui.dp(11)); at.setMarginStart(ui.dp(13)); at.setMarginEnd(ui.dp(4)); open.addView(spinner, at); }
         JSONObject source = chat.optJSONObject("native_history");
-        hasNativeHistory = source != null;
         String origin = source == null ? chat.optBoolean("local_session") ? ui.t("Local session") : ""
                 : ui.t(chat.optBoolean("local_session") && !NativeChatState.canEdit(chat) ? "Native history · Read only" : "Native history")
                     + (NativeChatState.nativeHistoryStatusKey(source).isEmpty() ? "" : ", " + ui.t(NativeChatState.nativeHistoryStatusKey(source)));
@@ -97,8 +95,7 @@ final class NativeChatLink extends LinearLayout {
         String detail = notificationLabel.isEmpty() ? idle ? updatedTitle : "" : notificationLabel;
         String full = description + (detail.isEmpty() ? "" : ", " + detail);
         open.setContentDescription(full);
-        if (hasNativeHistory) open.setTooltipText(full);
-        else open.setTooltipText(idle && !updatedTitle.isEmpty() ? updatedTitle : null);
+        open.setTooltipText(idle && !updatedTitle.isEmpty() ? updatedTitle : null);
     }
 
     void notification(String kind) {

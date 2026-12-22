@@ -245,7 +245,7 @@ export function Sidebar(props: Props) {
                   <AgentIcon backend={backend} />
                 </span>
               )}
-              <span className="nav-chat-title" title={sourceLabel}>{title}</span>
+              <span className="nav-chat-title">{title}</span>
               {chat.status === "running" && (
                 <span
                   className="task-spinner"

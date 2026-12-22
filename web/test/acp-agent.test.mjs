@@ -264,7 +264,7 @@ test("真实 ACP/DSH composer 复用模型与权限入口、候选与默认请�
       const sourceRow = page.getByRole("button", { name: label, exact: true }).first();
       await sourceRow.waitFor();
       assert.equal(await sourceRow.getAttribute("aria-label"), label);
-      assert.equal(await sourceRow.locator(".nav-chat-title").getAttribute("title"), label);
+      assert.equal(await sourceRow.locator(".nav-chat-title").getAttribute("title"), null);
       assert.equal(await page.locator(".application-error").count(), 0);
     }
     assert.deepEqual(pageErrors, []);
