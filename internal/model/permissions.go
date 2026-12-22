@@ -30,14 +30,16 @@ type LibraryMCPSelectionResponse struct {
 }
 
 type PermissionCatalog struct {
-	Library  *LibraryPermissionCatalog `json:"library,omitempty"`
-	Backend  Backend                   `json:"backend"`
-	Default  string                    `json:"default"`
-	Current  string                    `json:"current"`
-	Modes    []PermissionMode          `json:"modes"`
-	Policy   string                    `json:"approval_policy,omitempty"`
-	Sandbox  string                    `json:"sandbox,omitempty"`
-	Commands []SlashCommand            `json:"commands,omitempty"`
+	Library       *LibraryPermissionCatalog `json:"library,omitempty"`
+	Backend       Backend                   `json:"backend"`
+	Default       string                    `json:"default"`
+	Current       string                    `json:"current"`
+	Modes         []PermissionMode          `json:"modes"`
+	Policy        string                    `json:"approval_policy,omitempty"`
+	Sandbox       string                    `json:"sandbox,omitempty"`
+	Commands      []SlashCommand            `json:"commands,omitempty"`
+	CommandSource string                    `json:"commandSource,omitempty"`
+	CommandsReady *bool                     `json:"commands_ready,omitempty"`
 }
 
 func DefaultPermissionMode(backend Backend) string {

@@ -47,8 +47,9 @@ type AgentRequest struct {
 	// ReconcileConfig 在配置和准入检查成功后、prompt 前持久化失效继承项。
 	ReconcileConfig func(context.Context, []string) error
 	// 仅由准备／配置入口设置，不能通过公共请求选择。
-	prepareOnly  bool
-	acpOperation func(context.Context, *acpProcess) error
+	prepareOnly      bool
+	acpOperation     func(context.Context, *acpProcess) error
+	ACPNativeCommand string `json:"-"`
 	Attachments  []chatmodel.AgentAttachment
 	Files        []chatmodel.AgentAttachment
 	Approve      chatmodel.ApprovalHandler

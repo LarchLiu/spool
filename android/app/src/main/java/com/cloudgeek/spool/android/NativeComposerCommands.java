@@ -234,7 +234,7 @@ final class NativeComposerCommands {
         if (!libraryMenu && !kanbanSuggestions() && !writable && suggestions != null) {
             suggestions = new java.util.ArrayList<>(suggestions); suggestions.removeIf(item -> !item.name.equals(NativeLibraryMcps.ROOT));
         }
-        prepareVisible = "deepseek-harness".equals(catalogBackend) && prepareAllowed && suggestions != null && writable
+        prepareVisible = ("deepseek-harness".equals(catalogBackend) || NativeAgentPresentation.isACP(catalogBackend)) && prepareAllowed && suggestions != null && writable
                 && !libraryMenu && !localMenu && !wikiMenu;
         StringBuilder state = new StringBuilder(), identity = new StringBuilder();
         if (suggestions != null) for (NativeSlashCommand item : suggestions) {
@@ -244,7 +244,7 @@ final class NativeComposerCommands {
         String selection = text + "\n" + identity + "\n" + libraryMenu + "\n" + prepareVisible;
         if (!selectionKey.equals(selection)) { selectionKey = selection; activeIndex = 0; renderedKey = ""; }
         boolean textEntry = composer.input.getVisibility() == View.VISIBLE && !composer.hasVoiceClip;
-        hint.setVisibility(!textEntry || "deepseek-harness".equals(catalogBackend) || NativeGoalCommand.parse(text) == null ? View.GONE : View.VISIBLE);
+        hint.setVisibility(!textEntry || "deepseek-harness".equals(catalogBackend) || NativeAgentPresentation.isACP(catalogBackend) || NativeGoalCommand.parse(text) == null ? View.GONE : View.VISIBLE);
         boolean mcpRoot = suggestions != null && suggestions.stream().anyMatch(item -> item.name.equals(NativeLibraryMcps.ROOT));
         boolean show = !dismissed && suggestions != null && (libraryMenu && libraryAvailable()
                 || textEntry && (writable || mcpRoot) && composer.input.hasFocus() && !posting);

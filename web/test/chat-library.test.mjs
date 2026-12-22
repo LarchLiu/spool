@@ -17,8 +17,10 @@ import {
   libraryMCPTransportSupported,
   libraryMCPTransportCatalog,
   librarySkillCommands,
+  acpNativeCommands,
 } from "../.test-build/chat-library.js";
-import { commandSuggestions } from "../.test-build/slash-commands.js";
+import { commandSuggestions, findSlashCommand } from "../.test-build/slash-commands.js";
+import { effectiveAgentCapabilities } from "../.test-build/agent-presentation.js";
 import { reconcileMetadata } from "../.test-build/chat-state.js";
 import { mergeNavigationChats } from "../.test-build/workspace-stream.js";
 import { SlashCommandMenu } from "../.test-build/components/web/src/slash-command-menu.js";
@@ -128,6 +130,42 @@ test("ACP host Skill menu admits only negotiated library tokens, without native 
   assert.doesNotMatch(html, /SKILL\.md|data-command="native"|Spool Skill via MCP/);
   const { description, ...withoutDescription } = skill;
   assert.deepEqual(librarySkillCommands([withoutDescription], true), [withoutDescription]);
+});
+
+test("ACP native command catalog filters reserved tokens, deduplicates, and preserves agent capability fallback", () => {
+  const catalog = {
+    backend: "acp:antigravity",
+    modes: [],
+    commandSource: "native",
+    commands_ready: true,
+    commands: [
+      { name: "usage", description: "Show usage", kind: "prompt", scope: "native" },
+      { name: "USAGE", description: "Duplicate", kind: "prompt", scope: "native" },
+      { name: "plan", description: "Plan task", argumentHint: "task", kind: "prompt", scope: "native" },
+      { name: "goal", description: "Manage goal", kind: "prompt", scope: "native" },
+      { name: "wiki", description: "Reserved", kind: "prompt", scope: "native" },
+      { name: "mcps", description: "Reserved", kind: "prompt", scope: "native" },
+      { name: "library:checks", description: "Library skill", kind: "skill", scope: "library" },
+      { name: "control", description: "Unsupported kind", kind: "control", scope: "native" },
+    ],
+  };
+  assert.deepEqual(acpNativeCommands(catalog, false), []);
+  assert.deepEqual(acpNativeCommands({ ...catalog, commandSource: "protocol" }, true), []);
+  const native = acpNativeCommands(catalog, true);
+  assert.deepEqual(native.map((cmd) => cmd.name), ["usage", "plan", "goal"]);
+  assert.equal(findSlashCommand(native, "usage")?.name, "usage");
+  assert.equal(findSlashCommand(native, "goal")?.name, "goal");
+  // 未协商的 auth_required / unavailable 状态仅携带 commands: true 时，不应掩盖 /agents 发现的媒体等能力。
+  const discovered = { capabilities: { commands: true, media: true, library_skills: true } };
+  assert.deepEqual(
+    effectiveAgentCapabilities({ status: "auth_required", connected: false, capabilities: { history_bind: true, commands: true } }, discovered),
+    discovered.capabilities,
+  );
+  const html = renderToStaticMarkup(createElement(SlashCommandMenu, { t, commands: native, activeIndex: 0, onActiveIndex() {}, onSelect() {} }));
+  assert.match(html, /data-command="usage"/);
+  assert.match(html, /data-command="plan"/);
+  assert.match(html, /data-command="goal"/);
+  assert.doesNotMatch(html, /data-command="wiki"/);
 });
 
 test("late MCP responses cannot overwrite newer metadata and resets carry the authoritative revision", () => {

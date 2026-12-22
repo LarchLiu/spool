@@ -21,12 +21,14 @@ type ACPStateSnapshot struct {
 	Connected     bool
 	Plans         []acp.Plan
 	LegacyPlan    []acp.PlanEntry
-	Title         *string
-	UpdatedAt     *string
-	ConfigOptions []acp.ConfigOption
-	Usage         *acp.UsageUpdate
-	Capabilities  chatmodel.AgentCapabilities
-	Cleanup       string
+	Title                  *string
+	UpdatedAt              *string
+	ConfigOptions          []acp.ConfigOption
+	AvailableCommands      []acp.AvailableCommand
+	AvailableCommandsKnown bool
+	Usage                  *acp.UsageUpdate
+	Capabilities           chatmodel.AgentCapabilities
+	Cleanup                string
 }
 
 func cloneACPState(value *ACPStateSnapshot) *ACPStateSnapshot {
@@ -42,28 +44,32 @@ func cloneACPState(value *ACPStateSnapshot) *ACPStateSnapshot {
 	clone.Plans = cloneACPPlans(value.Plans)
 	clone.LegacyPlan = cloneACPPlanEntries(value.LegacyPlan)
 	clone.ConfigOptions = cloneACPConfigOptions(value.ConfigOptions)
+	clone.AvailableCommands = cloneACPAvailableCommands(value.AvailableCommands)
 	clone.Usage = cloneACPUsage(value.Usage)
 	return &clone
 }
 
 func acpStateFromSnapshot(value acp.SessionSnapshot, protected []string) *ACPStateSnapshot {
 	state := &ACPStateSnapshot{
-		SessionID:     cleanACPVisible(value.SessionID, protected),
-		Revision:      value.Revision,
-		ParentID:      cleanACPVisible(value.ParentID, protected),
-		Description:   cloneAndCleanACPString(value.Description, protected),
-		WorkState:     cloneACPWorkState(value.State, protected),
-		Connected:     value.Connected,
-		Plans:         cloneACPPlans(value.Plans),
-		LegacyPlan:    cloneACPPlanEntries(value.LegacyPlan),
-		Title:         cloneAndCleanACPString(value.Title, protected),
-		UpdatedAt:     cloneAndCleanACPString(value.UpdatedAt, protected),
-		ConfigOptions: cloneACPConfigOptions(value.ConfigOptions),
-		Usage:         cloneACPUsage(value.Usage),
+		SessionID:              cleanACPVisible(value.SessionID, protected),
+		Revision:               value.Revision,
+		ParentID:               cleanACPVisible(value.ParentID, protected),
+		Description:            cloneAndCleanACPString(value.Description, protected),
+		WorkState:              cloneACPWorkState(value.State, protected),
+		Connected:              value.Connected,
+		Plans:                  cloneACPPlans(value.Plans),
+		LegacyPlan:             cloneACPPlanEntries(value.LegacyPlan),
+		Title:                  cloneAndCleanACPString(value.Title, protected),
+		UpdatedAt:              cloneAndCleanACPString(value.UpdatedAt, protected),
+		ConfigOptions:          cloneACPConfigOptions(value.ConfigOptions),
+		AvailableCommands:      cloneACPAvailableCommands(value.AvailableCommands),
+		AvailableCommandsKnown: value.AvailableCommandsKnown,
+		Usage:                  cloneACPUsage(value.Usage),
 	}
 	cleanACPPlans(state.Plans, protected)
 	cleanACPPlanEntries(state.LegacyPlan, protected)
 	cleanACPConfigOptions(state.ConfigOptions, protected)
+	cleanACPAvailableCommands(state.AvailableCommands, protected)
 	cleanACPUsage(state.Usage, protected)
 	return state
 }
@@ -73,18 +79,20 @@ func (value *ACPStateSnapshot) sanitize(protected []string) *ACPStateSnapshot {
 		return nil
 	}
 	result := acpStateFromSnapshot(acp.SessionSnapshot{
-		SessionID:     value.SessionID,
-		Revision:      value.Revision,
-		ParentID:      value.ParentID,
-		Description:   value.Description,
-		State:         value.WorkState,
-		Connected:     value.Connected,
-		Plans:         value.Plans,
-		LegacyPlan:    value.LegacyPlan,
-		Title:         value.Title,
-		UpdatedAt:     value.UpdatedAt,
-		ConfigOptions: value.ConfigOptions,
-		Usage:         value.Usage,
+		SessionID:              value.SessionID,
+		Revision:               value.Revision,
+		ParentID:               value.ParentID,
+		Description:            value.Description,
+		State:                  value.WorkState,
+		Connected:              value.Connected,
+		Plans:                  value.Plans,
+		LegacyPlan:             value.LegacyPlan,
+		Title:                  value.Title,
+		UpdatedAt:              value.UpdatedAt,
+		ConfigOptions:          value.ConfigOptions,
+		AvailableCommands:      value.AvailableCommands,
+		AvailableCommandsKnown: value.AvailableCommandsKnown,
+		Usage:                  value.Usage,
 	}, protected)
 	result.Capabilities, result.Cleanup = value.Capabilities, value.Cleanup
 	return result
@@ -252,6 +260,35 @@ func cloneACPUsage(value *acp.UsageUpdate) *acp.UsageUpdate {
 	return &clone
 }
 
+func cloneACPAvailableCommands(value []acp.AvailableCommand) []acp.AvailableCommand {
+	if value == nil {
+		return nil
+	}
+	clone := make([]acp.AvailableCommand, len(value))
+	for i, command := range value {
+		clone[i] = command
+		clone[i].Meta = bytes.Clone(command.Meta)
+		if command.Input != nil {
+			input := *command.Input
+			input.Meta = bytes.Clone(command.Input.Meta)
+			clone[i].Input = &input
+		}
+	}
+	return clone
+}
+
+func cleanACPAvailableCommands(value []acp.AvailableCommand, protected []string) {
+	for i := range value {
+		value[i].Name = cleanACPVisible(value[i].Name, protected)
+		value[i].Description = cleanACPVisible(value[i].Description, protected)
+		value[i].Meta = sanitizeACPJSON(value[i].Meta, protected)
+		if value[i].Input != nil {
+			value[i].Input.Hint = cleanACPVisible(value[i].Input.Hint, protected)
+			value[i].Input.Meta = sanitizeACPJSON(value[i].Input.Meta, protected)
+		}
+	}
+}
+
 func cleanACPUsage(value *acp.UsageUpdate, protected []string) {
 	if value == nil {
 		return
@@ -298,6 +335,9 @@ func (p *acpProcess) refreshStateLocked() error {
 	}
 	p.state = acpStateFromSnapshot(s, p.protectedValues())
 	p.decorateACPState(p.state)
+	if s.AvailableCommandsKnown {
+		p.markCommandsReady()
+	}
 	raw, err := rawACPConfigOptions(s.ConfigOptions)
 	if err != nil {
 		return err

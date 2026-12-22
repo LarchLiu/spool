@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"spool/internal/agent"
+	"spool/internal/builtinskills"
 	chatmodel "spool/internal/model"
 )
 
@@ -263,6 +265,7 @@ func (a *App) acpAuthenticationError(err error) bool {
 func hasNegotiatedACPCapabilities(c chatmodel.AgentCapabilities) bool {
 	c.HistoryBind = false
 	c.ConfigCatalog = false
+	c.Commands = false
 	return c != (chatmodel.AgentCapabilities{})
 }
 
@@ -283,6 +286,7 @@ func (s *Store) effectiveACPCapabilities(chat chatmodel.Session) chatmodel.Agent
 						for _, info := range infos {
 							if info.Backend == chat.Backend && info.Capabilities != nil {
 								capabilities.Media = info.Capabilities.Media
+								capabilities.Commands = info.Capabilities.Commands
 								// AIR 回复分叉同样随 CLI 版本更新，不沿用断线旧快照。
 								if chat.Backend == chatmodel.BackendAntigravity {
 									capabilities.ForkFromReply = capabilities.Fork && info.Capabilities.ForkFromReply
@@ -307,6 +311,21 @@ func (s *Store) effectiveACPCapabilities(chat chatmodel.Session) chatmodel.Agent
 		return chat.AgentState.Capabilities
 	}
 	return chatmodel.AgentCapabilities{}
+}
+
+func (a *App) acpNativeCommand(chat chatmodel.Session, name string) (chatmodel.SlashCommand, bool) {
+	if chat.Backend != chatmodel.BackendAntigravity || chat.ID == "" || agent.IsReservedACPSlashCommand(name) {
+		return chatmodel.SlashCommand{}, false
+	}
+	commands, known, err := a.store.acpCommands(chat.ID)
+	if err != nil || !known || len(commands) == 0 {
+		return chatmodel.SlashCommand{}, false
+	}
+	command, ok := chatmodel.FindSlashCommand(commands, name)
+	if !ok || agent.IsReservedACPSlashCommand(command.Name) {
+		return chatmodel.SlashCommand{}, false
+	}
+	return command, true
 }
 
 func (a *App) validateACPInput(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) error {
@@ -344,8 +363,17 @@ func (a *App) validateACPInput(chat chatmodel.Session, input messageInput, optio
 			return agentInputError{err: errors.New("Agent commands do not accept attachments")}
 		}
 		id, err := chatmodel.ParseLibrarySkillCommand(input.Message)
-		if err != nil || id == "" {
+		if err != nil {
 			return agentInputError{err: errors.New("ACP agent command is unavailable; no message was sent")}
+		}
+		if id == "" {
+			if strings.EqualFold(command.Name, "wiki") {
+				if _, err := builtinskills.Expand(input.Message); err != nil {
+					return agentInputError{err: err}
+				}
+			} else if _, ok := a.acpNativeCommand(chat, command.Name); !ok {
+				return agentInputError{err: errors.New("ACP agent command is unavailable; no message was sent")}
+			}
 		}
 	}
 	resources, err := a.store.ChatLibrary(chat.ProjectID, chat.ID, input.Message)
@@ -495,6 +523,13 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 	}
 	request := agent.AgentRequest{ChatID: chat.ID, TurnID: turn.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: turn.Prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort,
 		ConfigOptions: turn.ConfigOptions, ConfigDefaults: saved, ReconcileConfig: a.acpConfigReconcilerWithGuard(identity, chat, saved, nil, checkAuthority), Library: resources}
+	if command := chatmodel.ParseSlashCommand(turn.Prompt); command != nil {
+		if id, err := chatmodel.ParseLibrarySkillCommand(turn.Prompt); err == nil && id == "" {
+			if native, ok := a.acpNativeCommand(chat, command.Name); ok {
+				request.ACPNativeCommand = native.Name
+			}
+		}
+	}
 	// Delegated ACP children are bounded to their delegated conversation and any
 	// turn-scoped message grant. Mirror the DSH child lifecycle so the runner
 	// releases its process after success instead of retaining an idle child.

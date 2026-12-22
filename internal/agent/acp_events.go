@@ -161,7 +161,7 @@ func (t *acpTurn) update(body json.RawMessage) error {
 	if err := decodeACP(body, &kind); err != nil {
 		return err
 	}
-	if kind.Kind != "agent_message_chunk" && kind.Kind != "agent_thought_chunk" && kind.Kind != "config_option_update" {
+	if kind.Kind != "agent_message_chunk" && kind.Kind != "agent_thought_chunk" && kind.Kind != "config_option_update" && kind.Kind != "available_commands_update" {
 		if err := t.flushText(); err != nil {
 			return err
 		}

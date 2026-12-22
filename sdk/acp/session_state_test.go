@@ -379,3 +379,51 @@ func TestSessionRegistryToolReferencesAndUnknownUpdates(t *testing.T) {
 		t.Fatal("stdlib errors import sanity")
 	}
 }
+
+func TestSessionRegistryAvailableCommandsUpdate(t *testing.T) {
+	r := NewSessionRegistry(RegistryLimits{})
+	if err := r.RegisterRoot("root", "/fixture", nil); err != nil {
+		t.Fatal(err)
+	}
+	initial := mustSnapshot(t, r, "root")
+	if initial.AvailableCommandsKnown || len(initial.AvailableCommands) != 0 {
+		t.Fatalf("expected unknown empty commands initially, got %#v", initial)
+	}
+
+	s := mustApply(t, r, registryUpdate(t, "root", `{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"usage","description":"Show usage"},{"name":"plan","description":"Plan work","input":{"hint":"task to plan","_meta":{"kind":"text"}},"_meta":{"source":"builtin"}}]}`))
+	if !s.AvailableCommandsKnown || len(s.AvailableCommands) != 2 {
+		t.Fatalf("unexpected commands snapshot: %#v", s)
+	}
+	if s.AvailableCommands[0].Name != "usage" || s.AvailableCommands[0].Input != nil {
+		t.Fatalf("unexpected first command: %#v", s.AvailableCommands[0])
+	}
+	if s.AvailableCommands[1].Name != "plan" || s.AvailableCommands[1].Input == nil || s.AvailableCommands[1].Input.Hint != "task to plan" {
+		t.Fatalf("unexpected second command: %#v", s.AvailableCommands[1])
+	}
+
+	// Mutating snapshot must not mutate registry state.
+	s.AvailableCommands[1].Input.Hint = "mutated"
+	s.AvailableCommands[1].Meta[0] = 'X'
+	again := mustSnapshot(t, r, "root")
+	if again.AvailableCommands[1].Input.Hint != "task to plan" || string(again.AvailableCommands[1].Meta) != `{"source":"builtin"}` {
+		t.Fatalf("snapshot mutation leaked into registry: %#v", again.AvailableCommands[1])
+	}
+
+	// Empty array clears commands while keeping AvailableCommandsKnown true.
+	cleared := mustApply(t, r, registryUpdate(t, "root", `{"sessionUpdate":"available_commands_update","availableCommands":[]}`))
+	if !cleared.AvailableCommandsKnown || cleared.AvailableCommands == nil || len(cleared.AvailableCommands) != 0 {
+		t.Fatalf("expected known empty commands after clear, got %#v", cleared)
+	}
+
+	// Invalid updates must be rejected without mutating existing state.
+	for _, raw := range []string{
+		`{"sessionUpdate":"available_commands_update"}`,
+		`{"sessionUpdate":"available_commands_update","availableCommands":null}`,
+		`{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"","description":"empty"}]}`,
+		`{"sessionUpdate":"available_commands_update","availableCommands":[{"description":"missing name"}]}`,
+	} {
+		if _, err := r.Apply(registryUpdate(t, "root", raw)); err == nil {
+			t.Fatalf("expected error for invalid update %s", raw)
+		}
+	}
+}

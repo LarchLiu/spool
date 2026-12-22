@@ -325,7 +325,7 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 			apiError(w, 409, "ACP permission modes are unavailable")
 			return
 		}
-		catalog, commands, err := a.store.LibraryCatalog(chat.ProjectID, chat.ID)
+		catalog, libCommands, err := a.store.LibraryCatalog(chat.ProjectID, chat.ID)
 		if err != nil {
 			permissionDiscoveryUnavailable(w)
 			return
@@ -334,8 +334,14 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 			apiError(w, 403, "Library access denied")
 			return
 		}
+		nativeCommands, ready, err := a.store.acpCommands(chat.ID)
+		if err != nil {
+			permissionDiscoveryUnavailable(w)
+			return
+		}
+		commands := mergeACPSlashCommands(nativeCommands, libCommands)
 		varyAgentProfiles(w)
-		apiJSON(w, 200, chatmodel.PermissionCatalog{Backend: chat.Backend, Modes: []chatmodel.PermissionMode{}, Library: catalog, Commands: commands})
+		apiJSON(w, 200, chatmodel.PermissionCatalog{Backend: chat.Backend, Modes: []chatmodel.PermissionMode{}, Library: catalog, Commands: commands, CommandSource: "native", CommandsReady: &ready})
 		return
 	}
 	var input struct {

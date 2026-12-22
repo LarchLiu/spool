@@ -120,7 +120,7 @@ func (a *App) queueWhileRunningContext(ctx context.Context, chat chatmodel.Sessi
 	if err := validateMessage(input.Message, len(input.files)); err != nil {
 		return true, err
 	}
-	if chat.Backend != chatmodel.BackendDSH {
+	if chat.Backend != chatmodel.BackendDSH && !chat.Backend.IsACP() {
 		if err := validateGoalInput(input); err != nil {
 			return true, err
 		}
@@ -867,6 +867,25 @@ func (a *App) queuedSlashCommand(ctx context.Context, chat chatmodel.Session, pr
 		}
 		// DSH 控制不能经排队消息进入 CLI；已验证 Skill、/goal 或 /plan 长工作仍走正常原生回合。
 		return chatmodel.SlashCommand{Name: slash.Name, Kind: "skill", Scope: "native"}, nil
+	}
+	if chat.Backend.IsACP() {
+		input := messageInput{Message: prompt}
+		if len(hasAttachments) > 0 && hasAttachments[0] {
+			input.files = []uploadedAttachment{{}}
+		}
+		if err := a.validateACPInput(chat, input, chatmodel.CodexOptions{}); err != nil {
+			return unavailable()
+		}
+		if id, err := chatmodel.ParseLibrarySkillCommand(prompt); err == nil && id != "" {
+			return chatmodel.SlashCommand{Name: slash.Name, Kind: "skill", Scope: "library"}, nil
+		}
+		if strings.EqualFold(slash.Name, "wiki") {
+			return chatmodel.SlashCommand{Name: "wiki", Kind: "prompt", Builtin: true}, nil
+		}
+		if native, ok := a.acpNativeCommand(chat, slash.Name); ok {
+			return native, nil
+		}
+		return unavailable()
 	}
 	catalog, err := a.permissionCatalog(ctx, chat)
 	if err != nil {

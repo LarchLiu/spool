@@ -238,6 +238,19 @@ public final class MainActivity extends Activity {
     private DSHPreparationScope dshPreparationFailure, dshPreparationAttempt;
     private boolean dshPreparationScheduled;
     private final Runnable retryDSHCommandsAction = this::retryDSHCommands;
+    private boolean acpPreparationScheduled, acpPreparePending, acpPrepareFailed, acpPrepareAttempted;
+    private String acpPrepareScope = "";
+    private ACPPreparation acpPreparation;
+    private final Runnable retryACPCommandsAction = this::retryACPCommands;
+
+    private final class ACPPreparation {
+        final Client owner = client;
+        final Draft origin = draft();
+        final JSONObject settings = NativeChatState.copy(agentConfig.choices());
+        NativeAgentConfigController.DraftScope draftScope = agentConfig.draftScope();
+        long configEdits = origin.agentConfig.edits(draftScope);
+        String scope = acpPrepareScopeKey();
+    }
 
     /** Prepare 和重试标记共用单向围栏；仅受管聊天的首次身份补全可钉入作用域。 */
     private final class DSHPreparationScope {
@@ -299,7 +312,7 @@ public final class MainActivity extends Activity {
             return canReadAgentConfigDirectory(backend()) && (!preview || modelPopover != null && modelPopover.isShowing()
                     && canPreviewAgentConfig(backend()));
         }
-        @Override public boolean canConfigureBase() { return !preview && !dshPreparationPending() && canConfigureAgentConfig(backend); }
+        @Override public boolean canConfigureBase() { return !preview && !dshPreparationPending() && !acpPreparationPending() && canConfigureAgentConfig(backend); }
         @Override public NativeAgentConfigController.ReadScope readScope() { return agentConfigReadScope(backend()); }
         @Override public JSONObject currentState() { return currentAgentConfigState(backend()); }
         @Override public NativeAgentConfigController.DraftChoices draft() { return MainActivity.this.draft().agentConfig; }
@@ -314,6 +327,8 @@ public final class MainActivity extends Activity {
             NativeChatState.put(chat, "agent_state", state);
             if ("deepseek-harness".equals(backend) && (prepared || NativeLibraryMcps.libraryCapabilitiesChanged(previousLibrary, libraryCapabilities(backend)))) {
                 invalidatePermissions(); if (!dshPreparationPending()) ensurePermissions();
+            } else if (NativeAgentPresentation.isACP(backend) && (prepared || NativeLibraryMcps.libraryCapabilitiesChanged(previousLibrary, libraryCapabilities(backend)))) {
+                refreshPermissionsKeepingCatalog();
             }
             bindAgentConfigMenu();
             renderChat();
@@ -4036,12 +4051,13 @@ public final class MainActivity extends Activity {
         boolean operationBlocked = compactBlocked();
         boolean running = operationBlocked || activeTurn != null || chat != null && chat.optString("status").equals("running");
         boolean preparingDSH = dshPreparationPending();
+        boolean preparingAgent = preparingDSH || acpPreparationPending();
         boolean awaitingDSHIdentity = dshPreparation != null && dshPreparation.prepared;
         boolean stopping = activeTurn != null && (stoppingTurns.contains(activeTurn.optString("id"))
                 || activeSubmission(activeTurn) != null && pendingSend.stopRequested);
         if (remoteAgents != null) remoteAgents.bind(authEpoch + "\n" + serverProfiles.selected + "\n" + (user == null ? "" : user.optString("id")) + "\n" + projectID + "\n" + draftVersion,
                 chatID, user != null && user.optString("source_server_id").isEmpty() && !routeLoginRequired,
-                foreground && !destroyed && !preparingDSH && !awaitingDSHIdentity, writable(), busy, running, federationTargets);
+                foreground && !destroyed && !preparingAgent && !awaitingDSHIdentity, writable(), busy, running, federationTargets);
         boolean remote = writable() && remoteAgents != null && remoteAgents.targeted();
         boolean remoteBusy = remoteAgents != null && remoteAgents.busy();
         boolean showVoice = asrReady && !remote && writable() && !projectID.isEmpty();
@@ -4062,8 +4078,13 @@ public final class MainActivity extends Activity {
                 libraryMcpCatalog(), libraryMcpSelection(), canUseLibraryMcps() && !remote,
                 libraryMcpWrites.contains(libraryMcpWriteKey()) || chatID.isEmpty() && busy, this::toggleLibraryMcp, this::restoreLibraryMcpDefaults);
         composerView.commands.catalog(backend, agentCommands(), commandCatalogMessage());
-        composerView.commands.prepareAgent(canRetryDSHCommandCatalog() || canPrepareDSHCommands() && dshPreparationFailed(), preparingDSH, retryDSHCommandsAction);
-        scheduleDSHPreparation();
+        if (NativeAgentPresentation.isACP(backend)) {
+            composerView.commands.prepareAgent(canRetryACPCommandCatalog() || acpNeedsPreparation() && (acpPreparationFailed() || acpPreparationAttempted() && !acpPreparationPending()), acpPreparationPending(), retryACPCommandsAction);
+            scheduleACPPreparation();
+        } else {
+            composerView.commands.prepareAgent(canRetryDSHCommandCatalog() || canPrepareDSHCommands() && dshPreparationFailed(), preparingDSH, retryDSHCommandsAction);
+            scheduleDSHPreparation();
+        }
         composerView.commands.bind(writable(), busy || remoteBusy, running);
         if (commandResultsView != null) commandResultsView.bindResults(commandResultsPresentation());
         String operationNotice = activeOperation != null ? ui.t(NativeChatState.commandOperationStatusKey(activeOperation))
@@ -4083,8 +4104,8 @@ public final class MainActivity extends Activity {
         String hint = composerHint();
         if (!TextUtils.equals(composer.getHint(), hint)) composer.setHint(hint);
         composerView.add.setEnabled(canAddAttachments());
-        modelButton.setEnabled(!preparingDSH && !busy && !agentConfig.saving() && !remoteBusy && !running && writable());
-        permissionButton.setEnabled(!preparingDSH && !busy && !agentConfig.saving() && !remoteBusy && (!remote || remoteAgents.usesDynamicPermission()) && !running && writable());
+        modelButton.setEnabled(!preparingAgent && !busy && !agentConfig.saving() && !remoteBusy && !running && writable());
+        permissionButton.setEnabled(!preparingAgent && !busy && !agentConfig.saving() && !remoteBusy && (!remote || remoteAgents.usesDynamicPermission()) && !running && writable());
         modelButton.setVisibility(projectID.isEmpty() ? View.GONE : View.VISIBLE);
         permissionButton.setVisibility(projectID.isEmpty() || remote && !remoteAgents.usesDynamicPermission() ? View.GONE : View.VISIBLE);
         boolean hasDraft = !NativeGoalCommand.trim(composer.getText().toString()).isEmpty() || !draft().files.isEmpty();
@@ -4112,7 +4133,7 @@ public final class MainActivity extends Activity {
             send.setKind(remoteBusy ? "spinner" : "send"); send.setContentDescription(ui.t("Send message"));
             send.setEnabled(voiceSend == null && !busy && !running && !remoteBusy && remoteAgents.ready() && hasDraft && draft().files.isEmpty());
         }
-        if (preparingDSH) { send.setKind("spinner"); send.setContentDescription(ui.t("Preparing Agent…")); send.setEnabled(false); }
+        if (preparingAgent) { send.setKind("spinner"); send.setContentDescription(ui.t("Preparing Agent…")); send.setEnabled(false); }
         if (operationBlocked) {
             boolean operationStopping = activeOperation != null && ("cancelling".equals(activeOperation.optString("status"))
                     || stoppingCommandOperations.contains(activeOperation.optString("id")));
@@ -5505,7 +5526,7 @@ public final class MainActivity extends Activity {
     }
 
     private void ensureAgentConfigDirectory() {
-        if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared) return;
+        if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared || acpPreparationPending()) return;
         agentConfig.ensureDirectory();
         if (!agentConfigPreviewBackend.isEmpty()) agentConfigPreview.ensureDirectory();
     }
@@ -5597,7 +5618,21 @@ public final class MainActivity extends Activity {
             for (int i = 0; i < librarySkills.length(); i++) filtered.put(librarySkills.optJSONObject(i));
             return filtered;
         }
-        if (NativeAgentPresentation.isACP(backend)) return NativeLibraryMcps.skills(permissionCatalog, librarySkillsSupported());
+        if (NativeAgentPresentation.isACP(backend)) {
+            JSONArray merged = new JSONArray();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            JSONArray nativeCommands = NativeLibraryMcps.acpNativeCommands(permissionCatalog, acpCommandsSupported());
+            for (int i = 0; i < nativeCommands.length(); i++) {
+                JSONObject item = nativeCommands.optJSONObject(i);
+                if (item != null && seen.add(item.optString("name").toLowerCase(java.util.Locale.ROOT))) merged.put(item);
+            }
+            JSONArray librarySkills = NativeLibraryMcps.skills(permissionCatalog, librarySkillsSupported());
+            for (int i = 0; i < librarySkills.length(); i++) {
+                JSONObject item = librarySkills.optJSONObject(i);
+                if (item != null && seen.add(item.optString("name").toLowerCase(java.util.Locale.ROOT))) merged.put(item);
+            }
+            return merged;
+        }
         JSONArray commands = permissionCatalog == null ? null : permissionCatalog.optJSONArray("commands");
         if (commands != null) return commands;
         for (int i = 0; i < agents.length(); i++) {
@@ -5608,6 +5643,171 @@ public final class MainActivity extends Activity {
             }
         }
         return null;
+    }
+
+    private boolean acpCommandsSupported() {
+        return NativeAgentPresentation.isACP(backend) && agentCapability(backend, "commands");
+    }
+
+    private String acpPrepareScopeKey() {
+        return generation + "\n" + authEpoch + "\n" + selectionEpoch + "\n" + draftVersion + "\n" + projectID + "\n" + chatID + "\n" + backend;
+    }
+
+    private boolean acpCanPrepareCommands() {
+        return acpCommandsSupported() && foreground && !destroyed && !routeLoginRequired && user != null && client != null
+                && writable() && selectedAgentAvailable() && !busy && !delivering() && !agentConfig.saving() && !permissionSaving
+                && (remoteAgents == null || !remoteAgents.targeted())
+                && (chatID.isEmpty() ? chat == null && canCreateInProject() : chat != null && chatID.equals(chat.optString("id"))
+                    && projectID.equals(chat.optString("project_id")) && backend.equals(chat.optString("backend")) && NativeChatOperations.idle(chat));
+    }
+
+    private boolean acpNeedsPreparation() {
+        return acpCanPrepareCommands() && (chatID.isEmpty() || acpPreparationFailed()
+                || permissionCatalog != null && Boolean.FALSE.equals(permissionCatalog.opt("commands_ready")));
+    }
+
+    private boolean acpPreparationOwnsScope(ACPPreparation operation) {
+        return operation != null && operation == acpPreparation && operation.owner == client && operation.origin == draft()
+                && operation.scope.equals(acpPrepareScopeKey());
+    }
+
+    private boolean acpPreparationPending() {
+        if (acpPreparePending && !acpPreparationOwnsScope(acpPreparation)) {
+            acpPreparePending = false;
+            acpPreparation = null;
+        }
+        return acpPreparePending && acpPrepareScopeKey().equals(acpPrepareScope);
+    }
+
+    private boolean acpPreparationFailed() {
+        return acpPrepareFailed && acpPrepareScopeKey().equals(acpPrepareScope);
+    }
+
+    private boolean acpPreparationAttempted() {
+        return acpPrepareAttempted && acpPrepareScopeKey().equals(acpPrepareScope);
+    }
+
+    private boolean canRetryACPCommandCatalog() {
+        return acpCommandsSupported() && permissionFailed && canReadPermissions() && !acpNeedsPreparation();
+    }
+
+    private boolean needsACPCommands() {
+        if (!needsDSHCommands()) return false;
+        NativeSlashCommand.Input command = NativeSlashCommand.parse(composer.getText().toString());
+        return command == null || !"wiki".equalsIgnoreCase(command.name);
+    }
+
+    private void scheduleACPPreparation() {
+        if (acpPreparationScheduled || !needsACPCommands() || !acpNeedsPreparation() || acpPreparationPending()
+                || acpPreparationFailed() || acpPreparationAttempted()
+                || agentConfig.pending() || agentConfig.stale() || agentConfig.invalidDraft()) return;
+        final String scope = acpPrepareScopeKey();
+        final Client owner = client;
+        acpPreparationScheduled = true;
+        main.post(() -> {
+            acpPreparationScheduled = false;
+            if (owner == client && scope.equals(acpPrepareScopeKey()) && needsACPCommands() && acpNeedsPreparation()
+                    && !acpPreparationPending() && !acpPreparationFailed() && !acpPreparationAttempted()) {
+                prepareACPCommands();
+            }
+        });
+    }
+
+    private void retryACPCommands() {
+        if (canRetryACPCommandCatalog()) loadPermissions();
+        else prepareACPCommands();
+    }
+
+    private void prepareACPCommands() {
+        if (!acpCanPrepareCommands() || acpPreparationPending()) return;
+        ACPPreparation retained = acpPreparationOwnsScope(acpPreparation) && acpPreparationFailed() ? acpPreparation : null;
+        // 建聊已成功但 schema 尚未到达时，显式重试复用此前验证过且未修改的配置。
+        boolean useRetained = retained != null && retained.origin.agentConfig.edits(retained.draftScope) == retained.configEdits && agentConfig.pending();
+        if (!useRetained && (agentConfig.pending() || agentConfig.stale() || agentConfig.invalidDraft())) return;
+        captureDraft();
+        ACPPreparation operation = useRetained ? retained : new ACPPreparation();
+        acpPreparation = operation;
+        acpPrepareScope = operation.scope;
+        acpPreparePending = true;
+        acpPrepareFailed = false;
+        acpPrepareAttempted = true;
+        goalError = "";
+        // 创建请求先捕获 Library 选择；准备期间不锁定输入框，也不发送草稿。
+        JSONObject creation = chatID.isEmpty() ? createChatPayload(projectID, backend, operation.origin) : null;
+        stopChat(); agentConfig.suspendDirectory(); invalidatePermissions(); updateComposer();
+        if (chatID.isEmpty()) {
+            String previousKey = selectionKey();
+            acpPreparationAPI(operation, "/chats", creation, value -> {
+                if (!(value instanceof JSONObject created) || created.optString("id").isEmpty()
+                        || !projectID.equals(created.optString("project_id")) || !backend.equals(created.optString("backend"))
+                        || !NativeChatState.canEdit(created) || !Boolean.TRUE.equals(created.opt("can_control"))
+                        || created.optBoolean("local_session") || created.optBoolean("automation_chat")
+                        || !created.optString("project_plugin").isEmpty()
+                        || !(created.optString("origin_kind").isEmpty() || "user".equals(created.optString("origin_kind")))) {
+                    finishACPPreparation(operation, new IOException(ui.t("The server returned an invalid response"))); return;
+                }
+                captureDraft();
+                drafts.remove(previousKey); chatID = created.optString("id"); chat = created;
+                drafts.put(chatID, operation.origin); ++selectionEpoch;
+                operation.scope = acpPrepareScope = acpPrepareScopeKey();
+                if (operation.settings.length() > 0) operation.origin.agentConfig.adopt(operation.draftScope, agentConfig.draftScope(), operation.settings);
+                operation.draftScope = agentConfig.draftScope();
+                operation.configEdits = operation.origin.agentConfig.edits(operation.draftScope);
+                chats = NativeChatState.prependList(chats, created);
+                if (remoteAgents != null) remoteAgents.adoptChat(chatID);
+                renderChat(); prepareACPAgent(operation);
+            });
+        } else prepareACPAgent(operation);
+    }
+
+    private void prepareACPAgent(ACPPreparation operation) {
+        JSONObject body = new JSONObject();
+        if (operation.settings.length() > 0) NativeChatState.put(body, "config_options", NativeChatState.copy(operation.settings));
+        acpPreparationAPI(operation, "/chats/" + Uri.encode(chatID) + "/agent", body, value -> {
+            if (!(value instanceof JSONObject state) || !"ready".equals(state.optString("status")) || !state.optBoolean("connected")) {
+                String message = value instanceof JSONObject failedState ? failedState.optString("error") : "";
+                finishACPPreparation(operation, new IOException(message.isEmpty() ? ui.t("Could not load agent commands. Please retry.") : message)); return;
+            }
+            if (operation.origin.agentConfig.edits(operation.draftScope) == operation.configEdits)
+                operation.origin.agentConfig.clearSubmitted(operation.draftScope, operation.settings);
+            NativeChatState.put(chat, "agent_state", state);
+            chats = NativeChatState.reconcileList(chats, chat);
+            finishACPPreparation(operation, null);
+        });
+    }
+
+    private void finishACPPreparation(ACPPreparation operation, Exception failure) {
+        if (operation != acpPreparation) return;
+        boolean current = acpPreparationOwnsScope(operation) && acpCanPrepareCommands();
+        acpPreparePending = false;
+        acpPreparation = current && failure != null ? operation : null;
+        if (!current) { updateComposer(); return; }
+        acpPrepareFailed = failure != null;
+        if (failure != null) goalError = failure.getMessage() == null ? failure.toString() : failure.getMessage();
+        startChat();
+        if (failure == null) { refreshPermissionsKeepingCatalog(); renderChat(); }
+        updateComposer();
+    }
+
+    private void acpPreparationAPI(ACPPreparation operation, String path, JSONObject body, java.util.function.Consumer<Object> done) {
+        final String scope = operation.scope, auth = csrf, loc = locale();
+        io.execute(() -> {
+            if (!acpPreparationOwnsScope(operation) || !acpCanPrepareCommands()) {
+                main.post(() -> finishACPPreparation(operation, new IOException(ui.t("Chat session changed. Try again.")))); return;
+            }
+            try {
+                Object value = request(operation.owner, path, body, auth, loc);
+                main.post(() -> {
+                    if (scope.equals(operation.scope) && acpPreparationOwnsScope(operation) && acpCanPrepareCommands()) done.accept(value);
+                    else finishACPPreparation(operation, new IOException(ui.t("Chat session changed. Try again.")));
+                });
+            } catch (Exception failure) {
+                main.post(() -> {
+                    if (acpPreparationOwnsScope(operation) && failure instanceof ApiFailure && ((ApiFailure) failure).status == 401) expire();
+                    finishACPPreparation(operation, failure);
+                });
+            }
+        });
     }
 
     private boolean dshPreparationEligible() {
@@ -5869,6 +6069,16 @@ public final class MainActivity extends Activity {
             JSONArray commands = nativeAgentCommands();
             return commands != null && commands.length() == 0 ? ui.t("No matching agent commands") : "";
         }
+        if (NativeAgentPresentation.isACP(backend)) {
+            if (!acpCommandsSupported()) return "";
+            if (acpPreparationPending() || permissionLoading || acpNeedsPreparation() && !acpPreparationFailed() && !acpPreparationAttempted())
+                return ui.t("Loading agent commands…");
+            if (permissionFailed || acpPreparationFailed() || acpNeedsPreparation() && acpPreparationAttempted())
+                return ui.t("Could not load agent commands. Please retry.");
+            if (chatID.isEmpty() || permissionCatalog != null && Boolean.FALSE.equals(permissionCatalog.opt("commands_ready")))
+                return ui.t("Prepare this chat's Agent before using native commands.");
+            return "";
+        }
         if (nativeAgentCommands() != null) return "";
         if (permissionLoading) return ui.t("Loading agent commands…");
         if (permissionFailed) return ui.t("Could not load agent commands. Please retry.");
@@ -6112,12 +6322,12 @@ public final class MainActivity extends Activity {
                 || chatID.isEmpty() && !projectID.isEmpty() && canCreateInProject() && (libraryMcpSupported(backend) || librarySkillsSupported()))
                 && foreground && !destroyed && !routeLoginRequired
                 && user != null && client != null && selectedAgentAvailable() && (remoteAgents == null || !remoteAgents.targeted());
-        return (!NativeAgentPresentation.supportsAgentConfig(backend) || libraryMcpSupported(backend) || librarySkillsSupported()) && foreground && !destroyed && !routeLoginRequired && user != null && client != null
+        return (!NativeAgentPresentation.supportsAgentConfig(backend) || libraryMcpSupported(backend) || librarySkillsSupported() || acpCommandsSupported()) && foreground && !destroyed && !routeLoginRequired && user != null && client != null
                 && !projectID.isEmpty() && (writable() || canUseLibraryMcps()) && selectedAgentAvailable();
     }
 
     private void ensurePermissions() {
-        if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared) return;
+        if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared || acpPreparationPending()) return;
         if (!permissionReadScope.isEmpty() && !permissionReadScope.equals(permissionScope())) invalidatePermissions();
         if (!canReadPermissions()) { suspendPermissionReads(); return; }
         // 失败后的自动重试由有界定时器负责，不因普通渲染或不可用模式反复请求。
@@ -6126,7 +6336,7 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshPermissionsKeepingCatalog() {
-        if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared) return;
+        if (dshPreparationPending() || dshPreparation != null && dshPreparation.prepared || acpPreparationPending()) return;
         if (!permissionReadScope.isEmpty() && !permissionReadScope.equals(permissionScope())) invalidatePermissions();
         if (!canReadPermissions()) { suspendPermissionReads(); return; }
         cancelPermissionRead();
@@ -6135,6 +6345,22 @@ public final class MainActivity extends Activity {
     }
 
     private void syncDSHPermissionsForTransition(JSONObject previous, JSONObject next) {
+        if (NativeAgentPresentation.isACP(backend)) {
+            boolean sameChat = previous != null && next != null && !next.optString("id").isEmpty()
+                    && next.optString("id").equals(previous.optString("id"));
+            JSONObject prevState = previous == null ? null : previous.optJSONObject("agent_state");
+            JSONObject nextState = next == null ? null : next.optJSONObject("agent_state");
+            String prevRev = prevState == null ? "" : prevState.optString("commands_revision");
+            String nextRev = nextState == null ? "" : nextState.optString("commands_revision");
+            String prevStatus = prevState == null ? "" : prevState.optString("status");
+            String nextStatus = nextState == null ? "" : nextState.optString("status");
+            if (sameChat && (!prevRev.equals(nextRev) || !prevStatus.equals(nextStatus))) {
+                refreshPermissionsKeepingCatalog();
+            } else {
+                ensurePermissions();
+            }
+            return;
+        }
         if (!"deepseek-harness".equals(backend)) { ensurePermissions(); return; }
         boolean sameChat = previous != null && next != null && !next.optString("id").isEmpty()
                 && next.optString("id").equals(previous.optString("id"));
@@ -7310,7 +7536,7 @@ public final class MainActivity extends Activity {
             if (operation != null) stopCommandOperation(operation);
             return;
         }
-        if (dshPreparationPending()) return;
+        if (dshPreparationPending() || acpPreparationPending()) return;
         JSONObject activeTurn = NativeChatState.runningTurn(chat);
         if (!writable()) {
             if (activeTurn != null) stopResponse(activeTurn);
@@ -7370,7 +7596,7 @@ public final class MainActivity extends Activity {
             loadPermissions();
             return;
         }
-        NativeGoalCommand command = "deepseek-harness".equals(backend) ? null : NativeGoalCommand.parse(submitted.text);
+        NativeGoalCommand command = "deepseek-harness".equals(backend) || NativeAgentPresentation.isACP(backend) ? null : NativeGoalCommand.parse(submitted.text);
         NativeSlashCommand.Input slash = NativeSlashCommand.parse(submitted.text);
         if (slash == null && !NativeSlashCommand.supportsSteer(submitted.text)) {
             goalError = ui.t("No matching agent commands"); updateComposer(); return;
@@ -7892,7 +8118,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canAddAttachments() {
-        return !dshPreparationPending() && writable() && !busy && !(delivering() && editingQueue)
+        return !dshPreparationPending() && !acpPreparationPending() && writable() && !busy && !(delivering() && editingQueue)
                 && selectedAgentControl("media")
                 && (remoteAgents == null || !remoteAgents.busy() && !remoteAgents.targeted());
     }

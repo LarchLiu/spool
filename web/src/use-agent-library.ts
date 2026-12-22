@@ -20,6 +20,7 @@ export function useAgentLibrary(
   backend: Backend,
   enabled: boolean,
   paused = false,
+  refreshKey?: string,
 ) {
   const [state, setState] = useState<{
     key: string;
@@ -53,7 +54,7 @@ export function useAgentLibrary(
           setState({ key, loading: false, error: agentLibraryError(error, backend) });
       });
     return () => controller.abort();
-  }, [key, projectID, chatID, backend, enabled, revision, paused]);
+  }, [key, projectID, chatID, backend, enabled, revision, paused, refreshKey]);
   return {
     catalog: enabled && state.key === key ? state.catalog : undefined,
     loading: enabled && !paused && state.key === key && state.loading,

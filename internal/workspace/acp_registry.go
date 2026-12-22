@@ -72,7 +72,7 @@ func (r *Registry) refreshACP(ctx context.Context, info AgentInfo) error {
 				info.Version = chatmodel.Clip(initialized.AgentInfo.Version, 240)
 				info.DiscoveryState = "initialized"
 				info.LastSuccessAt = time.Now().UnixMilli()
-				info.Capabilities = &chatmodel.AgentCapabilities{HistoryBind: true, Media: initialized.AgentCapabilities.PromptCapabilities.Image, MCP: initialized.AgentCapabilities.MCPCapabilities.HTTP, LibraryMCP: initialized.AgentCapabilities.MCPCapabilities.HTTP, LibraryStdio: true, LibrarySSE: initialized.AgentCapabilities.MCPCapabilities.SSE, LibrarySkills: initialized.AgentCapabilities.MCPCapabilities.HTTP, Rename: initialized.AgentCapabilities.SessionCapabilities.Title != nil, Fork: initialized.AgentCapabilities.SessionCapabilities.UnstableFork != nil && initialized.AgentCapabilities.LoadSession}
+				info.Capabilities = &chatmodel.AgentCapabilities{HistoryBind: true, Commands: true, Media: initialized.AgentCapabilities.PromptCapabilities.Image, MCP: initialized.AgentCapabilities.MCPCapabilities.HTTP, LibraryMCP: initialized.AgentCapabilities.MCPCapabilities.HTTP, LibraryStdio: true, LibrarySSE: initialized.AgentCapabilities.MCPCapabilities.SSE, LibrarySkills: initialized.AgentCapabilities.MCPCapabilities.HTTP, Rename: initialized.AgentCapabilities.SessionCapabilities.Title != nil, Fork: initialized.AgentCapabilities.SessionCapabilities.UnstableFork != nil && initialized.AgentCapabilities.LoadSession}
 				info.Capabilities.ForkFromReply = info.Capabilities.Fork && agent.AntigravityReplyForkSupported(initialized.AgentInfo.Version)
 			} else if ctx.Err() != nil {
 				return ctx.Err()

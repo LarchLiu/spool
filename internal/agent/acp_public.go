@@ -30,7 +30,7 @@ func AntigravityProfile(executable string) ACPProfile {
 			}
 		}
 	}
-	return ACPProfile{Backend: chatmodel.BackendAntigravity, Executable: executable, Args: []string{"acp", "--disable-telemetry", "--process-per-session"}, Revision: "antigravity-acp-v1", AllowResume: true, AllowLoad: true, trustedProcessGroup: true}
+	return ACPProfile{Backend: chatmodel.BackendAntigravity, Executable: executable, Args: []string{"acp", "--disable-telemetry", "--process-per-session"}, Revision: "antigravity-acp-v1", AllowResume: true, AllowLoad: true, AllowCommands: true, trustedProcessGroup: true}
 }
 
 // IsACPAuthenticationError 只检查标准结构化错误码，不匹配私密消息或 stderr。
@@ -210,7 +210,7 @@ func (p *acpProcess) decorateACPState(state *ACPStateSnapshot) {
 	state.Capabilities = chatmodel.AgentCapabilities{Config: config, Resume: p.profile.AllowResume && caps.SessionCapabilities.Resume != nil || p.profile.AllowLoad && caps.LoadSession, MCP: caps.MCPCapabilities.HTTP, Media: caps.PromptCapabilities.Image, LibraryMCP: caps.MCPCapabilities.HTTP,
 		LibraryStdio: p.initialized, LibrarySSE: caps.MCPCapabilities.SSE, LibrarySkills: caps.MCPCapabilities.HTTP,
 		Rename: caps.SessionCapabilities.Title != nil, Fork: caps.SessionCapabilities.UnstableFork != nil && p.profile.AllowLoad && caps.LoadSession,
-		HistoryBind: p.profile.Backend == chatmodel.BackendAntigravity}
+		HistoryBind: p.profile.Backend == chatmodel.BackendAntigravity, Commands: p.profile.AllowCommands}
 	state.Capabilities.ForkFromReply = state.Capabilities.Fork && p.profile.Backend == chatmodel.BackendAntigravity && AntigravityReplyForkSupported(p.client.InitializeResult.AgentInfo.Version)
 }
 
@@ -223,6 +223,7 @@ func PublicAgentState(snapshot *ACPStateSnapshot) *chatmodel.AgentState {
 	result.Connected = snapshot.Connected
 	result.Cleanup = snapshot.Cleanup
 	result.Capabilities = snapshot.Capabilities
+	result.CommandsRevision = ACPCommandsRevision(snapshot.AvailableCommandsKnown, snapshot.AvailableCommands)
 	result.Status = "disconnected"
 	if snapshot.Connected {
 		result.Status = "ready"

@@ -32,7 +32,7 @@ final class NativeLibraryMcps {
         java.util.Iterator<String> keys = capabilities.keys();
         while (keys.hasNext()) {
             String key = keys.next();
-            if (!"history_bind".equals(key) && !"config_catalog".equals(key) && capabilities.optBoolean(key)) return true;
+            if (!"history_bind".equals(key) && !"config_catalog".equals(key) && !"commands".equals(key) && capabilities.optBoolean(key)) return true;
         }
         return false;
     }
@@ -86,6 +86,23 @@ final class NativeLibraryMcps {
             JSONObject command = commands.optJSONObject(i);
             if (command == null || !"skill".equals(command.optString("kind")) || !"library".equals(command.optString("scope"))
                     || !command.optString("name").startsWith("library:") || command.optString("name").length() <= "library:".length()) continue;
+            result.put(NativeChatState.copy(command));
+        }
+        return result;
+    }
+    static JSONArray acpNativeCommands(JSONObject permissions, boolean supported) {
+        JSONArray result = new JSONArray();
+        if (!supported || permissions == null || !"native".equals(permissions.optString("commandSource"))) return result;
+        JSONArray commands = permissions.optJSONArray("commands");
+        if (commands == null) return result;
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        for (int i = 0; i < commands.length(); i++) {
+            JSONObject command = commands.optJSONObject(i);
+            if (command == null || !"prompt".equals(command.optString("kind")) || !"native".equals(command.optString("scope"))) continue;
+            String name = command.optString("name").trim();
+            if (name.isEmpty()) continue;
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            if ("wiki".equals(lower) || "mcps".equals(lower) || "mcp".equals(lower) || lower.startsWith("library:") || !seen.add(lower)) continue;
             result.put(NativeChatState.copy(command));
         }
         return result;

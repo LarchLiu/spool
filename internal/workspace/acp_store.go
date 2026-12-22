@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS acp_generations(chat_id TEXT NOT NULL REFERENCES sess
 CREATE TABLE IF NOT EXISTS acp_turn_metadata(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,id TEXT NOT NULL,started_at INTEGER NOT NULL,status TEXT NOT NULL,finished_at INTEGER NOT NULL DEFAULT 0,model TEXT NOT NULL DEFAULT '',reasoning_effort TEXT NOT NULL DEFAULT '',PRIMARY KEY(chat_id,id));
 CREATE TABLE IF NOT EXISTS acp_approval_actions(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,generation TEXT NOT NULL,approval_id TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,summary TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(chat_id,approval_id));
 CREATE TABLE IF NOT EXISTS acp_config_scope(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,fingerprint TEXT NOT NULL,generation TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS acp_chat_commands(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,known INTEGER NOT NULL DEFAULT 0,commands TEXT NOT NULL DEFAULT '[]',updated_at INTEGER NOT NULL DEFAULT 0,root_id TEXT NOT NULL DEFAULT '',generation TEXT NOT NULL DEFAULT '',revision INTEGER NOT NULL DEFAULT 0);
 DROP TABLE IF EXISTS acp_entities;
 DROP TABLE IF EXISTS acp_turns;
 INSERT OR REPLACE INTO meta(key,value) VALUES('acp_schema_version','2');
@@ -421,12 +422,107 @@ func acpMetadataState(state *chatmodel.AgentState, backend chatmodel.Backend) *c
 	copy := *state
 	copy.PendingApproval = nil
 	copy.Capabilities.HistoryBind = backend == chatmodel.BackendAntigravity
+	copy.Capabilities.Commands = backend == chatmodel.BackendAntigravity
 	if backend != chatmodel.BackendAntigravity {
 		copy.Capabilities.Fork = false
 		copy.Capabilities.ForkFromReply = false
 	}
 	return &copy
 }
+
+func migrateACPCommandsSchema(db *sql.DB) error {
+	return execInTransaction(db, func(tx *sql.Tx) error {
+		for _, column := range []struct{ name, definition string }{
+			{"root_id", "TEXT NOT NULL DEFAULT ''"},
+			{"generation", "TEXT NOT NULL DEFAULT ''"},
+			{"revision", "INTEGER NOT NULL DEFAULT 0"},
+		} {
+			var exists bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('acp_chat_commands') WHERE name=?)`, column.name).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				if _, err := tx.Exec(`ALTER TABLE acp_chat_commands ADD COLUMN ` + column.name + ` ` + column.definition); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// 命令目录只接受 observer 的有序快照；同一来源的迟到版本不能覆盖新目录。
+func saveACPCommandsTx(tx *sql.Tx, chatID, root, generation string, revision uint64, known bool, commands []chatmodel.SlashCommand) error {
+	if commands == nil {
+		commands = []chatmodel.SlashCommand{}
+	}
+	raw, err := json.Marshal(commands)
+	if err != nil {
+		return err
+	}
+	knownInt := 0
+	if known {
+		knownInt = 1
+	}
+	_, err = tx.Exec(`INSERT INTO acp_chat_commands(chat_id,known,commands,updated_at,root_id,generation,revision) VALUES(?,?,?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET known=excluded.known,commands=excluded.commands,updated_at=excluded.updated_at,root_id=excluded.root_id,generation=excluded.generation,revision=excluded.revision
+		WHERE acp_chat_commands.generation<>excluded.generation OR acp_chat_commands.root_id<>excluded.root_id OR acp_chat_commands.revision<=excluded.revision`,
+		chatID, knownInt, string(raw), time.Now().UnixMilli(), root, generation, revision)
+	return err
+}
+
+func (s *Store) acpCommands(chatID string) ([]chatmodel.SlashCommand, bool, error) {
+	if chatID == "" {
+		return nil, false, nil
+	}
+	var knownInt int
+	var raw string
+	err := s.db.QueryRow(`SELECT c.known,c.commands FROM acp_chat_commands c
+		JOIN acp_chat_state a ON a.chat_id=c.chat_id AND a.root_id=c.root_id AND a.generation=c.generation
+		JOIN sessions s ON s.id=c.chat_id AND s.native_session_id=c.root_id
+		WHERE c.chat_id=?`, chatID).Scan(&knownInt, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var commands []chatmodel.SlashCommand
+	if strings.TrimSpace(raw) != "" {
+		if err := json.Unmarshal([]byte(raw), &commands); err != nil {
+			return nil, false, err
+		}
+	}
+	if commands == nil {
+		commands = []chatmodel.SlashCommand{}
+	}
+	return commands, knownInt != 0, nil
+}
+
+func mergeACPSlashCommands(native []chatmodel.SlashCommand, library []chatmodel.SlashCommand) []chatmodel.SlashCommand {
+	if len(native) == 0 && len(library) == 0 {
+		return []chatmodel.SlashCommand{}
+	}
+	out := make([]chatmodel.SlashCommand, 0, len(native)+len(library))
+	seen := make(map[string]bool, len(native)+len(library))
+	for _, cmd := range native {
+		key := strings.ToLower(strings.TrimSpace(cmd.Name))
+		if key == "" || seen[key] || agent.IsReservedACPSlashCommand(cmd.Name) {
+			continue
+		}
+		seen[key] = true
+		out = append(out, cmd)
+	}
+	for _, cmd := range library {
+		key := strings.ToLower(strings.TrimSpace(cmd.Name))
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, cmd)
+	}
+	return out
+}
+
 func (s *Store) setACPState(chatID, root string, state *chatmodel.AgentState) error {
 	if root != "" && !acp.ValidSessionID(root) {
 		return errors.New("invalid ACP session identity")
@@ -451,6 +547,8 @@ func (s *Store) setACPState(chatID, root string, state *chatmodel.AgentState) er
 	if _, err = tx.Exec(`INSERT INTO acp_chat_state(chat_id,root_id,body) VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET root_id=CASE WHEN excluded.root_id='' THEN root_id ELSE excluded.root_id END,body=excluded.body`, chatID, root, string(body)); err != nil {
 		return err
 	}
+	// Prepare／配置操作返回的快照可能落后于已提交的 observer 更新。
+	// 命令目录的唯一写入来源是 saveACPEvent，handler 只保存公共状态。
 	if state.Connected && state.Status == "ready" {
 		var generation string
 		if err = tx.QueryRow(`SELECT generation FROM acp_chat_state WHERE chat_id=?`, chatID).Scan(&generation); err != nil {
@@ -514,8 +612,8 @@ func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 		return err
 	}
 	defer tx.Rollback()
-	var generation, previous string
-	err = tx.QueryRow(`SELECT generation,body FROM acp_chat_state WHERE chat_id=?`, chat.ID).Scan(&generation, &previous)
+	var generation, root, previous string
+	err = tx.QueryRow(`SELECT generation,root_id,body FROM acp_chat_state WHERE chat_id=?`, chat.ID).Scan(&generation, &root, &previous)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -528,6 +626,14 @@ func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 			return errACPGeneration
 		}
 		if _, err = tx.Exec(`INSERT INTO acp_generations VALUES(?,?)`, chat.ID, observed.Generation); err != nil {
+			return err
+		}
+	} else if root != "" && root != observed.RootSessionID {
+		// 同一连接的根身份固定，不能借更换 root 绕过旧代事件围栏。
+		return errACPGeneration
+	}
+	if generation != observed.Generation || root != observed.RootSessionID {
+		if err = saveACPCommandsTx(tx, chat.ID, observed.RootSessionID, observed.Generation, 0, false, nil); err != nil {
 			return err
 		}
 	}
@@ -556,6 +662,12 @@ func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 	if observed.SessionID == observed.RootSessionID && observed.State != nil {
 		if err = recordACPConfigScope(tx, chat.ID, fingerprint, observed.Generation, state); err != nil {
 			return err
+		}
+		if chat.Backend == chatmodel.BackendAntigravity {
+			if err = saveACPCommandsTx(tx, chat.ID, observed.RootSessionID, observed.Generation, observed.State.Revision,
+				observed.State.AvailableCommandsKnown, agent.ProjectACPAvailableCommands(observed.State.AvailableCommands)); err != nil {
+				return err
+			}
 		}
 	}
 	model, effort := acpLegacyChoices(state)

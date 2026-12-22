@@ -378,11 +378,32 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 			if features {
 				update(map[string]any{"sessionUpdate": "session_info_update", "title": "Initial title"})
 			}
+			var advertisedCommands []any
+			if raw := os.Getenv("SPOOL_TEST_ACP_COMMANDS"); raw != "" {
+				_ = json.Unmarshal([]byte(raw), &advertisedCommands)
+			}
+			sendCommands := func() {
+				if os.Getenv("SPOOL_TEST_ACP_COMMANDS") != "" {
+					if advertisedCommands == nil {
+						advertisedCommands = []any{}
+					}
+					update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": advertisedCommands})
+				}
+			}
+			if os.Getenv("SPOOL_TEST_ACP_COMMANDS_AFTER_RESPONSE") != "1" {
+				sendCommands()
+			}
 			if subagents && os.Getenv("SPOOL_TEST_ACP_INITIAL_SUBAGENT") == "1" {
 				update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": "initial-child", "state": map[string]any{"state": "idle"}})
 				text("initial background")
 			}
 			response(id, map[string]any{"sessionId": session, "configOptions": config()})
+			if os.Getenv("SPOOL_TEST_ACP_COMMANDS_AFTER_RESPONSE") == "1" {
+				go func() {
+					time.Sleep(25 * time.Millisecond)
+					sendCommands()
+				}()
+			}
 			if os.Getenv("SPOOL_TEST_ACP_CONFIG_UPDATE") == "1" {
 				update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{
 					map[string]any{"type": "select", "id": "model", "name": "Model", "category": "model", "currentValue": "latest-model", "options": []any{map[string]any{"value": "latest-model", "name": "Latest"}}},

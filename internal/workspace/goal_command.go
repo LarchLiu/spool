@@ -34,6 +34,10 @@ func (a *App) goalCommandResponse(w http.ResponseWriter, r *http.Request, chat c
 		apiError(w, http.StatusConflict, "Use the native DSH command endpoint for goal controls")
 		return
 	}
+	if chat.Backend.IsACP() {
+		apiError(w, http.StatusConflict, "ACP chats do not use the local goal control endpoint")
+		return
+	}
 	var input struct {
 		Action string `json:"action"`
 	}

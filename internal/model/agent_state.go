@@ -49,14 +49,15 @@ type AgentConfigChoice struct {
 
 // AgentState 属于聊天，空的选项快照必须清除客户端的旧配置。
 type AgentState struct {
-	NativeSessionID string              `json:"-"` // host-only binding; never exposed to clients
-	Status          string              `json:"status"`
-	Connected       bool                `json:"connected"`
-	Cleanup         string              `json:"cleanup,omitempty"`
-	Capabilities    AgentCapabilities   `json:"capabilities"`
-	ConfigOptions   []AgentConfigOption `json:"config_options"`
-	Error           string              `json:"error,omitempty"`
-	PendingApproval *ApprovalRequest    `json:"pending_approval,omitempty"`
+	NativeSessionID  string              `json:"-"` // host-only binding; never exposed to clients
+	Status           string              `json:"status"`
+	Connected        bool                `json:"connected"`
+	Cleanup          string              `json:"cleanup,omitempty"`
+	Capabilities     AgentCapabilities   `json:"capabilities"`
+	ConfigOptions    []AgentConfigOption `json:"config_options"`
+	CommandsRevision string              `json:"commands_revision,omitempty"`
+	Error            string              `json:"error,omitempty"`
+	PendingApproval  *ApprovalRequest    `json:"pending_approval,omitempty"`
 }
 
 // AgentConfigSettings 保留 false；客户端仅在实际使用配置时发送该字段。

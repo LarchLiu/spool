@@ -21,7 +21,7 @@ export function agentName(backend: string, displayName?: string): string {
 }
 function hasNegotiatedCapabilities(capabilities?: AgentCapabilities): boolean {
   if (!capabilities) return false;
-  return Object.entries(capabilities).some(([key, value]) => key !== "history_bind" && key !== "config_catalog" && value === true);
+  return Object.entries(capabilities).some(([key, value]) => key !== "history_bind" && key !== "config_catalog" && key !== "commands" && value === true);
 }
 export function effectiveAgentCapabilities(
   state?: AgentState,

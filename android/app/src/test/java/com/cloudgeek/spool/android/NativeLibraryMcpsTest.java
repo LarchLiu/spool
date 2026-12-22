@@ -100,4 +100,42 @@ public class NativeLibraryMcpsTest {
         assertEquals(1, skills.length());
         assertEquals("library:audit-1", skills.getJSONObject(0).getString("name"));
     }
+
+    @Test
+    public void acpNativeCommandsFilterReservedDeduplicateAndPreserveCapabilityFallback() throws Exception {
+        JSONObject permissions = new JSONObject()
+                .put("backend", "acp:antigravity")
+                .put("commandSource", "native")
+                .put("commands_ready", true)
+                .put("commands", new JSONArray()
+                        .put(new JSONObject().put("name", "usage").put("kind", "prompt").put("scope", "native").put("description", "Show usage"))
+                        .put(new JSONObject().put("name", "USAGE").put("kind", "prompt").put("scope", "native").put("description", "Duplicate"))
+                        .put(new JSONObject().put("name", "plan").put("kind", "prompt").put("scope", "native").put("argumentHint", "task").put("description", "Plan"))
+                        .put(new JSONObject().put("name", "goal").put("kind", "prompt").put("scope", "native").put("description", "Goal"))
+                        .put(new JSONObject().put("name", "wiki").put("kind", "prompt").put("scope", "native").put("description", "Reserved"))
+                        .put(new JSONObject().put("name", "mcps").put("kind", "prompt").put("scope", "native").put("description", "Reserved"))
+                        .put(new JSONObject().put("name", "library:audit-1").put("kind", "skill").put("scope", "library").put("description", "Skill")));
+
+        assertEquals(0, NativeLibraryMcps.acpNativeCommands(permissions, false).length());
+        assertEquals(0, NativeLibraryMcps.acpNativeCommands(new JSONObject(permissions.toString()).put("commandSource", "protocol"), true).length());
+        JSONArray nativeCommands = NativeLibraryMcps.acpNativeCommands(permissions, true);
+        assertEquals(3, nativeCommands.length());
+        assertEquals("usage", nativeCommands.getJSONObject(0).getString("name"));
+        assertEquals("plan", nativeCommands.getJSONObject(1).getString("name"));
+        assertEquals("goal", nativeCommands.getJSONObject(2).getString("name"));
+
+        java.util.List<NativeSlashCommand> parsed = NativeSlashCommand.catalog(nativeCommands);
+        assertNotNull(NativeSlashCommand.find(parsed, "usage"));
+        assertEquals("usage", NativeSlashCommand.find(parsed, "usage").name);
+
+        JSONObject discovered = new JSONObject().put("capabilities", new JSONObject().put("commands", true).put("media", true));
+        JSONObject authRequired = new JSONObject()
+                .put("status", "auth_required")
+                .put("connected", false)
+                .put("capabilities", new JSONObject().put("history_bind", true).put("commands", true));
+        JSONObject effective = NativeLibraryMcps.capabilities(authRequired, discovered);
+        assertNotNull(effective);
+        assertTrue(effective.optBoolean("media"));
+        assertTrue(effective.optBoolean("commands"));
+    }
 }

@@ -454,8 +454,10 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		return empty, errors.New("Remote task and context exceed the message limit")
 	}
 	// Refuse what could never start before a conversation is reserved for it.
-	if err := validateGoalInput(messageInput{Message: prompt, allowGoalControl: true}); err != nil {
-		return empty, err
+	if request.Backend != chatmodel.BackendDSH && !request.Backend.IsACP() {
+		if err := validateGoalInput(messageInput{Message: prompt, allowGoalControl: true}); err != nil {
+			return empty, err
+		}
 	}
 	key := federationDelegationFingerprint(request)
 	recoverOnly := isFederationRecovery(request.Operation)

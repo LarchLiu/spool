@@ -23,7 +23,7 @@ export type AgentConfigSelection = {
   // 仅本地记录本次草稿创建的聊天；目录指纹确认后才能迁移作用域。
   adoption?: { identity: string; chatID: string; catalogScope: string };
 };
-export type AgentState = { status: string; connected: boolean; cleanup?: string; capabilities?: AgentCapabilities; config_options?: AgentConfigOption[]; error?: string; pending_approval?: ApprovalRequest };
+export type AgentState = { status: string; connected: boolean; cleanup?: string; capabilities?: AgentCapabilities; config_options?: AgentConfigOption[]; error?: string; pending_approval?: ApprovalRequest; commands_revision?: string };
 export type User = NamedPerson & {
   username: string;
   admin?: boolean;

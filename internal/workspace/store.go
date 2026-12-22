@@ -250,6 +250,9 @@ func initializeStoreSchema(db *sql.DB) error {
 	}); err != nil {
 		return err
 	}
+	if err := migrateACPCommandsSchema(db); err != nil {
+		return fmt.Errorf("migrate ACP command catalog: %w", err)
+	}
 	if err := migrateAgentConfigSchema(db); err != nil {
 		return fmt.Errorf("migrate Agent configuration: %w", err)
 	}

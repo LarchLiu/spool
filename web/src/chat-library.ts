@@ -9,6 +9,7 @@ import type {
   LibraryMCPResponse,
   LibraryMCPSelection,
   LibrarySummary,
+  PermissionCatalog,
 } from "./types";
 
 export const mcpsCommand: AgentCommand = {
@@ -142,6 +143,23 @@ export function librarySkillCommands(commands: AgentCommand[] | undefined, suppo
   if (!supported) return [];
   return (commands || []).filter(command => command.kind === "skill" && command.scope === "library" &&
     command.name.startsWith("library:") && command.name.length > "library:".length);
+}
+
+const RESERVED_ACP_COMMANDS = new Set(["wiki", "mcps", "mcp"]);
+
+export function acpNativeCommands(catalog: PermissionCatalog | undefined, supported: boolean): AgentCommand[] {
+  if (!supported || catalog?.commandSource !== "native") return [];
+  const seen = new Set<string>();
+  const result: AgentCommand[] = [];
+  for (const command of catalog.commands || []) {
+    const name = command.name?.trim();
+    if (!name || command.scope !== "native" || command.kind !== "prompt") continue;
+    const lower = name.toLowerCase();
+    if (RESERVED_ACP_COMMANDS.has(lower) || lower.startsWith("library:") || seen.has(lower)) continue;
+    seen.add(lower);
+    result.push(command);
+  }
+  return result;
 }
 
 export function optionalLibraryMCPIDs(selection?: LibraryMCPSelection | null, backend?: Backend, supported = false): {

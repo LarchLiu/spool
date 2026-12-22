@@ -58,8 +58,10 @@ type SessionSnapshot struct {
 	Plans                 []Plan                       `json:"plans,omitempty"`
 	LegacyPlan            []PlanEntry                  `json:"legacyPlan,omitempty"`
 	Messages              []SessionMessageSnapshot     `json:"messages,omitempty"`
-	ConfigOptions         []ConfigOption               `json:"configOptions,omitempty"`
-	Usage                 *UsageUpdate                 `json:"usage,omitempty"`
+	ConfigOptions          []ConfigOption               `json:"configOptions,omitempty"`
+	AvailableCommands      []AvailableCommand           `json:"availableCommands,omitempty"`
+	AvailableCommandsKnown bool                         `json:"availableCommandsKnown,omitempty"`
+	Usage                  *UsageUpdate                 `json:"usage,omitempty"`
 	Meta                  json.RawMessage              `json:"_meta,omitempty"`
 	Connected             bool                         `json:"connected"`
 }
@@ -361,6 +363,9 @@ func applySessionUpdate(sessions map[string]*registrySession, id string, decoded
 		session.Usage = cloneUsage(update)
 	case *ConfigOptionUpdate:
 		session.ConfigOptions = cloneConfigOptions(update.ConfigOptions)
+	case *AvailableCommandsUpdate:
+		session.AvailableCommands = cloneAvailableCommands(update.AvailableCommands)
+		session.AvailableCommandsKnown = true
 	case *ToolCall:
 		// 工具事件不授予控制权，也不投影到快照。
 	default:
@@ -872,6 +877,7 @@ func cloneSnapshot(source *registrySession) SessionSnapshot {
 	snapshot.Capabilities = cloneCapabilities(source.Capabilities)
 	snapshot.State = cloneState(source.State)
 	snapshot.ConfigOptions = cloneConfigOptions(source.ConfigOptions)
+	snapshot.AvailableCommands = cloneAvailableCommands(source.AvailableCommands)
 	snapshot.LegacyPlan = clonePlanEntries(source.LegacyPlan)
 	snapshot.Usage = cloneUsage(source.Usage)
 	snapshot.Meta = bytes.Clone(source.Meta)
@@ -1040,4 +1046,21 @@ func cloneUsage(value *UsageUpdate) *UsageUpdate {
 		clone.Cost = &cost
 	}
 	return &clone
+}
+
+func cloneAvailableCommands(value []AvailableCommand) []AvailableCommand {
+	if value == nil {
+		return nil
+	}
+	clone := make([]AvailableCommand, len(value))
+	for i, command := range value {
+		clone[i] = command
+		clone[i].Meta = bytes.Clone(command.Meta)
+		if command.Input != nil {
+			input := *command.Input
+			input.Meta = bytes.Clone(command.Input.Meta)
+			clone[i].Input = &input
+		}
+	}
+	return clone
 }

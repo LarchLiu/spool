@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"spool/internal/builtinskills"
 	"spool/internal/library"
 	chatmodel "spool/internal/model"
 )
@@ -41,8 +42,12 @@ func (r *ACPRunner) LibrarySkillDirectory(chat, id, revision string) (string, er
 
 // 只传目录元信息和按需加载路由，不预拼 SKILL.md／脚本／资源正文。
 func acpLibraryPrompt(request AgentRequest) (string, error) {
+	prompt, err := builtinskills.Expand(request.Prompt)
+	if err != nil {
+		return "", err
+	}
 	if len(request.Library.Skills) == 0 {
-		return request.Prompt, nil
+		return prompt, nil
 	}
 	if err := validateLibrarySkillRequest(request); err != nil {
 		return "", err
@@ -73,7 +78,13 @@ func acpLibraryPrompt(request AgentRequest) (string, error) {
 		command := chatmodel.ParseSlashCommand(request.Prompt)
 		return prefix + "The user explicitly selected Library Skill " + id + ". Load its SKILL.md through library.skill using the revision in the catalog before applying it. User arguments:\n" + command.Arguments, nil
 	}
-	return prefix + "User message:\n" + request.Prompt, nil
+	// 原生 ACP slash 命令必须保留前导 / 原文发送，不能被 Library Skills 头部包装破坏解析。
+	if request.ACPNativeCommand != "" {
+		if command := chatmodel.ParseSlashCommand(request.Prompt); command != nil && strings.EqualFold(command.Name, request.ACPNativeCommand) {
+			return request.Prompt, nil
+		}
+	}
+	return prefix + "User message:\n" + prompt, nil
 }
 
 const (

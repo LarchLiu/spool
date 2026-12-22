@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"spool/internal/builtinskills"
 	"spool/internal/library"
 	chatmodel "spool/internal/model"
 	"spool/internal/netproxy"
@@ -33,6 +34,7 @@ type ACPProfile struct {
 	// 恢复是可信 profile 的策略，仍须通过当前 Agent 的能力门控。
 	AllowResume         bool
 	AllowLoad           bool
+	AllowCommands       bool
 	trustedProcessGroup bool
 	// SessionConfig 仅由可信 Go 宿主配置，不接收公共请求中的任意配置。
 	SessionConfig []acp.ConfigSetting
@@ -287,9 +289,25 @@ func validateACPRequest(request AgentRequest) error {
 	}
 	if command := chatmodel.ParseSlashCommand(request.Prompt); command != nil {
 		id, err := chatmodel.ParseLibrarySkillCommand(request.Prompt)
-		if err != nil || id == "" {
+		if err != nil {
 			return errors.New("ACP agent command is unavailable; no message was sent")
 		}
+		if id == "" {
+			if strings.EqualFold(command.Name, "wiki") {
+				if request.ACPNativeCommand != "" {
+					return errors.New("ACP agent command is unavailable; no message was sent")
+				}
+				if _, err := builtinskills.Expand(request.Prompt); err != nil {
+					return err
+				}
+			} else if request.ACPNativeCommand == "" || !strings.EqualFold(request.ACPNativeCommand, command.Name) || IsReservedACPSlashCommand(command.Name) {
+				return errors.New("ACP agent command is unavailable; no message was sent")
+			}
+		} else if request.ACPNativeCommand != "" {
+			return errors.New("ACP agent command is unavailable; no message was sent")
+		}
+	} else if request.ACPNativeCommand != "" {
+		return errors.New("ACP agent command is unavailable; no message was sent")
 	}
 	if err := ValidateACPLibrary(request.Library); err != nil {
 		return err
@@ -403,7 +421,7 @@ func acpLibraryRuntimeKey(value library.Runtime) (string, error) {
 func sameACPProfile(a, b ACPProfile) bool {
 	left, _ := json.Marshal(a.SessionConfig)
 	right, _ := json.Marshal(b.SessionConfig)
-	return a.Backend == b.Backend && a.Executable == b.Executable && a.Revision == b.Revision && a.AllowResume == b.AllowResume && a.AllowLoad == b.AllowLoad && a.trustedProcessGroup == b.trustedProcessGroup && slices.Equal(a.Args, b.Args) && slices.Equal(a.Env, b.Env) && slices.Equal(a.RemoveEnv, b.RemoveEnv) && string(left) == string(right)
+	return a.Backend == b.Backend && a.Executable == b.Executable && a.Revision == b.Revision && a.AllowResume == b.AllowResume && a.AllowLoad == b.AllowLoad && a.AllowCommands == b.AllowCommands && a.trustedProcessGroup == b.trustedProcessGroup && slices.Equal(a.Args, b.Args) && slices.Equal(a.Env, b.Env) && slices.Equal(a.RemoveEnv, b.RemoveEnv) && string(left) == string(right)
 }
 
 func (r *ACPRunner) reserve(request AgentRequest, profile ACPProfile, binary string, env []string, cancel context.CancelFunc) (*acpChat, *acpProcess, error) {
@@ -765,11 +783,38 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		return result, err
 	}
 	if request.prepareOnly {
+		if profile.AllowCommands && request.acpOperation == nil {
+			if err := p.waitCommandsReady(turnCtx, acpInitialCommandsWait); err != nil {
+				return result, err
+			}
+		}
 		p.mu.Lock()
+		_ = p.refreshStateLocked()
 		result.ACPState = cloneACPState(p.state)
 		p.mu.Unlock()
 		reusable = true
 		return result, nil
+	}
+	if request.ACPNativeCommand != "" {
+		if !profile.AllowCommands {
+			reusable = true
+			return result, errors.New("ACP agent command is unavailable; no message was sent")
+		}
+		if err := p.waitCommandsReady(turnCtx, acpInitialCommandsWait); err != nil {
+			return result, err
+		}
+		snapshot, err := p.client.Registry.Snapshot(p.sessionID())
+		if err != nil {
+			return result, err
+		}
+		if !snapshot.AvailableCommandsKnown {
+			reusable = true
+			return result, errors.New("ACP agent command is unavailable; no message was sent")
+		}
+		if _, ok := FindACPAvailableCommand(snapshot.AvailableCommands, request.ACPNativeCommand); !ok {
+			reusable = true
+			return result, errors.New("ACP agent command is unavailable; no message was sent")
+		}
 	}
 	turn := newACPTurn(turnCtx, cancel, request, emit, p)
 	var boundary []acpObservedEvent

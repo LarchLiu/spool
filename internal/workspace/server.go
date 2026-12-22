@@ -1276,7 +1276,7 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 			apiError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-	} else if chat.Backend != chatmodel.BackendDSH && input.Backend != chatmodel.BackendDSH {
+	} else if chat.Backend != chatmodel.BackendDSH && input.Backend != chatmodel.BackendDSH && !chat.Backend.IsACP() && !input.Backend.IsACP() {
 		if err := validateGoalInput(input); err != nil {
 			apiError(w, 400, err.Error())
 			return
@@ -1507,7 +1507,7 @@ func (a *App) startMessageWithQueue(chat chatmodel.Session, input messageInput, 
 		if err := validateMessage(input.Message, len(input.files)); err != nil {
 			return queuedCommandAdmissionError(err)
 		}
-		if chat.Backend != chatmodel.BackendDSH {
+		if chat.Backend != chatmodel.BackendDSH && !chat.Backend.IsACP() {
 			if err := validateGoalInput(input); err != nil {
 				return queuedCommandAdmissionError(err)
 			}
@@ -1523,9 +1523,8 @@ func (a *App) startMessageWithQueue(chat chatmodel.Session, input messageInput, 
 		}
 		slash := chatmodel.ParseSlashCommand(input.Message)
 		control := command.Kind == "control" && !(command.Name == "plan" && slash.Arguments != "")
-		// DSH 排队的原生命令在 queuedSlashCommand 中已由 validateDSHInput 核验为
-		// Skill 或 /goal 长工作（Kind == "skill"），不走 Spool 本地 ParseGoalCommand。
-		if chat.Backend != chatmodel.BackendDSH {
+		// DSH 与 ACP 排队的原生命令不走 Spool 本地 ParseGoalCommand。
+		if chat.Backend != chatmodel.BackendDSH && !chat.Backend.IsACP() {
 			if goal, _ := chatmodel.ParseGoalCommand(input.Message); goal != nil {
 				control = goal.Action != "set"
 			}
@@ -1553,7 +1552,7 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	if err := validateMCPSelection(input.MCPServers); err != nil {
 		return err
 	}
-	if chat.Backend != chatmodel.BackendDSH {
+	if chat.Backend != chatmodel.BackendDSH && !chat.Backend.IsACP() {
 		if err := validateGoalInput(input); err != nil {
 			return err
 		}
@@ -1681,13 +1680,13 @@ func (a *App) seedLiveTurn(chat chatmodel.Session, turn chatmodel.Turn) chatmode
 
 // runTurn is the synchronous core used by process lifecycle tests and local callers.
 func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.AgentEvent) error, options ...chatmodel.CodexOptions) (agent.AgentResult, error) {
-	isDSH := false
+	skipLocalGoal := false
 	if a.store != nil {
-		if meta, ok := a.store.getSession(id); ok && meta.Backend == chatmodel.BackendDSH {
-			isDSH = true
+		if meta, ok := a.store.getSession(id); ok && (meta.Backend == chatmodel.BackendDSH || meta.Backend.IsACP()) {
+			skipLocalGoal = true
 		}
 	}
-	if !isDSH {
+	if !skipLocalGoal {
 		if err := validateGoalInput(messageInput{Message: prompt}); err != nil {
 			return agent.AgentResult{}, err
 		}

@@ -36,6 +36,8 @@ type acpProcess struct {
 	replaying          bool
 	pendingConfig      []acpPendingConfig
 	pendingConfigBytes int
+	commandsReady      chan struct{}
+	commandsOnce       sync.Once
 }
 
 type acpPendingConfig struct {
@@ -54,7 +56,7 @@ func startACPProcessProtected(profile ACPProfile, binary, directory string, env 
 
 func startACPProcessWithLibrary(profile ACPProfile, binary, directory string, env []string, protected []string, value *agentLibrary, cleanup func(), observers ...*acpObserver) (*acpProcess, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &acpProcess{ctx: ctx, cancel: cancel, done: make(chan struct{}), profile: profile, protected: protected, library: value, libraryCleanup: cleanup}
+	p := &acpProcess{ctx: ctx, cancel: cancel, done: make(chan struct{}), commandsReady: make(chan struct{}), profile: profile, protected: protected, library: value, libraryCleanup: cleanup}
 	if len(observers) != 0 && observers[0] != nil {
 		p.observer = observers[0]
 		p.observer.p = p
@@ -148,6 +150,50 @@ func startACPProcessWithLibrary(profile ACPProfile, binary, directory string, en
 
 func (p *acpProcess) sessionID() string { p.mu.Lock(); defer p.mu.Unlock(); return p.session.SessionID }
 
+func (p *acpProcess) markCommandsReady() {
+	if p.commandsReady != nil {
+		p.commandsOnce.Do(func() { close(p.commandsReady) })
+	}
+}
+
+func (p *acpProcess) commandsKnown() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.state != nil && p.state.AvailableCommandsKnown
+}
+
+func (p *acpProcess) waitCommandsReady(ctx context.Context, timeout time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if timeout > 0 && !p.commandsKnown() && p.commandsReady != nil {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-p.commandsReady:
+		case <-ctx.Done():
+		case <-p.connection.Done():
+		case <-timer.C:
+		}
+	}
+	// 广告、超时与取消可以同时就绪；不能将 select 选中的非取消分支当作成功。
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-p.connection.Done():
+		if err := p.connection.Err(); err != nil {
+			return err
+		}
+		return errors.New("ACP connection closed")
+	default:
+	}
+	if p.ctx != nil {
+		return p.ctx.Err()
+	}
+	return nil
+}
+
 func (p *acpProcess) bindSession(session acp.NewSessionResult) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -170,6 +216,9 @@ func (p *acpProcess) bindSession(session acp.NewSessionResult) error {
 		}
 		p.state = acpStateFromSnapshot(snapshot, p.protectedValues())
 		p.decorateACPState(p.state)
+		if snapshot.AvailableCommandsKnown {
+			p.markCommandsReady()
+		}
 		if raw, err := rawACPConfigOptions(snapshot.ConfigOptions); err != nil {
 			return err
 		} else if raw != nil {
@@ -199,7 +248,7 @@ func (p *acpProcess) notification(ctx context.Context, request acp.Request) erro
 	}
 	metadata := false
 	switch kind.Kind {
-	case "plan", "plan_update", "plan_removed", "usage_update", "session_info_update":
+	case "plan", "plan_update", "plan_removed", "usage_update", "session_info_update", "available_commands_update":
 		metadata = true
 	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "config_option_update":
 	case "":

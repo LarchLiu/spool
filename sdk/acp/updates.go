@@ -171,6 +171,21 @@ type ConfigOptionUpdate struct {
 	ConfigOptions []ConfigOption  `json:"configOptions"`
 	Meta          json.RawMessage `json:"_meta,omitempty"`
 }
+type AvailableCommandInput struct {
+	Hint string          `json:"hint"`
+	Meta json.RawMessage `json:"_meta,omitempty"`
+}
+type AvailableCommand struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description"`
+	Input       *AvailableCommandInput `json:"input,omitempty"`
+	Meta        json.RawMessage        `json:"_meta,omitempty"`
+}
+type AvailableCommandsUpdate struct {
+	SessionUpdate     string             `json:"sessionUpdate"`
+	AvailableCommands []AvailableCommand `json:"availableCommands"`
+	Meta              json.RawMessage    `json:"_meta,omitempty"`
+}
 
 // DecodeUpdate 保留未知变体；调用方不应从 UnknownUpdate 推断权限或完成状态。
 type UnknownUpdate struct {
@@ -209,6 +224,8 @@ func DecodeUpdate(raw json.RawMessage) (any, error) {
 		v = &UsageUpdate{}
 	case "config_option_update":
 		v = &ConfigOptionUpdate{}
+	case "available_commands_update":
+		v = &AvailableCommandsUpdate{}
 	default:
 		return UnknownUpdate{header.Kind, bytes.Clone(raw)}, nil
 	}
@@ -236,10 +253,22 @@ func DecodeUpdate(raw json.RawMessage) (any, error) {
 		required = []string{"used", "size"}
 	case "config_option_update":
 		required = []string{"configOptions"}
+	case "available_commands_update":
+		required = []string{"availableCommands"}
 	}
 	for _, k := range required {
 		if b, ok := fields[k]; !ok || bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
 			return nil, errors.New("ACP update is missing a required field")
+		}
+	}
+	if u, ok := v.(*AvailableCommandsUpdate); ok {
+		if u.AvailableCommands == nil {
+			u.AvailableCommands = []AvailableCommand{}
+		}
+		for _, command := range u.AvailableCommands {
+			if command.Name == "" {
+				return nil, errors.New("invalid ACP available command")
+			}
 		}
 	}
 	if p, ok := v.(*PlanUpdate); ok {
