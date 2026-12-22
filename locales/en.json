@@ -2204,7 +2204,6 @@
   "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.": "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.",
   "Goal editing requires a replacement objective.": "Goal editing requires a replacement objective.",
   "Invalid native control command": "Invalid native control command",
-  "Goal cleared.": "Goal cleared.",
   "Goal completed.": "Goal completed.",
   "Goal paused.": "Goal paused.",
   "Goal is blocked.": "Goal is blocked.",

@@ -292,7 +292,7 @@ func TestDSHLibraryValidationMatrix(t *testing.T) {
 	}
 	if err := app.validateDSHInput(chat, messageInput{
 		Message: "/library:" + invocableSkill.ID,
-		files:   []uploadedAttachment{{Name: "a.txt"}},
+		files:   []uploadedAttachment{{Attachment: chatmodel.Attachment{Name: "a.txt"}}},
 	}, chatmodel.CodexOptions{}); err == nil {
 		t.Fatal("expected /library:<id> with attachments to be rejected")
 	}

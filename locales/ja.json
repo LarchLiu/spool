@@ -2204,7 +2204,6 @@
   "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.": "DSH の目標は現在、表示・解除・一時停止に対応しています。モデル作業の作成・編集・再開はまだ利用できません。",
   "Goal editing requires a replacement objective.": "目標を編集するには新しい目標内容を指定してください。",
   "Invalid native control command": "無効なネイティブ制御コマンドです",
-  "Goal cleared.": "目標を解除しました。",
   "Goal completed.": "目標が完了しました。",
   "Goal paused.": "目標を一時停止しました。",
   "Goal is blocked.": "目標がブロックされました。",

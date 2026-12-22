@@ -157,7 +157,8 @@ func antigravityProfileRevisionMatches(profile agent.ACPProfile, directory, revi
 		AllowCommands *bool `json:",omitempty"`
 		SessionConfig any
 	}{profile.Backend, profile.Executable, profile.Args, profile.Env, profile.RemoveEnv, "antigravity-acp-v1", true, true, nil, nil}
-	for _, commands := range []*bool{nil, new(bool), new(true)} {
+	allowCommandsTrue := true
+	for _, commands := range []*bool{nil, new(bool), &allowCommandsTrue} {
 		legacy.AllowCommands = commands
 		body, marshalErr := json.Marshal(struct {
 			Profile any

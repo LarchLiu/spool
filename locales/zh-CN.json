@@ -2204,7 +2204,6 @@
   "DSH goal currently supports viewing, clear, and pause. Creating, editing, or resuming model work is unavailable.": "DSH 目标目前支持查看、清除和暂停。创建、编辑或恢复模型工作尚不可用。",
   "Goal editing requires a replacement objective.": "编辑目标需要提供新的目标内容。",
   "Invalid native control command": "无效的原生控制命令",
-  "Goal cleared.": "目标已清除。",
   "Goal completed.": "目标已完成。",
   "Goal paused.": "目标已暂停。",
   "Goal is blocked.": "目标已受阻。",

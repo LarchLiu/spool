@@ -282,8 +282,8 @@ func TestDSHPlanRunAttachmentEncodingSteerAndCleanup(t *testing.T) {
 		q := dshMetadataRequest(f.f)
 		q.TurnID = "turn-plan-1"
 		q.Prompt = "/plan check image and notes"
-		imgAtt := chatmodel.AgentAttachment{Name: "diagram.png", Path: imgPath, MediaType: "image/png", Size: len(pngBytes)}
-		txtAtt := chatmodel.AgentAttachment{Name: "notes.txt", Path: txtPath, MediaType: "text/plain", Size: len(txtBytes)}
+		imgAtt := chatmodel.AgentAttachment{Attachment: chatmodel.Attachment{Name: "diagram.png", MediaType: "image/png", Size: len(pngBytes)}, Path: imgPath}
+		txtAtt := chatmodel.AgentAttachment{Attachment: chatmodel.Attachment{Name: "notes.txt", MediaType: "text/plain", Size: len(txtBytes)}, Path: txtPath}
 		q.Files = []chatmodel.AgentAttachment{imgAtt, txtAtt}
 		q.Attachments = []chatmodel.AgentAttachment{imgAtt}
 
@@ -557,7 +557,7 @@ func TestDSHPlanRunAttachmentEncodingSteerAndCleanup(t *testing.T) {
 			if err := os.WriteFile(p, pngBytes, 0600); err != nil {
 				t.Fatal(err)
 			}
-			files = append(files, chatmodel.AgentAttachment{Name: name, Path: p, MediaType: "image/png", Size: len(pngBytes)})
+			files = append(files, chatmodel.AgentAttachment{Attachment: chatmodel.Attachment{Name: name, MediaType: "image/png", Size: len(pngBytes)}, Path: p})
 		}
 		r := f.f.runner(t)
 		q := dshMetadataRequest(f.f)
@@ -915,8 +915,8 @@ func TestDSHInstalledPlanWorkLifecycle(t *testing.T) {
 	if err := os.WriteFile(txtPath, txtBytes, 0600); err != nil {
 		t.Fatal(err)
 	}
-	imgAtt := chatmodel.AgentAttachment{Name: "spec.png", Path: imgPath, MediaType: "image/png", Size: len(pngBytes)}
-	txtAtt := chatmodel.AgentAttachment{Name: "spec.txt", Path: txtPath, MediaType: "text/plain", Size: len(txtBytes)}
+	imgAtt := chatmodel.AgentAttachment{Attachment: chatmodel.Attachment{Name: "spec.png", MediaType: "image/png", Size: len(pngBytes)}, Path: imgPath}
+	txtAtt := chatmodel.AgentAttachment{Attachment: chatmodel.Attachment{Name: "spec.txt", MediaType: "text/plain", Size: len(txtBytes)}, Path: txtPath}
 
 	planReq := q
 	planReq.TurnID = chatmodel.NewID()
