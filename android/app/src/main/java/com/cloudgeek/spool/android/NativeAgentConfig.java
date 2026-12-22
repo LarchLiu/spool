@@ -221,7 +221,6 @@ final class NativeAgentConfig {
         // 目标模型草稿不能继承旧历史模型的思考等级，匹配目录中的真实 current_value 仍可展示。
         JSONArray options = allOptions(modelDraft ? null : state, directory, !modelDraft);
         String model = label(ui, backend, Partition.MODEL, options, choices);
-        if (!"deepseek-harness".equals(backend)) return model;
         if (directory == null && modelDraft) model = choices.optString("model");
         for (int i = 0; i < options.length(); i++) {
             JSONObject option = options.optJSONObject(i);

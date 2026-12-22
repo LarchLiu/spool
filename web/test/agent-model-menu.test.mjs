@@ -211,6 +211,14 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
   const thinking = page.getByRole('slider', {name:'Thinking depth',exact:true});
   assert.equal(await thinking.inputValue(), '0');
   assert.equal(await thinking.getAttribute('aria-valuetext'), 'Agent default');
+  const summary = page.getByRole('button', {name:'Choose agent and model',exact:true});
+  assert.equal(await summary.getAttribute('title'), 'Cached Beta · Agent default');
+  await thinking.focus(); await page.keyboard.press('End');
+  assert.equal(await thinking.getAttribute('aria-valuetext'), 'Deep');
+  assert.equal(await summary.getAttribute('title'), 'Cached Beta · Deep');
+  assert.equal(await summary.locator('span').last().textContent(), '· Deep');
+  await page.keyboard.press('Home');
+  assert.equal(await summary.getAttribute('title'), 'Cached Beta · Agent default');
   assert.equal(await page.locator('.model-effort').getByRole('radio').count(), 0);
   assert.equal(await page.locator("#stale").textContent(), "false");
   await page.getByRole("group", {name:"Response speed",exact:true}).getByRole("radio", {name:"Fast",exact:true}).click();
@@ -237,6 +245,7 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
   await open();
   await page.evaluate(() => window.live()); await open();
   await page.getByRole("radio", {name:"Live Alpha",exact:true}).waitFor();
+  assert.equal(await summary.getAttribute('title'), 'Live Alpha · Quick');
   assert.equal(await page.getByRole("radio", {name:"Cached Alpha",exact:true}).count(), 0);
   assert.deepEqual(writes, []);
   if (process.env.SPOOL_MODEL_PREVIEW_SCREENSHOT === "1") {

@@ -174,8 +174,8 @@ export function ComposerModelPicker({
     .find((a) => a.backend === selection.backend)
     ?.catalog.models?.find((m) => m.model === selection.model) : undefined;
   const name = usesAgentConfig ? agentConfigModelLabel(props.agentConfig, t, selection.backend) : model?.displayName || selection.model || t("CLI default");
-  const effort = selection.backend === "deepseek-harness" ? agentConfigThinkingLabel(props.agentConfig, t, selection.backend)
-    : !usesAgentConfig && selection.effort ? effortLabel(selection.effort, t) : "";
+  const effort = usesAgentConfig ? agentConfigThinkingLabel(props.agentConfig, t, selection.backend)
+    : selection.effort ? effortLabel(selection.effort, t) : "";
   return (
     <div className="model-picker" data-config-backend={selection.backend} ref={root}>
       <button

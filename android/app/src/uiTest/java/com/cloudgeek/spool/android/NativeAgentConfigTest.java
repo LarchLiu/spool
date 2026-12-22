@@ -1271,6 +1271,26 @@ public class NativeAgentConfigTest {
         assertFalse(h.<NativePopover>get("agentConfigPermissionPopover").isShowing());
     }
 
+    @Test public void modelSummaryIncludesAgentThinkingChoiceAndConfirmedFallback() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        for (String backend : List.of("acp:antigravity", "acp:other")) {
+            JSONObject model = new JSONObject("{id:'model',name:'Model',type:'select',current_value:'alpha',options:[{value:'alpha',name:'Alpha'}]}");
+            JSONObject thinking = new JSONObject("{id:'thought_level',name:'Thinking',type:'select',current_value:'low',options:[{value:'low',name:'Quick'},{value:'high',name:'Deep'}]}");
+            if (!backend.equals("acp:antigravity")) {
+                model.put("category", "model"); thinking.put("category", "thought_level");
+            }
+            JSONArray options = new JSONArray().put(model).put(thinking);
+            JSONObject directory = new JSONObject().put("source", "confirmed").put("config_options", options);
+            assertEquals("Alpha · Quick", NativeAgentConfig.modelSummary(ui, backend, null, directory, new JSONObject()));
+            assertEquals("Alpha · Deep", NativeAgentConfig.modelSummary(ui, backend, null, directory, new JSONObject("{thought_level:'high'}")));
+            assertEquals("Alpha · Quick", NativeAgentConfig.modelSummary(ui, backend, null, directory, new JSONObject("{thought_level:'removed'}")));
+            directory.put("source", "candidate"); model.put("current_value", JSONObject.NULL); thinking.put("current_value", JSONObject.NULL);
+            assertEquals("Alpha · Deep", NativeAgentConfig.modelSummary(ui, backend, null, directory, new JSONObject("{model:'alpha',thought_level:'high'}")));
+            options.remove(1);
+            assertEquals("Alpha", NativeAgentConfig.modelSummary(ui, backend, null, directory, new JSONObject("{model:'alpha',thought_level:'high'}")));
+        }
+    }
+
     @Test public void realCategoryHasPriorityAndOnlyExactAgyIDsFallbackWithoutGuessing() throws Exception {
         for (String backend : new String[] {"acp:antigravity", "acp:other"}) {
             for (String id : new String[] {"model", "thought_level", "mode", "mode/other", "speed"}) {
@@ -1299,7 +1319,7 @@ public class NativeAgentConfigTest {
             assertNotSame(modelMenu, permissionMenu); assertSame(modelMenu, h.get("agentConfigModelMenu"));
             assertFalse(hasRow(permissionMenu, "Agent model")); assertFalse(hasRow(permissionMenu, "Plan permissions"));
             assertEquals(4, choices(h).length()); assertFalse(choices(h).getBoolean("actual/permission"));
-            assertEquals("Real model", h.<NativeUi.ChoiceButton>get("modelButton").label.getText().toString());
+            assertEquals("Real model · Off", h.<NativeUi.ChoiceButton>get("modelButton").label.getText().toString());
             assertEquals("Off", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
             permissionMenu = permissions(h); permissionMenu.findViewWithTag("config:mode:default").performClick();
             assertEquals("default", choices(h).getString("mode")); assertFalse(choices(h).getBoolean("actual/permission"));
