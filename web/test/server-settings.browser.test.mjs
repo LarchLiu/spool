@@ -102,12 +102,12 @@ test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用�
       return;
     }
     await open.click();
-    const dialog = page.getByRole("dialog", { name: "服务器设置", exact: true });
+    const dialog = page.getByRole("dialog", { name: /^服务器设置(?: v.+)?$/ });
     await dialog.waitFor();
     await page.getByText(`${scenario.desktop && scenario.remote ? "办公室" : "测试服务器"} · 测试账号`, { exact: true }).waitFor();
     await page.waitForFunction(
       (version) =>
-        document.querySelector(".server-version")?.textContent?.includes(version),
+        document.querySelector(".server-version-title")?.textContent?.includes(version),
       scenario.remote ? "remote-fixture" : "fixture",
     );
     assert.equal(meCalls, 1);

@@ -2380,16 +2380,6 @@ a.attachment-open {
 .image-preview-viewport:active {
   cursor: grabbing;
 }
-.image-preview-viewport:focus-visible::after,
-.markdown-mermaid-viewport[data-expanded="true"]:focus-visible::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border: 2px solid var(--color-primary);
-  box-sizing: border-box;
-  pointer-events: none;
-}
 .image-preview-viewport > img {
   position: absolute;
   top: 0;
