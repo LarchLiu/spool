@@ -34,7 +34,6 @@ import { ADBShareControl } from "./adb-share-settings";
 import { RemoteDesktopControl } from "./remote-desktop-settings";
 import {
   isDesktopChat,
-  isLocalDesktopChat,
   isMacDesktop,
   type DesktopServerStatus,
 } from "./runtime";
@@ -574,7 +573,7 @@ export function Sidebar(props: Props) {
               iconOnly
             />
           )}
-        {authenticated && !isLocalDesktopChat() && (
+        {authenticated && !isDesktopChat() && (
           <ServerSettingsControl t={t} onSettings={props.onServerSettings} />
         )}
         <ChatSettingsControl t={t} onAppearance={props.onSettings} />

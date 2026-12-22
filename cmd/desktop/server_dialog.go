@@ -38,6 +38,21 @@ func (p *panel) serverDialogDocumentAllowed(address string) bool {
 	return address == p.serverDialogURL() || p.devFrontend == nil && address == "http://mygo.localhost/servers.html"
 }
 
+// opening 与文档导航共用单调代次，私有页复用不能让旧请求通过 ABA 复核。
+func (p *panel) requestServerDialog(id string) {
+	p.serverDialogGeneration++
+	p.serverDialogID = id
+	p.serverDialogRequested = true
+}
+
+func (p *panel) serverDialogDocumentNavigating(address string) bool {
+	if !p.serverDialogDocumentAllowed(address) {
+		return false
+	}
+	p.serverDialogGeneration++
+	return true
+}
+
 func (p *panel) showServerDialog(id string) {
 	if p.quitting || p.window == nil {
 		return
@@ -57,8 +72,7 @@ func (p *panel) showServerDialog(id string) {
 	if p.serverDialogRequested {
 		p.hideServerDialog()
 	}
-	p.serverDialogID = id
-	p.serverDialogRequested = true
+	p.requestServerDialog(id)
 	p.window.Invalidate()
 	if p.serverDialog != nil {
 		_ = serverDialogChanged.EmitPage(p.serverDialog.Page(), p.serverDialogSnapshot())
@@ -114,6 +128,7 @@ window.mygo.on("spool:server-dialog-visible", value => {
 					if p.quitting || p.serverDialog != dialog {
 						return
 					}
+					p.serverDialogGeneration++
 					p.serverDialogFailed = true
 					p.serverDialogHeight = 0
 					p.window.Invalidate()
@@ -122,7 +137,7 @@ window.mygo.on("spool:server-dialog-visible", value => {
 			}
 			return
 		}
-		if p.serverDialogDocumentAllowed(e.URL) {
+		if p.serverDialog == dialog && !p.quitting && p.serverDialogDocumentNavigating(e.URL) {
 			return
 		}
 		e.PreventDefault()
@@ -133,6 +148,8 @@ window.mygo.on("spool:server-dialog-visible", value => {
 	dialog.Page().SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions { p.openChatLink(req.URL); return nil })
 	dialog.Page().OnDidNavigate(func(string) {
 		if p.serverDialog == dialog {
+			// 提交时再次失效，兼容未报告同页重载开始事件的平台。
+			p.serverDialogGeneration++
 			p.serverDialogFailed = false
 		}
 	})
@@ -162,6 +179,7 @@ func (p *panel) revealServerDialog() {
 }
 
 func (p *panel) hideServerDialog() {
+	p.serverDialogGeneration++
 	if p.serverDialog != nil {
 		_ = serverDialogVisibility.EmitPage(p.serverDialog.Page(), false)
 	}

@@ -142,3 +142,35 @@ func TestDesktopServerDialogReportsActualRelayPath(t *testing.T) {
 		t.Fatal("closed networks retained an old path", got)
 	}
 }
+
+func TestDesktopServerDialogOpeningAndReloadInvalidateDelegationTarget(t *testing.T) {
+	f := newDesktopServerDelegationFixture(t)
+	p := f.panel
+	id := p.serverDialogID
+	target, err := p.serverDelegationTarget(id)
+	if err != nil || !target.ready {
+		t.Fatal("fixture target is not ready", err)
+	}
+	generation := p.serverDialogGeneration
+	p.hideServerDialog()
+	if p.serverDialogGeneration <= generation || p.serverDialogRequested || p.serverDialogOpen {
+		t.Fatal("closing the dialog retained its opening")
+	}
+	generation = p.serverDialogGeneration
+	p.requestServerDialog(id)
+	p.serverDialogOpen = true
+	if p.serverDialogGeneration <= generation || target.current(p) == nil {
+		t.Fatal("same-server reopen reauthorized the previous opening")
+	}
+	target, err = p.serverDelegationTarget(id)
+	if err != nil || target.current(p) != nil {
+		t.Fatal("new opening did not authorize its own target", err)
+	}
+	generation = p.serverDialogGeneration
+	if p.serverDialogDocumentNavigating("https://untrusted.example.test/servers.html") || p.serverDialogGeneration != generation || target.current(p) != nil {
+		t.Fatal("a blocked external navigation changed the private opening")
+	}
+	if !p.serverDialogDocumentNavigating(p.serverDialogURL()) || p.serverDialogGeneration <= generation || target.current(p) == nil {
+		t.Fatal("reloading the same private page retained an old delegation target")
+	}
+}

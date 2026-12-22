@@ -3781,7 +3781,7 @@ function App() {
       {user && <NotificationSettings key={JSON.stringify([desktopSelection, user.id])} t={t} language={locale} />}
     </AppearanceDialog>
   );
-  const serverSettings = user && serverSettingsOpen && (
+  const serverSettings = !isDesktopChat() && user && serverSettingsOpen && (
     <ServerSettingsDialog
       key={JSON.stringify([desktopSelection, user.id])}
       serverName={desktopServerName}

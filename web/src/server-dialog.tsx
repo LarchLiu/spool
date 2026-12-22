@@ -6,6 +6,7 @@ import { defaultPreferences } from "./preferences";
 import { usePresentation } from "./use-presentation";
 import { Hint, Row, SettingsError, Toggle } from "./settings-ui";
 import { ServerDialogAutosave } from "./server-dialog-autosave";
+import { ServerDialogDelegationPreferences } from "./server-dialog-delegation-preferences";
 import { SegmentedTabs } from "./segmented-tabs";
 import { ConnectionControl } from "./connection-control";
 import { readPairingQRCode } from "./pairing-qr";
@@ -267,6 +268,8 @@ export function ServerDialog() {
   const versionKey = JSON.stringify([snapshot?.server.id, snapshot?.server.mode, snapshot?.server.address,
     snapshot?.server.direct, snapshot?.server.tailscale, snapshot?.server.relay, snapshot?.active,
     snapshot?.status === "connected" || snapshot?.status === "login"]);
+  const delegationKey = JSON.stringify([snapshot?.server.id, snapshot?.server.mode, snapshot?.server.address,
+    snapshot?.server.direct, snapshot?.server.tailscale, snapshot?.server.relay, snapshot?.server.enabled]);
   const canReadVersion = !!snapshot?.server.id && snapshot.active && (snapshot.status === "connected" || snapshot.status === "login");
   useEffect(() => {
     if (!dialogVisible || !canReadVersion || !snapshot) {
@@ -736,6 +739,15 @@ export function ServerDialog() {
                   </div>
                 )}
               </section>
+              {draft.id && snapshot?.server.id === draft.id && (
+                <ServerDialogDelegationPreferences
+                  key={JSON.stringify([delegationKey, versionEpoch])}
+                  serverID={draft.id}
+                  visible={dialogVisible}
+                  enabled={snapshot.server.enabled}
+                  t={t}
+                />
+              )}
               {draft.id && (
                 <footer className="server-dialog-footer">
                   <button

@@ -62,6 +62,7 @@ type panel struct {
 	serverNetworks         *desktopServerNetworks
 	serverDialog           *mygo.WebView
 	serverDialogID         string
+	serverDialogGeneration uint64
 	serverDialogRequested  bool
 	serverDialogOpen       bool
 	serverDialogFailed     bool

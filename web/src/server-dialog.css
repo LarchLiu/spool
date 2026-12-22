@@ -138,6 +138,12 @@
 .server-connection-information p + p {
   margin-top: 8px;
 }
+.server-dialog-delegation-preferences > p {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .server-dialog-footer {
   margin-top: 24px;
 }

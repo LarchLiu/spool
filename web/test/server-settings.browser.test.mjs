@@ -91,17 +91,15 @@ test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用�
     const sidebarToggle = page.getByRole("button", { name: "打开侧边栏", exact: true });
     if (scenario.width) await sidebarToggle.click();
     const open = page.getByRole("button", { name: "服务器设置", exact: true });
-    await open.waitFor();
     if (scenario.desktop && scenario.remote) {
-      // 模拟过渡结束并更新 selection，缓存的 /api/me 能力不应失效。
-      await page.evaluate(() => {
-        window.spoolServers = {
-          entries: [{ id: "remote-1", name: "办公室", local: false, status: "connected" }],
-          selected: "remote-1",
-          selection: "remote-1:stable",
-        };
-        window.dispatchEvent(new Event("spool:servers-changed"));
-      });
+      // Desktop 远端复用原有 native 设置入口，不再另加账号设置图标。
+      const settings = page.locator('.side-foot a[href="/__desktop/settings"]');
+      await settings.waitFor();
+      assert.equal(await settings.count(), 1);
+      assert.equal(await open.count(), 0);
+      assert.deepEqual(requests, []);
+      assert.deepEqual(errors, []);
+      return;
     }
     await open.click();
     const dialog = page.getByRole("dialog", { name: "服务器设置", exact: true });

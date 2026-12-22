@@ -41,6 +41,7 @@ test("Desktop server dialog shows only the current remote version and reloads af
       call: async method => method === "DesktopServers.Snapshot" ? window.spoolServerDialog : true,
       callWith: (method, args, { signal }) => {
         if (method === "DesktopServers.Snapshot") return Promise.resolve(window.spoolServerDialog);
+        if (method === "DesktopServers.DelegationPreferences") return Promise.resolve({ supported: false });
         if (method !== "DesktopServers.Version") return Promise.reject(new Error(`unexpected ${method}`));
         const id = args[0];
         window.versionRequests.push(id);

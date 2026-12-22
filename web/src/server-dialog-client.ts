@@ -32,6 +32,8 @@ export function serverDialogInitialSnapshot():
 type ServerDialogMethod =
   | "Snapshot"
   | "Version"
+  | "DelegationPreferences"
+  | "SaveDelegationPreferences"
   | "Ready"
   | "Save"
   | "Disconnect"
