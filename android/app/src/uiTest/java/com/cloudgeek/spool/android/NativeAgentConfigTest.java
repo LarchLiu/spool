@@ -2089,6 +2089,47 @@ public class NativeAgentConfigTest {
 
     @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
     @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void acpPrepareForwardsDraftConfigOptionsAndClearsOnReadyConnection() throws Exception {
+        for (boolean succeeds : new boolean[] {true, false}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                JSONObject option = new JSONObject("{id:'mode',name:'Permissions',category:'mode',type:'select',current_value:null,"
+                        + "options:[{value:'default',name:'Default'},{value:'allow_all',name:'Allow all'}]}");
+                JSONObject candidate = new JSONObject("{source:'candidate',scope:'acp-scope'}")
+                        .put("config_options", new JSONArray().put(option));
+                JSONObject unplugged = new JSONObject("{status:'not_prepared',connected:false,capabilities:{config:true}}")
+                        .put("config_options", new JSONArray());
+                h.<JSONObject>get("chat").put("agent_state", unplugged);
+                catalogAgent(h, true);
+                MainActivityGoalTest.ShadowClient.response = response(candidate);
+                h.io.run();
+                NativeAgentConfigController agentConfig = h.get("agentConfig");
+                List<Exception> configureResults = new ArrayList<>();
+                agentConfig.configure(new JSONObject("{mode:'allow_all'}"), NativeAgentConfig.Partition.PERMISSION, configureResults::add);
+                assertNull(configureResults.get(0));
+                assertEquals("allow_all", agentConfig.choices().getString("mode"));
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+
+                List<Exception> prepareResults = new ArrayList<>();
+                agentConfig.prepare(prepareResults::add);
+                assertTrue(agentConfig.saving());
+                JSONObject ready = new JSONObject("{status:'ready',connected:true,capabilities:{config:true}}")
+                        .put("config_options", new JSONArray().put(NativeChatState.copy(option).put("current_value", "allow_all")));
+                MainActivityGoalTest.ShadowClient.response = succeeds ? response(ready) : "{status:409,body:'{error:rejected}'}";
+                h.io.run();
+
+                assertFalse(agentConfig.saving());
+                assertEquals(succeeds, prepareResults.get(0) == null);
+                assertEquals(succeeds ? 0 : 1, agentConfig.choices().length());
+                List<String> write = MainActivityGoalTest.ShadowClient.calls.stream()
+                        .filter(call -> call.get(0).equals("POST")).findFirst().orElseThrow();
+                assertEquals("/api/chats/chat-one/agent", write.get(1));
+                assertEquals("allow_all", new JSONObject(write.get(2)).getJSONObject("config_options").getString("mode"));
+            }
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
     public void connectedThinkingDragKeepsSliderMountedDuringRemoteSave() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             JSONObject option = thinkingOption();

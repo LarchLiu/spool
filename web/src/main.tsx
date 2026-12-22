@@ -1715,6 +1715,11 @@ function App() {
   const [acpPrepareStatus, setACPPrepareStatus] = useState<{ key: string; pending: boolean; error: string; attempted: boolean;
     operation?: NonNullable<typeof acpPreparationRef.current> }>({ key: "", pending: false, error: "", attempted: false });
   const dshPrepareKey = dshPrepareBase + "\0" + chatID;
+  const manualPrepareKey = JSON.stringify([dshPrepareBase, chatID, dshExecutionPath, chat?.native_history?.source_id]);
+  const manualPrepareScope = useRef(manualPrepareKey); manualPrepareScope.current = manualPrepareKey;
+  const manualPrepareOperation = useRef<object | null>(null);
+  const [manualPrepareStatus, setManualPrepareStatus] = useState<{ key: string; operation: object } | null>(null);
+  const manualPreparing = manualPrepareStatus?.key === manualPrepareKey;
   const commandOperation = activeCommandOperation(chat?.id === chatID && chat.backend === "deepseek-harness" ? chat : null);
   const compactPending = pendingCompact?.key === dshPrepareKey ? pendingCompact : null;
   const compactBusy = chat?.backend === "deepseek-harness" && (!!compactPending || !!chat.command_operation &&
@@ -1737,9 +1742,9 @@ function App() {
       setCommandNotice({ chatID: id, project, text: t("Native command outcome is unknown.") });
     }
   }
-  const dshPreparing = dshPrepareStatus.key === dshPrepareKey && dshPrepareStatus.pending;
+  const dshPreparing = dshPrepareStatus.key === dshPrepareKey && dshPrepareStatus.pending || backend === "deepseek-harness" && manualPreparing;
   const acpPrepareKey = dshPrepareBase + "\0" + chatID;
-  const acpPreparing = acpPrepareStatus.key === acpPrepareKey && acpPrepareStatus.pending;
+  const acpPreparing = acpPrepareStatus.key === acpPrepareKey && acpPrepareStatus.pending || isACP(backend) && manualPreparing;
   const dshPrepareError = dshPrepareStatus.key === dshPrepareKey ? dshPrepareStatus.error : "";
   async function prepareNativeCommands() {
     if (!dshPrepareFrame.current.allowed || dshPreparing || posting || submission.current ||
@@ -1829,21 +1834,34 @@ function App() {
     const owner = user?.id, selectedProject = project, session = composerSession.current, selectedBackend = backend;
     if (!owner || !composerWritable || !supportsAgentConfig(backend)) return;
     const id = chatID;
-    if (!id || posting || compactBusy || acpPreparing || chat?.status === "running") return;
+    if (!id || posting || submission.current || compactBusy || dshPreparing || acpPreparing || agentConfig.saving || chat?.status === "running") return;
     if (agentConfig.selectionPending || agentConfig.staleDraft || agentConfig.invalidDraftIDs.length) return;
     const submitted = composerDrafts.current.get(draftKey);
-    const state = await api<AgentState>("/chats/" + encodeURIComponent(id) + "/agent",
-      selectedBackend === "deepseek-harness" ? optionalAgentConfigOptions(backend, agentConfig.resolveSelection(draftAgentConfig).selection) : {});
-    if (composerSession.current !== session || activeBackend.current !== selectedBackend || activeUser.current !== owner || activeID.current !== id || selection.current.project !== selectedProject) return;
-    if (selectedBackend === "deepseek-harness" && state.status === "ready" && state.connected) {
-      const cached = composerDrafts.current.get(draftKey);
-      if (cached && cached.agentConfigRevision === submitted?.agentConfigRevision)
-        updateComposerDraft(draftKey, { ...cached, agentConfigSelection: undefined });
+    const operation = {}, scope = manualPrepareKey;
+    manualPrepareOperation.current = operation;
+    setManualPrepareStatus({ key: scope, operation });
+    const current = () => manualPrepareOperation.current === operation && manualPrepareScope.current === scope &&
+      composerSession.current === session && activeBackend.current === selectedBackend && activeUser.current === owner &&
+      activeID.current === id && selection.current.project === selectedProject;
+    try {
+      const state = await api<AgentState>("/chats/" + encodeURIComponent(id) + "/agent",
+        optionalAgentConfigOptions(selectedBackend, agentConfig.resolveSelection(draftAgentConfig).selection));
+      if (!current()) return;
+      if (state.status === "ready" && state.connected) {
+        const cached = composerDrafts.current.get(draftKey);
+        if (cached && cached.agentConfigSelection !== undefined && cached.agentConfigRevision === submitted?.agentConfigRevision)
+          updateComposerDraft(draftKey, { ...cached, agentConfigSelection: undefined });
+      }
+      setChat(value => value?.id === id ? { ...value, agent_state: state } : value);
+      setChats(values => values.map(value => value.id === id ? { ...value, agent_state: state } : value));
+      if (selectedBackend === "deepseek-harness") dshCommands.retry();
+      if (isACP(selectedBackend)) agentLibrary.retry();
+    } catch (error) {
+      if (current()) throw error;
+    } finally {
+      if (manualPrepareOperation.current === operation) manualPrepareOperation.current = null;
+      setManualPrepareStatus(value => value?.operation === operation ? null : value);
     }
-    setChat(value => value?.id === id ? { ...value, agent_state: state } : value);
-    setChats(values => values.map(value => value.id === id ? { ...value, agent_state: state } : value));
-    if (selectedBackend === "deepseek-harness") dshCommands.retry();
-    if (isACP(selectedBackend)) agentLibrary.retry();
   }
   const agentComposerScope = (id: string, nativeSource = chat?.native_history?.source_id) => JSON.stringify([user?.id, serverSelection, desktopSelection, draftVersion, id,
     projects.find(value => value.id === project)?.directory_revision, nativeSource]);

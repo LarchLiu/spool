@@ -85,19 +85,25 @@ func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentReques
 	type configSetting struct {
 		acp.ConfigSetting
 		inherited bool
+		temporary bool
 	}
 	values := effectiveAgentConfigOptions(request)
 	if len(values) == 0 && request.Model == "" && request.ReasoningEffort == "" {
 		return nil, nil
 	}
 	settings := make(map[string]configSetting, len(values)+2)
+	persistExplicit := request.prepareOnly || request.PersistConfig
 	for id, raw := range values {
 		var value acp.ConfigValue
 		if json.Unmarshal(raw, &value) != nil || value.Type != "select" && value.Type != "boolean" {
 			return nil, errors.New("invalid ACP configuration value")
 		}
 		_, explicit := request.ConfigOptions[id]
-		settings[id] = configSetting{ConfigSetting: acp.ConfigSetting{ConfigID: id, Value: value}, inherited: !explicit}
+		settings[id] = configSetting{
+			ConfigSetting: acp.ConfigSetting{ConfigID: id, Value: value},
+			inherited:     !explicit,
+			temporary:     explicit && !persistExplicit,
+		}
 	}
 	snapshot, err := p.client.Registry.Snapshot(p.sessionID())
 	if err != nil {
@@ -122,7 +128,11 @@ func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentReques
 		if setting, exists := settings[id]; exists && !setting.inherited && (setting.Value.Type != "select" || setting.Value.String != category.value) {
 			return nil, errors.New("conflicting ACP configuration values")
 		}
-		settings[id] = configSetting{ConfigSetting: acp.ConfigSetting{ConfigID: id, Value: acp.SelectValue(category.value)}}
+		_, explicit := request.ConfigOptions[id]
+		settings[id] = configSetting{
+			ConfigSetting: acp.ConfigSetting{ConfigID: id, Value: acp.SelectValue(category.value)},
+			temporary:     !request.prepareOnly && !(explicit && request.PersistConfig),
+		}
 	}
 	keys := make([]string, 0, len(settings))
 	modelIDs := make(map[string]bool)
@@ -152,7 +162,7 @@ func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentReques
 	}
 	for _, id := range keys {
 		setting := settings[id]
-		if !request.prepareOnly && !setting.inherited && temporarySchema == nil {
+		if setting.temporary && temporarySchema == nil {
 			var saved acp.ConfigValue
 			raw, exists := request.ConfigDefaults[id]
 			if !exists || json.Unmarshal(raw, &saved) != nil || !sameValue(saved, setting.Value) {
@@ -183,6 +193,29 @@ func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentReques
 			if temporarySchema == nil || temporaryBaseKnown && (!existed || !before.Accepts(setting.Value)) {
 				invalid = append(invalid, id)
 			}
+		}
+	}
+	// 后续设置也能替换完整 schema；落库前必须再次核对较早应用的选择。
+	final, err := p.client.Registry.Snapshot(p.sessionID())
+	if err != nil {
+		return nil, err
+	}
+	finalOptions := make(map[string]acp.ConfigOption, len(final.ConfigOptions))
+	for _, option := range final.ConfigOptions {
+		finalOptions[option.ID] = option
+	}
+	for _, id := range keys {
+		setting := settings[id]
+		option, exists := finalOptions[id]
+		if exists && option.Accepts(setting.Value) {
+			continue
+		}
+		if !setting.inherited {
+			return nil, errors.New("ACP profile configuration is not currently available")
+		}
+		before, existed := temporarySchema[id]
+		if !slices.Contains(invalid, id) && (temporarySchema == nil || temporaryBaseKnown && (!existed || !before.Accepts(setting.Value))) {
+			invalid = append(invalid, id)
 		}
 	}
 	return invalid, nil

@@ -91,8 +91,8 @@ func TestACPInheritedConfigurationUsesSchemaAfterModelChange(t *testing.T) {
 
 func TestACPInheritedConfigurationModelOverridesReconcileSavedDependencies(t *testing.T) {
 	for _, initial := range []string{"alpha", "beta"} {
-		for _, kind := range []string{"config", "legacy", "prepare"} {
-			legacy, prepare := kind == "legacy", kind == "prepare"
+		for _, kind := range []string{"config", "persist", "legacy", "prepare", "legacy-prepare"} {
+			legacy, prepare, persist := kind == "legacy" || kind == "legacy-prepare", kind == "prepare" || kind == "legacy-prepare", kind == "persist"
 			t.Run(initial+"/"+kind, func(t *testing.T) {
 				p := stateProcess(t)
 				model := acp.ConfigOption{ID: "z-model", Name: "Model", Category: "model", Type: "select", CurrentValue: acp.SelectValue(initial), Options: &acp.SelectOptions{Values: []acp.SelectOption{{Value: "alpha", Name: "Alpha"}, {Value: "beta", Name: "Beta"}}}}
@@ -107,7 +107,7 @@ func TestACPInheritedConfigurationModelOverridesReconcileSavedDependencies(t *te
 					thought.Options = &acp.SelectOptions{Values: []acp.SelectOption{{Value: "high", Name: "High"}}}
 					return acp.SetSessionConfigOptionResult{ConfigOptions: []acp.ConfigOption{model, thought}}
 				})
-				request := AgentRequest{prepareOnly: prepare, ConfigDefaults: chatmodel.AgentConfigSettings{"z-model": json.RawMessage(`"alpha"`), "a-thought": json.RawMessage(`"low"`), "gone": json.RawMessage(`false`)}}
+				request := AgentRequest{prepareOnly: prepare, PersistConfig: persist, ConfigDefaults: chatmodel.AgentConfigSettings{"z-model": json.RawMessage(`"alpha"`), "a-thought": json.RawMessage(`"low"`), "gone": json.RawMessage(`false`)}}
 				if legacy {
 					request.Model = "beta"
 				} else {
@@ -115,16 +115,16 @@ func TestACPInheritedConfigurationModelOverridesReconcileSavedDependencies(t *te
 				}
 				invalid, err := p.applyRequestConfig(t.Context(), request)
 				var want []string
-				if prepare {
+				if prepare || persist {
 					want = []string{"a-thought", "gone"}
 				} else if initial == "alpha" {
 					want = []string{"gone"}
 				}
 				if err != nil || !slices.Equal(invalid, want) {
-					t.Fatal("临时模型删除了原模型的有效聊天设置", invalid, err)
+					t.Fatal("模型覆盖对已保存依赖项的协调结果错误", invalid, want, err)
 				}
 				if len(requests) != map[string]int{"alpha": 1, "beta": 0}[initial] {
-					t.Fatal("不兼容的继承项不应应用于临时模型", len(requests))
+					t.Fatal("不兼容的继承项不应应用于新模型", len(requests))
 				}
 			})
 		}
@@ -147,6 +147,42 @@ func TestACPInheritedConfigurationTemporarySettingPreservesSavedDependencies(t *
 	invalid, err := p.applyRequestConfig(t.Context(), AgentRequest{ConfigDefaults: chatmodel.AgentConfigSettings{"a-speed": json.RawMessage(`true`), "z-thought": json.RawMessage(`"low"`)}, ConfigOptions: chatmodel.AgentConfigSettings{"a-speed": json.RawMessage(`false`)}})
 	if err != nil || len(invalid) != 0 || len(requests) != 1 {
 		t.Fatal("非模型的临时设置删除了有效聊天依赖项", invalid, err, len(requests))
+	}
+}
+
+func TestACPConfigurationRechecksEarlierChoicesAgainstFinalSchema(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "inherited", true: "explicit"}[explicit], func(t *testing.T) {
+			p := stateProcess(t)
+			thought := acp.ConfigOption{ID: "a-thought", Name: "Thinking", Type: "select", CurrentValue: acp.SelectValue("low"), Options: &acp.SelectOptions{Values: []acp.SelectOption{{Value: "low", Name: "Low"}}}}
+			mode := acp.ConfigOption{ID: "z-mode", Name: "Mode", Type: "select", CurrentValue: acp.SelectValue("default"), Options: &acp.SelectOptions{Values: []acp.SelectOption{{Value: "default", Name: "Default"}, {Value: "review", Name: "Review"}}}}
+			if err := p.client.Registry.SetConfig("root", []acp.ConfigOption{thought, mode}); err != nil {
+				t.Fatal(err)
+			}
+			requests := configRecoveryPeer(t, p, func(string) any {
+				mode.CurrentValue = acp.SelectValue("review")
+				thought.CurrentValue = acp.SelectValue("high")
+				thought.Options = &acp.SelectOptions{Values: []acp.SelectOption{{Value: "high", Name: "High"}}}
+				return acp.SetSessionConfigOptionResult{ConfigOptions: []acp.ConfigOption{thought, mode}}
+			})
+			request := AgentRequest{PersistConfig: true, ConfigOptions: chatmodel.AgentConfigSettings{"z-mode": json.RawMessage(`"review"`)}}
+			if explicit {
+				request.ConfigOptions["a-thought"] = json.RawMessage(`"low"`)
+			} else {
+				request.ConfigDefaults = chatmodel.AgentConfigSettings{"a-thought": json.RawMessage(`"low"`)}
+			}
+			invalid, err := p.applyRequestConfig(t.Context(), request)
+			if explicit {
+				if err == nil {
+					t.Fatal("explicit choice invalidated by a later setting was accepted")
+				}
+			} else if err != nil || !slices.Equal(invalid, []string{"a-thought"}) {
+				t.Fatal("invalidated inherited choice was not reconciled", invalid, err)
+			}
+			if len(requests) != 1 {
+				t.Fatal("unexpected configuration requests", len(requests))
+			}
+		})
 	}
 }
 

@@ -44,6 +44,9 @@ type AgentRequest struct {
 	ConfigOptions   chatmodel.AgentConfigSettings
 	// ConfigDefaults 是聊天已保存的覆盖；仅这些继承项允许按真实 schema 自动修复。
 	ConfigDefaults chatmodel.AgentConfigSettings
+	// PersistConfig 标记非 Prepare 回合中的显式 ConfigOptions 将写入聊天配置，
+	// 协调时需按新 schema 清理不再兼容的旧继承项。
+	PersistConfig bool `json:"-"`
 	// ReconcileConfig 在配置和准入检查成功后、prompt 前持久化失效继承项。
 	ReconcileConfig func(context.Context, []string) error
 	// 仅由准备／配置入口设置，不能通过公共请求选择。

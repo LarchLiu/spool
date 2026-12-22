@@ -52,7 +52,7 @@ func (s *Store) saveAgentConfigChoices(chat string, settings chatmodel.AgentConf
 	return err
 }
 
-// 在原快照仍有效时提交协调结果；普通发送的临时选择不传入 requested。
+// 在原快照仍有效时提交协调结果，并按需合并本次已确认的 requested 选择。
 func (s *Store) reconcileAgentConfigChoices(ctx context.Context, chat string, before, requested chatmodel.AgentConfigSettings, invalid []string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

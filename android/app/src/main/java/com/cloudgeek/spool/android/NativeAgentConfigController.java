@@ -457,13 +457,16 @@ final class NativeAgentConfigController {
     }
 
     void prepare(Consumer<Exception> done) {
-        prepare("deepseek-harness".equals(host.backend()) ? NativeChatState.copy(choices()) : new JSONObject(), done);
+        prepare(NativeChatState.copy(choices()), done);
     }
 
     void prepare(JSONObject settings, Consumer<Exception> done) {
+        boolean dsh = "deepseek-harness".equals(host.backend());
         JSONObject known = trustedDirectory();
-        if (!host.canConfigureBase() || saving() || "deepseek-harness".equals(host.backend()) && (pending() || stale()) || host.chatID().isEmpty()
-                || settings.length() > 0 && (known == null || !NativeAgentConfig.invalidChoices(null, known, settings).isEmpty())) {
+        JSONObject state = dsh ? null : schemaState();
+        if (!host.canConfigureBase() || saving() || pending() || stale() || host.chatID().isEmpty()
+                || settings.length() > 0 && (!NativeAgentConfig.schemaKnown(state, known)
+                || !NativeAgentConfig.invalidChoices(state, known, settings).isEmpty())) {
             done.accept(new IOException(host.t("Chat session changed. Try again."))); return;
         }
         final DraftScope submittedScope = draftScope();
@@ -475,7 +478,9 @@ final class NativeAgentConfigController {
         updateState("/agent", body, active, error -> {
             boolean current = save == active && active.current();
             if (save == active) save = null;
-            if (error == null && current && "deepseek-harness".equals(host.backend())) {
+            JSONObject updated = host.currentState();
+            if (error == null && current && settings.length() > 0
+                    && updated != null && "ready".equals(updated.optString("status")) && updated.optBoolean("connected")) {
                 host.draft().clearSubmitted(submittedScope, settings, before); host.touchDraft();
             }
             host.updateComposer();

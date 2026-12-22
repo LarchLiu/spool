@@ -526,7 +526,8 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		return nil
 	}
 	request := agent.AgentRequest{ChatID: chat.ID, TurnID: turn.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: turn.Prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort,
-		ConfigOptions: turn.ConfigOptions, ConfigDefaults: saved, ReconcileConfig: a.acpConfigReconcilerWithGuard(identity, chat, saved, nil, checkAuthority), Library: resources}
+		ConfigOptions: turn.ConfigOptions, ConfigDefaults: saved, PersistConfig: turn.ConfigOptions != nil,
+		ReconcileConfig: a.acpConfigReconcilerWithGuard(identity, chat, saved, turn.ConfigOptions, checkAuthority), Library: resources}
 	if command := chatmodel.ParseSlashCommand(turn.Prompt); command != nil {
 		if id, err := chatmodel.ParseLibrarySkillCommand(turn.Prompt); err == nil && id == "" {
 			if native, ok := a.acpNativeCommand(chat, command.Name); ok {

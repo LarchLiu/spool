@@ -240,8 +240,8 @@ wait:
 	if result, err := a.runTurn(ctx, chat.ID, "after clear", nil, chatmodel.CodexOptions{ConfigOptions: chatmodel.AgentConfigSettings{"actual-speed-id": json.RawMessage(`true`)}}); err != nil || result.Text != "Hello after clear tail\n" {
 		t.Fatal("发送未自动恢复失效的已保存配置", result, err)
 	}
-	if settings, err := s.agentConfigChoices(chat.ID); err != nil || len(settings) != 1 || string(settings["actual-speed-id"]) != "false" {
-		t.Fatal("发送自动恢复未落库", settings, err)
+	if settings, err := s.agentConfigChoices(chat.ID); err != nil || len(settings) != 1 || string(settings["actual-speed-id"]) != "true" {
+		t.Fatal("发送确认的新配置与自动恢复结果未落库", settings, err)
 	}
 	if agentfixture.Count(t, fixture.Directory, "session/prompt") != prompts+1 {
 		t.Fatal("自动恢复重复提交了 prompt")
@@ -295,5 +295,99 @@ wait:
 	}
 	if _, ok = s.Get(chat.ID); ok {
 		t.Fatal("local chat was not deleted after cleanup")
+	}
+}
+
+func TestACPMessageConfigOptionsPersistAcrossContinuation(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires an executable POSIX process fixture")
+	}
+	fixture := agentfixture.New(t)
+	t.Setenv("HOME", fixture.Directory)
+	t.Setenv("GEMINI_HOME", t.TempDir())
+	profile := agent.AntigravityProfile(fixture.Binary)
+	profile.Args = []string{"--spool-acp-fixture"}
+	profile.Env = []string{"HOME=" + fixture.Directory, "SPOOL_TEST_ACP_FEATURES=1", "SPOOL_TEST_ACP_RESUME=1", `SPOOL_TEST_ACP_MESSAGE_IDS={"first":"first-message","second":"second-message"}`}
+	profile.RemoveEnv = []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"}
+	acpRunner, err := agent.NewACPRunner(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := agent.NewRunner(agent.NewCLIRunner(), acpRunner)
+	s := testStore(t)
+	chat := acpStoreChat(t, s)
+	a := NewApp(s, runner, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	cookie, csrf := loginRequest(t, a, "acp-owner")
+	identity, err := s.authenticate(cookie.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), agentIdentityKey{}, identity)
+	optionValue := func(state *chatmodel.AgentState, id string) any {
+		t.Helper()
+		if state == nil {
+			t.Fatal("missing AgentState")
+		}
+		for _, option := range state.ConfigOptions {
+			if option.ID == id {
+				return option.CurrentValue
+			}
+		}
+		t.Fatalf("missing config option %q in %+v", id, state.ConfigOptions)
+		return nil
+	}
+
+	// 未提前 Prepare 的新会话，首条消息携带的 config_options 必须落库，不能在续聊时回退默认。
+	first, err := a.runTurn(ctx, chat.ID, "first", nil, chatmodel.CodexOptions{ConfigOptions: chatmodel.AgentConfigSettings{
+		"actual-speed-id": json.RawMessage(`false`),
+		"effort":          json.RawMessage(`"off"`),
+	}})
+	if err != nil || first.Text != "Hello first tail\n" {
+		t.Fatalf("first turn failed: result=%+v err=%v", first, err)
+	}
+	saved, err := s.agentConfigChoices(chat.ID)
+	if err != nil || len(saved) != 2 || string(saved["actual-speed-id"]) != "false" || string(saved["effort"]) != `"off"` {
+		t.Fatalf("first turn config_options did not persist: saved=%v err=%v", saved, err)
+	}
+
+	// 续聊不重传 config_options；每轮 MCP token 轮换触发进程重建并 session/resume，已保存选择必须保持。
+	second, err := a.runTurn(ctx, chat.ID, "second", nil)
+	if err != nil || second.Text != "Hello second tail\n" {
+		t.Fatalf("second turn failed: result=%+v err=%v", second, err)
+	}
+	if agentfixture.Count(t, fixture.Directory, "session/new") != 1 || agentfixture.Count(t, fixture.Directory, "session/resume") != 1 {
+		t.Fatalf("expected MCP rotation to resume the session: new=%d resume=%d",
+			agentfixture.Count(t, fixture.Directory, "session/new"), agentfixture.Count(t, fixture.Directory, "session/resume"))
+	}
+	latest, ok := s.Get(chat.ID)
+	if !ok {
+		t.Fatal("chat disappeared")
+	}
+	if got := optionValue(latest.AgentState, "actual-speed-id"); got != false {
+		t.Fatalf("continuation reset actual-speed-id to %v", got)
+	}
+	if got := optionValue(latest.AgentState, "effort"); got != "off" {
+		t.Fatalf("continuation reset effort to %v", got)
+	}
+
+	// 手动 Prepare 携带的 config_options 同样应落库并保留其余已保存选项。
+	r := localRequest("POST", "/api/chats/"+chat.ID+"/agent", strings.NewReader(`{"config_options":{"actual-speed-id":true}}`))
+	r.AddCookie(cookie)
+	r.Header.Set("X-CSRF-Token", csrf)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Spool-Client-Capabilities", "agent-profiles-v1")
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("prepare with config_options failed: %d %s", w.Code, w.Body.String())
+	}
+	saved, err = s.agentConfigChoices(chat.ID)
+	if err != nil || len(saved) != 2 || string(saved["actual-speed-id"]) != "true" || string(saved["effort"]) != `"off"` {
+		t.Fatalf("prepare config_options did not merge into saved choices: saved=%v err=%v", saved, err)
+	}
+	latest, _ = s.Get(chat.ID)
+	if got := optionValue(latest.AgentState, "actual-speed-id"); got != true {
+		t.Fatalf("prepare did not update actual-speed-id: %v", got)
 	}
 }

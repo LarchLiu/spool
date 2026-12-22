@@ -245,4 +245,32 @@ test("真实 ACP composer 按需准备草稿并隔离迟到请求", {
     assert.equal(f.prepares.length, 2);
     assert.deepEqual(f.errors, []);
   });
+
+  await context.test("手动 Prepare agent 透传并清理未发送的 ACP 配置草稿", async check => {
+    const f = await fixture(check, browser, origin, [chat("a")]);
+    f.configure({ hold: true });
+    await f.editor.fill("follow up");
+    await f.page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+    await f.page.getByRole("radio", { name: "Beta", exact: true }).click();
+    await f.page.keyboard.press("Escape");
+    assert.deepEqual(writes(f.requests), []);
+    const prepared = f.page.waitForResponse(response => response.request().method() === "POST"
+      && new URL(response.url()).pathname === "/api/chats/a/agent" && response.status() === 200);
+    await f.page.getByRole("button", { name: "Chat options: Chat a", exact: true }).click();
+    await f.page.getByRole("menuitem", { name: /Prepare agent/ }).click();
+    await f.waitForPrepare(1);
+    await f.page.waitForFunction(() => document.querySelector('button[aria-label="Send message"]')?.disabled === true);
+    assert.equal(writes(f.requests).some(request => request.path.endsWith("/messages")), false);
+    f.prepares[0].gate.resolve();
+    await prepared;
+    assert.deepEqual(writes(f.requests), [
+      { method: "POST", path: "/api/chats/a/agent", body: { config_options: { model: "beta" } } },
+    ]);
+    await f.editor.fill("follow up");
+    const sent = f.page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/chats/a/messages");
+    await f.page.getByRole("button", { name: "Send message", exact: true }).click();
+    const messageRequest = await sent;
+    assert.equal("config_options" in messageRequest.postDataJSON(), false);
+    assert.deepEqual(f.errors, []);
+  });
 });

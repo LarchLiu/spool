@@ -349,6 +349,8 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 				return combined, err
 			}
 			identity, _ := ctx.Value(agentIdentityKey{}).(authIdentity)
+			request.ConfigOptions = nil
+			request.PersistConfig = false
 			request.ConfigDefaults = saved
 			request.ReconcileConfig = a.acpConfigReconciler(identity, current, saved, nil)
 		} else if request.Backend == chatmodel.BackendDSH {
