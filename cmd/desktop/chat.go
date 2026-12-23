@@ -584,12 +584,18 @@ func (p *panel) selectTab(tab string) {
 }
 
 func (p *panel) showMainWindow() {
+	if p.quitting || p.window == nil || p.window.IsDestroyed() {
+		return
+	}
 	mygo.App.Dock.Show()
 	activateMainWindow(p.window)
 	p.restoreDesktopFocus()
 }
 
 func (p *panel) showControlCenter() {
+	if p.quitting || p.window == nil {
+		return
+	}
 	if p.tab == "Chat" {
 		if p.selectedDesktopServer() == localDesktopServer {
 			p.selectTab("Service")

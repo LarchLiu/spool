@@ -396,10 +396,10 @@ func runDesktop() (runErr error) {
 				mygo.App.Dock.Hide()
 			}
 		})
-		mygo.App.OnSecondInstance(func([]string, string) { p.showMainWindow() })
+		mygo.App.OnSecondInstance(func([]string, string) { p.activateMainWindowIfNotCapturing() })
 		mygo.App.OnActivate(func(visible bool) {
-			if !visible && p.screenshotCancel == nil {
-				p.showMainWindow()
+			if !visible {
+				p.activateMainWindowIfNotCapturing()
 			}
 		})
 		var e error
@@ -407,6 +407,8 @@ func runDesktop() (runErr error) {
 		if e != nil {
 			p.message = p.tr("Tray unavailable") + ": " + e.Error()
 			log.Printf("event=tray_creation_failed error=%q", e)
+		} else {
+			configureTrayPrimaryClick(p.tray, runtime.GOOS, p.activateMainWindowIfNotCapturing)
 		}
 		go func() {
 			p.window.Update(func() {

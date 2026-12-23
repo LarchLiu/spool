@@ -28,6 +28,70 @@ func (f *fakeMainWindowActivation) Focus() {
 	f.calls = append(f.calls, "focus")
 }
 
+func TestConfigureTrayPrimaryClickRegistersOnlyOnWindows(t *testing.T) {
+	var nilTray *mygo.Tray
+	configureTrayPrimaryClick(nilTray, "windows", func() {})
+
+	for _, tc := range []struct {
+		platform string
+		want     int
+	}{
+		{"windows", 1},
+		{"darwin", 0},
+		{"linux", 0},
+	} {
+		t.Run(tc.platform, func(t *testing.T) {
+			var handlers []func()
+			clicks := 0
+			registerTrayPrimaryClick(tc.platform, func() { clicks++ }, func(fn func()) func() {
+				handlers = append(handlers, fn)
+				return func() {}
+			})
+			if len(handlers) != tc.want {
+				t.Fatalf("handlers = %d, want %d", len(handlers), tc.want)
+			}
+			for _, fn := range handlers {
+				fn()
+			}
+			if clicks != tc.want {
+				t.Fatalf("clicks = %d, want %d", clicks, tc.want)
+			}
+		})
+	}
+
+	var nilClickHandlers []func()
+	registerTrayPrimaryClick("windows", nil, func(fn func()) func() {
+		nilClickHandlers = append(nilClickHandlers, fn)
+		return func() {}
+	})
+	if len(nilClickHandlers) != 0 {
+		t.Fatalf("nil onClick registered %d handlers, want 0", len(nilClickHandlers))
+	}
+	registerTrayPrimaryClick("windows", func() {}, nil)
+}
+
+func TestPanelWindowEntryPointsRespectCaptureAndQuitGuards(t *testing.T) {
+	p := &panel{
+		tab:              "Chat",
+		window:           new(mygo.Window),
+		screenshotCancel: func() {},
+	}
+	// If the screenshot guard were skipped, showMainWindow would touch the zero Window.
+	p.activateMainWindowIfNotCapturing()
+
+	p.screenshotCancel = nil
+	p.quitting = true
+	p.showMainWindow()
+	p.showControlCenter()
+	if p.tab != "Chat" {
+		t.Fatalf("showControlCenter while quitting changed tab to %q", p.tab)
+	}
+	p.showUpdates()
+	if p.tab != "Chat" {
+		t.Fatalf("showUpdates while quitting changed tab to %q", p.tab)
+	}
+}
+
 func TestActivateMainWindowRestoresBeforeShowing(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

@@ -66,6 +66,9 @@ func (p *panel) updateLog(phase, version string, err error) {
 }
 
 func (p *panel) showUpdates() {
+	if p.quitting || p.window == nil {
+		return
+	}
 	p.selectTab("About")
 	p.showMainWindow()
 }

@@ -14,6 +14,30 @@ type mainWindowActivation interface {
 	Focus()
 }
 
+// On Windows, left-clicking a MyGo tray icon dispatches OnClick rather than
+// opening the tray menu (right-click opens the menu). Leave OnClick unset on
+// macOS and Linux so status-item and AppIndicator menus still open immediately
+// on primary click.
+func configureTrayPrimaryClick(tray *mygo.Tray, platform string, onClick func()) {
+	if tray == nil {
+		return
+	}
+	registerTrayPrimaryClick(platform, onClick, tray.OnClick)
+}
+
+func registerTrayPrimaryClick(platform string, onClick func(), register func(func()) func()) {
+	if platform != "windows" || register == nil || onClick == nil {
+		return
+	}
+	register(onClick)
+}
+
+func (p *panel) activateMainWindowIfNotCapturing() {
+	if p.screenshotCancel == nil {
+		p.showMainWindow()
+	}
+}
+
 // Restore a minimized window before calling Show so Windows does not activate
 // an iconic HWND before SW_RESTORE runs.
 func activateMainWindow(w mainWindowActivation) {

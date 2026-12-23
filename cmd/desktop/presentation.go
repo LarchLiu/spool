@@ -71,6 +71,9 @@ func (p *panel) trayMenu() *mygo.Menu {
 		{Label: p.tr("Open in Browser"), Click: func(*mygo.MenuItem, *mygo.Window) { p.openBrowser() }},
 		{Label: p.tr("Settings…"), Click: func(*mygo.MenuItem, *mygo.Window) { p.showControlCenter() }},
 		{Label: p.tr("Check for updates"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			if p.quitting {
+				return
+			}
 			p.showUpdates()
 			go p.updates.Check()
 		}},
