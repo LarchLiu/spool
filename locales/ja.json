@@ -1872,6 +1872,7 @@
   "No chart data": "グラフのデータがありません",
   "Invalid chart data": "グラフのデータが無効です",
   "Loading interactive component…": "インタラクティブコンポーネントを読み込み中…",
+  "Generating interactive component…": "インタラクティブコンポーネントを生成中…",
   "Interactive runtime unavailable; showing source code": "実行環境が利用できないためソースを表示しています",
   "Interactive component paused after timing out": "タイムアウトのためインタラクティブコンポーネントを一時停止しました",
   "Interactive component could not render": "インタラクティブコンポーネントを描画できませんでした",

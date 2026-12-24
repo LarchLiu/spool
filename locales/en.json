@@ -1872,6 +1872,7 @@
   "No chart data": "No chart data",
   "Invalid chart data": "Invalid chart data",
   "Loading interactive component…": "Loading interactive component…",
+  "Generating interactive component…": "Generating interactive component…",
   "Interactive runtime unavailable; showing source code": "Interactive runtime unavailable; showing source code",
   "Interactive component paused after timing out": "Interactive component paused after timing out",
   "Interactive component could not render": "Interactive component could not render",

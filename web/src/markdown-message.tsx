@@ -14,6 +14,7 @@ import {
   CodeXml,
   Copy,
   Maximize2,
+  MousePointerClick,
   Workflow,
 } from "lucide-react";
 import ReactMarkdown, {
@@ -114,13 +115,15 @@ function MarkdownCodeBlock({
       : null;
   const uiClosed: FenceCloseState =
     rawUIClosed === "newline" || rawUIClosed === "eof" ? rawUIClosed : "open";
+  const uiFenceClosed =
+    uiClosed === "newline" ||
+    (uiClosed === "eof" && uiConfig.allowEOFClose);
   const isIntelligentUI =
     language.toLowerCase() === "intelligent-ui" &&
     uiIndex !== null &&
     uiConfig.enabled &&
     Boolean(uiConfig.scopeId) &&
-    (uiClosed === "newline" ||
-      (uiClosed === "eof" && uiConfig.allowEOFClose));
+    (uiFenceClosed || Boolean(uiConfig.streaming));
   const [showSource, setShowSource] = useState(false);
   const [enlarged, setEnlarged] = useState(false);
   const enlargeButton = useRef<HTMLButtonElement>(null);
@@ -131,7 +134,11 @@ function MarkdownCodeBlock({
     }
   }, [mermaid, isIntelligentUI]);
   const label = isIntelligentUI
-    ? t(uiConfig.sourceKind === "doc" ? "Interactive component · Document" : "Interactive component · AI generated")
+    ? t(
+        uiConfig.sourceKind === "doc"
+          ? "Interactive component · Document"
+          : "Interactive component · AI generated",
+      )
     : !language || /^(?:text|txt|plaintext)$/i.test(language)
       ? t("Plain text")
       : language;
@@ -172,7 +179,11 @@ function MarkdownCodeBlock({
   return (
     <div className="markdown-code-block">
       <div className={`markdown-code-header${isIntelligentUI ? " iui-block-header" : ""}`}>
-        <CodeXml size={14} aria-hidden="true" />
+        {isIntelligentUI ? (
+          <MousePointerClick size={14} aria-hidden="true" />
+        ) : (
+          <CodeXml size={14} aria-hidden="true" />
+        )}
         <span className="markdown-code-language" title={label}>
           {label}
         </span>
@@ -187,7 +198,7 @@ function MarkdownCodeBlock({
             onClick={() => setShowSource(!showSource)}
           >
             {showSource ? (
-              <Workflow size={13} aria-hidden="true" />
+              <MousePointerClick size={13} aria-hidden="true" />
             ) : (
               <CodeXml size={13} aria-hidden="true" />
             )}
@@ -246,7 +257,11 @@ function MarkdownCodeBlock({
         <span className="message-copy-status" role="status">
           {state !== "idle" ? copyLabel : ""}
         </span>
-        {isIntelligentUI && <span className="iui-block-local-only">{t("Inputs and actions stay local. They are not sent to AI or external services.")}</span>}
+        {isIntelligentUI && (
+          <span className="iui-block-local-only">
+            {t("Inputs and actions stay local. They are not sent to AI or external services.")}
+          </span>
+        )}
       </div>
       {mermaid && text ? (
         <MermaidDiagram source={text} showSource={showSource}>
@@ -254,7 +269,7 @@ function MarkdownCodeBlock({
             {children}
           </MarkdownSource>
         </MermaidDiagram>
-      ) : isIntelligentUI && text && uiIndex !== null ? (
+      ) : isIntelligentUI && uiIndex !== null && (text || uiConfig.streaming) ? (
         <UIBlock
           source={text}
           blockIndex={uiIndex}

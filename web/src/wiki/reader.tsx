@@ -403,6 +403,7 @@ export function WikiReader({
             ]),
             allowEOFClose: true,
             locale: host.locale,
+            streaming: false,
             sourceKind: "doc" as const,
           }
         : undefined,

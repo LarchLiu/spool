@@ -1872,6 +1872,7 @@
   "No chart data": "暂无图表数据",
   "Invalid chart data": "图表数据无效",
   "Loading interactive component…": "正在加载交互组件…",
+  "Generating interactive component…": "正在生成交互组件…",
   "Interactive runtime unavailable; showing source code": "交互运行环境不可用，已展示源码",
   "Interactive component paused after timing out": "交互组件执行超时，已暂停并展示源码",
   "Interactive component could not render": "交互组件渲染失败",

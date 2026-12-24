@@ -40,6 +40,9 @@ export function UIBlock({
   const fenceClosed =
     closedState === "newline" ||
     (closedState === "eof" && config.allowEOFClose);
+  const isStreamingPlaceholder = Boolean(
+    config.enabled && config.scopeId && config.streaming && !fenceClosed,
+  );
   const canExecute = Boolean(
     config.enabled && config.scopeId && fenceClosed && source.trim(),
   );
@@ -132,6 +135,15 @@ export function UIBlock({
 
   if (showSource) {
     return <>{children}</>;
+  }
+
+  if (isStreamingPlaceholder) {
+    return (
+      <div className="iui-block-panel iui-block-streaming" role="status">
+        <span className="iui-block-streaming-dot" aria-hidden="true" />
+        <span>{t("Generating interactive component…")}</span>
+      </div>
+    );
   }
 
   if (!canExecute) {

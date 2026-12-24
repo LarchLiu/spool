@@ -17,26 +17,36 @@ export function turnWorkLabel(turn: Turn, t: Translator, now: number, _answered 
       });
 }
 
-export function turnPresentation(parts: TranscriptPart[], running: boolean) {
-  const isText = (part: TranscriptPart) =>
-    part.role === "assistant" && part.kind === "text" && !!part.text.trim();
+export function turnPresentation(parts: TranscriptPart[], running: boolean, liveModelAnswer = false) {
+  const isAnswerText = (part: TranscriptPart) =>
+    part.role === "assistant" && part.kind === "text";
+  const isText = (part: TranscriptPart) => isAnswerText(part) && !!part.text.trim();
   const isActivity = (part: TranscriptPart) =>
     part.role !== "user" &&
     ["tool_use", "tool_result", "thinking", "continuation"].includes(part.kind);
   let lastUser = -1;
   parts.forEach((part, index) => { if (part.role === "user" || part.role === "system" && part.kind === "continuation") lastUser = index; });
-  let final = parts.filter((part, index) => index > lastUser && isText(part) && part.phase === "final_answer");
-  if (!final.length && !running) {
-    // Older Claude/Codex sessions may lack phases: only text after the last
-    // tool/thought can be the completed answer, never earlier progress messages.
+  let final = parts.filter((part, index) => index > lastUser && isAnswerText(part) && part.phase === "final_answer");
+  if (final.length) {
+    // 有些 provider 逐片段补 phase；同一消息尚未标注的文本仍属于同一解析输入。
+    const messageIDs = new Set(final.map(part => part.id).filter(Boolean));
+    final = parts.filter((part, index) => index > lastUser && isAnswerText(part) &&
+      (part.phase === "final_answer" || !part.phase && !!part.id && messageIDs.has(part.id)));
+  }
+  if (!final.length && (!running || liveModelAnswer)) {
+    // 没有 phase 的模型正文也在固定答案位置流式展示，完成时不迁移组件。
+    // 工具之前的进度和显式 commentary 不能成为可执行答案。
     let lastActivity = lastUser;
     parts.forEach((part, index) => {
       if (isActivity(part) && part.tool?.kind !== "task") lastActivity = Math.max(lastActivity, index);
     });
     final = parts.filter(
-      (part, index) => index > lastActivity && isText(part) && !part.phase,
+      (part, index) => index > lastActivity && isAnswerText(part) && !part.phase &&
+        (!running || part.text_origin === "model"),
     );
   }
+  // 空白片段仍须参加拼接（可能是跨片段围栏的换行），但纯空白不是答案。
+  if (!final.some(isText)) final = [];
   const answers = new Set(final);
   const process = parts.filter(
     (part) => part.role === "user" || isActivity(part) || (isText(part) && !answers.has(part)),

@@ -4,6 +4,25 @@
   line-height: 1.5;
   min-width: 0;
   max-width: 100%;
+  --iui-info: #2563eb;
+  --iui-success: #16a34a;
+  --iui-warning: #d97706;
+  --iui-danger: #dc2626;
+  --iui-success-text: #0f5b28;
+  --iui-warning-text: #7c350b;
+  --iui-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
+  --iui-card-shadow-hover: 0 2px 4px rgba(15, 23, 42, 0.07), 0 8px 18px -4px rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme="dark"] .iui-root {
+  --iui-info: #60a5fa;
+  --iui-success: #4ade80;
+  --iui-warning: #fbbf24;
+  --iui-danger: #f87171;
+  --iui-success-text: #86efac;
+  --iui-warning-text: #fde68a;
+  --iui-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 6px 16px -4px rgba(0, 0, 0, 0.42);
+  --iui-card-shadow-hover: 0 2px 6px rgba(0, 0, 0, 0.36), 0 10px 22px -4px rgba(0, 0, 0, 0.5);
 }
 
 .iui-stack {
@@ -51,38 +70,121 @@
 }
 
 .iui-card {
-  background: var(--surface);
+  position: relative;
+  overflow: hidden;
+  background: var(--elevated, var(--surface));
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 14px 16px;
   min-width: 0;
+  box-shadow: var(--iui-card-shadow);
+  transition: box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.iui-card:hover {
+  box-shadow: var(--iui-card-shadow-hover);
+}
+
+.iui-row > .iui-card {
+  flex: 1 1 200px;
+  align-self: stretch;
+}
+
+.iui-card.iui-tone-info,
+.iui-card.iui-tone-success,
+.iui-card.iui-tone-warning,
+.iui-card.iui-tone-danger {
+  border-color: color-mix(in srgb, var(--iui-card-accent) 34%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--iui-card-accent) 8%, var(--elevated, var(--surface))) 0%,
+    var(--elevated, var(--surface)) 72px
+  );
+  box-shadow:
+    var(--iui-card-shadow),
+    0 2px 10px -3px color-mix(in srgb, var(--iui-card-accent) 18%, transparent);
+}
+
+:root[data-theme="dark"] .iui-card.iui-tone-info,
+:root[data-theme="dark"] .iui-card.iui-tone-success,
+:root[data-theme="dark"] .iui-card.iui-tone-warning,
+:root[data-theme="dark"] .iui-card.iui-tone-danger {
+  border-color: color-mix(in srgb, var(--iui-card-accent) 40%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--iui-card-accent) 12%, var(--elevated, var(--surface))) 0%,
+    var(--elevated, var(--surface)) 72px
+  );
+}
+
+.iui-card.iui-tone-info::before,
+.iui-card.iui-tone-success::before,
+.iui-card.iui-tone-warning::before,
+.iui-card.iui-tone-danger::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--iui-card-accent);
+  opacity: 0.9;
 }
 
 .iui-card.iui-tone-info {
-  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--line));
+  --iui-card-accent: var(--iui-info);
 }
 
 .iui-card.iui-tone-success {
-  border-color: color-mix(in srgb, #2e8b57 40%, var(--line));
+  --iui-card-accent: var(--iui-success);
 }
 
 .iui-card.iui-tone-warning {
-  border-color: color-mix(in srgb, #c89536 45%, var(--line));
+  --iui-card-accent: var(--iui-warning);
 }
 
 .iui-card.iui-tone-danger {
-  border-color: color-mix(in srgb, #be4b5a 45%, var(--line));
+  --iui-card-accent: var(--iui-danger);
 }
 
 .iui-card-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   margin-bottom: 10px;
+}
+
+.iui-card-header-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.iui-card-tone-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--iui-card-accent);
+  background: color-mix(in srgb, var(--iui-card-accent) 13%, transparent);
 }
 
 .iui-card-title {
   margin: 0;
   font-size: 14.5px;
   font-weight: 600;
+  line-height: 1.35;
   color: var(--text);
+}
+
+.iui-card.iui-tone-info .iui-card-title,
+.iui-card.iui-tone-success .iui-card-title,
+.iui-card.iui-tone-warning .iui-card-title,
+.iui-card.iui-tone-danger .iui-card-title {
+  color: color-mix(in srgb, var(--iui-card-accent) 72%, var(--text));
 }
 
 .iui-card-subtitle {
@@ -132,8 +234,11 @@
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface) 75%, transparent);
   min-width: 112px;
-  flex: 1 1 130px;
   font-variant-numeric: tabular-nums;
+}
+
+.iui-row > .iui-stat {
+  flex: 1 1 130px;
 }
 
 .iui-stat-label {
@@ -149,19 +254,19 @@
 }
 
 .iui-stat.iui-tone-info .iui-stat-value {
-  color: var(--color-primary);
+  color: var(--iui-info);
 }
 
 .iui-stat.iui-tone-success .iui-stat-value {
-  color: #2e8b57;
+  color: var(--iui-success);
 }
 
 .iui-stat.iui-tone-warning .iui-stat-value {
-  color: #b77b18;
+  color: var(--iui-warning);
 }
 
 .iui-stat.iui-tone-danger .iui-stat-value {
-  color: #be4b5a;
+  color: var(--iui-danger);
 }
 
 .iui-stat-delta {
@@ -183,27 +288,27 @@
 }
 
 .iui-badge.iui-tone-info {
-  border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
-  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
-  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--iui-info) 35%, transparent);
+  background: color-mix(in srgb, var(--iui-info) 12%, transparent);
+  color: var(--iui-info);
 }
 
 .iui-badge.iui-tone-success {
-  border-color: color-mix(in srgb, #2e8b57 35%, transparent);
-  background: color-mix(in srgb, #2e8b57 12%, transparent);
-  color: #2e8b57;
+  border-color: color-mix(in srgb, var(--iui-success) 35%, transparent);
+  background: color-mix(in srgb, var(--iui-success) 12%, transparent);
+  color: var(--iui-success-text);
 }
 
 .iui-badge.iui-tone-warning {
-  border-color: color-mix(in srgb, #c89536 40%, transparent);
-  background: color-mix(in srgb, #c89536 14%, transparent);
-  color: #9e6b14;
+  border-color: color-mix(in srgb, var(--iui-warning) 40%, transparent);
+  background: color-mix(in srgb, var(--iui-warning) 14%, transparent);
+  color: var(--iui-warning-text);
 }
 
 .iui-badge.iui-tone-danger {
-  border-color: color-mix(in srgb, #be4b5a 40%, transparent);
-  background: color-mix(in srgb, #be4b5a 12%, transparent);
-  color: #be4b5a;
+  border-color: color-mix(in srgb, var(--iui-danger) 40%, transparent);
+  background: color-mix(in srgb, var(--iui-danger) 12%, transparent);
+  color: var(--iui-danger);
 }
 
 .iui-button {
@@ -250,10 +355,24 @@
 
 .iui-button:focus-visible,
 .iui-input:focus-visible,
-.iui-select:focus-visible,
-.iui-slider:focus-visible {
+.iui-slider:focus-visible,
+.iui-select-trigger:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
+}
+
+.iui-select-trigger:focus-visible,
+.iui-select-menu [role="option"]:focus-visible {
+  /* 应用全局隐藏 outline；沙箱控件单独保留可见键盘焦点。 */
+  outline: 2px solid var(--focus-ring) !important;
+  outline-offset: 1px;
+}
+
+.iui-select-trigger:focus-visible,
+.iui-select-menu [role="option"]:focus-visible {
+  /* 受限选择列表独立保留键盘焦点，不依赖宿主的全局 outline 策略。 */
+  outline: 2px solid var(--focus-ring) !important;
+  outline-offset: -2px;
 }
 
 .iui-field {
@@ -261,7 +380,12 @@
   flex-direction: column;
   gap: 5px;
   min-width: 0;
+  width: 100%;
+}
+
+.iui-row > .iui-field {
   flex: 1 1 160px;
+  width: auto;
 }
 
 .iui-field-header {
@@ -290,17 +414,104 @@
   cursor: pointer;
 }
 
-.iui-input,
-.iui-select {
+.iui-input {
   width: 100%;
+  min-height: 34px;
   box-sizing: border-box;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: 9px;
   border: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--input, var(--surface));
   color: var(--text);
   font-size: 13px;
   line-height: 1.4;
+}
+
+.iui-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--input, var(--surface));
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  min-height: 34px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.iui-select-trigger > span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.iui-select-trigger > svg {
+  flex-shrink: 0;
+}
+
+.iui-select-trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 保持正常文档流，不可信选项不能越界遮挡宿主来源标题。 */
+.iui-select-menu {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--elevated, var(--surface));
+}
+
+.iui-select-source {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--iui-muted, var(--muted));
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.iui-select-options {
+  margin: 0;
+  padding: 4px;
+  max-height: min(256px, 40vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.iui-select-options [role="option"] {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 5px;
+  padding: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.iui-select-options [role="option"][aria-selected="true"],
+.iui-select-options [role="option"]:hover,
+.iui-select-options [role="option"]:focus-visible {
+  background: var(--hover);
 }
 
 .iui-table-wrap {

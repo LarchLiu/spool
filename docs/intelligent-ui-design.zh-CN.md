@@ -151,7 +151,7 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 1. **只执行顶层完整围栏**。在启用交互的 `MarkdownMessage` 中通过 remark 识别父节点为 `root`、语言为 `intelligent-ui`（大小写不敏感）的 `code` 节点，按文档顺序写入 `data-intelligent-ui-index`。引用、列表、嵌套示例及缺少定位信息的节点保留普通代码展示。
 2. **每个候选块都验证闭合**。优先读取解析器的开闭围栏 token。使用节点原文定位时，开围栏至少三个反引号或波浪号，闭围栏必须另起一行、缩进至多三个空格、字符相同且长度不少于开围栏，之后仅允许空格或制表符，兼容 LF / CRLF。CommonMark 允许 EOF 隐式结束代码块，因此只有 AST 节点不足以证明闭合。执行内容取自解析器的 `node.value`。
-3. **聊天**。运行中只考虑 `final_answer`。闭围栏行收到换行后才执行，流式帧恰好停在闭围栏末尾时暂显「交互组件生成中…」，避免下帧追加字符改变解析。`completed` 后允许明确闭围栏位于 EOF，也允许通过来源检查的无 phase 最终回复。`stopped`、`failed`、截断和最终仍未闭合的内容展示源码，卸载已失效实例。
+3. **聊天**。普通会话中，仅执行当前答复边界内通过服务端模型来源检查的答案；显式 `commentary` 与历史过程只展示源码。`final_answer` 和最后工具／思考之后的无 phase 模型文本统一拼接为逻辑 Markdown，在同一答案子树中流式展示并保持块编号稳定；phase 更新或回合完成不迁移组件，以保留焦点、输入法草稿和源码视图。闭围栏行收到换行后才执行，流式帧恰好停在闭围栏末尾时暂显「正在生成交互组件…」，避免下帧追加字符改变解析。`completed` 后允许明确闭围栏位于 EOF，也允许通过来源检查的无 phase 最终回复。`stopped`、`failed`、截断和最终仍未闭合的内容展示源码，卸载已失效实例。
 4. **Wiki 与历史回放**。完整输入同样执行闭合检查。Wiki 用 `IntersectionObserver` 懒挂载。长聊天也按可见性调度。复用稳定的 scope、块标识与源码，避免后续 delta 反复编译已挂载块。曾经闭合的块若被修订，卸载旧实例并重新检查。
 
 ### 4.5 组件与 Props 契约
@@ -358,7 +358,7 @@ Worker 在跨边界复制前检查类型、层数、数量和总量，宿主在�
 
 聊天回复和第三方 Wiki 都可能呈现仿冒审批、登录或系统弹窗的内容。宿主负责以下界面与行为。
 
-- 在固定边框和标识头中显示「交互组件 · AI 生成」或「交互组件 · 文档内容」，与 Spool 原生审批区明确区分。来源标识始终可见，块内容无法覆盖。
+- 在固定边框和标识头中显示「交互组件 · AI 生成」或「交互组件 · 文档内容」（配 `mouse-pointer-click` 图标），与 Spool 原生审批区明确区分。来源标识始终可见，块内容无法覆盖。
 - 提供预览、源码、折叠、展开和复制控件；在可信标题栏常驻说明「输入与操作仅在本地处理，不会发送给 AI 或调用外部服务」。
 - 按钮只能修改本地状态。所有原语都禁止调用 Spool API、导航到外部链接或执行系统操作。
 
@@ -451,25 +451,25 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 
 ### Phase 1A：聊天基础交互与来源判定（4–6 天）
 
-- [ ] 部分完成：已接入全部基础组件、图表组件、跨块 `useValue`、来源标识、源码切换、三语本地化（`en` / `zh-CN` / `ja`）与 Android 只读展示（含 `NativeCodeBlockTest` Robolectric 验证）；待补亮暗主题、窄屏与键盘可访问性的完整应用人工走查。
+- [ ] 部分完成：已接入全部基础组件（含 `UISelect` 组件内受限、带宿主来源标记的非原生列表与语义化 `Card` 阴影/强调条/图标区分）、图表组件、跨块 `useValue`、不可覆盖来源标识（「交互组件 · AI 生成」/「交互组件 · 文档内容」）、源码切换、单块手动重试、三语本地化（`en` / `zh-CN` / `ja`）与 Android 只读展示（含 `NativeCodeBlockTest` Robolectric 验证）；待补亮暗主题、窄屏与键盘可访问性的完整应用人工走查。
 - [x] 将图表加入宿主白名单与 Skill。已验证 `BarChart`、`LineChart`、`PieChart` 与控件同步更新，覆盖正负混合、单点、整圆、零值、非法数据、长标签及超限，[图表测试](../web/test/intelligent-ui-charts.test.mjs) 与 Chrome/WebKit E2E 通过。
 - [x] 打通实时与历史来源（`text_origin`）。已覆盖 Claude 本地命令、混合片段、旧服务端、委派、工具输出、用户消息、提问窗与文件预览；普通 Markdown、`ui` 和 Mermaid 保持现有行为，普通消息不加载运行时（Go `internal/model` / `internal/agent` / `internal/workspace` 与前端 `turnPresentation` 测试通过）。
-- [ ] 部分完成：已实现并单测覆盖带/无 `phase` 回答、围栏闭合状态（`newline` / `eof` / `open`）、未闭合、引用和列表嵌套拦截与会话入口门禁；待补真实流式分帧末行追加、停止/重试、引导切换与乐观 ID 交接的端到端验收。
-- [ ] 部分完成：已实现并单测验证 `Slider` rAF 合并与 `ackSeq` 乱序对账、旧实例回包丢弃、配额边界与原型污染隔离（见 [沙箱测试](../web/test/intelligent-ui-sandbox.test.mjs)）；待补「单次回调多次写入遇异常时整批事务回滚」机制与专项用例。
-- [x] 验证 A 触发 B、C 重绘且 C 超时时只熔断 C。已实现并验证 800ms 硬看门狗精准归因、排队等待不误杀、快照回灌恢复、60s 重启上限、手动重试及未确认事件不重放（见 [沙箱测试](../web/test/intelligent-ui-sandbox.test.mjs)）。
+- [ ] 部分完成：已实现块级边传输边绘制（含带 `phase` 的 `answer` 与无 `phase` 的 `ToolActivityList` 实时模型消息，单个块收到闭合围栏 + 换行即刻挂载渲染，未闭合流式块显示「正在生成交互组件…」占位，并通过 `turn.render_key || turn.id` 延续乐观 ID 交接），已通过单测与常驻真实浏览器测试 `TestIntelligentUIBrowser`（验证主页面 CSP 阻止 WASM、流式阶段块 1 渲染交互 + 块 2 占位、回合完成状态无损交接、滚入视口触发块 2 三图表联动与源码/预览切换）；待补真实多轮流式长会话下的停止/重试与引导切换端到端验收。
+- [x] 验证拖动 10 → 20 乱序回包对账（`Slider` rAF 合并 + `ackSeq`）、旧实例回包丢弃、事件回调异常整批事务回滚（暂存写入、异常/超限全量回滚不污染 `stateVersion`）、配额边界与原型污染隔离（见 [沙箱测试](../web/test/intelligent-ui-sandbox.test.mjs)）。
+- [x] 验证 A 触发 B、C 重绘且 C 超时时只熔断 C。已实现并验证 800ms 硬看门狗精准归因、排队等待不误杀、快照回灌恢复、60s 重启上限、`host.retry` 单块手动重试及未确认事件不重放（见 [沙箱测试](../web/test/intelligent-ui-sandbox.test.mjs)）。
 - [ ] 部分完成：已实现并验证 `intelligent-ui.skill` 内嵌、发现、plan 模式允许、委派任务排除、DSH 白名单与 `initialize` 指令更新（`internal/builtinskills` 与 `internal/workspace` 测试通过）；待补真实 Codex / Claude / DSH / 支持 HTTP MCP 的 ACP 对话端到端实测。
 
 ### Phase 1B：复杂输入与容量管理（3–5 天）
 
-- [ ] 部分完成：已实现 `Badge`、`Input`（含 IME `compositionstart`/`compositionend` 保护与 `ackSeq` 对账）、`Table`（列/行配额）并同步 Skill 与单测，Chrome/WebKit 已验证中文输入联动；待补真实中日文 IME 组合输入与输入拒绝反馈交互验收。
-- [ ] 待补：可见性调度（`IntersectionObserver` 离屏卸载与占位高度保持）、活跃块与跨 scope 总快照 LRU 淘汰、8 个以上活跃候选块频繁挂卸载与长时间拖动压测。
+- [ ] 部分完成：已实现 `Badge`、`Input`（含 IME `compositionstart`/`compositionend` 保护与 `ackSeq` 对账）、`Table`（列/行配额）并同步 Skill 与单测，`TestIntelligentUIBrowser` 已在真实 Chrome 中验证中文 IME 组合输入与跨块图表联动；待补真实日文 IME 组合输入与输入拒绝反馈交互验收。
+- [ ] 部分完成：已实现 `UIBlock` `IntersectionObserver` 离屏卸载与占位高度保持（`TestIntelligentUIBrowser` 已实测视口外块延迟至滚入后挂载），以及 `RuntimeHost` 4 MiB 页面级跨 scope 快照 LRU 淘汰与 `stateResetNotice` 重置提示（含单测）；待补长文档 12 块以上频繁挂卸载与长时间拖动压测。
 
 ### Phase 2：Wiki 接入与写作规范（3–5 天）
 
 - [ ] 部分完成：Wiki 阅读态（`mode === "read"`）已接入 `intelligentUI`，`evidenceMarkdown` 已升级为 `mdast-util-from-markdown` AST 偏移保护（覆盖引用/列表/行内代码跳过），`scopeId` 绑定文档路径与 `revision_id`（无版本回退内容哈希）；待补目录锚点跳转、滚动恢复、Read/Raw 切换与快照预算耗尽提示的完整页面验收。
 - [ ] 部分完成：已同步更新 `skills/business-wiki/SKILL.md` 与 `internal/builtinskills/wiki.go` 维护指南，Android 侧只读展示单测已通过；待补长文档多块联动、PDF 导出可读性与真机 Android 展示走查。
 
-**各阶段检查**。已按 `AGENTS.md` 执行受影响的 `make test-go`、`make vet-go`、`CHROME_BIN=... make test-browser BROWSER_TESTS=TestWebPanelSecurityPolicy`、`bun run --bun --cwd web build`、`make test-web`、Chrome + WebKit 真实 CSP/WASM/Relay 端到端验证及 Android Robolectric `NativeCodeBlockTest`；全仓 `make test`、`make test-race`、三平台桌面打包烟测与 Android 真机安装烟测待按发布/集成节奏补跑。
+**各阶段检查**。已按 `AGENTS.md` 执行受影响的 `make test-go`、`make test-race`（`internal/model`、`internal/builtinskills`、`internal/i18n` 及 `internal/agent`、`internal/workspace` 相关用例）、`make vet-go`、`CHROME_BIN=... make test-browser BROWSER_TESTS='TestIntelligentUIBrowser|TestWebPanelSecurityPolicy'`、`bun run --bun --cwd web build`、`make test-web`、Chrome + WebKit 真实 CSP/WASM/Relay 端到端验证及 Android Robolectric `NativeCodeBlockTest`；全仓 `make test`、全仓 `make test-race`、三平台桌面打包烟测与 Android 真机安装烟测待按发布/集成节奏补跑。
 
 ### Phase 3：按需评估项（单独立项）
 

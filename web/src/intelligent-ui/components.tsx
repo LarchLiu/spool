@@ -1,11 +1,22 @@
 import {
+  useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
+import {
+  CircleAlert,
+  CircleCheck,
+  ChevronDown,
+  Info,
+  TriangleAlert,
+} from "lucide-react";
 import { BarChart, LineChart, PieChart, type ChartProps } from "./charts.js";
+import { IntelligentUIContext } from "./context.js";
 import {
   HANDLER_MARKER,
   QUOTAS,
@@ -15,6 +26,7 @@ import {
   type VNode,
 } from "./protocol.js";
 import type { Locale } from "../preferences.js";
+import { translator } from "../i18n.js";
 
 export type DispatchEventFn = (
   handlerId: string,
@@ -367,7 +379,7 @@ function UIInput({
 }
 
 function UISelect({
-  label,
+  label: selectionLabel,
   value,
   options,
   disabled,
@@ -381,29 +393,209 @@ function UISelect({
   handlerId: string | null;
   dispatch: DispatchEventFn;
 }) {
+  const config = useContext(IntelligentUIContext);
+  const t = translator(config.locale);
+  const label = selectionLabel || "Select";
   const id = useId();
+  const field = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const initial = useRef("selected");
+  const search = useRef({ text: "", time: 0 });
+  const [open, setOpen] = useState(false);
+  const selected = options.find((option) => option.value === value);
+  const disabledControl = disabled || !handlerId || !options.length;
+  const blocked = () =>
+    disabledControl || !!trigger.current?.matches(":disabled");
+  const availableOptions = () => [
+    ...(list.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []),
+  ];
+  const focusOption = (option: HTMLButtonElement | undefined) => {
+    if (!option || !list.current) return;
+    option.focus({ preventScroll: true });
+    // 仅滚动受限列表，不滚动宿主标题或祖先面板。
+    const optionBox = option.getBoundingClientRect();
+    const listBox = list.current.getBoundingClientRect();
+    if (optionBox.top < listBox.top)
+      list.current.scrollTop -= listBox.top - optionBox.top;
+    else if (optionBox.bottom > listBox.bottom)
+      list.current.scrollTop += optionBox.bottom - listBox.bottom;
+  };
+  const close = (restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus) trigger.current?.focus({ preventScroll: true });
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const available = availableOptions();
+    focusOption(
+      initial.current === "last"
+        ? available.at(-1)
+        : available.find(
+            (option) => option.getAttribute("aria-selected") === "true",
+          ) || available[0],
+    );
+  }, [open]);
+
+  useEffect(() => {
+    if (disabledControl) setOpen(false);
+  }, [disabledControl]);
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!field.current?.contains(event.target as Node)) close();
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
+  }, [open]);
+
+  const navigate = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+    if (event.key === "Tab") {
+      // 在浏览器计算下一个 Tab 停靠点前恢复触发按钮焦点。
+      close(true);
+      return;
+    }
+    const available = availableOptions();
+    const index = available.indexOf(document.activeElement as HTMLButtonElement);
+    let next =
+      event.key === "ArrowDown"
+        ? (index + 1) % available.length
+        : event.key === "ArrowUp"
+          ? (index - 1 + available.length) % available.length
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? available.length - 1
+              : -1;
+    if (
+      event.key.length === 1 &&
+      event.key !== " " &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey
+    ) {
+      const text = event.key.toLocaleLowerCase();
+      search.current = {
+        text:
+          event.timeStamp - search.current.time > 700
+            ? text
+            : search.current.text + text,
+        time: event.timeStamp,
+      };
+      const query = [...search.current.text].every((char) => char === text)
+        ? text
+        : search.current.text;
+      for (let offset = 1; offset <= available.length; offset++) {
+        const candidate = (index + offset) % available.length;
+        if (
+          available[candidate].textContent
+            ?.trim()
+            .toLocaleLowerCase()
+            .startsWith(query)
+        ) {
+          next = candidate;
+          break;
+        }
+      }
+    }
+    if (next >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusOption(available[next]);
+    }
+  };
+
   return (
-    <div className="iui-field">
-      {label && (
-        <label htmlFor={id} className="iui-label">
-          {label}
-        </label>
-      )}
-      <select
-        id={id}
-        className="iui-select"
-        value={value}
-        disabled={disabled || !handlerId}
-        onChange={(e) => {
-          if (handlerId) dispatch(handlerId, [e.target.value]);
+    <div
+      ref={field}
+      className="iui-field iui-select-field"
+      data-option-count={options.length}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) close();
+      }}
+    >
+      <span className="iui-label">{label}</span>
+      <button
+        ref={trigger}
+        type="button"
+        className="iui-select-trigger"
+        aria-label={label}
+        aria-describedby={`${id}-value`}
+        aria-haspopup="listbox"
+        aria-expanded={open && !disabledControl}
+        aria-controls={open && !disabledControl ? id : undefined}
+        disabled={disabledControl}
+        onClick={() => {
+          if (blocked()) return;
+          initial.current = "selected";
+          search.current = { text: "", time: 0 };
+          setOpen(!open);
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            event.stopPropagation();
+            initial.current =
+              !selected && event.key === "ArrowUp" ? "last" : "selected";
+            search.current = { text: "", time: 0 };
+            if (!blocked()) setOpen(true);
+          }
         }}
       >
-        {options.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
+        <span id={`${id}-value`}>{selected?.label ?? value}</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      {open && !disabledControl && (
+        // 不可信标签必须留在组件正常文档流内、可信来源标题之下，
+        // 不能通过 portal、popover 或定位浮层越界。
+        <div className="iui-select-menu">
+          <div id={`${id}-source`} className="iui-select-source">
+            {t(
+              config.sourceKind === "doc"
+                ? "Interactive component · Document"
+                : "Interactive component · AI generated",
+            )}
+          </div>
+          <ul
+            ref={list}
+            id={id}
+            role="listbox"
+            aria-label={label}
+            aria-describedby={`${id}-source`}
+            className="iui-select-options"
+            onKeyDown={navigate}
+          >
+            {options.map((option, index) => (
+              <li key={`${index}:${option.value}`} role="none">
+                <button
+                  type="button"
+                  role="option"
+                  tabIndex={-1}
+                  aria-selected={option.value === value}
+                  onClick={() => {
+                    if (blocked()) return;
+                    close(true);
+                    if (handlerId && option.value !== value)
+                      dispatch(handlerId, [option.value]);
+                  }}
+                >
+                  {option.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -447,12 +639,29 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
       const title = asString(p.title);
       const subtitle = asString(p.subtitle);
       const tone = asTone(p.tone);
+      const ToneIcon =
+        tone === "info"
+          ? Info
+          : tone === "success"
+            ? CircleCheck
+            : tone === "warning"
+              ? TriangleAlert
+              : tone === "danger"
+                ? CircleAlert
+                : null;
       return (
         <section key={key} className={`iui-card iui-tone-${tone}`}>
           {(title || subtitle) && (
             <header className="iui-card-header">
-              {title && <div className="iui-card-title">{title}</div>}
-              {subtitle && <p className="iui-card-subtitle">{subtitle}</p>}
+              {ToneIcon && (
+                <span className="iui-card-tone-icon" aria-hidden="true">
+                  <ToneIcon size={15} strokeWidth={2} />
+                </span>
+              )}
+              <div className="iui-card-header-text">
+                {title && <div className="iui-card-title">{title}</div>}
+                {subtitle && <p className="iui-card-subtitle">{subtitle}</p>}
+              </div>
             </header>
           )}
           <div className="iui-card-body">{renderChildren()}</div>

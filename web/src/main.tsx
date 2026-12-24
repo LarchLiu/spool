@@ -4350,7 +4350,7 @@ function App() {
                   ) : null;
                 };
                 return (
-                  <article className="turn" data-turn-id={turn.id} key={turn.render_key || turn.id}>
+                  <article className="turn" data-turn-id={turn.id} data-turn-status={turn.status} key={turn.render_key || turn.id}>
                     {renderInput(parts.slice(0, inputEnd), true)}
                     <TurnResponse
                       parts={response}
@@ -4378,6 +4378,7 @@ function App() {
                                 parts,
                               ),
                               allowEOFClose: turn.status === "completed",
+                              streaming: turn.status === "running",
                               sourceKind: "ai",
                             }
                           : undefined

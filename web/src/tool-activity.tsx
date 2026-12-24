@@ -999,9 +999,13 @@ export function ToolActivityList({
                 return next;
               })} />;
             if (group.kind === "message") {
+              const part = group.activities[0].use;
+              const msgKey = `message:${part?.id || ""}:${groupIndex}`;
               return (
-                <div className="tool-progress-message" key={`message:${group.activities[0].use?.id || ""}:${groupIndex}`}>
-                  <MarkdownMessage t={t}>{group.activities[0].detail}</MarkdownMessage>
+                <div className="tool-progress-message" key={msgKey}>
+                  <MarkdownMessage t={t}>
+                    {group.activities[0].detail}
+                  </MarkdownMessage>
                 </div>
               );
             }
@@ -1113,33 +1117,49 @@ export function TurnResponse({
   intelligentUI?: {
     scopeId: string;
     allowEOFClose: boolean;
+    streaming?: boolean;
     sourceKind?: "ai" | "doc";
   };
 }) {
-  const { process, answer, expanded, allModelAnswer } = turnPresentation(parts, running);
+  // 同一答案从首个模型片段起就在稳定子树中解析；phase/完成事件只更新上下文。
+  const { process, answer, expanded, allModelAnswer } = turnPresentation(parts, running, Boolean(intelligentUI));
   // A final main reply can precede background-child completion. Keep live
   // tasks visible while the ordinary process folds as it always has.
   const tasks = running ? process.filter(part => part.tool?.kind === "task") : [];
   const taskSet = new Set(tasks);
+  const uiScopeId = intelligentUI?.scopeId;
+  const uiAllowEOFClose = intelligentUI?.allowEOFClose ?? false;
+  const uiStreaming = running || Boolean(intelligentUI?.streaming);
+  const uiSourceKind = intelligentUI?.sourceKind ?? ("ai" as const);
+  const effectiveLocale = locale ?? "en";
+
   const uiConfig = useMemo(
     () =>
-      intelligentUI && allModelAnswer
+      uiScopeId && allModelAnswer
         ? {
             enabled: true,
-            scopeId: intelligentUI.scopeId,
-            allowEOFClose: intelligentUI.allowEOFClose,
-            locale: locale ?? "en",
-            sourceKind: intelligentUI.sourceKind ?? "ai",
+            scopeId: uiScopeId,
+            allowEOFClose: uiAllowEOFClose,
+            locale: effectiveLocale,
+            streaming: uiStreaming,
+            sourceKind: uiSourceKind,
           }
         : undefined,
-    [intelligentUI?.scopeId, intelligentUI?.allowEOFClose, intelligentUI?.sourceKind, allModelAnswer, locale],
+    [uiScopeId, allModelAnswer, uiAllowEOFClose, effectiveLocale, uiStreaming, uiSourceKind],
   );
   return (
     <>
-      <ToolActivityList parts={process.filter(part => !taskSet.has(part))} backend={backend} t={t} live={expanded} summary={summary} renderUser={renderUser} />
+      <ToolActivityList
+        parts={process.filter(part => !taskSet.has(part))}
+        backend={backend}
+        t={t}
+        live={expanded}
+        summary={summary}
+        renderUser={renderUser}
+      />
       {tasks.length > 0 && <ToolActivityList parts={tasks} backend={backend} t={t} live />}
       {answer && (
-        <div className="assistant">
+        <div className="assistant" data-response-state={running ? "streaming" : "complete"}>
           <div className="assistant-text">
             <MarkdownMessage t={t} intelligentUI={uiConfig}>{answer}</MarkdownMessage>
           </div>

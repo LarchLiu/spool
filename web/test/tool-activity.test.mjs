@@ -54,6 +54,50 @@ test("新答复只执行当前模型答复中的组件，历史正文保持源�
   }
 });
 
+test("模型流式正文使用完整逻辑 Markdown，commentary 和未知来源不执行", () => {
+  const source = '```intelligent-ui\nexport default () => <Text>正式组件</Text>;\n```\n';
+  const draft = { ...message(source, "commentary", "draft"), text_origin: "model" };
+  const chunks = [
+    { ...message(source.slice(0, 40), undefined, "same-message"), text_origin: "model" },
+    { ...message(source.slice(40), undefined, "same-message"), text_origin: "model" },
+  ];
+  const parts = [draft, ...chunks];
+  const live = turnPresentation(parts, true, true);
+  assert.equal(live.answer, source);
+  assert.deepEqual(live.process, [draft]);
+  const html = renderToStaticMarkup(createElement(TurnResponse, {
+    parts, t, running: true, summary: null,
+    intelligentUI: { scopeId: "live-answer", allowEOFClose: false },
+  }));
+  assert.equal((html.match(/iui-block-loading/g) ?? []).length, 1);
+  assert.equal((html.match(/iui-block-local-only/g) ?? []).length, 1);
+  assert.match(html, /data-response-state="streaming"/);
+  const unknown = { ...chunks[0], text_origin: undefined };
+  assert.equal(turnPresentation([unknown], true, true).answer, "");
+  assert.equal(turnPresentation([draft], true, true).answer, "");
+});
+
+test("同一消息的空白片段和多个组件在流式到完成之间使用相同解析输入", () => {
+  const texts = [
+    '```intelligent-ui\nexport default () => <Text>一</Text>;',
+    '\n',
+    '```\n\n```intelligent-ui\nexport default () => <Text>二</Text>;\n```\n',
+  ];
+  const parts = texts.map(text => ({ ...message(text, undefined, "shared"), text_origin: "model" }));
+  assert.equal(turnPresentation(parts, true, true).answer, texts.join(""));
+  assert.equal(turnPresentation(parts, false, true).answer, texts.join(""));
+  for (let index = 0; index < parts.length; index++) {
+    const phased = parts.map((part, position) => position === index ? { ...part, phase: "final_answer" } : part);
+    assert.equal(turnPresentation(phased, true, true).answer, texts.join(""));
+  }
+  const html = renderToStaticMarkup(createElement(TurnResponse, {
+    parts, t, running: true, summary: null,
+    intelligentUI: { scopeId: "two-blocks", allowEOFClose: false },
+  }));
+  assert.equal((html.match(/iui-block-loading/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /iui-block-streaming/);
+});
+
 test("native command tasks display progress and terminal state before their report", () => {
   for (const [status, label] of [["running", "Running"], ["completed", "Completed"], ["failed", "Failed"]]) {
     const part = { ...tool("/code-review", "/code-review\nChecking changed files\nTool uses: 3"), id: "review", tool: { kind: "task", version: status, bytes: 50, status, duration_ms: 1500 } };

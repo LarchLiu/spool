@@ -16,6 +16,9 @@ import { validateTree, sanitizeJsonValue } from "../src/intelligent-ui/protocol.
 import { transpileIntelligentUI } from "../src/intelligent-ui/transpiler.ts";
 import { evidenceMarkdown } from "../src/wiki/model.ts";
 import { turnPresentation } from "../src/turn-presentation.ts";
+import { translator } from "../src/i18n.ts";
+import { MarkdownMessage } from "../src/markdown-message.tsx";
+import { TurnResponse } from "../src/tool-activity.tsx";
 
 let quickjsPromise;
 function loadQuickJS() {
@@ -460,10 +463,354 @@ test("Host component renderer renders all 14 whitelisted primitives and enforces
   assert.match(html, /Demo/);
   assert.match(html, /\$10k/);
   assert.match(html, /Beta/);
-  assert.equal((html.match(/<option /g) ?? []).length, 50, "Select capped at 50 options");
+  assert.doesNotMatch(html, /<select\b/, "Select uses CustomSelect instead of native <select>");
+  assert.match(html, /aria-haspopup="listbox"/, "CustomSelect trigger renders listbox popup trigger");
+  assert.match(html, /data-option-count="50"/, "Select capped at 50 options");
+  assert.match(html, />Plan 0</, "CustomSelect displays active option label");
   assert.equal((html.match(/<th[\s>]/g) ?? []).length, 12, "Table capped at 12 columns");
   assert.equal((html.match(/<tr/g) ?? []).length, 201, "Table capped at 1 header + 200 rows");
   assert.equal((html.match(/class="ui-chart"/g) ?? []).length, 3, "All 3 chart types rendered");
+});
+
+test("QuickJS sandbox rolls back all staged writes when an event handler throws", async () => {
+  const QuickJS = await loadQuickJS();
+  const events = [];
+  const core = new IntelligentUISandboxCore(QuickJS, (msg) => events.push(msg));
+  try {
+    core.handleRequest({
+      type: "mount",
+      requestId: 1,
+      scopeId: "tx-scope",
+      blockId: "ui-0",
+      instanceId: "inst-1",
+      source: `
+        export default function App() {
+          const [a, setA] = useValue("a", 1);
+          const [b, setB] = useValue("b", "clean");
+          return (
+            <Stack>
+              <Text>{a + ":" + b}</Text>
+              <Button label="Fail" onClick={() => {
+                setA(99);
+                setB("dirty");
+                throw new Error("handler boom");
+              }} />
+            </Stack>
+          );
+        }
+      `,
+    });
+
+    const firstRender = events.find((e) => e.type === "render" && e.blockId === "ui-0");
+    assert.ok(firstRender);
+    const handlerId = firstRender.tree.children[1].props.onClick.__iui_handler__;
+    const initialVersion = firstRender.stateVersion;
+
+    events.length = 0;
+    core.handleRequest({
+      type: "event",
+      requestId: 2,
+      scopeId: "tx-scope",
+      blockId: "ui-0",
+      instanceId: "inst-1",
+      handlerId,
+      eventSeq: 1,
+      args: [],
+    });
+
+    const errEvt = events.find((e) => e.type === "error" && e.phase === "event");
+    assert.ok(errEvt);
+    assert.match(errEvt.message, /handler boom/);
+
+    // Mount a sibling block in the same scope to verify state was rolled back completely.
+    events.length = 0;
+    core.handleRequest({
+      type: "mount",
+      requestId: 3,
+      scopeId: "tx-scope",
+      blockId: "ui-1",
+      instanceId: "inst-2",
+      source: `
+        export default function Reader() {
+          const [a] = useValue("a", 1);
+          const [b] = useValue("b", "clean");
+          return <Text>{a + ":" + b}</Text>;
+        }
+      `,
+    });
+
+    const readerRender = events.find((e) => e.type === "render" && e.blockId === "ui-1");
+    assert.ok(readerRender);
+    assert.equal(readerRender.stateVersion, initialVersion);
+    assert.equal(readerRender.tree.children[0], "1:clean");
+    assert.deepEqual(readerRender.scopeValues, { a: 1, b: "clean" });
+  } finally {
+    core.disposeAll();
+  }
+});
+
+test("RuntimeHost evicts LRU inactive scope snapshots over budget and surfaces stateResetNotice", () => {
+  const workers = [];
+  const host = new IntelligentUIRuntimeHost({
+    maxTotalSnapshotBytes: 40,
+    createWorker: () => {
+      const w = {
+        onmessage: null,
+        onerror: null,
+        sent: [],
+        terminated: false,
+        postMessage(msg) {
+          this.sent.push(msg);
+          if (msg.type === "mount") {
+            queueMicrotask(() => {
+              this.onmessage?.({
+                data: {
+                  type: "started",
+                  requestId: msg.requestId,
+                  scopeId: msg.scopeId,
+                  blockId: msg.blockId,
+                  instanceId: msg.instanceId,
+                  phase: "render",
+                },
+              });
+              this.onmessage?.({
+                data: {
+                  type: "render",
+                  requestId: msg.requestId,
+                  scopeId: msg.scopeId,
+                  blockId: msg.blockId,
+                  instanceId: msg.instanceId,
+                  stateVersion: 1,
+                  tree: { type: "Text", props: {}, children: [msg.scopeId] },
+                  scopeValues: { payload: `val-${msg.scopeId}-1234567890` },
+                },
+              });
+              this.onmessage?.({
+                data: {
+                  type: "finished",
+                  requestId: msg.requestId,
+                  scopeId: msg.scopeId,
+                  blockId: msg.blockId,
+                  instanceId: msg.instanceId,
+                  phase: "render",
+                },
+              });
+              this.onmessage?.({ data: { type: "done", requestId: msg.requestId, ok: true } });
+            });
+          } else {
+            queueMicrotask(() => {
+              this.onmessage?.({ data: { type: "done", requestId: msg.requestId, ok: true } });
+            });
+          }
+        },
+        terminate() {
+          this.terminated = true;
+        },
+      };
+      workers.push(w);
+      queueMicrotask(() => w.onmessage?.({ data: { type: "ready" } }));
+      return w;
+    },
+  });
+
+  return (async () => {
+    try {
+      const snaps1 = [];
+      const sub1 = host.subscribe("scope-1", "ui-0", "src1", (s) => snaps1.push(s));
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(snaps1.at(-1)?.status, "ready");
+      // Unsubscribe scope-1 so it becomes inactive and eligible for LRU eviction.
+      sub1.unsubscribe();
+      await new Promise((r) => setTimeout(r, 15));
+
+      const snaps2 = [];
+      const sub2 = host.subscribe("scope-2", "ui-0", "src2", (s) => snaps2.push(s));
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(snaps2.at(-1)?.status, "ready");
+      assert.ok(
+        workers[0].sent.some((m) => m.type === "disposeScope" && m.scopeId === "scope-1"),
+        "Evicted inactive scope-1 should be disposed in Worker",
+      );
+
+      // Re-subscribe scope-1: should carry stateResetNotice and no stale initialValues.
+      const reSnaps1 = [];
+      const reSub1 = host.subscribe("scope-1", "ui-0", "src1", (s) => reSnaps1.push(s));
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(reSnaps1.at(-1)?.stateResetNotice, true);
+      const remount = workers[0].sent.filter((m) => m.type === "mount" && m.scopeId === "scope-1").at(-1);
+      assert.equal(remount?.initialValues, undefined);
+
+      reSub1.unsubscribe();
+      sub2.unsubscribe();
+    } finally {
+      host.dispose();
+    }
+  })();
+});
+
+test("RuntimeHost retry clears circuit_broken and remounts the block cleanly", async () => {
+  let mountCount = 0;
+  const host = new IntelligentUIRuntimeHost({
+    watchdogMs: 25,
+    createWorker: () => {
+      const w = {
+        onmessage: null,
+        onerror: null,
+        terminated: false,
+        postMessage(msg) {
+          if (msg.type === "mount") {
+            mountCount += 1;
+            const currentAttempt = mountCount;
+            queueMicrotask(() => {
+              this.onmessage?.({
+                data: {
+                  type: "started",
+                  requestId: msg.requestId,
+                  scopeId: msg.scopeId,
+                  blockId: msg.blockId,
+                  instanceId: msg.instanceId,
+                  phase: "render",
+                },
+              });
+              if (currentAttempt === 1) {
+                // First attempt hangs to trigger watchdog circuit breaker.
+                return;
+              }
+              this.onmessage?.({
+                data: {
+                  type: "render",
+                  requestId: msg.requestId,
+                  scopeId: msg.scopeId,
+                  blockId: msg.blockId,
+                  instanceId: msg.instanceId,
+                  stateVersion: 1,
+                  tree: { type: "Text", props: {}, children: ["recovered"] },
+                },
+              });
+              this.onmessage?.({
+                data: {
+                  type: "finished",
+                  requestId: msg.requestId,
+                  scopeId: msg.scopeId,
+                  blockId: msg.blockId,
+                  instanceId: msg.instanceId,
+                  phase: "render",
+                },
+              });
+              this.onmessage?.({ data: { type: "done", requestId: msg.requestId, ok: true } });
+            });
+          }
+        },
+        terminate() {
+          this.terminated = true;
+        },
+      };
+      queueMicrotask(() => w.onmessage?.({ data: { type: "ready" } }));
+      return w;
+    },
+  });
+
+  try {
+    const snaps = [];
+    const sub = host.subscribe("retry-scope", "ui-0", "src", (s) => snaps.push(s));
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(snaps.at(-1)?.status, "circuit_broken");
+
+    assert.equal(host.retry("retry-scope", "ui-0"), true);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(snaps.at(-1)?.status, "ready");
+    assert.equal(snaps.at(-1)?.tree?.children?.[0], "recovered");
+    sub.unsubscribe();
+  } finally {
+    host.dispose();
+  }
+});
+
+test("Streaming chat renders closed blocks immediately while open blocks show generating placeholder", () => {
+  const t = translator("zh-CN");
+  const streamingConfig = {
+    enabled: true,
+    scopeId: JSON.stringify(["chat", "c1", "t1"]),
+    allowEOFClose: false,
+    locale: "zh-CN",
+    streaming: true,
+    sourceKind: "ai",
+  };
+
+  // Frame 1: first block is still streaming (open fence)
+  const frame1 = renderToStaticMarkup(
+    createElement(
+      MarkdownMessage,
+      { t, intelligentUI: streamingConfig },
+      "```intelligent-ui\nexport default function A() { return <Text>hi",
+    ),
+  );
+  assert.match(frame1, /交互组件 · AI 生成/);
+  assert.match(frame1, /正在生成交互组件…/);
+
+  // Frame 2: first block closed with newline while second block is still streaming
+  const frame2 = renderToStaticMarkup(
+    createElement(
+      MarkdownMessage,
+      { t, intelligentUI: streamingConfig },
+      [
+        "```intelligent-ui",
+        "export default function A() { return <Text>ok</Text>; }",
+        "```",
+        "",
+        "第二个组件：",
+        "```intelligent-ui",
+        "export default function B() { return <Card title=",
+      ].join("\n"),
+    ),
+  );
+  assert.match(frame2, /正在加载交互组件…/, "Closed block 1 enters runtime immediately while streaming");
+  assert.match(frame2, /正在生成交互组件…/, "Open block 2 shows streaming placeholder");
+
+  // Frame 3: stopped/non-streaming with an unclosed fence degrades to plain source
+  const frame3 = renderToStaticMarkup(
+    createElement(
+      MarkdownMessage,
+      { t, intelligentUI: { ...streamingConfig, streaming: false } },
+      "```intelligent-ui\nexport default function Broken() {",
+    ),
+  );
+  assert.doesNotMatch(frame3, /正在生成交互组件…/);
+  assert.match(frame3, /export default function Broken/);
+
+  // Unphased streaming model reply inside TurnResponse (Claude/ACP/DSH live delta)
+  // also executes closed blocks before the turn completes.
+  const liveUnphased = renderToStaticMarkup(
+    createElement(TurnResponse, {
+      parts: [
+        {
+          id: "m1",
+          role: "assistant",
+          kind: "text",
+          text_origin: "model",
+          text: [
+            "```intelligent-ui",
+            "export default function Live() { return <Text>live</Text>; }",
+            "```",
+            "",
+            "继续输出中…",
+          ].join("\n"),
+        },
+      ],
+      t,
+      running: true,
+      summary: null,
+      locale: "zh-CN",
+      intelligentUI: {
+        scopeId: JSON.stringify(["chat", "c1", "t1"]),
+        allowEOFClose: false,
+        streaming: true,
+        sourceKind: "ai",
+      },
+    }),
+  );
+  assert.match(liveUnphased, /交互组件 · AI 生成/);
+  assert.match(liveUnphased, /正在加载交互组件…/);
 });
 
 test("QuickJS sandbox safely handles cyclic, DAG, null, and hostile-getter thrown errors without crashing or leaking handles", async () => {

@@ -3,9 +3,33 @@
   background: color-mix(in srgb, var(--surface) 60%, transparent);
 }
 
-.iui-block-loading {
+.iui-block-loading,
+.iui-block-streaming {
   color: var(--muted);
   font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.iui-block-streaming-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent, #2563eb);
+  flex-shrink: 0;
+  animation: iui-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes iui-pulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
 }
 
 .iui-block-header {
@@ -42,6 +66,7 @@
   color: #be4b5a;
   background: color-mix(in srgb, #be4b5a 9%, transparent);
 }
+
 .iui-block-retry {
   flex-shrink: 0;
   border: 1px solid currentColor;
