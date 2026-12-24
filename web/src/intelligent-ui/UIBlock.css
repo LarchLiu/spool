@@ -1,0 +1,58 @@
+.iui-block-panel {
+  padding: 14px;
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+
+.iui-block-loading {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.iui-block-header {
+  flex-wrap: wrap;
+}
+
+.iui-block-local-only {
+  flex-basis: 100%;
+  padding-bottom: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.iui-block-fallback {
+  display: flex;
+  flex-direction: column;
+}
+
+.iui-block-notice {
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--line) 28%, transparent);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.iui-block-notice-error {
+  color: #be4b5a;
+  background: color-mix(in srgb, #be4b5a 9%, transparent);
+}
+.iui-block-retry {
+  flex-shrink: 0;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.iui-block-retry:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}

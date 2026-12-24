@@ -11,7 +11,11 @@ import (
 )
 
 func acpTextPart(id, role, kind, model string) chatmodel.Part {
-	return chatmodel.Part{ID: id, Role: role, Kind: kind, Model: model}
+	part := chatmodel.Part{ID: id, Role: role, Kind: kind, Model: model}
+	if role == "assistant" && kind == "text" {
+		part.TextOrigin = chatmodel.TextOriginModel
+	}
+	return part
 }
 
 // These bounded projection helpers have no process, registry, callback or storage

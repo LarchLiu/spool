@@ -128,4 +128,28 @@ public class NativeCodeBlockTest {
             }
         }
     }
+
+    @Test public void intelligentUiBlocksRenderLocalizedSourceOnlyBadgeAndCopySource() {
+        String source = "export default function App() { return <Stat label=\"Users\" value={10} />; }";
+        for (String[] locale : new String[][] {
+                {"en", "Interactive component · Source only"},
+                {"zh-CN", "交互组件 · 仅源码"},
+                {"ja", "インタラクティブコンポーネント・ソースのみ"},
+        }) {
+            try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+                NativeUi ui = new NativeUi(controller.get(), false, locale[0]);
+                List<String> copied = new ArrayList<>();
+                NativeCodeBlock block = new NativeCodeBlock(ui, ui.text, 14, copied::add);
+                controller.get().setContentView(block);
+                block.bind("intelligent-ui", source + "\n");
+                layout(block, 320);
+                assertEquals(locale[1], block.language.getText().toString());
+                assertEquals(View.GONE, block.sourceToggle.getVisibility());
+                assertEquals(View.GONE, block.enlarge.getVisibility());
+                assertTrue(block.copy.isEnabled());
+                block.copy.performClick();
+                assertEquals(List.of(source), copied);
+            }
+        }
+    }
 }

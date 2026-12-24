@@ -15,7 +15,7 @@ var frontend embed.FS
 //go:embed locales/*.json
 var locales embed.FS
 
-//go:embed skills/business-wiki
+//go:embed skills/business-wiki skills/intelligent-ui
 var builtinSkills embed.FS
 
 //go:embed tray.png

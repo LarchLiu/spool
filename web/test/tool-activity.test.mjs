@@ -37,6 +37,23 @@ test("system continuation keeps earlier answers in process and never renders a u
   assert.equal(activitiesFromParts([system], "codex", t)[0].noDetails, true);
 });
 
+test("新答复只执行当前模型答复中的组件，历史正文保持源码", () => {
+  const source = '```intelligent-ui\nexport default () => <Text>local</Text>;\n```\n';
+  const old = { ...message(source, undefined, "old"), text_origin: "model" };
+  const current = { ...message(source, "final_answer", "current"), text_origin: "model" };
+  for (const boundary of [
+    { role: "system", kind: "continuation", text: "continue" },
+    { role: "user", kind: "text", id: "new-input", text: "next" },
+  ]) {
+    const html = renderToStaticMarkup(createElement(TurnResponse, {
+      parts: [old, boundary, current], t, running: true, summary: null,
+      intelligentUI: { scopeId: "new-answer", allowEOFClose: false },
+    }));
+    assert.equal((html.match(/iui-block-local-only/g) ?? []).length, 1);
+    assert.equal((html.match(/iui-block-loading/g) ?? []).length, 1);
+  }
+});
+
 test("native command tasks display progress and terminal state before their report", () => {
   for (const [status, label] of [["running", "Running"], ["completed", "Completed"], ["failed", "Failed"]]) {
     const part = { ...tool("/code-review", "/code-review\nChecking changed files\nTool uses: 3"), id: "review", tool: { kind: "task", version: status, bytes: 50, status, duration_ms: 1500 } };

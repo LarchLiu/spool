@@ -239,6 +239,7 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 		capabilities = a.dshCodeModeCapabilities(grant, chat)
 	} else {
 		capabilities = a.projectCodeModeCapabilities(grant)
+		capabilities = append(capabilities, a.intelligentUISkillCodeModeCapability(grant))
 		capabilities = append(capabilities, a.librarySkillCodeModeCapabilities(grant)...)
 		capabilities = append(capabilities, a.meetingCodeModeCapabilities(grant, chat.ProjectID)...)
 		capabilities = append(capabilities, a.adminCodeModeCapabilities(grant)...)

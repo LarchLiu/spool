@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { createScratch } from "../../tools/test-scratch.mjs";
+import { stagedSnapshotPlugin } from "./staged-snapshot.mjs";
 
 // Browser fixtures have no native OnWillNavigate guard. A routed 204 still
 // 会取消 WebKit 中未完成的请求，因此替换这些原生导航副作用。
@@ -55,6 +56,10 @@ export async function createTestViteServer(t, options) {
   try {
     server = await createServer({
       ...options,
+      plugins: [
+        ...(process.env.SPOOL_TEST_STAGED === "1" ? [stagedSnapshotPlugin()] : []),
+        ...(options.plugins ?? []),
+      ],
       cacheDir: join(scratch, "cache"),
     });
   } catch (error) {

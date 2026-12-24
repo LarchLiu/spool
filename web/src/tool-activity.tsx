@@ -1096,6 +1096,7 @@ export function TurnResponse({
   onFork,
   forkDisabled,
   forkMode,
+  intelligentUI,
 }: {
   parts: TranscriptPart[];
   backend?: Backend;
@@ -1109,12 +1110,30 @@ export function TurnResponse({
   onFork?: () => void;
   forkDisabled?: boolean;
   forkMode?: "reply" | "session";
+  intelligentUI?: {
+    scopeId: string;
+    allowEOFClose: boolean;
+    sourceKind?: "ai" | "doc";
+  };
 }) {
-  const { process, answer, expanded } = turnPresentation(parts, running);
+  const { process, answer, expanded, allModelAnswer } = turnPresentation(parts, running);
   // A final main reply can precede background-child completion. Keep live
   // tasks visible while the ordinary process folds as it always has.
   const tasks = running ? process.filter(part => part.tool?.kind === "task") : [];
   const taskSet = new Set(tasks);
+  const uiConfig = useMemo(
+    () =>
+      intelligentUI && allModelAnswer
+        ? {
+            enabled: true,
+            scopeId: intelligentUI.scopeId,
+            allowEOFClose: intelligentUI.allowEOFClose,
+            locale: locale ?? "en",
+            sourceKind: intelligentUI.sourceKind ?? "ai",
+          }
+        : undefined,
+    [intelligentUI?.scopeId, intelligentUI?.allowEOFClose, intelligentUI?.sourceKind, allModelAnswer, locale],
+  );
   return (
     <>
       <ToolActivityList parts={process.filter(part => !taskSet.has(part))} backend={backend} t={t} live={expanded} summary={summary} renderUser={renderUser} />
@@ -1122,7 +1141,7 @@ export function TurnResponse({
       {answer && (
         <div className="assistant">
           <div className="assistant-text">
-            <MarkdownMessage t={t}>{answer}</MarkdownMessage>
+            <MarkdownMessage t={t} intelligentUI={uiConfig}>{answer}</MarkdownMessage>
           </div>
           {actions}
           <MessageFooter

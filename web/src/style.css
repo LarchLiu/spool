@@ -1,5 +1,7 @@
 @import "./segmented-tabs.css";
 @import "./history-search.css";
+@import "./intelligent-ui/components.css";
+@import "./intelligent-ui/UIBlock.css";
 
 .application-error {
   min-height: 100dvh;

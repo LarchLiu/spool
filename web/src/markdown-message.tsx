@@ -35,6 +35,15 @@ import {
   MermaidPreview,
   type MermaidAction,
 } from "./mermaid-diagram.js";
+import {
+  remarkIntelligentUI,
+  type FenceCloseState,
+} from "./intelligent-ui/remark-intelligent-ui.js";
+import {
+  IntelligentUIContext,
+  type IntelligentUIConfig,
+} from "./intelligent-ui/context.js";
+import { UIBlock } from "./intelligent-ui/UIBlock.js";
 
 type CodeTranslator = (
   key:
@@ -42,6 +51,9 @@ type CodeTranslator = (
     | "Copy code"
     | "Code copied"
     | "Could not copy code"
+    | "Interactive component · AI generated"
+    | "Interactive component · Document"
+    | "Inputs and actions stay local. They are not sent to AI or external services."
     | MermaidAction,
 ) => string;
 const defaultTranslator: CodeTranslator = (key) => key;
@@ -85,17 +97,42 @@ function MarkdownCodeBlock({
   );
   const language = languageClass ? String(languageClass).slice(9) : "";
   const mermaid = language.toLowerCase() === "mermaid";
+  const uiConfig = useContext(IntelligentUIContext);
+  const codeProps =
+    code?.type === "element"
+      ? (code.properties as Record<string, unknown>)
+      : undefined;
+  const rawUIIndex =
+    codeProps?.["data-intelligent-ui-index"] ??
+    codeProps?.["dataIntelligentUiIndex"];
+  const rawUIClosed =
+    codeProps?.["data-intelligent-ui-closed"] ??
+    codeProps?.["dataIntelligentUiClosed"];
+  const uiIndex =
+    typeof rawUIIndex === "string" && /^\d+$/.test(rawUIIndex)
+      ? Number(rawUIIndex)
+      : null;
+  const uiClosed: FenceCloseState =
+    rawUIClosed === "newline" || rawUIClosed === "eof" ? rawUIClosed : "open";
+  const isIntelligentUI =
+    language.toLowerCase() === "intelligent-ui" &&
+    uiIndex !== null &&
+    uiConfig.enabled &&
+    Boolean(uiConfig.scopeId) &&
+    (uiClosed === "newline" ||
+      (uiClosed === "eof" && uiConfig.allowEOFClose));
   const [showSource, setShowSource] = useState(false);
   const [enlarged, setEnlarged] = useState(false);
   const enlargeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!mermaid) {
+    if (!mermaid && !isIntelligentUI) {
       setShowSource(false);
       setEnlarged(false);
     }
-  }, [mermaid]);
-  const label =
-    !language || /^(?:text|txt|plaintext)$/i.test(language)
+  }, [mermaid, isIntelligentUI]);
+  const label = isIntelligentUI
+    ? t(uiConfig.sourceKind === "doc" ? "Interactive component · Document" : "Interactive component · AI generated")
+    : !language || /^(?:text|txt|plaintext)$/i.test(language)
       ? t("Plain text")
       : language;
   // CommonMark appends one terminal newline, including to a partial streamed fence.
@@ -134,11 +171,28 @@ function MarkdownCodeBlock({
     state === "copied" ? Check : state === "failed" ? CircleAlert : Copy;
   return (
     <div className="markdown-code-block">
-      <div className="markdown-code-header">
+      <div className={`markdown-code-header${isIntelligentUI ? " iui-block-header" : ""}`}>
         <CodeXml size={14} aria-hidden="true" />
         <span className="markdown-code-language" title={label}>
           {label}
         </span>
+        {isIntelligentUI && (
+          <button
+            type="button"
+            className="markdown-code-copy"
+            aria-label={t(showSource ? "Preview" : "Source")}
+            title={t(showSource ? "Preview" : "Source")}
+            aria-pressed={showSource}
+            disabled={!text}
+            onClick={() => setShowSource(!showSource)}
+          >
+            {showSource ? (
+              <Workflow size={13} aria-hidden="true" />
+            ) : (
+              <CodeXml size={13} aria-hidden="true" />
+            )}
+          </button>
+        )}
         {mermaid && (
           <>
             <button
@@ -192,6 +246,7 @@ function MarkdownCodeBlock({
         <span className="message-copy-status" role="status">
           {state !== "idle" ? copyLabel : ""}
         </span>
+        {isIntelligentUI && <span className="iui-block-local-only">{t("Inputs and actions stay local. They are not sent to AI or external services.")}</span>}
       </div>
       {mermaid && text ? (
         <MermaidDiagram source={text} showSource={showSource}>
@@ -199,6 +254,17 @@ function MarkdownCodeBlock({
             {children}
           </MarkdownSource>
         </MermaidDiagram>
+      ) : isIntelligentUI && text && uiIndex !== null ? (
+        <UIBlock
+          source={text}
+          blockIndex={uiIndex}
+          closedState={uiClosed}
+          showSource={showSource}
+        >
+          <MarkdownSource text={text} language={language}>
+            {children}
+          </MarkdownSource>
+        </UIBlock>
       ) : (
         <MarkdownSource text={text} language={language}>
           {children}
@@ -286,7 +352,7 @@ function messageURL(url: string) {
   }
 }
 
-const plugins = [remarkGfm, remarkCodexFileCitations];
+const plugins = [remarkGfm, remarkCodexFileCitations, remarkIntelligentUI];
 // Pasted markup in user prompts is source text. Keep HTML blocks in paragraphs
 // so their whitespace follows the same rules as other message text.
 const literalHtml: ComponentPropsWithoutRef<
@@ -382,30 +448,41 @@ export const MarkdownMessage = memo(function MarkdownMessage({
   t = defaultTranslator,
   components: overrides,
   preserveRawHtml = false,
+  intelligentUI,
 }: {
   children: string;
   t?: CodeTranslator;
   components?: Components;
   preserveRawHtml?: boolean;
+  intelligentUI?: IntelligentUIConfig;
 }) {
+  const markdown = (
+    <MarkdownTranslator.Provider value={t}>
+      <ReactMarkdown
+        remarkPlugins={plugins}
+        remarkRehypeOptions={preserveRawHtml ? literalHtml : undefined}
+        components={
+          overrides ? { ...components, ...overrides } : components
+        }
+        urlTransform={messageURL}
+        skipHtml
+      >
+        {children}
+      </ReactMarkdown>
+    </MarkdownTranslator.Provider>
+  );
   return (
     <div className="markdown">
       <RenderBoundary
         fallback={<pre className="markdown-fallback">{children}</pre>}
       >
-        <MarkdownTranslator.Provider value={t}>
-          <ReactMarkdown
-            remarkPlugins={plugins}
-            remarkRehypeOptions={preserveRawHtml ? literalHtml : undefined}
-            components={
-              overrides ? { ...components, ...overrides } : components
-            }
-            urlTransform={messageURL}
-            skipHtml
-          >
-            {children}
-          </ReactMarkdown>
-        </MarkdownTranslator.Provider>
+        {intelligentUI ? (
+          <IntelligentUIContext.Provider value={intelligentUI}>
+            {markdown}
+          </IntelligentUIContext.Provider>
+        ) : (
+          markdown
+        )}
       </RenderBoundary>
     </div>
   );

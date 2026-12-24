@@ -454,7 +454,8 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		}
 		if command.Action != "set" {
 			result.Text = text
-			if err := emit(AgentEvent{Type: "delta", Text: text}); err != nil {
+			part := chatmodel.Part{Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginLocalCommand, Text: text}
+			if err := emit(AgentEvent{Type: "delta", Text: text, Part: &part}); err != nil {
 				return result, err, false
 			}
 			return result, nil, true
@@ -525,7 +526,8 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			result.Model, result.ReasoningEffort, result.PermissionMode = p.model, p.effort, p.permissionMode
 			if slash.Arguments == "" {
 				result.Text = "Plan mode enabled."
-				if err := emit(AgentEvent{Type: "delta", Text: result.Text}); err != nil {
+				part := chatmodel.Part{Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginLocalCommand, Text: result.Text}
+				if err := emit(AgentEvent{Type: "delta", Text: result.Text, Part: &part}); err != nil {
 					return result, err, false
 				}
 				return result, nil, true
@@ -606,7 +608,7 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 	items := make(map[string]string)
 	messagePhases := make(map[string]string)
 	emitMessage := func(id, delta string) error {
-		part := chatmodel.Part{ID: id, Phase: messagePhases[id], Role: "assistant", Kind: "text", Model: result.Model, Text: delta}
+		part := chatmodel.Part{ID: id, Phase: messagePhases[id], Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Model: result.Model, Text: delta}
 		return emit(AgentEvent{Type: "delta", Text: delta, Part: &part})
 	}
 	startedItems := make(map[string]bool)

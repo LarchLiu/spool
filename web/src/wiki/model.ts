@@ -1,3 +1,5 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+
 export type WikiDocument = { path: string; title: string; content: string };
 export type RevisionRequest = {
   text: string;
@@ -95,29 +97,58 @@ export function resolveDocument(
     return null;
   }
 }
-// Evidence becomes a local action, never a network URL. Keep fenced examples
-// verbatim so references in code cannot become interactive markup.
+// Evidence becomes a local action, never a network URL. Keep fenced, indented,
+// nested, and inline code spans verbatim using Markdown AST offsets so references
+// inside code (including inside blockquotes or lists) cannot become interactive markup.
 export function evidenceMarkdown(content: string) {
-  let fence = "";
-  return content
-    .split("\n")
-    .map((line) => {
-      const marker = line.match(/^\s{0,3}(`{3,}|~{3,})/);
-      if (marker) {
-        if (!fence) fence = marker[1];
-        else if (marker[1][0] === fence[0] && marker[1].length >= fence.length)
-          fence = "";
-        return line;
+  const tree = fromMarkdown(content);
+  const protectedRanges: Array<[number, number]> = [];
+  const collect = (node: {
+    type: string;
+    position?: { start?: { offset?: number }; end?: { offset?: number } };
+    children?: unknown[];
+  }) => {
+    if (node.type === "code" || node.type === "inlineCode") {
+      const start = node.position?.start?.offset;
+      const end = node.position?.end?.offset;
+      if (typeof start === "number" && typeof end === "number" && end > start) {
+        protectedRanges.push([start, end]);
       }
-      return fence
-        ? line
-        : line.replace(/\[ref:\s*([^\]]+)\]/g, (all, value: string) =>
-            sourceRef(value)
-              ? `[${value.trim()}](#wiki-source=${encodeURIComponent(value.trim())})`
-              : all,
-          );
-    })
-    .join("\n");
+      return;
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        if (child && typeof child === "object") {
+          collect(child as typeof node);
+        }
+      }
+    }
+  };
+  collect(tree);
+  protectedRanges.sort((a, b) => a[0] - b[0]);
+
+  const replaceRefs = (segment: string) =>
+    segment.replace(/\[ref:\s*([^\]]+)\]/g, (all, value: string) =>
+      sourceRef(value)
+        ? `[${value.trim()}](#wiki-source=${encodeURIComponent(value.trim())})`
+        : all,
+    );
+
+  let cursor = 0;
+  let result = "";
+  for (const [start, end] of protectedRanges) {
+    if (start > cursor) {
+      result += replaceRefs(content.slice(cursor, start));
+    }
+    if (end > cursor) {
+      result += content.slice(Math.max(cursor, start), end);
+      cursor = end;
+    }
+  }
+  if (cursor < content.length) {
+    result += replaceRefs(content.slice(cursor));
+  }
+  return result;
 }
 export function references(
   document: WikiDocument,

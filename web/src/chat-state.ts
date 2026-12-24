@@ -199,10 +199,16 @@ function mergeTranscript(previous: Transcript, next: Transcript): Transcript {
       oldPart.kind === newPart.kind &&
       oldPart.name === newPart.name &&
       oldPart.model === newPart.model &&
-      oldPart.id === newPart.id
+      oldPart.id === newPart.id &&
+      (!oldPart.text_origin ||
+        !newPart.text_origin ||
+        oldPart.text_origin === newPart.text_origin)
     ) {
       if (oldPart.phase && !newPart.phase) {
-        parts[i] = { ...newPart, phase: oldPart.phase };
+        parts[i] = { ...parts[i], phase: oldPart.phase };
+      }
+      if (oldPart.text_origin && !newPart.text_origin) {
+        parts[i] = { ...parts[i], text_origin: oldPart.text_origin };
       }
       if (oldPart.text.length > newPart.text.length) {
         parts[i] = { ...parts[i], text: oldPart.text, cut: oldPart.cut };

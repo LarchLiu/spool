@@ -66,6 +66,15 @@ const noQuestions: QuestionWindows = {
 const headingInset = 26;
 const positionTolerance = 1;
 
+function hashWikiContent(content: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < content.length; i++) {
+    hash ^= content.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `h${(hash >>> 0).toString(16)}`;
+}
+
 export function WikiReader({
   host,
   conversation,
@@ -375,6 +384,37 @@ export function WikiReader({
     () => linkComponents("index.md"),
     [bundle, current],
   );
+  const revisionId = bundle?.revision?.revision_id;
+  const renderedContent = useMemo(
+    () => (current ? evidenceMarkdown(current.content) : ""),
+    [current?.content],
+  );
+  const wikiUIConfig = useMemo(
+    () =>
+      current
+        ? {
+            enabled: true,
+            scopeId: JSON.stringify([
+              "wiki",
+              host.account,
+              host.project,
+              current.path,
+              revisionId || hashWikiContent(current.content),
+            ]),
+            allowEOFClose: true,
+            locale: host.locale,
+            sourceKind: "doc" as const,
+          }
+        : undefined,
+    [
+      host.account,
+      host.project,
+      current?.path,
+      current?.content,
+      revisionId,
+      host.locale,
+    ],
+  );
 
   useLayoutEffect(() => {
     const element = article.current;
@@ -389,7 +429,7 @@ export function WikiReader({
     const nextSuffix = new Map<string, number>();
     const targets = [
       ...element.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"),
-    ];
+    ].filter((h) => !h.closest(".iui-root, .iui-block-panel"));
     const list = targets.map((h) => {
       const text = h.textContent || "";
       const slug = headingID(text);
@@ -857,8 +897,12 @@ export function WikiReader({
                   key={current.path}
                 >
                   {mode === "read" ? (
-                    <MarkdownMessage t={t} components={components}>
-                      {evidenceMarkdown(current.content)}
+                    <MarkdownMessage
+                      t={t}
+                      components={components}
+                      intelligentUI={wikiUIConfig}
+                    >
+                      {renderedContent}
                     </MarkdownMessage>
                   ) : (
                     <>

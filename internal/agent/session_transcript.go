@@ -358,7 +358,7 @@ func (h *codexHistory) addEvent(payload map[string]any, model string, transcript
 		if text == "" {
 			return nil
 		}
-		part := chatmodel.Part{ID: stringValue(item["id"]), Phase: stringValue(item["phase"]), Role: "assistant", Kind: "text", Text: text, Model: model}
+		part := chatmodel.Part{ID: stringValue(item["id"]), Phase: stringValue(item["phase"]), Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: text, Model: model}
 		key := codexMessageKey(part)
 		for i, existing := range transcript.Parts {
 			if existing.Role == "assistant" && existing.Kind == "text" && codexMessageKey(existing) == key {

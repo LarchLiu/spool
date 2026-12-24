@@ -452,6 +452,7 @@ final class NativeText {
             case "Inactive": return "未激活";
             case "Information": return "信息";
             case "Install ASR locally before enabling voice input.": return "请先在本机安装语音识别组件后再启用语音输入。";
+            case "Interactive component · Source only": return "交互组件 · 仅源码";
             case "Install plugin": return "安装插件";
             case "Install speech recognition before installing dialogue resources.": return "请先安装语音识别组件，再安装对话稿资源。";
             case "Install update": return "安装更新";
@@ -1685,6 +1686,7 @@ final class NativeText {
             case "Inactive": return "非アクティブ";
             case "Information": return "情報";
             case "Install ASR locally before enabling voice input.": return "音声入力を有効にする前に、ローカルに音声認識をインストールしてください。";
+            case "Interactive component · Source only": return "インタラクティブコンポーネント・ソースのみ";
             case "Install plugin": return "プラグインをインストール";
             case "Install speech recognition before installing dialogue resources.": return "対話稿用リソースをインストールする前に、音声認識をインストールしてください。";
             case "Install update": return "更新をインストール";

@@ -1097,3 +1097,47 @@ test("full-history reconciliation retains huge text and unlimited parts in a sin
   assert.equal(merged.transcript.parts.at(-1).text, large);
   assert.equal(merged.turns[0].part_end, 150_002);
 });
+
+test("reconcile preserves live text_origin when a snapshot omits it and refuses mismatched origins", () => {
+  const previous = nativeSnapshot(["one"]);
+  previous.turns[0].status = "running";
+  previous.transcript.parts = [
+    userPart,
+    {
+      ...answerPart,
+      id: "a1",
+      phase: "final_answer",
+      text_origin: "model",
+      text: "```intelligent-ui\nexport default function App() { return <Text>ok</Text>; }\n```",
+    },
+  ];
+  const nextWithoutOrigin = nativeSnapshot(["one"], [0], 21);
+  nextWithoutOrigin.turns[0].status = "running";
+  nextWithoutOrigin.transcript.parts = [
+    userPart,
+    {
+      ...answerPart,
+      id: "a1",
+      text: "```intelligent-ui\nexport default function App() { return <Text>ok</Text>; }\n```",
+    },
+  ];
+  const merged = reconcile(previous, nextWithoutOrigin);
+  assert.equal(merged.transcript.parts[1].text_origin, "model");
+  assert.equal(merged.transcript.parts[1].phase, "final_answer");
+
+  // Conflicting explicit text_origin must not copy phase/text from previous part
+  const nextDifferentOrigin = nativeSnapshot(["one"], [0], 22);
+  nextDifferentOrigin.turns[0].status = "running";
+  nextDifferentOrigin.transcript.parts = [
+    userPart,
+    {
+      ...answerPart,
+      id: "a1",
+      text_origin: "local_command",
+      text: "short",
+    },
+  ];
+  const conflicted = reconcile(previous, nextDifferentOrigin);
+  assert.equal(conflicted.transcript.parts[1].text_origin, "local_command");
+  assert.equal(conflicted.transcript.parts[1].text, "short");
+});

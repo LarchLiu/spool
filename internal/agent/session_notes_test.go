@@ -72,11 +72,11 @@ func TestConvertedHistoryRestoresToolsInFullAndTurnReads(t *testing.T) {
 				{Role: "user", Kind: "text", Text: items[0].Text, Timestamp: now.UnixMilli()},
 				{Role: "assistant", Kind: "tool_use", Name: "apply_patch", Text: patch},
 				{Role: "tool", Kind: "tool_result", Text: output},
-				{Role: "assistant", Kind: "text", Text: items[2].Text},
+				{Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: items[2].Text},
 				{Role: "user", Kind: "text", Text: items[3].Text, Timestamp: now.UnixMilli()},
 				{Role: "assistant", Kind: "tool_use", Name: "Read", Text: items[4].Input},
 				{Role: "tool", Kind: "tool_result", Text: "[error]\nfile not found"},
-				{Role: "assistant", Kind: "text", Text: items[5].Text},
+				{Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: items[5].Text},
 			}
 			if backend == chatmodel.BackendClaude {
 				// Input IDs are provider record IDs, including synthetic records.
@@ -225,7 +225,7 @@ func TestResumedCodexDoesNotTreatNewAnswersAsImportedTools(t *testing.T) {
 	if err != nil || len(offsetRead.Parts) != 1 || offsetRead.Parts[0].Kind != "text" || offsetRead.Parts[0].Text != note {
 		t.Fatalf("offset read reclassified a resumed answer: %+v, %v", offsetRead.Parts, err)
 	}
-	want := chatmodel.Part{Role: "assistant", Kind: "text", Text: note, Model: "real-model"}
+	want := chatmodel.Part{Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: note, Model: "real-model"}
 	full, err := ParseSessionTranscript(chatmodel.BackendCodex, converted.Path)
 	if err != nil || len(full.Parts) != 4 || !reflect.DeepEqual(full.Parts[3], want) {
 		t.Fatalf("new assistant answer became an imported tool: %+v, %v", full.Parts, err)

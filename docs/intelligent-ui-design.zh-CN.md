@@ -1,6 +1,6 @@
 # Spool Intelligent UI 设计方案
 
-> 设计草案，按 `LarchLiu/spool` 的 `main` @ `e1fbec0e`（v0.1.54）核对。下文的协议、配额和工期为拟议值，实测范围见 §2。
+> 基于 `LarchLiu/spool` 的 `main` @ `e1fbec0e`（v0.1.54）设计并实施。后端来源契约、内置 Skill、Web/Desktop 沙箱运行时与 14 个组件、Wiki 接入及 Android 阶段一均已落地，当前各阶段实测与待补项见 §10。
 >
 > Desktop 和 Web/PWA 共用 `web/` 的 Worker + QuickJS WASM 运行时。模型通过只读 `intelligent-ui.skill` 按需获取写作规范，客户端独立判断内容来源、围栏完整性与运行环境。聊天按回复、Wiki 按文档版本共享本地状态。Android 首期展示带标识、可复制的源码。
 
@@ -126,7 +126,7 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 ### 4.2 作用域与标识
 
-- **聊天**。用 `["chat", account, chatId, turn.render_key || turn.id]` 标识当前回复，延续 `web/src/chat-state.ts` 的乐观 ID 交接。重试产生新回合时独立初始化。同一回合收到新的用户引导或 continuation 并切换答复时，结束上一答复的 scope 生命周期。
+- **聊天**。用 `["chat", server, account, chatId, turn.render_key || turn.id, answerBoundary]` 标识当前回复，延续 `web/src/chat-state.ts` 的乐观 ID 交接。`answerBoundary` 由逻辑输入序号与当前输入后的 continuation 次数组成，不随模型 token 或补齐消息 ID 改变。重试产生新回合时独立初始化。同一回合收到新的用户引导或 continuation 并切换答复时，切换到新 scope，历史过程正文不在新 scope 执行。认证失效及账户、服务端变化时销毁整个页面运行时，清除在途请求、队列与快照。
 - **Wiki**。用 `["wiki", account, projectId, docPath, bundle.revision?.revision_id || contentHash(current.content)]` 标识实际展示的文档。`reader.tsx` 中请求参数 `revision === ""` 表示跟随最新版本。对于 `unversioned` 文档，按原始正文内容变化重置状态。
 - **块与实例**。标识元组用 JSON 编码，避免字符串拼接歧义。`blockId = [uiIndex, codeHash]`，序号由 remark 按文档顺序分配。宿主每次重新挂载发放全新的 `instanceId`，用于拒绝旧回包和旧事件。熔断记录按 `scopeId + blockId` 存放。
 - **生命周期**。状态仅保存在当前查看者的内存中。切换账户、离开会话或文档、版本变化时释放对应实例、队列与快照。滚动回收只释放运行时，保留预算内的状态。快照超限的行为见 §6.2。
@@ -333,22 +333,23 @@ const worker = new Worker(
 
 ### 6.2 资源配额
 
-以下为 Phase 0 的初始预算。字节上限按 UTF-8 计，JSON 包含键名、初始值和序列化开销。所有可累积数据同时受总量约束。
+以下为当前实现采用的运行时配额（见 `web/src/intelligent-ui/protocol.ts`、`charts.tsx`）。字节上限按 UTF-8 计，JSON 包含键名、初始值和序列化开销。
 
-| 项目 | 拟议上限 |
+| 项目 | 当前上限 |
 | :--- | :--- |
-| 单块源码 | 32 KiB |
+| 单块源码 | 64 KiB |
 | 单执行阶段软中断 / 硬看门狗 | 200 ms / 800 ms |
 | 单块 QuickJS runtime 堆 / 栈 | 16 MiB / 512 KiB |
-| 每页活跃 runtime / 单次事件重绘块数 | 8 / 8 |
-| 每个组件树节点数 / 最大深度 | 500 / 32 |
-| 单字符串（含文本与 prop） / 单条双向消息 | 8 KiB / 512 KiB。源码按单块上限 |
-| Table 行 / 列 / 总单元格 | 200 / 20 / 2,000，含补齐单元格 |
-| Select 选项 | 200 |
-| 柱状图或折线图数据点 / 饼图分类 | 48 / 8，每块至多 6 个图表 |
+| 每页活跃 runtime 上限 | 12 |
+| 每个组件树节点数 / 最大深度 / 序列化体积 | 500 / 24 / 256 KiB |
+| 每块事件处理器数 / 单次事件参数 | 64 / 16 KiB |
+| Table 行 / 列 | 200 / 12 |
+| 整块宿主渲染成本 | 12,000 单位，累计 Table 单元格、Select 选项和图表展开成本 |
+| Select 选项 | 50 |
+| 柱状图或折线图数据点 / 饼图分类 | 48 / 8（单图） |
 | 图表标题 / 标签 / 单位 | 160 / 80 / 16 个 UTF-16 代码单元 |
-| 单 key 当前值 / 每 scope 键数 / 完整快照 | 64 KiB / 64 / 256 KiB |
-| 每页保留快照总量 | 4 MiB |
+| 单 key 当前值 / 每 scope 键数 / 单 scope 快照总量 | 64 KiB / 64 / 256 KiB |
+| 每页保留快照总量 / scope 数（LRU 淘汰非活跃 scope） | 4 MiB / 32 |
 | 自动重建 | 每页每 60 秒最多 2 次 |
 
 Worker 在跨边界复制前检查类型、层数、数量和总量，宿主在生成 React 元素前复核。超配额写入整批拒绝，渲染超限降级对应块。总快照超限时优先淘汰最近最少使用的非活跃 scope，重新进入时提示状态已重置。活跃快照无法容纳新写入时保留最近的有效值并反馈。QuickJS 堆预算之外还要测量 WASM、转译器、消息复制与宿主渲染的总峰值。
@@ -358,7 +359,7 @@ Worker 在跨边界复制前检查类型、层数、数量和总量，宿主在�
 聊天回复和第三方 Wiki 都可能呈现仿冒审批、登录或系统弹窗的内容。宿主负责以下界面与行为。
 
 - 在固定边框和标识头中显示「交互组件 · AI 生成」或「交互组件 · 文档内容」，与 Spool 原生审批区明确区分。来源标识始终可见，块内容无法覆盖。
-- 提供预览、源码、折叠、展开和复制控件，提示「输入仅在当前页面生效」。
+- 提供预览、源码、折叠、展开和复制控件；在可信标题栏常驻说明「输入与操作仅在本地处理，不会发送给 AI 或调用外部服务」。
 - 按钮只能修改本地状态。所有原语都禁止调用 Spool API、导航到外部链接或执行系统操作。
 
 ### 6.4 渲染与反序列化校验
@@ -441,34 +442,34 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 
 ## 10. 分阶段计划与验收
 
-工期为单人开发含验证的初估，依据 Phase 0 的实测结果调整。Phase 1A 即要求沙箱、来源限制和基本故障恢复可用。
+> 进度说明：下方 `[x]` 表示已实现且已通过对应自动化/浏览器验证；未勾选 `[ ]` 中标明「部分完成」的条目表示核心实现与单测已落地，括号内列出了剩余待补的专项/人工/多平台验收项。
 
 ### Phase 0：运行环境与隔离验证（1–2 天）
 
-- [ ] 按 §2.2 验证生产 Worker 构建、WASM MIME、CSP、直连、Relay 和 PWA 版本切换，记录 Chromium、WebKit 与三平台桌面结果。
-- [ ] 验证分块 runtime 隔离、峰值内存、热路径延迟与中断。确认不支持环境显示可复制源码。根据结果校准 §6.2 配额。
+- [ ] 部分完成：已通过 Vite 生产构建（`worker.format: "es"`）、`application/wasm` MIME、Worker-only CSP（主页面阻止 WASM / Worker 允许），并在 macOS Chrome 与 WebKit 下实测直连 `/` 与 Relay `/web/relay-check/` 路径通过；待补 macOS WKWebView / Windows WebView2 / Linux WebKitGTK 三平台桌面 `--release-smoke` 探针与 PWA 离线缓存版本切换验证。
+- [ ] 部分完成：已实现并验证分块独立 QuickJS runtime 隔离、200ms 软中断与不支持环境纯源码降级，§6.2 已同步当前实现配额；待补多活跃块峰值内存与热路径延迟分位数压测记录。
 
 ### Phase 1A：聊天基础交互与来源判定（4–6 天）
 
-- [ ] 接入 8 个基础组件和 3 个图表组件、跨块 `useValue`、来源标识、源码切换与 Android 只读展示。验证 §4.1 和 §4.6 示例、键盘、窄屏、亮暗主题、中英日文案及复制。
-- [ ] 将图表加入宿主白名单与 Skill。调节实例数后检查三图同步更新。覆盖正负混合、单点、整圆、零值、非法数据、长标签及超限，运行 [图表测试](../web/test/intelligent-ui-charts.test.mjs)。
-- [ ] 打通实时与历史来源。覆盖 Claude 本地命令、混合片段、旧服务端、委派、工具输出、用户消息、提问窗与文件预览。普通 Markdown、`ui` 和 Mermaid 保留现有行为，普通消息不加载运行时。
-- [ ] 覆盖带 phase 和无 phase 回答、围栏末行分帧追加、显式 EOF 闭合、未闭合、引用和列表、停止、失败、重试、引导切换、乐观 ID 交接及会话切换。
-- [ ] 验证拖动 10 → 20 且 10 的回包晚到时，控件、统计与快照均为 20。覆盖离散点击顺序、旧实例回包、回调异常整批回滚、配额边界与原型隔离。
-- [ ] 验证 A 触发 B、C 重绘且 C 超时时只熔断 C。排队等待不误杀，无法归因时暂停 scope。覆盖快照回灌、重启上限、手动重试及未确认事件不重放。
-- [ ] 校验 Skill 内嵌、发现和真实授权调用，覆盖 plan、委派、DSH bridge 开关及无 MCP 降级。用 Codex / Claude / DSH / 支持 HTTP MCP 的 ACP 分别验收普通问答和交互试算。
+- [ ] 部分完成：已接入全部基础组件、图表组件、跨块 `useValue`、来源标识、源码切换、三语本地化（`en` / `zh-CN` / `ja`）与 Android 只读展示（含 `NativeCodeBlockTest` Robolectric 验证）；待补亮暗主题、窄屏与键盘可访问性的完整应用人工走查。
+- [x] 将图表加入宿主白名单与 Skill。已验证 `BarChart`、`LineChart`、`PieChart` 与控件同步更新，覆盖正负混合、单点、整圆、零值、非法数据、长标签及超限，[图表测试](../web/test/intelligent-ui-charts.test.mjs) 与 Chrome/WebKit E2E 通过。
+- [x] 打通实时与历史来源（`text_origin`）。已覆盖 Claude 本地命令、混合片段、旧服务端、委派、工具输出、用户消息、提问窗与文件预览；普通 Markdown、`ui` 和 Mermaid 保持现有行为，普通消息不加载运行时（Go `internal/model` / `internal/agent` / `internal/workspace` 与前端 `turnPresentation` 测试通过）。
+- [ ] 部分完成：已实现并单测覆盖带/无 `phase` 回答、围栏闭合状态（`newline` / `eof` / `open`）、未闭合、引用和列表嵌套拦截与会话入口门禁；待补真实流式分帧末行追加、停止/重试、引导切换与乐观 ID 交接的端到端验收。
+- [ ] 部分完成：已实现并单测验证 `Slider` rAF 合并与 `ackSeq` 乱序对账、旧实例回包丢弃、配额边界与原型污染隔离（见 [沙箱测试](../web/test/intelligent-ui-sandbox.test.mjs)）；待补「单次回调多次写入遇异常时整批事务回滚」机制与专项用例。
+- [x] 验证 A 触发 B、C 重绘且 C 超时时只熔断 C。已实现并验证 800ms 硬看门狗精准归因、排队等待不误杀、快照回灌恢复、60s 重启上限、手动重试及未确认事件不重放（见 [沙箱测试](../web/test/intelligent-ui-sandbox.test.mjs)）。
+- [ ] 部分完成：已实现并验证 `intelligent-ui.skill` 内嵌、发现、plan 模式允许、委派任务排除、DSH 白名单与 `initialize` 指令更新（`internal/builtinskills` 与 `internal/workspace` 测试通过）；待补真实 Codex / Claude / DSH / 支持 HTTP MCP 的 ACP 对话端到端实测。
 
 ### Phase 1B：复杂输入与容量管理（3–5 天）
 
-- [ ] 增加 `Badge`、`Input`、`Table`，同步 Skill 和示例。验证中日文 IME、光标保持、外部联动、失焦提交与输入拒绝反馈。
-- [ ] 完成可见性调度与 LRU 回收，覆盖 8 个以上活跃候选块、快照总量、频繁挂卸载、超大表格与选项、长时间拖动和重复故障。复测 §2.1 的延迟和包体指标。
+- [ ] 部分完成：已实现 `Badge`、`Input`（含 IME `compositionstart`/`compositionend` 保护与 `ackSeq` 对账）、`Table`（列/行配额）并同步 Skill 与单测，Chrome/WebKit 已验证中文输入联动；待补真实中日文 IME 组合输入与输入拒绝反馈交互验收。
+- [ ] 待补：可见性调度（`IntersectionObserver` 离屏卸载与占位高度保持）、活跃块与跨 scope 总快照 LRU 淘汰、8 个以上活跃候选块频繁挂卸载与长时间拖动压测。
 
 ### Phase 2：Wiki 接入与写作规范（3–5 天）
 
-- [ ] 阅读态接入，校验证据引用、版本跟随、无版本内容变更、同名 key 隔离、目录跳转、滚动恢复和预算耗尽提示。
-- [ ] 同步 `skills/business-wiki/SKILL.md` 与 `internal/builtinskills/wiki.go` 的维护指南，验收原始源码复制、导出、Android 展示和长文档联动。
+- [ ] 部分完成：Wiki 阅读态（`mode === "read"`）已接入 `intelligentUI`，`evidenceMarkdown` 已升级为 `mdast-util-from-markdown` AST 偏移保护（覆盖引用/列表/行内代码跳过），`scopeId` 绑定文档路径与 `revision_id`（无版本回退内容哈希）；待补目录锚点跳转、滚动恢复、Read/Raw 切换与快照预算耗尽提示的完整页面验收。
+- [ ] 部分完成：已同步更新 `skills/business-wiki/SKILL.md` 与 `internal/builtinskills/wiki.go` 维护指南，Android 侧只读展示单测已通过；待补长文档多块联动、PDF 导出可读性与真机 Android 展示走查。
 
-**各阶段检查**。按 `AGENTS.md` 选择受影响的 `make test-web WEB_TESTS=...`、前端类型检查、Go 测试与 vet（涉及 `internal/model`、`internal/agent`、`internal/builtinskills`、`internal/workspace` 时纳入对应包）。并发或会话生命周期变更补 race。执行真实浏览器 CSP 与交互测试、桌面探针、Android Markdown 和本地化检查。跨子系统集成按仓库要求跑完整套件。
+**各阶段检查**。已按 `AGENTS.md` 执行受影响的 `make test-go`、`make vet-go`、`CHROME_BIN=... make test-browser BROWSER_TESTS=TestWebPanelSecurityPolicy`、`bun run --bun --cwd web build`、`make test-web`、Chrome + WebKit 真实 CSP/WASM/Relay 端到端验证及 Android Robolectric `NativeCodeBlockTest`；全仓 `make test`、`make test-race`、三平台桌面打包烟测与 Android 真机安装烟测待按发布/集成节奏补跑。
 
 ### Phase 3：按需评估项（单独立项）
 

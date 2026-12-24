@@ -287,7 +287,11 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
 	websecurity.SetMicrophonePolicy(w.Header())
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src "+a.realtimeConnectSources(r)+"; frame-src 'self' http: https:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	scriptSrc := "'self'"
+	if strings.HasPrefix(r.URL.Path, "/assets/intelligent-ui.worker-") && strings.HasSuffix(r.URL.Path, ".js") {
+		scriptSrc = "'self' 'wasm-unsafe-eval'"
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src "+scriptSrc+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src "+a.realtimeConnectSources(r)+"; frame-src 'self' http: https:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	if strings.HasPrefix(r.URL.Path, webProxyProbePath) {
 		a.serveWebProxyProbe(w, r)
 		return
@@ -838,7 +842,8 @@ func mergeCompletedTurn(chat chatmodel.Session, finished completedTurn) (chatmod
 	turn.PartStart, turn.InputEnd = start, start+inputs
 	turn.Parts = append([]chatmodel.Part(nil), finished.turn.Parts...)
 	if replyCaughtUp && len(native.Reply) > len(turn.Reply) {
-		appendTurnText(&turn, chatmodel.Part{Role: "assistant", Kind: "text", Model: native.Model, Text: native.Reply[len(turn.Reply):]})
+		origin := lastAssistantTextOrigin(native.Parts)
+		appendTurnText(&turn, chatmodel.Part{Role: "assistant", Kind: "text", TextOrigin: origin, Model: native.Model, Text: native.Reply[len(turn.Reply):]})
 		turn.Reply = native.Reply
 	}
 	chat.Transcript.Parts = append(append([]chatmodel.Part(nil), chat.Transcript.Parts[:start]...), turn.Parts...)
@@ -847,6 +852,15 @@ func mergeCompletedTurn(chat chatmodel.Session, finished completedTurn) (chatmod
 	chat.Transcript.Captured = len(chat.Transcript.Parts)
 	chat.Status = turn.Status
 	return chat, true
+}
+
+func lastAssistantTextOrigin(parts []chatmodel.Part) string {
+	for i := len(parts) - 1; i >= 0; i-- {
+		if parts[i].Role == "assistant" && parts[i].Kind == "text" && parts[i].TextOrigin != "" {
+			return parts[i].TextOrigin
+		}
+	}
+	return ""
 }
 
 func nativeOutputCovers(native, live []chatmodel.Part) bool {
@@ -1916,7 +1930,11 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 					missing = ""
 				}
 				if missing != "" {
-					appendTurnText(&terminal, chatmodel.Part{Role: "assistant", Kind: "text", Model: result.Model, Text: missing})
+					origin := lastAssistantTextOrigin(terminal.Parts)
+					if origin == "" {
+						origin = chatmodel.TextOriginModel
+					}
+					appendTurnText(&terminal, chatmodel.Part{Role: "assistant", Kind: "text", TextOrigin: origin, Model: result.Model, Text: missing})
 				}
 				terminal.Reply = result.Text
 			}
@@ -2289,7 +2307,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			current.Reply += event.Text
 			part := chatmodel.Part{Role: "assistant", Kind: "text", Model: current.Model, Text: event.Text}
 			if event.Part != nil {
-				part.ID, part.Phase = event.Part.ID, event.Part.Phase
+				part.ID, part.Phase, part.TextOrigin = event.Part.ID, event.Part.Phase, event.Part.TextOrigin
 			}
 			appendTurnText(&current, part)
 		case "message":

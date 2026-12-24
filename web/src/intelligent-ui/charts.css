@@ -1,0 +1,96 @@
+.ui-chart {
+  margin: 0;
+  padding: 16px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ui-chart figcaption {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.ui-chart-reading strong {
+  margin-inline-start: 6px;
+  color: var(--color-primary);
+}
+.ui-chart-scroll {
+  overflow-x: auto;
+}
+.ui-chart-plot {
+  position: relative;
+  display: flex;
+  margin: 12px 0 4px;
+}
+.ui-chart-plot > svg {
+  position: absolute;
+  top: 10px;
+  overflow: visible;
+  pointer-events: none;
+}
+.ui-chart button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  min-width: 0;
+  font-size: 12px;
+}
+.ui-chart button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+}
+.ui-chart button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.ui-chart-plot button {
+  flex: 1 1 0;
+  padding: 178px 3px 6px;
+}
+.ui-chart-plot :is(span, strong) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-chart-pie {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+.ui-chart-pie svg {
+  width: min(100%, 164px);
+  cursor: pointer;
+}
+.ui-chart-legend {
+  flex: 1 1 198px;
+  min-width: 0;
+}
+.ui-chart-legend button {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) minmax(0, auto) 4em;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px;
+  align-items: center;
+  gap: 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.ui-chart-legend span:first-child {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.ui-chart-legend span:last-child {
+  text-align: end;
+}

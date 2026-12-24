@@ -548,7 +548,11 @@ func codexFileChangeDiff(item map[string]any) string {
 }
 
 func transcriptTextPart(role, text, model string) chatmodel.Part {
-	return transcriptModelPart(chatmodel.Part{Role: role, Kind: "text", Text: text}, model)
+	part := chatmodel.Part{Role: role, Kind: "text", Text: text}
+	if role == "assistant" {
+		part.TextOrigin = chatmodel.TextOriginModel
+	}
+	return transcriptModelPart(part, model)
 }
 
 func transcriptModelPart(part chatmodel.Part, model string) chatmodel.Part {

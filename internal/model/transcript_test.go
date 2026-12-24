@@ -57,3 +57,17 @@ func TestAppendStreamTextPreservesMessageBoundaries(t *testing.T) {
 		t.Fatalf("messages or phases were merged: %#v", transcript.Parts)
 	}
 }
+
+func TestAppendStreamTextPreservesTextOriginBoundaries(t *testing.T) {
+	var transcript Transcript
+	for _, part := range []Part{
+		{ID: "m1", Phase: "final_answer", Role: "assistant", Kind: "text", TextOrigin: TextOriginModel, Text: "Hello "},
+		{ID: "m1", Phase: "final_answer", Role: "assistant", Kind: "text", TextOrigin: TextOriginModel, Text: "world"},
+		{ID: "m1", Phase: "final_answer", Role: "assistant", Kind: "text", TextOrigin: TextOriginLocalCommand, Text: "cmd"},
+	} {
+		AppendStreamText(&transcript, part)
+	}
+	if len(transcript.Parts) != 2 || transcript.Parts[0].Text != "Hello world" || transcript.Parts[0].TextOrigin != TextOriginModel || transcript.Parts[1].Text != "cmd" || transcript.Parts[1].TextOrigin != TextOriginLocalCommand {
+		t.Fatalf("text origins were merged or lost: %#v", transcript.Parts)
+	}
+}

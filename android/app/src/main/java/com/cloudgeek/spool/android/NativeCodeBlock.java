@@ -99,11 +99,14 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
     void bind(String info, String literal) {
         String token = languageToken(info);
         diagram = token.equalsIgnoreCase("mermaid");
+        boolean interactiveUi = isInteractiveUi(token);
         sourceToggle.setVisibility(diagram ? VISIBLE : GONE);
         enlarge.setVisibility(diagram ? VISIBLE : GONE);
         ((LayoutParams) copy.getLayoutParams()).setMarginStart(diagram ? ui.dp(8) : 0);
         if (!diagram) sourceVisible = false;
-        String label = plainLanguage(token) ? ui.t("Plain text") : token;
+        String label = interactiveUi
+                ? ui.t("Interactive component · Source only")
+                : (plainLanguage(token) ? ui.t("Plain text") : token);
         if (!language.getText().toString().equals(label)) language.setText(label);
         if (literal.endsWith("\n")) literal = literal.substring(0, literal.length() - 1);
         boolean changed = !source.equals(literal);
@@ -112,12 +115,13 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
             NativeCodeTabs.setText(code, source, code.getTextSize() * containerSize / 12);
             copy.removeCallbacks(reset); reset.run();
         }
-        if (changed || !syntaxLanguage.equals(token)) {
+        String syntaxToken = interactiveUi ? "jsx" : token;
+        if (changed || !syntaxLanguage.equals(syntaxToken)) {
             if (syntaxBinding != null) syntaxBinding.close();
-            syntaxBinding = null; syntaxLanguage = token;
+            syntaxBinding = null; syntaxLanguage = syntaxToken;
             NativeSyntax.clearSpans(code.getText());
-            if (ui.syntax != null && !plainLanguage(token) && !source.isEmpty())
-                syntaxBinding = ui.syntax.bindCode(code, token, source, ui.dark);
+            if (ui.syntax != null && !plainLanguage(syntaxToken) && !source.isEmpty())
+                syntaxBinding = ui.syntax.bindCode(code, syntaxToken, source, ui.dark);
             code.invalidate();
         }
         if (diagram && !source.isEmpty()) {
@@ -151,6 +155,12 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
     }
 
     static String languageToken(String info) { return info.trim().split("\\s+", 2)[0]; }
+    static boolean isInteractiveUi(String token) { return token.equalsIgnoreCase("intelligent-ui"); }
+    static String displayLabel(String info, String locale) {
+        String token = languageToken(info);
+        if (isInteractiveUi(token)) return NativeText.translate("Interactive component · Source only", locale);
+        return plainLanguage(token) ? NativeText.translate("Plain text", locale) : token;
+    }
     static boolean plainLanguage(String token) {
         return token.isEmpty() || token.equalsIgnoreCase("text") || token.equalsIgnoreCase("txt") || token.equalsIgnoreCase("plaintext");
     }

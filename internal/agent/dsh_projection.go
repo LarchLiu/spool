@@ -407,6 +407,9 @@ func dshMessageParts(sessionID string, event dshEvent, message dshMessage) ([]ch
 			return nil, err
 		}
 		part.Role, part.Timestamp, part.Model = message.Role, event.Time, message.Source.Model
+		if message.Role == "assistant" && part.Kind == "text" {
+			part.TextOrigin = chatmodel.TextOriginModel
+		}
 		if part.Kind != "tool_use" {
 			part.ID = dshIdentity(sessionID, "seq", event.Seq) + ":block:" + strconv.Itoa(index)
 		}
@@ -851,6 +854,8 @@ func (p *dshStreamProjection) parts() []chatmodel.Part {
 			part.Kind = "text"
 			if block.kind == "reasoning" {
 				part.Kind = "thinking"
+			} else {
+				part.TextOrigin = chatmodel.TextOriginModel
 			}
 			part.ID = dshIdentity(p.attemptID, "block", index)
 		case "tool-call":

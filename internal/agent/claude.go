@@ -378,6 +378,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	messageOrder := []string{}
 	wireMessages, retiredWireMessages := map[string]string{}, map[string]bool{}
 	messagePhases := make(map[string]string)
+	messageOrigins := make(map[string]string)
 	turnTextMessages := []string{}
 	currentMessage, lastTextMessage, lastAssistantMessage := "", "", ""
 	messageStarted := false
@@ -386,10 +387,17 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		messageNumber++
 		return fmt.Sprintf("claude-message-%d", messageNumber)
 	}
-	emitText := func(id, text string) error {
+	emitText := func(id, text, origin string) error {
 		if text == "" {
 			return nil
 		}
+		if origin == "" {
+			origin = messageOrigins[id]
+		}
+		if origin == "" {
+			origin = chatmodel.TextOriginModel
+		}
+		messageOrigins[id] = origin
 		if _, exists := messageTexts[id]; !exists {
 			messageOrder = append(messageOrder, id)
 		}
@@ -399,7 +407,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		messageTexts[id] += text
 		lastTextMessage = id
 		result.Text += text
-		part := chatmodel.Part{ID: id, Phase: messagePhases[id], Role: "assistant", Kind: "text", Model: result.Model, Text: text}
+		part := chatmodel.Part{ID: id, Phase: messagePhases[id], Role: "assistant", Kind: "text", TextOrigin: origin, Model: result.Model, Text: text}
 		return emit(AgentEvent{Type: "delta", Text: text, Part: &part})
 	}
 	setPhase := func(id, phase string) error {
@@ -672,7 +680,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			} else if strings.HasPrefix(previous, text) {
 				text = ""
 			}
-			if err := emitText(id, text); err != nil {
+			if err := emitText(id, text, part.TextOrigin); err != nil {
 				return result, err, false
 			}
 			continue
@@ -802,7 +810,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 					if currentMessage == "" {
 						currentMessage = newMessage()
 					}
-					if err := emitText(currentMessage, text); err != nil {
+					if err := emitText(currentMessage, text, chatmodel.TextOriginModel); err != nil {
 						return result, err, false
 					}
 				case "thinking_delta":
@@ -860,7 +868,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 						text = ""
 					}
 					remaining = ""
-					if err := emitText(id, text); err != nil {
+					if err := emitText(id, text, chatmodel.TextOriginModel); err != nil {
 						return result, err, false
 					}
 				case "thinking":
@@ -1010,7 +1018,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 						return result, err, false
 					}
 				}
-				if err := emitText(id, text); err != nil {
+				if err := emitText(id, text, messageOrigins[id]); err != nil {
 					return result, err, false
 				}
 			}

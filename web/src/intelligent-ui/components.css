@@ -1,0 +1,347 @@
+.iui-root {
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.5;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.iui-stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.iui-row {
+  display: flex;
+  flex-direction: row;
+  min-width: 0;
+}
+
+.iui-row.iui-wrap {
+  flex-wrap: wrap;
+}
+
+.iui-gap-sm {
+  gap: 8px;
+}
+
+.iui-gap-md {
+  gap: 12px;
+}
+
+.iui-gap-lg {
+  gap: 18px;
+}
+
+.iui-align-start {
+  align-items: flex-start;
+}
+
+.iui-align-center {
+  align-items: center;
+}
+
+.iui-align-end {
+  align-items: flex-end;
+}
+
+.iui-align-stretch {
+  align-items: stretch;
+}
+
+.iui-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.iui-card.iui-tone-info {
+  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--line));
+}
+
+.iui-card.iui-tone-success {
+  border-color: color-mix(in srgb, #2e8b57 40%, var(--line));
+}
+
+.iui-card.iui-tone-warning {
+  border-color: color-mix(in srgb, #c89536 45%, var(--line));
+}
+
+.iui-card.iui-tone-danger {
+  border-color: color-mix(in srgb, #be4b5a 45%, var(--line));
+}
+
+.iui-card-header {
+  margin-bottom: 10px;
+}
+
+.iui-card-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.iui-card-subtitle {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.iui-card-body {
+  min-width: 0;
+}
+
+.iui-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.iui-text-muted {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.iui-text-heading {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.iui-text-subheading {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.iui-text-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.iui-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  min-width: 112px;
+  flex: 1 1 130px;
+  font-variant-numeric: tabular-nums;
+}
+
+.iui-stat-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.iui-stat-value {
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.iui-stat.iui-tone-info .iui-stat-value {
+  color: var(--color-primary);
+}
+
+.iui-stat.iui-tone-success .iui-stat-value {
+  color: #2e8b57;
+}
+
+.iui-stat.iui-tone-warning .iui-stat-value {
+  color: #b77b18;
+}
+
+.iui-stat.iui-tone-danger .iui-stat-value {
+  color: #be4b5a;
+}
+
+.iui-stat-delta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.iui-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--line) 30%, transparent);
+  color: var(--text);
+}
+
+.iui-badge.iui-tone-info {
+  border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  color: var(--color-primary);
+}
+
+.iui-badge.iui-tone-success {
+  border-color: color-mix(in srgb, #2e8b57 35%, transparent);
+  background: color-mix(in srgb, #2e8b57 12%, transparent);
+  color: #2e8b57;
+}
+
+.iui-badge.iui-tone-warning {
+  border-color: color-mix(in srgb, #c89536 40%, transparent);
+  background: color-mix(in srgb, #c89536 14%, transparent);
+  color: #9e6b14;
+}
+
+.iui-badge.iui-tone-danger {
+  border-color: color-mix(in srgb, #be4b5a 40%, transparent);
+  background: color-mix(in srgb, #be4b5a 12%, transparent);
+  color: #be4b5a;
+}
+
+.iui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.iui-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-primary) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--color-primary) 40%, var(--line));
+}
+
+.iui-button-primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #fff;
+}
+
+.iui-button-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-primary) 88%, #000);
+  border-color: color-mix(in srgb, var(--color-primary) 88%, #000);
+}
+
+.iui-button-ghost {
+  background: transparent;
+  border-color: transparent;
+}
+
+.iui-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.iui-button:focus-visible,
+.iui-input:focus-visible,
+.iui-select:focus-visible,
+.iui-slider:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.iui-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.iui-field-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.iui-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.iui-slider-value {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.iui-slider {
+  width: 100%;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.iui-input,
+.iui-select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.iui-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.iui-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.iui-table th,
+.iui-table td {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.iui-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--line) 22%, transparent);
+}
+
+.iui-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.iui-table .iui-align-right {
+  text-align: right;
+}
+
+.iui-table-empty {
+  text-align: center !important;
+  color: var(--muted);
+  padding: 16px !important;
+}

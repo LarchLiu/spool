@@ -170,7 +170,7 @@ func TestDSHCodeModeGatesAndDomainBoundaryMatrix(t *testing.T) {
 	}
 
 	mustExpose := []string{
-		"wiki.search", "wiki.read", "wiki.skill",
+		"wiki.search", "wiki.read", "wiki.skill", "intelligent-ui.skill",
 		"kanban.list", "kanban.read", "kanban.create", "kanban.update",
 		"meetings.search", "meetings.status", "meetings.generate_dialogue", "meetings.generate_notes",
 		"federation.projects", "federation.agents", "federation.delegate", "federation.task",

@@ -48,5 +48,7 @@ export function turnPresentation(parts: TranscriptPart[], running: boolean) {
     answer += (answer && !sameMessage ? "\n\n" : "") + part.text;
     previous = part;
   }
-  return { process, answer, expanded: running && !final.length };
+  const allModelAnswer =
+    final.length > 0 && final.every((part) => part.text_origin === "model");
+  return { process, answer, expanded: running && !final.length, allModelAnswer };
 }

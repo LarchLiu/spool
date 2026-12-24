@@ -382,7 +382,7 @@ func codexThreadParts(items []any, startedAt int64) []chatmodel.Part {
 			}
 		case "agentmessage":
 			if text := stringValue(item["text"]); text != "" {
-				parts = append(parts, chatmodel.Part{ID: stringValue(item["id"]), Phase: stringValue(item["phase"]), Role: "assistant", Kind: "text", Text: text})
+				parts = append(parts, chatmodel.Part{ID: stringValue(item["id"]), Phase: stringValue(item["phase"]), Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: text})
 			}
 		default:
 			for _, part := range codexTranscriptParts(item, "") {

@@ -599,7 +599,8 @@ func (r *DSHRunner) executeDSHMemoryOperation(ctx context.Context, q AgentReques
 				}
 				result.Text += frame.Text
 				if emit != nil {
-					if err = emit(AgentEvent{Type: "delta", Text: frame.Text}); err != nil {
+					part := chatmodel.Part{Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: frame.Text}
+					if err = emit(AgentEvent{Type: "delta", Text: frame.Text, Part: &part}); err != nil {
 						return result, catalog, err
 					}
 				}
@@ -609,7 +610,7 @@ func (r *DSHRunner) executeDSHMemoryOperation(ctx context.Context, q AgentReques
 				}
 				// 刻意不返回 SessionID、历史绑定或原生回合定位信息。
 				if !preflight {
-					result.Parts = []chatmodel.Part{{Role: "assistant", Kind: "text", Text: result.Text, Model: result.Model}}
+					result.Parts = []chatmodel.Part{{Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: result.Text, Model: result.Model}}
 					result.PartsFinal = true
 				}
 				return result, catalog, nil

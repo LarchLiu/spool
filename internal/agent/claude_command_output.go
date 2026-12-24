@@ -36,7 +36,7 @@ func claudeCommandOutput(record map[string]any) (chatmodel.Part, bool) {
 	if id == "" {
 		id = stringValue(message["id"])
 	}
-	return chatmodel.Part{ID: id, Role: "assistant", Kind: "text", Phase: "final_answer", Text: strings.TrimSpace(text)}, true
+	return chatmodel.Part{ID: id, Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginLocalCommand, Phase: "final_answer", Text: strings.TrimSpace(text)}, true
 }
 
 func claudeCommandText(source string) string {

@@ -244,6 +244,7 @@ export type TranscriptPart = {
   phase?: "commentary" | "final_answer";
   role: "user" | "assistant" | "tool" | "system";
   kind: "text" | "thinking" | "tool_use" | "tool_result" | "context" | "image" | "file" | "continuation";
+  text_origin?: "model" | "local_command";
   image_url?: string;
   file_path?: string;
   attachment?: Attachment;

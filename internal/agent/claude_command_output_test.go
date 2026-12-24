@@ -30,7 +30,7 @@ func TestClaudeLocalCommandHistoryPreservesReviewResultAndCompletion(t *testing.
 	}
 	check := func(transcript chatmodel.Transcript, err error) {
 		t.Helper()
-		if err != nil || len(transcript.Parts) != 2 || transcript.Parts[0].Role != "user" || transcript.Parts[0].Text != "/code-review" || transcript.Parts[1].Role != "assistant" || transcript.Parts[1].Text != claudeReviewReport || transcript.Parts[1].Phase != "final_answer" {
+		if err != nil || len(transcript.Parts) != 2 || transcript.Parts[0].Role != "user" || transcript.Parts[0].Text != "/code-review" || transcript.Parts[1].Role != "assistant" || transcript.Parts[1].Text != claudeReviewReport || transcript.Parts[1].Phase != "final_answer" || transcript.Parts[1].TextOrigin != chatmodel.TextOriginLocalCommand {
 			t.Fatalf("local review result was hidden or changed: %+v, %v", transcript, err)
 		}
 	}
@@ -72,7 +72,7 @@ func TestClaudeLocalCommandOutputUnwrapsOnlyProviderRecords(t *testing.T) {
 				}
 				return
 			}
-			if len(parts) != 1 || parts[0].Text != test.want || parts[0].Role != "assistant" || parts[0].Phase != "final_answer" {
+			if len(parts) != 1 || parts[0].Text != test.want || parts[0].Role != "assistant" || parts[0].Phase != "final_answer" || parts[0].TextOrigin != chatmodel.TextOriginLocalCommand {
 				t.Fatalf("lost command output: %+v", parts)
 			}
 			for _, flag := range []string{"isSidechain", "isCompactSummary"} {
@@ -117,8 +117,8 @@ func TestClaudeLocalCommandStreamShowsResultBeforeTerminalEvent(t *testing.T) {
 			sentResult := false
 			result, err, reusable := p.runClaude(ctx, AgentRequest{Backend: "claude", Prompt: "Review changes"}, func(event AgentEvent) error {
 				if event.Type == "delta" {
-					if event.Part == nil || event.Part.Phase != "final_answer" {
-						t.Errorf("command result has no final-answer phase: %+v", event)
+					if event.Part == nil || event.Part.Phase != "final_answer" || event.Part.TextOrigin != chatmodel.TextOriginLocalCommand {
+						t.Errorf("command result missing final-answer phase or local_command origin: %+v", event)
 					}
 					text.WriteString(event.Text)
 					if !sentResult {
@@ -170,10 +170,13 @@ func TestClaudeLocalCommandDelayedReplyKeepsItsOwner(t *testing.T) {
 	if err != nil || len(turns) != 2 || turns[0].Status != chatmodel.StatusCompleted || turns[0].FinishedAt != nativeTimestamp("2026-11-25T00:20:34.000Z") {
 		t.Fatalf("delayed report lost its turn: %+v, %v", turns, err)
 	}
-	for i, want := range []string{"Review report", "Continued"} {
+	for i, want := range []struct{ text, origin string }{
+		{"Review report", chatmodel.TextOriginLocalCommand},
+		{"Continued", chatmodel.TextOriginModel},
+	} {
 		transcript, err := ReadSessionTurn("claude", path, turns[i])
-		if err != nil || len(transcript.Parts) != 2 || transcript.Parts[1].Text != want {
-			t.Fatalf("report attached to wrong turn: %+v, %v", transcript, err)
+		if err != nil || len(transcript.Parts) != 2 || transcript.Parts[1].Text != want.text || transcript.Parts[1].TextOrigin != want.origin {
+			t.Fatalf("report attached to wrong turn or wrong origin: %+v, %v", transcript, err)
 		}
 	}
 }

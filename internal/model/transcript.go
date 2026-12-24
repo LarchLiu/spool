@@ -19,9 +19,10 @@ type Part struct {
 	// Pending marks a steering message its model has yet to take in. It is
 	// shown after the turn's output for now, and may still be withdrawn.
 	Pending          bool              `json:"pending,omitempty"`
-	Role             string            `json:"role"`
-	Kind             string            `json:"kind"`
-	Name             string            `json:"name,omitempty"`
+	Role       string `json:"role"`
+	Kind       string `json:"kind"`
+	TextOrigin string `json:"text_origin,omitempty"`
+	Name       string `json:"name,omitempty"`
 	Text             string            `json:"text"`
 	Cut              int               `json:"cut,omitempty"`
 	Model            string            `json:"model,omitempty"`
@@ -36,6 +37,13 @@ type Part struct {
 	// leaves the server: clients receive it through Tool.
 	Native *ToolNative `json:"-"`
 }
+
+// Assistant text origins distinguish model-generated answers from local command
+// output that also projects as a visible assistant text part.
+const (
+	TextOriginModel        = "model"
+	TextOriginLocalCommand = "local_command"
+)
 
 // Tool statuses, as either provider reports them.
 const (
@@ -178,7 +186,7 @@ func AppendStreamText(t *Transcript, part Part) {
 	}
 	if len(t.Parts) > 0 {
 		last := &t.Parts[len(t.Parts)-1]
-		if last.ID == part.ID && last.Phase == part.Phase && last.Role == part.Role && last.Kind == part.Kind && last.Name == part.Name && last.Model == part.Model {
+		if last.ID == part.ID && last.Phase == part.Phase && last.Role == part.Role && last.Kind == part.Kind && last.TextOrigin == part.TextOrigin && last.Name == part.Name && last.Model == part.Model {
 			last.Text += part.Text
 			last.Cut += part.Cut
 			return

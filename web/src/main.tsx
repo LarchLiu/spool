@@ -214,6 +214,8 @@ import { TurnActions, TurnOperatorAvatar } from "./turn-identity";
 import { ErrorNotice, TurnError } from "./turn-error";
 import { TurnResponse } from "./tool-activity";
 import { exchangeFiles, turnExchanges } from "./turn-exchanges";
+import { intelligentUIChatScope } from "./intelligent-ui/chat-scope";
+import { resetIntelligentUIRuntimeHost } from "./intelligent-ui/runtime-host";
 import { TurnWorkSummary } from "./turn-work-summary";
 import { chatSelection, chooseModel, compatibleChatBackend, ModelSelectionMemory, reconcileChatSelection } from "./model-selection";
 import type { Translator } from "./i18n";
@@ -312,6 +314,20 @@ function App() {
     (server) => server.id === servers.selected,
   );
   const desktopServerName = desktopServer?.name || serverName;
+  const intelligentUIServer = isDesktopChat() ? servers.selected : appBasePath();
+  const [intelligentUIAuthEpoch, setIntelligentUIAuthEpoch] = useState(0);
+  const intelligentUIRuntimeIdentity = JSON.stringify([
+    intelligentUIServer,
+    user?.id || "",
+    intelligentUIAuthEpoch,
+  ]);
+  const [intelligentUIRuntimeOwner, setIntelligentUIRuntimeOwner] = useState("");
+  useLayoutEffect(() => {
+    // 切换时先不挂载工作区，再清理并放行，避免子组件捕获待销毁的单例。
+    resetIntelligentUIRuntimeHost();
+    setIntelligentUIRuntimeOwner(intelligentUIRuntimeIdentity);
+    return resetIntelligentUIRuntimeHost;
+  }, [intelligentUIRuntimeIdentity]);
   const remoteDesktop = useRemoteDesktopWindow(user?.id, t, fail, desktopServerName);
   const desktopSelection = servers.selection || `${servers.selected}:${servers.transition?.started_at || 0}`;
   const delegationServer = typeof location === "object" ? `${location.origin}${appBasePath()}` : appBasePath();
@@ -1024,6 +1040,8 @@ function App() {
       setReady(true);
     });
     const expire = () => {
+      resetIntelligentUIRuntimeHost();
+      setIntelligentUIAuthEpoch((value) => value + 1);
       stopChatWatchdog.current?.();
       // An authentication rejection still confirms the server is reachable.
       setServerAvailable(true);
@@ -4342,6 +4360,28 @@ function App() {
                       timestamp={turn.finished_at}
                       renderUser={renderInput}
                       locale={locale}
+                      intelligentUI={
+                        user &&
+                        !chat.automation_chat &&
+                        !chat.project_plugin &&
+                        (!chat.origin_kind ||
+                          chat.origin_kind === "user" ||
+                          chat.origin_kind === "local") &&
+                        (turn.status === "completed" ||
+                          turn.status === "running")
+                          ? {
+                              scopeId: intelligentUIChatScope(
+                                intelligentUIServer,
+                                user.id,
+                                chat.id,
+                                turn,
+                                parts,
+                              ),
+                              allowEOFClose: turn.status === "completed",
+                              sourceKind: "ai",
+                            }
+                          : undefined
+                      }
                       onFork={turnForkMode(chat, turn) && user && canCreate && canEditChat(chat, user.id)
                         ? () => void forkFromTurn(chat, turn) : undefined}
                       forkMode={turnForkMode(chat, turn)}
@@ -4923,7 +4963,7 @@ function App() {
   return (
     <WebPanelNavigationContext.Provider value={meetingNotes ? undefined : openWebLink}>
       <LocalFileContext.Provider value={localFileContext}>
-        {workspace}
+        {intelligentUIRuntimeOwner === intelligentUIRuntimeIdentity ? workspace : null}
       </LocalFileContext.Provider>
     </WebPanelNavigationContext.Provider>
   );
