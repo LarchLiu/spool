@@ -138,6 +138,15 @@ test(
     await page
       .getByRole("button", { name: "Second 201", exact: true })
       .waitFor();
+    await page.evaluate(() => window.iuiResponse.leave());
+    await page.evaluate(() => window.iuiResponse.returnToChat());
+    await page
+      .getByRole("button", { name: "First 100", exact: true })
+      .waitFor();
+    await page
+      .getByRole("button", { name: "Second 200", exact: true })
+      .waitFor();
+    assert.equal(await input.inputValue(), "");
     assert.deepEqual(errors, []);
   },
 );

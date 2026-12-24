@@ -169,11 +169,47 @@ func TestIntelligentUIBrowser(t *testing.T) {
 	}
 	app := NewApp(store, runner, "", "")
 	cookie, _ := loginRequest(t, app, alice.Username)
-	probe, err := os.ReadFile("testdata/intelligent-ui-browser.js")
+	report := runIntelligentUIBrowserProbe(t, chrome, app, cookie, chat.ID, "testdata/intelligent-ui-browser.js", func(step string) bool {
+		if step != "stream-continue" {
+			return false
+		}
+		runner.releaseStream()
+		return true
+	})
+	for _, field := range []string{
+		"mainPageWasmBlocked",
+		"streamingBlock1ReadyBeforeComplete",
+		"streamingBlock2PlaceholderVisible",
+		"noNativeSelect",
+		"noLocalOnlyFooter",
+		"customSelectWorked",
+		"imeInputWorked",
+		"stateSurvivedTurnCompletion",
+		"sourceToggleWorked",
+	} {
+		if v, _ := report[field].(bool); !v {
+			t.Errorf("expected %s = true, got %#v", field, report[field])
+		}
+	}
+	if charts, _ := report["chartsCountAfterComplete"].(float64); charts != 3 {
+		t.Errorf("expected 3 charts rendered, got %v", charts)
+	}
+}
+
+// 复用真实服务和构建产物，只通过私有探针控制测试 runner 的输出节奏。
+func runIntelligentUIBrowserProbe(t *testing.T, chrome string, app *App, cookie *http.Cookie, chatID, script string, action func(string) bool) map[string]any {
+	t.Helper()
+	var probe []byte
+	var err error
+	if os.Getenv("SPOOL_TEST_STAGED") == "1" {
+		// 与 Web 夹具一致，索引构建只运行索引探针，不混入并行任务的未暂存修改。
+		probe, err = exec.Command("git", "show", ":internal/workspace/"+filepath.ToSlash(script)).Output()
+	} else {
+		probe, err = os.ReadFile(script)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	reports := make(chan map[string]any, 1)
 	driver := &browserDriver{profile: t.TempDir()}
 
@@ -181,15 +217,14 @@ func TestIntelligentUIBrowser(t *testing.T) {
 		switch r.URL.Path {
 		case "/smoke/login":
 			http.SetCookie(w, cookie)
-			http.Redirect(w, r, "/?chat="+chat.ID, http.StatusFound)
+			http.Redirect(w, r, "/?chat="+chatID, http.StatusFound)
 			return
 		case "/smoke/probe.js":
 			w.Header().Set("Content-Type", "text/javascript")
 			w.Write(probe)
 			return
 		case "/smoke/action":
-			if r.URL.Query().Get("step") == "stream-continue" {
-				runner.releaseStream()
+			if r.Method == http.MethodPost && action != nil && action(r.URL.Query().Get("step")) {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
@@ -220,7 +255,6 @@ func TestIntelligentUIBrowser(t *testing.T) {
 		app.ServeHTTP(w, r)
 	}))
 	t.Cleanup(func() {
-		runner.releaseStream()
 		app.Close()
 		server.Close()
 	})
@@ -266,25 +300,8 @@ func TestIntelligentUIBrowser(t *testing.T) {
 	if ok, _ := report["ok"].(bool); !ok {
 		t.Fatalf("browser test failed: %v", report["error"])
 	}
-	for _, field := range []string{
-		"mainPageWasmBlocked",
-		"streamingBlock1ReadyBeforeComplete",
-		"streamingBlock2PlaceholderVisible",
-		"noNativeSelect",
-		"noLocalOnlyFooter",
-		"customSelectWorked",
-		"imeInputWorked",
-		"stateSurvivedTurnCompletion",
-		"sourceToggleWorked",
-	} {
-		if v, _ := report[field].(bool); !v {
-			t.Errorf("expected %s = true, got %#v", field, report[field])
-		}
-	}
-	if charts, _ := report["chartsCountAfterComplete"].(float64); charts != 3 {
-		t.Errorf("expected 3 charts rendered, got %v", charts)
-	}
 	if errs, _ := report["pageErrors"].([]any); len(errs) > 0 {
 		t.Errorf("unexpected pageErrors: %v", errs)
 	}
+	return report
 }

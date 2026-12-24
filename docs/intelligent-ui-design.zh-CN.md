@@ -451,23 +451,26 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 
 ### Phase 1A：聊天基础交互与来源判定（4–6 天）
 
-- [ ] 部分完成：已接入全部基础组件（含 `UISelect` 组件内受限、带宿主来源标记的非原生列表与语义化 `Card` 阴影/强调条/图标区分）、图表组件、跨块 `useValue`、不可覆盖来源标识（「交互组件 · AI 生成」/「交互组件 · 文档内容」）、源码切换、单块手动重试、三语本地化（`en` / `zh-CN` / `ja`）与 Android 只读展示（含 `NativeCodeBlockTest` Robolectric 验证）；待补亮暗主题、窄屏与键盘可访问性的完整应用人工走查。
+- [x] 接入全部基础组件（含 `UISelect` 组件内受限、带宿主来源标记的非原生列表与语义化 `Card` 阴影/强调条/图标区分）、图表组件、跨块 `useValue`、不可覆盖来源标识、源码切换、单块手动重试、三语本地化与 Android 只读展示。新增[主题与键盘浏览器验收](../web/test/intelligent-ui-appearance.browser.test.mjs)，使用真实 `MarkdownMessage`、应用 CSS 和 QuickJS Worker，覆盖 320/390px × 亮暗主题、Tab/Shift+Tab/Enter/Space/Arrow/Escape、Select 焦点恢复、源码/表格横向滚动、三语缺省名称、Retry、长内容无页面横向溢出与关键小字至少 4.5:1 对比度；已查看截图。修复全局 outline reset 覆盖 IUI 焦点及部分主题文字对比度不足。完整聊天页另由下述 Go 浏览器用例覆盖；人工屏幕阅读器与原生桌面 WebView 不在本次 Chromium 验收范围。
 - [x] 将图表加入宿主白名单与 Skill。已验证 `BarChart`、`LineChart`、`PieChart` 与控件同步更新，覆盖正负混合、单点、整圆、零值、非法数据、长标签及超限，[图表测试](../web/test/intelligent-ui-charts.test.mjs) 与 Chrome/WebKit E2E 通过。
 - [x] 打通实时与历史来源（`text_origin`）。已覆盖 Claude 本地命令、混合片段、旧服务端、委派、工具输出、用户消息、提问窗与文件预览；普通 Markdown、`ui` 和 Mermaid 保持现有行为，普通消息不加载运行时（Go `internal/model` / `internal/agent` / `internal/workspace` 与前端 `turnPresentation` 测试通过）。
-- [ ] 部分完成：已实现块级边传输边绘制（含带 `phase` 的 `answer` 与无 `phase` 的 `ToolActivityList` 实时模型消息，单个块收到闭合围栏 + 换行即刻挂载渲染，未闭合流式块显示「正在生成交互组件…」占位，并通过 `turn.render_key || turn.id` 延续乐观 ID 交接），已通过单测与常驻真实浏览器测试 `TestIntelligentUIBrowser`（验证主页面 CSP 阻止 WASM、流式阶段块 1 渲染交互 + 块 2 占位、回合完成状态无损交接、滚入视口触发块 2 三图表联动与源码/预览切换）；待补真实多轮流式长会话下的停止/重试与引导切换端到端验收。
+- [x] 实现块级边传输边绘制，闭围栏 + 换行立即挂载，未闭合块显示流式占位，乐观 ID 交接保留状态。`TestIntelligentUIBrowser` 验证生产页面 CSP、流式交互、三图表联动与源码切换；新增 [TestIntelligentUILifecycleBrowser](../internal/workspace/intelligent_ui_lifecycle_browser_test.go)，使用 16 轮私有原生历史与可控 provider runner，经真实消息/停止/引导 API 和构建产物验证停止后源码降级、重新发送同题使用新回合状态、同 turn 引导切换与旧答复只读、完成回合状态连续、同页离开/返回会话清理临时状态。修复切换会话未清理页面 runtime 的问题；两条浏览器路径连续三轮 `-race` 通过。此项验证应用生命周期，不代表外部真实模型推理或长时间性能压测。
 - [x] 验证拖动 10 → 20 乱序回包对账（`Slider` rAF 合并 + `ackSeq`）、旧实例回包丢弃、事件回调异常整批事务回滚（暂存写入、异常/超限全量回滚不污染 `stateVersion`）、配额边界与原型污染隔离（见 [沙箱测试](../web/test/intelligent-ui-sandbox.test.mjs)）。
 - [x] 验证 A 触发 B、C 重绘且 C 超时时只熔断 C。已实现并验证 800ms 硬看门狗精准归因、排队等待不误杀、快照回灌恢复、60s 重启上限、`host.retry` 单块手动重试及未确认事件不重放（见 [沙箱测试](../web/test/intelligent-ui-sandbox.test.mjs)）。
-- [ ] 部分完成：已实现并验证 `intelligent-ui.skill` 内嵌、发现、plan 模式允许、委派任务排除、DSH 白名单与 `initialize` 指令更新（`internal/builtinskills` 与 `internal/workspace` 测试通过）；待补真实 Codex / Claude / DSH / 支持 HTTP MCP 的 ACP 对话端到端实测。
+- [x] 完成 `intelligent-ui.skill` 内嵌、发现、plan 模式允许、委派排除、DSH 白名单与 `initialize` 指令更新。新增[Agent 协议集成验收](../internal/workspace/intelligent_ui_agent_integration_test.go)：Claude Code 2.1.353、codex-cli 0.179.0、DSH 0.3.0-rc.3 使用私有 home 和本地脚本 provider，ACP 使用 HTTP MCP 协议 helper；共用生产 grant、schema 校验与 JS dispatcher，精确核对 search → execute → 内嵌指南读取、从返回指南提取 JSX 示例、实时/原生历史 `text_origin=model`。三真实 CLI 与 ACP helper 的 scoped 普通及 `-race` 检查通过，不访问真实凭据或外部推理。
+- [ ] **外部验收门禁（尚未完成）**：真实 Codex / Claude / DSH 模型自主发现指南并按需求创作，以及真实支持 HTTP MCP 的 ACP 产品对话。上述本地脚本 provider 和 ACP helper 不能替代此项；需配置外部服务并获得相应调用授权后验收，Phase 1A 不据本地协议测试宣称全部真实端到端完成。
 
 ### Phase 1B：复杂输入与容量管理（3–5 天）
 
-- [ ] 部分完成：已实现 `Badge`、`Input`（含 IME `compositionstart`/`compositionend` 保护与 `ackSeq` 对账）、`Table`（列/行配额）并同步 Skill 与单测，`TestIntelligentUIBrowser` 已在真实 Chrome 中验证中文 IME 组合输入与跨块图表联动；待补真实日文 IME 组合输入与输入拒绝反馈交互验收。
+- [ ] 部分完成：已实现 `Badge`、`Input`（含 IME `compositionstart`/`compositionend` 保护与 `ackSeq` 对账）、`Table`（列/行配额）并同步 Skill 与单测；`TestIntelligentUIBrowser` 在真实 Chrome 内合成 composition 事件验证中文文本提交与跨块图表联动，主题浏览器测试覆盖源码/表格键盘滚动。合成事件不是系统输入法验收；待补真实中日文 OS IME 组合输入与输入拒绝反馈交互验收。
 - [ ] 部分完成：已实现 `UIBlock` `IntersectionObserver` 离屏卸载与占位高度保持（`TestIntelligentUIBrowser` 已实测视口外块延迟至滚入后挂载），以及 `RuntimeHost` 4 MiB 页面级跨 scope 快照 LRU 淘汰与 `stateResetNotice` 重置提示（含单测）；待补长文档 12 块以上频繁挂卸载与长时间拖动压测。
 
 ### Phase 2：Wiki 接入与写作规范（3–5 天）
 
 - [ ] 部分完成：Wiki 阅读态（`mode === "read"`）已接入 `intelligentUI`，`evidenceMarkdown` 已升级为 `mdast-util-from-markdown` AST 偏移保护（覆盖引用/列表/行内代码跳过），`scopeId` 绑定文档路径与 `revision_id`（无版本回退内容哈希）；待补目录锚点跳转、滚动恢复、Read/Raw 切换与快照预算耗尽提示的完整页面验收。
 - [ ] 部分完成：已同步更新 `skills/business-wiki/SKILL.md` 与 `internal/builtinskills/wiki.go` 维护指南，Android 侧只读展示单测已通过；待补长文档多块联动、PDF 导出可读性与真机 Android 展示走查。
+
+**Phase 1A 本轮补验**。`internal/workspace` 全包普通测试、`vet-go`、三 native CLI 本地 provider 与 ACP helper 的 scoped `-race`、两条真实应用浏览器用例各三轮 `-race`、Web TypeScript/生产构建、16 个精确前端文件（231 pass）与 `internal/i18n` 检查通过。主题/键盘场景使用真实 Chromium 与共享应用组件，完整聊天生命周期使用真实 Go 服务；未执行人工屏幕阅读器、原生桌面 WebView 或 Android 真机走查。外部模型自主创作验收按上方独立门禁保留。
 
 **各阶段检查**。已按 `AGENTS.md` 执行受影响的 `make test-go`、`make test-race`（`internal/model`、`internal/builtinskills`、`internal/i18n` 及 `internal/agent`、`internal/workspace` 相关用例）、`make vet-go`、`CHROME_BIN=... make test-browser BROWSER_TESTS='TestIntelligentUIBrowser|TestWebPanelSecurityPolicy'`、`bun run --bun --cwd web build`、`make test-web`、Chrome + WebKit 真实 CSP/WASM/Relay 端到端验证及 Android Robolectric `NativeCodeBlockTest`；全仓 `make test`、全仓 `make test-race`、三平台桌面打包烟测与 Android 真机安装烟测待按发布/集成节奏补跑。
 

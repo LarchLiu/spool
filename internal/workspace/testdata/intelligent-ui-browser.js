@@ -196,7 +196,7 @@
     await waitFor(
       "3 charts rendered in block 2",
       () => {
-        const blocks = finalAnswer.querySelectorAll(".markdown-code-block");
+        const blocks = document.querySelectorAll(".markdown-code-block");
         blocks[1]?.scrollIntoView({ block: "center" });
         return finalAnswer.querySelectorAll(".ui-chart").length === 3;
       },
@@ -224,26 +224,21 @@
         document.body.textContent?.includes("当前实例: 6"),
     );
 
-    const toggleBtn = await waitFor(
-      "source toggle button",
-      () => block1AfterScroll?.querySelector('.markdown-code-header button[aria-pressed="false"]'),
-    );
-    toggleBtn.click();
-    await waitFor(
-      "source pre shown",
-      () => block1AfterScroll?.querySelector("pre code"),
-    );
-    const previewBtn = await waitFor(
-      "preview toggle button",
-      () => block1AfterScroll?.querySelector('.markdown-code-header button[aria-pressed="true"]'),
-    );
-    previewBtn.click();
-    await waitFor(
-      "preview restored",
-      () =>
-        block1AfterScroll?.querySelector(".iui-card.iui-tone-info") &&
-        document.body.textContent?.includes("当前实例: 6"),
-    );
+    // 完成回合的快照可能替换 DOM 节点；每次查询当前容器，不能操作已经脱离文档的旧按钮。
+    await waitFor("source pre shown", () => {
+      const block = finalAnswer.querySelectorAll(".markdown-code-block")[0];
+      const source = block?.querySelector("pre code");
+      if (source) return source;
+      block?.querySelector('.markdown-code-header button[aria-pressed="false"]')?.click();
+      return null;
+    });
+    await waitFor("preview restored", () => {
+      const block = finalAnswer.querySelectorAll(".markdown-code-block")[0];
+      block?.scrollIntoView({ block: "center" });
+      if (block?.querySelector(".iui-card.iui-tone-info") && block.textContent.includes("当前实例: 6")) return true;
+      block?.querySelector('.markdown-code-header button[aria-pressed="true"]')?.click();
+      return false;
+    });
     report.sourceToggleWorked = true;
     report.steps.push("verified-source-toggle");
 

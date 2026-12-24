@@ -20,6 +20,7 @@ export function CustomSelect({
   onChange,
   iconOnly = false,
   maxVisibleOptions,
+  menuClassName,
 }: {
   value: string;
   options: readonly SelectOption[];
@@ -28,6 +29,7 @@ export function CustomSelect({
   onChange: (value: string) => void;
   iconOnly?: boolean;
   maxVisibleOptions?: number;
+  menuClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -283,7 +285,7 @@ export function CustomSelect({
             id={id}
             role="listbox"
             aria-label={label}
-            className="custom-select-menu"
+            className={`custom-select-menu${menuClassName ? ` ${menuClassName}` : ""}`}
             data-descriptions={
               iconOnly || options.some((option) => option.description)
                 ? "true"

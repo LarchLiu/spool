@@ -33,6 +33,7 @@ import { UserMessage } from "./user-message.js";
 import { localFileTarget } from "./local-file-links.js";
 import { toolNameKind, toolCommand, shellCommandKind, shellOperations, shellTarget, type ActivityKind } from "./tool-kind.js";
 import { secondClock, useClockLabel } from "./ui-clock.js";
+import { getIntelligentUIRuntimeHost } from "./intelligent-ui/runtime-host.js";
 
 export { toolResultDiffs } from "./tool-diff.js";
 
@@ -1128,6 +1129,13 @@ export function TurnResponse({
   const tasks = running ? process.filter(part => part.tool?.kind === "task") : [];
   const taskSet = new Set(tasks);
   const uiScopeId = intelligentUI?.scopeId;
+  useEffect(() => {
+    if (!uiScopeId) return;
+    const host = getIntelligentUIRuntimeHost();
+    // 答复边界、执行资格或会话变化只回收所属 scope，不重挂载整个工作区。
+    // UIBlock 的离屏回收不会卸载 TurnResponse，因此仍可恢复滚动快照。
+    return () => host.disposeScope(uiScopeId);
+  }, [uiScopeId]);
   const uiAllowEOFClose = intelligentUI?.allowEOFClose ?? false;
   const uiStreaming = running || Boolean(intelligentUI?.streaming);
   const uiSourceKind = intelligentUI?.sourceKind ?? ("ai" as const);

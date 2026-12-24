@@ -70,6 +70,12 @@ Object.assign(window, {
       texts = split ? [first, second.slice(0, -5)] : [first, second];
       render();
     },
+    leave() {
+      flushSync(() => root.render(null));
+    },
+    returnToChat() {
+      render();
+    },
     closeFence() {
       texts.push(second.slice(-5));
       render();

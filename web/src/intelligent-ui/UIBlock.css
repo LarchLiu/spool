@@ -5,7 +5,7 @@
 
 .iui-block-loading,
 .iui-block-streaming {
-  color: var(--muted);
+  color: color-mix(in srgb, var(--text) 40%, var(--muted));
   font-size: 13px;
   display: flex;
   align-items: center;
@@ -32,14 +32,15 @@
   }
 }
 
-.iui-block-header {
+.markdown-code-header.iui-block-header {
+  color: color-mix(in srgb, var(--text) 40%, var(--muted));
   flex-wrap: wrap;
 }
 
 .iui-block-local-only {
   flex-basis: 100%;
   padding-bottom: 7px;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--text) 40%, var(--muted));
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -52,7 +53,7 @@
 .iui-block-notice {
   padding: 8px 12px;
   font-size: 12.5px;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--text) 40%, var(--muted));
   background: color-mix(in srgb, var(--line) 28%, transparent);
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
@@ -63,8 +64,8 @@
 }
 
 .iui-block-notice-error {
-  color: #be4b5a;
-  background: color-mix(in srgb, #be4b5a 9%, transparent);
+  color: var(--error-text);
+  background: var(--error-bg);
 }
 
 .iui-block-retry {
@@ -80,4 +81,16 @@
 
 .iui-block-retry:hover {
   background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.iui-block-header .markdown-code-copy:focus-visible,
+.iui-block-retry:focus-visible,
+.iui-source:focus-visible {
+  /* 仅为这些键盘控件覆盖应用级 outline reset。 */
+  outline: 2px solid var(--focus-ring) !important;
+  outline-offset: 1px;
+}
+
+.iui-source:focus-visible {
+  outline-offset: -3px;
 }

@@ -4,12 +4,14 @@
   line-height: 1.5;
   min-width: 0;
   max-width: 100%;
-  --iui-info: #2563eb;
-  --iui-success: #16a34a;
-  --iui-warning: #d97706;
-  --iui-danger: #dc2626;
+  --iui-info: #1d4ed8;
+  --iui-success: #11652d;
+  --iui-warning: #92400e;
+  --iui-danger: #b91c1c;
   --iui-success-text: #0f5b28;
   --iui-warning-text: #7c350b;
+  --iui-muted: #62665e;
+  --iui-on-primary: #fff;
   --iui-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
   --iui-card-shadow-hover: 0 2px 4px rgba(15, 23, 42, 0.07), 0 8px 18px -4px rgba(15, 23, 42, 0.12);
 }
@@ -18,9 +20,11 @@
   --iui-info: #60a5fa;
   --iui-success: #4ade80;
   --iui-warning: #fbbf24;
-  --iui-danger: #f87171;
+  --iui-danger: #fda4af;
   --iui-success-text: #86efac;
   --iui-warning-text: #fde68a;
+  --iui-muted: #a6aaa2;
+  --iui-on-primary: #080808;
   --iui-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 6px 16px -4px rgba(0, 0, 0, 0.42);
   --iui-card-shadow-hover: 0 2px 6px rgba(0, 0, 0, 0.36), 0 10px 22px -4px rgba(0, 0, 0, 0.5);
 }
@@ -190,7 +194,7 @@
 .iui-card-subtitle {
   margin: 2px 0 0;
   font-size: 12.5px;
-  color: var(--muted);
+  color: var(--iui-muted);
 }
 
 .iui-card-body {
@@ -203,7 +207,7 @@
 }
 
 .iui-text-muted {
-  color: var(--muted);
+  color: var(--iui-muted);
   font-size: 12.5px;
 }
 
@@ -243,7 +247,7 @@
 
 .iui-stat-label {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--iui-muted);
 }
 
 .iui-stat-value {
@@ -271,7 +275,7 @@
 
 .iui-stat-delta {
   font-size: 11.5px;
-  color: var(--muted);
+  color: var(--iui-muted);
 }
 
 .iui-badge {
@@ -335,7 +339,7 @@
 .iui-button-primary {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  color: #fff;
+  color: var(--iui-on-primary);
 }
 
 .iui-button-primary:hover:not(:disabled) {
@@ -356,11 +360,7 @@
 .iui-button:focus-visible,
 .iui-input:focus-visible,
 .iui-slider:focus-visible,
-.iui-select-trigger:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
-
+.iui-table-wrap:focus-visible,
 .iui-select-trigger:focus-visible,
 .iui-select-menu [role="option"]:focus-visible {
   /* 应用全局隐藏 outline；沙箱控件单独保留可见键盘焦点。 */
@@ -398,7 +398,7 @@
 .iui-label {
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--muted);
+  color: var(--iui-muted);
 }
 
 .iui-slider-value {
@@ -539,7 +539,7 @@
 .iui-table th {
   font-size: 12px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--iui-muted);
   background: color-mix(in srgb, var(--line) 22%, transparent);
 }
 
@@ -553,6 +553,6 @@
 
 .iui-table-empty {
   text-align: center !important;
-  color: var(--muted);
+  color: var(--iui-muted);
   padding: 16px !important;
 }

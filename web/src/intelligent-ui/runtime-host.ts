@@ -139,6 +139,7 @@ export class IntelligentUIRuntimeHost {
   private totalSnapshotBytes = 0;
   private readonly queue: QueuedRequest[] = [];
   private inFlight: QueuedRequest | null = null;
+  private disposedScopeRequestId: number | null = null;
   private activeExecution: ActiveExecution | null = null;
 
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
@@ -399,6 +400,15 @@ export class IntelligentUIRuntimeHost {
   }
 
   public disposeScope(scopeId: string): void {
+    if (this.disposed) return;
+    // 离开答复后不再执行排队动作；已发出的动作仍需等 done 释放调度器，
+    // 但其迟到的提交不能重新创建已清理的快照。
+    for (let index = this.queue.length - 1; index >= 0; index--) {
+      if (this.queue[index].req.scopeId === scopeId) this.queue.splice(index, 1);
+    }
+    if (this.inFlight?.req.scopeId === scopeId) {
+      this.disposedScopeRequestId = this.inFlight.req.requestId;
+    }
     this.deleteScopeSnapshot(scopeId);
     this.evictedScopes.delete(scopeId);
     for (const [key, entry] of this.entries.entries()) {
@@ -596,6 +606,7 @@ export class IntelligentUIRuntimeHost {
         const req = this.inFlight?.req;
         // 提交属于在途事件而非仍可见的展示块，滚出视口不应丢失已提交输入。
         if (!req || req.type !== "event" || req.requestId !== msg.requestId ||
+            this.disposedScopeRequestId === req.requestId ||
             req.scopeId !== msg.scopeId || req.blockId !== msg.blockId ||
             req.instanceId !== msg.instanceId) return;
         this.recordScopeSnapshot(msg.scopeId, msg.scopeValues);
@@ -639,6 +650,7 @@ export class IntelligentUIRuntimeHost {
             return;
           }
           this.inFlight = null;
+          this.disposedScopeRequestId = null;
         }
         this.pumpQueue();
         return;

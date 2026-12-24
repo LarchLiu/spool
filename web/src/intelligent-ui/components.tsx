@@ -717,7 +717,7 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
     }
 
     case "Button": {
-      const label = asString(p.label) || plainTextFromChildren(el.children);
+      const label = asString(p.label).trim() || plainTextFromChildren(el.children).trim() || translator(ctx.locale)("Interactive action");
       const variant =
         p.variant === "primary" || p.variant === "ghost"
           ? p.variant
@@ -747,7 +747,7 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
       return (
         <UISlider
           key={`${key}:Slider:${asString(p.label)}`}
-          label={asString(p.label)}
+          label={asString(p.label).trim() || translator(ctx.locale)("Interactive slider")}
           value={value}
           min={min}
           max={max > min ? max : min + 1}
@@ -782,7 +782,7 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
       return (
         <UISelect
           key={key}
-          label={asString(p.label)}
+          label={asString(p.label).trim() || translator(ctx.locale)("Interactive selection")}
           value={asString(p.value)}
           options={options}
           disabled={asBoolean(p.disabled, false)}
@@ -796,7 +796,7 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
       return (
         <UIInput
           key={`${key}:Input:${asString(p.label)}`}
-          label={asString(p.label)}
+          label={asString(p.label).trim() || translator(ctx.locale)("Interactive input")}
           value={asString(p.value)}
           placeholder={asString(p.placeholder)}
           disabled={asBoolean(p.disabled, false)}
@@ -831,7 +831,13 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
       const emptyText = asString(p.emptyText, "—");
 
       return (
-        <div key={key} className="iui-table-wrap">
+        <div
+          key={key}
+          className="iui-table-wrap"
+          role="region"
+          aria-label={translator(ctx.locale)("Table")}
+          tabIndex={0}
+        >
           <table className="iui-table">
             <thead>
               <tr>

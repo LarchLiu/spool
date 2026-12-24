@@ -117,6 +117,26 @@ test("在途事件滚出视口后仍发布提交快照，过期请求不能覆�
   assert.equal(f.host.scopeValues.get("s").x,2);
 });
 
+test("离开 scope 丢弃待发动作及迟到提交，不影响其他 scope", t => {
+  const f = fakeHost(); t.after(() => f.host.dispose());
+  const sub = f.host.subscribe("s", "a", "source", () => {});
+  f.emit({type:"ready"});
+  f.emit({type:"render",requestId:f.requests.at(-1).requestId,scopeId:"s",blockId:"a",instanceId:sub.instanceId,stateVersion:0,tree:null,scopeValues:{x:1}});
+  f.emit({type:"done",requestId:f.requests.at(-1).requestId,ok:true});
+  f.host.sendEvent("s", "a", sub.instanceId, "handler", []);
+  const requestId = f.requests.at(-1).requestId;
+  f.host.sendEvent("s", "a", sub.instanceId, "handler", []);
+  f.host.subscribe("other", "b", "other source", () => {});
+  f.host.disposeScope("s");
+  assert.ok(f.host.queue.every(({req}) => req.scopeId !== "s" || req.type === "disposeScope"));
+  f.emit({type:"commit",requestId,scopeId:"s",blockId:"a",instanceId:sub.instanceId,stateVersion:1,scopeValues:{x:2}});
+  assert.equal(f.host.scopeValues.has("s"), false);
+  f.emit({type:"done",requestId,ok:true});
+  assert.equal(f.requests.at(-1).scopeId, "other");
+  assert.equal(f.requests.at(-1).type, "mount");
+  sub.unsubscribe();
+});
+
 test("Table 展开成本按块累计，宿主也拒绝超预算 Worker 树", t => {
   const table = {type:"Table",props:{columns:Array.from({length:12},(_,i)=>({key:String(i)})),rows:Array.from({length:200},()=>({}))},children:[]};
   assert.equal(validateTree(table).ok,true);

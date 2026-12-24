@@ -64,10 +64,12 @@ function MarkdownSource({
   children,
   text,
   language,
+  sourceLabel,
 }: {
   children: ReactNode;
   text: string;
   language: string;
+  sourceLabel?: string;
 }) {
   const pre = useRef<HTMLPreElement>(null);
   useEffect(() => {
@@ -81,7 +83,17 @@ function MarkdownSource({
     });
     return () => controller.abort();
   }, [text, language]);
-  return <pre ref={pre}>{children}</pre>;
+  return (
+    <pre
+      ref={pre}
+      className={sourceLabel ? "iui-source" : undefined}
+      tabIndex={sourceLabel ? 0 : undefined}
+      role={sourceLabel ? "region" : undefined}
+      aria-label={sourceLabel}
+    >
+      {children}
+    </pre>
+  );
 }
 
 function MarkdownCodeBlock({
@@ -276,7 +288,7 @@ function MarkdownCodeBlock({
           closedState={uiClosed}
           showSource={showSource}
         >
-          <MarkdownSource text={text} language={language}>
+          <MarkdownSource text={text} language={language} sourceLabel={t("Source")}>
             {children}
           </MarkdownSource>
         </UIBlock>
