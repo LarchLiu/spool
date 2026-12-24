@@ -76,7 +76,8 @@ export function inspectFenceCloseState(
  */
 export const remarkIntelligentUI: Plugin<[], Root> = function () {
   return (tree, file) => {
-    const raw = typeof file.value === "string" ? file.value : String(file.value ?? "");
+    const raw =
+      typeof file.value === "string" ? file.value : String(file.value ?? "");
     let index = 0;
 
     for (const child of tree.children) {
@@ -86,15 +87,37 @@ export const remarkIntelligentUI: Plugin<[], Root> = function () {
 
       const startOffset = codeNode.position?.start?.offset;
       const endOffset = codeNode.position?.end?.offset;
-      const closed: FenceCloseState =
-        typeof startOffset === "number" && typeof endOffset === "number"
-          ? inspectFenceCloseState(raw, startOffset, endOffset)
-          : "open";
+      const open =
+        typeof startOffset === "number"
+          ? raw
+              .slice(startOffset)
+              .match(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)(?:\r?\n|$)/)
+          : null;
+      // 无可靠位置或开围栏的恢复节点不能获得执行标记；与真实未闭合围栏区分。
+      if (
+        typeof startOffset !== "number" ||
+        typeof endOffset !== "number" ||
+        !Number.isInteger(startOffset) ||
+        !Number.isInteger(endOffset) ||
+        startOffset < 0 ||
+        endOffset <= startOffset ||
+        endOffset > raw.length ||
+        !open ||
+        open[0].length > endOffset - startOffset ||
+        (open[1][0] === "`" && open[2].includes("`")) ||
+        open[2].trim().split(/\s+/, 1)[0].toLowerCase() !== "intelligent-ui"
+      )
+        continue;
+      const closed = inspectFenceCloseState(raw, startOffset, endOffset);
 
       const data = (codeNode.data ??= {});
-      const hProps = ((data as { hProperties?: Record<string, unknown> }).hProperties ??= {});
+      const hProps = ((
+        data as { hProperties?: Record<string, unknown> }
+      ).hProperties ??= {});
       hProps["data-intelligent-ui-index"] = String(index);
       hProps["data-intelligent-ui-closed"] = closed;
+      hProps["data-intelligent-ui-start"] = String(startOffset);
+      hProps["data-intelligent-ui-end"] = String(endOffset);
       index++;
     }
   };

@@ -40,6 +40,7 @@ test(
           "sucrase",
           "sucrase/dist/esm/parser/index.js",
           "sucrase/dist/esm/parser/tokenizer/types.js",
+          "@lezer/javascript",
         ],
       },
       server: {

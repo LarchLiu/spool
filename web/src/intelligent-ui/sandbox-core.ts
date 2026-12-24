@@ -8,6 +8,7 @@ import {
   ALLOWED_COMPONENTS,
   HANDLER_MARKER,
   QUOTAS,
+  ResourceLimitError,
   byteLength,
   sanitizeJsonValue,
   validateTree,
@@ -17,6 +18,7 @@ import {
   type WorkerResponse,
 } from "./protocol.js";
 import { transpileIntelligentUI } from "./transpiler.js";
+import { extractStreamingPrefix } from "./stream-prefix.js";
 
 const FORBIDDEN_STATE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_ERROR_MESSAGE_LENGTH = 512;
@@ -24,6 +26,7 @@ const MAX_ERROR_MESSAGE_LENGTH = 512;
 type ScopeState = {
   values: Map<string, JsonValue>;
   stateVersion: number;
+  valuesRevision: number;
 };
 
 type BlockRecord = {
@@ -31,11 +34,16 @@ type BlockRecord = {
   blockId: string;
   instanceId: string;
   source: string;
+  acceptedHead: string;
+  candidateId: number;
+  revision?: number;
   runtime: QuickJSRuntime;
   ctx: QuickJSContext;
   mountFactoryFn: QuickJSHandle | null;
   renderComponentFn: QuickJSHandle | null;
   dispatchEventFn: QuickJSHandle | null;
+  classifyErrorFn: QuickJSHandle | null;
+  resourceError: ResourceLimitError | null;
   deps: Set<string>;
   renderGeneration: number;
   deadline: number;
@@ -95,7 +103,7 @@ function scopeTotalBytes(values: Map<string, JsonValue>): number {
  * completely hidden from guest global scope.
  */
 const GUEST_PRELUDE = `
-(function (__hostReadValue, __hostWriteValue) {
+(function (__hostReadValue, __hostWriteValue, __hostResourceLimit, __candidateId) {
   "use strict";
   const __ObjectCreate = Object.create;
   const __ObjectKeys = Object.keys;
@@ -104,6 +112,15 @@ const GUEST_PRELUDE = `
   const __JSONStringify = JSON.stringify;
   const __JSONParse = JSON.parse;
   const __NumberIsFinite = Number.isFinite;
+  const __GetPrototypeOf = Object.getPrototypeOf;
+  const __IsError = Error.isError;
+  const __InternalErrorPrototype = InternalError.prototype;
+  // 引擎资源错误拥有独立内部品牌；隐藏构造入口，不能通过自报名称或原型伪造。
+  Object.defineProperty(__InternalErrorPrototype, "constructor", { value: undefined });
+  Object.defineProperty(globalThis, "InternalError", { value: undefined });
+  function classifyError(error) {
+    return __IsError(error) && __GetPrototypeOf(error) === __InternalErrorPrototype;
+  }
 
   const __Fragment = "__iui_fragment__";
   const __HANDLER_MARKER = ${JSON.stringify(HANDLER_MARKER)};
@@ -181,9 +198,9 @@ const GUEST_PRELUDE = `
           if (key === "onClick" || key === "onChange") {
             __handlerSeq++;
             if (__handlerSeq > __MAX_HANDLERS) {
-              throw new Error("Handler quota exceeded (" + __MAX_HANDLERS + ")");
+              __hostResourceLimit();
             }
-            const id = "g" + __renderGeneration + ":h" + __handlerSeq;
+            const id = "g" + __renderGeneration + ":r" + __candidateId + ":h" + __handlerSeq;
             __handlers[id] = val;
             props[key] = { [__HANDLER_MARKER]: id };
           }
@@ -263,7 +280,7 @@ const GUEST_PRELUDE = `
     return result;
   }
 
-  return { mountFactory, renderComponent, dispatchEvent };
+  return { mountFactory, renderComponent, dispatchEvent, classifyError };
 })
 `;
 
@@ -272,6 +289,25 @@ export class IntelligentUISandboxCore {
   private readonly emit: (response: WorkerResponse) => void;
   private readonly scopes = new Map<string, ScopeState>();
   private readonly blocks = new Map<string, BlockRecord>();
+  private candidateSeq = 0;
+  // 每块仅保留最近候选的失败及转译结果，避免流式半截尾巴重复创建 runtime。
+  private readonly attempts = new Map<
+    string,
+    {
+      instanceId: string;
+      source: string;
+      stateVersion: number;
+      phase: ExecutionPhase;
+      error: Error;
+    }
+  >();
+  private readonly transpiled = new Map<
+    string,
+    {
+      source: string;
+      result: ReturnType<typeof transpileIntelligentUI>;
+    }
+  >();
 
   // Transient execution context active during a single synchronous QuickJS call
   private activeBlock: BlockRecord | null = null;
@@ -292,6 +328,8 @@ export class IntelligentUISandboxCore {
     }
     this.blocks.clear();
     this.scopes.clear();
+    this.attempts.clear();
+    this.transpiled.clear();
   }
 
   public handleRequest(req: WorkerRequest): void {
@@ -328,7 +366,7 @@ export class IntelligentUISandboxCore {
   private getOrCreateScope(scopeId: string): ScopeState {
     let scope = this.scopes.get(scopeId);
     if (!scope) {
-      scope = { values: new Map(), stateVersion: 0 };
+      scope = { values: new Map(), stateVersion: 0, valuesRevision: 0 };
       this.scopes.set(scopeId, scope);
     }
     return scope;
@@ -346,6 +384,7 @@ export class IntelligentUISandboxCore {
       record.mountFactoryFn,
       record.renderComponentFn,
       record.dispatchEventFn,
+      record.classifyErrorFn,
     ]) {
       if (handle) {
         try {
@@ -358,6 +397,7 @@ export class IntelligentUISandboxCore {
     record.mountFactoryFn = null;
     record.renderComponentFn = null;
     record.dispatchEventFn = null;
+    record.classifyErrorFn = null;
     try {
       record.ctx.dispose();
     } catch {
@@ -367,6 +407,48 @@ export class IntelligentUISandboxCore {
       record.runtime.dispose();
     } catch {
       // Ignore double-dispose
+    }
+  }
+
+  private failResource(record: BlockRecord, message: string): never {
+    record.resourceError ??= new ResourceLimitError(message);
+    throw record.resourceError;
+  }
+
+  private removeFaultedBlock(record: BlockRecord): void {
+    const key = blockMapKey(record.scopeId, record.blockId);
+    if (this.blocks.get(key) === record) this.blocks.delete(key);
+    this.attempts.delete(key);
+    this.transpiled.delete(key);
+    this.disposeBlockRecord(record);
+  }
+
+  private quickJSError(record: BlockRecord, handle: QuickJSHandle): Error {
+    if (record.resourceError) return record.resourceError;
+    // 仅给受信错误检查预留少量内存，不把额外预算交给组件执行。
+    record.runtime.setMemoryLimit(QUOTAS.QUICKJS_MEMORY_BYTES + 64 * 1024);
+    try {
+      if (record.classifyErrorFn) {
+        const result = record.ctx.callFunction(
+          record.classifyErrorFn,
+          record.ctx.undefined,
+          [handle],
+        );
+        try {
+          if (!result.error && record.ctx.eq(result.value, record.ctx.true)) {
+            record.resourceError = new ResourceLimitError(
+              this.formatQuickJSError(record, handle),
+            );
+            return record.resourceError;
+          }
+        } finally {
+          (result.error ?? result.value)?.dispose();
+        }
+      }
+      const message = this.formatQuickJSError(record, handle);
+      return record.resourceError ?? new Error(message);
+    } finally {
+      record.runtime.setMemoryLimit(QUOTAS.QUICKJS_MEMORY_BYTES);
     }
   }
 
@@ -385,109 +467,153 @@ export class IntelligentUISandboxCore {
       blockId,
       instanceId,
       source,
+      acceptedHead: source,
+      candidateId: ++this.candidateSeq,
       runtime,
       ctx: runtime.newContext(),
       mountFactoryFn: null,
       renderComponentFn: null,
       dispatchEventFn: null,
+      classifyErrorFn: null,
+      resourceError: null,
       deps: new Set(),
       renderGeneration: 0,
       deadline: Number.POSITIVE_INFINITY,
     };
 
-    runtime.setInterruptHandler(() => Date.now() > record.deadline);
+    runtime.setInterruptHandler(() => {
+      if (Date.now() <= record.deadline) return false;
+      record.resourceError ??= new ResourceLimitError(
+        "Execution timed out (200ms limit)",
+      );
+      return true;
+    });
 
     const ctx = record.ctx;
 
     // Trusted host callbacks captured only inside the prelude closure (never on globalThis).
-    const readFn = ctx.newFunction("__hostReadValue", (keyHandle, defJsonHandle) => {
-      if (this.activePhase !== "render" && this.activePhase !== "event") {
-        throw new Error(
-          "useValue can only be called during component render or event handlers",
+    const readFn = ctx.newFunction(
+      "__hostReadValue",
+      (keyHandle, defJsonHandle) => {
+        if (this.activePhase !== "render" && this.activePhase !== "event") {
+          throw new Error(
+            "useValue can only be called during component render or event handlers",
+          );
+        }
+        const key = validateStateKey(
+          requireStringHandle(ctx, keyHandle, "useValue key"),
         );
-      }
-      const key = validateStateKey(
-        requireStringHandle(ctx, keyHandle, "useValue key"),
-      );
-      const defJson = requireStringHandle(
-        ctx,
-        defJsonHandle,
-        "useValue defaultValue",
-      );
-      const scope = this.getOrCreateScope(record.scopeId);
-      record.deps.add(key);
+        const defJson = requireStringHandle(
+          ctx,
+          defJsonHandle,
+          "useValue defaultValue",
+        );
+        const scope = this.getOrCreateScope(record.scopeId);
+        record.deps.add(key);
 
-      if (this.stagedWrites && this.stagedWrites.has(key)) {
-        return ctx.newString(JSON.stringify(this.stagedWrites.get(key)));
-      }
-      if (scope.values.has(key)) {
-        return ctx.newString(JSON.stringify(scope.values.get(key)));
-      }
+        if (this.stagedWrites && this.stagedWrites.has(key)) {
+          return ctx.newString(JSON.stringify(this.stagedWrites.get(key)));
+        }
+        if (scope.values.has(key)) {
+          return ctx.newString(JSON.stringify(scope.values.get(key)));
+        }
 
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(defJson);
-      } catch {
-        throw new Error("Invalid defaultValue JSON");
-      }
-      const clean = sanitizeJsonValue(parsed, QUOTAS.MAX_SCOPE_VALUE_BYTES);
-      if (!clean.ok) {
-        throw new Error(`useValue("${key}") defaultValue invalid: ${clean.error}`);
-      }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(defJson);
+        } catch {
+          throw new Error("Invalid defaultValue JSON");
+        }
+        const clean = sanitizeJsonValue(parsed, QUOTAS.MAX_SCOPE_VALUE_BYTES);
+        if (!clean.ok) {
+          const message = `useValue("${key}") defaultValue invalid: ${clean.error}`;
+          if (clean.resource) this.failResource(record, message);
+          throw new Error(message);
+        }
 
-      if (this.stagedWrites) {
+        if (this.stagedWrites) {
+          const preview = new Map<string, JsonValue>(scope.values);
+          for (const [sk, sv] of this.stagedWrites.entries()) {
+            preview.set(sk, sv);
+          }
+          if (!preview.has(key) && preview.size >= QUOTAS.MAX_SCOPE_KEYS) {
+            this.failResource(
+              record,
+              `Scope state key limit exceeded (${QUOTAS.MAX_SCOPE_KEYS})`,
+            );
+          }
+          preview.set(key, clean.value);
+          if (scopeTotalBytes(preview) > QUOTAS.MAX_SCOPE_TOTAL_BYTES) {
+            this.failResource(
+              record,
+              `Scope state byte limit exceeded (${QUOTAS.MAX_SCOPE_TOTAL_BYTES})`,
+            );
+          }
+          this.stagedWrites.set(key, clean.value);
+          return ctx.newString(JSON.stringify(clean.value));
+        }
+
+        throw new Error("State initialization requires an active transaction");
+      },
+    );
+
+    const writeFn = ctx.newFunction(
+      "__hostWriteValue",
+      (keyHandle, valJsonHandle) => {
+        if (this.activePhase !== "event" || !this.stagedWrites) {
+          throw new Error(
+            "State updates are only allowed inside event handlers",
+          );
+        }
+        const key = validateStateKey(
+          requireStringHandle(ctx, keyHandle, "useValue key"),
+        );
+        const valJson = requireStringHandle(
+          ctx,
+          valJsonHandle,
+          "useValue value",
+        );
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(valJson);
+        } catch {
+          throw new Error("Invalid state value JSON");
+        }
+        const clean = sanitizeJsonValue(parsed, QUOTAS.MAX_SCOPE_VALUE_BYTES);
+        if (!clean.ok) {
+          const message = `useValue("${key}") value invalid: ${clean.error}`;
+          if (clean.resource) this.failResource(record, message);
+          throw new Error(message);
+        }
+        const scope = this.getOrCreateScope(record.scopeId);
         const preview = new Map<string, JsonValue>(scope.values);
         for (const [sk, sv] of this.stagedWrites.entries()) {
           preview.set(sk, sv);
         }
         if (!preview.has(key) && preview.size >= QUOTAS.MAX_SCOPE_KEYS) {
-          throw new Error(`Scope state key limit exceeded (${QUOTAS.MAX_SCOPE_KEYS})`);
+          this.failResource(
+            record,
+            `Scope state key limit exceeded (${QUOTAS.MAX_SCOPE_KEYS})`,
+          );
         }
         preview.set(key, clean.value);
         if (scopeTotalBytes(preview) > QUOTAS.MAX_SCOPE_TOTAL_BYTES) {
-          throw new Error(`Scope state byte limit exceeded (${QUOTAS.MAX_SCOPE_TOTAL_BYTES})`);
+          this.failResource(
+            record,
+            `Scope state byte limit exceeded (${QUOTAS.MAX_SCOPE_TOTAL_BYTES})`,
+          );
         }
         this.stagedWrites.set(key, clean.value);
-        return ctx.newString(JSON.stringify(clean.value));
-      }
+        return ctx.undefined;
+      },
+    );
 
-      throw new Error("State initialization requires an active transaction");
-    });
-
-    const writeFn = ctx.newFunction("__hostWriteValue", (keyHandle, valJsonHandle) => {
-      if (this.activePhase !== "event" || !this.stagedWrites) {
-        throw new Error("State updates are only allowed inside event handlers");
-      }
-      const key = validateStateKey(
-        requireStringHandle(ctx, keyHandle, "useValue key"),
-      );
-      const valJson = requireStringHandle(ctx, valJsonHandle, "useValue value");
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(valJson);
-      } catch {
-        throw new Error("Invalid state value JSON");
-      }
-      const clean = sanitizeJsonValue(parsed, QUOTAS.MAX_SCOPE_VALUE_BYTES);
-      if (!clean.ok) {
-        throw new Error(`useValue("${key}") value invalid: ${clean.error}`);
-      }
-      const scope = this.getOrCreateScope(record.scopeId);
-      const preview = new Map<string, JsonValue>(scope.values);
-      for (const [sk, sv] of this.stagedWrites.entries()) {
-        preview.set(sk, sv);
-      }
-      if (!preview.has(key) && preview.size >= QUOTAS.MAX_SCOPE_KEYS) {
-        throw new Error(`Scope state key limit exceeded (${QUOTAS.MAX_SCOPE_KEYS})`);
-      }
-      preview.set(key, clean.value);
-      if (scopeTotalBytes(preview) > QUOTAS.MAX_SCOPE_TOTAL_BYTES) {
-        throw new Error(`Scope state byte limit exceeded (${QUOTAS.MAX_SCOPE_TOTAL_BYTES})`);
-      }
-      this.stagedWrites.set(key, clean.value);
-      return ctx.undefined;
-    });
-
+    const resourceFn = ctx.newFunction("__hostResourceLimit", () =>
+      this.failResource(
+        record,
+        `Handler quota exceeded (${QUOTAS.MAX_HANDLERS})`,
+      ),
+    );
     try {
       // Evaluate prelude initializer closure inside fresh context
       record.deadline = Date.now() + QUOTAS.SOFT_INTERRUPT_MS;
@@ -506,7 +632,18 @@ export class IntelligentUISandboxCore {
       const initFn = preludeResult.value;
       try {
         record.deadline = Date.now() + QUOTAS.SOFT_INTERRUPT_MS;
-        const apiRes = ctx.callFunction(initFn, ctx.undefined, [readFn, writeFn]);
+        const candidateHandle = ctx.newNumber(record.candidateId);
+        let apiRes;
+        try {
+          apiRes = ctx.callFunction(initFn, ctx.undefined, [
+            readFn,
+            writeFn,
+            resourceFn,
+            candidateHandle,
+          ]);
+        } finally {
+          candidateHandle.dispose();
+        }
         record.deadline = Number.POSITIVE_INFINITY;
         if (apiRes.error) {
           let msg: string;
@@ -522,6 +659,7 @@ export class IntelligentUISandboxCore {
           record.mountFactoryFn = ctx.getProp(apiObj, "mountFactory");
           record.renderComponentFn = ctx.getProp(apiObj, "renderComponent");
           record.dispatchEventFn = ctx.getProp(apiObj, "dispatchEvent");
+          record.classifyErrorFn = ctx.getProp(apiObj, "classifyError");
         } finally {
           apiObj.dispose();
         }
@@ -531,12 +669,14 @@ export class IntelligentUISandboxCore {
     } catch (err) {
       readFn.dispose();
       writeFn.dispose();
+      resourceFn.dispose();
       this.disposeBlockRecord(record);
       throw err;
     }
 
     readFn.dispose();
     writeFn.dispose();
+    resourceFn.dispose();
     return record;
   }
 
@@ -594,9 +734,6 @@ export class IntelligentUISandboxCore {
         } finally {
           msgHandle?.dispose();
         }
-        if (name === "InternalError" && message === "interrupted") {
-          return "Execution timed out (200ms limit)";
-        }
         if (message) return message;
         if (name) return name;
       }
@@ -628,7 +765,9 @@ export class IntelligentUISandboxCore {
     this.activePhase = phase;
     record.deadline = Date.now() + QUOTAS.SOFT_INTERRUPT_MS;
     try {
-      return fn();
+      const result = fn();
+      if (record.resourceError) throw record.resourceError;
+      return result;
     } finally {
       record.deadline = Number.POSITIVE_INFINITY;
       this.activeBlock = prevBlock;
@@ -651,15 +790,123 @@ export class IntelligentUISandboxCore {
     instanceId: string,
     source: string,
     initialValues?: Record<string, JsonValue>,
+    pending = false,
+    revision?: number,
   ): void {
     const key = blockMapKey(scopeId, blockId);
-    const existing = this.blocks.get(key);
-    if (existing) {
+    let existing = this.blocks.get(key);
+    // 只有同一实例的真实原文追加允许保留旧画面；重写不能借用旧成功版本。
+    if (
+      existing &&
+      (existing.instanceId !== instanceId ||
+        (!source.startsWith(existing.acceptedHead) &&
+          source.trimEnd() !== existing.acceptedHead.trimEnd()))
+    ) {
       this.disposeBlockRecord(existing);
       this.blocks.delete(key);
+      existing = undefined;
+    }
+    const waiting = () =>
+      this.emit({
+        type: "pending",
+        requestId,
+        scopeId,
+        blockId,
+        instanceId,
+        revision,
+      });
+    const reject = (phase: ExecutionPhase, error: Error) => {
+      const hardFailure = error instanceof ResourceLimitError;
+      if (hardFailure) {
+        this.attempts.delete(key);
+        this.transpiled.delete(key);
+      }
+      if (pending && !hardFailure) {
+        waiting();
+        return;
+      }
+      if (existing) {
+        this.disposeBlockRecord(existing);
+        this.blocks.delete(key);
+      }
+      this.emit({
+        type: "error",
+        requestId,
+        scopeId,
+        blockId,
+        instanceId,
+        phase,
+        message: error.message,
+        hard: hardFailure,
+      });
+    };
+    if (byteLength(source) > QUOTAS.MAX_SOURCE_BYTES) {
+      reject("compile", new ResourceLimitError("Source exceeds limit"));
+      return;
+    }
+    // 未有有效 JSX 的帧也恢复快照；mount/update 均只补缺键，绝不覆盖已提交值。
+    const scope = this.getOrCreateScope(scopeId);
+    if (initialValues && typeof initialValues === "object") {
+      for (const [k, v] of Object.entries(initialValues)) {
+        if (FORBIDDEN_STATE_KEYS.has(k) || scope.values.has(k)) continue;
+        const clean = sanitizeJsonValue(v, QUOTAS.MAX_SCOPE_VALUE_BYTES);
+        if (clean.ok && scope.values.size < QUOTAS.MAX_SCOPE_KEYS) {
+          const preview = new Map(scope.values).set(k, clean.value);
+          if (scopeTotalBytes(preview) <= QUOTAS.MAX_SCOPE_TOTAL_BYTES) {
+            scope.values.set(k, clean.value);
+            scope.valuesRevision++;
+          }
+        }
+      }
+    }
+    let prefix;
+    try {
+      prefix = pending
+        ? extractStreamingPrefix(source)
+        : { source, head: source };
+    } catch (err) {
+      reject("compile", err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+    if (
+      !prefix ||
+      (pending &&
+        existing &&
+        prefix.head.length < existing.acceptedHead.length &&
+        prefix.head.trimEnd() !== existing.acceptedHead.trimEnd())
+    ) {
+      waiting();
+      return;
+    }
+    if (existing?.source === prefix.source) {
+      existing.acceptedHead = prefix.head;
+      existing.revision = revision;
+      waiting();
+      return;
     }
 
-    if (this.blocks.size >= QUOTAS.MAX_ACTIVE_BLOCKS) {
+    const previousAttempt = this.attempts.get(key);
+    if (
+      previousAttempt?.instanceId === instanceId &&
+      previousAttempt.source === prefix.source &&
+      previousAttempt.stateVersion === scope.valuesRevision
+    ) {
+      reject(previousAttempt.phase, previousAttempt.error);
+      return;
+    }
+    const rememberFailure = (phase: ExecutionPhase, error: Error) => {
+      this.attempts.set(key, {
+        instanceId,
+        source: prefix.source,
+        stateVersion: scope.valuesRevision,
+        phase,
+        error,
+      });
+      reject(phase, error);
+    };
+
+    // 全 Worker 串行执行，更新时最多临时增加一个候选 runtime。
+    if (!existing && this.blocks.size >= QUOTAS.MAX_ACTIVE_BLOCKS) {
       this.emit({
         type: "error",
         requestId,
@@ -668,19 +915,9 @@ export class IntelligentUISandboxCore {
         instanceId,
         phase: "compile",
         message: `Active interactive block limit exceeded (${QUOTAS.MAX_ACTIVE_BLOCKS})`,
+        hard: true,
       });
       return;
-    }
-
-    const scope = this.getOrCreateScope(scopeId);
-    if (initialValues && typeof initialValues === "object") {
-      for (const [k, v] of Object.entries(initialValues)) {
-        if (FORBIDDEN_STATE_KEYS.has(k) || scope.values.has(k)) continue;
-        const clean = sanitizeJsonValue(v, QUOTAS.MAX_SCOPE_VALUE_BYTES);
-        if (clean.ok && scope.values.size < QUOTAS.MAX_SCOPE_KEYS) {
-          scope.values.set(k, clean.value);
-        }
-      }
     }
 
     // Emit compile started/finished around transpilation + QuickJS factory evaluation
@@ -694,14 +931,29 @@ export class IntelligentUISandboxCore {
     });
 
     let record: BlockRecord | null = null;
-    let compileError: string | null = null;
+    let compileError: Error | null = null;
 
     try {
-      const transpiled = transpileIntelligentUI(source);
+      let cached = this.transpiled.get(key);
+      if (cached?.source !== prefix.source) {
+        cached = {
+          source: prefix.source,
+          result: transpileIntelligentUI(prefix.source),
+        };
+        this.transpiled.set(key, cached);
+      }
+      const transpiled = cached.result;
       if (!transpiled.ok) {
-        compileError = transpiled.error;
+        compileError = new Error(transpiled.error);
       } else {
-        record = this.createIsolatedBlock(scopeId, blockId, instanceId, source);
+        record = this.createIsolatedBlock(
+          scopeId,
+          blockId,
+          instanceId,
+          prefix.source,
+        );
+        record.acceptedHead = prefix.head;
+        record.revision = revision;
         const ctx = record.ctx;
         this.activeBlock = record;
         this.activePhase = "compile";
@@ -713,7 +965,7 @@ export class IntelligentUISandboxCore {
           );
           if (factoryRes.error) {
             try {
-              compileError = this.formatQuickJSError(record, factoryRes.error);
+              compileError = this.quickJSError(record, factoryRes.error);
             } finally {
               factoryRes.error.dispose();
             }
@@ -727,7 +979,7 @@ export class IntelligentUISandboxCore {
               );
               if (mountRes.error) {
                 try {
-                  compileError = this.formatQuickJSError(record, mountRes.error);
+                  compileError = this.quickJSError(record, mountRes.error);
                 } finally {
                   mountRes.error.dispose();
                 }
@@ -745,7 +997,7 @@ export class IntelligentUISandboxCore {
         }
       }
     } catch (err) {
-      compileError = err instanceof Error ? err.message : String(err);
+      compileError = err instanceof Error ? err : new Error(String(err));
     } finally {
       this.emit({
         type: "finished",
@@ -759,28 +1011,40 @@ export class IntelligentUISandboxCore {
 
     if (compileError || !record) {
       if (record) this.disposeBlockRecord(record);
+      rememberFailure("compile", compileError ?? new Error("Compile failed"));
+      return;
+    }
+
+    // 候选树和默认值完整验证后才交换运行实例；失败不触碰旧回调或共享状态。
+    try {
+      const prepared = this.prepareRender(requestId, record);
+      for (const [stateKey, value] of prepared.staged)
+        scope.values.set(stateKey, value);
+      if (prepared.staged.size) scope.valuesRevision++;
+      this.attempts.delete(key);
+      this.blocks.set(key, record);
+      if (existing) this.disposeBlockRecord(existing);
       this.emit({
-        type: "error",
+        type: "render",
         requestId,
         scopeId,
         blockId,
         instanceId,
-        phase: "compile",
-        message: compileError ?? "Compile failed",
+        revision,
+        stateVersion: scope.stateVersion,
+        tree: prepared.tree,
+        scopeValues: scopeSnapshot(scope),
       });
-      return;
+    } catch (err) {
+      this.disposeBlockRecord(record);
+      rememberFailure(
+        "render",
+        err instanceof Error ? err : new Error(String(err)),
+      );
     }
-
-    this.blocks.set(key, record);
-    this.renderBlock(requestId, record);
   }
 
-  private renderBlock(
-    requestId: number,
-    record: BlockRecord,
-    ackSeq?: number,
-  ): void {
-    const scope = this.getOrCreateScope(record.scopeId);
+  private prepareRender(requestId: number, record: BlockRecord) {
     record.deps.clear();
     record.renderGeneration++;
     const staged = new Map<string, JsonValue>();
@@ -788,10 +1052,14 @@ export class IntelligentUISandboxCore {
     try {
       const rawJson = this.runWithPhase(requestId, record, "render", () => {
         const ctx = record.ctx;
-        const res = ctx.callFunction(record.renderComponentFn!, ctx.undefined, []);
+        const res = ctx.callFunction(
+          record.renderComponentFn!,
+          ctx.undefined,
+          [],
+        );
         if (res.error) {
           try {
-            throw new Error(this.formatQuickJSError(record, res.error));
+            throw this.quickJSError(record, res.error);
           } finally {
             res.error.dispose();
           }
@@ -803,9 +1071,27 @@ export class IntelligentUISandboxCore {
         }
       });
       const validated = validateTree(JSON.parse(rawJson));
-      if (!validated.ok) throw new Error(validated.error);
+      if (!validated.ok)
+        throw new (validated.resource ? ResourceLimitError : Error)(
+          validated.error,
+        );
+      return { tree: validated.tree, staged };
+    } finally {
+      this.stagedWrites = null;
+    }
+  }
+
+  private renderBlock(
+    requestId: number,
+    record: BlockRecord,
+    ackSeq?: number,
+  ): void {
+    const scope = this.getOrCreateScope(record.scopeId);
+    try {
+      const prepared = this.prepareRender(requestId, record);
       // 默认值与渲染同属事务，执行、序列化和树校验全部成功后才占用配额。
-      for (const [key, value] of staged) scope.values.set(key, value);
+      for (const [key, value] of prepared.staged) scope.values.set(key, value);
+      if (prepared.staged.size) scope.valuesRevision++;
       this.emit({
         type: "render",
         requestId,
@@ -814,10 +1100,13 @@ export class IntelligentUISandboxCore {
         instanceId: record.instanceId,
         stateVersion: scope.stateVersion,
         ackSeq,
-        tree: validated.tree,
+        tree: prepared.tree,
+        revision: record.revision,
         scopeValues: scopeSnapshot(scope),
       });
     } catch (err) {
+      const hard = err instanceof ResourceLimitError;
+      if (hard) this.removeFaultedBlock(record);
       this.emit({
         type: "error",
         requestId,
@@ -826,6 +1115,7 @@ export class IntelligentUISandboxCore {
         instanceId: record.instanceId,
         phase: "render",
         message: err instanceof Error ? err.message : String(err),
+        hard,
         ackSeq,
       });
     } finally {
@@ -841,6 +1131,8 @@ export class IntelligentUISandboxCore {
       req.instanceId,
       req.source,
       req.initialValues,
+      req.pending,
+      req.revision,
     );
   }
 
@@ -851,6 +1143,9 @@ export class IntelligentUISandboxCore {
       req.blockId,
       req.instanceId,
       req.source,
+      req.initialValues,
+      req.pending,
+      req.revision,
     );
   }
 
@@ -863,16 +1158,25 @@ export class IntelligentUISandboxCore {
     }
 
     // 渲染代次编码在宿主持有的 handler ID 中，旧队列项只确认丢弃，不调用新回调。
-    if (!req.handlerId.startsWith(`g${record.renderGeneration}:`)) {
+    if (
+      !req.handlerId.startsWith(
+        `g${record.renderGeneration}:r${record.candidateId}:`,
+      )
+    ) {
       this.emit({
-        type: "ack", requestId: req.requestId, scopeId: req.scopeId,
-        blockId: req.blockId, instanceId: req.instanceId, ackSeq: req.eventSeq,
+        type: "ack",
+        requestId: req.requestId,
+        scopeId: req.scopeId,
+        blockId: req.blockId,
+        instanceId: req.instanceId,
+        ackSeq: req.eventSeq,
       });
       return;
     }
 
     const cleanArgs = sanitizeJsonValue(req.args, QUOTAS.MAX_EVENT_ARG_BYTES);
     if (!cleanArgs.ok) {
+      if (cleanArgs.resource) this.removeFaultedBlock(record);
       this.emit({
         type: "error",
         requestId: req.requestId,
@@ -881,6 +1185,7 @@ export class IntelligentUISandboxCore {
         instanceId: req.instanceId,
         phase: "event",
         message: `Event arguments invalid: ${cleanArgs.error}`,
+        hard: cleanArgs.resource === true,
         ackSeq: req.eventSeq,
       });
       return;
@@ -904,19 +1209,18 @@ export class IntelligentUISandboxCore {
           argsJsonHandle.dispose();
         }
         if (res.error) {
-          let msg: string;
           try {
-            msg = this.formatQuickJSError(record, res.error);
+            throw this.quickJSError(record, res.error);
           } finally {
             res.error.dispose();
           }
-          throw new Error(msg);
         }
         try {
           // 不信任可被 guest 修改的 Promise.prototype.then；直接检查 QuickJS 内部品牌。
           const promise = ctx.getPromiseState(res.value);
           if (promise.type === "rejected") promise.error.dispose();
-          if (promise.type === "fulfilled" && !promise.notAPromise) promise.value.dispose();
+          if (promise.type === "fulfilled" && !promise.notAPromise)
+            promise.value.dispose();
           if (promise.type !== "fulfilled" || !promise.notAPromise) {
             throw new Error("Async event handlers are not supported");
           }
@@ -925,8 +1229,10 @@ export class IntelligentUISandboxCore {
         }
       });
     } catch (err) {
-      // Transactional rollback: discard all staged writes on handler error/timeout.
+      // 事件异常丢弃未提交写入；真实资源故障同时销毁当前 runtime。
       this.stagedWrites = null;
+      const hard = err instanceof ResourceLimitError;
+      if (hard) this.removeFaultedBlock(record);
       this.emit({
         type: "error",
         requestId: req.requestId,
@@ -935,6 +1241,7 @@ export class IntelligentUISandboxCore {
         instanceId: req.instanceId,
         phase: "event",
         message: err instanceof Error ? err.message : String(err),
+        hard,
         ackSeq: req.eventSeq,
       });
       return;
@@ -955,13 +1262,18 @@ export class IntelligentUISandboxCore {
     }
     if (changed.size > 0) {
       scope.stateVersion++;
+      scope.valuesRevision++;
     }
 
     // 先发布已提交状态；即使随后重渲染失败或超时，恢复快照也不能退回旧值。
     this.emit({
-      type: "commit", requestId: req.requestId, scopeId: req.scopeId,
-      blockId: req.blockId, instanceId: req.instanceId,
-      stateVersion: scope.stateVersion, scopeValues: scopeSnapshot(scope),
+      type: "commit",
+      requestId: req.requestId,
+      scopeId: req.scopeId,
+      blockId: req.blockId,
+      instanceId: req.instanceId,
+      stateVersion: scope.stateVersion,
+      scopeValues: scopeSnapshot(scope),
     });
 
     // Re-render the triggering block first (carrying ackSeq), then any sibling
@@ -985,12 +1297,19 @@ export class IntelligentUISandboxCore {
     }
   }
 
-  private handleUnmount(req: Extract<WorkerRequest, { type: "unmount" }>): void {
+  private handleUnmount(
+    req: Extract<WorkerRequest, { type: "unmount" }>,
+  ): void {
     const key = blockMapKey(req.scopeId, req.blockId);
     const existing = this.blocks.get(key);
     if (existing && existing.instanceId === req.instanceId) {
       this.disposeBlockRecord(existing);
       this.blocks.delete(key);
+    }
+    if (!existing || existing.instanceId === req.instanceId) {
+      if (this.attempts.get(key)?.instanceId === req.instanceId)
+        this.attempts.delete(key);
+      this.transpiled.delete(key);
     }
     if (!this.hasActiveBlocksForScope(req.scopeId)) {
       const scope = this.scopes.get(req.scopeId);
@@ -1008,6 +1327,12 @@ export class IntelligentUISandboxCore {
         this.disposeBlockRecord(record);
         this.blocks.delete(key);
       }
+    }
+    for (const key of this.attempts.keys()) {
+      if (key.startsWith(`${req.scopeId}\0`)) this.attempts.delete(key);
+    }
+    for (const key of this.transpiled.keys()) {
+      if (key.startsWith(`${req.scopeId}\0`)) this.transpiled.delete(key);
     }
     this.scopes.delete(req.scopeId);
   }

@@ -58,7 +58,11 @@
     await send("流式停止验收");
     await readyCount(4);
     await bump(5);
-    await wait("未闭合块占位", () => latest().querySelector(".iui-block-streaming"));
+    await wait("未闭合块提前预览", () => {
+      const block = cards().at(-1);
+      block?.scrollIntoView({ block: "center", behavior: "instant" });
+      return block?.querySelector(".iui-card") && block.textContent.includes("已完成后续块");
+    });
     await stop();
     if (!latest().querySelector("pre code") || latest().querySelector(".iui-block-streaming")) throw new Error("停止后必须只保留源码");
     report.stoppedFallsBackToSource = true;
@@ -91,10 +95,10 @@
     await wait("历史答复仅源码", () => latest().querySelector(".tool-activity-list pre code"));
     // 展开历史会改变布局，须把当前答复滚回视口再判断执行资格。
     await readyCount(4);
-    // 当前答复保留一个可执行控制块；同一过程列表中的旧答复必须只显示源码。
+    // 当前控制块及可见的未闭合预览可执行；同一过程列表中的旧答复必须只显示源码。
     const previousRoots = latest().querySelectorAll(".tool-progress-message .iui-root");
     const currentRoots = latest().querySelectorAll(".assistant .assistant-text .iui-root");
-    if (previousRoots.length !== 0 || currentRoots.length !== 1) throw new Error(`答复执行资格错误：历史 ${previousRoots.length}，当前 ${currentRoots.length}`);
+    if (previousRoots.length !== 0 || currentRoots.length < 1 || currentRoots.length > 2) throw new Error(`答复执行资格错误：历史 ${previousRoots.length}，当前 ${currentRoots.length}`);
     report.previousResponseNotExecutable = true;
     await bump(5);
     await finish();

@@ -4,6 +4,7 @@ import { parse as parseSucrase } from "sucrase/dist/esm/parser/index.js";
 // @ts-ignore 同上，枚举声明位于 dist/types 而非 ESM 入口旁。
 import { TokenType } from "sucrase/dist/esm/parser/tokenizer/types.js";
 import { ALLOWED_COMPONENTS, QUOTAS, byteLength } from "./protocol.js";
+import { validateIntelligentUISyntax } from "./stream-prefix.js";
 
 const parse: typeof import("sucrase/dist/types/parser/index.js").parse =
   parseSucrase;
@@ -89,6 +90,9 @@ export function transpileIntelligentUI(source: string): TranspileResult {
         exportIndex = i;
       }
     }
+
+    const syntaxError = validateIntelligentUISyntax(source);
+    if (syntaxError) return { ok: false, error: syntaxError };
 
     let input: string;
     if (tokens[0].type === tt.jsxTagStart) {

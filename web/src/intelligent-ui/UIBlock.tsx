@@ -1,8 +1,16 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { IntelligentUIContext } from "./context.js";
 import { renderVNode, type DispatchEventFn } from "./components.js";
 import {
   getIntelligentUIRuntimeHost,
+  isSourceAppend,
   type BlockSnapshot,
   type IntelligentUIRuntimeHost,
 } from "./runtime-host.js";
@@ -11,6 +19,8 @@ import { translator } from "../i18n.js";
 
 export type UIBlockProps = {
   source: string;
+  /** 已验证的原始 Markdown 围栏，用于识别闭围栏逐字符到达。 */
+  sourceIdentity?: string;
   blockIndex: number;
   closedState: FenceCloseState;
   showSource: boolean;
@@ -22,11 +32,12 @@ export type UIBlockProps = {
 /**
  * Renders a top-level ```intelligent-ui code block inside the QuickJS WASM
  * sandbox when opted-in via IntelligentUIContext and fence rules allow it.
- * Falls back cleanly to the provided source children on streaming open fences,
- * opt-out surfaces, runtime errors, circuit breaks, or unsupported browsers.
+ * 未闭合流式块由 Worker 提取有效前缀；无有效内容时占位，失败或结束截断时降级源码。
+ * 来源开关、离屏调度与沙箱配额仍对所有候选版本生效。
  */
 export function UIBlock({
   source,
+  sourceIdentity,
   blockIndex,
   closedState,
   showSource,
@@ -40,17 +51,23 @@ export function UIBlock({
   const fenceClosed =
     closedState === "newline" ||
     (closedState === "eof" && config.allowEOFClose);
+  const pending = Boolean(config.streaming && !fenceClosed);
   const isStreamingPlaceholder = Boolean(
     config.enabled && config.scopeId && config.streaming && !fenceClosed,
   );
   const canExecute = Boolean(
-    config.enabled && config.scopeId && fenceClosed && source.trim(),
+    config.enabled &&
+    config.scopeId &&
+    (fenceClosed || pending) &&
+    source.trim(),
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
   // 等观察器确认可见后再占用运行配额，避免长消息中的离屏块抢先挂载。
   const [visible, setVisible] = useState(false);
-  const [placeholderHeight, setPlaceholderHeight] = useState<number | null>(null);
+  const [placeholderHeight, setPlaceholderHeight] = useState<number | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!canExecute || showSource) {
@@ -93,8 +110,47 @@ export function UIBlock({
   const instanceIdRef = useRef<string>("");
 
   const shouldMountRuntime = canExecute && !showSource && visible;
+  const committed = useRef<{
+    source: string;
+    pending: boolean;
+    sourceIdentity?: string;
+    scopeId: string;
+    blockId: string;
+    host: IntelligentUIRuntimeHost;
+    mounted: boolean;
+    immediate: boolean;
+  } | null>(null);
+  const subscriptionToken = useRef<object | null>(null);
+  const updateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 仅发布已提交的完整身份，React 并发渲染让出时不能把新答复写入旧 scope。
+  useLayoutEffect(() => {
+    const previous = committed.current;
+    committed.current = {
+      source,
+      pending,
+      sourceIdentity,
+      scopeId: config.scopeId,
+      blockId,
+      host,
+      mounted: shouldMountRuntime,
+      immediate:
+        !pending ||
+        Boolean(
+          previous &&
+          previous.scopeId === config.scopeId &&
+          previous.blockId === blockId &&
+          previous.host === host &&
+          !isSourceAppend(
+            previous.source,
+            source,
+            previous.sourceIdentity,
+            sourceIdentity,
+          ),
+        ),
+    };
+  });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!shouldMountRuntime) {
       if (!canExecute) {
         setSnapshot(null);
@@ -102,16 +158,34 @@ export function UIBlock({
       }
       return;
     }
+    const token = {};
+    subscriptionToken.current = token;
     let active = true;
     let status: BlockSnapshot["status"] | undefined;
     let sub: ReturnType<typeof host.subscribe> | undefined;
     const subscribe = () => {
+      const current = committed.current;
+      if (
+        !active ||
+        subscriptionToken.current !== token ||
+        !current?.mounted ||
+        current.host !== host ||
+        current.scopeId !== config.scopeId ||
+        current.blockId !== blockId
+      )
+        return;
       sub?.unsubscribe();
-      sub = host.subscribe(config.scopeId, blockId, source, (next) => {
-        if (!active) return;
-        status = next.status;
-        setSnapshot(next);
-      });
+      sub = host.subscribe(
+        config.scopeId,
+        blockId,
+        current.source,
+        (next) => {
+          if (!active) return;
+          status = next.status;
+          setSnapshot(next);
+        },
+        { pending: current.pending, sourceIdentity: current.sourceIdentity },
+      );
       instanceIdRef.current = sub.instanceId;
     };
     // 先监听空位，避免等待块错过释放通知；仅配额等待允许自动重订阅。
@@ -121,13 +195,88 @@ export function UIBlock({
     subscribe();
     return () => {
       active = false;
+      if (subscriptionToken.current === token) subscriptionToken.current = null;
+      if (updateTimer.current !== null) clearTimeout(updateTimer.current);
+      updateTimer.current = null;
       unsubscribeCapacity();
       sub?.unsubscribe();
       instanceIdRef.current = "";
     };
-  }, [shouldMountRuntime, canExecute, host, config.scopeId, blockId, source, retryNonce]);
+  }, [
+    shouldMountRuntime,
+    canExecute,
+    host,
+    config.scopeId,
+    blockId,
+    retryNonce,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!shouldMountRuntime) return;
+    const current = committed.current;
+    // 正式闭合及非追加重写在提交阶段立即失效旧树，只有正常追加允许节流。
+    if (current?.immediate) {
+      if (updateTimer.current !== null) clearTimeout(updateTimer.current);
+      updateTimer.current = null;
+      host.updateSource(
+        config.scopeId,
+        blockId,
+        source,
+        pending,
+        sourceIdentity,
+      );
+      return;
+    }
+    if (updateTimer.current !== null) return;
+    const token = subscriptionToken.current;
+    updateTimer.current = setTimeout(() => {
+      updateTimer.current = null;
+      const latest = committed.current;
+      if (
+        !latest?.mounted ||
+        subscriptionToken.current !== token ||
+        latest.host !== host ||
+        latest.scopeId !== config.scopeId ||
+        latest.blockId !== blockId
+      )
+        return;
+      host.updateSource(
+        latest.scopeId,
+        latest.blockId,
+        latest.source,
+        latest.pending,
+        latest.sourceIdentity,
+      );
+    }, 100);
+  }, [
+    shouldMountRuntime,
+    host,
+    config.scopeId,
+    blockId,
+    source,
+    pending,
+    sourceIdentity,
+  ]);
 
   const handleRetry = () => {
+    // 重试不能落后于尚在节流窗口内的最新已提交源码。
+    if (updateTimer.current !== null) clearTimeout(updateTimer.current);
+    updateTimer.current = null;
+    const current = committed.current;
+    if (
+      current?.mounted &&
+      current.host === host &&
+      current.scopeId === config.scopeId &&
+      current.blockId === blockId
+    ) {
+      host.updateSource(
+        current.scopeId,
+        current.blockId,
+        current.source,
+        current.pending,
+        current.sourceIdentity,
+      );
+    }
     if (!host.retry(config.scopeId, blockId)) {
       setRetryNonce((n) => n + 1);
     }
@@ -137,9 +286,25 @@ export function UIBlock({
     return <>{children}</>;
   }
 
-  if (isStreamingPlaceholder) {
+  if (
+    isStreamingPlaceholder &&
+    (!visible ||
+      !snapshot ||
+      snapshot.status === "pending" ||
+      snapshot.status === "loading" ||
+      snapshot.status === "waiting")
+  ) {
     return (
-      <div className="iui-block-panel iui-block-streaming" role="status">
+      <div
+        ref={containerRef}
+        className="iui-block-panel iui-block-streaming"
+        style={
+          !visible && placeholderHeight
+            ? { minHeight: `${placeholderHeight}px` }
+            : undefined
+        }
+        role="status"
+      >
         <span className="iui-block-streaming-dot" aria-hidden="true" />
         <span>{t("Generating interactive component…")}</span>
       </div>
@@ -155,7 +320,11 @@ export function UIBlock({
       <div
         ref={containerRef}
         className="iui-block-panel iui-block-loading"
-        style={placeholderHeight ? { minHeight: `${placeholderHeight}px` } : undefined}
+        style={
+          placeholderHeight
+            ? { minHeight: `${placeholderHeight}px` }
+            : undefined
+        }
         role="status"
       >
         {t("Loading interactive component…")}
@@ -163,9 +332,18 @@ export function UIBlock({
     );
   }
 
-  if (!snapshot || snapshot.status === "loading" || snapshot.status === "waiting") {
+  if (
+    !snapshot ||
+    snapshot.status === "loading" ||
+    snapshot.status === "waiting" ||
+    (snapshot.status === "pending" && !snapshot.tree)
+  ) {
     return (
-      <div ref={containerRef} className="iui-block-panel iui-block-loading" role="status">
+      <div
+        ref={containerRef}
+        className="iui-block-panel iui-block-loading"
+        role="status"
+      >
         {t("Loading interactive component…")}
       </div>
     );
@@ -175,7 +353,9 @@ export function UIBlock({
     return (
       <div ref={containerRef} className="iui-block-fallback">
         <div className="iui-block-notice" role="status">
-          <span>{t("Interactive runtime unavailable; showing source code")}</span>
+          <span>
+            {t("Interactive runtime unavailable; showing source code")}
+          </span>
         </div>
         {children}
       </div>
@@ -224,7 +404,14 @@ export function UIBlock({
   const dispatch: DispatchEventFn = (handlerId, args, options) => {
     const inst = snapshot.instanceId || instanceIdRef.current;
     if (!inst) return null;
-    return host.sendEvent(config.scopeId, blockId, inst, handlerId, args, options);
+    return host.sendEvent(
+      config.scopeId,
+      blockId,
+      inst,
+      handlerId,
+      args,
+      options,
+    );
   };
 
   return (

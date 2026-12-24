@@ -1,5 +1,6 @@
 export type JsonPrimitive = string | number | boolean | null;
-export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+export type JsonValue =
+  JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
 export const ALLOWED_COMPONENTS = [
   "Stack",
@@ -73,6 +74,9 @@ export type WorkerRequest =
       blockId: string;
       instanceId: string;
       source: string;
+      /** 未闭合围栏仅执行经过结构补齐的有效前缀。 */
+      pending?: boolean;
+      revision?: number;
       initialValues?: Record<string, JsonValue>;
     }
   | {
@@ -82,6 +86,9 @@ export type WorkerRequest =
       blockId: string;
       instanceId: string;
       source: string;
+      pending?: boolean;
+      revision?: number;
+      initialValues?: Record<string, JsonValue>;
     }
   | {
       type: "event";
@@ -108,6 +115,15 @@ export type WorkerRequest =
 
 export type WorkerResponse =
   | {
+      /** 尚无可执行前缀，或候选被拒绝；不会撤销上一版已接受的画面。 */
+      type: "pending";
+      requestId: number;
+      scopeId: string;
+      blockId: string;
+      instanceId: string;
+      revision?: number;
+    }
+  | {
       type: "ready";
     }
   | {
@@ -133,6 +149,8 @@ export type WorkerResponse =
   | {
       type: "render";
       requestId: number;
+      /** 已接受的源码修订；事件触发的重绘继续携带该版本。 */
+      revision?: number;
       scopeId: string;
       blockId: string;
       instanceId: string;
@@ -149,6 +167,8 @@ export type WorkerResponse =
       instanceId: string;
       phase: ExecutionPhase;
       message: string;
+      /** 源码、执行或资源硬限制命中后，仅允许用户手动重试。 */
+      hard?: boolean;
       ackSeq?: number;
     }
   | {
@@ -175,11 +195,7 @@ export type WorkerResponse =
       message?: string;
     };
 
-const FORBIDDEN_KEYS = new Set([
-  "__proto__",
-  "constructor",
-  "prototype",
-]);
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const FORBIDDEN_PROP_KEYS = new Set([
   "__proto__",
@@ -213,20 +229,34 @@ export function isHandlerRef(value: unknown): value is HandlerRef {
   );
 }
 
+/** 仅由宿主配额检查构造，guest 的异常文本不能伪造资源分类。 */
+export class ResourceLimitError extends Error {}
+
 export function sanitizeJsonValue(
   value: unknown,
   maxBytes?: number,
   depth = 0,
 ):
-  | { ok: true; value: JsonValue; error?: undefined }
-  | { ok: false; value?: undefined; error: string } {
+  | { ok: true; value: JsonValue; error?: undefined; resource?: undefined }
+  | { ok: false; value?: undefined; error: string; resource?: true } {
   if (depth > 16) {
-    return { ok: false, error: "JSON value exceeds maximum nesting depth" };
+    return {
+      ok: false,
+      error: "JSON value exceeds maximum nesting depth",
+      resource: true,
+    };
   }
   if (value === null) return { ok: true, value: null };
   if (typeof value === "boolean" || typeof value === "string") {
-    if (maxBytes !== undefined && byteLength(JSON.stringify(value)) > maxBytes) {
-      return { ok: false, error: "JSON value exceeds byte limit" };
+    if (
+      maxBytes !== undefined &&
+      byteLength(JSON.stringify(value)) > maxBytes
+    ) {
+      return {
+        ok: false,
+        error: "JSON value exceeds byte limit",
+        resource: true,
+      };
     }
     return { ok: true, value };
   }
@@ -244,7 +274,11 @@ export function sanitizeJsonValue(
       out.push(item.value);
     }
     if (maxBytes !== undefined && byteLength(JSON.stringify(out)) > maxBytes) {
-      return { ok: false, error: "JSON value exceeds byte limit" };
+      return {
+        ok: false,
+        error: "JSON value exceeds byte limit",
+        resource: true,
+      };
     }
     return { ok: true, value: out };
   }
@@ -262,8 +296,15 @@ export function sanitizeJsonValue(
       out[key] = entry.value;
       plain[key] = entry.value;
     }
-    if (maxBytes !== undefined && byteLength(JSON.stringify(plain)) > maxBytes) {
-      return { ok: false, error: "JSON value exceeds byte limit" };
+    if (
+      maxBytes !== undefined &&
+      byteLength(JSON.stringify(plain)) > maxBytes
+    ) {
+      return {
+        ok: false,
+        error: "JSON value exceeds byte limit",
+        resource: true,
+      };
     }
     return { ok: true, value: plain };
   }
@@ -273,8 +314,8 @@ export function sanitizeJsonValue(
 export function validateTree(
   raw: unknown,
 ):
-  | { ok: true; tree: VNode | null; error?: undefined }
-  | { ok: false; tree?: undefined; error: string } {
+  | { ok: true; tree: VNode | null; error?: undefined; resource?: undefined }
+  | { ok: false; tree?: undefined; error: string; resource?: true } {
   if (raw === null || raw === undefined || raw === false || raw === true) {
     return { ok: true, tree: null };
   }
@@ -285,7 +326,9 @@ export function validateTree(
   function charge(cost: number): void {
     renderCost += cost;
     if (renderCost > QUOTAS.MAX_RENDER_COST) {
-      throw new Error(`UI render cost exceeds limit (${QUOTAS.MAX_RENDER_COST})`);
+      throw new ResourceLimitError(
+        `UI render cost exceeds limit (${QUOTAS.MAX_RENDER_COST})`,
+      );
     }
   }
 
@@ -294,12 +337,16 @@ export function validateTree(
       return null;
     }
     if (depth > QUOTAS.MAX_DEPTH) {
-      throw new Error(`UI tree depth exceeds limit (${QUOTAS.MAX_DEPTH})`);
+      throw new ResourceLimitError(
+        `UI tree depth exceeds limit (${QUOTAS.MAX_DEPTH})`,
+      );
     }
     if (typeof node === "string") {
       nodeCount++;
       if (nodeCount > QUOTAS.MAX_NODES) {
-        throw new Error(`UI tree node count exceeds limit (${QUOTAS.MAX_NODES})`);
+        throw new ResourceLimitError(
+          `UI tree node count exceeds limit (${QUOTAS.MAX_NODES})`,
+        );
       }
       return node;
     }
@@ -309,7 +356,9 @@ export function validateTree(
       }
       nodeCount++;
       if (nodeCount > QUOTAS.MAX_NODES) {
-        throw new Error(`UI tree node count exceeds limit (${QUOTAS.MAX_NODES})`);
+        throw new ResourceLimitError(
+          `UI tree node count exceeds limit (${QUOTAS.MAX_NODES})`,
+        );
       }
       return node;
     }
@@ -329,11 +378,19 @@ export function validateTree(
     }
     nodeCount++;
     if (nodeCount > QUOTAS.MAX_NODES) {
-      throw new Error(`UI tree node count exceeds limit (${QUOTAS.MAX_NODES})`);
+      throw new ResourceLimitError(
+        `UI tree node count exceeds limit (${QUOTAS.MAX_NODES})`,
+      );
     }
     const props: Record<string, VPropValue> = {};
-    if (candidate.props && typeof candidate.props === "object" && !Array.isArray(candidate.props)) {
-      for (const key of Object.keys(candidate.props as Record<string, unknown>)) {
+    if (
+      candidate.props &&
+      typeof candidate.props === "object" &&
+      !Array.isArray(candidate.props)
+    ) {
+      for (const key of Object.keys(
+        candidate.props as Record<string, unknown>,
+      )) {
         if (FORBIDDEN_PROP_KEYS.has(key)) continue;
         const val = (candidate.props as Record<string, unknown>)[key];
         if (val === undefined) continue;
@@ -341,7 +398,7 @@ export function validateTree(
           if (!ALLOWED_EVENT_PROPS.has(key)) continue;
           handlerCount++;
           if (handlerCount > QUOTAS.MAX_HANDLERS) {
-            throw new Error(
+            throw new ResourceLimitError(
               `UI tree handler count exceeds limit (${QUOTAS.MAX_HANDLERS})`,
             );
           }
@@ -349,7 +406,9 @@ export function validateTree(
         } else {
           const clean = sanitizeJsonValue(val);
           if (!clean.ok) {
-            throw new Error(`Invalid prop "${key}": ${clean.error}`);
+            throw new (clean.resource ? ResourceLimitError : Error)(
+              `Invalid prop "${key}": ${clean.error}`,
+            );
           }
           props[key] = clean.value;
         }
@@ -359,14 +418,25 @@ export function validateTree(
     charge(16);
     if (candidate.type === "Table") {
       const columns = Array.isArray(props.columns)
-        ? Math.min(props.columns.length, QUOTAS.MAX_TABLE_COLUMNS) : 0;
+        ? Math.min(props.columns.length, QUOTAS.MAX_TABLE_COLUMNS)
+        : 0;
       const rows = Array.isArray(props.rows)
-        ? Math.min(props.rows.length, QUOTAS.MAX_TABLE_ROWS) : 0;
+        ? Math.min(props.rows.length, QUOTAS.MAX_TABLE_ROWS)
+        : 0;
       charge(8 + columns * 2 + Math.max(1, rows) * (1 + columns * 2));
     } else if (candidate.type === "Select") {
-      charge(8 * Math.min(Array.isArray(props.options) ? props.options.length : 0, QUOTAS.MAX_SELECT_OPTIONS));
+      charge(
+        8 *
+          Math.min(
+            Array.isArray(props.options) ? props.options.length : 0,
+            QUOTAS.MAX_SELECT_OPTIONS,
+          ),
+      );
     } else if (["BarChart", "LineChart", "PieChart"].includes(candidate.type)) {
-      charge(64 + 16 * Math.min(Array.isArray(props.data) ? props.data.length : 0, 48));
+      charge(
+        64 +
+          16 * Math.min(Array.isArray(props.data) ? props.data.length : 0, 48),
+      );
     }
     const children: VNode[] = [];
     if (Array.isArray(candidate.children)) {
@@ -390,6 +460,7 @@ export function validateTree(
         return {
           ok: false,
           error: `Serialized UI tree exceeds limit (${QUOTAS.MAX_TREE_BYTES} bytes)`,
+          resource: true,
         };
       }
     }
@@ -398,6 +469,7 @@ export function validateTree(
     return {
       ok: false,
       error: err instanceof Error ? err.message : String(err),
+      ...(err instanceof ResourceLimitError ? { resource: true as const } : {}),
     };
   }
 }

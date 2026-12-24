@@ -59,6 +59,8 @@ type CodeTranslator = (
 ) => string;
 const defaultTranslator: CodeTranslator = (key) => key;
 const MarkdownTranslator = createContext(defaultTranslator);
+// 通过位置引用原始围栏，不把整段模型源码复制成 DOM data 属性。
+const MarkdownRawSource = createContext("");
 
 function MarkdownSource({
   children,
@@ -121,6 +123,23 @@ function MarkdownCodeBlock({
   const rawUIClosed =
     codeProps?.["data-intelligent-ui-closed"] ??
     codeProps?.["dataIntelligentUiClosed"];
+  const rawMarkdown = useContext(MarkdownRawSource);
+  const rawStart =
+    codeProps?.["data-intelligent-ui-start"] ??
+    codeProps?.["dataIntelligentUiStart"];
+  const rawEnd =
+    codeProps?.["data-intelligent-ui-end"] ??
+    codeProps?.["dataIntelligentUiEnd"];
+  const start =
+    typeof rawStart === "string" && /^\d+$/.test(rawStart)
+      ? Number(rawStart)
+      : -1;
+  const end =
+    typeof rawEnd === "string" && /^\d+$/.test(rawEnd) ? Number(rawEnd) : -1;
+  const sourceIdentity =
+    start >= 0 && end > start && end <= rawMarkdown.length
+      ? rawMarkdown.slice(start, end)
+      : undefined;
   const uiIndex =
     typeof rawUIIndex === "string" && /^\d+$/.test(rawUIIndex)
       ? Number(rawUIIndex)
@@ -128,11 +147,11 @@ function MarkdownCodeBlock({
   const uiClosed: FenceCloseState =
     rawUIClosed === "newline" || rawUIClosed === "eof" ? rawUIClosed : "open";
   const uiFenceClosed =
-    uiClosed === "newline" ||
-    (uiClosed === "eof" && uiConfig.allowEOFClose);
+    uiClosed === "newline" || (uiClosed === "eof" && uiConfig.allowEOFClose);
   const isIntelligentUI =
     language.toLowerCase() === "intelligent-ui" &&
     uiIndex !== null &&
+    sourceIdentity !== undefined &&
     uiConfig.enabled &&
     Boolean(uiConfig.scopeId) &&
     (uiFenceClosed || Boolean(uiConfig.streaming));
@@ -190,7 +209,9 @@ function MarkdownCodeBlock({
     state === "copied" ? Check : state === "failed" ? CircleAlert : Copy;
   return (
     <div className="markdown-code-block">
-      <div className={`markdown-code-header${isIntelligentUI ? " iui-block-header" : ""}`}>
+      <div
+        className={`markdown-code-header${isIntelligentUI ? " iui-block-header" : ""}`}
+      >
         {isIntelligentUI ? (
           <MousePointerClick size={14} aria-hidden="true" />
         ) : (
@@ -271,7 +292,9 @@ function MarkdownCodeBlock({
         </span>
         {isIntelligentUI && (
           <span className="iui-block-local-only">
-            {t("Inputs and actions stay local. They are not sent to AI or external services.")}
+            {t(
+              "Inputs and actions stay local. They are not sent to AI or external services.",
+            )}
           </span>
         )}
       </div>
@@ -281,14 +304,21 @@ function MarkdownCodeBlock({
             {children}
           </MarkdownSource>
         </MermaidDiagram>
-      ) : isIntelligentUI && uiIndex !== null && (text || uiConfig.streaming) ? (
+      ) : isIntelligentUI &&
+        uiIndex !== null &&
+        (text || uiConfig.streaming) ? (
         <UIBlock
           source={text}
+          sourceIdentity={sourceIdentity}
           blockIndex={uiIndex}
           closedState={uiClosed}
           showSource={showSource}
         >
-          <MarkdownSource text={text} language={language} sourceLabel={t("Source")}>
+          <MarkdownSource
+            text={text}
+            language={language}
+            sourceLabel={t("Source")}
+          >
             {children}
           </MarkdownSource>
         </UIBlock>
@@ -485,17 +515,17 @@ export const MarkdownMessage = memo(function MarkdownMessage({
 }) {
   const markdown = (
     <MarkdownTranslator.Provider value={t}>
-      <ReactMarkdown
-        remarkPlugins={plugins}
-        remarkRehypeOptions={preserveRawHtml ? literalHtml : undefined}
-        components={
-          overrides ? { ...components, ...overrides } : components
-        }
-        urlTransform={messageURL}
-        skipHtml
-      >
-        {children}
-      </ReactMarkdown>
+      <MarkdownRawSource.Provider value={children}>
+        <ReactMarkdown
+          remarkPlugins={plugins}
+          remarkRehypeOptions={preserveRawHtml ? literalHtml : undefined}
+          components={overrides ? { ...components, ...overrides } : components}
+          urlTransform={messageURL}
+          skipHtml
+        >
+          {children}
+        </ReactMarkdown>
+      </MarkdownRawSource.Provider>
     </MarkdownTranslator.Provider>
   );
   return (

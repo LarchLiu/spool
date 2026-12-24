@@ -1,3 +1,4 @@
+import { Suspense, startTransition } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { MarkdownMessage } from "../src/markdown-message";
@@ -23,6 +24,41 @@ const events: unknown[][] = [];
 const observers = new Set<VisibilityObserver>();
 let host: IntelligentUIRuntimeHost | null = null;
 let snapshotHost: SnapshotHost | null = null;
+const sourceUpdates: Array<{ scopeId: string; source: string }> = [];
+let speculativeRendered = false;
+const never = new Promise<never>(() => {});
+function UncommittedTail(): never {
+  speculativeRendered = true;
+  throw never;
+}
+function concurrentPanel(next: boolean, suspend = false) {
+  return (
+    <Suspense fallback={<span>等待</span>}>
+      <IntelligentUIContext.Provider
+        value={{
+          enabled: true,
+          scopeId: next ? "new-scope" : "old-scope",
+          streaming: true,
+          allowEOFClose: false,
+          locale: "en",
+        }}
+      >
+        <div data-index={0}>
+          <UIBlock
+            source={next ? "new source" : "old source"}
+            blockIndex={0}
+            closedState="open"
+            showSource={false}
+            runtimeHost={host!}
+          >
+            <pre>source</pre>
+          </UIBlock>
+        </div>
+      </IntelligentUIContext.Provider>
+      {suspend && <UncommittedTail />}
+    </Suspense>
+  );
+}
 
 // 可控观察器只驱动宿主的可见性生命周期，不依赖窗口大小或滚动时序。
 class VisibilityObserver {
@@ -173,6 +209,22 @@ Object.assign(window, {
   iuiHostFixture: {
     attempts,
     events,
+    concurrentSetup() {
+      reset();
+      sourceUpdates.length = 0;
+      speculativeRendered = false;
+      host = snapshotHost = new SnapshotHost();
+      host.updateSource = (scopeId, _blockId, source) => {
+        sourceUpdates.push({ scopeId, source });
+      };
+      flushSync(() => root.render(concurrentPanel(false)));
+    },
+    concurrentSuspend() {
+      startTransition(() => root.render(concurrentPanel(true, true)));
+    },
+    concurrentResult() {
+      return { speculativeRendered, sourceUpdates };
+    },
     blocks(count: number) {
       reset();
       host = new IntelligentUIRuntimeHost({
@@ -241,7 +293,7 @@ Object.assign(window, {
                 blockIndex={0}
                 closedState="eof"
                 showSource={false}
-                runtimeHost={host}
+                runtimeHost={host!}
               >
                 <pre>trusted fallback source</pre>
               </UIBlock>

@@ -67,7 +67,9 @@ Object.assign(window, {
       flushSync(() => root.render(null));
       resetIntelligentUIRuntimeHost();
       running = true;
-      texts = split ? [first, second.slice(0, -5)] : [first, second];
+      // 保留真正不完整的 JSX，而非仅去掉围栏；完整 JSX 现在会提前预览。
+      const splitAt = second.indexOf("return <Stack>") + "return <Stack>".length;
+      texts = split ? [first, second.slice(0, splitAt)] : [first, second];
       render();
     },
     leave() {
@@ -77,7 +79,8 @@ Object.assign(window, {
       render();
     },
     closeFence() {
-      texts.push(second.slice(-5));
+      const splitAt = second.indexOf("return <Stack>") + "return <Stack>".length;
+      texts.push(second.slice(splitAt));
       render();
     },
     finish() {

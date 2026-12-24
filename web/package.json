@@ -18,6 +18,7 @@
   "dependencies": {
     "@dicebear/core": "10.7.0",
     "@dicebear/styles": "10.6.0",
+    "@lezer/javascript": "^1.5.8",
     "@lobehub/icons": "^6.13.0",
     "@pierre/diffs": "^1.6.1",
     "@pierre/trees": "^1.0.0-beta.6",

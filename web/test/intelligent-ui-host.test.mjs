@@ -163,6 +163,19 @@ test(
         exact: true,
       })
       .waitFor();
+    // 正式闭合的块也可能尚无有效树，必须继续显示加载态而非空白交互区域。
+    await page.evaluate(() =>
+      window.iuiHostFixture.status({ status: "pending", tree: null }),
+    );
+    await page
+      .getByText("Loading interactive component…", { exact: true })
+      .waitFor();
+    assert.equal(await page.locator(".iui-root").count(), 0);
+    await page.evaluate(() => window.iuiHostFixture.statuses());
+    await page.evaluate(() => {
+      window.iuiHostFixture.visibility([0], true);
+      window.iuiHostFixture.status({ stateResetNotice: true });
+    });
     await page.getByLabel("Local note").fill("local draft");
     await page.waitForFunction(() => window.iuiHostFixture.events.length === 1);
     const event = await page.evaluate(() => window.iuiHostFixture.events[0]);
@@ -264,6 +277,30 @@ test(
       );
       await page.getByRole("button", { name: "预览", exact: true }).click();
     }
+    // React 已渲染但尚未提交的新答复不能污染旧订阅的节流或容量回调。
+    await page.evaluate(() => {
+      window.iuiHostFixture.concurrentSetup();
+      window.iuiHostFixture.visibility([0], true);
+      window.iuiHostFixture.concurrentSuspend();
+    });
+    await page.waitForFunction(
+      () => window.iuiHostFixture.concurrentResult().speculativeRendered,
+    );
+    await page.waitForTimeout(160);
+    await page.evaluate(() => {
+      window.iuiHostFixture.status({ status: "waiting", tree: null });
+      window.iuiHostFixture.capacity();
+    });
+    const updates = await page.evaluate(
+      () => window.iuiHostFixture.concurrentResult().sourceUpdates,
+    );
+    assert.ok(updates.length > 0);
+    assert.ok(
+      updates.every(
+        (update) =>
+          update.scopeId === "old-scope" && update.source === "old source",
+      ),
+    );
     assert.deepEqual(errors, []);
     await page.evaluate(() => window.iuiHostFixture.reset());
   },

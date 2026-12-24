@@ -128,7 +128,7 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 - **聊天**。用 `["chat", server, account, chatId, turn.render_key || turn.id, answerBoundary]` 标识当前回复，延续 `web/src/chat-state.ts` 的乐观 ID 交接。`answerBoundary` 由逻辑输入序号与当前输入后的 continuation 次数组成，不随模型 token 或补齐消息 ID 改变。重试产生新回合时独立初始化。同一回合收到新的用户引导或 continuation 并切换答复时，切换到新 scope，历史过程正文不在新 scope 执行。认证失效及账户、服务端变化时销毁整个页面运行时，清除在途请求、队列与快照。
 - **Wiki**。用 `["wiki", account, projectId, docPath, bundle.revision?.revision_id || contentHash(current.content)]` 标识实际展示的文档。`reader.tsx` 中请求参数 `revision === ""` 表示跟随最新版本。对于 `unversioned` 文档，按原始正文内容变化重置状态。
-- **块与实例**。标识元组用 JSON 编码，避免字符串拼接歧义。`blockId = [uiIndex, codeHash]`，序号由 remark 按文档顺序分配。宿主每次重新挂载发放全新的 `instanceId`，用于拒绝旧回包和旧事件。熔断记录按 `scopeId + blockId` 存放。
+- **块与实例**。scope 标识元组用 JSON 编码，避免字符串拼接歧义。`blockId` 由可选消息前缀和 remark 分配的稳定块序号组成，不绑定随 token 改变的源码哈希。`instanceId` 标识一次挂载生命周期；同实例流式追加保持不变，重新挂载、重写、重试或 Worker 重建时更换。`revision` 标识源码修订，候选 runtime 另有唯一回调身份，防止两个 runtime 首次渲染都为 `g1` 时旧处理器误触发新回调。宿主保存已派发的 Worker 实例身份，与待提交的展示实例分开，用于精确卸载。熔断记录按 `scopeId + blockId` 存放，不随可见性订阅释放。
 - **生命周期**。状态仅保存在当前查看者的内存中。切换账户、离开会话或文档、版本变化时释放对应实例、队列与快照。滚动回收只释放运行时，保留预算内的状态。快照超限的行为见 §6.2。
 
 ### 4.3 状态与事件语义
@@ -149,10 +149,11 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 ### 4.4 围栏与流式行为
 
-1. **只执行顶层完整围栏**。在启用交互的 `MarkdownMessage` 中通过 remark 识别父节点为 `root`、语言为 `intelligent-ui`（大小写不敏感）的 `code` 节点，按文档顺序写入 `data-intelligent-ui-index`。引用、列表、嵌套示例及缺少定位信息的节点保留普通代码展示。
+1. **只识别顶层围栏**。在启用交互的 `MarkdownMessage` 中通过 remark 识别父节点为 `root`、语言为 `intelligent-ui`（大小写不敏感）的 `code` 节点，按文档顺序写入 `data-intelligent-ui-index`。引用、列表、嵌套示例及缺少定位信息的节点保留普通代码展示。流式未闭合块只执行下述经语法验证的有效前缀，不能把 CommonMark 的 EOF 隐式闭合当作正式完成。
 2. **每个候选块都验证闭合**。优先读取解析器的开闭围栏 token。使用节点原文定位时，开围栏至少三个反引号或波浪号，闭围栏必须另起一行、缩进至多三个空格、字符相同且长度不少于开围栏，之后仅允许空格或制表符，兼容 LF / CRLF。CommonMark 允许 EOF 隐式结束代码块，因此只有 AST 节点不足以证明闭合。执行内容取自解析器的 `node.value`。
-3. **聊天**。普通会话中，仅执行当前答复边界内通过服务端模型来源检查的答案；显式 `commentary` 与历史过程只展示源码。`final_answer` 和最后工具／思考之后的无 phase 模型文本统一拼接为逻辑 Markdown，在同一答案子树中流式展示并保持块编号稳定；phase 更新或回合完成不迁移组件，以保留焦点、输入法草稿和源码视图。闭围栏行收到换行后才执行，流式帧恰好停在闭围栏末尾时暂显「正在生成交互组件…」，避免下帧追加字符改变解析。`completed` 后允许明确闭围栏位于 EOF，也允许通过来源检查的无 phase 最终回复。`stopped`、`failed`、截断和最终仍未闭合的内容展示源码，卸载已失效实例。
-4. **Wiki 与历史回放**。完整输入同样执行闭合检查。Wiki 用 `IntersectionObserver` 懒挂载。长聊天也按可见性调度。复用稳定的 scope、块标识与源码，避免后续 delta 反复编译已挂载块。曾经闭合的块若被修订，卸载旧实例并重新检查。
+3. **聊天**。普通会话中，仅执行当前答复边界内通过服务端模型来源检查的答案；显式 `commentary` 与历史过程只展示源码。`final_answer` 和最后工具／思考之后的无 phase 模型文本统一拼接为逻辑 Markdown，在同一答案子树中流式展示并保持块编号稳定；phase 更新或回合完成不迁移组件，以保留焦点、输入法草稿和源码视图。流式未闭合块交给 Worker 用 Lezer 容错 TSX 解析，选择默认组件直接返回路径下最新的完整 JSX 子节点、表达式或文本，只补齐外层 JSX/Fragment、return 圆括号与函数结束结构；不补写半截属性、字符串、表达式、回调或业务逻辑，也不选取 helper 内的 return。候选重解析并经过原有转译限制后才执行；无有效前缀显示「正在生成交互组件…」，新片段无法运行时保留上一版可交互画面。闭围栏行收到换行后立即用完整原文执行；流式帧停在闭围栏末尾时仍按 pending 前缀处理，不能提前宣布最终完成。`completed` 后允许明确闭围栏位于 EOF，也允许通过来源检查的无 phase 最终回复。`stopped`、`failed`、截断和最终仍未闭合的内容展示源码，卸载已失效实例。
+4. **候选提交与调度**。已显示的 Button、Slider、Input 等在生成期间可交互，`useValue` 保存在可信 scope 而非候选 QuickJS 堆内。新版本先在独立候选 runtime 编译、执行并校验树，默认值暂存；全部成功后才提交默认值并交换实例，失败销毁候选但不撤销旧回调。每个 Worker 串行执行，最多临时增加一个 16 MiB 候选 runtime；源码、树、执行配额失败停止自动增量重试。正常追加帧每 100ms 节流，合并相邻待发源码快照，不跨点击重排；非追加重写在 React 提交阶段立即撤销旧树，异步调度只读取已提交的 scope、block 与源码快照。追加关系按已验证的原始 Markdown 围栏判断，避免闭围栏分 token 到达时解析器回收反引号被误判为重写。有效补齐源码不变时不重复转译，同源码失败候选在相关状态不变时不重复创建 runtime。保持 React 节点、输入焦点和 IME 草稿；旧候选/渲染代次的事件只确认丢弃，不调用新回调。源码视图与复制始终使用模型原文，不暴露合成闭合内容。
+5. **Wiki 与历史回放**。完整输入同样执行闭合检查，不使用流式补齐。Wiki 和长聊天用 `IntersectionObserver` 按可见性挂载，离屏块不执行增量更新；重新可见时使用最新源码与预算内状态。复用稳定的 scope、块标识与源码。非追加重写更换实例并重新检查，不沿用旧成功画面；正式原文必须通过与候选一致的完整 TSX/JSX 标签配对及模块语法校验，不做结构补齐；编译失败降级源码，不把临时补齐结果冒充最终答案。
 
 ### 4.5 组件与 Props 契约
 
@@ -233,8 +234,10 @@ web/src/intelligent-ui/
 ├── remark-intelligent-ui.ts  # 顶层围栏验证、稳定序号与流式占位
 ├── context.tsx               # 来源、scope 生命周期和本地快照
 ├── runtime-host.ts           # 队列、实例、看门狗、恢复与熔断
-├── intelligent-ui.worker.ts  # 可信状态表、分块 runtime、依赖追踪与回收
-├── transpiler.ts             # Worker 内校验 JSX 函数体并转译为 h(...)
+├── intelligent-ui.worker.ts  # Worker 加载与协议入口
+├── sandbox-core.ts           # 可信状态表、分块 runtime、候选事务与资源错误
+├── stream-prefix.ts          # TSX 容错前缀及完整语法校验，不执行模型代码
+├── transpiler.ts             # Worker 内校验 TSX 并转译为 h(...)
 ├── components.tsx            # 白名单原语、受控输入和 IME
 ├── charts.tsx                # BarChart、LineChart、PieChart 与输入校验
 ├── charts.css                # 图表主题、窄屏布局与键盘焦点
@@ -248,62 +251,69 @@ web/src/intelligent-ui/
 
 ### 5.2 Worker ↔ 主线程协议
 
-下列类型约定消息关联与提交顺序。`requestId` 在一次 Worker 生命周期内唯一，`instanceId` 每次挂载都更新。宿主忽略旧 Worker、旧实例或已结束请求的回包。
+下列类型概括当前 [protocol.ts](../web/src/intelligent-ui/protocol.ts) 的消息契约；完整字段、配额与树定义以该文件为准。`requestId` 为数字，在页面宿主内单调递增。`instanceId` 每次挂载、重试或重写都更新，同实例追加不变。`revision` 是源码版本而非事件版本；handler 内同时编码候选身份与渲染代次。宿主忽略旧 Worker、旧实例和旧修订的展示回包。原始围栏身份仅在宿主参与追加判定，不发送给 guest。
 
 ```ts
-type JSONValue = null | boolean | number | string | JSONValue[] | { [key: string]: JSONValue };
-type RequestRef = { requestId: string; scopeId: string };
-type BlockRef = { blockId: string; instanceId: string };
-type Snapshot = {
-  stateVersion: number;
-  values: Record<string, JSONValue>;
-  initialValues: Record<string, JSONValue>;
-};
-type UINode = {
-  type: string;
-  props: Record<string, JSONValue>;
-  children: Array<UINode | string | number>;
-};
+import type { JsonValue, VNode, ExecutionPhase } from "./protocol";
 
-type HostToWorker = RequestRef & (
-  | { type: "restoreScope"; snapshot: Snapshot }
-  | (BlockRef & { type: "mount"; code: string })
-  | (BlockRef & {
+type RequestRef = { requestId: number; scopeId: string };
+type BlockRef = { blockId: string; instanceId: string };
+type ScopedBlock = RequestRef & BlockRef;
+type ScopeValues = Record<string, JsonValue>;
+
+type HostToWorker =
+  | (ScopedBlock & {
+      type: "mount" | "update";
+      source: string;
+      pending?: boolean;
+      revision?: number;
+      initialValues?: ScopeValues;
+    })
+  | (ScopedBlock & {
       type: "event";
-      generation: number;
       eventSeq: number;
       handlerId: string;
-      args: Array<string | number | boolean | null>;
+      args: JsonValue[];
     })
-  | (BlockRef & { type: "unmount" })
-  | { type: "releaseScope" }
-);
+  | (ScopedBlock & { type: "unmount" })
+  | (RequestRef & { type: "disposeScope" });
 
-type WorkerToHost = RequestRef & (
-  | (BlockRef & { type: "started"; phase: "compile" | "render" | "event" })
-  | (BlockRef & { type: "finished" })
-  | (BlockRef & {
+type WorkerToHost =
+  | { type: "ready" }
+  | { type: "boot_error"; message: string }
+  | (ScopedBlock & { type: "started" | "finished"; phase: ExecutionPhase })
+  | (ScopedBlock & { type: "pending"; revision?: number })
+  | (ScopedBlock & {
       type: "render";
-      generation: number;
+      revision?: number;
       stateVersion: number;
-      tree: UINode | null;
-      warnings?: string[];
+      ackSeq?: number;
+      tree: VNode | null;
+      scopeValues?: ScopeValues;
     })
-  | (BlockRef & { type: "ack"; ackSeq: number; stateVersion: number; result: "applied" | "stale" | "rejected" })
-  | { type: "state"; snapshot: Snapshot }
-  | (BlockRef & { type: "error"; message: string })
-  | (BlockRef & { type: "evicted" })
-  | { type: "done" }
-);
+  | (ScopedBlock & {
+      type: "commit";
+      stateVersion: number;
+      scopeValues: ScopeValues;
+    })
+  | (ScopedBlock & { type: "ack"; ackSeq: number })
+  | (ScopedBlock & {
+      type: "error";
+      phase: ExecutionPhase;
+      message: string;
+      hard?: boolean;
+      ackSeq?: number;
+    })
+  | { type: "done"; requestId: number; ok: boolean; message?: string };
 ```
 
 **调度与恢复**
 
 1. **串行调度**。每个页面使用一个 Worker，宿主管理待发队列，一次只发一个请求。Worker 加载和初始化单独计时。每次编译、回调、依赖块重绘都按实际执行者发 `started`，结束时发 `finished`。所有相关阶段结束后发 `done`，宿主再出队。恢复与释放请求也必须结束。初始化或请求长期无进展时按运行时故障处理，禁止把等待时间计入某个块。
-2. **提交与确认**。Worker 校验实例、代次、事件序号及 handler 归属。先推送已提交的 `state` 快照，再确认事件 `ack`，随后逐块重绘依赖者。无变化、拒绝和过期也要确认。`stale` 表示回调未执行。宿主据 §4.3 决定是否重新提交。每次成功渲染替换本块的处理器表。快照版本单调递增，初值注册也要同步。
+2. **提交与确认**。Worker 校验实例与 handler 中的候选身份、渲染代次。同步事件通过后先发 `commit` 保存已提交状态，再重绘触发块（`render` 或 `error` 携带 `ackSeq`），随后重绘依赖者；旧代次回调只发 `ack`，表示未执行，宿主按 §4.3 给出丢弃反馈或重发连续输入。成功挂载通过 `render.scopeValues` 同步默认值，不依赖事件提交。普通候选失败发 `pending` 保留旧树。可见性回收前已接收的事件保持队列顺序；重写、熔断和 scope 销毁则取消失效事件。
 3. **看门狗**。QuickJS runtime 设置内存、栈和 200ms 中断处理器，覆盖渲染、事件及结果转换。软超时销毁故障块的 runtime 并上报。宿主在 `started` 到对应 `finished` 之间启动 800ms 硬看门狗，覆盖转译器和无法及时中断的执行。若 A 的事件触发 B、C 重绘且 C 卡住，熔断当前执行的 C，保留 A 已提交的快照。
-4. **恢复与熔断**。硬超时终止 Worker，丢弃其未确认请求并提示用户，禁止自动重放。新 Worker 按 scope 先 `restoreScope`，再用新实例挂载健康可见块。无法确定故障块时暂停相关 scope。初始化失败则降级当前页面的交互入口。每页 60 秒内最多自动重建 2 次，超限显示源码。用户手动重试或代码变更后允许重新挂载对应块。
-5. **回收**。优先卸载不可见块，回收 runtime、回调与依赖，向宿主发 `evicted` 并携带被回收块的身份。跨 scope 回收由宿主针对目标 scope 单独发起，避免请求归属混淆。再次进入视口时根据最新状态重算，不复用旧 handler。全部可见且达到上限时，后续块保留源码和容量提示，释放名额后再挂载。
+4. **恢复与熔断**。硬超时终止 Worker，丢弃其未确认请求并提示用户，禁止自动重放。新 Worker 用新实例挂载健康可见块；真正派发 `mount`/`update` 时附带最新 `initialValues`，仅恢复缺少的 key，首帧尚无可执行前缀也先恢复。初始化失败则降级当前页面的交互入口。每页 60 秒内最多自动重建 2 次，超限显示源码。硬资源错误使用可信配额/中断/引擎标记，不按 guest 异常文案分类。故障块立即回收，熔断按 scope 与 block 独立保留，滚出再滚入或切换源码不解除；熔断期间仍记录最新源码、闭合状态与修订，手动 Retry 执行最新版本，scope 销毁时清理记录。
+5. **回收**。不可见块保留测量高度，宿主按准确实例发 `unmount` 回收 runtime、回调与依赖；重写时单独回收旧实例，不能以新实例身份卸载旧 runtime。派发前核对 `mount`/`update` 是否仍有对应订阅，取消的挂载不执行、不初始化共享状态。跨 scope 回收由宿主发 `disposeScope`。再次进入视口时根据最新状态重算，不复用旧 handler。全部可见且达到上限时，后续块保留容量等待提示，释放名额后再挂载。
 
 ### 5.3 构建、Relay 路径与 PWA 资产
 
@@ -318,7 +328,7 @@ const worker = new Worker(
 
 - 需要显式 Worker URL 时使用 `?worker&url`。独立 WASM 资产使用 `?url&no-inline`，在 Worker 内以 `import.meta.url` 或 `self.location.href` 解析。若 Worker 内使用动态导入，验证 Vite 的 `worker.format: "es"` 及分块产物。也可在懒加载的 Worker 入口静态导入转译器。
 - 检查 `base: "./"` 下开发、生产和 Relay 子路径的实际请求 URL、状态码、JS 与 `application/wasm` MIME。`web/public/sw.js` 按完整请求缓存 `/assets/`，当前 cache 名使用固定 `v3`。升级后旧页面首次懒加载可能缺少旧资产，按 §2.3 降级并提示刷新，避免混用不同构建的文件。
-- 使用 Bun 管理并锁定 `quickjs-emscripten` 与 `sucrase`，核对实际引入版本、WASM 变体及其许可证。
+- 使用 Bun 管理并锁定 `quickjs-emscripten`、`sucrase` 与 `@lezer/javascript`，核对实际引入版本、WASM 变体及其许可证。容错解析器仅通过 Worker 入口加载，不在普通消息主线程引入。
 
 ---
 
@@ -340,7 +350,7 @@ const worker = new Worker(
 | 单块源码 | 64 KiB |
 | 单执行阶段软中断 / 硬看门狗 | 200 ms / 800 ms |
 | 单块 QuickJS runtime 堆 / 栈 | 16 MiB / 512 KiB |
-| 每页活跃 runtime 上限 | 12 |
+| 每页活跃块 / 更新时额外候选 runtime | 12 / 至多 1 个（串行，验证后立即交换或释放） |
 | 每个组件树节点数 / 最大深度 / 序列化体积 | 500 / 24 / 256 KiB |
 | 每块事件处理器数 / 单次事件参数 | 64 / 16 KiB |
 | Table 行 / 列 | 200 / 12 |
@@ -454,7 +464,7 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 - [x] 接入全部基础组件（含 `UISelect` 组件内受限、带宿主来源标记的非原生列表与语义化 `Card` 阴影/强调条/图标区分）、图表组件、跨块 `useValue`、不可覆盖来源标识、源码切换、单块手动重试、三语本地化与 Android 只读展示。新增[主题与键盘浏览器验收](../web/test/intelligent-ui-appearance.browser.test.mjs)，使用真实 `MarkdownMessage`、应用 CSS 和 QuickJS Worker，覆盖 320/390px × 亮暗主题、Tab/Shift+Tab/Enter/Space/Arrow/Escape、Select 焦点恢复、源码/表格横向滚动、三语缺省名称、Retry、长内容无页面横向溢出与关键小字至少 4.5:1 对比度；已查看截图。修复全局 outline reset 覆盖 IUI 焦点及部分主题文字对比度不足。完整聊天页另由下述 Go 浏览器用例覆盖；人工屏幕阅读器与原生桌面 WebView 不在本次 Chromium 验收范围。
 - [x] 将图表加入宿主白名单与 Skill。已验证 `BarChart`、`LineChart`、`PieChart` 与控件同步更新，覆盖正负混合、单点、整圆、零值、非法数据、长标签及超限，[图表测试](../web/test/intelligent-ui-charts.test.mjs) 与 Chrome/WebKit E2E 通过。
 - [x] 打通实时与历史来源（`text_origin`）。已覆盖 Claude 本地命令、混合片段、旧服务端、委派、工具输出、用户消息、提问窗与文件预览；普通 Markdown、`ui` 和 Mermaid 保持现有行为，普通消息不加载运行时（Go `internal/model` / `internal/agent` / `internal/workspace` 与前端 `turnPresentation` 测试通过）。
-- [x] 实现块级边传输边绘制，闭围栏 + 换行立即挂载，未闭合块显示流式占位，乐观 ID 交接保留状态。`TestIntelligentUIBrowser` 验证生产页面 CSP、流式交互、三图表联动与源码切换；新增 [TestIntelligentUILifecycleBrowser](../internal/workspace/intelligent_ui_lifecycle_browser_test.go)，使用 16 轮私有原生历史与可控 provider runner，经真实消息/停止/引导 API 和构建产物验证停止后源码降级、重新发送同题使用新回合状态、同 turn 引导切换与旧答复只读、完成回合状态连续、同页离开/返回会话清理临时状态。修复切换会话未清理页面 runtime 的问题；两条浏览器路径连续三轮 `-race` 通过。此项验证应用生命周期，不代表外部真实模型推理或长时间性能压测。
+- [x] 实现块内可交互流式绘制：未闭合围栏及外层 JSX 时提前显示有效前缀，半截属性/事件/表达式保留上一帧；候选 runtime 验证后原子交换，`useValue`、焦点和组合输入跨追加及最终闭合保持。新增[前缀测试](../web/test/intelligent-ui-stream-prefix.test.mjs)、[流式事务测试](../web/test/intelligent-ui-streaming.test.mjs)及[真实浏览器验收](../web/test/intelligent-ui-streaming.browser.test.mjs)，覆盖 Lezer TSX 边界、旧候选回调隔离、默认值回滚、硬配额停止自动重试、原文复制/源码、Chrome CDP 组合输入、最终原文错误与停止/失败/截断源码降级。CDP 驱动真实浏览器 composition 事件，但不等同于中日文 OS 输入法人工验收。闭围栏 + 换行立即执行完整原文，乐观 ID 交接保留状态。`TestIntelligentUIBrowser` 验证生产页面 CSP、流式交互、三图表联动与源码切换；新增 [TestIntelligentUILifecycleBrowser](../internal/workspace/intelligent_ui_lifecycle_browser_test.go)，使用 16 轮私有原生历史与可控 provider runner，经真实消息/停止/引导 API 和构建产物验证停止后源码降级、重新发送同题使用新回合状态、同 turn 引导切换与旧答复只读、完成回合状态连续、同页离开/返回会话清理临时状态。修复切换会话未清理页面 runtime 的问题；两条浏览器路径连续三轮 `-race` 通过。此项验证应用生命周期，不代表外部真实模型推理或长时间性能压测。
 - [x] 验证拖动 10 → 20 乱序回包对账（`Slider` rAF 合并 + `ackSeq`）、旧实例回包丢弃、事件回调异常整批事务回滚（暂存写入、异常/超限全量回滚不污染 `stateVersion`）、配额边界与原型污染隔离（见 [沙箱测试](../web/test/intelligent-ui-sandbox.test.mjs)）。
 - [x] 验证 A 触发 B、C 重绘且 C 超时时只熔断 C。已实现并验证 800ms 硬看门狗精准归因、排队等待不误杀、快照回灌恢复、60s 重启上限、`host.retry` 单块手动重试及未确认事件不重放（见 [沙箱测试](../web/test/intelligent-ui-sandbox.test.mjs)）。
 - [x] 完成 `intelligent-ui.skill` 内嵌、发现、plan 模式允许、委派排除、DSH 白名单与 `initialize` 指令更新。新增[Agent 协议集成验收](../internal/workspace/intelligent_ui_agent_integration_test.go)：Claude Code 2.1.353、codex-cli 0.179.0、DSH 0.3.0-rc.3 使用私有 home 和本地脚本 provider，ACP 使用 HTTP MCP 协议 helper；共用生产 grant、schema 校验与 JS dispatcher，精确核对 search → execute → 内嵌指南读取、从返回指南提取 JSX 示例、实时/原生历史 `text_origin=model`。三真实 CLI 与 ACP helper 的 scoped 普通及 `-race` 检查通过，不访问真实凭据或外部推理。
@@ -471,6 +481,10 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 - [ ] 部分完成：已同步更新 `skills/business-wiki/SKILL.md` 与 `internal/builtinskills/wiki.go` 维护指南，Android 侧只读展示单测已通过；待补长文档多块联动、PDF 导出可读性与真机 Android 展示走查。
 
 **Phase 1A 本轮补验**。`internal/workspace` 全包普通测试、`vet-go`、三 native CLI 本地 provider 与 ACP helper 的 scoped `-race`、两条真实应用浏览器用例各三轮 `-race`、Web TypeScript/生产构建、16 个精确前端文件（231 pass）与 `internal/i18n` 检查通过。主题/键盘场景使用真实 Chromium 与共享应用组件，完整聊天生命周期使用真实 Go 服务；未执行人工屏幕阅读器、原生桌面 WebView 或 Android 真机走查。外部模型自主创作验收按上方独立门禁保留。
+
+**块内流式补验**。相关前端解析、沙箱、事件与浏览器测试通过；生产构建与 TypeScript 检查通过。重新构建后，`TestIntelligentUIBrowser|TestIntelligentUILifecycleBrowser` 使用真实 Chrome 各执行三轮 `-race` 通过，新增未闭合块提前预览的生产页面断言；页面仍不开放 WASM，执行仍限专用 Worker。变更限共享 Web/Desktop/PWA 前端与测试，不修改服务端 API；Android Phase 1 继续只读源码。未运行全仓套件、三平台原生 WebView、PWA 离线切换和 OS IME 人工验收。
+
+**流式审查边界回归**。新增[围栏定位与原始身份测试](../web/test/intelligent-ui-fence-identity.test.mjs)、[真实宿主/QuickJS 生命周期测试](../web/test/intelligent-ui-host-lifecycle.test.mjs)和[沙箱资源恢复测试](../web/test/intelligent-ui-sandbox-recovery.test.mjs)。浏览器回归覆盖闭围栏逐字符到达时的焦点与 CDP IME 草稿、重写提交后立即拒绝旧操作、React 尚未提交的新答复不污染旧 scope、离屏占位高度、硬熔断跨源码模式保持及 Retry 读取节流窗口内最新源码；同时保留最终原文错误、标签错配、停止与截断的源码降级断言。已执行的 17 个精确前端文件共 214 项通过，另有 15 项真实宿主/QuickJS 生命周期专项及浏览器夹具严格 TypeScript 检查通过；修复后生产构建通过，两条真实聊天页 Chrome 用例各三轮 `-race` 再次通过。这些检查不替代上方保留的真实外部模型、OS 输入法、原生 WebView 与 Android 真机门禁。
 
 **各阶段检查**。已按 `AGENTS.md` 执行受影响的 `make test-go`、`make test-race`（`internal/model`、`internal/builtinskills`、`internal/i18n` 及 `internal/agent`、`internal/workspace` 相关用例）、`make vet-go`、`CHROME_BIN=... make test-browser BROWSER_TESTS='TestIntelligentUIBrowser|TestWebPanelSecurityPolicy'`、`bun run --bun --cwd web build`、`make test-web`、Chrome + WebKit 真实 CSP/WASM/Relay 端到端验证及 Android Robolectric `NativeCodeBlockTest`；全仓 `make test`、全仓 `make test-race`、三平台桌面打包烟测与 Android 真机安装烟测待按发布/集成节奏补跑。
 

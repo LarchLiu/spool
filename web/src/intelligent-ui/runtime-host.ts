@@ -10,6 +10,7 @@ import {
 
 export type BlockRuntimeStatus =
   | "loading"
+  | "pending"
   | "waiting"
   | "ready"
   | "error"
@@ -24,6 +25,7 @@ export type BlockSnapshot = {
   tree: VNode | null;
   error: string | null;
   stateVersion: number;
+  revision?: number;
   lastAckSeq: number;
   lastDroppedSeq?: number;
   droppedEventSeqs?: readonly number[];
@@ -46,6 +48,9 @@ type BlockEntry = {
   blockId: string;
   instanceId: string;
   source: string;
+  sourceIdentity?: string;
+  pending: boolean;
+  revision: number;
   snapshot: BlockSnapshot;
   listeners: Set<(snap: BlockSnapshot) => void>;
   circuitBroken: boolean;
@@ -97,6 +102,23 @@ function entryKey(scopeId: string, blockId: string): string {
   return `${scopeId}\0${blockId}`;
 }
 
+/** 原始围栏追加优先于解析源码，兼容闭围栏使 node.value 回收反引号或换行。 */
+export function isSourceAppend(
+  previousSource: string,
+  source: string,
+  previousIdentity?: string,
+  sourceIdentity?: string,
+): boolean {
+  if (previousIdentity !== undefined && sourceIdentity !== undefined) {
+    return sourceIdentity.startsWith(previousIdentity);
+  }
+  return (
+    source.startsWith(previousSource) ||
+    (previousSource.startsWith(source) &&
+      !previousSource.slice(source.length).trim())
+  );
+}
+
 let instanceCounter = 0;
 export function createInstanceId(): string {
   instanceCounter += 1;
@@ -107,10 +129,9 @@ function defaultCreateWorker(): WorkerLike {
   if (typeof Worker === "undefined") {
     throw new Error("Web Worker is unavailable in this environment");
   }
-  return new Worker(
-    new URL("./intelligent-ui.worker.ts", import.meta.url),
-    { type: "module" },
-  );
+  return new Worker(new URL("./intelligent-ui.worker.ts", import.meta.url), {
+    type: "module",
+  });
 }
 
 export class IntelligentUIRuntimeHost {
@@ -133,13 +154,22 @@ export class IntelligentUIRuntimeHost {
   private capacityNotificationPending = false;
   private disposed = false;
   private readonly entries = new Map<string, BlockEntry>();
+  // 可见性卸载期间仍归属旧实例的已接受事件，在对应 unmount 完成前保留。
+  private readonly retiringEntries = new Map<string, BlockEntry>();
+  // 已派发实例与最新逻辑实例可能不同，取消待发重写时仍须卸载 Worker 中的旧实例。
+  private readonly workerInstances = new Map<string, CulpritTarget>();
+  // 熔断归属逻辑块，不能因离屏释放订阅而自动恢复。
+  private readonly circuitBreakers = new Map<
+    string,
+    { scopeId: string; status: "error" | "circuit_broken"; error: string }
+  >();
   private readonly scopeValues = new Map<string, Record<string, JsonValue>>();
   private readonly scopeBytes = new Map<string, number>();
   private readonly evictedScopes = new Set<string>();
   private totalSnapshotBytes = 0;
   private readonly queue: QueuedRequest[] = [];
   private inFlight: QueuedRequest | null = null;
-  private disposedScopeRequestId: number | null = null;
+  private revokedRequestId: number | null = null;
   private activeExecution: ActiveExecution | null = null;
 
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
@@ -155,8 +185,7 @@ export class IntelligentUIRuntimeHost {
       options.maxRestartsPerWindow ?? QUOTAS.MAX_RESTARTS_PER_MIN;
     this.maxTotalSnapshotBytes =
       options.maxTotalSnapshotBytes ?? QUOTAS.MAX_TOTAL_SNAPSHOT_BYTES;
-    this.maxCachedScopes =
-      options.maxCachedScopes ?? QUOTAS.MAX_CACHED_SCOPES;
+    this.maxCachedScopes = options.maxCachedScopes ?? QUOTAS.MAX_CACHED_SCOPES;
   }
 
   public isUnsupported(): boolean {
@@ -169,7 +198,9 @@ export class IntelligentUIRuntimeHost {
 
   public subscribeCapacity(listener: () => void): () => void {
     this.capacityListeners.add(listener);
-    return () => { this.capacityListeners.delete(listener); };
+    return () => {
+      this.capacityListeners.delete(listener);
+    };
   }
 
   private notifyCapacity(): void {
@@ -190,12 +221,21 @@ export class IntelligentUIRuntimeHost {
     blockId: string,
     source: string,
     listener: (snap: BlockSnapshot) => void,
+    options: { pending?: boolean; sourceIdentity?: string } = {},
   ): { instanceId: string; unsubscribe: () => void } {
     if (this.disposed) {
       const instanceId = createInstanceId();
-      listener({ scopeId, blockId, instanceId, status: "unsupported", tree: null,
-        error: "Interactive runtime was disposed", stateVersion: 0, lastAckSeq: 0,
-        runtimeEpoch: this.runtimeEpoch });
+      listener({
+        scopeId,
+        blockId,
+        instanceId,
+        status: "unsupported",
+        tree: null,
+        error: "Interactive runtime was disposed",
+        stateVersion: 0,
+        lastAckSeq: 0,
+        runtimeEpoch: this.runtimeEpoch,
+      });
       return { instanceId, unsubscribe() {} };
     }
     const key = entryKey(scopeId, blockId);
@@ -228,26 +268,32 @@ export class IntelligentUIRuntimeHost {
     }
 
     if (!entry) {
+      const breaker = this.circuitBreakers.get(key);
       const wasEvicted = this.evictedScopes.delete(scopeId);
       entry = {
         scopeId,
         blockId,
         instanceId,
         source,
+        sourceIdentity: options.sourceIdentity,
+        pending: !!options.pending,
+        revision: 1,
         snapshot: {
           scopeId,
           blockId,
           instanceId,
-          status: this.unsupportedReason ? "unsupported" : "loading",
+          status: this.unsupportedReason
+            ? "unsupported"
+            : (breaker?.status ?? "loading"),
           tree: null,
-          error: this.unsupportedReason,
+          error: this.unsupportedReason ?? breaker?.error ?? null,
           stateVersion: 0,
           lastAckSeq: 0,
           runtimeEpoch: this.runtimeEpoch,
           stateResetNotice: wasEvicted,
         },
         listeners: new Set([listener]),
-        circuitBroken: false,
+        circuitBroken: !!breaker,
         nextEventSeq: 0,
       };
       this.entries.set(key, entry);
@@ -258,39 +304,30 @@ export class IntelligentUIRuntimeHost {
         this.scopeValues.set(scopeId, existingValues);
       }
     } else {
+      this.updateSource(
+        scopeId,
+        blockId,
+        source,
+        !!options.pending,
+        options.sourceIdentity,
+      );
       entry.listeners.add(listener);
-      if (entry.source !== source) {
-        entry.source = source;
-        entry.instanceId = instanceId;
-        entry.circuitBroken = false;
-        entry.nextEventSeq = 0;
-        entry.snapshot = {
-          ...entry.snapshot,
-          instanceId,
-          status: this.unsupportedReason ? "unsupported" : "loading",
-          error: this.unsupportedReason,
-          lastAckSeq: 0,
-          lastDroppedSeq: 0,
-          droppedEventSeqs: [],
-          staleEventNotice: false,
-          runtimeEpoch: ++this.runtimeEpoch,
-        };
-      }
     }
 
     listener(entry.snapshot);
 
-    if (!this.unsupportedReason && (isNew || entry.instanceId === instanceId)) {
+    if (!this.unsupportedReason && isNew && !entry.circuitBroken) {
       this.ensureWorker();
       if (!this.unsupportedReason) {
         this.enqueue({
-          type: isNew ? "mount" : "update",
+          type: "mount",
           requestId: ++this.requestSeq,
           scopeId,
           blockId,
           instanceId: entry.instanceId,
           source: entry.source,
-          ...(isNew ? { initialValues: this.scopeValues.get(scopeId) } : {}),
+          pending: entry.pending,
+          revision: entry.revision,
         });
       }
     }
@@ -300,39 +337,86 @@ export class IntelligentUIRuntimeHost {
       instanceId: activeInstanceId,
       unsubscribe: () => {
         const current = this.entries.get(key);
-        if (!current) return;
-        current.listeners.delete(listener);
+        if (current !== entry || !current.listeners.delete(listener)) return;
         if (current.listeners.size === 0) {
           this.entries.delete(key);
           this.notifyCapacity();
           if (this.worker && !this.unsupportedReason) {
+            const mounted = this.workerInstances.get(key);
+            if (mounted?.instanceId === current.instanceId) {
+              this.retiringEntries.set(current.instanceId, current);
+            }
             this.enqueue({
               type: "unmount",
               requestId: ++this.requestSeq,
               scopeId,
               blockId,
-              instanceId: current.instanceId,
+              instanceId: mounted?.instanceId ?? current.instanceId,
             });
-          }
-          if (!this.hasActiveEntriesForScope(scopeId)) {
-            const cached = this.scopeValues.get(scopeId);
-            if (!cached || Object.keys(cached).length === 0) {
-              // 无快照的失败块和空 scope 都不含可恢复状态，最后一个订阅离开时立即回收。
-              this.deleteScopeSnapshot(scopeId);
-              if (this.worker && !this.unsupportedReason) {
-                this.enqueue({
-                  type: "disposeScope",
-                  requestId: ++this.requestSeq,
-                  scopeId,
-                });
-              }
-            } else {
-              this.evictInactiveScopes();
-            }
+          } else {
+            this.releaseInactiveScope(scopeId);
           }
         }
       },
     };
+  }
+
+  /** 保持订阅和逻辑实例，源码更新通过候选 runtime 原子提交。 */
+  public updateSource(
+    scopeId: string,
+    blockId: string,
+    source: string,
+    pending = false,
+    sourceIdentity?: string,
+  ): void {
+    const entry = this.entries.get(entryKey(scopeId, blockId));
+    if (!entry || this.disposed || this.unsupportedReason) return;
+    if (
+      entry.source === source &&
+      entry.pending === pending &&
+      entry.sourceIdentity === sourceIdentity
+    )
+      return;
+    const append = isSourceAppend(
+      entry.source,
+      source,
+      entry.sourceIdentity,
+      sourceIdentity,
+    );
+    const unchanged = entry.source === source && entry.pending === pending;
+    entry.source = source;
+    entry.sourceIdentity = sourceIdentity;
+    entry.pending = pending;
+    entry.revision++;
+    // 熔断后仍记录最新原文与身份；只有 Retry 可以再次执行。
+    if (entry.circuitBroken || (append && unchanged)) return;
+    if (!append) {
+      this.revokeInstance(entry.instanceId);
+      entry.instanceId = createInstanceId();
+      entry.nextEventSeq = 0;
+      this.updateEntry(entry, {
+        instanceId: entry.instanceId,
+        tree: null,
+        status: "loading",
+        error: null,
+        lastAckSeq: 0,
+        lastDroppedSeq: 0,
+        droppedEventSeqs: [],
+        staleEventNotice: false,
+        runtimeEpoch: ++this.runtimeEpoch,
+      });
+    }
+    this.ensureWorker();
+    this.enqueue({
+      type: "update",
+      requestId: ++this.requestSeq,
+      scopeId,
+      blockId,
+      instanceId: entry.instanceId,
+      source,
+      pending,
+      revision: entry.revision,
+    });
   }
 
   public sendEvent(
@@ -352,23 +436,29 @@ export class IntelligentUIRuntimeHost {
     if (this.unsupportedReason) return null;
 
     const eventSeq = ++entry.nextEventSeq;
-    this.enqueue({
-      type: "event",
-      requestId: ++this.requestSeq,
-      scopeId,
-      blockId,
-      instanceId,
-      handlerId,
-      eventSeq,
-      args,
-    }, options?.continuous);
+    this.enqueue(
+      {
+        type: "event",
+        requestId: ++this.requestSeq,
+        scopeId,
+        blockId,
+        instanceId,
+        handlerId,
+        eventSeq,
+        args,
+      },
+      options?.continuous,
+    );
     return eventSeq;
   }
 
   public retry(scopeId: string, blockId: string): boolean {
-    if (this.unsupportedReason) return false;
-    const entry = this.entries.get(entryKey(scopeId, blockId));
+    if (this.disposed || this.unsupportedReason) return false;
+    const key = entryKey(scopeId, blockId);
+    const entry = this.entries.get(key);
     if (!entry) return false;
+    this.revokeInstance(entry.instanceId);
+    this.circuitBreakers.delete(key);
     const nextInstanceId = createInstanceId();
     entry.instanceId = nextInstanceId;
     entry.circuitBroken = false;
@@ -394,7 +484,8 @@ export class IntelligentUIRuntimeHost {
       blockId,
       instanceId: nextInstanceId,
       source: entry.source,
-      initialValues: this.scopeValues.get(scopeId),
+      pending: entry.pending,
+      revision: entry.revision,
     });
     return true;
   }
@@ -404,13 +495,20 @@ export class IntelligentUIRuntimeHost {
     // 离开答复后不再执行排队动作；已发出的动作仍需等 done 释放调度器，
     // 但其迟到的提交不能重新创建已清理的快照。
     for (let index = this.queue.length - 1; index >= 0; index--) {
-      if (this.queue[index].req.scopeId === scopeId) this.queue.splice(index, 1);
+      if (this.queue[index].req.scopeId === scopeId)
+        this.queue.splice(index, 1);
     }
     if (this.inFlight?.req.scopeId === scopeId) {
-      this.disposedScopeRequestId = this.inFlight.req.requestId;
+      this.revokedRequestId = this.inFlight.req.requestId;
     }
     this.deleteScopeSnapshot(scopeId);
     this.evictedScopes.delete(scopeId);
+    for (const [key, breaker] of this.circuitBreakers) {
+      if (breaker.scopeId === scopeId) this.circuitBreakers.delete(key);
+    }
+    for (const [instanceId, entry] of this.retiringEntries) {
+      if (entry.scopeId === scopeId) this.retiringEntries.delete(instanceId);
+    }
     for (const [key, entry] of this.entries.entries()) {
       if (entry.scopeId === scopeId) {
         this.entries.delete(key);
@@ -445,6 +543,9 @@ export class IntelligentUIRuntimeHost {
     this.inFlight = null;
     this.activeExecution = null;
     this.entries.clear();
+    this.retiringEntries.clear();
+    this.workerInstances.clear();
+    this.circuitBreakers.clear();
     this.scopeValues.clear();
     this.scopeBytes.clear();
     this.evictedScopes.clear();
@@ -482,7 +583,9 @@ export class IntelligentUIRuntimeHost {
     worker.onerror = () => {
       if (gen !== this.generation) return;
       if (!this.workerReady) {
-        this.markUnsupported("Sandbox Worker failed to load (CSP or WASM error)");
+        this.markUnsupported(
+          "Sandbox Worker failed to load (CSP or WASM error)",
+        );
       } else {
         this.handleCrashOrTimeout("Sandbox Worker crashed unexpectedly");
       }
@@ -490,15 +593,29 @@ export class IntelligentUIRuntimeHost {
   }
 
   private enqueue(req: WorkerRequest, continuous = false): void {
+    // 只合并相邻源码快照，不跨过输入事件，避免改变点击与源码的先后关系。
+    const last = this.queue.at(-1)?.req;
+    if (
+      req.type === "update" &&
+      last?.type === "update" &&
+      last.scopeId === req.scopeId &&
+      last.blockId === req.blockId &&
+      last.instanceId === req.instanceId
+    )
+      this.queue.pop();
     if (continuous && req.type === "event") {
       for (let i = this.queue.length - 1; i >= 0; i--) {
         const item = this.queue[i];
         const queued = item.req;
         // 不跨过离散事件重排，也不能把另一个控件的待发值覆盖掉。
         if (queued.type === "event" && !item.continuous) break;
-        if (queued.type === "event" && queued.scopeId === req.scopeId &&
-            queued.blockId === req.blockId && queued.instanceId === req.instanceId &&
-            queued.handlerId === req.handlerId) {
+        if (
+          queued.type === "event" &&
+          queued.scopeId === req.scopeId &&
+          queued.blockId === req.blockId &&
+          queued.instanceId === req.instanceId &&
+          queued.handlerId === req.handlerId
+        ) {
           this.queue.splice(i, 1);
           break;
         }
@@ -509,12 +626,44 @@ export class IntelligentUIRuntimeHost {
   }
 
   private pumpQueue(): void {
-    if (!this.worker || !this.workerReady || this.inFlight || this.unsupportedReason) {
+    if (
+      !this.worker ||
+      !this.workerReady ||
+      this.inFlight ||
+      this.unsupportedReason
+    ) {
       return;
     }
     while (this.queue.length > 0) {
       const next = this.queue.shift()!;
       if (next.generation !== this.generation) continue;
+      const req = next.req;
+      if (
+        req.type === "mount" ||
+        req.type === "update" ||
+        req.type === "event"
+      ) {
+        const current = this.entries.get(entryKey(req.scopeId, req.blockId));
+        const entry =
+          current?.instanceId === req.instanceId
+            ? current
+            : req.type === "event"
+              ? this.retiringEntries.get(req.instanceId)
+              : undefined;
+        // 离屏只保留已经接受的事件；未开始的源码不得再执行或初始化共享状态。
+        if (!entry || entry.circuitBroken) continue;
+        if (req.type === "mount" || req.type === "update") {
+          const values = this.scopeValues.get(req.scopeId);
+          if (values && Object.keys(values).length > 0) {
+            req.initialValues = values;
+          }
+          this.workerInstances.set(entryKey(req.scopeId, req.blockId), {
+            scopeId: req.scopeId,
+            blockId: req.blockId,
+            instanceId: req.instanceId,
+          });
+        }
+      }
       this.inFlight = next;
       // Arm request-level watchdog immediately so hangs before `started` cannot stall the queue.
       this.startWatchdog();
@@ -524,10 +673,85 @@ export class IntelligentUIRuntimeHost {
         this.clearWatchdog();
         this.inFlight = null;
         this.markUnsupported(
-          err instanceof Error ? err.message : "Failed to communicate with Worker",
+          err instanceof Error
+            ? err.message
+            : "Failed to communicate with Worker",
         );
       }
       return;
+    }
+  }
+
+  private revokeInstance(instanceId: string): void {
+    this.retiringEntries.delete(instanceId);
+    for (let index = this.queue.length - 1; index >= 0; index--) {
+      const req = this.queue[index].req;
+      if (
+        (req.type === "mount" || req.type === "update" || req.type === "event") &&
+        req.instanceId === instanceId
+      )
+        this.queue.splice(index, 1);
+    }
+    const req = this.inFlight?.req;
+    if (req && "instanceId" in req && req.instanceId === instanceId) {
+      this.revokedRequestId = req.requestId;
+    }
+  }
+
+  private matchingEntry(target: CulpritTarget): BlockEntry | undefined {
+    const current = this.entries.get(entryKey(target.scopeId, target.blockId));
+    const entry =
+      current?.instanceId === target.instanceId
+        ? current
+        : this.retiringEntries.get(target.instanceId);
+    return entry?.scopeId === target.scopeId && entry.blockId === target.blockId
+      ? entry
+      : undefined;
+  }
+
+  private matchesInFlight(
+    msg: CulpritTarget & { requestId: number },
+  ): boolean {
+    const req = this.inFlight?.req;
+    if (
+      !req ||
+      req.requestId !== msg.requestId ||
+      req.scopeId !== msg.scopeId ||
+      this.revokedRequestId === req.requestId
+    )
+      return false;
+    if (req.type === "mount" || req.type === "update" || req.type === "event") {
+      if (req.blockId === msg.blockId) return req.instanceId === msg.instanceId;
+      // 事件的联动重绘沿用原请求号，但必须对应同 scope 中实际派发过的实例。
+      return (
+        req.type === "event" &&
+        this.workerInstances.get(entryKey(msg.scopeId, msg.blockId))
+          ?.instanceId === msg.instanceId
+      );
+    }
+    return false;
+  }
+
+  private breakCircuit(
+    target: CulpritTarget,
+    error: string,
+    status: "error" | "circuit_broken",
+  ): void {
+    const entry = this.matchingEntry(target);
+    if (!entry) return;
+    this.circuitBreakers.set(entryKey(target.scopeId, target.blockId), {
+      scopeId: target.scopeId,
+      status,
+      error,
+    });
+    entry.circuitBroken = true;
+    this.revokeInstance(target.instanceId);
+    this.updateEntry(entry, { status, error });
+    const current = this.entries.get(entryKey(target.scopeId, target.blockId));
+    if (current && current !== entry) {
+      current.circuitBroken = true;
+      this.revokeInstance(current.instanceId);
+      this.updateEntry(current, { status, error });
     }
   }
 
@@ -547,6 +771,7 @@ export class IntelligentUIRuntimeHost {
         return;
       }
       case "started": {
+        if (!this.matchesInFlight(msg)) return;
         this.activeExecution = {
           requestId: msg.requestId,
           scopeId: msg.scopeId,
@@ -558,10 +783,14 @@ export class IntelligentUIRuntimeHost {
         return;
       }
       case "finished": {
+        if (!this.matchesInFlight(msg)) return;
         if (
           this.activeExecution &&
           this.activeExecution.requestId === msg.requestId &&
-          this.activeExecution.blockId === msg.blockId
+          this.activeExecution.scopeId === msg.scopeId &&
+          this.activeExecution.blockId === msg.blockId &&
+          this.activeExecution.instanceId === msg.instanceId &&
+          this.activeExecution.phase === msg.phase
         ) {
           this.activeExecution = null;
         }
@@ -573,11 +802,34 @@ export class IntelligentUIRuntimeHost {
         }
         return;
       }
-      case "render": {
+      case "pending": {
+        if (!this.matchesInFlight(msg)) return;
         const entry = this.entries.get(entryKey(msg.scopeId, msg.blockId));
-        if (!entry || entry.instanceId !== msg.instanceId || entry.circuitBroken) {
+        if (
+          !entry ||
+          entry.instanceId !== msg.instanceId ||
+          entry.circuitBroken
+        )
+          return;
+        if (entry.snapshot.status === "loading")
+          this.updateEntry(entry, { status: "pending" });
+        return;
+      }
+      case "render": {
+        if (!this.matchesInFlight(msg)) return;
+        const entry = this.entries.get(entryKey(msg.scopeId, msg.blockId));
+        if (
+          !entry ||
+          entry.instanceId !== msg.instanceId ||
+          entry.circuitBroken
+        ) {
           return;
         }
+        if (
+          msg.revision !== undefined &&
+          msg.revision < (entry.snapshot.revision ?? 0)
+        )
+          return;
         const validated = validateTree(msg.tree);
         if (!validated.ok) {
           this.updateEntry(entry, { status: "error", error: validated.error });
@@ -591,6 +843,7 @@ export class IntelligentUIRuntimeHost {
           tree: validated.tree,
           error: null,
           stateVersion: msg.stateVersion,
+          revision: msg.revision,
           lastAckSeq:
             typeof msg.ackSeq === "number"
               ? Math.max(entry.snapshot.lastAckSeq, msg.ackSeq)
@@ -605,32 +858,57 @@ export class IntelligentUIRuntimeHost {
       case "commit": {
         const req = this.inFlight?.req;
         // 提交属于在途事件而非仍可见的展示块，滚出视口不应丢失已提交输入。
-        if (!req || req.type !== "event" || req.requestId !== msg.requestId ||
-            this.disposedScopeRequestId === req.requestId ||
-            req.scopeId !== msg.scopeId || req.blockId !== msg.blockId ||
-            req.instanceId !== msg.instanceId) return;
+        if (
+          !req ||
+          req.type !== "event" ||
+          req.requestId !== msg.requestId ||
+          this.revokedRequestId === req.requestId ||
+          req.scopeId !== msg.scopeId ||
+          req.blockId !== msg.blockId ||
+          req.instanceId !== msg.instanceId ||
+          !this.matchingEntry(msg) ||
+          this.matchingEntry(msg)?.circuitBroken
+        )
+          return;
         this.recordScopeSnapshot(msg.scopeId, msg.scopeValues);
         return;
       }
       case "ack": {
+        const req = this.inFlight?.req;
+        if (
+          !this.matchesInFlight(msg) ||
+          req?.type !== "event" ||
+          req.blockId !== msg.blockId ||
+          req.instanceId !== msg.instanceId ||
+          req.eventSeq !== msg.ackSeq
+        )
+          return;
         const entry = this.entries.get(entryKey(msg.scopeId, msg.blockId));
-        if (!entry || entry.instanceId !== msg.instanceId || entry.circuitBroken) return;
+        if (
+          !entry ||
+          entry.instanceId !== msg.instanceId ||
+          entry.circuitBroken
+        )
+          return;
         this.updateEntry(entry, {
           lastAckSeq: Math.max(entry.snapshot.lastAckSeq, msg.ackSeq),
           lastDroppedSeq: msg.ackSeq,
-          staleEventNotice: !this.inFlight?.continuous || entry.snapshot.staleEventNotice,
+          staleEventNotice:
+            !this.inFlight?.continuous || entry.snapshot.staleEventNotice,
           droppedEventSeqs: this.inFlight?.continuous
-            ? [...(entry.snapshot.droppedEventSeqs ?? []), msg.ackSeq].slice(-QUOTAS.MAX_HANDLERS * 2)
+            ? [...(entry.snapshot.droppedEventSeqs ?? []), msg.ackSeq].slice(
+                -QUOTAS.MAX_HANDLERS * 2,
+              )
             : entry.snapshot.droppedEventSeqs,
           stateResetNotice: false,
         });
         return;
       }
       case "error": {
-        const entry = this.entries.get(entryKey(msg.scopeId, msg.blockId));
-        if (!entry || entry.instanceId !== msg.instanceId || entry.circuitBroken) {
-          return;
-        }
+        if (!this.matchesInFlight(msg)) return;
+        const entry = this.matchingEntry(msg);
+        if (!entry || entry.circuitBroken) return;
+        if (msg.hard) this.breakCircuit(msg, msg.message, "error");
         this.updateEntry(entry, {
           status: "error",
           error: msg.message,
@@ -642,15 +920,27 @@ export class IntelligentUIRuntimeHost {
         return;
       }
       case "done": {
+        const req = this.inFlight?.req;
+        if (!req || req.requestId !== msg.requestId) return;
         this.clearWatchdog();
         this.activeExecution = null;
-        if (this.inFlight && this.inFlight.req.requestId === msg.requestId) {
-          if (!msg.ok && msg.message && !this.workerReady) {
-            this.markUnsupported(msg.message);
-            return;
+        if (!msg.ok && msg.message && !this.workerReady) {
+          this.markUnsupported(msg.message);
+          return;
+        }
+        this.inFlight = null;
+        this.revokedRequestId = null;
+        if (req.type === "unmount") {
+          const key = entryKey(req.scopeId, req.blockId);
+          if (this.workerInstances.get(key)?.instanceId === req.instanceId) {
+            this.workerInstances.delete(key);
           }
-          this.inFlight = null;
-          this.disposedScopeRequestId = null;
+          this.retiringEntries.delete(req.instanceId);
+          this.releaseInactiveScope(req.scopeId);
+        } else if (req.type === "disposeScope") {
+          for (const [key, target] of this.workerInstances) {
+            if (target.scopeId === req.scopeId) this.workerInstances.delete(key);
+          }
         }
         this.pumpQueue();
         return;
@@ -668,7 +958,9 @@ export class IntelligentUIRuntimeHost {
       ) {
         return;
       }
-      this.handleCrashOrTimeout("Execution exceeded hard watchdog timeout (800ms)");
+      this.handleCrashOrTimeout(
+        "Execution exceeded hard watchdog timeout (800ms)",
+      );
     }, this.watchdogMs);
   }
 
@@ -731,16 +1023,10 @@ export class IntelligentUIRuntimeHost {
     this.inFlight = null;
     this.queue.length = 0;
 
-    if (culprit) {
-      const entry = this.entries.get(entryKey(culprit.scopeId, culprit.blockId));
-      if (entry && entry.instanceId === culprit.instanceId) {
-        entry.circuitBroken = true;
-        this.updateEntry(entry, {
-          status: "circuit_broken",
-          error: reason,
-        });
-      }
-    }
+    if (culprit) this.breakCircuit(culprit, reason, "circuit_broken");
+    this.workerInstances.clear();
+    this.retiringEntries.clear();
+    this.revokedRequestId = null;
 
     const now = Date.now();
     while (
@@ -790,7 +1076,8 @@ export class IntelligentUIRuntimeHost {
         blockId: entry.blockId,
         instanceId: entry.instanceId,
         source: entry.source,
-        initialValues: this.scopeValues.get(entry.scopeId),
+        pending: entry.pending,
+        revision: entry.revision,
       });
     }
   }
@@ -811,6 +1098,9 @@ export class IntelligentUIRuntimeHost {
     this.inFlight = null;
     this.activeExecution = null;
     this.queue.length = 0;
+    this.workerInstances.clear();
+    this.retiringEntries.clear();
+    this.revokedRequestId = null;
 
     for (const entry of this.entries.values()) {
       this.updateEntry(entry, {
@@ -820,8 +1110,29 @@ export class IntelligentUIRuntimeHost {
     }
   }
 
+  private releaseInactiveScope(scopeId: string): void {
+    if (this.hasActiveEntriesForScope(scopeId)) return;
+    // 排队事件可能直到 unmount 前才首次提交，必须在回收完成后检查快照。
+    const values = this.scopeValues.get(scopeId);
+    if (!values || Object.keys(values).length === 0) {
+      this.deleteScopeSnapshot(scopeId);
+      if (this.worker && !this.unsupportedReason) {
+        this.enqueue({
+          type: "disposeScope",
+          requestId: ++this.requestSeq,
+          scopeId,
+        });
+      }
+    } else {
+      this.evictInactiveScopes();
+    }
+  }
+
   private hasActiveEntriesForScope(scopeId: string): boolean {
     for (const entry of this.entries.values()) {
+      if (entry.scopeId === scopeId) return true;
+    }
+    for (const entry of this.retiringEntries.values()) {
       if (entry.scopeId === scopeId) return true;
     }
     return false;
@@ -830,7 +1141,10 @@ export class IntelligentUIRuntimeHost {
   private deleteScopeSnapshot(scopeId: string): void {
     const prevBytes = this.scopeBytes.get(scopeId) ?? 0;
     if (prevBytes > 0) {
-      this.totalSnapshotBytes = Math.max(0, this.totalSnapshotBytes - prevBytes);
+      this.totalSnapshotBytes = Math.max(
+        0,
+        this.totalSnapshotBytes - prevBytes,
+      );
       this.scopeBytes.delete(scopeId);
     }
     this.scopeValues.delete(scopeId);
@@ -866,6 +1180,9 @@ export class IntelligentUIRuntimeHost {
       const hadState =
         Object.keys(this.scopeValues.get(candidateScope) ?? {}).length > 0;
       this.deleteScopeSnapshot(candidateScope);
+      for (const [key, breaker] of this.circuitBreakers) {
+        if (breaker.scopeId === candidateScope) this.circuitBreakers.delete(key);
+      }
       if (hadState) {
         this.markScopeEvicted(candidateScope);
       }
@@ -888,7 +1205,8 @@ export class IntelligentUIRuntimeHost {
     this.scopeValues.delete(scopeId);
     this.scopeValues.set(scopeId, values);
     this.scopeBytes.set(scopeId, nextBytes);
-    this.totalSnapshotBytes = Math.max(0, this.totalSnapshotBytes - prevBytes) + nextBytes;
+    this.totalSnapshotBytes =
+      Math.max(0, this.totalSnapshotBytes - prevBytes) + nextBytes;
     this.evictedScopes.delete(scopeId);
 
     this.evictInactiveScopes(scopeId);
