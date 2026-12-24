@@ -140,9 +140,10 @@ func (s *Store) filterAntigravityNavigation(chats []chatmodel.Session) ([]chatmo
 		// 只归一化内存中的比较键，不修改已存储的绑定。
 		source.profile = revision
 		current, e := statFile(source.path)
-		if e != nil || current.SessionID != source.native || canonicalDirectory(current.Directory) != source.directory || current.Instance != source.instance || current.Identity != source.identity || current.Format != source.format {
+		if e != nil || current.SessionID != source.native || canonicalDirectory(current.Directory) != source.directory || current.Instance != source.instance || !current.MatchesIdentity(source.identity) || current.Format != source.format {
 			continue
 		}
+		source.identity = current.Identity
 		canonical[source] = true
 	}
 	if len(canonical) == 0 {

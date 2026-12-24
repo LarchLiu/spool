@@ -246,7 +246,7 @@ func (s *Store) resolveAntigravitySessionWithSource(ctx context.Context, chat ch
 	if boundErr != nil && !errors.Is(boundErr, sql.ErrNoRows) {
 		return chat, nil, boundErr
 	}
-	if boundErr == nil && (native != chat.NativeSessionID || filepath.Clean(storedPath) != cleanPath || canonicalDirectory(storedDir) != canonicalDirectory(directory) || instance != source.Instance || identity != source.Identity || format != source.Format) {
+	if boundErr == nil && (native != chat.NativeSessionID || filepath.Clean(storedPath) != cleanPath || canonicalDirectory(storedDir) != canonicalDirectory(directory) || instance != source.Instance || !source.MatchesIdentity(identity) || format != source.Format) {
 		return chat, nil, errAntigravitySourceChanged
 	}
 	if revision != "" {
@@ -661,7 +661,7 @@ func (s *Store) antigravityForkPoint(ctx context.Context, source chatmodel.Sessi
 	}
 	claims := map[int64]int{}
 	for _, record := range records {
-		if record.native == history.SessionID && (record.identity == history.Identity || record.identity == "" && record.before == -1) {
+		if record.native == history.SessionID && (history.MatchesIdentity(record.identity) || record.identity == "" && record.before == -1) {
 			for _, step := range record.steps {
 				claims[step]++
 			}

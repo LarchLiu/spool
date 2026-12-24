@@ -151,7 +151,7 @@ func (s *Store) antigravityTurnRecords(ctx context.Context, chat string) ([]acpN
 }
 
 func antigravityBindingTurns(value acpNativeTurn, history antigravityHistorySnapshot, claims map[int64]int) ([]string, bool) {
-	if value.native != history.SessionID || (value.identity != history.Identity && !(value.identity == "" && value.before == -1)) || len(value.steps) == 0 {
+	if value.native != history.SessionID || (!history.MatchesIdentity(value.identity) && !(value.identity == "" && value.before == -1)) || len(value.steps) == 0 {
 		return nil, false
 	}
 	var ids []string
@@ -276,7 +276,7 @@ func (s *Store) reconcileAntigravityTransient(ctx context.Context, chat chatmode
 	}
 	claims := map[int64]int{}
 	for _, value := range records {
-		if value.native == history.SessionID && (value.identity == history.Identity || value.identity == "" && value.before == -1) {
+		if value.native == history.SessionID && (history.MatchesIdentity(value.identity) || value.identity == "" && value.before == -1) {
 			for _, step := range value.steps {
 				claims[step]++
 			}
@@ -330,8 +330,12 @@ func (s *Store) reconcileAntigravityTransient(ctx context.Context, chat chatmode
 			continue
 		}
 		step := history.TurnSteps[id]
-		if value.step != step || value.identity != history.Identity {
-			_, err = s.db.ExecContext(ctx, `UPDATE acp_native_turns SET turn_step=?,identity=? WHERE chat_id=? AND turn_id=? AND native_id=? AND identity=? AND before_step=?`, step, history.Identity, chat.ID, value.id, history.SessionID, value.identity, value.before)
+		if value.step != step || value.identity == "" {
+			nextIdentity := value.identity
+			if nextIdentity == "" {
+				nextIdentity = history.Identity
+			}
+			_, err = s.db.ExecContext(ctx, `UPDATE acp_native_turns SET turn_step=?,identity=? WHERE chat_id=? AND turn_id=? AND native_id=? AND identity=? AND before_step=?`, step, nextIdentity, chat.ID, value.id, history.SessionID, value.identity, value.before)
 			if err != nil {
 				s.mu.Unlock()
 				return chat, false, err
@@ -361,7 +365,7 @@ func (s *Store) reconcileAntigravityTransient(ctx context.Context, chat chatmode
 	var blockedBefore int64
 	blocked := false
 	for _, value := range records {
-		if _, live := liveTurn(value.id); live && !viewed(value.id) && !ready[value.id] && value.native == history.SessionID && (value.identity == history.Identity || value.identity == "" && value.before == -1) {
+		if _, live := liveTurn(value.id); live && !viewed(value.id) && !ready[value.id] && value.native == history.SessionID && (history.MatchesIdentity(value.identity) || value.identity == "" && value.before == -1) {
 			if !blocked || value.before < blockedBefore {
 				blockedBefore, blocked = value.before, true
 			}
@@ -423,7 +427,7 @@ func (s *Store) reconcileAntigravityTransient(ctx context.Context, chat chatmode
 			_, live = memory.turns[value.id]
 		}
 		live = live || hasCurrent && current.ID == value.id && current.Status == chatmodel.StatusRunning
-		if !live || viewed(value.id) || value.native != history.SessionID || value.identity != history.Identity && !(value.identity == "" && value.before == -1) {
+		if !live || viewed(value.id) || value.native != history.SessionID || !history.MatchesIdentity(value.identity) && !(value.identity == "" && value.before == -1) {
 			continue
 		}
 		if len(value.steps) > 0 && !ready[value.id] {

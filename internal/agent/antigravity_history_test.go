@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -947,6 +949,190 @@ func TestAntigravityLocatorRemovedHomeCannotFallBackToHost(t *testing.T) {
 	profile.Env = []string{"GEMINI_HOME=relative"}
 	if _, err := AntigravityHistoryRoot(profile, cwd); err == nil {
 		t.Fatal("relative root accepted")
+	}
+}
+
+type fakeAntigravityFileInfo struct {
+	sys any
+}
+
+func (f fakeAntigravityFileInfo) Name() string       { return "history.db" }
+func (f fakeAntigravityFileInfo) Size() int64        { return 128 }
+func (f fakeAntigravityFileInfo) Mode() os.FileMode  { return 0600 }
+func (f fakeAntigravityFileInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeAntigravityFileInfo) IsDir() bool        { return false }
+func (f fakeAntigravityFileInfo) Sys() any           { return f.sys }
+
+func TestAntigravityFileIdentityIgnoresUnixDev(t *testing.T) {
+	type unixStat struct {
+		Dev int32
+		Ino uint64
+	}
+	before := antigravityFileIdentity(fakeAntigravityFileInfo{sys: &unixStat{Dev: 16777230, Ino: 136240162}})
+	afterReboot := antigravityFileIdentity(fakeAntigravityFileInfo{sys: &unixStat{Dev: 16777233, Ino: 136240162}})
+	replaced := antigravityFileIdentity(fakeAntigravityFileInfo{sys: &unixStat{Dev: 16777233, Ino: 136240163}})
+	if before == "" || before != afterReboot {
+		t.Fatalf("Unix st_dev change broke persistent identity: before=%q after=%q", before, afterReboot)
+	}
+	if before == replaced {
+		t.Fatalf("different inode produced identical identity: %q", before)
+	}
+	type winStat struct {
+		CreationTime       uint64
+		FileIndexHigh      uint32
+		FileIndexLow       uint32
+		VolumeSerialNumber uint32
+	}
+	winA := antigravityFileIdentity(fakeAntigravityFileInfo{sys: &winStat{CreationTime: 1, FileIndexHigh: 2, FileIndexLow: 3, VolumeSerialNumber: 4}})
+	winB := antigravityFileIdentity(fakeAntigravityFileInfo{sys: &winStat{CreationTime: 1, FileIndexHigh: 2, FileIndexLow: 9, VolumeSerialNumber: 4}})
+	if winA == "" || winA == winB {
+		t.Fatalf("Windows file identity was dropped or collapsed: %q vs %q", winA, winB)
+	}
+}
+
+func TestAntigravityHistorySourceMatchesLegacyIdentity(t *testing.T) {
+	legacyHash := func(dev, ino uint64, signed32 bool) string {
+		raw := fmt.Sprintf("Dev=%d;Ino=%d;", dev, ino)
+		if signed32 {
+			raw = fmt.Sprintf("Dev=%d;Ino=%d;", int32(uint32(dev)), ino)
+		}
+		sum := sha256.Sum256([]byte(raw))
+		return hex.EncodeToString(sum[:])
+	}
+	linuxDev := func(major, minor uint64) uint64 {
+		return ((major & 0x00000fff) << 8) | ((major & 0xfffff000) << 32) | ((minor & 0x000000ff) << 0) | ((minor & 0xffffff00) << 12)
+	}
+	for _, tc := range []struct {
+		name          string
+		goos          string
+		currentDev    uint64
+		legacyDev     uint64
+		otherMajorDev uint64
+		ino           uint64
+		signed32      bool
+	}{
+		{
+			name:          "darwin-apfs-reboot",
+			goos:          "darwin",
+			currentDev:    (1 << 24) | 17,
+			legacyDev:     (1 << 24) | 14,
+			otherMajorDev: (2 << 24) | 14,
+			ino:           136240162,
+			signed32:      true,
+		},
+		{
+			name:          "darwin-negative-int32-major",
+			goos:          "darwin",
+			currentDev:    (128 << 24) | 17,
+			legacyDev:     (128 << 24) | 14,
+			otherMajorDev: (129 << 24) | 14,
+			ino:           100,
+			signed32:      true,
+		},
+		{
+			name:          "darwin-max-minor-clamp",
+			goos:          "darwin",
+			currentDev:    (1 << 24) | 0xffffff,
+			legacyDev:     (1 << 24) | (0xffffff - 3),
+			otherMajorDev: (2 << 24) | (0xffffff - 3),
+			ino:           777,
+			signed32:      true,
+		},
+		{
+			name:          "linux-anon-minor-shift",
+			goos:          "linux",
+			currentDev:    linuxDev(0, 45),
+			legacyDev:     linuxDev(0, 32),
+			otherMajorDev: linuxDev(8, 32),
+			ino:           987654321,
+		},
+		{
+			name:          "linux-cross-1024-boundary",
+			goos:          "linux",
+			currentDev:    linuxDev(0, 1023),
+			legacyDev:     linuxDev(0, 1024),
+			otherMajorDev: linuxDev(8, 1024),
+			ino:           11223344,
+		},
+		{
+			name:          "linux-high-minor-shift",
+			goos:          "linux",
+			currentDev:    linuxDev(0, 2000),
+			legacyDev:     linuxDev(0, 1995),
+			otherMajorDev: linuxDev(8, 1995),
+			ino:           555444333,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target, ok := decodeAntigravityLegacyIdentityHex(legacyHash(tc.legacyDev, tc.ino, tc.signed32))
+			if !ok {
+				t.Fatal("failed to decode legacy hash")
+			}
+			matched, matchedDev := matchAntigravityLegacyUnixDev(tc.goos, target, tc.currentDev, tc.ino, tc.signed32, nil)
+			if !matched || matchedDev != tc.legacyDev {
+				t.Fatalf("expected shifted dev %d to match, got matched=%v dev=%d", tc.legacyDev, matched, matchedDev)
+			}
+			// Hint fast path must also match and never match a replaced inode.
+			matched, matchedDev = matchAntigravityLegacyUnixDev(tc.goos, target, tc.currentDev, tc.ino, tc.signed32, []uint64{tc.legacyDev})
+			if !matched || matchedDev != tc.legacyDev {
+				t.Fatalf("hint fast path failed: matched=%v dev=%d", matched, matchedDev)
+			}
+			if replaced, _ := matchAntigravityLegacyUnixDev(tc.goos, target, tc.currentDev, tc.ino+1, tc.signed32, []uint64{tc.legacyDev}); replaced {
+				t.Fatal("replaced inode falsely matched legacy hash")
+			}
+			otherMajorTarget, _ := decodeAntigravityLegacyIdentityHex(legacyHash(tc.otherMajorDev, tc.ino, tc.signed32))
+			if matched, _ := matchAntigravityLegacyUnixDev(tc.goos, otherMajorTarget, tc.currentDev, tc.ino, tc.signed32, []uint64{tc.otherMajorDev}); matched {
+				t.Fatal("different device major falsely matched legacy hash")
+			}
+		})
+	}
+	// Verify antigravityUnixDevIno preserves negative darwin int32 Dev (major >= 128).
+	type signedUnixStat struct {
+		Dev int32
+		Ino uint64
+	}
+	rawNegDev := (uint32(128) << 24) | 17
+	negDev := int32(rawNegDev)
+	gotDev, gotIno, gotSigned, gotOK := antigravityUnixDevIno(fakeAntigravityFileInfo{sys: &signedUnixStat{Dev: negDev, Ino: 100}})
+	if !gotOK || !gotSigned || gotDev != uint64(uint32(negDev)) || gotIno != 100 {
+		t.Fatalf("negative int32 Dev extraction failed: dev=%d ino=%d signed=%v ok=%v", gotDev, gotIno, gotSigned, gotOK)
+	}
+	// End-to-end MatchesIdentity on a real file.
+	_, path, _, db := agyTestHistory(t, "legacy-identity")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	source, err := StatAntigravityHistory(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(source.Identity, antigravityIdentityPrefix) {
+		t.Fatalf("expected versioned file identity, got %q", source.Identity)
+	}
+	if !source.MatchesIdentity(source.Identity) {
+		t.Fatal("current identity did not match itself")
+	}
+	if source.MatchesIdentity("") || source.MatchesIdentity("different-source") || source.MatchesIdentity(antigravityIdentityPrefix+strings.Repeat("0", 64)) {
+		t.Fatal("invalid identity falsely matched")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exactLegacy := sha256.Sum256([]byte(antigravityLegacyFileIdentity(info)))
+	if !source.MatchesIdentity(hex.EncodeToString(exactLegacy[:])) {
+		t.Fatal("exact legacy identity did not match")
+	}
+	if dev, ino, signed32, ok := antigravityUnixDevIno(info); ok {
+		if major, minor, _, mkdev, ok := antigravityUnixDevMajorMinor(runtime.GOOS, dev); ok {
+			shifted := mkdev(major, minor^3)
+			if !source.MatchesIdentity(legacyHash(shifted, ino, signed32)) {
+				t.Fatalf("real file shifted %s st_dev did not match", runtime.GOOS)
+			}
+			if source.MatchesIdentity(legacyHash(shifted, ino+1, signed32)) {
+				t.Fatal("real file replaced inode falsely matched")
+			}
+		}
 	}
 }
 

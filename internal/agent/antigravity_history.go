@@ -528,9 +528,9 @@ func antigravitySummaryFingerprint(path string) (string, bool, error) {
 		return "", false, nil
 	}
 	var b strings.Builder
-	_, _ = fmt.Fprintf(&b, "%d:%d:%s;", info.Size(), info.ModTime().UnixNano(), antigravityFileIdentity(info))
+	_, _ = fmt.Fprintf(&b, "%d:%d:%s;", info.Size(), info.ModTime().UnixNano(), antigravityLegacyFileIdentity(info))
 	if wal, err := os.Lstat(path + "-wal"); err == nil {
-		_, _ = fmt.Fprintf(&b, "%d:%d:%s", wal.Size(), wal.ModTime().UnixNano(), antigravityFileIdentity(wal))
+		_, _ = fmt.Fprintf(&b, "%d:%d:%s", wal.Size(), wal.ModTime().UnixNano(), antigravityLegacyFileIdentity(wal))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", false, err
 	}
@@ -668,6 +668,7 @@ func statAntigravityHistory(ctx context.Context, path string, summaries map[stri
 	_, _ = h.Write(sidecar)
 	updated := info.ModTime()
 	var walInfo os.FileInfo
+	var dbIdentity string
 	for _, suffix := range []string{"", "-wal"} {
 		fileInfo, err := os.Lstat(path + suffix)
 		if errors.Is(err, os.ErrNotExist) && suffix != "" {
@@ -680,27 +681,274 @@ func statAntigravityHistory(ctx context.Context, path string, summaries map[stri
 		if suffix == "" && (!os.SameFile(info, fileInfo) || info.Size() != fileInfo.Size() || !info.ModTime().Equal(fileInfo.ModTime())) {
 			return AntigravityHistorySource{}, ErrAntigravityHistoryChanged
 		}
-		_, _ = fmt.Fprintf(h, "%s\x00%d\x00%d\x00%s\x00", suffix, fileInfo.Size(), fileInfo.ModTime().UnixNano(), antigravityFileIdentity(fileInfo))
+		fileIdentity, err := antigravityPathFileIdentity(path+suffix, fileInfo)
+		if err != nil {
+			return AntigravityHistorySource{}, err
+		}
+		_, _ = fmt.Fprintf(h, "%s\x00%d\x00%d\x00%s\x00", suffix, fileInfo.Size(), fileInfo.ModTime().UnixNano(), fileIdentity)
 		if fileInfo.ModTime().After(updated) {
 			updated = fileInfo.ModTime()
+		}
+		if suffix == "" {
+			dbIdentity = fileIdentity
 		}
 		if suffix == "-wal" {
 			walInfo = fileInfo
 		}
 	}
 	instance := sha256.Sum256([]byte(root))
-	// Identity 只绑定 DB 文件身份；正常追加、WAL 提交和 mtime 变化不改变它。
+	// Identity 只绑定跨重启稳定的 DB 文件身份；正常追加、WAL 提交、mtime 变化和重启不改变它。
 	identity := ""
-	if nativeIdentity := antigravityFileIdentity(info); nativeIdentity != "" {
-		hash := sha256.Sum256([]byte(nativeIdentity))
-		identity = hex.EncodeToString(hash[:])
+	if dbIdentity != "" {
+		hash := sha256.Sum256([]byte(dbIdentity))
+		identity = antigravityIdentityPrefix + hex.EncodeToString(hash[:])
 	}
 	return AntigravityHistorySource{SessionID: id, Directory: metadata.directory, Title: metadata.title,
 		Instance: hex.EncodeToString(instance[:]), Identity: identity, Generation: hex.EncodeToString(h.Sum(nil)), Format: format,
 		CreatedAt: info.ModTime().UnixMilli(), UpdatedAt: updated.UnixMilli(), FileSize: info.Size(), fileInfo: info, walInfo: walInfo}, nil
 }
 
+const antigravityIdentityPrefix = "antigravity-file-v1:"
+
+type antigravityLegacyIdentityCacheKey struct {
+	stored   string
+	identity string
+	dev      uint64
+	signed32 bool
+}
+
+var (
+	antigravityLegacyIdentityMu    sync.Mutex
+	antigravityLegacyIdentityCache = map[antigravityLegacyIdentityCacheKey]bool{}
+	antigravityLegacyDevHints      = map[uint64][]uint64{}
+)
+
+// MatchesIdentity 检查已持久化的来源身份是否仍对应当前原生 DB 文件。
+// 除匹配当前无 Dev 的稳定格式外，还兼容旧版本写入的 SHA256("Dev=...;Ino=...;") 哈希：
+// 在 macOS/Linux 上仅接受同一设备主号、相近次号且精确匹配当前 Ino 的历史哈希，
+// 既能恢复跨重启 st_dev 变化的旧绑定，又不放过文件替换（Ino 变化）或伪造身份。
+func (s AntigravityHistorySource) MatchesIdentity(stored string) bool {
+	if s.Identity == "" || stored == "" {
+		return false
+	}
+	if stored == s.Identity {
+		return true
+	}
+	if s.fileInfo == nil {
+		return false
+	}
+	target, ok := decodeAntigravityLegacyIdentityHex(stored)
+	if !ok {
+		return false
+	}
+	if legacy := antigravityLegacyFileIdentity(s.fileInfo); legacy != "" && sha256.Sum256([]byte(legacy)) == target {
+		return true
+	}
+	dev, ino, signed32, ok := antigravityUnixDevIno(s.fileInfo)
+	if !ok {
+		return false
+	}
+	key := antigravityLegacyIdentityCacheKey{stored: stored, identity: s.Identity, dev: dev, signed32: signed32}
+	antigravityLegacyIdentityMu.Lock()
+	if matched, exists := antigravityLegacyIdentityCache[key]; exists {
+		antigravityLegacyIdentityMu.Unlock()
+		return matched
+	}
+	hints := slices.Clone(antigravityLegacyDevHints[dev])
+	antigravityLegacyIdentityMu.Unlock()
+
+	matched, matchedDev := matchAntigravityLegacyUnixDev(runtime.GOOS, target, dev, ino, signed32, hints)
+
+	antigravityLegacyIdentityMu.Lock()
+	if len(antigravityLegacyIdentityCache) >= 1024 {
+		clear(antigravityLegacyIdentityCache)
+	}
+	antigravityLegacyIdentityCache[key] = matched
+	if matched {
+		if _, exists := antigravityLegacyDevHints[dev]; !exists && len(antigravityLegacyDevHints) >= 64 {
+			clear(antigravityLegacyDevHints)
+		}
+		if !slices.Contains(antigravityLegacyDevHints[dev], matchedDev) {
+			if len(antigravityLegacyDevHints[dev]) >= 16 {
+				antigravityLegacyDevHints[dev] = antigravityLegacyDevHints[dev][1:]
+			}
+			antigravityLegacyDevHints[dev] = append(antigravityLegacyDevHints[dev], matchedDev)
+		}
+	}
+	antigravityLegacyIdentityMu.Unlock()
+	return matched
+}
+
+func decodeAntigravityLegacyIdentityHex(stored string) ([sha256.Size]byte, bool) {
+	var target [sha256.Size]byte
+	if len(stored) != sha256.Size*2 {
+		return target, false
+	}
+	for i := 0; i < len(stored); i++ {
+		c := stored[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return target, false
+		}
+	}
+	decoded, err := hex.DecodeString(stored)
+	if err != nil || len(decoded) != sha256.Size {
+		return target, false
+	}
+	copy(target[:], decoded)
+	return target, true
+}
+
+func matchAntigravityLegacyUnixDev(goos string, target [sha256.Size]byte, currentDev, ino uint64, signed32 bool, hints []uint64) (bool, uint64) {
+	major, currentMinor, maxMinor, mkdev, ok := antigravityUnixDevMajorMinor(goos, currentDev)
+	if !ok {
+		return false, 0
+	}
+	for _, hint := range hints {
+		hintMajor, _, _, _, hintOK := antigravityUnixDevMajorMinor(goos, hint)
+		if hintOK && hintMajor == major && hint != currentDev && antigravityLegacyDevInoMatches(hint, ino, signed32, target) {
+			return true, hint
+		}
+	}
+	const (
+		scanLimit      = 1024
+		neighborRadius = 512
+	)
+	for minor := uint64(0); minor < scanLimit; minor++ {
+		if minor == currentMinor {
+			continue
+		}
+		candidate := mkdev(major, minor)
+		if antigravityLegacyDevInoMatches(candidate, ino, signed32, target) {
+			return true, candidate
+		}
+	}
+	if currentMinor+neighborRadius >= scanLimit {
+		start := uint64(scanLimit)
+		if currentMinor > neighborRadius && currentMinor-neighborRadius > start {
+			start = currentMinor - neighborRadius
+		}
+		end := maxMinor
+		if currentMinor <= maxMinor-neighborRadius {
+			end = currentMinor + neighborRadius
+		}
+		for minor := start; minor <= end; minor++ {
+			if minor == currentMinor {
+				continue
+			}
+			candidate := mkdev(major, minor)
+			if antigravityLegacyDevInoMatches(candidate, ino, signed32, target) {
+				return true, candidate
+			}
+			if minor == maxMinor {
+				break
+			}
+		}
+	}
+	return false, 0
+}
+
+func antigravityUnixDevMajorMinor(goos string, dev uint64) (uint64, uint64, uint64, func(major, minor uint64) uint64, bool) {
+	switch goos {
+	case "darwin":
+		return (dev >> 24) & 0xff, dev & 0xffffff, 0xffffff, func(major, minor uint64) uint64 {
+			return ((major & 0xff) << 24) | (minor & 0xffffff)
+		}, true
+	case "linux":
+		major := ((dev & 0x00000000000fff00) >> 8) | ((dev & 0xfffff00000000000) >> 32)
+		minor := (dev & 0x00000000000000ff) | ((dev & 0x00000ffffff00000) >> 12)
+		return major, minor, 0xffffffff, func(major, minor uint64) uint64 {
+			return ((major & 0x00000fff) << 8) |
+				((major & 0xfffff000) << 32) |
+				((minor & 0x000000ff) << 0) |
+				((minor & 0xffffff00) << 12)
+		}, true
+	default:
+		return 0, 0, 0, nil, false
+	}
+}
+
+func antigravityLegacyDevInoMatches(dev, ino uint64, signed32 bool, target [sha256.Size]byte) bool {
+	var buf [64]byte
+	b := append(buf[:0], "Dev="...)
+	if signed32 {
+		b = strconv.AppendInt(b, int64(int32(uint32(dev))), 10)
+	} else {
+		b = strconv.AppendUint(b, dev, 10)
+	}
+	b = append(b, ";Ino="...)
+	b = strconv.AppendUint(b, ino, 10)
+	b = append(b, ';')
+	return sha256.Sum256(b) == target
+}
+
+func antigravityUnixDevIno(info os.FileInfo) (uint64, uint64, bool, bool) {
+	v := reflect.ValueOf(info.Sys())
+	if v.Kind() == reflect.Pointer {
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return 0, 0, false, false
+	}
+	dev, signed32, ok := antigravityReflectDev(v.FieldByName("Dev"))
+	if !ok {
+		return 0, 0, false, false
+	}
+	ino, ok := antigravityReflectNonNegUint(v.FieldByName("Ino"))
+	if !ok {
+		return 0, 0, false, false
+	}
+	return dev, ino, signed32, true
+}
+
+func antigravityReflectDev(v reflect.Value) (uint64, bool, bool) {
+	if !v.IsValid() {
+		return 0, false, false
+	}
+	switch v.Kind() {
+	case reflect.Int32:
+		return uint64(uint32(v.Int())), true, true
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int64:
+		n := v.Int()
+		if n < 0 {
+			return 0, false, false
+		}
+		return uint64(n), false, true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return v.Uint(), false, true
+	default:
+		return 0, false, false
+	}
+}
+
+func antigravityReflectNonNegUint(v reflect.Value) (uint64, bool) {
+	if !v.IsValid() {
+		return 0, false
+	}
+	switch v.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n := v.Int()
+		if n < 0 {
+			return 0, false
+		}
+		return uint64(n), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return v.Uint(), true
+	default:
+		return 0, false
+	}
+}
+
+// antigravityFileIdentity 只提取跨重启稳定的文件身份字段，不含 Unix st_dev
+// （macOS APFS、Linux Btrfs/ZFS/FUSE 等在重启或挂载变化时可能重新分配设备号）。
 func antigravityFileIdentity(info os.FileInfo) string {
+	return antigravityFileIdentityFields(info, "Ino", "CreationTime", "FileIndexHigh", "FileIndexLow", "VolumeSerialNumber")
+}
+
+func antigravityLegacyFileIdentity(info os.FileInfo) string {
+	return antigravityFileIdentityFields(info, "Dev", "Ino", "CreationTime", "FileIndexHigh", "FileIndexLow", "VolumeSerialNumber")
+}
+
+func antigravityFileIdentityFields(info os.FileInfo, names ...string) string {
 	v := reflect.ValueOf(info.Sys())
 	if v.Kind() == reflect.Pointer {
 		v = v.Elem()
@@ -709,7 +957,7 @@ func antigravityFileIdentity(info os.FileInfo) string {
 		return ""
 	}
 	var identity strings.Builder
-	for _, name := range []string{"Dev", "Ino", "CreationTime", "FileIndexHigh", "FileIndexLow", "VolumeSerialNumber"} {
+	for _, name := range names {
 		field := v.FieldByName(name)
 		if field.IsValid() && field.CanInterface() {
 			_, _ = fmt.Fprintf(&identity, "%s=%v;", name, field.Interface())

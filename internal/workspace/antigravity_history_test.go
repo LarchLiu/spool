@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -239,6 +240,109 @@ func TestAntigravityWorkspaceLegacyBindingRevision(t *testing.T) {
 			assertAgyNavigation(t, s, user.ID, project.ID, source.ID, bound.ID)
 		})
 	}
+}
+
+func TestAntigravityWorkspaceLegacyIdentityAcrossReboot(t *testing.T) {
+	s, user, project, source, path := nativeAgyStore(t, 1)
+	bound, err := s.bindAntigravityHistory(t.Context(), user.ID, project.ID, source.ID, source.NativeHistory.Version, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyHash := func(devShift bool) string {
+		v := reflect.ValueOf(info.Sys())
+		if v.Kind() == reflect.Pointer {
+			v = v.Elem()
+		}
+		var raw strings.Builder
+		for _, name := range []string{"Dev", "Ino", "CreationTime", "FileIndexHigh", "FileIndexLow", "VolumeSerialNumber"} {
+			field := v.FieldByName(name)
+			if !field.IsValid() || !field.CanInterface() {
+				continue
+			}
+			val := field.Interface()
+			if devShift && name == "Dev" {
+				switch runtime.GOOS {
+				case "darwin":
+					dev := uint64(field.Int())
+					major := (dev >> 24) & 0xff
+					minor := (dev & 0xffffff) ^ 3
+					val = int32((major << 24) | minor)
+				case "linux":
+					dev := field.Uint()
+					major := ((dev & 0x00000000000fff00) >> 8) | ((dev & 0xfffff00000000000) >> 32)
+					minor := ((dev & 0x00000000000000ff) | ((dev & 0x00000ffffff00000) >> 12)) ^ 3
+					val = ((major & 0x00000fff) << 8) | ((major & 0xfffff000) << 32) | ((minor & 0x000000ff) << 0) | ((minor & 0xffffff00) << 12)
+				}
+			}
+			_, _ = fmt.Fprintf(&raw, "%s=%v;", name, val)
+		}
+		sum := sha256.Sum256([]byte(raw.String()))
+		return fmt.Sprintf("%x", sum[:])
+	}
+	legacy := legacyHash(true)
+	// 同时验证 acp_native_turns 中保存的旧 identity（即使尚未回填 turn_step=-1）在跨重启后仍保留回合归属且不被改写为新格式。
+	turnID := chatmodel.NewID()
+	if _, err = s.db.Exec(`INSERT INTO acp_turn_metadata(chat_id,id,status,started_at) VALUES(?,?,?,?)`, bound.ID, turnID, chatmodel.StatusCompleted, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,native_session_id,actor_kind,started_at) VALUES(?,?,?,?,'user',?)`, bound.ID, turnID, user.ID, bound.NativeSessionID, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`INSERT INTO acp_native_turns(chat_id,turn_id,native_id,identity,before_step,turn_step) VALUES(?,?,?,?,?,?)`, bound.ID, turnID, bound.NativeSessionID, legacy, -1, -1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`INSERT INTO acp_native_messages(chat_id,turn_id,native_id,generation,step) VALUES(?,?,?,?,?)`, bound.ID, turnID, bound.NativeSessionID, "gen", 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE antigravity_native_bindings SET identity=? WHERE chat_id=?`, legacy, bound.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.checkAntigravityBinding(t.Context(), bound.ID); err != nil {
+		t.Fatalf("shifted st_dev invalidated unchanged Antigravity binding: %v", err)
+	}
+	view, ok := s.Get(bound.ID)
+	if !ok || len(view.Turns) != 1 || view.NativeHistory == nil || view.NativeHistory.Status != "complete" {
+		t.Fatalf("legacy identity binding lost history: %+v", view)
+	}
+	if view.Turns[0].ID != turnID || view.Turns[0].UserID != user.ID {
+		t.Fatalf("legacy turn attribution lost across st_dev shift: %+v", view.Turns[0])
+	}
+	assertAgyNavigation(t, s, user.ID, project.ID, bound.ID)
+	var storedBinding, storedTurn string
+	var storedStep int64
+	if err = s.db.QueryRow(`SELECT identity FROM antigravity_native_bindings WHERE chat_id=?`, bound.ID).Scan(&storedBinding); err != nil || storedBinding != legacy {
+		t.Fatalf("read rewrote legacy binding identity: got %q want %q err=%v", storedBinding, legacy, err)
+	}
+	if err = s.db.QueryRow(`SELECT identity,turn_step FROM acp_native_turns WHERE chat_id=? AND turn_id=?`, bound.ID, turnID).Scan(&storedTurn, &storedStep); err != nil || storedTurn != legacy || storedStep != 0 {
+		t.Fatalf("reconcile rewrote legacy turn identity or missed turn_step: got identity=%q step=%d want identity=%q step=0 err=%v", storedTurn, storedStep, legacy, err)
+	}
+	// 真正替换同路径 .db（inode 变化，即使内容与 mtime 相同）仍必须拒绝。
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := path + ".replacement"
+	if err = os.WriteFile(replacement, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chtimes(replacement, time.Now(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.checkAntigravityBinding(t.Context(), bound.ID); !errors.Is(err, errAntigravitySourceChanged) {
+		t.Fatalf("file replacement was accepted by legacy identity matcher: %v", err)
+	}
+	replacedView, ok := s.Get(bound.ID)
+	if !ok || len(replacedView.Turns) != 0 || replacedView.NativeHistory == nil || replacedView.NativeHistory.Status != "unavailable" {
+		t.Fatalf("replaced file did not mark history unavailable: %+v", replacedView)
+	}
+	assertAgyNavigation(t, s, user.ID, project.ID, source.ID, bound.ID)
 }
 
 func TestAntigravityProfileFingerprintSeparatesCapabilities(t *testing.T) {
