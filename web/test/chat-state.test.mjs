@@ -1125,6 +1125,20 @@ test("reconcile preserves live text_origin when a snapshot omits it and refuses 
   assert.equal(merged.transcript.parts[1].text_origin, "model");
   assert.equal(merged.transcript.parts[1].phase, "final_answer");
 
+  const unknownExtension = structuredClone(nextWithoutOrigin);
+  unknownExtension.transcript.parts[1].text += '\n```intelligent-ui\n<Text>unknown</Text>\n```';
+  assert.equal(reconcile(previous, unknownExtension).transcript.parts[1].text_origin, undefined);
+  const unknownRewrite = structuredClone(nextWithoutOrigin);
+  unknownRewrite.transcript.parts[1].text = previous.transcript.parts[1].text.replace("ok", "unknown content");
+  assert.equal(reconcile(previous, unknownRewrite).transcript.parts[1].text_origin, undefined);
+
+  const unknownPrevious = structuredClone(previous);
+  delete unknownPrevious.transcript.parts[1].text_origin;
+  const attributedPrefix = structuredClone(nextWithoutOrigin);
+  attributedPrefix.transcript.parts[1].text = "```intelligent-ui";
+  attributedPrefix.transcript.parts[1].text_origin = "model";
+  assert.equal(reconcile(unknownPrevious, attributedPrefix).transcript.parts[1].text_origin, undefined);
+
   // Conflicting explicit text_origin must not copy phase/text from previous part
   const nextDifferentOrigin = nativeSnapshot(["one"], [0], 22);
   nextDifferentOrigin.turns[0].status = "running";

@@ -20,6 +20,7 @@ import {
 import { MultiFileDiff } from "@pierre/diffs/react";
 import type { Components } from "react-markdown";
 import { MarkdownMessage } from "../markdown-message";
+import { getIntelligentUIRuntimeHost } from "../intelligent-ui/runtime-host";
 import { RenderBoundary } from "../render-boundary";
 import { PlainFileSource } from "../file-source";
 import { PanelResizeHandle } from "../panel-resize-handle";
@@ -416,6 +417,15 @@ export function WikiReader({
       host.locale,
     ],
   );
+
+  const wikiUIScopeId = wikiUIConfig?.scopeId;
+  useLayoutEffect(() => {
+    if (!wikiUIScopeId) return;
+    const host = getIntelligentUIRuntimeHost();
+    // Source/read toggles retain the document, but leaving it revokes queued
+    // actions and private snapshots, including on authentication loss.
+    return () => host.disposeScope(wikiUIScopeId);
+  }, [wikiUIScopeId]);
 
   useLayoutEffect(() => {
     const element = article.current;

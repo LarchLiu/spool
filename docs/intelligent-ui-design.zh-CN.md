@@ -143,7 +143,8 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 - **连续输入**。`Slider` 按帧合并，在松手、键盘提交或失焦时保留最终值。`Input` 立即更新本地草稿。每个控件最多保留一个待发值，发送时核对当前实例、控件标识和最新回调。旧代次被拒绝时，只有确认尚未执行且仍为同一控件的最新输入才可重新提交。控件身份可按树路径、类型和标签校验，布局变更无法匹配时取消并提示。
 - **离散操作**。`Button` 点击按顺序处理，禁止合并或自动重放。回调失效时给出明确反馈。旧实例和已确认的事件直接忽略。
-- **输入法**。`compositionstart` 至 `compositionend` 期间只更新草稿，结束后去重提交一次。记录本地编辑序号与已发送序号的对应关系。尚有未发送编辑或较新的在途输入时保留草稿。确认后用对应版本的渲染值协调，值相同则保留光标。其他块修改同一 key 时按提交版本顺序同步。拒绝、超时或重建时明确提示未确认的修改。
+- **输入法**。`compositionstart` 至 `compositionend` 期间只更新草稿，结束后去重提交一次；取消并恢复原串时不派发重复事件。记录本地编辑序号与已发送序号的对应关系。尚有未发送编辑或较新的在途输入时保留草稿。确认后用对应版本的渲染值协调，值相同则保留光标。其他块修改同一 key 时按提交版本顺序同步。拒绝在组字期间抵达时不打断 preedit，组字结束再回滚且不自动重发。
+- **拒绝反馈**。普通同步事件异常完整回滚本次写入，宿主保留旧树、焦点及已提交状态，显示三语操作拒绝提示；`Input` / `Slider` 按独立于旧处理器 `ack` 的 `rejectedEventSeqs` 撤销草稿，使用 `aria-describedby` 关联本地反馈。用户修正后可再次操作，成功确认清除块级错误。dispatch 未接受时也即时恢复权威值并提示。资源超限仍释放并熔断故障 runtime，重绘失败仍按渲染错误处理，不能把已提交状态误报为回滚。Worker 重建的健康块展示未确认输入丢弃提示，不重放旧输入。
 
 例如滑块从 10 拖到 20 时，10 的回包即使晚于松手到达，宿主仍保留 20，再用最新回调提交 20。验收时同时检查控件、关联统计值和恢复快照。
 
@@ -472,8 +473,9 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 
 ### Phase 1B：复杂输入与容量管理（3–5 天）
 
-- [ ] 部分完成：已实现 `Badge`、`Input`（含 IME `compositionstart`/`compositionend` 保护与 `ackSeq` 对账）、`Table`（列/行配额）并同步 Skill 与单测；`TestIntelligentUIBrowser` 在真实 Chrome 内合成 composition 事件验证中文文本提交与跨块图表联动，主题浏览器测试覆盖源码/表格键盘滚动。合成事件不是系统输入法验收；待补真实中日文 OS IME 组合输入与输入拒绝反馈交互验收。
-- [ ] 部分完成：已实现 `UIBlock` `IntersectionObserver` 离屏卸载与占位高度保持（`TestIntelligentUIBrowser` 已实测视口外块延迟至滚入后挂载），以及 `RuntimeHost` 4 MiB 页面级跨 scope 快照 LRU 淘汰与 `stateResetNotice` 重置提示（含单测）；待补长文档 12 块以上频繁挂卸载与长时间拖动压测。
+- [x] 实现 `Badge`、`Input`（IME 保护与 `ackSeq` 对账）、`Table`（列/行配额）并同步 Skill 与单测。补齐输入拒绝反馈：普通事件异常保留控件、焦点与已提交状态，`Input` / `Slider` 恢复权威值并关联可读提示，Button / Select 共享块级拒绝反馈，修正后恢复；硬配额保持熔断。见[控件浏览器回归](../web/test/intelligent-ui.browser.test.mjs)、[真实 Worker 拒绝恢复](../web/test/intelligent-ui-streaming.browser.test.mjs)及[宿主事务验证](../web/test/intelligent-ui-host-lifecycle.test.mjs)。覆盖延迟确认、连续输入合并、旧 handler 重发与业务拒绝不重放；CDP 驱动中文/日文 preedit、一次提交、兄弟更新不打断焦点，组合中抵达的拒绝延后回滚，并用明确合成取消事件验证原串恢复。主题浏览器测试覆盖源码/表格键盘滚动。
+- [x] 验证 `UIBlock` 原生 `IntersectionObserver` 离屏回收与占位高度，以及 `RuntimeHost` 4 MiB / 32 scopes 页面快照 LRU。新增[容量浏览器专项](../web/test/intelligent-ui-capacity.browser.test.mjs)与[真实运行时夹具](../web/test/intelligent-ui-capacity-fixture.tsx)：18 个真实长面板反复往返与提交值恢复、16 块同时可见时活跃峰值 12 且等待块随空位恢复、持续原生鼠标拖动及键盘最终值/跨块联动、低预算 LRU 淘汰提示与活跃 scope 保护。默认短流程，`IUI_CAPACITY_STRESS=1` 开启长模式；报告仅保留最新一份于 `build/artifacts/intelligent-ui-phase1b/report.json`，临时浏览器 profile 按 wrapper 生命周期清理。
+- [ ] **人工验收门禁（尚未完成）**：真实中日文 OS IME 输入法的候选选择、提交/取消和焦点走查。CDP 原生浏览器 composition 与合成取消事件都不等同于系统输入法。Phase 1B 的实现及自动化专项已完成，不据此宣称人工门禁通过；完整 Wiki 页面、多平台 WebView、Android 真机与 PWA 离线仍按各自阶段验收。
 
 ### Phase 2：Wiki 接入与写作规范（3–5 天）
 
@@ -485,6 +487,8 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 **块内流式补验**。相关前端解析、沙箱、事件与浏览器测试通过；生产构建与 TypeScript 检查通过。重新构建后，`TestIntelligentUIBrowser|TestIntelligentUILifecycleBrowser` 使用真实 Chrome 各执行三轮 `-race` 通过，新增未闭合块提前预览的生产页面断言；页面仍不开放 WASM，执行仍限专用 Worker。变更限共享 Web/Desktop/PWA 前端与测试，不修改服务端 API；Android Phase 1 继续只读源码。未运行全仓套件、三平台原生 WebView、PWA 离线切换和 OS IME 人工验收。
 
 **流式审查边界回归**。新增[围栏定位与原始身份测试](../web/test/intelligent-ui-fence-identity.test.mjs)、[真实宿主/QuickJS 生命周期测试](../web/test/intelligent-ui-host-lifecycle.test.mjs)和[沙箱资源恢复测试](../web/test/intelligent-ui-sandbox-recovery.test.mjs)。浏览器回归覆盖闭围栏逐字符到达时的焦点与 CDP IME 草稿、重写提交后立即拒绝旧操作、React 尚未提交的新答复不污染旧 scope、离屏占位高度、硬熔断跨源码模式保持及 Retry 读取节流窗口内最新源码；同时保留最终原文错误、标签错配、停止与截断的源码降级断言。已执行的 17 个精确前端文件共 214 项通过，另有 15 项真实宿主/QuickJS 生命周期专项及浏览器夹具严格 TypeScript 检查通过；修复后生产构建通过，两条真实聊天页 Chrome 用例各三轮 `-race` 再次通过。这些检查不替代上方保留的真实外部模型、OS 输入法、原生 WebView 与 Android 真机门禁。
+
+**Phase 1B 本轮补验（2026-12-25）**。输入/宿主/事务/沙箱/主题相关的 10 个精确 Web 文件共 110 项通过，另有容量压力专项通过；新增重启提示断言后宿主生命周期 17 项复验通过。TypeScript、浏览器夹具严格类型检查、生产构建、两条真实 Go 聊天页浏览器用例及 `internal/i18n` 目录完整性测试通过。容量长模式在 Chromium 159 headless 下执行约 51.4s：18 个长面板实际 4 轮往返、144 次访问、137 次挂载和回收，18 个提交值全部恢复；占位/恢复高度差为 0px，重新挂载滚动偏差最大 0.25px；16 块同时可见时活跃峰值 12，4 个等待块逐一恢复；30.032s 原生拖动产生 1803 次 Worker 事件，未完成事件峰值 1，最终值 97 经三轮离屏恢复，事件发送至 Worker `done` 的 p95 为 1.5ms。该延迟仅是本机夹具采样，不是生产性能承诺或峰值内存测量；Phase 0 的内存/多平台门禁不据此关闭。本轮无服务端请求字段变更，Desktop/Web/PWA 共用行为，Android Phase 1 有意保持源码只读。未执行全仓测试、OS 输入法人工、多平台 WebView、Android 真机或 PWA 离线验收。
 
 **各阶段检查**。已按 `AGENTS.md` 执行受影响的 `make test-go`、`make test-race`（`internal/model`、`internal/builtinskills`、`internal/i18n` 及 `internal/agent`、`internal/workspace` 相关用例）、`make vet-go`、`CHROME_BIN=... make test-browser BROWSER_TESTS='TestIntelligentUIBrowser|TestWebPanelSecurityPolicy'`、`bun run --bun --cwd web build`、`make test-web`、Chrome + WebKit 真实 CSP/WASM/Relay 端到端验证及 Android Robolectric `NativeCodeBlockTest`；全仓 `make test`、全仓 `make test-race`、三平台桌面打包烟测与 Android 真机安装烟测待按发布/集成节奏补跑。
 

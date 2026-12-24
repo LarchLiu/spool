@@ -115,6 +115,14 @@ test(
       "sibling",
     );
 
+    const inputFeedback = "This input was not applied. The last saved value is shown.";
+    for (const label of ["Users", "Note"]) {
+      const field = page.getByLabel(label, { exact: true });
+      const describedBy = await field.getAttribute("aria-describedby");
+      assert.ok(describedBy);
+      assert.equal(await page.locator(`[id="${describedBy}"]`).innerText(), inputFeedback);
+    }
+
     // 未发送的 rAF 也不能跨越重启被执行。
     const sentBefore = await page.evaluate(
       () => window.iuiFixture.calls.length,
@@ -159,6 +167,103 @@ test(
     await page.evaluate(() => window.iuiFixture.update({ ack: 5, sliderValue: 60 }));
     assert.equal(await page.getByLabel("Users").inputValue(), "60");
 
+    // 普通输入拒绝不重放同一草稿，恢复权威值并关联可读反馈；修改后可再次提交。
+    await input.fill("bad");
+    await input.fill("newer unsent");
+    assert.equal(await page.evaluate(() => window.iuiFixture.calls.length), 6);
+    await page.evaluate(() => window.iuiFixture.update({ ack: 6, rejectedSeqs: [6] }));
+    assert.equal(await input.inputValue(), "latest");
+    assert.equal(await page.evaluate(() => window.iuiFixture.calls.length), 6);
+    assert.ok(await input.getAttribute("aria-describedby"));
+    await input.fill("corrected");
+    assert.equal(await input.getAttribute("aria-describedby"), null);
+    await page.evaluate(() => window.iuiFixture.update({ ack: 7, inputValue: "corrected" }));
+    await page.getByLabel("Users").fill("90");
+    await page.evaluate(() => window.iuiFixture.flushFrames());
+    await page.evaluate(() => window.iuiFixture.update({ ack: 8, rejectedSeqs: [6, 8] }));
+    assert.equal(await page.getByLabel("Users").inputValue(), "60");
+    assert.ok(await page.getByLabel("Users").getAttribute("aria-describedby"));
+    assert.equal(await page.evaluate(() => window.iuiFixture.calls.length), 8);
+
+    // CDP 驱动浏览器原生组合事件，并非 OS 输入法人工验收。
+    const cdp = await page.context().newCDPSession(page);
+    for (const [preedit, committed] of [["zhongwen", "中文"], ["にほんご", "日本語"]]) {
+      const beforeComposition = await page.evaluate(() => window.iuiFixture.calls.length);
+      await input.focus();
+      await input.evaluate((element) => element.select());
+      await cdp.send("Input.imeSetComposition", {text: preedit, selectionStart: preedit.length, selectionEnd: preedit.length});
+      assert.equal(await input.inputValue(), preedit);
+      await page.evaluate(() => window.iuiFixture.update({ inputValue: "sibling update" }));
+      assert.equal(await input.inputValue(), preedit);
+      assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+      assert.equal(await page.evaluate(() => window.iuiFixture.calls.length), beforeComposition);
+      await cdp.send("Input.insertText", { text: committed });
+      assert.equal(await page.evaluate(() => window.iuiFixture.calls.length), beforeComposition + 1);
+      assert.deepEqual(await page.evaluate(() => window.iuiFixture.calls.at(-1).args), [committed]);
+      const ack = beforeComposition + 1;
+      await page.evaluate(({ack, committed}) => window.iuiFixture.update({ack, inputValue: committed}), {ack, committed});
+      assert.equal(await input.inputValue(), committed);
+    }
+    // 前一笔事件的拒绝在组字中抵达时，先保留preedit，结束后回滚且不自动重发。
+    await input.fill("awaiting");
+    const rejectedDuringComposition = await page.evaluate(() => window.iuiFixture.calls.length);
+    await input.evaluate((element) => element.select());
+    await cdp.send("Input.imeSetComposition", {text: "きょひ", selectionStart: 3, selectionEnd: 3});
+    await page.evaluate((seq) => window.iuiFixture.update({ack:seq, rejectedSeqs:[6,8,seq]}), rejectedDuringComposition);
+    assert.equal(await input.inputValue(), "きょひ");
+    await cdp.send("Input.insertText", {text:"拒否"});
+    assert.equal(await input.inputValue(), "日本語");
+    assert.equal(await page.evaluate(() => window.iuiFixture.calls.length), rejectedDuringComposition);
+    assert.ok(await input.getAttribute("aria-describedby"));
+
+    const beforeCancel = await page.evaluate(() => window.iuiFixture.calls.length);
+    await input.evaluate((element) => element.select());
+    await cdp.send("Input.imeSetComposition", {text: "cancel", selectionStart: 6, selectionEnd: 6});
+    // 明确模拟输入法恢复原串的取消事件；CDP 空串仅覆盖 Chromium 清除 preedit 的行为。
+    await input.evaluate((element) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setter.call(element, "日本語");
+      element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
+    });
+    assert.equal(await page.evaluate(() => window.iuiFixture.calls.length), beforeCancel);
+    assert.equal(await input.inputValue(), "日本語");
+
+    // 组合期间确认旧事件，取消组合后仍需提交较新的未发送草稿。
+    await page.reload();
+    await page.waitForFunction(() => Boolean(window.iuiFixture));
+    await page.evaluate(() => window.iuiFixture.controls());
+    const deferredInput = page.getByLabel("Note", { exact: true });
+    // A canceled composition without an older draft must not overwrite a
+    // sibling's authoritative update with its pre-composition value.
+    await deferredInput.dispatchEvent("compositionstart", { data: "" });
+    await deferredInput.fill("preedit");
+    await page.evaluate(() => window.iuiFixture.update({ inputValue: "sibling during composition" }));
+    await deferredInput.fill("original");
+    await deferredInput.dispatchEvent("compositionend", { data: "" });
+    assert.equal(await page.evaluate(() => window.iuiFixture.calls.length), 0);
+    assert.equal(await deferredInput.inputValue(), "sibling during composition");
+    await deferredInput.fill("first");
+    await deferredInput.fill("newer");
+    await deferredInput.dispatchEvent("compositionstart", { data: "" });
+    await deferredInput.fill("preedit");
+    await page.evaluate(() => window.iuiFixture.update({ ack: 1, inputValue: "first" }));
+    await deferredInput.fill("newer");
+    await deferredInput.dispatchEvent("compositionend", { data: "" });
+    await page.waitForFunction(() => window.iuiFixture.calls.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.iuiFixture.calls[1].args), ["newer"]);
+    await page.evaluate(() => window.iuiFixture.update({ ack: 2, inputValue: "newer" }));
+    assert.equal(await deferredInput.inputValue(), "newer");
+
+    // 同样的取消路径不能把 stale-handler ack 当作成功保存。
+    await deferredInput.fill("retry me");
+    await deferredInput.dispatchEvent("compositionstart", { data: "" });
+    await deferredInput.fill("preedit");
+    await page.evaluate(() => window.iuiFixture.update({ ack: 3, dropped: 3 }));
+    await deferredInput.fill("retry me");
+    await deferredInput.dispatchEvent("compositionend", { data: "" });
+    await page.waitForFunction(() => window.iuiFixture.calls.length === 4);
+    assert.deepEqual(await page.evaluate(() => window.iuiFixture.calls[3].args), ["retry me"]);
+
     // 全新页面使用真正的 module Worker 和 QuickJS WASM，避免测试仅验证 fake Worker。
     await page.reload();
     await page.waitForFunction(() => Boolean(window.iuiFixture));
@@ -182,6 +287,20 @@ test(
         .count(),
       0,
     );
+    const dynamicInput = page.getByLabel("Dynamic note", { exact: false });
+    await dynamicInput.focus();
+    await dynamicInput.evaluate((element) => { window.dynamicInput = element; });
+    await page.keyboard.type("a");
+    await page.getByLabel("Dynamic note a", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement === window.dynamicInput && window.dynamicInput.isConnected), true);
+    await page.keyboard.type("b");
+    await page.getByLabel("Dynamic note ab", { exact: true }).waitFor();
+    const dynamicSlider = page.getByLabel("Dynamic level 0", { exact: true });
+    await dynamicSlider.focus();
+    await dynamicSlider.evaluate((element) => { window.dynamicSlider = element; });
+    await page.keyboard.press("ArrowRight");
+    await page.getByLabel("Dynamic level 1", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement === window.dynamicSlider && window.dynamicSlider.isConnected), true);
     assert.deepEqual(errors, []);
 
     // WASM 404 应主动反馈真实错误，不等待宿主的 5 秒启动超时。
@@ -195,6 +314,7 @@ test(
       .getByText("Interactive runtime unavailable; showing source code", {
         exact: true,
       })
+      .first()
       .waitFor({ timeout: 3000 });
   },
 );

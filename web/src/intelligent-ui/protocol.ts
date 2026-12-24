@@ -108,6 +108,15 @@ export type WorkerRequest =
       instanceId: string;
     }
   | {
+      /** Restore host-acknowledged state after revoking an in-flight event. */
+      type: "restoreScope";
+      requestId: number;
+      scopeId: string;
+      blockId: string;
+      instanceId: string;
+      values: Record<string, JsonValue>;
+    }
+  | {
       type: "disposeScope";
       requestId: number;
       scopeId: string;

@@ -842,8 +842,7 @@ func mergeCompletedTurn(chat chatmodel.Session, finished completedTurn) (chatmod
 	turn.PartStart, turn.InputEnd = start, start+inputs
 	turn.Parts = append([]chatmodel.Part(nil), finished.turn.Parts...)
 	if replyCaughtUp && len(native.Reply) > len(turn.Reply) {
-		origin := lastAssistantTextOrigin(native.Parts)
-		appendTurnText(&turn, chatmodel.Part{Role: "assistant", Kind: "text", TextOrigin: origin, Model: native.Model, Text: native.Reply[len(turn.Reply):]})
+		appendAssistantTextSuffix(&turn, native.Parts, len(turn.Reply))
 		turn.Reply = native.Reply
 	}
 	chat.Transcript.Parts = append(append([]chatmodel.Part(nil), chat.Transcript.Parts[:start]...), turn.Parts...)
@@ -854,13 +853,22 @@ func mergeCompletedTurn(chat chatmodel.Session, finished completedTurn) (chatmod
 	return chat, true
 }
 
-func lastAssistantTextOrigin(parts []chatmodel.Part) string {
-	for i := len(parts) - 1; i >= 0; i-- {
-		if parts[i].Role == "assistant" && parts[i].Kind == "text" && parts[i].TextOrigin != "" {
-			return parts[i].TextOrigin
+// Preserve provenance per native part: a flattened reply suffix may cross
+// model, local-command and unattributed text boundaries.
+func appendAssistantTextSuffix(turn *chatmodel.Turn, parts []chatmodel.Part, offset int) {
+	for _, part := range parts {
+		if part.Role != "assistant" || part.Kind != "text" {
+			continue
 		}
+		if offset >= len(part.Text) {
+			offset -= len(part.Text)
+			continue
+		}
+		part.Text = part.Text[offset:]
+		part.Replace = false
+		offset = 0
+		appendTurnText(turn, part)
 	}
-	return ""
 }
 
 func nativeOutputCovers(native, live []chatmodel.Part) bool {
@@ -1926,15 +1934,15 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				missing := result.Text
 				if strings.HasPrefix(result.Text, terminal.Reply) {
 					missing = result.Text[len(terminal.Reply):]
-				} else if result.Text == terminal.Reply {
+				} else if strings.HasSuffix(terminal.Reply, result.Text) {
+					// Steering providers may return only the latest answer, which
+					// is already covered by the live transcript's attributed text.
 					missing = ""
 				}
 				if missing != "" {
-					origin := lastAssistantTextOrigin(terminal.Parts)
-					if origin == "" {
-						origin = chatmodel.TextOriginModel
-					}
-					appendTurnText(&terminal, chatmodel.Part{Role: "assistant", Kind: "text", TextOrigin: origin, Model: result.Model, Text: missing})
+					// Result-only recovery has no per-byte provenance. Do not infer
+					// model origin from an earlier, potentially unrelated message.
+					appendTurnText(&terminal, chatmodel.Part{Role: "assistant", Kind: "text", Model: result.Model, Text: missing})
 				}
 				terminal.Reply = result.Text
 			}

@@ -207,11 +207,13 @@ function mergeTranscript(previous: Transcript, next: Transcript): Transcript {
       if (oldPart.phase && !newPart.phase) {
         parts[i] = { ...parts[i], phase: oldPart.phase };
       }
-      if (oldPart.text_origin && !newPart.text_origin) {
+      // Attribution covers only bytes already present in the attributed part.
+      // A same-ID snapshot may add text whose origin was not reported.
+      if (oldPart.text_origin && !newPart.text_origin && oldPart.text.startsWith(newPart.text)) {
         parts[i] = { ...parts[i], text_origin: oldPart.text_origin };
       }
       if (oldPart.text.length > newPart.text.length) {
-        parts[i] = { ...parts[i], text: oldPart.text, cut: oldPart.cut };
+        parts[i] = { ...parts[i], text: oldPart.text, cut: oldPart.cut, text_origin: oldPart.text_origin };
       }
     }
   }

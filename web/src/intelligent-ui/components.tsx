@@ -39,6 +39,7 @@ type RenderCtx = {
   lastAckSeq: number;
   lastDroppedSeq?: number;
   droppedEventSeqs?: readonly number[];
+  rejectedEventSeqs?: readonly number[];
   runtimeEpoch?: number;
   locale: Locale;
 };
@@ -95,6 +96,14 @@ function plainTextFromChildren(children: VNode[]): string {
   return out;
 }
 
+function InputFeedback({ id, locale }: { id: string; locale: Locale }) {
+  return (
+    <span id={id} className="iui-field-feedback" role="status">
+      {translator(locale)("This input was not applied. The last saved value is shown.")}
+    </span>
+  );
+}
+
 /**
  * Slider with rAF coalescing + final value retention + ackSeq reconciliation.
  * If the user drags 10 -> 20 and the ack for 10 arrives late, the thumb and
@@ -113,7 +122,9 @@ function UISlider({
   lastAckSeq,
   lastDroppedSeq = 0,
   droppedEventSeqs,
+  rejectedEventSeqs,
   runtimeEpoch,
+  locale,
 }: {
   label: string;
   value: number;
@@ -127,10 +138,13 @@ function UISlider({
   lastAckSeq: number;
   lastDroppedSeq?: number;
   droppedEventSeqs?: readonly number[];
+  rejectedEventSeqs?: readonly number[];
   runtimeEpoch: number;
+  locale: Locale;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<number | null>(null);
+  const [rejected, setRejected] = useState(false);
   const latestDraftRef = useRef<number | null>(null);
   const lastSentValueRef = useRef<number | null>(null);
   const pendingSeqRef = useRef<number>(0);
@@ -169,7 +183,7 @@ function UISlider({
     if (seq !== null) {
       pendingSeqRef.current = seq;
     } else {
-      // Event was rejected (e.g. Worker unavailable or instance replaced); revert local draft.
+      setRejected(true);
       resetDraft();
     }
   };
@@ -185,12 +199,18 @@ function UISlider({
   useEffect(() => {
     if (prevEpochRef.current !== runtimeEpoch) {
       prevEpochRef.current = runtimeEpoch;
+      if (latestDraftRef.current !== null) setRejected(true);
       resetDraft();
     }
   }, [runtimeEpoch]);
 
   useEffect(() => {
     if (draft === null) return;
+    if (rejectedEventSeqs?.includes(pendingSeqRef.current)) {
+      setRejected(true);
+      resetDraft();
+      return;
+    }
     if (lastAckSeq < pendingSeqRef.current) {
       // Older ack arrived before our latest sent event; keep local draft.
       return;
@@ -209,7 +229,7 @@ function UISlider({
     latestDraftRef.current = null;
     lastSentValueRef.current = null;
     setDraft(null);
-  }, [lastAckSeq, lastDroppedSeq, droppedEventSeqs, value]);
+  }, [lastAckSeq, lastDroppedSeq, droppedEventSeqs, rejectedEventSeqs, value]);
 
   const displayed = draft !== null ? draft : value;
 
@@ -228,6 +248,7 @@ function UISlider({
         id={id}
         type="range"
         className="iui-slider"
+        aria-describedby={rejected ? `${id}-feedback` : undefined}
         min={min}
         max={max}
         step={step}
@@ -236,6 +257,7 @@ function UISlider({
         onChange={(e) => {
           const next = Number(e.target.value);
           if (!Number.isFinite(next)) return;
+          setRejected(false);
           setDraft(next);
           latestDraftRef.current = next;
           if (!handlerIdRef.current) return;
@@ -248,6 +270,7 @@ function UISlider({
           }
         }}
       />
+      {rejected && <InputFeedback id={`${id}-feedback`} locale={locale} />}
     </div>
   );
 }
@@ -265,7 +288,9 @@ function UIInput({
   lastAckSeq,
   lastDroppedSeq = 0,
   droppedEventSeqs,
+  rejectedEventSeqs,
   runtimeEpoch,
+  locale,
 }: {
   label: string;
   value: string;
@@ -276,11 +301,16 @@ function UIInput({
   lastAckSeq: number;
   lastDroppedSeq?: number;
   droppedEventSeqs?: readonly number[];
+  rejectedEventSeqs?: readonly number[];
   runtimeEpoch: number;
+  locale: Locale;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
+  const [rejected, setRejected] = useState(false);
   const composingRef = useRef(false);
+  const compositionStartValueRef = useRef(value);
+  const compositionStartPendingRef = useRef(false);
   const latestDraftRef = useRef<string | null>(null);
   const lastSentValueRef = useRef<string | null>(null);
   const pendingSeqRef = useRef<number>(0);
@@ -302,15 +332,21 @@ function UIInput({
   const commit = (next: string) => {
     const currentHandlerId = handlerIdRef.current;
     if (!currentHandlerId) {
+      setRejected(true);
       resetDraft();
       return;
     }
     if (pendingSeqRef.current > lastAckSeqRef.current) return;
+    if (next === value) {
+      resetDraft();
+      return;
+    }
     lastSentValueRef.current = next;
     const seq = dispatchRef.current(currentHandlerId, [next], { continuous: true });
     if (seq !== null) {
       pendingSeqRef.current = seq;
     } else {
+      setRejected(true);
       resetDraft();
     }
   };
@@ -318,12 +354,18 @@ function UIInput({
   useEffect(() => {
     if (prevEpochRef.current !== runtimeEpoch) {
       prevEpochRef.current = runtimeEpoch;
+      if (latestDraftRef.current !== null) setRejected(true);
       resetDraft();
     }
   }, [runtimeEpoch]);
 
   useEffect(() => {
     if (draft === null || composingRef.current) return;
+    if (rejectedEventSeqs?.includes(pendingSeqRef.current)) {
+      setRejected(true);
+      resetDraft();
+      return;
+    }
     if (lastAckSeq < pendingSeqRef.current) return;
     if (
       latestDraftRef.current !== null &&
@@ -337,7 +379,7 @@ function UIInput({
     latestDraftRef.current = null;
     lastSentValueRef.current = null;
     setDraft(null);
-  }, [lastAckSeq, lastDroppedSeq, droppedEventSeqs, value]);
+  }, [lastAckSeq, lastDroppedSeq, droppedEventSeqs, rejectedEventSeqs, value]);
 
   const displayed = draft !== null ? draft : value;
 
@@ -352,21 +394,50 @@ function UIInput({
         id={id}
         type="text"
         className="iui-input"
+        aria-describedby={rejected ? `${id}-feedback` : undefined}
         value={displayed}
         placeholder={placeholder}
         disabled={disabled || !handlerId}
-        onCompositionStart={() => {
+        onCompositionStart={(e) => {
           composingRef.current = true;
+          compositionStartValueRef.current = e.currentTarget.value;
+          compositionStartPendingRef.current =
+            latestDraftRef.current !== null && pendingSeqRef.current > 0;
+          setRejected(false);
         }}
         onCompositionEnd={(e) => {
           composingRef.current = false;
           const next = e.currentTarget.value;
           setDraft(next);
           latestDraftRef.current = next;
+          // 组合期间抵达的拒绝先不打断 preedit，结束后再回滚，不能自动重放。
+          if (rejectedEventSeqs?.includes(pendingSeqRef.current)) {
+            setRejected(true);
+            resetDraft();
+            return;
+          }
+          // 取消组合输入或确认已发送的相同值时，不重复派发事件。
+          if (
+            next === compositionStartValueRef.current ||
+            (pendingSeqRef.current > 0 && next === lastSentValueRef.current)
+          ) {
+            if (pendingSeqRef.current > lastAckSeqRef.current) return;
+            if (!compositionStartPendingRef.current) {
+              resetDraft();
+              return;
+            }
+            const dropped = pendingSeqRef.current > 0 &&
+              (lastDroppedSeq === pendingSeqRef.current ||
+                droppedEventSeqs?.includes(pendingSeqRef.current));
+            if (next !== lastSentValueRef.current || dropped) commit(next);
+            else resetDraft();
+            return;
+          }
           commit(next);
         }}
         onChange={(e) => {
           const next = e.target.value;
+          setRejected(false);
           setDraft(next);
           latestDraftRef.current = next;
           if (!composingRef.current) {
@@ -374,6 +445,7 @@ function UIInput({
           }
         }}
       />
+      {rejected && <InputFeedback id={`${id}-feedback`} locale={locale} />}
     </div>
   );
 }
@@ -746,7 +818,7 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
       const value = asNumber(p.value, min);
       return (
         <UISlider
-          key={`${key}:Slider:${asString(p.label)}`}
+          key={`${key}:Slider`}
           label={asString(p.label).trim() || translator(ctx.locale)("Interactive slider")}
           value={value}
           min={min}
@@ -759,7 +831,9 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
           lastAckSeq={ctx.lastAckSeq}
           lastDroppedSeq={ctx.lastDroppedSeq}
           droppedEventSeqs={ctx.droppedEventSeqs}
+          rejectedEventSeqs={ctx.rejectedEventSeqs}
           runtimeEpoch={ctx.runtimeEpoch ?? 0}
+          locale={ctx.locale}
         />
       );
     }
@@ -795,7 +869,7 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
     case "Input": {
       return (
         <UIInput
-          key={`${key}:Input:${asString(p.label)}`}
+          key={`${key}:Input`}
           label={asString(p.label).trim() || translator(ctx.locale)("Interactive input")}
           value={asString(p.value)}
           placeholder={asString(p.placeholder)}
@@ -805,7 +879,9 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
           lastAckSeq={ctx.lastAckSeq}
           lastDroppedSeq={ctx.lastDroppedSeq}
           droppedEventSeqs={ctx.droppedEventSeqs}
+          rejectedEventSeqs={ctx.rejectedEventSeqs}
           runtimeEpoch={ctx.runtimeEpoch ?? 0}
+          locale={ctx.locale}
         />
       );
     }

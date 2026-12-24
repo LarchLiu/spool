@@ -388,6 +388,12 @@
   width: auto;
 }
 
+.iui-field-feedback {
+  color: var(--iui-danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .iui-field-header {
   display: flex;
   align-items: baseline;

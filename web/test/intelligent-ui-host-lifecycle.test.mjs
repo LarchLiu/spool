@@ -99,6 +99,54 @@ async function runtime(t, options = {}) {
   return api;
 }
 
+test("输入事件普通异常完整回滚并保留控件，修正输入后清除拒绝提示", async (t) => {
+  const f = await runtime(t);
+  f.subscribe("s", "a", `export default function App(){const[n,set]=useValue("n",1);return <Input label="Number" value={String(n)} onChange={v=>{set(v==="bad"?99:Number(v));if(v==="bad")throw Error("numbers only")}}/>}`);
+  f.ready();
+  f.flush();
+  const before = f.snapshot();
+  const send = (value) => {
+    const snap = f.snapshot();
+    return f.host.sendEvent("s", "a", snap.instanceId, snap.tree.props.onChange.__iui_handler__, [value], {continuous:true});
+  };
+  const rejected = send("bad");
+  f.flush();
+  assert.equal(f.snapshot().status, "ready");
+  assert.equal(f.snapshot().tree, before.tree);
+  assert.equal(f.snapshot().lastAckSeq, rejected);
+  assert.deepEqual(f.snapshot().rejectedEventSeqs, [rejected]);
+  assert.match(f.snapshot().eventError, /numbers only/);
+  assert.equal(f.host.scopeValues.get("s").n, 1);
+  assert.equal(f.snapshot().stateVersion, before.stateVersion);
+  const accepted = send("7");
+  f.flush();
+  assert.equal(f.snapshot().tree.props.value, "7");
+  assert.equal(f.snapshot().lastAckSeq, accepted);
+  assert.equal(f.snapshot().eventError, null);
+  assert.equal(f.host.scopeValues.get("s").n, 7);
+});
+
+test("输入已提交但重绘失败不能作为拒绝回滚，资源超限仍熔断", async (t) => {
+  const f = await runtime(t);
+  f.subscribe("s", "a", `export default function App(){const[v,set]=useValue("v","ok");if(v==="bad")throw Error("render failed");return <Input value={v} onChange={set}/>}`);
+  f.ready();
+  f.flush();
+  let snap = f.snapshot();
+  f.host.sendEvent("s", "a", snap.instanceId, snap.tree.props.onChange.__iui_handler__, ["bad"]);
+  f.flush();
+  assert.equal(f.snapshot().status, "error");
+  assert.equal(f.snapshot().eventError, undefined);
+  assert.equal(f.host.scopeValues.get("s").v, "bad");
+  f.subscribe("s", "quota", `export default function App(){const[v,set]=useValue("v","ok");return <Input value={v} onChange={()=>set("x".repeat(70000))}/>}`);
+  f.flush();
+  snap = f.snapshot("s", "quota");
+  f.host.sendEvent("s", "quota", snap.instanceId, snap.tree.props.onChange.__iui_handler__, ["anything"]);
+  f.flush();
+  assert.equal(f.snapshot("s", "quota").status, "error");
+  assert.equal(f.snapshot("s", "quota").eventError, undefined);
+  assert.equal(f.host.scopeValues.get("s").v, "bad");
+});
+
 test("围栏身份追加跨越第三个闭反引号时保留实例、状态和输入代次", async (t) => {
   const f = await runtime(t);
   const source = counter + "\n``";
@@ -286,6 +334,40 @@ test("首次事件的提交可晚于最后 unsubscribe，空缓存不能提前�
   assert.equal(f.snapshot("s", "reader").tree.children[0], 7);
 });
 
+test("重写在途真实事件会恢复 Worker 权威快照并刷新兄弟处理器", async (t) => {
+  const f = await runtime(t);
+  f.subscribe();
+  f.subscribe("s", "reader", counter);
+  f.ready();
+  f.flush();
+  f.click();
+  // Keep the real event in flight: it executes after the host revokes ownership.
+  f.host.updateSource("s", "a", `export default function App(){return <Text>{useValue("n",1)[0]}</Text>}`);
+  f.flush();
+  assert.equal(f.snapshot().tree.children[0], 1);
+  assert.equal(f.snapshot("s", "reader").tree.props.label, "1");
+  assert.equal(f.host.scopeValues.get("s").n, 1);
+  f.click("s", "reader");
+  f.flush();
+  assert.equal(f.snapshot().tree.children[0], 2);
+  assert.equal(f.snapshot("s", "reader").tree.props.label, "2");
+});
+
+test("成功重试旧代次动作会清除丢弃提示", async (t) => {
+  const f = await runtime(t);
+  f.subscribe();
+  f.ready();
+  f.flush();
+  f.click();
+  f.click(); // Same old handler queues behind the first event's re-render.
+  f.flush();
+  assert.equal(f.snapshot().staleEventNotice, true);
+  f.click();
+  f.flush();
+  assert.equal(f.snapshot().tree.props.label, "3");
+  assert.equal(f.snapshot().staleEventNotice, false);
+});
+
 for (const action of ["rewrite", "disposeScope"]) {
   test(`${action} 撤销旧实例排队事件和在途迟到提交`, async (t) => {
     const f = await runtime(t);
@@ -418,6 +500,10 @@ test("过期 started、finished、done 不改变真实在途联动块的看门�
   f.ready();
   f.flush();
   assert.equal(f.snapshot().status, "ready");
+  assert.equal(f.snapshot().restartNotice, true);
+  f.click();
+  f.flush();
+  assert.equal(f.snapshot().restartNotice, false);
 });
 
 test("scope 快照 LRU 淘汰同时释放熔断记录", async (t) => {

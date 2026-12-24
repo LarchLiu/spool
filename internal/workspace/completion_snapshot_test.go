@@ -225,6 +225,100 @@ func TestCompletedSnapshotWaitsForAllStreamedOutput(t *testing.T) {
 	}
 }
 
+func TestCompletedSnapshotPreservesSuffixOrigins(t *testing.T) {
+	t.Parallel()
+	input := chatmodel.Part{Role: "user", Kind: "text", Text: "prompt"}
+	live := chatmodel.Turn{ID: "turn", Status: chatmodel.StatusCompleted, InputEnd: 1, Parts: []chatmodel.Part{
+		input,
+		{ID: "answer", Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: "pre"},
+		{Role: "tool", Kind: "tool_result", Text: "still missing from native"},
+	}}
+	populateTurnContent(&live)
+	nativeParts := []chatmodel.Part{
+		input,
+		{ID: "answer", Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: "prefix"},
+		{ID: "command", Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginLocalCommand, Text: "local"},
+		{ID: "unknown", Role: "assistant", Kind: "text", Text: "unknown"},
+		{ID: "final", Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: "final"},
+	}
+	native := chatmodel.Turn{ID: live.ID, Status: live.Status, InputEnd: 1, Parts: nativeParts}
+	populateTurnContent(&native)
+	got, used := mergeCompletedTurn(chatmodel.Session{Turns: []chatmodel.Turn{native}, Transcript: chatmodel.Transcript{Parts: nativeParts}}, completedTurn{turn: live})
+	if !used || got.Turns[0].Reply != "prefixlocalunknownfinal" {
+		t.Fatalf("recovery failed: %+v", got.Turns)
+	}
+	want := []chatmodel.Part{
+		{ID: "answer", Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Text: "fix"},
+		nativeParts[2], nativeParts[3], nativeParts[4],
+	}
+	if !reflect.DeepEqual(got.Turns[0].Parts[len(live.Parts):], want) {
+		t.Fatalf("suffix provenance changed: %+v", got.Turns[0].Parts)
+	}
+}
+
+func TestResultOnlyRecoveryDoesNotInferModelOrigin(t *testing.T) {
+	localSessionHomes(t)
+	for _, origin := range []string{"", chatmodel.TextOriginModel, chatmodel.TextOriginLocalCommand} {
+		t.Run("origin="+origin, func(t *testing.T) {
+			s := testStore(t)
+			chat, err := s.createSession("", "", chatmodel.BackendCodex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner := &finalSnapshotRunner{run: func(_ context.Context, _ agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+				if origin != "" {
+					part := chatmodel.Part{Role: "assistant", Kind: "text", TextOrigin: origin, Text: "prefix"}
+					if err := emit(agent.AgentEvent{Type: "delta", Text: part.Text, Part: &part}); err != nil {
+						return agent.AgentResult{}, err
+					}
+					return agent.AgentResult{Text: "prefix missing"}, nil
+				}
+				return agent.AgentResult{Text: "missing"}, nil
+			}}
+			a := NewApp(s, runner, "", "")
+			t.Cleanup(func() { _ = a.Close() })
+			if _, err := a.runTurn(t.Context(), chat.ID, "prompt", nil); err != nil {
+				t.Fatal(err)
+			}
+			a.liveMu.Lock()
+			parts := a.completed[chat.ID].turn.Parts
+			a.liveMu.Unlock()
+			if len(parts) < 2 || parts[len(parts)-1].TextOrigin != "" {
+				t.Fatalf("unattributed recovery promoted to model: %+v", parts)
+			}
+		})
+	}
+}
+
+func TestResultOnlyRecoveryDoesNotDuplicateSteeredAnswer(t *testing.T) {
+	localSessionHomes(t)
+	s := testStore(t)
+	chat, err := s.createSession("", "", chatmodel.BackendCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &finalSnapshotRunner{run: func(_ context.Context, _ agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+		for _, text := range []string{"earlier answer", "latest answer"} {
+			part := chatmodel.Part{ID: text, Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel}
+			if err := emit(agent.AgentEvent{Type: "delta", Text: text, Part: &part}); err != nil {
+				return agent.AgentResult{}, err
+			}
+		}
+		return agent.AgentResult{Text: "latest answer", Steered: 1}, nil
+	}}
+	a := NewApp(s, runner, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	if _, err := a.runTurn(t.Context(), chat.ID, "prompt", nil); err != nil {
+		t.Fatal(err)
+	}
+	a.liveMu.Lock()
+	parts := a.completed[chat.ID].turn.Parts
+	a.liveMu.Unlock()
+	if len(parts) != 3 || parts[2].Text != "latest answer" || parts[2].TextOrigin != chatmodel.TextOriginModel {
+		t.Fatalf("latest answer duplicated or lost provenance: %+v", parts)
+	}
+}
+
 func TestCompletedSnapshotKeepsInputBeforeNativeWritesAnything(t *testing.T) {
 	t.Parallel()
 	for _, input := range []chatmodel.Part{

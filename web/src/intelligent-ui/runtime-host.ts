@@ -30,6 +30,10 @@ export type BlockSnapshot = {
   lastDroppedSeq?: number;
   droppedEventSeqs?: readonly number[];
   staleEventNotice?: boolean;
+  /** 普通事件异常已回滚；与可安全重发的旧处理器 ack 分开。 */
+  rejectedEventSeqs?: readonly number[];
+  eventError?: string | null;
+  restartNotice?: boolean;
   /** Monotonically incremented whenever the runtime restarts or retries and drops unconfirmed events. */
   runtimeEpoch: number;
   /** True when the scope's cached state was previously evicted by the page memory budget. */
@@ -403,6 +407,9 @@ export class IntelligentUIRuntimeHost {
         lastDroppedSeq: 0,
         droppedEventSeqs: [],
         staleEventNotice: false,
+        rejectedEventSeqs: [],
+        eventError: null,
+        restartNotice: false,
         runtimeEpoch: ++this.runtimeEpoch,
       });
     }
@@ -473,6 +480,9 @@ export class IntelligentUIRuntimeHost {
       lastDroppedSeq: 0,
       droppedEventSeqs: [],
       staleEventNotice: false,
+      rejectedEventSeqs: [],
+      eventError: null,
+      restartNotice: false,
       runtimeEpoch: this.runtimeEpoch,
     });
     this.ensureWorker();
@@ -694,6 +704,22 @@ export class IntelligentUIRuntimeHost {
     }
     const req = this.inFlight?.req;
     if (req && "instanceId" in req && req.instanceId === instanceId) {
+      if (req.type === "event" && this.revokedRequestId !== req.requestId) {
+        // The Worker may finish this synchronous event before it can receive
+        // cancellation. Restore the last accepted snapshot ahead of all queued
+        // work, not merely suppress the event's late commit message.
+        this.queue.unshift({
+          req: {
+            type: "restoreScope",
+            requestId: ++this.requestSeq,
+            scopeId: req.scopeId,
+            blockId: req.blockId,
+            instanceId,
+            values: this.scopeValues.get(req.scopeId) ?? {},
+          },
+          generation: this.generation,
+        });
+      }
       this.revokedRequestId = req.requestId;
     }
   }
@@ -720,11 +746,11 @@ export class IntelligentUIRuntimeHost {
       this.revokedRequestId === req.requestId
     )
       return false;
-    if (req.type === "mount" || req.type === "update" || req.type === "event") {
+    if (req.type === "mount" || req.type === "update" || req.type === "event" || req.type === "restoreScope") {
       if (req.blockId === msg.blockId) return req.instanceId === msg.instanceId;
       // 事件的联动重绘沿用原请求号，但必须对应同 scope 中实际派发过的实例。
       return (
-        req.type === "event" &&
+        (req.type === "event" || req.type === "restoreScope") &&
         this.workerInstances.get(entryKey(msg.scopeId, msg.blockId))
           ?.instanceId === msg.instanceId
       );
@@ -844,6 +870,9 @@ export class IntelligentUIRuntimeHost {
           error: null,
           stateVersion: msg.stateVersion,
           revision: msg.revision,
+          eventError: msg.ackSeq ? null : entry.snapshot.eventError,
+          staleEventNotice: msg.ackSeq ? false : entry.snapshot.staleEventNotice,
+          restartNotice: msg.ackSeq ? false : entry.snapshot.restartNotice,
           lastAckSeq:
             typeof msg.ackSeq === "number"
               ? Math.max(entry.snapshot.lastAckSeq, msg.ackSeq)
@@ -908,6 +937,26 @@ export class IntelligentUIRuntimeHost {
         if (!this.matchesInFlight(msg)) return;
         const entry = this.matchingEntry(msg);
         if (!entry || entry.circuitBroken) return;
+        const req = this.inFlight?.req;
+        // 只有尚未提交的普通事件异常可恢复；后续渲染失败不能冒充输入回滚。
+        if (
+          !msg.hard &&
+          msg.phase === "event" &&
+          req?.type === "event" &&
+          req.blockId === msg.blockId &&
+          req.instanceId === msg.instanceId &&
+          req.eventSeq === msg.ackSeq &&
+          entry.snapshot.tree !== null
+        ) {
+          this.updateEntry(entry, {
+            lastAckSeq: Math.max(entry.snapshot.lastAckSeq, req.eventSeq),
+            rejectedEventSeqs: [
+              ...(entry.snapshot.rejectedEventSeqs ?? []), req.eventSeq,
+            ].slice(-QUOTAS.MAX_HANDLERS * 2),
+            eventError: msg.message,
+          });
+          return;
+        }
         if (msg.hard) this.breakCircuit(msg, msg.message, "error");
         this.updateEntry(entry, {
           status: "error",
@@ -930,7 +979,7 @@ export class IntelligentUIRuntimeHost {
         }
         this.inFlight = null;
         this.revokedRequestId = null;
-        if (req.type === "unmount") {
+        if (req.type === "unmount" || req.type === "restoreScope") {
           const key = entryKey(req.scopeId, req.blockId);
           if (this.workerInstances.get(key)?.instanceId === req.instanceId) {
             this.workerInstances.delete(key);
@@ -1067,6 +1116,9 @@ export class IntelligentUIRuntimeHost {
         lastDroppedSeq: 0,
         droppedEventSeqs: [],
         staleEventNotice: false,
+        rejectedEventSeqs: [],
+        eventError: null,
+        restartNotice: true,
         runtimeEpoch: this.runtimeEpoch,
       });
       this.enqueue({

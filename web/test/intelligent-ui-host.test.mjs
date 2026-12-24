@@ -12,6 +12,24 @@ const chrome = process.env.CHROME_BIN;
 const localOnlyKey =
   "Inputs and actions stay local. They are not sent to AI or external services.";
 
+const wikiHarness = `
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { WikiReader } from "/src/wiki/reader.tsx";
+import { translator } from "/src/i18n.ts";
+import "/src/style.css";
+import "/src/wiki/reader.css";
+const root = createRoot(document.getElementById("root"));
+const content = '\`\`\`intelligent-ui\\nexport default function App(){const[n,set]=useValue("n",1);return <Button label={"Wiki value "+n} onClick={()=>set(n+1)}/>}\\n\`\`\`';
+let revision = "r1";
+const host = {project:"project-fixture",account:"account-fixture",server:"local",locale:"en",t:translator("en"),
+  async read(){return {project_id:this.project,account_id:this.account,project_name:"Fixture",status:"published",updating:false,state:{},
+    revision:{revision_id:revision},revisions:[],documents:[{path:"index.md",title:"Overview",content},{path:"other.md",title:"Other document",content:"Other content"}],graph:{},changes:""}}};
+function show(){root.render(React.createElement(WikiReader,{host}));}
+window.wikiLifecycle={show,leave(){root.render(null)},revision(value){revision=value}};
+show();
+`;
+
 test("交互组件来源与本地处理说明由宿主渲染，文档和 AI 来源保持独立", () => {
   for (const locale of ["en", "zh-CN", "ja"]) {
     const t = translator(locale);
@@ -50,6 +68,58 @@ test("交互组件来源与本地处理说明由宿主渲染，文档和 AI 来�
       assert.ok(html.includes('aria-label="' + t("Source") + '"'));
     }
   }
+});
+
+test("Wiki leaving a document, revision, or reader clears local interactive state", {
+  skip: !chrome, timeout: 120000,
+}, async (t) => {
+  requireRunTemp();
+  const server = await createTestViteServer(t, {
+    configFile: false, root: new URL("..", import.meta.url).pathname,
+    esbuild: { jsx: "automatic" },
+    plugins: [{ name: "wiki-lifecycle", resolveId: id => id === "virtual:wiki-lifecycle" ? "\0wiki-lifecycle" : null,
+      load: id => id === "\0wiki-lifecycle" ? wikiHarness : null }],
+    server: { host: "127.0.0.1", port: 0 },
+  });
+  await server.listen();
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/wiki-lifecycle", route => route.fulfill({ contentType: "text/html",
+    body: '<div id="root"></div><script type="module" src="/@id/virtual:wiki-lifecycle"></script>' }));
+  await page.goto(server.resolvedUrls.local[0] + "wiki-lifecycle");
+  const initial = () => page.getByRole("button", { name: "Wiki value 1", exact: true });
+  const edit = async () => { await initial().click(); await page.getByRole("button", { name: "Wiki value 2", exact: true }).waitFor(); };
+  await edit();
+  // Raw/read is still the same document and deliberately retains its state.
+  await page.locator(".wiki-mode").getByRole("button", { name: "Source", exact: true }).click();
+  await page.locator(".wiki-mode").getByRole("button", { name: "Read", exact: true }).click();
+  await page.getByRole("button", { name: "Wiki value 2", exact: true }).waitFor();
+  await page.locator(".wiki-document-list").getByRole("button", { name: "Other document", exact: true }).click();
+  await page.locator(".wiki-document-list").getByRole("button", { name: "Overview", exact: true }).click();
+  await initial().waitFor();
+  await edit();
+  await page.evaluate(() => window.wikiLifecycle.revision("r2"));
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await initial().waitFor();
+  await edit();
+  await page.evaluate(() => window.wikiLifecycle.revision("r1"));
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await initial().waitFor();
+  await edit();
+  await page.evaluate(() => window.wikiLifecycle.leave());
+  await page.locator(".wiki-shell").waitFor({ state: "detached" });
+  await page.evaluate(() => window.wikiLifecycle.show());
+  await initial().waitFor();
+  await edit();
+  await page.evaluate(() => window.dispatchEvent(new Event("auth-expired")));
+  await page.getByText("Sign in again to read this Wiki.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await initial().waitFor();
+  assert.deepEqual(errors, []);
 });
 
 test(
@@ -176,6 +246,12 @@ test(
       window.iuiHostFixture.visibility([0], true);
       window.iuiHostFixture.status({ stateResetNotice: true });
     });
+    await page.evaluate(() => window.iuiHostFixture.status({ restartNotice: true }));
+    await page.getByRole("status").filter({
+      hasText: "The runtime restarted. Unconfirmed inputs were discarded.",
+    }).waitFor();
+    await page.evaluate(() => window.iuiHostFixture.status({ restartNotice: false }));
+    assert.equal(await page.getByText("The runtime restarted. Unconfirmed inputs were discarded.").count(), 0);
     await page.getByLabel("Local note").fill("local draft");
     await page.waitForFunction(() => window.iuiHostFixture.events.length === 1);
     const event = await page.evaluate(() => window.iuiHostFixture.events[0]);

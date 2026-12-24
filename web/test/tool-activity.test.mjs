@@ -98,6 +98,18 @@ test("同一消息的空白片段和多个组件在流式到完成之间使用�
   assert.doesNotMatch(html, /iui-block-streaming/);
 });
 
+test("truncated model answers remain readable but never gain execution eligibility", () => {
+  const source = '```intelligent-ui\nexport default () => <Text>clipped</Text>;\n```\n';
+  const part = { ...message(source, "final_answer", "clipped"), text_origin: "model", cut: 10 };
+  assert.equal(turnPresentation([part], false).answer, source);
+  assert.equal(turnPresentation([part], false).allModelAnswer, false);
+  const html = renderToStaticMarkup(createElement(TurnResponse, {
+    parts: [part], t, running: false, summary: null,
+    intelligentUI: { scopeId: "clipped", allowEOFClose: true },
+  }));
+  assert.doesNotMatch(html, /iui-block-local-only|iui-block-loading/);
+});
+
 test("native command tasks display progress and terminal state before their report", () => {
   for (const [status, label] of [["running", "Running"], ["completed", "Completed"], ["failed", "Failed"]]) {
     const part = { ...tool("/code-review", "/code-review\nChecking changed files\nTool uses: 3"), id: "review", tool: { kind: "task", version: status, bytes: 50, status, duration_ms: 1500 } };

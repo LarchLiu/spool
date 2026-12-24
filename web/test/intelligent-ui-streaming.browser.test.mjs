@@ -125,6 +125,69 @@ async function change(page, method, ...args) {
 }
 
 test(
+  "真实 Worker 输入拒绝保留焦点与已提交值，修正后恢复，硬配额仍熔断",
+  { skip: !chrome, timeout: 120000 },
+  async (t) => {
+    const { page, errors, markPassed } = await openFixture(t);
+    const source = `export default function Form(){
+      const[note,setNote]=useValue("note","seed");
+      const[level,setLevel]=useValue("level",2);
+      return <Stack>
+        <Input label="Validated note" value={note} onChange={v=>{setNote(v);if(v==="bad")throw Error("note rejected");if(v==="quota")setNote("x".repeat(70000));}}/>
+        <Slider label="Validated level" min={0} max={10} value={level} onChange={v=>{setLevel(v);if(v>5)throw Error("level rejected");}}/>
+        <Select label="Validated choice" value={note} options={["seed","bad","fine"]} onChange={v=>{setNote(v);if(v==="bad")throw Error("choice rejected");}}/>
+        <Button label="Rejected action" onClick={()=>{setNote("wrong");throw Error("action rejected");}}/>
+        <Text>{"Saved: "+note+" / "+level}</Text>
+      </Stack>;
+    }`;
+    await change(page, "replace", fence + source + "\n```\n", { scopeId: "validated-inputs" });
+    await change(page, "finish");
+    const input = page.getByRole("textbox", {name:"Validated note", exact:true});
+    await input.waitFor();
+    const original = await input.elementHandle();
+    await input.fill("bad");
+    await page.getByRole("alert").filter({hasText:"note rejected"}).waitFor();
+    assert.equal(await input.inputValue(), "seed");
+    assert.equal(await original.evaluate(element => element.isConnected && document.activeElement === element), true);
+    const describedBy = await input.getAttribute("aria-describedby");
+    assert.ok(describedBy);
+    assert.match(await page.locator(`[id="${describedBy}"]`).innerText(), /not applied/);
+    await page.getByText("Saved: seed / 2", {exact:true}).waitFor();
+    assert.equal(await page.locator(".iui-block-retry").count(), 0);
+    await input.fill("fixed");
+    await page.getByText("Saved: fixed / 2", {exact:true}).waitFor();
+    assert.equal(await page.getByRole("alert").count(), 0);
+    assert.equal(await input.getAttribute("aria-describedby"), null);
+    const slider = page.getByRole("slider", {name:"Validated level", exact:true});
+    await slider.fill("9");
+    await page.getByRole("alert").filter({hasText:"level rejected"}).waitFor();
+    assert.equal(await slider.inputValue(), "2");
+    await slider.fill("4");
+    await page.getByText("Saved: fixed / 4", {exact:true}).waitFor();
+    await page.getByRole("button", {name:"Rejected action", exact:true}).click();
+    await page.getByRole("alert").filter({hasText:"action rejected"}).waitFor();
+    assert.equal(await input.inputValue(), "fixed");
+    await page.getByRole("button", {name:"Validated choice", exact:true}).click();
+    await page.getByRole("option", {name:"bad", exact:true}).click();
+    await page.getByRole("alert").filter({hasText:"choice rejected"}).waitFor();
+    assert.equal(await input.inputValue(), "fixed");
+    await page.getByRole("button", {name:"Validated choice", exact:true}).click();
+    await page.getByRole("option", {name:"fine", exact:true}).click();
+    await page.getByText("Saved: fine / 4", {exact:true}).waitFor();
+    assert.equal(await page.getByRole("alert").count(), 0);
+    await input.fill("quota");
+    await page.getByRole("button", {name:"Retry", exact:true}).waitFor();
+    assert.equal(await page.locator(".iui-root input").count(), 0);
+    await page.getByRole("button", {name:"Retry", exact:true}).click();
+    await input.waitFor();
+    assert.equal(await input.inputValue(), "fine");
+    await page.getByText("Saved: fine / 4", {exact:true}).waitFor();
+    assert.deepEqual(errors, []);
+    markPassed();
+  },
+);
+
+test(
   "重写立即撤销旧操作，业务错误等待后续声明，熔断跨源码切换且手动重试最新原文",
   { skip: !chrome, timeout: 120000 },
   async (t) => {

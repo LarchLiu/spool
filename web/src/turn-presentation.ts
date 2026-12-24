@@ -59,6 +59,6 @@ export function turnPresentation(parts: TranscriptPart[], running: boolean, live
     previous = part;
   }
   const allModelAnswer =
-    final.length > 0 && final.every((part) => part.text_origin === "model");
+    final.length > 0 && final.every((part) => part.text_origin === "model" && !part.cut);
   return { process, answer, expanded: running && !final.length, allModelAnswer };
 }

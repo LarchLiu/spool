@@ -347,6 +347,9 @@ export class IntelligentUISandboxCore {
         case "unmount":
           this.handleUnmount(req);
           break;
+        case "restoreScope":
+          this.handleRestoreScope(req);
+          break;
         case "disposeScope":
           this.handleDisposeScope(req);
           break;
@@ -1316,6 +1319,21 @@ export class IntelligentUISandboxCore {
       if (scope && scope.values.size === 0) {
         this.scopes.delete(req.scopeId);
       }
+    }
+  }
+
+  private handleRestoreScope(
+    req: Extract<WorkerRequest, { type: "restoreScope" }>,
+  ): void {
+    this.handleUnmount({ ...req, type: "unmount" });
+    const scope = this.getOrCreateScope(req.scopeId);
+    scope.values = new Map(Object.entries(req.values));
+    scope.stateVersion++;
+    scope.valuesRevision++;
+    // The revoked event may already have regenerated sibling handlers. Publish
+    // fresh authoritative trees so those controls do not retain stale IDs.
+    for (const record of this.blocks.values()) {
+      if (record.scopeId === req.scopeId) this.renderBlock(req.requestId, record);
     }
   }
 

@@ -421,6 +421,19 @@ export function UIBlock({
           <span>{t("Interactive state was reset due to memory budget")}</span>
         </div>
       )}
+      {snapshot.eventError != null && (
+        <div className="iui-block-notice iui-block-notice-error" role="alert">
+          <span>
+            {t("The action was rejected. No changes were saved.")}
+            {snapshot.eventError ? ` ${snapshot.eventError}` : ""}
+          </span>
+        </div>
+      )}
+      {snapshot.restartNotice && (
+        <div className="iui-block-notice" role="status">
+          {t("The runtime restarted. Unconfirmed inputs were discarded.")}
+        </div>
+      )}
       {snapshot.staleEventNotice && (
         <div className="iui-block-notice" role="status">
           {t("The component changed before the action ran. Please try again.")}
@@ -432,6 +445,7 @@ export function UIBlock({
           lastAckSeq: snapshot.lastAckSeq,
           lastDroppedSeq: snapshot.lastDroppedSeq,
           droppedEventSeqs: snapshot.droppedEventSeqs,
+          rejectedEventSeqs: snapshot.rejectedEventSeqs,
           runtimeEpoch: snapshot.runtimeEpoch,
           locale: config.locale,
         })}

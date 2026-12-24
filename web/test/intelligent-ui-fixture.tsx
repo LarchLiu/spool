@@ -14,6 +14,7 @@ let reject = false;
 let revision = 0;
 let ack = 0;
 let dropped = 0;
+let rejectedSeqs: number[] = [];
 let epoch = 0;
 let handlerId = "h1";
 let sliderValue = 10;
@@ -58,6 +59,7 @@ function renderControls() {
         lastAckSeq: ack,
         lastDroppedSeq: dropped,
         droppedEventSeqs: [dropped],
+        rejectedEventSeqs: rejectedSeqs,
         runtimeEpoch: epoch,
         locale: "en",
       }),
@@ -77,6 +79,14 @@ function LiveBlock() {
       <button onClick={() => setParentRevision((value) => value + 1)}>
         Refresh parent {parentRevision}
       </button>
+      <IntelligentUIContext.Provider value={{ enabled: true, scopeId: "dynamic-label", allowEOFClose: true, locale: "en" }}>
+        <UIBlock
+          source={'export default function App(){const[n,set]=useValue("note","");const[v,setV]=useValue("level",0);return <Stack><Input label={"Dynamic note "+n} value={n} onChange={set}/><Slider label={"Dynamic level "+v} value={v} onChange={setV}/></Stack>}'}
+          blockIndex={0} closedState="eof" showSource={false}
+        >
+          <pre>dynamic control labels</pre>
+        </UIBlock>
+      </IntelligentUIContext.Provider>
       <IntelligentUIContext.Provider
         value={{
           enabled: true,
@@ -117,6 +127,7 @@ Object.assign(window, {
       handlerId?: string;
       ack?: number;
       dropped?: number;
+      rejectedSeqs?: number[];
       epoch?: number;
       sliderValue?: number;
       inputValue?: string;
@@ -125,6 +136,7 @@ Object.assign(window, {
       if (next.handlerId !== undefined) handlerId = next.handlerId;
       if (next.ack !== undefined) ack = next.ack;
       if (next.dropped !== undefined) dropped = next.dropped;
+      if (next.rejectedSeqs !== undefined) rejectedSeqs = next.rejectedSeqs;
       if (next.epoch !== undefined) epoch = next.epoch;
       if (next.sliderValue !== undefined) sliderValue = next.sliderValue;
       if (next.inputValue !== undefined) inputValue = next.inputValue;
