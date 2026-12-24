@@ -1,12 +1,81 @@
 package workspace
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"spool/internal/netproxy"
 )
+
+func (s *Service) watchSystemProxy(ctx context.Context) {
+	defer s.workers.Done()
+	s.watchSystemProxyWith(ctx, netproxy.WatchSystemProxy, netproxy.Prepare)
+}
+
+func (s *Service) watchSystemProxyWith(ctx context.Context, watch func(context.Context, func()) error, prepare func(context.Context, netproxy.Options) (*netproxy.Policy, error)) {
+	retry := time.Second
+	for ctx.Err() == nil {
+		err := watch(ctx, func() { s.refreshSystemProxy(ctx, prepare) })
+		if ctx.Err() != nil || err == nil {
+			return
+		}
+		log.Printf("event=system_proxy_watch_failed retry=%s error=%q", retry, err)
+		// 只在订阅中断后退避重建；正常期间不定时读取设置或探测代理端口。
+		timer := time.NewTimer(retry)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		retry = min(2*retry, 30*time.Second)
+	}
+}
+
+func (s *Service) refreshSystemProxy(ctx context.Context, prepare func(context.Context, netproxy.Options) (*netproxy.Policy, error)) {
+	s.mu.Lock()
+	if s.closed || s.networkProxy != (netproxy.Options{Enabled: true, UseSystemProxy: true}) {
+		s.mu.Unlock()
+		return
+	}
+	options, revision := s.networkProxy, s.networkProxyRevision
+	s.mu.Unlock()
+
+	// 系统发现可能等待 OS 工具数秒；读取期间释放服务锁，并在重新加锁后丢弃过期结果。
+	policy, err := prepare(ctx, options)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.networkProxyRevision != revision || s.networkProxy != options {
+		return
+	}
+	if err != nil {
+		message := err.Error()
+		if message != s.networkProxyError {
+			log.Printf("event=system_proxy_refresh_failed error=%q", err)
+			s.networkProxyError = message
+		}
+		if errors.Is(err, netproxy.ErrSystemProxyConfig) {
+			// 已确认的配置错误必须失败关闭，不能保留旧直连策略绕过新配置。
+			netproxy.Reject(err)
+			s.networkProxyReady = false
+			s.networkProxyRevision++
+		}
+		return
+	}
+	if s.networkProxyError != "" {
+		log.Printf("event=system_proxy_refresh_recovered")
+		s.networkProxyError = ""
+	}
+	s.networkProxyReady = true
+	if netproxy.ActivateIfChanged(policy) {
+		s.networkProxyRevision++
+		log.Printf("event=system_proxy_refreshed")
+	}
+}
 
 func (s Settings) proxyOptions() netproxy.Options {
 	// Inactive custom values stay saved without affecting the live policy or
@@ -146,6 +215,7 @@ func (s *Service) saveSettingsUsingLocked(settings, previous Settings, persist f
 	if apply {
 		// Install (or reject) the new proxy policy before granting egress.
 		s.activateNetworkPolicyLocked(options, policy, proxyErr)
+		s.networkProxyRevision++
 	}
 	s.applyRuntimeSettingsLocked(settings)
 	if s.tailnet != nil && s.tailnet.enrolling && !sameTailnetSettings(s.tailnet.settings, settings) {
@@ -162,6 +232,7 @@ func (s *Service) applyNetworkSettingsLocked(settings Settings) {
 	options := settings.proxyOptions()
 	policy, err := netproxy.Prepare(s.ctx, options)
 	s.activateNetworkPolicyLocked(options, policy, err)
+	s.networkProxyRevision++
 }
 
 func (s *Service) activateNetworkPolicyLocked(options netproxy.Options, policy *netproxy.Policy, err error) {

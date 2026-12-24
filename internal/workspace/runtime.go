@@ -54,6 +54,7 @@ type Service struct {
 	tailnetAuthRevision uint64
 	networkProxy        netproxy.Options
 	networkProxyReady   bool
+	networkProxyError   string
 	desktop             *voxl.Manager
 	asr                 *asr.Manager
 	voiceStorageErr     error
@@ -66,6 +67,9 @@ type Service struct {
 	adminHost           AdminHost
 	adminHostMu         sync.RWMutex
 	adminPairings       map[string]adminRelayPairing
+
+	// 递增代次，避免异步代理发现覆盖后续保存的设置。
+	networkProxyRevision uint64
 
 	adminOperationsMu       sync.Mutex
 	adminOperationCalls     map[adminOperationRequestKey]*adminOperationCall
@@ -180,6 +184,9 @@ func openServiceWithStore(store *Store, mode serviceMode) (*Service, error) {
 	if mode == serviceRuntime {
 		s.workers.Add(1)
 		go func() { defer s.workers.Done(); s.Registry.Run(ctx) }()
+		// 未启用系统代理时也保留事件订阅，便于稍后切换模式而无需重建服务。
+		s.workers.Add(1)
+		go s.watchSystemProxy(ctx)
 	}
 	s.workers.Add(1)
 	go func() {

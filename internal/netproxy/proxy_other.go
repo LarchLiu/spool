@@ -1,11 +1,14 @@
-//go:build !darwin
+//go:build !darwin && !windows && !linux
 
 package netproxy
 
 import "context"
 
 func readSystemProxy(context.Context) (systemProxy, error) {
-	// The SDK handles Windows WinHTTP discovery; headless Unix uses the
-	// standard HTTP_PROXY / HTTPS_PROXY / NO_PROXY environment variables.
 	return systemProxy{}, nil
+}
+
+func watchSystemProxy(ctx context.Context, _ chan<- struct{}) error {
+	<-ctx.Done()
+	return nil
 }

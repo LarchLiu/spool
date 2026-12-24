@@ -9,12 +9,13 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/net/http/httpproxy"
 )
 
 func TestPolicySystemFallbackAndEnvironmentPrecedence(t *testing.T) {
-	system := systemProxy{http: "http://system:8889", https: "http://secure:8889", exceptions: []string{"*.internal", "10.*", "172.2*", "192.168.0.0/16"}, excludeSimple: true}
+	system := systemProxy{http: "http://system:8889", https: "http://secure:8889", exceptions: []string{"*.internal", "10.*", "172.2*", "192.168.0.0/16", "2001:db8:0:0:0:0:0:1"}, excludeSimple: true}
 	for _, tc := range []struct {
 		name, target, want string
 		config             httpproxy.Config
@@ -27,7 +28,10 @@ func TestPolicySystemFallbackAndEnvironmentPrecedence(t *testing.T) {
 		{"IP glob", "https://10.20.30.40", "", httpproxy.Config{}},
 		{"partial IP glob", "https://172.20.0.1", "", httpproxy.Config{}},
 		{"CIDR", "https://192.168.12.1", "", httpproxy.Config{}},
+		{"IPv6 literal normalization", "https://[2001:db8::1]", "", httpproxy.Config{}},
 		{"simple host", "https://printer", "", httpproxy.Config{}},
+		{"absolute hostname is not simple", "https://printer.", "http://secure:8889", httpproxy.Config{}},
+
 		{"environment ignores OS exception", "https://api.internal", "http://env:80", httpproxy.Config{HTTPSProxy: "http://env:80"}},
 		{"localhost", "https://localhost:1234", "", httpproxy.Config{HTTPSProxy: "http://env:80"}},
 		{"localhost subdomain", "http://app.localhost", "", httpproxy.Config{}},
@@ -71,6 +75,86 @@ func TestDisabledSystemProxyPreservesEnvironment(t *testing.T) {
 	proxy, err = policy.resolve(target)
 	if err != nil || proxy != nil {
 		t.Fatal(proxy, err)
+	}
+}
+
+func TestWatchSystemProxyJoinsPlatformWatcherOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watchStopped := make(chan struct{})
+	notified := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	watch := func(ctx context.Context, changed chan<- struct{}) error {
+		changed <- struct{}{}
+		<-ctx.Done()
+		close(watchStopped)
+		return nil
+	}
+	go func() {
+		done <- watchSystemProxyWith(ctx, watch, func() { notified <- struct{}{} })
+	}()
+	select {
+	case <-notified:
+	case <-done:
+		t.Fatal("watcher exited before notifying")
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not notify")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not return after cancellation")
+	}
+	select {
+	case <-watchStopped:
+	default:
+		t.Fatal("watcher returned before its platform subscription stopped")
+	}
+}
+
+func TestSystemProxyRefreshActivatesChangesAndPreservesPolicyUntilAvailable(t *testing.T) {
+	refresh := func(ctx context.Context, options Options, readSystem func(context.Context) (systemProxy, error)) (bool, error) {
+		policy, err := prepare(ctx, options, readSystem)
+		if err != nil {
+			return false, err
+		}
+		return ActivateIfChanged(policy), nil
+	}
+	previous := activeProxy.Load()
+	t.Cleanup(func() { Activate(previous) })
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
+		t.Setenv(key, "")
+	}
+	options := Options{Enabled: true, UseSystemProxy: true}
+	target, _ := url.Parse("https://push.example")
+	unavailable := errors.New("system proxy unavailable")
+	if _, err := refresh(context.Background(), options, func(context.Context) (systemProxy, error) {
+		return systemProxy{}, unavailable
+	}); !errors.Is(err, unavailable) {
+		t.Fatalf("refresh error = %v; want %v", err, unavailable)
+	}
+	if _, err := Resolve(target); err != nil {
+		t.Fatalf("failed discovery changed the active policy: %v", err)
+	}
+
+	changed, err := refresh(context.Background(), options, func(context.Context) (systemProxy, error) {
+		return systemProxy{http: "http://127.0.0.1:8889", https: "http://127.0.0.1:8889"}, nil
+	})
+	if err != nil || !changed {
+		t.Fatalf("first healthy refresh changed=%t err=%v", changed, err)
+	}
+	proxy, err := Resolve(target)
+	if err != nil || proxy == nil || proxy.String() != "http://127.0.0.1:8889" {
+		t.Fatalf("proxy = %v, %v; want recovered system proxy", proxy, err)
+	}
+	if changed, err := refresh(context.Background(), options, func(context.Context) (systemProxy, error) {
+		return systemProxy{http: "http://127.0.0.1:8889", https: "http://127.0.0.1:8889"}, nil
+	}); err != nil || changed {
+		t.Fatalf("unchanged refresh changed=%t err=%v", changed, err)
 	}
 }
 
@@ -282,6 +366,8 @@ func TestSystemProxyAddress(t *testing.T) {
 		{"127.0.0.1", "8889", "http://127.0.0.1:8889"}, {"::1", "8080", "http://[::1]:8080"},
 		{"proxy.example", "80", "http://proxy.example:80"}, {"", "80", ""}, {"bad/host", "80", ""},
 		{"host", "0", ""}, {"host", "65536", ""}, {"host", "oops", ""}, {"host:1234", "80", ""},
+		{"[::1]", "8080", "http://[::1]:8080"}, {`bad\host`, "8080", ""}, {"bad%host", "8080", ""},
+		{"[proxy.example]", "8080", ""}, {"[[::1]]", "8080", ""}, {"proxy[example", "8080", ""}, {"proxy\x01example", "8080", ""},
 	} {
 		got, err := systemProxyAddress(tc.host, tc.port)
 		if got != tc.want || (err != nil) != (tc.want == "") {

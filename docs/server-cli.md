@@ -69,7 +69,8 @@ configuration, such as `ProxyCommand` or `ProxyJump`. If that policy cannot be
 loaded, local administration and the local Web service remain available for
 inspection and repair. External HTTP requests and new network-capable tool
 launches fail until a valid policy is applied; loopback HTTP remains available.
-New proxy URLs are validated before saving.
+New proxy URLs are validated before saving. See the
+[系统代理与启动顺序说明](network-proxy.zh-CN.md) for platform support and change notifications.
 Saving an unavailable system-proxy mode keeps it selected and blocks outbound
 requests instead of falling back to direct access.
 

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"spool/internal/netproxy"
 	"spool/internal/tailnet"
@@ -69,6 +71,190 @@ func TestLocalOperationsCanRepairInvalidProxySettings(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSystemProxyWatcherRefreshesAfterProxyStartsAndSettingsChange(t *testing.T) {
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
+		t.Setenv(key, "")
+	}
+	previous, err := netproxy.Prepare(context.Background(), netproxy.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	netproxy.Activate(previous)
+	t.Cleanup(func() { netproxy.Activate(previous) })
+
+	service := &Service{
+		networkProxy:      netproxy.Options{Enabled: true, UseSystemProxy: true},
+		networkProxyReady: true,
+	}
+	service.refreshSystemProxy(context.Background(), func(context.Context, netproxy.Options) (*netproxy.Policy, error) {
+		return nil, fmt.Errorf("temporary system proxy discovery failure")
+	})
+	service.mu.Lock()
+	ready, message := service.networkProxyReady, service.networkProxyError
+	service.mu.Unlock()
+	if !ready || message == "" {
+		t.Fatal("transient discovery failure invalidated the active policy", ready, message)
+	}
+	proxyURL := "http://127.0.0.1:8889"
+	policy, err := netproxy.Prepare(context.Background(), netproxy.Options{Enabled: true, ProxyURL: proxyURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	prepare := func(_ context.Context, options netproxy.Options) (*netproxy.Policy, error) {
+		calls++
+		if options != (netproxy.Options{Enabled: true, UseSystemProxy: true}) {
+			return nil, fmt.Errorf("unexpected proxy mode: %+v", options)
+		}
+		if calls == 1 {
+			return nil, fmt.Errorf("proxy not started")
+		}
+		return policy, nil
+	}
+	watch := func(ctx context.Context, notify func()) error {
+		notify()
+		notify()
+		<-ctx.Done()
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	service.workers.Add(1)
+	go func() {
+		defer service.workers.Done()
+		service.watchSystemProxyWith(ctx, watch, prepare)
+		close(done)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+
+	target, _ := url.Parse("https://push.example")
+	deadline := time.Now().Add(time.Second)
+	for {
+		proxy, err := netproxy.Resolve(target)
+		if err == nil && proxy != nil && proxy.String() == proxyURL {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("watcher did not apply the recovered system proxy", proxy, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	service.mu.Lock()
+	ready, message = service.networkProxyReady, service.networkProxyError
+	service.mu.Unlock()
+	if !ready || message != "" {
+		t.Fatal("watcher did not recover proxy status", ready, message)
+	}
+}
+
+func TestSystemProxyRefreshRejectsUnsupportedConfigurationAndRecovers(t *testing.T) {
+	direct, err := netproxy.Prepare(t.Context(), netproxy.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	netproxy.Activate(direct)
+	t.Cleanup(func() { netproxy.Activate(direct) })
+	service := &Service{networkProxy: netproxy.Options{Enabled: true, UseSystemProxy: true}, networkProxyReady: true}
+	unsupported := fmt.Errorf("%w: PAC is not supported", netproxy.ErrSystemProxyConfig)
+	service.refreshSystemProxy(t.Context(), func(context.Context, netproxy.Options) (*netproxy.Policy, error) { return nil, unsupported })
+	target, _ := url.Parse("https://push.example")
+	if _, err := netproxy.Resolve(target); !errors.Is(err, netproxy.ErrSystemProxyConfig) {
+		t.Fatal("unsupported system mode silently retained direct access", err)
+	}
+	if service.networkProxyReady {
+		t.Fatal("unsupported policy was marked ready")
+	}
+	service.refreshSystemProxy(t.Context(), func(context.Context, netproxy.Options) (*netproxy.Policy, error) { return direct, nil })
+	if proxy, err := netproxy.Resolve(target); err != nil || proxy != nil || !service.networkProxyReady {
+		t.Fatal("watcher did not recover after supported settings returned", proxy, err)
+	}
+}
+
+func TestSystemProxyWatcherOnlyRefreshesForEventsAndActiveSystemMode(t *testing.T) {
+	service := &Service{}
+	events := make(chan struct{})
+	processed := make(chan struct{})
+	prepared := make(chan struct{}, 1)
+	watch := func(ctx context.Context, notify func()) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-events:
+				notify()
+				processed <- struct{}{}
+			}
+		}
+	}
+	prepare := func(context.Context, netproxy.Options) (*netproxy.Policy, error) {
+		prepared <- struct{}{}
+		return nil, fmt.Errorf("temporary discovery failure")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); service.watchSystemProxyWith(ctx, watch, prepare) }()
+	t.Cleanup(func() { cancel(); <-done })
+	for _, options := range []netproxy.Options{{}, {Enabled: true, ProxyURL: "http://custom:8889"}, {Enabled: true, UseSystemProxy: true}, {}} {
+		service.mu.Lock()
+		service.networkProxy = options
+		service.mu.Unlock()
+		events <- struct{}{}
+		<-processed
+		select {
+		case <-prepared:
+			if !options.UseSystemProxy {
+				t.Fatal("inactive system mode performed discovery")
+			}
+		default:
+			if options.UseSystemProxy {
+				t.Fatal("system proxy event was not handled")
+			}
+		}
+	}
+}
+
+func TestSystemProxyWatcherReestablishesFailedSubscription(t *testing.T) {
+	service := &Service{}
+	attempts := 0
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	watch := func(context.Context, func()) error {
+		attempts++
+		if attempts == 1 {
+			return fmt.Errorf("temporary subscription failure")
+		}
+		return nil
+	}
+	service.watchSystemProxyWith(ctx, watch, nil)
+	if attempts != 2 {
+		t.Fatalf("subscription attempts = %d; want 2", attempts)
+	}
+}
+
+func TestSystemProxyRefreshDiscardsStaleSnapshotWithoutHoldingServiceLock(t *testing.T) {
+	service := &Service{networkProxy: netproxy.Options{Enabled: true, UseSystemProxy: true}}
+	started, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		service.refreshSystemProxy(context.Background(), func(context.Context, netproxy.Options) (*netproxy.Policy, error) {
+			close(started)
+			<-resume
+			return nil, fmt.Errorf("stale discovery failure")
+		})
+	}()
+	<-started
+	service.mu.Lock()
+	service.networkProxyRevision++
+	service.networkProxyError = "current status"
+	service.mu.Unlock()
+	close(resume)
+	<-done
+	if service.networkProxyError != "current status" {
+		t.Fatal("stale snapshot replaced current proxy status", service.networkProxyError)
 	}
 }
 

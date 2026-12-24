@@ -15,7 +15,11 @@ func readSystemProxy(ctx context.Context) (systemProxy, error) {
 	if err != nil {
 		return systemProxy{}, fmt.Errorf("read macOS system proxy: %w", err)
 	}
-	return parseMacSystemProxy(string(output))
+	proxy, err := parseMacSystemProxy(string(output))
+	if err != nil {
+		return systemProxy{}, fmt.Errorf("%w: %v", ErrSystemProxyConfig, err)
+	}
+	return proxy, nil
 }
 
 func parseMacSystemProxy(output string) (systemProxy, error) {

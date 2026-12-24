@@ -3,6 +3,7 @@ package netproxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -15,6 +16,9 @@ import (
 
 	"golang.org/x/net/http/httpproxy"
 )
+
+// ErrSystemProxyConfig 表示已成功读取但无法安全执行的系统配置，不是临时读取故障。
+var ErrSystemProxyConfig = errors.New("unsupported or invalid system proxy configuration")
 
 type systemProxy struct {
 	http, https   string
@@ -134,11 +138,10 @@ func newPolicy(config *httpproxy.Config, proxy systemProxy) *Policy {
 		if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip != nil && ip.IsLoopback() {
 			return nil, nil
 		}
-		// macOS exceptions apply only to the macOS fallback, not to an
-		// explicitly configured environment proxy and its own NO_PROXY list.
+		// 系统 bypass 只作用于系统代理回退，不改变显式环境代理及其 NO_PROXY。
 		usesSystem := target.Scheme == "http" && config.HTTPProxy == "" || target.Scheme == "https" && config.HTTPSProxy == ""
 		if usesSystem {
-			if proxy.excludeSimple && !strings.Contains(host, ".") && ip == nil {
+			if proxy.excludeSimple && !strings.Contains(target.Hostname(), ".") && ip == nil {
 				return nil, nil
 			}
 			for _, exception := range proxy.exceptions {
@@ -153,6 +156,9 @@ func newPolicy(config *httpproxy.Config, proxy systemProxy) *Policy {
 
 func matchesException(host, exception string) bool {
 	exception = strings.ToLower(strings.TrimSpace(exception))
+	if expectedIP := net.ParseIP(exception); expectedIP != nil {
+		return expectedIP.Equal(net.ParseIP(host))
+	}
 	if _, block, err := net.ParseCIDR(exception); err == nil {
 		return block.Contains(net.ParseIP(host))
 	}
@@ -168,6 +174,61 @@ func matchesException(host, exception string) bool {
 func Activate(policy *Policy) {
 	activeProxy.Store(policy)
 	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+}
+
+// ActivateIfChanged 仅在策略发生变化时更新，避免重复通知导致空闲连接反复关闭。
+func ActivateIfChanged(policy *Policy) bool {
+	for {
+		current := activeProxy.Load()
+		if current.same(policy) {
+			return false
+		}
+		if activeProxy.CompareAndSwap(current, policy) {
+			http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+			return true
+		}
+	}
+}
+
+// WatchSystemProxy 订阅系统代理变更，并在订阅期间同步调用 notify。
+// 返回前会等待平台监听、子进程和原生回调全部退出。
+func WatchSystemProxy(ctx context.Context, notify func()) error {
+	return watchSystemProxyWith(ctx, watchSystemProxy, notify)
+}
+
+func watchSystemProxyWith(ctx context.Context, watch func(context.Context, chan<- struct{}) error, notify func()) error {
+	if notify == nil {
+		return fmt.Errorf("system proxy notification callback is required")
+	}
+	changed := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- watch(ctx, changed)
+	}()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-ctx.Done():
+			// 必须等待原生监听释放资源后，所属 Service worker 才能退出。
+			return <-done
+		case _, ok := <-changed:
+			if !ok {
+				return <-done
+			}
+			notify()
+		}
+	}
+}
+
+func (p *Policy) same(other *Policy) bool {
+	if p == nil || other == nil || p.config != other.config ||
+		p.system.http != other.system.http || p.system.https != other.system.https ||
+		p.system.excludeSimple != other.system.excludeSimple ||
+		strings.Join(p.system.exceptions, "\x00") != strings.Join(other.system.exceptions, "\x00") {
+		return false
+	}
+	return (p.unavailable == nil) == (other.unavailable == nil)
 }
 
 // Reject keeps local operations available while shared HTTP clients and new
@@ -199,11 +260,25 @@ func Resolve(target *url.URL) (*url.URL, error) {
 
 func systemProxyAddress(host, port string) (string, error) {
 	number, err := strconv.Atoi(port)
-	if err != nil || number < 1 || number > 65535 || host == "" || strings.ContainsAny(host, " \t\r\n/@?#") {
+	if err != nil || number < 1 || number > 65535 || host == "" || strings.ContainsAny(host, " \t\r\n/@?#\\%") {
 		return "", fmt.Errorf("invalid system proxy host or port")
 	}
-	if strings.Contains(host, ":") && net.ParseIP(strings.Trim(host, "[]")) == nil {
+	if strings.ContainsAny(host, "[]") {
+		if !strings.HasPrefix(host, "[") || !strings.HasSuffix(host, "]") {
+			return "", fmt.Errorf("invalid system proxy host or port")
+		}
+		host = host[1 : len(host)-1]
+		if !strings.Contains(host, ":") || net.ParseIP(host) == nil {
+			return "", fmt.Errorf("invalid system proxy host or port")
+		}
+	}
+	if strings.Contains(host, ":") && net.ParseIP(host) == nil {
 		return "", fmt.Errorf("invalid system proxy host or port")
 	}
-	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), port), nil
+	address := "http://" + net.JoinHostPort(host, port)
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Hostname() != host || parsed.Port() != port {
+		return "", fmt.Errorf("invalid system proxy host or port")
+	}
+	return address, nil
 }
