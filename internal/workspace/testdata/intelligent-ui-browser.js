@@ -97,8 +97,10 @@
       () => document.querySelector(".iui-block-streaming"),
     );
     report.streamingBlock2PlaceholderVisible = Boolean(streamingPlaceholder);
-    report.noNativeSelect = document.querySelectorAll(".iui-root select").length === 0;
-    report.noLocalOnlyFooter = document.querySelectorAll(".iui-block-footer").length === 0;
+    report.noNativeSelect =
+      document.querySelectorAll(".iui-root select").length === 0 &&
+      document.querySelectorAll(".iui-select-source").length === 0;
+    report.noLocalOnlyFooter = document.querySelectorAll(".iui-block-footer, .iui-block-local-only").length === 0;
     report.steps.push("verified-streaming-phase");
 
     // 4. Interact with Block 1 WHILE STILL STREAMING:

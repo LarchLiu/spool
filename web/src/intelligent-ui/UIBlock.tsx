@@ -21,6 +21,8 @@ export type UIBlockProps = {
   source: string;
   /** 已验证的原始 Markdown 围栏，用于识别闭围栏逐字符到达。 */
   sourceIdentity?: string;
+  /** 可信宿主来源标签，供控件的无障碍描述引用。 */
+  sourceLabelId?: string;
   blockIndex: number;
   closedState: FenceCloseState;
   showSource: boolean;
@@ -38,6 +40,7 @@ export type UIBlockProps = {
 export function UIBlock({
   source,
   sourceIdentity,
+  sourceLabelId,
   blockIndex,
   closedState,
   showSource,
@@ -480,6 +483,7 @@ export function UIBlock({
           rejectedEventSeqs: snapshot.rejectedEventSeqs,
           runtimeEpoch: snapshot.runtimeEpoch,
           locale: config.locale,
+          sourceLabelId,
         })}
       </div>
     </div>

@@ -49,7 +49,7 @@ test("新答复只执行当前模型答复中的组件，历史正文保持源�
       parts: [old, boundary, current], t, running: true, summary: null,
       intelligentUI: { scopeId: "new-answer", allowEOFClose: false },
     }));
-    assert.equal((html.match(/iui-block-local-only/g) ?? []).length, 1);
+    assert.equal((html.match(/iui-block-header/g) ?? []).length, 1);
     assert.equal((html.match(/iui-block-loading/g) ?? []).length, 1);
   }
 });
@@ -70,7 +70,7 @@ test("模型流式正文使用完整逻辑 Markdown，commentary 和未知来源
     intelligentUI: { scopeId: "live-answer", allowEOFClose: false },
   }));
   assert.equal((html.match(/iui-block-loading/g) ?? []).length, 1);
-  assert.equal((html.match(/iui-block-local-only/g) ?? []).length, 1);
+  assert.equal((html.match(/iui-block-header/g) ?? []).length, 1);
   assert.match(html, /data-response-state="streaming"/);
   const unknown = { ...chunks[0], text_origin: undefined };
   assert.equal(turnPresentation([unknown], true, true).answer, "");
@@ -107,7 +107,7 @@ test("truncated model answers remain readable but never gain execution eligibili
     parts: [part], t, running: false, summary: null,
     intelligentUI: { scopeId: "clipped", allowEOFClose: true },
   }));
-  assert.doesNotMatch(html, /iui-block-local-only|iui-block-loading/);
+  assert.doesNotMatch(html, /iui-block-header|iui-block-loading/);
 });
 
 test("native command tasks display progress and terminal state before their report", () => {

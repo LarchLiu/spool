@@ -465,6 +465,7 @@ test("Host component renderer renders the original primitives and enforces Table
   assert.match(html, /Beta/);
   assert.doesNotMatch(html, /<select\b/, "Select uses CustomSelect instead of native <select>");
   assert.match(html, /aria-haspopup="listbox"/, "CustomSelect trigger renders listbox popup trigger");
+  assert.doesNotMatch(html, /iui-select-source/, "CustomSelect does not render inline source header");
   assert.match(html, /data-option-count="50"/, "Select capped at 50 options");
   assert.match(html, />Plan 0</, "CustomSelect displays active option label");
   assert.equal((html.match(/<th[\s>]/g) ?? []).length, 12, "Table capped at 12 columns");

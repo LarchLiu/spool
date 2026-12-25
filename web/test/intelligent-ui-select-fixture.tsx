@@ -14,7 +14,7 @@ const locale: Locale =
 const sourceKind = params.get("source") === "doc" ? "doc" : "ai";
 const prefix =
   "Same deployment destination with a deliberately long shared prefix / ".repeat(
-    3,
+    params.get("case") === "oversized" ? 20 : 3,
   );
 const options = [
   { value: "alpha", label: `${prefix}ALPHA` },
@@ -27,7 +27,19 @@ const options = [
   })),
   { value: "zulu", label: "Zulu destination" },
 ];
-const source = `export default function App() {
+const source = params.get("case") === "replacement"
+  ? `export default function App() {
+      const [replaced, setReplaced] = useValue("replaced", false);
+      const [value, setValue] = useValue("value", "First");
+      const [updates, setUpdates] = useValue("updates", 0);
+      return <Stack>
+        <Select label="Destination" value={value} options={replaced ? ["Replacement one", "Replacement two"] : ["First", "Second", "Third"]} onChange={setValue} />
+        <Button label="Replace options" onClick={() => setReplaced(true)} />
+        <Button label={"Unrelated update " + updates} onClick={() => setUpdates(updates + 1)} />
+        <Text>{"Selected: " + value}</Text>
+      </Stack>;
+    }`
+  : `export default function App() {
   const [value, setValue] = useValue("value", "alpha");
   const [changes, setChanges] = useValue("changes", 0);
   return <Stack>

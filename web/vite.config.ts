@@ -6,6 +6,17 @@ export default defineConfig({
   worker: {
     format: "es",
   },
+  // 预构建 Worker 依赖，避免开发模式下首次渲染交互组件触发整页刷新。
+  optimizeDeps: {
+    include: [
+      "quickjs-emscripten-core",
+      "@jitl/quickjs-wasmfile-release-sync",
+      "sucrase",
+      "sucrase/dist/esm/parser/index.js",
+      "sucrase/dist/esm/parser/tokenizer/types.js",
+      "@lezer/javascript",
+    ],
+  },
   server: {
     port: 9981,
     strictPort: true,

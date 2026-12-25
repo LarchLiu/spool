@@ -9,7 +9,7 @@ import { createTestViteServer } from "./vite-fixture.mjs";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
 
 const chrome = process.env.CHROME_BIN;
-const localOnlyKey =
+const localOnlyText =
   "Inputs and actions stay local. They are not sent to AI or external services.";
 
 const wikiHarness = `
@@ -30,7 +30,7 @@ window.wikiLifecycle={show,leave(){root.render(null)},revision(value){revision=v
 show();
 `;
 
-test("交互组件来源与本地处理说明由宿主渲染，文档和 AI 来源保持独立", () => {
+test("交互组件来源由宿主渲染且不含本地处理提示，文档和 AI 来源保持独立", () => {
   for (const locale of ["en", "zh-CN", "ja"]) {
     const t = translator(locale);
     for (const sourceKind of ["ai", "doc"]) {
@@ -63,7 +63,8 @@ test("交互组件来源与本地处理说明由宿主渲染，文档和 AI 来�
           ),
         ),
       );
-      assert.ok(header.includes(t(localOnlyKey)));
+      assert.ok(!header.includes(t(localOnlyText)));
+      assert.ok(!html.includes("iui-block-local-only"));
       assert.ok(!header.includes("Untrusted title"));
       assert.ok(html.includes('aria-label="' + t("Source") + '"'));
     }
@@ -306,7 +307,7 @@ test(
       2,
     );
 
-    // 来源和本地说明在常驻宿主标题栏，源码模式及流式占位期间仍可读。
+    // 来源标识在常驻宿主标题栏，源码模式及流式占位期间仍可读，且不再显示本地处理提示。
     await page.setViewportSize({ width: 360, height: 720 });
     for (const sourceKind of ["ai", "doc"]) {
       await page.evaluate(
@@ -319,38 +320,23 @@ test(
           sourceKind === "doc" ? "交互组件 · 文档内容" : "交互组件 · AI 生成",
         ),
       );
-      assert.ok(
+      assert.equal(
         (await header.innerText()).includes(
           "输入与操作仅在本地处理，不会发送给 AI 或调用外部服务。",
         ),
+        false,
       );
       assert.equal(
         await header.getByText("Guest title", { exact: true }).count(),
         0,
       );
-      assert.equal(
-        await header.evaluate((element) => {
-          const notice = element.querySelector(".iui-block-local-only");
-          const outer = element.getBoundingClientRect();
-          const inner = notice.getBoundingClientRect();
-          return (
-            inner.left >= outer.left &&
-            inner.right <= outer.right &&
-            inner.bottom <= outer.bottom &&
-            inner.width > 0
-          );
-        }),
-        true,
-      );
+      assert.equal(await page.locator(".iui-block-local-only").count(), 0);
       await page.getByRole("button", { name: "源码", exact: true }).click();
       await page
         .locator("pre")
         .getByText(/Guest title/)
         .waitFor();
-      assert.equal(
-        await page.locator(".iui-block-local-only").isVisible(),
-        true,
-      );
+      assert.equal(await page.locator(".iui-block-local-only").count(), 0);
       await page.getByRole("button", { name: "预览", exact: true }).click();
     }
     // 成功渲染诊断可在源码模式阅读；不显示key/初值/用户值，切换不创建guest。

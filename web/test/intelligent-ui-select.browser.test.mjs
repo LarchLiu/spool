@@ -34,15 +34,16 @@ async function focused(locator, requireVisible = true) {
 async function fullLabel(locator, label) {
   assert.equal(await locator.textContent(), label);
   const layout = await locator.evaluate((el) => {
+    const target = el.querySelector("span") ?? el;
     const range = document.createRange();
-    range.selectNodeContents(el);
-    const box = el.getBoundingClientRect();
+    range.selectNodeContents(target);
+    const box = target.getBoundingClientRect();
     const rects = [...range.getClientRects()];
     return {
       lines: new Set(rects.map((rect) => Math.round(rect.top))).size,
       fits:
-        el.scrollWidth <= el.clientWidth + 1 &&
-        el.scrollHeight <= el.clientHeight + 1 &&
+        target.scrollWidth <= target.clientWidth + 1 &&
+        target.scrollHeight <= target.clientHeight + 1 &&
         rects.every(
           (rect) =>
             rect.left >= box.left &&
@@ -58,7 +59,7 @@ async function fullLabel(locator, label) {
   );
 }
 
-async function constrained(page, headerBefore, source) {
+async function constrained(page, headerBefore) {
   const geometry = await page.evaluate(() => {
     const header = document.querySelector(".iui-block-header");
     const field = document.querySelector(".iui-select-field");
@@ -82,11 +83,23 @@ async function constrained(page, headerBefore, source) {
       local: field.contains(menu) && !!menu.closest(".iui-root"),
       topLayer: document.querySelectorAll("[popover], .custom-select-menu")
         .length,
+      sourceHints: menu.querySelectorAll(".iui-select-source").length,
       height: list.clientHeight,
       scrolls: list.scrollHeight > list.clientHeight,
       fits:
         menu.scrollWidth <= menu.clientWidth + 1 &&
         list.scrollWidth <= list.clientWidth + 1,
+      listSpacing: (() => {
+        const listStyle = getComputedStyle(list);
+        const itemStyle = getComputedStyle(list.querySelector("li"));
+        return {
+          paddingLeft: listStyle.paddingLeft,
+          marginTop: listStyle.marginTop,
+          marginBottom: listStyle.marginBottom,
+          itemMarginTop: itemStyle.marginTop,
+          itemMarginBottom: itemStyle.marginBottom,
+        };
+      })(),
       pageOverflow:
         document.documentElement.scrollWidth -
         document.documentElement.clientWidth,
@@ -108,6 +121,11 @@ async function constrained(page, headerBefore, source) {
     0,
     "Sandbox selects must not use portal/popover/native menus",
   );
+  assert.equal(
+    geometry.sourceHints,
+    0,
+    "Select dropdown must not repeat host provenance hint",
+  );
   assert.ok(
     geometry.menu.top >= geometry.trigger.bottom &&
       geometry.menu.top >= geometry.header.bottom,
@@ -118,13 +136,19 @@ async function constrained(page, headerBefore, source) {
       geometry.menu.bottom <= geometry.card.bottom,
   );
   assert.ok(geometry.scrolls && geometry.height <= 256 && geometry.fits);
+  assert.deepEqual(geometry.listSpacing, {
+    paddingLeft: "4px",
+    marginTop: "0px",
+    marginBottom: "0px",
+    itemMarginTop: "0px",
+    itemMarginBottom: "0px",
+  });
   assert.equal(geometry.pageOverflow, 0);
   const list = page.getByRole("listbox", { name: "Destination", exact: true });
   assert.equal(
     await list.getAttribute("aria-describedby"),
-    await page.locator(".iui-select-source").getAttribute("id"),
+    await page.locator(".iui-block-header .markdown-code-language").getAttribute("id"),
   );
-  assert.equal(await page.locator(".iui-select-source").innerText(), source);
 }
 
 async function badgeContrast(page) {
@@ -199,7 +223,7 @@ async function badgeContrast(page) {
 }
 
 test(
-  "UISelect confines attributed options, wraps full labels and supports keyboard selection; Badge text stays readable",
+  "UISelect confines custom options without inline provenance hint, wraps full labels and supports keyboard selection; Badge text stays readable",
   { skip: !chrome, timeout: 120000 },
   async (t) => {
     requireRunTemp();
@@ -301,7 +325,7 @@ test(
         const first = page.getByRole("option", { name: alpha, exact: true });
         const second = page.getByRole("option", { name: beta, exact: true });
         await focused(first);
-        await constrained(page, header, "Interactive component · AI generated");
+        await constrained(page, header);
         await fullLabel(first, alpha);
         await fullLabel(second, beta);
         await fullLabel(
@@ -387,7 +411,7 @@ test(
       }
     }
 
-    // 来源标记由宿主提供并本地化，区分 AI 输出和 Wiki 文档。
+    // 宿主标题栏继续区分来源并本地化，但下拉菜单内不重复展示来源提示。
     for (const [locale, source, expected] of [
       ["en", "doc", "Interactive component · Document"],
       ["zh-CN", "ai", "交互组件 · AI 生成"],
@@ -399,19 +423,62 @@ test(
       await page
         .getByRole("button", { name: "Destination", exact: true })
         .click();
+      assert.equal(await page.locator(".iui-select-source").count(), 0);
+      const sourceLabel = page.locator(".iui-block-header .markdown-code-language");
+      const sourceId = await sourceLabel.getAttribute("id");
+      assert.ok(sourceId);
       assert.equal(
-        await page.locator(".iui-select-source").innerText(),
-        expected,
+        await page.getByRole("listbox").getAttribute("aria-describedby"),
+        sourceId,
       );
+      assert.equal(await sourceLabel.innerText(), expected);
       const description = await page
-        .getByRole("listbox")
+        .getByRole("button", { name: "Destination", exact: true })
         .getAttribute("aria-describedby");
-      assert.equal(
-        await page.locator(`[id="${description}"]`).innerText(),
-        expected,
+      assert.ok(description.split(/\s+/).includes(sourceId));
+      assert.ok(
+        (await page.locator(".iui-block-header").innerText()).includes(expected),
       );
       await page.keyboard.press("Escape");
     }
+    // 超高选项先展示标签开头，不能为了露出底部把开头滚走。
+    await page.setViewportSize({ width: 320, height: 1000 });
+    await page.goto(`${url}?case=oversized`);
+    const longTrigger = page.getByRole("button", { name: "Destination", exact: true });
+    await longTrigger.waitFor();
+    await longTrigger.focus();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.getByRole("listbox").evaluate((list) => {
+      const option = list.querySelector('[role="option"][aria-selected="true"]');
+      const label = option.querySelector("span");
+      const listBox = list.getBoundingClientRect();
+      const labelBox = label.getBoundingClientRect();
+      return option.getBoundingClientRect().height > list.clientHeight &&
+        labelBox.top >= listBox.top && labelBox.top < listBox.bottom;
+    }), true);
+    await page.keyboard.press("Escape");
+
+    // 真实共享状态替换掉聚焦项后，键盘仍能继续操作；无关重绘不抢焦点。
+    await page.goto(`${url}?case=replacement`);
+    const replacementTrigger = page.getByRole("button", { name: "Destination", exact: true });
+    await replacementTrigger.waitFor();
+    await replacementTrigger.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await focused(page.getByRole("option", { name: "Second", exact: true }));
+    await page.getByRole("button", { name: "Unrelated update 0", exact: true })
+      .evaluate((button) => button.click());
+    await page.getByRole("button", { name: "Unrelated update 1", exact: true }).waitFor();
+    await focused(page.getByRole("option", { name: "Second", exact: true }));
+    await page.getByRole("button", { name: "Replace options", exact: true })
+      .evaluate((button) => button.click());
+    const replacement = page.getByRole("option", { name: "Replacement one", exact: true });
+    await replacement.waitFor();
+    await focused(replacement);
+    await page.keyboard.press("ArrowDown");
+    await focused(page.getByRole("option", { name: "Replacement two", exact: true }));
+    await page.keyboard.press("Enter");
+    await page.getByText("Selected: Replacement two", { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   },
 );

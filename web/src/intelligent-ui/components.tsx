@@ -1,5 +1,4 @@
 import {
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -17,7 +16,6 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { BarChart, LineChart, PieChart, type ChartProps } from "./charts.js";
-import { IntelligentUIContext } from "./context.js";
 import {
   HANDLER_MARKER,
   QUOTAS,
@@ -54,6 +52,7 @@ type RenderCtx = {
   rejectedEventSeqs?: readonly number[];
   runtimeEpoch?: number;
   locale: Locale;
+  sourceLabelId?: string;
 };
 
 type Tone = "default" | "info" | "success" | "warning" | "danger";
@@ -487,6 +486,7 @@ function UISelect({
   disabled,
   handlerId,
   dispatch,
+  sourceLabelId,
 }: {
   label: string;
   value: string;
@@ -494,14 +494,14 @@ function UISelect({
   disabled: boolean;
   handlerId: string | null;
   dispatch: DispatchEventFn;
+  sourceLabelId?: string;
 }) {
-  const config = useContext(IntelligentUIContext);
-  const t = translator(config.locale);
   const label = selectionLabel || "Select";
   const id = useId();
   const field = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const focusedOption = useRef<HTMLButtonElement | null>(null);
   const initial = useRef("selected");
   const search = useRef({ text: "", time: 0 });
   const [open, setOpen] = useState(false);
@@ -518,8 +518,11 @@ function UISelect({
     // 仅滚动受限列表，不滚动宿主标题或祖先面板。
     const optionBox = option.getBoundingClientRect();
     const listBox = list.current.getBoundingClientRect();
-    if (optionBox.top < listBox.top)
-      list.current.scrollTop -= listBox.top - optionBox.top;
+    if (
+      optionBox.top < listBox.top ||
+      optionBox.height > list.current.clientHeight
+    )
+      list.current.scrollTop += optionBox.top - listBox.top;
     else if (optionBox.bottom > listBox.bottom)
       list.current.scrollTop += optionBox.bottom - listBox.bottom;
   };
@@ -529,7 +532,15 @@ function UISelect({
   };
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || disabledControl) {
+      focusedOption.current = null;
+      return;
+    }
+    // 保留仍在列表内的焦点，只在首次打开或聚焦项被移除时恢复。
+    if (list.current?.contains(document.activeElement)) return;
+    const previous = focusedOption.current;
+    if (previous?.isConnected) return;
+    if (previous && document.activeElement !== document.body) return;
     const available = availableOptions();
     focusOption(
       initial.current === "last"
@@ -538,7 +549,7 @@ function UISelect({
             (option) => option.getAttribute("aria-selected") === "true",
           ) || available[0],
     );
-  }, [open]);
+  }, [open, disabledControl, options]);
 
   useEffect(() => {
     if (disabledControl) setOpen(false);
@@ -631,7 +642,7 @@ function UISelect({
         type="button"
         className="iui-select-trigger"
         aria-label={label}
-        aria-describedby={`${id}-value`}
+        aria-describedby={[`${id}-value`, sourceLabelId].filter(Boolean).join(" ")}
         aria-haspopup="listbox"
         aria-expanded={open && !disabledControl}
         aria-controls={open && !disabledControl ? id : undefined}
@@ -661,21 +672,19 @@ function UISelect({
         // 不可信标签必须留在组件正常文档流内、可信来源标题之下，
         // 不能通过 portal、popover 或定位浮层越界。
         <div className="iui-select-menu">
-          <div id={`${id}-source`} className="iui-select-source">
-            {t(
-              config.sourceKind === "doc"
-                ? "Interactive component · Document"
-                : "Interactive component · AI generated",
-            )}
-          </div>
           <ul
             ref={list}
             id={id}
             role="listbox"
             aria-label={label}
-            aria-describedby={`${id}-source`}
+            aria-describedby={sourceLabelId}
             className="iui-select-options"
             onKeyDown={navigate}
+            onFocus={(event) => {
+              const target = event.target as HTMLElement;
+              if (target.matches('[role="option"]'))
+                focusedOption.current = target as HTMLButtonElement;
+            }}
           >
             {options.map((option, index) => (
               <li key={`${index}:${option.value}`} role="none">
@@ -691,7 +700,10 @@ function UISelect({
                       dispatch(handlerId, [option.value]);
                   }}
                 >
-                  {option.label}
+                  <span>{option.label}</span>
+                  {option.value === value && (
+                    <Check size={14} aria-hidden="true" />
+                  )}
                 </button>
               </li>
             ))}
@@ -1315,6 +1327,7 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
           disabled={asBoolean(p.disabled, false)}
           handlerId={getHandlerId(p, "onChange")}
           dispatch={ctx.dispatch}
+          sourceLabelId={ctx.sourceLabelId}
         />
       );
     }

@@ -34,15 +34,6 @@
 
 .markdown-code-header.iui-block-header {
   color: color-mix(in srgb, var(--text) 40%, var(--muted));
-  flex-wrap: wrap;
-}
-
-.iui-block-local-only {
-  flex-basis: 100%;
-  padding-bottom: 7px;
-  color: color-mix(in srgb, var(--text) 40%, var(--muted));
-  font-size: 12px;
-  overflow-wrap: anywhere;
 }
 
 .iui-block-fallback {

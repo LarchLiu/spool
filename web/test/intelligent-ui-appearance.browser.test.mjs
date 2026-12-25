@@ -76,7 +76,7 @@ async function readable(page) {
       }, 0);
     return [
       ...document.querySelectorAll(
-        ".iui-label, .iui-card-title, .iui-card-subtitle, .iui-badge, .iui-button-primary, .iui-block-local-only, .iui-block-notice-error",
+        ".iui-label, .iui-card-title, .iui-card-subtitle, .iui-badge, .iui-button-primary, .iui-block-notice-error",
       ),
     ].flatMap((el) => {
       const ratio = Math.min(

@@ -3,6 +3,7 @@ import {
   memo,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type ComponentPropsWithoutRef,
@@ -41,6 +42,7 @@ import {
   type FenceCloseState,
 } from "./intelligent-ui/remark-intelligent-ui.js";
 import {
+  DEFAULT_INTELLIGENT_UI_CONFIG,
   IntelligentUIContext,
   type IntelligentUIConfig,
 } from "./intelligent-ui/context.js";
@@ -54,7 +56,6 @@ type CodeTranslator = (
     | "Could not copy code"
     | "Interactive component · AI generated"
     | "Interactive component · Document"
-    | "Inputs and actions stay local. They are not sent to AI or external services."
     | MermaidAction,
 ) => string;
 const defaultTranslator: CodeTranslator = (key) => key;
@@ -113,6 +114,7 @@ function MarkdownCodeBlock({
   const language = languageClass ? String(languageClass).slice(9) : "";
   const mermaid = language.toLowerCase() === "mermaid";
   const uiConfig = useContext(IntelligentUIContext);
+  const sourceLabelId = useId();
   const codeProps =
     code?.type === "element"
       ? (code.properties as Record<string, unknown>)
@@ -217,7 +219,11 @@ function MarkdownCodeBlock({
         ) : (
           <CodeXml size={14} aria-hidden="true" />
         )}
-        <span className="markdown-code-language" title={label}>
+        <span
+          id={isIntelligentUI ? sourceLabelId : undefined}
+          className="markdown-code-language"
+          title={label}
+        >
           {label}
         </span>
         {isIntelligentUI && (
@@ -290,13 +296,6 @@ function MarkdownCodeBlock({
         <span className="message-copy-status" role="status">
           {state !== "idle" ? copyLabel : ""}
         </span>
-        {isIntelligentUI && (
-          <span className="iui-block-local-only">
-            {t(
-              "Inputs and actions stay local. They are not sent to AI or external services.",
-            )}
-          </span>
-        )}
       </div>
       {mermaid && text ? (
         <MermaidDiagram source={text} showSource={showSource}>
@@ -310,6 +309,7 @@ function MarkdownCodeBlock({
         <UIBlock
           source={text}
           sourceIdentity={sourceIdentity}
+          sourceLabelId={sourceLabelId}
           blockIndex={uiIndex}
           closedState={uiClosed}
           showSource={showSource}
@@ -533,13 +533,11 @@ export const MarkdownMessage = memo(function MarkdownMessage({
       <RenderBoundary
         fallback={<pre className="markdown-fallback">{children}</pre>}
       >
-        {intelligentUI ? (
-          <IntelligentUIContext.Provider value={intelligentUI}>
-            {markdown}
-          </IntelligentUIContext.Provider>
-        ) : (
-          markdown
-        )}
+        <IntelligentUIContext.Provider
+          value={intelligentUI ?? DEFAULT_INTELLIGENT_UI_CONFIG}
+        >
+          {markdown}
+        </IntelligentUIContext.Provider>
       </RenderBoundary>
     </div>
   );

@@ -490,6 +490,10 @@
   flex-shrink: 0;
 }
 
+.iui-select-trigger:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
 .iui-select-trigger:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -499,21 +503,23 @@
 .iui-select-menu {
   min-width: 0;
   max-width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 9px;
+  margin-top: 2px;
+  border: 1px solid var(--border-strong, var(--line));
+  border-radius: 10px;
   overflow: hidden;
   background: var(--elevated, var(--surface));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
 }
 
-.iui-select-source {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line);
-  color: var(--iui-muted, var(--muted));
-  font-size: 12px;
-  overflow-wrap: anywhere;
+:root[data-theme="dark"] .iui-select-menu {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
 }
 
-.iui-select-options {
+/* 覆盖宿主 .markdown 的列表缩进与外边距，避免下拉选项左侧和上下出现多余空白。 */
+.iui-root .iui-select-menu .iui-select-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin: 0;
   padding: 4px;
   max-height: min(256px, 40vh);
@@ -522,28 +528,54 @@
   list-style: none;
 }
 
+.iui-root .iui-select-menu .iui-select-options > li {
+  margin: 0;
+  padding: 0;
+}
+
 .iui-select-options [role="option"] {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
+  min-height: 34px;
   box-sizing: border-box;
   border: 0;
-  border-radius: 5px;
-  padding: 8px;
+  border-radius: 6px;
+  padding: 7px 10px;
   background: transparent;
   color: var(--text);
   font: inherit;
   font-size: 13px;
   line-height: 1.4;
   text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.iui-select-options [role="option"][aria-selected="true"],
-.iui-select-options [role="option"]:hover,
+.iui-select-options [role="option"] > span {
+  min-width: 0;
+  flex: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.iui-select-options [role="option"] > svg {
+  flex-shrink: 0;
+  color: var(--text);
+}
+
+.iui-select-options [role="option"][aria-selected="true"] {
+  background: var(--control-hover, var(--hover));
+  font-weight: 500;
+}
+
+.iui-select-options [role="option"]:hover:not([aria-selected="true"]) {
+  background: color-mix(in srgb, var(--control-hover, var(--hover)) 55%, transparent);
+}
+
 .iui-select-options [role="option"]:focus-visible {
-  background: var(--hover);
+  background: var(--control-hover, var(--hover));
 }
 
 /* 选择控件使用受控语义按钮，不依赖系统 checkbox/radio/switch 外观。 */
