@@ -123,7 +123,7 @@ function scopeTotalBytes(values: Map<string, JsonValue>): number {
  * all internal runtime state (`__handlers`, `__handlerSeq`, `__component`, etc.)
  * completely hidden from guest global scope.
  */
-const GUEST_PRELUDE = `
+export const GUEST_PRELUDE = `
 (function (__hostReadValue, __hostWriteValue, __hostResourceLimit, __candidateId) {
   "use strict";
   const __ObjectCreate = Object.create;

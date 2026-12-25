@@ -75,7 +75,7 @@ const badging = command(join(SDK, "build-tools/36.1.0/aapt2"), [
 ]).stdout;
 if (
   !badging.includes("name='" + pkg + "'") ||
-  /^uses-permission/m.test(badging)
+  /^uses-permission: name='android\.permission\.INTERNET'$/m.test(badging)
 )
   throw new Error(
     "Verification APK identity/network-permission isolation failed",

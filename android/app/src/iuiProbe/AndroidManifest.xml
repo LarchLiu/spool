@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 仅在 -PspoolIUIProbe=true 的 nativeVerify 构建中合并。 -->
+    <application>
+        <service android:name=".NativeIUIProbeService" android:exported="false" android:isolatedProcess="true" android:process=":iui_probe" />
+        <activity android:name=".NativeIUIProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
+    </application>
+</manifest>

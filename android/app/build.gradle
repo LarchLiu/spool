@@ -2,6 +2,9 @@ plugins {
     id 'com.android.application'
 }
 
+// 仅显式启用时将 IUI 原型接入 nativeVerify；普通验证和正式构建不包含它。
+def iuiProbeEnabled = providers.gradleProperty('spoolIUIProbe').map { it == 'true' }.getOrElse(false)
+
 def desktopVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../mygo.json')).version
 def releaseTag = System.getenv('RELEASE_TAG')
 if (releaseTag && !releaseTag.startsWith('v')) {
@@ -80,7 +83,12 @@ android {
     sourceSets.main.jniLibs.srcDir '../../build/android/syntax/jni'
     sourceSets.main.assets.srcDir '../../build/android/mermaid/assets'
     sourceSets.test.resources.srcDir '../../internal/avatar/testdata'
-    sourceSets.nativeVerify.assets.srcDir '../../build/android/native-verify/assets'
+    sourceSets.nativeVerify.assets.srcDir '../../build/android/native-verify/filtered-assets'
+    if (iuiProbeEnabled) {
+        sourceSets.nativeVerify.java.srcDir 'src/iuiProbe/java'
+        sourceSets.nativeVerify.assets.srcDir '../../build/android/iui-probe/assets'
+        sourceSets.nativeVerify.jniLibs.srcDir '../../build/android/iui-probe/jni'
+    }
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
@@ -101,6 +109,11 @@ android {
 }
 
 androidComponents {
+    onVariants(selector().withBuildType('nativeVerify')) { variant ->
+        if (iuiProbeEnabled) {
+            variant.sources.manifests.addStaticManifestFile('src/iuiProbe/AndroidManifest.xml')
+        }
+    }
     onVariants(selector().all()) { variant ->
         // Direct APK downloads benefit from compressing the large Go library.
         // The installer extracts it before loading; App Bundle delivery can
@@ -118,6 +131,12 @@ def nativeVerifyFixtures = tasks.register('prepareNativeVerifyFixtures', Copy) {
     from('../../internal/avatar/testdata') { include 'web-fixtures.json' }
     into '../../build/android/native-verify/assets'
 }
+// 使用独立过滤目录，既保留原有夹具，又隔离此前共享目录中的 IUI 旧产物。
+def nativeVerifyAssets = tasks.register('prepareNativeVerifyAssets', Sync) {
+    dependsOn nativeVerifyFixtures
+    from('../../build/android/native-verify/assets') { exclude 'iui/**' }
+    into '../../build/android/native-verify/filtered-assets'
+}
 def mermaidAssets = tasks.register('prepareMermaidAssets', Exec) {
     workingDir rootProject.file('..')
     commandLine 'bun', 'android/tools/build-mermaid.mjs'
@@ -127,7 +146,24 @@ def mermaidAssets = tasks.register('prepareMermaidAssets', Exec) {
     outputs.dir rootProject.file('../build/android/mermaid/assets')
 }
 tasks.named('preBuild').configure { dependsOn mermaidAssets }
-tasks.matching { it.name == 'preNativeVerifyBuild' }.configureEach { dependsOn nativeVerifyFixtures }
+tasks.matching { it.name == 'preNativeVerifyBuild' }.configureEach { dependsOn nativeVerifyAssets }
+if (iuiProbeEnabled) {
+    def iuiProbeAssets = tasks.register('prepareIUIProbeAssets', Exec) {
+        workingDir rootProject.file('..')
+        commandLine 'bun', 'android/tools/build-iui-probe.mjs'
+        inputs.files rootProject.file('tools/build-iui-probe.mjs'), rootProject.file('tools/iui-probe-compiler.ts'),
+            rootProject.file('../web/src/intelligent-ui/sandbox-core.ts'), rootProject.file('../web/src/intelligent-ui/stream-prefix.ts'),
+            rootProject.file('../web/src/intelligent-ui/transpiler.ts'), rootProject.file('../web/src/intelligent-ui/protocol.ts'), rootProject.file('../web/bun.lock')
+        outputs.dir rootProject.file('../build/android/iui-probe/assets/iui')
+    }
+    def iuiProbeNative = tasks.register('buildIUIProbeNative', Exec) {
+        workingDir rootProject.file('..')
+        commandLine 'bun', 'android/tools/build-iui-probe-native.mjs'
+        inputs.files rootProject.file('tools/build-iui-probe-native.mjs'), rootProject.file('app/src/iuiProbe/cpp/iui-probe.c')
+        outputs.file rootProject.file('../build/android/iui-probe/jni/arm64-v8a/libspool-iui-probe.so')
+    }
+    tasks.matching { it.name == 'preNativeVerifyBuild' }.configureEach { dependsOn iuiProbeAssets, iuiProbeNative }
+}
 
 // The standalone host-Java check compiles generated Go bindings itself. Reuse
 // Gradle's external app dependencies without building an Android AAR or APK.
