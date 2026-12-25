@@ -12,6 +12,7 @@ import {
   CircleAlert,
   CircleCheck,
   ChevronDown,
+  Check,
   Info,
   TriangleAlert,
 } from "lucide-react";
@@ -21,10 +22,21 @@ import {
   HANDLER_MARKER,
   QUOTAS,
   isHandlerRef,
+  normalizeRadioOptions,
+  type RadioOption,
   type JsonValue,
   type VElement,
   type VNode,
 } from "./protocol.js";
+import {
+  boundedInteger,
+  clampNumber,
+  normalizeCheckedValues,
+  numberBounds,
+  parseNumberDraft,
+  stepNumber,
+  textareaLimit,
+} from "./form-values.js";
 import type { Locale } from "../preferences.js";
 import { translator } from "../i18n.js";
 
@@ -275,13 +287,14 @@ function UISlider({
   );
 }
 
-/**
- * Single-line Input with IME composition protection and ackSeq reconciliation.
- */
+/** 单行/多行输入共用 IME 草稿保护与确认协议。 */
 function UIInput({
   label,
   value,
   placeholder,
+  multiline = false,
+  rows = 4,
+  maxLength,
   disabled,
   handlerId,
   dispatch,
@@ -295,6 +308,9 @@ function UIInput({
   label: string;
   value: string;
   placeholder: string;
+  multiline?: boolean;
+  rows?: number;
+  maxLength?: number;
   disabled: boolean;
   handlerId: string | null;
   dispatch: DispatchEventFn;
@@ -342,7 +358,9 @@ function UIInput({
       return;
     }
     lastSentValueRef.current = next;
-    const seq = dispatchRef.current(currentHandlerId, [next], { continuous: true });
+    const seq = dispatchRef.current(currentHandlerId, [next], {
+      continuous: true,
+    });
     if (seq !== null) {
       pendingSeqRef.current = seq;
     } else {
@@ -354,6 +372,7 @@ function UIInput({
   useEffect(() => {
     if (prevEpochRef.current !== runtimeEpoch) {
       prevEpochRef.current = runtimeEpoch;
+      composingRef.current = false;
       if (latestDraftRef.current !== null) setRejected(true);
       resetDraft();
     }
@@ -370,8 +389,9 @@ function UIInput({
     if (
       latestDraftRef.current !== null &&
       (latestDraftRef.current !== lastSentValueRef.current ||
-        (pendingSeqRef.current > 0 && (lastDroppedSeq === pendingSeqRef.current ||
-          droppedEventSeqs?.includes(pendingSeqRef.current))))
+        (pendingSeqRef.current > 0 &&
+          (lastDroppedSeq === pendingSeqRef.current ||
+            droppedEventSeqs?.includes(pendingSeqRef.current))))
     ) {
       commit(latestDraftRef.current);
       return;
@@ -382,6 +402,7 @@ function UIInput({
   }, [lastAckSeq, lastDroppedSeq, droppedEventSeqs, rejectedEventSeqs, value]);
 
   const displayed = draft !== null ? draft : value;
+  const Editor = multiline ? "textarea" : "input";
 
   return (
     <div className="iui-field">
@@ -390,10 +411,12 @@ function UIInput({
           {label}
         </label>
       )}
-      <input
+      <Editor
         id={id}
-        type="text"
-        className="iui-input"
+        type={multiline ? undefined : "text"}
+        rows={multiline ? rows : undefined}
+        maxLength={maxLength}
+        className={multiline ? "iui-input iui-textarea" : "iui-input"}
         aria-describedby={rejected ? `${id}-feedback` : undefined}
         value={displayed}
         placeholder={placeholder}
@@ -407,7 +430,10 @@ function UIInput({
         }}
         onCompositionEnd={(e) => {
           composingRef.current = false;
-          const next = e.currentTarget.value;
+          const next =
+            maxLength === undefined
+              ? e.currentTarget.value
+              : e.currentTarget.value.slice(0, maxLength);
           setDraft(next);
           latestDraftRef.current = next;
           // 组合期间抵达的拒绝先不打断 preedit，结束后再回滚，不能自动重放。
@@ -426,7 +452,8 @@ function UIInput({
               resetDraft();
               return;
             }
-            const dropped = pendingSeqRef.current > 0 &&
+            const dropped =
+              pendingSeqRef.current > 0 &&
               (lastDroppedSeq === pendingSeqRef.current ||
                 droppedEventSeqs?.includes(pendingSeqRef.current));
             if (next !== lastSentValueRef.current || dropped) commit(next);
@@ -436,7 +463,10 @@ function UIInput({
           commit(next);
         }}
         onChange={(e) => {
-          const next = e.target.value;
+          const next =
+            maxLength === undefined || composingRef.current
+              ? e.target.value
+              : e.target.value.slice(0, maxLength);
           setRejected(false);
           setDraft(next);
           latestDraftRef.current = next;
@@ -672,6 +702,429 @@ function UISelect({
   );
 }
 
+/** 离散选择最多一笔在途事件；确认前防重复，失败不自动重放。 */
+function useDiscreteChoice<T extends JsonValue>(
+  value: T,
+  handlerId: string | null,
+  ctx: RenderCtx,
+) {
+  const [pending, setPending] = useState<{ seq: number; value: T } | null>(
+    null,
+  );
+  const pendingRef = useRef<typeof pending>(null);
+  const [rejected, setRejected] = useState(false);
+  const epoch = useRef(ctx.runtimeEpoch);
+  useEffect(() => {
+    const current = pendingRef.current;
+    const restarted = epoch.current !== ctx.runtimeEpoch;
+    epoch.current = ctx.runtimeEpoch;
+    if (!current) return;
+    const refused =
+      ctx.rejectedEventSeqs?.includes(current.seq) ||
+      ctx.droppedEventSeqs?.includes(current.seq) ||
+      ctx.lastDroppedSeq === current.seq;
+    if (restarted || refused || ctx.lastAckSeq >= current.seq) {
+      if (restarted || refused) setRejected(true);
+      pendingRef.current = null;
+      setPending(null);
+    }
+  }, [
+    ctx.runtimeEpoch,
+    ctx.lastAckSeq,
+    ctx.lastDroppedSeq,
+    ctx.droppedEventSeqs,
+    ctx.rejectedEventSeqs,
+  ]);
+  return {
+    value: pending ? pending.value : value,
+    busy: pending !== null,
+    rejected,
+    clearRejected() {
+      setRejected(false);
+    },
+    choose(next: T) {
+      if (!handlerId || pendingRef.current || next === value) return;
+      setRejected(false);
+      const seq = ctx.dispatch(handlerId, [next]);
+      if (seq === null) {
+        setRejected(true);
+        return;
+      }
+      const operation = { seq, value: next };
+      pendingRef.current = operation;
+      setPending(operation);
+    },
+  };
+}
+
+function UIBooleanChoice({
+  kind,
+  label,
+  checked,
+  disabled,
+  handlerId,
+  ctx,
+}: {
+  kind: "Checkbox" | "Switch";
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  handlerId: string | null;
+  ctx: RenderCtx;
+}) {
+  const id = useId();
+  const choice = useDiscreteChoice(checked, handlerId, ctx);
+  const blocked = disabled || !handlerId;
+  return (
+    <div className="iui-field">
+      <button
+        type="button"
+        role={kind === "Switch" ? "switch" : "checkbox"}
+        className={`iui-choice iui-${kind === "Switch" ? "switch" : "checkbox"}`}
+        aria-checked={choice.value}
+        aria-disabled={blocked || choice.busy}
+        aria-busy={choice.busy || undefined}
+        aria-describedby={choice.rejected ? `${id}-feedback` : undefined}
+        disabled={blocked}
+        onClick={() => {
+          if (!blocked) choice.choose(!choice.value);
+        }}
+      >
+        <span className="iui-choice-mark" aria-hidden="true">
+          {kind === "Checkbox" && choice.value && (
+            <Check size={14} strokeWidth={3} />
+          )}
+          {kind === "Switch" && <span className="iui-switch-thumb" />}
+        </span>
+        <span className="iui-choice-label">{label}</span>
+      </button>
+      {choice.rejected && (
+        <InputFeedback id={`${id}-feedback`} locale={ctx.locale} />
+      )}
+    </div>
+  );
+}
+
+function UIRadioGroup({
+  segmented = false,
+  label,
+  value,
+  options,
+  disabled,
+  handlerId,
+  ctx,
+}: {
+  label: string;
+  value: string;
+  options: RadioOption[];
+  segmented?: boolean;
+  disabled: boolean;
+  handlerId: string | null;
+  ctx: RenderCtx;
+}) {
+  const id = useId();
+  const group = useRef<HTMLDivElement>(null);
+  const choice = useDiscreteChoice(value, handlerId, ctx);
+  const blocked = disabled || !handlerId || !options.length;
+  const selected = options.findIndex((option) => option.value === choice.value);
+  return (
+    <div className="iui-field">
+      <span id={`${id}-label`} className="iui-label">
+        {label}
+      </span>
+      <div
+        ref={group}
+        role="radiogroup"
+        aria-labelledby={`${id}-label`}
+        aria-disabled={blocked || choice.busy}
+        aria-busy={choice.busy || undefined}
+        aria-describedby={choice.rejected ? `${id}-feedback` : undefined}
+        className={
+          segmented ? "iui-radio-group iui-segmented" : "iui-radio-group"
+        }
+        onKeyDown={(event) => {
+          if (
+            event.nativeEvent.isComposing ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey
+          )
+            return;
+          const direction = ["ArrowRight", "ArrowDown"].includes(event.key)
+            ? 1
+            : ["ArrowLeft", "ArrowUp"].includes(event.key)
+              ? -1
+              : 0;
+          if (!direction && event.key !== "Home" && event.key !== "End") return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (blocked || choice.busy) return;
+          const buttons = [
+            ...(group.current?.querySelectorAll<HTMLButtonElement>(
+              '[role="radio"]',
+            ) ?? []),
+          ];
+          const target = (event.target as Element | null)?.closest<HTMLButtonElement>(
+            '[role="radio"]',
+          );
+          const index = target ? buttons.indexOf(target) : -1;
+          const current = index >= 0 ? index : selected >= 0 ? selected : 0;
+          const next =
+            event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? options.length - 1
+                : (current + direction + options.length) % options.length;
+          buttons[next]?.focus({ preventScroll: true });
+          choice.choose(options[next].value);
+        }}
+      >
+        {options.map((option, index) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            className="iui-choice iui-radio"
+            tabIndex={index === (selected < 0 ? 0 : selected) ? 0 : -1}
+            aria-checked={option.value === choice.value}
+            aria-disabled={blocked || choice.busy}
+            disabled={blocked}
+            onClick={() => {
+              if (!blocked) choice.choose(option.value);
+            }}
+          >
+            {!segmented && (
+              <span className="iui-choice-mark" aria-hidden="true" />
+            )}
+            <span className="iui-choice-label">{option.label}</span>
+          </button>
+        ))}
+      </div>
+      {choice.rejected && (
+        <InputFeedback id={`${id}-feedback`} locale={ctx.locale} />
+      )}
+    </div>
+  );
+}
+
+function UICheckboxGroup({
+  label,
+  value,
+  options,
+  maxSelected,
+  disabled,
+  handlerId,
+  ctx,
+}: {
+  label: string;
+  value: string[];
+  options: RadioOption[];
+  maxSelected: number;
+  disabled: boolean;
+  handlerId: string | null;
+  ctx: RenderCtx;
+}) {
+  const id = useId();
+  const choice = useDiscreteChoice(value, handlerId, ctx);
+  const selected = normalizeCheckedValues(choice.value, options);
+  const blocked = disabled || !handlerId || !options.length;
+  return (
+    <div className="iui-field">
+      <span id={`${id}-label`} className="iui-label">
+        {label}
+      </span>
+      <div
+        role="group"
+        aria-labelledby={`${id}-label`}
+        aria-disabled={blocked || choice.busy}
+        aria-busy={choice.busy || undefined}
+        aria-describedby={choice.rejected ? `${id}-feedback` : undefined}
+        className="iui-radio-group iui-checkbox-group"
+      >
+        {options.map((option) => {
+          const checked = selected.includes(option.value);
+          const limited = !checked && selected.length >= maxSelected;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="checkbox"
+              className="iui-choice iui-checkbox"
+              aria-checked={checked}
+              aria-disabled={blocked || choice.busy || limited}
+              disabled={blocked || limited}
+              onClick={() => {
+                if (blocked || limited) return;
+                const next = checked
+                  ? selected.filter((item) => item !== option.value)
+                  : [...selected, option.value];
+                choice.choose(normalizeCheckedValues(next, options));
+              }}
+            >
+              <span className="iui-choice-mark" aria-hidden="true">
+                {checked && <Check size={14} strokeWidth={3} />}
+              </span>
+              <span className="iui-choice-label">{option.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      {choice.rejected && (
+        <InputFeedback id={`${id}-feedback`} locale={ctx.locale} />
+      )}
+    </div>
+  );
+}
+
+/** 数值输入保留中间草稿，只在 Enter/失焦或显式增减时提交有限数值/null。 */
+function UINumberInput({
+  label,
+  value,
+  min,
+  max,
+  step,
+  placeholder,
+  disabled,
+  handlerId,
+  ctx,
+}: {
+  label: string;
+  value: number | null;
+  min?: number;
+  max?: number;
+  step: number;
+  placeholder: string;
+  disabled: boolean;
+  handlerId: string | null;
+  ctx: RenderCtx;
+}) {
+  const id = useId();
+  const choice = useDiscreteChoice(value, handlerId, ctx);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const composing = useRef(false);
+  const epoch = useRef(ctx.runtimeEpoch);
+  const blocked = disabled || !handlerId;
+  const bounds = numberBounds(min, max);
+  useEffect(() => {
+    if (epoch.current !== ctx.runtimeEpoch) {
+      epoch.current = ctx.runtimeEpoch;
+      composing.current = false;
+      setDraft(null);
+    }
+    if (blocked) setDraft(null);
+  }, [ctx.runtimeEpoch, blocked]);
+  const submit = () => {
+    if (blocked || choice.busy || composing.current || draft === null) return;
+    const parsed = parseNumberDraft(draft, bounds);
+    setDraft(null);
+    choice.clearRejected();
+    setInvalid(!parsed.ok);
+    if (parsed.ok) choice.choose(parsed.value);
+  };
+  const display =
+    draft !== null ? draft : choice.value === null ? "" : String(choice.value);
+  return (
+    <div className="iui-field">
+      <label htmlFor={id} className="iui-label">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="text"
+        inputMode="decimal"
+        role="spinbutton"
+        className="iui-input"
+        value={display}
+        placeholder={placeholder}
+        maxLength={128}
+        disabled={blocked}
+        readOnly={choice.busy}
+        aria-valuenow={choice.value ?? undefined}
+        aria-valuemin={bounds.min}
+        aria-valuemax={bounds.max}
+        aria-busy={choice.busy || undefined}
+        aria-disabled={blocked || choice.busy}
+        aria-invalid={invalid || undefined}
+        aria-describedby={
+          invalid || choice.rejected ? `${id}-feedback` : undefined
+        }
+        onChange={(event) => {
+          if (blocked || choice.busy) return;
+          setDraft(event.currentTarget.value.slice(0, 128));
+          setInvalid(false);
+          choice.clearRejected();
+        }}
+        onCompositionStart={() => {
+          composing.current = true;
+          choice.clearRejected();
+        }}
+        onCompositionEnd={() => {
+          composing.current = false;
+        }}
+        onBlur={submit}
+        onKeyDown={(event) => {
+          if (composing.current || event.nativeEvent.isComposing) return;
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.stopPropagation();
+            submit();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            setDraft(null);
+            setInvalid(false);
+            choice.clearRejected();
+          } else if (
+            (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (blocked || choice.busy) return;
+            choice.clearRejected();
+            const parsed = parseNumberDraft(display, bounds);
+            if (!parsed.ok) {
+              setDraft(null);
+              setInvalid(true);
+              return;
+            }
+            const next = stepNumber(
+              parsed.value ?? 0,
+              event.key === "ArrowUp" ? step : -step,
+            );
+            if (!Number.isFinite(next)) {
+              setDraft(null);
+              setInvalid(true);
+              return;
+            }
+            setDraft(null);
+            setInvalid(false);
+            choice.choose(clampNumber(next, bounds));
+          }
+        }}
+      />
+      {invalid ? (
+        <span
+          id={`${id}-feedback`}
+          className="iui-field-feedback"
+          role="status"
+        >
+          {translator(ctx.locale)(
+            "Enter a finite number or leave this field empty.",
+          )}
+        </span>
+      ) : (
+        choice.rejected && (
+          <InputFeedback id={`${id}-feedback`} locale={ctx.locale} />
+        )
+      )}
+    </div>
+  );
+}
+
 function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
   const p = el.props ?? {};
   const renderChildren = () =>
@@ -866,12 +1319,111 @@ function renderElement(el: VElement, ctx: RenderCtx, key: string): ReactNode {
       );
     }
 
-    case "Input": {
+    case "RadioGroup":
+    case "Segmented": {
+      return (
+        <UIRadioGroup
+          key={`${key}:${el.type}`}
+          segmented={el.type === "Segmented"}
+          label={
+            asString(p.label).trim() ||
+            translator(ctx.locale)(
+              el.type === "Segmented"
+                ? "Interactive segmented control"
+                : "Interactive radio group",
+            )
+          }
+          value={asString(p.value)}
+          options={normalizeRadioOptions(
+            p.options,
+            el.type === "Segmented"
+              ? QUOTAS.MAX_SEGMENTED_OPTIONS
+              : QUOTAS.MAX_RADIO_OPTIONS,
+          )}
+          disabled={asBoolean(p.disabled)}
+          handlerId={getHandlerId(p, "onChange")}
+          ctx={ctx}
+        />
+      );
+    }
+
+    case "Checkbox":
+    case "Switch": {
+      return (
+        <UIBooleanChoice
+          key={`${key}:${el.type}`}
+          kind={el.type}
+          label={
+            asString(p.label).trim() ||
+            plainTextFromChildren(el.children).trim() ||
+            translator(ctx.locale)(
+              el.type === "Checkbox"
+                ? "Interactive checkbox"
+                : "Interactive switch",
+            )
+          }
+          checked={asBoolean(p.checked)}
+          disabled={asBoolean(p.disabled)}
+          handlerId={getHandlerId(p, "onChange")}
+          ctx={ctx}
+        />
+      );
+    }
+
+    case "CheckboxGroup": {
+      const options = normalizeRadioOptions(p.options, QUOTAS.MAX_CHECKBOX_OPTIONS);
+      return (
+        <UICheckboxGroup
+          key={`${key}:CheckboxGroup`}
+          label={
+            asString(p.label).trim() ||
+            translator(ctx.locale)("Interactive checkbox group")
+          }
+          value={normalizeCheckedValues(p.value, options)}
+          options={options}
+          maxSelected={boundedInteger(
+            p.maxSelected, QUOTAS.MAX_CHECKBOX_OPTIONS, 0, QUOTAS.MAX_CHECKBOX_OPTIONS,
+          )}
+          disabled={asBoolean(p.disabled)}
+          handlerId={getHandlerId(p, "onChange")}
+          ctx={ctx}
+        />
+      );
+    }
+
+    case "NumberInput": {
+      return (
+        <UINumberInput
+          key={`${key}:NumberInput`}
+          label={
+            asString(p.label).trim() ||
+            translator(ctx.locale)("Interactive number input")
+          }
+          value={typeof p.value === "number" && Number.isFinite(p.value) ? p.value : null}
+          {...numberBounds(p.min, p.max)}
+          step={asNumber(p.step, 1) > 0 ? asNumber(p.step, 1) : 1}
+          placeholder={asString(p.placeholder)}
+          disabled={asBoolean(p.disabled)}
+          handlerId={getHandlerId(p, "onChange")}
+          ctx={ctx}
+        />
+      );
+    }
+
+    case "Input":
+    case "Textarea": {
       return (
         <UIInput
-          key={`${key}:Input`}
-          label={asString(p.label).trim() || translator(ctx.locale)("Interactive input")}
+          key={`${key}:${el.type}`}
+          label={
+            asString(p.label).trim() || translator(ctx.locale)(
+              el.type === "Textarea" ? "Interactive text area" : "Interactive input",
+            )
+          }
           value={asString(p.value)}
+          multiline={el.type === "Textarea"}
+          rows={boundedInteger(p.rows, 4, 2, 12)}
+          maxLength={el.type === "Textarea" ? textareaLimit(p.maxLength) : undefined}
           placeholder={asString(p.placeholder)}
           disabled={asBoolean(p.disabled, false)}
           handlerId={getHandlerId(p, "onChange")}

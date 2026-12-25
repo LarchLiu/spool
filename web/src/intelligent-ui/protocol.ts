@@ -12,6 +12,13 @@ export const ALLOWED_COMPONENTS = [
   "Button",
   "Slider",
   "Select",
+  "RadioGroup",
+  "Checkbox",
+  "Switch",
+  "CheckboxGroup",
+  "Segmented",
+  "NumberInput",
+  "Textarea",
   "Input",
   "Table",
   "BarChart",
@@ -37,6 +44,10 @@ export const QUOTAS = {
   MAX_CACHED_SCOPES: 32,
   MAX_ACTIVE_BLOCKS: 12,
   MAX_SELECT_OPTIONS: 50,
+  MAX_RADIO_OPTIONS: 50,
+  MAX_CHECKBOX_OPTIONS: 50,
+  MAX_SEGMENTED_OPTIONS: 8,
+  MAX_TEXTAREA_LENGTH: 8192,
   MAX_TABLE_COLUMNS: 12,
   MAX_TABLE_ROWS: 200,
   MAX_RENDER_COST: 12_000,
@@ -233,6 +244,33 @@ const ALLOWED_EVENT_PROPS = new Set(["onClick", "onChange"]);
 
 export function byteLength(text: string): number {
   return new TextEncoder().encode(text).byteLength;
+}
+
+export type RadioOption = { label: string; value: string };
+
+/** 单选组只显示有效且 value 唯一的选项；不把非法值转换成另一个选择。 */
+export function normalizeRadioOptions(
+  raw: unknown,
+  limit: number = QUOTAS.MAX_RADIO_OPTIONS,
+): RadioOption[] {
+  if (!Array.isArray(raw)) return [];
+  const options: RadioOption[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (options.length >= limit) break;
+    const value = typeof item === "string" ? item : item?.value;
+    const label = typeof item === "string" ? item : (item?.label ?? value);
+    if (
+      typeof value !== "string" ||
+      typeof label !== "string" ||
+      !label.trim() ||
+      seen.has(value)
+    )
+      continue;
+    seen.add(value);
+    options.push({ label, value });
+  }
+  return options;
 }
 
 export function isHandlerRef(value: unknown): value is HandlerRef {
@@ -449,6 +487,15 @@ export function validateTree(
             QUOTAS.MAX_SELECT_OPTIONS,
           ),
       );
+    } else if (
+      ["RadioGroup", "CheckboxGroup", "Segmented"].includes(candidate.type)
+    ) {
+      const limit = candidate.type === "Segmented"
+        ? QUOTAS.MAX_SEGMENTED_OPTIONS
+        : candidate.type === "CheckboxGroup"
+          ? QUOTAS.MAX_CHECKBOX_OPTIONS
+          : QUOTAS.MAX_RADIO_OPTIONS;
+      charge(8 * normalizeRadioOptions(props.options, limit).length);
     } else if (["BarChart", "LineChart", "PieChart"].includes(candidate.type)) {
       charge(
         64 +

@@ -411,7 +411,7 @@ test("turnPresentation requires all final answer parts to carry text_origin === 
   assert.equal(missingOrigin.allModelAnswer, false);
 });
 
-test("Host component renderer renders all 14 whitelisted primitives and enforces Table/Select quotas", () => {
+test("Host component renderer renders the original primitives and enforces Table/Select quotas", () => {
   const tree = {
     type: "Stack",
     props: { gap: "md" },

@@ -433,6 +433,32 @@
   line-height: 1.4;
 }
 
+.iui-textarea {
+  min-height: 64px;
+  max-height: 320px;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.iui-radio-group.iui-segmented {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.iui-segmented > .iui-choice {
+  flex: 1 1 72px;
+  width: auto;
+  justify-content: center;
+  text-align: center;
+  padding: 7px 9px;
+}
+
+.iui-segmented > .iui-choice[aria-checked="true"] {
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--surface));
+  color: var(--text);
+}
+
 .iui-select-trigger {
   display: flex;
   align-items: center;
@@ -518,6 +544,113 @@
 .iui-select-options [role="option"]:hover,
 .iui-select-options [role="option"]:focus-visible {
   background: var(--hover);
+}
+
+/* 选择控件使用受控语义按钮，不依赖系统 checkbox/radio/switch 外观。 */
+.iui-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.iui-choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.iui-choice-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.iui-choice-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border: 1.5px solid var(--iui-muted);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.iui-choice[aria-checked="true"] .iui-choice-mark {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--iui-on-primary);
+}
+
+.iui-radio .iui-choice-mark {
+  border-radius: 50%;
+}
+
+.iui-radio[aria-checked="true"] .iui-choice-mark::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--iui-on-primary);
+}
+
+.iui-switch .iui-choice-mark {
+  width: 32px;
+  height: 19px;
+  padding: 2px;
+  border-radius: 999px;
+  justify-content: flex-start;
+  background: color-mix(in srgb, var(--iui-muted) 15%, var(--surface));
+}
+
+.iui-switch[aria-checked="true"] .iui-choice-mark {
+  justify-content: flex-end;
+}
+
+.iui-switch-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--iui-muted);
+}
+
+.iui-switch[aria-checked="true"] .iui-switch-thumb {
+  background: var(--iui-on-primary);
+}
+
+.iui-choice:hover:not([aria-disabled="true"]) .iui-choice-mark {
+  border-color: var(--color-primary);
+}
+
+.iui-choice:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.iui-choice[aria-busy="true"] {
+  cursor: progress;
+}
+
+.iui-choice:focus-visible {
+  outline: 2px solid var(--focus-ring) !important;
+  outline-offset: 1px;
 }
 
 .iui-table-wrap {

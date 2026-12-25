@@ -100,6 +100,28 @@ public final class IUIProbeHostCheck {
             NativeIUIProbeEngine.evaluate(guest, Files.readString(Path.of(paths[1])), 3000);
             equal("function", evaluate(guest, "typeof Error.isError"));
             equal("true", evaluate(guest, "Error.isError(new Error('probe'))"));
+
+            // 只验证新原语的共享编译/客体/树协议，不代表原生 View 已支持这些控件。
+            String choices = "export default function Choices(){return <Stack>"
+                + "<RadioGroup label='Plan' value='basic' options={['basic','pro']} onChange={()=>{}}/>"
+                + "<Checkbox label='Backups' checked={true} onChange={()=>{}}/>"
+                + "<Switch label='Mirror' checked={false} onChange={()=>{}}/>"
+                + "<CheckboxGroup label='Extras' value={['backup']} options={['backup','audit']} onChange={()=>{}}/>"
+                + "<NumberInput label='Amount' value={1.25} onChange={()=>{}}/>"
+                + "<Textarea label='Notes' value='probe' onChange={()=>{}}/>"
+                + "<Segmented label='View' value='summary' options={['summary','details']} onChange={()=>{}}/></Stack>}";
+            String choiceFactory = evaluate(trusted,
+                "JSON.parse(iuiCompile(" + quote(choices) + ",false)).code");
+            String prelude = Files.readString(Path.of(paths[1]));
+            String choiceTree = NativeIUIProbeEngine.evaluate(guest,
+                "(()=>{const controller=(" + prelude + ")(()=> 'null',()=>{},"
+                + "()=>{throw Error('resource limit')},'host-choices');"
+                + "controller.mountFactory(" + choiceFactory + ");return controller.renderComponent()})()", 3000);
+            equal("RadioGroup,Checkbox,Switch,CheckboxGroup,NumberInput,Textarea,Segmented", evaluate(guest,
+                "JSON.parse(" + quote(choiceTree) + ").children.map(node=>node.type).join(',')"));
+            equal("RadioGroup,Checkbox,Switch,CheckboxGroup,NumberInput,Textarea,Segmented", evaluate(trusted,
+                "JSON.parse(iuiValidate(JSON.parse(" + quote(choiceTree)
+                + "),{})).tree.children.map(node=>node.type).join(',')"));
         } finally {
             NativeIUIProbeEngine.close(guest);
             NativeIUIProbeEngine.close(trusted);

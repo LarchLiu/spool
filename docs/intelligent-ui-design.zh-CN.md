@@ -1,6 +1,6 @@
 # Spool Intelligent UI 设计方案
 
-> 基于 `LarchLiu/spool` 的 `main` @ `e1fbec0e`（v0.1.54）设计并实施。后端来源契约、内置 Skill、Web/Desktop 沙箱运行时与 14 个组件、Wiki 接入及 Android 阶段一均已落地，当前各阶段实测与待补项见 §10。
+> 基于 `LarchLiu/spool` 的 `main` @ `e1fbec0e`（v0.1.54）设计并实施。后端来源契约、内置 Skill、Web/Desktop 沙箱运行时、Wiki 接入及 Android 阶段一均已落地。当前组件契约扩展为 **21 个原语**，在 `RadioGroup`、`Checkbox`、`Switch` 的 17 原语基础上新增 `CheckboxGroup`、`NumberInput`、`Textarea`、`Segmented`（§4.5），Skill 同步为 1.2.0。历史 14/17 原语的实测不代替本轮四组件的独立验证；各阶段实测记录与补充平台待补项见 §10。
 >
 > Desktop 和 Web/PWA 共用 `web/` 的 Worker + QuickJS WASM 运行时。模型通过只读 `intelligent-ui.skill` 按需获取写作规范，客户端独立判断内容来源、围栏完整性与运行环境。聊天按回复、Wiki 按文档版本共享本地状态。Android 生产端展示带标识、可复制的源码；原生 QuickJS 隔离服务 + Java View 的后续方案与真机原型验证见 §9，尚未正式接入。
 
@@ -21,7 +21,7 @@
 | 代码块语言标识 | ```` ```intelligent-ui ```` | 语义明确，避免 ```` ```ui ```` 与 Qt Designer `.ui` XML、通用界面伪代码等误匹配并触发沙箱报错 |
 | 协议注入方式 | 内置只读 `intelligent-ui.skill`（Code Mode MCP） | 复用现有授权和发现机制，避免与 `kanbanSystemPrompt` 竞争。Codex、Claude、DSH、Antigravity / 自定义 ACP 的可用性取决于 MCP 挂载和对应客户端对初始化指令的支持 |
 | 来源判定 | 服务端标注文本来源，客户端显式启用 | 实时与历史两条路径均保留来源，防止合成本地命令输出被当作模型回复。兼容旧服务端的展示规则见 §3 |
-| 渲染组件体系 | 自研白名单组件，Phase 1A 提供 11 个，1B 扩展到 14 个 | 柱状图、折线图和饼图使用宿主 SVG。复用 Spool 的主题和中/英/日 i18n，Tabs 后置 |
+| 渲染组件体系 | 自研白名单组件，Phase 1A 提供 11 个，1B 扩展到 14 个；加入单选组、复选框和开关后为 17 个，本轮再加入复选组、数字输入、多行输入和分段选择，共 21 个 | 柱状图、折线图和饼图使用宿主 SVG。复用 Spool 的主题和中/英/日 i18n；其它候选组件按 §4.7 评估，不因写入建议而开放白名单 |
 | 跨场景复用 | `scopeId` 统一抽象聊天与 Wiki | 同一套沙箱与组件表，聊天传 turn 作用域、Wiki 传文档 revision 作用域 |
 | 跨端覆盖 | Desktop 与 Web/PWA 共用 `web/`；Android 生产端仍只读，原生交互路线见 §9 | Web 构建一次覆盖两端。Android 已用原生 QuickJS + 隔离服务 + Java View 验证关键链路；正式接入复用语法、树协议和状态语义，不直接复用 React 或 WASM 引擎绑定 |
 | 存储格式 | 纯文本 Markdown + ```` ```intelligent-ui ```` 代码块 | 历史回放零迁移成本。Wiki 源文件在 GitHub、外部编辑器与 PDF 导出中保持可读 |
@@ -145,10 +145,11 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 **事件确认**。`generation` 表示当前渲染树的回调版本。`eventSeq` 表示同一实例实际发出的事件序号。`ackSeq` 表示已处理到的序号。`stateVersion` 属于整个 scope。宿主按 scope 串行提交事件，等上一事件确认并完成受影响块的渲染，再派发下一事件。
 
-- **连续输入**。`Slider` 按帧合并，在松手、键盘提交或失焦时保留最终值。`Input` 立即更新本地草稿。每个控件最多保留一个待发值，发送时核对当前实例、控件标识和最新回调。旧代次被拒绝时，只有确认尚未执行且仍为同一控件的最新输入才可重新提交。控件身份可按树路径、类型和标签校验，布局变更无法匹配时取消并提示。
-- **离散操作**。`Button` 点击按顺序处理，禁止合并或自动重放。回调失效时给出明确反馈。旧实例和已确认的事件直接忽略。
-- **输入法**。`compositionstart` 至 `compositionend` 期间只更新草稿，结束后去重提交一次；取消并恢复原串时不派发重复事件。记录本地编辑序号与已发送序号的对应关系。尚有未发送编辑或较新的在途输入时保留草稿。确认后用对应版本的渲染值协调，值相同则保留光标。其他块修改同一 key 时按提交版本顺序同步。拒绝在组字期间抵达时不打断 preedit，组字结束再回滚且不自动重发。
-- **拒绝反馈**。普通同步事件异常完整回滚本次写入，宿主保留旧树、焦点及已提交状态，显示三语操作拒绝提示；`Input` / `Slider` 按独立于旧处理器 `ack` 的 `rejectedEventSeqs` 撤销草稿，使用 `aria-describedby` 关联本地反馈。用户修正后可再次操作，成功确认清除块级错误。dispatch 未接受时也即时恢复权威值并提示。资源超限仍释放并熔断故障 runtime，重绘失败仍按渲染错误处理，不能把已提交状态误报为回滚。Worker 重建的健康块展示未确认输入丢弃提示，不重放旧输入。
+- **连续输入**。`Slider` 按帧合并，在松手、键盘提交或失焦时保留最终值。`Input` / `Textarea` 立即更新本地草稿，每控件至多一个未确认事件及一个最新待发值，迟到确认不覆盖较新草稿。发送时核对当前实例、控件标识和最新回调。旧代次被拒绝时，只有确认尚未执行且仍为同一控件的最新输入才可重新提交；业务拒绝不自动重发。控件身份可按树路径、类型和标签校验，布局变更无法匹配时取消并提示。`Textarea` 的 Enter 只换行，高度有界且可垂直调整。
+- **离散操作**。`Button` 点击和 `Select` 选择按离散事件处理，禁止合并或自动重放。`RadioGroup`、`Checkbox`、`Switch`、`CheckboxGroup`、`Segmented`、`NumberInput` 每控件至多保留一个未确认离散事件；等待确认期间阻止再次派发，不积累待发值、不合并、不自动重放。`RadioGroup` / `Segmented` 仅传选中项原始 `string`，`Checkbox` / `Switch` 仅传目标 `boolean`，`CheckboxGroup` 仅传按展示选项顺序排列的唯一 `string[]`，`NumberInput` 仅传有限 `number` 或 `null`；不增加事件种类，不传 DOM Event。无 handler 或 `disabled` 时控件禁用。回调失效、事件拒绝或 dispatch 未接受时恢复最新权威 `value` / `checked` 并反馈，不套用连续输入的重提交流程；恢复后由用户显式再次操作。旧实例和已确认的事件不执行。
+- **数字草稿提交**。`NumberInput` 用文本输入保留空串、`-`、小数及指数中间态，不使用 `type="number"` 吞掉草稿。Enter 或失焦提交：空串为 `null`，完整有限十进制/指数数值按有效边界 clamp，非法/非有限输入回退最近权威值并给出三语反馈。`step` 默认 1，仅供 ArrowUp/ArrowDown 增减，不把手输数值取整到步长；Escape 撤销。IME 组字期间不提交，compositionend 不当成一次额外提交，等待下次明确 Enter/失焦或方向键操作；确认与拒绝遵循上项离散规则。
+- **输入法**。`Input` / `Textarea` 从 `compositionstart` 至 `compositionend` 期间只更新草稿，结束后去重提交一次；取消并恢复原串时不派发重复事件。记录本地编辑序号与已发送序号的对应关系。尚有未发送编辑或较新的在途输入时保留草稿。确认后用对应版本的渲染值协调，值相同则保留光标。其他块修改同一 key 时按提交版本顺序同步。拒绝在组字期间抵达时不打断 preedit，组字结束再回滚且不自动重发。`NumberInput` 也保护 preedit，但采用上项明确提交时机，不在组字期间或仅因组字结束自动提交。
+- **拒绝反馈**。普通同步事件异常完整回滚本次写入，宿主保留旧树、焦点及已提交状态，显示三语操作拒绝提示；`Input` / `Textarea` / `Slider` 按独立于旧处理器 `ack` 的 `rejectedEventSeqs` 撤销草稿，使用 `aria-describedby` 关联本地反馈。`RadioGroup` / `Checkbox` / `Switch` / `CheckboxGroup` / `Segmented` / `NumberInput` 恢复已确认的权威值并关联可读反馈，不能只恢复视觉而保留待发操作。用户修正后可再次操作，成功确认清除块级错误。dispatch 未接受时也即时恢复权威值并提示；数字格式非法在宿主本地恢复，不派发非法事件。资源超限仍释放并熔断故障 runtime，重绘失败仍按渲染错误处理，不能把已提交状态误报为回滚。Worker 重建的健康块展示未确认输入丢弃提示，不重放旧输入。
 
 例如滑块从 10 拖到 20 时，10 的回包即使晚于松手到达，宿主仍保留 20，再用最新回调提交 20。验收时同时检查控件、关联统计值和恢复快照。
 
@@ -162,7 +163,7 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 ### 4.5 组件与 Props 契约
 
-Phase 1A 提供 `Stack`、`Row`、`Card`、`Text`、`Stat`、`Button`、`Slider`、`Select` 和 §4.6 的三种图表。Phase 1B 增加 `Badge`、`Input`、`Table`。Skill 的示例和组件表跟随实际发布版本。
+Phase 1A 提供 `Stack`、`Row`、`Card`、`Text`、`Stat`、`Button`、`Slider`、`Select` 和 §4.6 的三种图表。Phase 1B 增加 `Badge`、`Input`、`Table`，合计 14 个；加入 `RadioGroup`、`Checkbox`、`Switch` 后为 17 个。本轮增加 `CheckboxGroup`、`NumberInput`、`Textarea`、`Segmented`，共 **21 个原语**；Desktop/Web/PWA 共享实现与语义，Android 生产端仍只读，probe 原生 View 仍仅四种。Skill 1.2.0 同步本轮四组件及各自用例，不新增宿主/API/CSP 能力；实现和验收按 §10 的 21 原语独立门禁记录，不沿用历史测试结论。
 
 所有原语遵循「零样式 props 也美观、自动适配亮/暗主题与窄屏」，所有交互控件具备无障碍名称（宿主补齐 label / `aria-label`）与键盘可操作性。**严禁开放 `className`、`style` 或原始 HTML 标签**。
 
@@ -178,7 +179,38 @@ Phase 1A 提供 `Stack`、`Row`、`Card`、`Text`、`Stat`、`Button`、`Slider`
 | 交互 | `Slider` | `label: string`, `value: number`, `min: number`, `max: number`, `step?: number`, `onChange: (value: number) => void` | `min >= max` 保护。非有限值或越界自动 clamp 到 `[min, max]` |
 | 交互 | `Input` | `label: string`, `value: string`, `placeholder?: string`, `type?: "text"\|"number"`, `onChange: (value: string) => void` | `value` 为 `number`/`null` 时安全转字符串。IME 组字保护 |
 | 交互 | `Select` | `label: string`, `value: string`, `options: Array<string \| { label: string; value: string }>`, `onChange: (value: string) => void` | 同时兼容 `string[]` 与 `{label, value}[]` |
+| 交互 | `RadioGroup` | `label: string`, `value: string`, `options: Array<string \| { label: string; value: string }>`, `disabled?: boolean`, `onChange: (value: string) => void` | 字符串项兼作标签和值；过滤空/空白标签等无效项及重复 `value`（保留首个有效项），按原顺序取前 50 个有效唯一项。`value` 不在展示选项中时无选中，不自动初始化或派发事件 |
+| 交互 | `Checkbox` | `label: string`, `checked: boolean`, `disabled?: boolean`, `onChange: (checked: boolean) => void` | 独立布尔选择，不提供三态或隐式多选数组；无 handler 时禁用 |
+| 交互 | `Switch` | `label: string`, `checked: boolean`, `disabled?: boolean`, `onChange: (checked: boolean) => void` | 立即影响本地状态的布尔开关，不调用宿主设置或外部服务；无 handler 时禁用 |
+| 交互 | `CheckboxGroup` | `label: string`, `value: string[]`, `options: Array<string \| { label: string; value: string }>`, `maxSelected?: number`, `disabled?: boolean`, `onChange: (value: string[]) => void` | 沿用 RadioGroup 过滤容错，前 50 个有效唯一项；仅选中展示项中的有效值，非法/重复/未知值不形成额外选中；用户变更返回按 options 顺序的唯一 string[]。maxSelected 默认 50，有限值取整 clamp 到 0–50；达到上限只禁止新增勾选，仍可取消，不自动修剪现值或调用 setter |
+| 交互 | `NumberInput` | `label: string`, `value: number\|null`, `min?: number`, `max?: number`, `step?: number`, `placeholder?: string`, `disabled?: boolean`, `onChange: (value: number\|null) => void` | step 默认 1，仅用于 ArrowUp/ArrowDown，不对手输数值按步长取整。文本草稿最多 128 字符，允许空/负号/小数/指数中间态；Enter/失焦提交，空串为 null，完整有限十进制/指数数值按有效 min/max clamp，非有限边界忽略，min > max 忽略这对边界；非法值恢复权威值并反馈。Escape 撤销，IME 期间不提交 |
+| 交互 | `Textarea` | `label: string`, `value: string`, `placeholder?: string`, `rows?: number`, `maxLength?: number`, `disabled?: boolean`, `onChange: (value: string) => void` | 复用 Input 最新草稿/IME/确认与拒绝恢复；rows 默认 4，取整 clamp 到 2–12；maxLength 默认 8192，取整 clamp 到 1–8192，按 UTF-16 代码单元计，只约束用户编辑；受控超长 value 不在挂载/props 更新时截断。高度有界、可垂直调整，Enter 换行 |
+| 交互 | `Segmented` | `label: string`, `value: string`, `options: Array<string \| { label: string; value: string }>`, `disabled?: boolean`, `onChange: (value: string) => void` | 沿用 RadioGroup 过滤容错，前 8 个有效唯一项；未知值无选中，不调用 setter。radio/radiogroup 语义，支持方向键/Home/End/Space/Enter；仅选值而非 Tabs，不提供 Tabs/tabpanel，不隐藏或缓存执行子树 |
 | 数据 | `Table` | `columns: string[]`, `rows: Array<Array<string \| number \| boolean \| null>>` | 列数不足补空单元格。行、列及单元格总量按 §6.2 校验 |
+
+新增控件全部受控，不使用 `defaultValue` / `defaultChecked`，不在挂载、过滤选项、缺少匹配值或 props 更新时隐式调用 setter。`onChange` 是可交互用法的契约；允许省略 handler 展示当前值，但包括 `RadioGroup` 及本轮四组件在内均必须禁用，`disabled={true}` 同样禁止鼠标与键盘派发。事件只传相应原始 JSON 值（字符串、布尔值、字符串数组或数字/null），不引入 `onToggle`、专用事件名或协议消息。选择控件与 `NumberInput` 使用 §4.3 的单次未确认离散事件，`Textarea` 复用 `Input` 的连续草稿、确认及拒绝恢复，不能混用重放策略。
+
+选择项统一沿用 `RadioGroup` 温和容错：字符串同时用作 label/value；对象项的 label 缺失/null 时可用字符串 value 兜底，但非字符串 label/value、空/空白 label 与重复 value 被过滤，保留首个有效项，过滤后按原顺序截取上限。`CheckboxGroup` 将受控数组与展示项求有效交集，重复/未知/非法值不生成额外勾选；已有有效选择即使超过 maxSelected 也不自动修剪，只在下一次用户变更时按 options 顺序输出唯一数组。`NumberInput` 不用 `Input type="number"` 的隐式转换替代专用数值契约；`Segmented` 不承担导航容器职责，也不引入隐藏面板的执行/状态缓存。
+
+外观采用轻量选择行：独立 `Checkbox` / `Switch` 和单个选择项均无整行外边框或卡片式底色；`RadioGroup` / `CheckboxGroup` / `Segmented` 只用一个外边框包住全部选项，选项无独立外框，`Segmented` 选中项可有轻量底色。单选圆点、复选方框、开关轨道仍显示各自状态，键盘焦点保留可见轮廓，不开放额外样式 props。
+
+无障碍使用单选组及单选项、复选组及复选框、开关和文本/数字输入各自语义与状态；Tab/Shift+Tab 可进入/离开，RadioGroup 提供方向键、Home/End 与 Space，Segmented 额外支持 Enter，复选框/开关提供 Space 操作，保留清晰焦点。Textarea 为多行文本，NumberInput 提供 spinbutton、有效数字边界与当前值语义，底层使用 `type="text"` + `inputMode="decimal"` 保留最多 128 字符草稿而非原生 number 输入；错误反馈用 aria-describedby 关联。宿主以非空 `label` 为名称；`Checkbox` / `Switch` 兼容纯文本 `children` 标签兜底，但写作主契约仍使用 `label`。无可用标签时使用统一三语缺省名称，不让模型传入任意 ARIA/DOM props：
+
+| 宿主 i18n key | 中文 | 英文 | 日文 |
+| :--- | :--- | :--- | :--- |
+| `Interactive radio group` | 交互单选组 | Interactive radio group | インタラクティブなラジオグループ |
+| `Interactive checkbox` | 交互复选框 | Interactive checkbox | インタラクティブなチェックボックス |
+| `Interactive switch` | 交互开关 | Interactive switch | インタラクティブなスイッチ |
+| `Interactive checkbox group` | 交互复选组 | Interactive checkbox group | インタラクティブなチェックボックスグループ |
+| `Interactive number input` | 交互数字输入 | Interactive number input | インタラクティブな数値入力 |
+| `Interactive text area` | 交互多行输入 | Interactive text area | インタラクティブなテキストエリア |
+| `Interactive segmented control` | 交互分段选择 | Interactive segmented control | インタラクティブなセグメント選択 |
+
+数字输入非法反馈的三语 key：
+
+| 宿主 i18n key | 中文 | 英文 | 日文 |
+| :--- | :--- | :--- | :--- |
+| `Enter a finite number or leave this field empty.` | 请输入有限数值，或将此字段留空。 | Enter a finite number or leave this field empty. | 有限の数値を入力するか、このフィールドを空欄にしてください。 |
 
 ### 4.6 柱状图、折线图与饼图
 
@@ -226,6 +258,18 @@ return (
 )
 ```
 ````
+
+### 4.7 其它组件建议（仅文档，未开放）
+
+`CheckboxGroup`、`NumberInput`、`Textarea`、`Segmented` 已纳入本轮 21 原语契约及共享实现（§4.5），不再列作未开放候选，验收记录与补充平台待补项见 §10。以下建议均不计入当前 21 个原语，不写入 Skill 可用组件表、不实现组件或扩大白名单；具体 props、事件、配额和跨端行为须另行设计与验收。
+
+| 优先级 | 候选 | 价值与先决约束 |
+| :--- | :--- | :--- |
+| 1 | `Tabs`（完整面板容器） | 与仅选值的 Segmented 区分；需设计 tab/tabpanel 导航、键盘/焦点、隐藏子树的执行/状态/预算，不能仅隐藏 UI 而无限保留 runtime |
+| 2 | `Progress` | 表达本地计算得到的完成度或配额占比；限定有限范围与文字等价信息，不暗示正在执行真实后台任务 |
+| 3 | `Alert` / `Divider` | 改善说明层级和分组，收益较低，现有 Card/Text 可替代；Alert 不仿冒宿主审批/系统安全提示，Divider 不产生交互或事件 |
+
+新增候选仍需坚持零任意样式、原始 JSON 值与可观察行为测试；优先补真正缺失的输入能力，而非先扩展容器或复制整套表单库。
 
 ---
 
@@ -368,8 +412,11 @@ const worker = new Worker(
 | 每个组件树节点数 / 最大深度 / 序列化体积 | 500 / 24 / 256 KiB |
 | 每块事件处理器数 / 单次事件参数 | 64 / 16 KiB |
 | Table 行 / 列 | 200 / 12 |
-| 整块宿主渲染成本 | 12,000 单位，累计 Table 单元格、Select 选项和图表展开成本 |
-| Select 选项 | 50 |
+| 整块宿主渲染成本 | 12,000 单位，累计 Table 单元格、Select / RadioGroup / CheckboxGroup / Segmented 选项和图表展开成本 |
+| Select / RadioGroup / CheckboxGroup 选项 | 各 50；RadioGroup / CheckboxGroup 先过滤无效项/重复 value，再展示前 50 项，仍受原始树/消息大小与整块成本限制 |
+| Segmented 选项 | 前 8 个有效唯一项，过滤容错同 RadioGroup，计入整块展开成本 |
+| CheckboxGroup 选中数量 | maxSelected 默认 50、取整 clamp 到 0–50；仅阻止新增，不修剪已有有效选择 |
+| Textarea 行数 / 文本长度 | rows 默认 4、取整 clamp 到 2–12；maxLength 默认 8192、取整 clamp 到 1–8192 个 UTF-16 代码单元，高度有界可垂直调整 |
 | 柱状图或折线图数据点 / 饼图分类 | 48 / 8（单图） |
 | 图表标题 / 标签 / 单位 | 160 / 80 / 16 个 UTF-16 代码单元 |
 | 单 key 当前值或声明初值 / 每 scope 键数 / 单 scope 当前值 + 初值快照总量 | 64 KiB / 64 / 256 KiB |
@@ -405,11 +452,11 @@ Skill 沿用现有 Code Mode MCP 授权，按需加载，无需新增会话开�
 - 简单问答优先使用文字或表格。参数试算、筛选、对比或向导具有明确交互价值时才生成组件。
 - 只写明确闭合的顶层 `intelligent-ui` 围栏。讲解语法时使用更长的外层 Markdown 示例围栏，避免误执行。
 - 讲解 JSX 函数体、`useValue(key, initialValue)`、相同 key 的初值一致性和 JSON 值约束。只在事件回调中写入状态。
-- 给出当前阶段的完整 Props 契约（§4.5）及两个可运行示例，分别覆盖单块计算和双块联动。
+- 给出当前 21 原语的 Props 契约（§4.5），保留单块计算/双块联动与 RadioGroup 方案比较、Checkbox 附加项试算、Switch 本地详情示例。本轮四组件各提供一个无图表/Stat 的可运行示例：`MultiChoice`（CheckboxGroup）、`PreciseNumber`（NumberInput）、`MultilineNote`（Textarea）、`ViewMode`（Segmented）；明确原始 JSON 参数、离散确认与连续草稿/IME 的不同，不新增宿主能力。
 - 禁止 HTML 标签、`className`、`style`、导入、网络、定时器、异步代码和仿冒审批、登录、付款或系统设置的界面。
 - Wiki 代码块前后保留简短说明，确保普通 Markdown 和导出结果可读。
 
-`internal/builtinskills/intelligent_ui_test.go` 验证资源可读、当前阶段组件名齐全、示例只使用已发布组件且体积受控。
+`internal/builtinskills/intelligent_ui_test.go` 验证资源可读、Skill 1.2.0、保留 RadioGroup/Checkbox/Switch 并包含 CheckboxGroup/NumberInput/Textarea/Segmented 及四个具名示例、体积仍受 32 KiB 限制；示例的编译/渲染与事件行为另由前端契约及浏览器检查验收，资源 token 检查不代表这些行为已验证。
 
 ### 7.2 注册只读 Code Mode MCP 能力 `intelligent-ui.skill`
 
@@ -492,7 +539,7 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 | 协议与 guest | [protocol.ts](../web/src/intelligent-ui/protocol.ts)、[sandbox-core.ts](../web/src/intelligent-ui/sandbox-core.ts) 的 guest 前导代码 | 复用组件、JSON、状态与事件语义；`sandbox-core.ts` 的 WASM 绑定和 Worker 调度不能原样搬到 JNI，需要引擎适配层及跨引擎契约测试 |
 | 执行引擎 | 每块独立 runtime/context、资源限制、私有函数句柄 | 原生 QuickJS 代替 `quickjs-emscripten`；两者版本与绑定不同，异常分类、Unicode、内存/栈、中断、Promise 和结果转换必须分别验证 |
 | 可信调度 | §4.2–§4.4、§5.2 的身份、事务、确认、恢复和容量语义 | 在 Android 实现等价宿主/服务协议，不让模型调用 `Messenger`、JNI 或可信编译器；C 层当前句柄表遵循服务单线程约定，不是通用线程安全库 |
-| 展示层 | 14 个原语的 props、标签、语义、主题与无障碍要求 | 用现有 Java View 体系映射，不复用 React/DOM；布局、文本、控件、表格和三种图表均须提供对应原生实现，不能把原型的 4 种 View 算作完整组件支持 |
+| 展示层 | 当前 21 个原语的 props、标签、语义、主题与无障碍要求 | 用现有 Java View 体系映射，不复用 React/DOM；布局、文本、控件、表格和三种图表均须提供对应原生实现，包括 RadioGroup/Checkbox/Switch 及 CheckboxGroup/NumberInput/Textarea/Segmented，不能把原型的 4 种 View 算作完整组件支持 |
 
 JNI 只提供创建、求值、私有持有/调用/释放函数和销毁 runtime 等引擎操作。可信控制器通过 native 句柄持有，不挂到 guest 全局；块工厂不能捕获控制器闭包。Java 对象、`Context`、网络、文件、模块加载器、定时器、Spool API 和 JNI 入口均不得暴露给 guest。
 
@@ -504,8 +551,8 @@ JNI 只提供创建、求值、私有持有/调用/释放函数和销毁 runtime
 2. **有效前缀**。在后台复用 Lezer 规则，只截取默认组件直接返回路径上的有效连续前缀，补齐外层 JSX/Fragment、return 和函数收尾。不补半属性、表达式、事件函数或业务逻辑；没有前缀则展示生成占位，暂时无新前缀则保留旧画面。
 3. **串行候选提交**。同一逻辑块的追加保持 `scopeId/blockId/instanceId`，只递增源码 `revision`；采用 §4.4 的 100ms 节流和最新待发快照合并，不跨按钮点击重排。候选在新 guest runtime 中运行，渲染默认值暂存，树和状态全部校验成功才交换并释放旧 runtime；流式候选失败不替换旧树或旧 handler。最终闭合必须执行完整原文，最终原文编译失败、回合停止/失败、截断或最终未闭合时撤销交互并降级源码，不能永久保留补齐候选冒充最终结果。
 4. **View 身份**。主线程按稳定块身份及树路径/类型协调 View，不按完整源码 hash 重建整块。相同控件更新 props/handler，而非替换整个根布局；位置或类型改变无法确认是同一控件时取消旧在途操作。当前原型仅验证追加兄弟节点的路径/类型复用，不代表已覆盖任意列表重排或完整差分算法。
-5. **事件与状态**。按 §4.3 使用可信 scope 值、独立声明初值、依赖重绘、候选身份、render generation、`eventSeq/ackSeq/stateVersion`。成功事件先提交，再重绘；重绘失败不能回滚已成功提交的事件。Button 不合并、不自动重放；Input/Slider 每控件最多一个未确认事件，并保留最新待发值。
-6. **EditText 与 IME**。保留 `EditText` 和 `Editable`，值相同时不调用 `setText`；记录焦点、选区、本地编辑序号和 composing span。组字期间只更新草稿，结束后去重提交；迟到确认不得覆盖较新草稿，拒绝回包延后到组字结束处理。完整接入仍需 `TextWatcher`/输入事件适配、ack 协调和中日文系统输入法人工验收，不能以调用一次 `InputConnection` 代替。
+5. **事件与状态**。按 §4.3 使用可信 scope 值、独立声明初值、依赖重绘、候选身份、render generation、`eventSeq/ackSeq/stateVersion`。成功事件先提交，再重绘；重绘失败不能回滚已成功提交的事件。Button/Select 不合并、不自动重放；RadioGroup/Checkbox/Switch/CheckboxGroup/Segmented/NumberInput 每控件仅一个未确认离散事件，等待期间不重复派发、不合并或重放，拒绝时恢复权威值并反馈；Input/Textarea/Slider 每控件最多一个未确认事件，并保留最新待发值。新增类型仍只传 §4.5 的 JSON 值，不新增 JNI/宿主权限。
+6. **EditText 与 IME**。保留 `EditText` 和 `Editable`，值相同时不调用 `setText`；记录焦点、选区、本地编辑序号和 composing span。Input/Textarea 组字期间只更新草稿，结束后去重提交；迟到确认不得覆盖较新草稿，拒绝回包延后到组字结束处理。NumberInput 单独保留数字中间草稿，按 Enter/失焦提交、Escape 撤销、方向键步长及有限值规则处理，IME 期间不提交，不借原生数字控件吞掉草稿；Textarea 保留换行、UTF-16 长度与有界高度。完整接入仍需 `TextWatcher`/输入事件适配、ack 协调和中日文系统输入法人工验收，不能以调用一次 `InputConnection` 代替。
 7. **可见性与生命周期**。使用 RecyclerView/View 可见性管理替代 `IntersectionObserver`，离屏回收 guest 并保留预算内快照与占位；重新可见用最新源码和状态重建，不复用旧 handler。切换账户/服务端/会话/文档版本、关闭窗口或预览、权限失效时释放对应 scope。旋转、页面重建及后台切换的保留/清理边界需明确测试，不把临时值写入真实会话或持久数据库。
 
 ### 9.4 隔离、安全与资源预算
@@ -545,7 +592,7 @@ Desktop/Web/PWA 继续共用现有 Worker + QuickJS WASM + React，不因 Androi
 
 - Redmi `22041211AC`，API 34、ARM64，通过现有无线 ADB 连接；单设备、合成数据、亮/暗各一轮。
 - 独立包名 `com.cloudgeek.spool.android.nativeverify`，无 `INTERNET` 权限，不覆盖正式或 `.dev` App，不读取登录、真实会话或 provider 数据，不调用模型/服务端。验证后已卸载，报告 `removed: true`。
-- [编译资源](../android/tools/iui-probe-compiler.ts)与[资源构建](../android/tools/build-iui-probe.mjs)直接复用生产 Lezer/Sucrase、树校验和导出的 guest 前导代码，不复制第二套 JSX 前缀规则。[隔离服务](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeService.java)通过[Java 引擎入口](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeEngine.java)与 [JNI 实现](../android/app/src/iuiProbe/cpp/iui-probe.c)执行原生 QuickJS；[Activity](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeActivity.java)仅实现 `Stack/Button/Input/Text` 的路径/类型增量映射，对应 `LinearLayout/Button/EditText/TextView`，不使用 WebView。
+- [编译资源](../android/tools/iui-probe-compiler.ts)与[资源构建](../android/tools/build-iui-probe.mjs)直接复用生产 Lezer/Sucrase、树校验和导出的 guest 前导代码，不复制第二套 JSX 前缀规则。[隔离服务](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeService.java)通过[Java 引擎入口](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeEngine.java)与 [JNI 实现](../android/app/src/iuiProbe/cpp/iui-probe.c)执行原生 QuickJS；[Activity](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeActivity.java)仅实现 `Stack/Button/Input/Text` 的路径/类型增量映射，对应 `LinearLayout/Button/EditText/TextView`，不使用 WebView。本节原型记录对应共享白名单扩展至 17 个原语时的编译/guest 资源；本轮 `ALLOWED_COMPONENTS` 扩展至 21 个后，重新构建的资源会跟随识别新名称，但是否完成重建检查仍以 §10 本轮记录为准。这不改变验证 renderer 仅 4 种 View 的限制，不代表已支持或实测七种新增输入/选择原语的原生展示，Android 生产入口也仍只读。
 - Bellard QuickJS `2026-06-04`，NDK `29.0.14206865`，arm64-v8a/API 26。[构建脚本](../android/tools/build-iui-probe-native.mjs)固定[官方源码归档](https://bellard.org/quickjs/quickjs-2026-06-04.tar.xz)及 SHA-256：`b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a`。该值是首次官方下载实测，用于后续一致性校验，不冒充独立签名认证。
 
 #### 场景与结果
@@ -601,7 +648,7 @@ sh android/tools/run.sh bun android/tools/device-iui-probe.mjs --serial DEVICE_S
 ### 9.7 正式接入步骤与验收门禁（尚未实施）
 
 1. **引擎与协议层**。抽离可复用引擎适配、可信状态和调度接口，建立 native/WASM 共用契约用例；补齐硬看门狗、资源错误归因、服务恢复、熔断、快照与声明初值预算，覆盖 guest 企图污染控制器/编译器和完整异常路径。
-2. **原生渲染与事件层**。按已发布的 14 原语实现受限 props、亮暗主题、窄屏、无障碍和图表文字等价信息；完整覆盖 Button/Select 离散事件、Slider 合并、Input 草稿/IME/ack、拒绝恢复、过期 handler 与树更新身份，不能把原型默认控件外观直接作为成品。
+2. **原生渲染与事件层**。按当前 21 原语契约实现受限 props、亮暗主题、窄屏、无障碍和图表文字等价信息，不把历史 14/17 原语的 Web 实测当作本轮四组件已验收；完整覆盖 Button/Select 离散事件、选择控件/NumberInput 的受控 JSON 与单次未确认离散事件/拒绝恢复、RadioGroup/CheckboxGroup 的 50 项及 Segmented 的 8 项有效唯一上限、CheckboxGroup 选中数限制、NumberInput 有限数值/空值/草稿提交、Slider 合并、Input/Textarea 草稿/IME/ack 与多行长度/高度、过期 handler 与树更新身份。无 handler 必须禁用，宿主三语缺省名称及键盘语义须与共享 Web/Desktop/PWA 一致；Segmented 不是 Tabs，不引入隐藏执行子树，不能把原型默认控件外观直接作为成品。
 3. **入口与生命周期**。先完善模型来源和稳定逻辑答案，再接普通聊天的实时/历史与停止/失败降级；随后按同一协议接 Wiki Read、Wiki 提问窗和 Markdown Preview。验证 RecyclerView 回收、窗口开关、身份/版本切换、旋转/后台及权限失效，保持普通 Markdown 不启动引擎、复制/证据导航不变。
 4. **容量与真实设备验收**。覆盖全部原语、多块活跃与候选峰值、总内存/编译成本、连续逐 token 更新和热交互延迟分位数；补真实模型/SSE 端到端、系统中日文输入法、最低 API/发布 ABI/16 KiB page-size 及不同厂商设备。当前单机、单块、合成流不能替代这些门禁。
 5. **发布与降级**。在明确生产预算、引擎来源/许可证/升级方式并通过安全与平台检查后再纳入正式构建；服务不可用、运行环境不支持或预算超限时保留可复制源码和明确原因，不退回宿主进程执行，不自动加载 WebView 绕过原生门禁。
@@ -655,6 +702,31 @@ sh android/tools/run.sh bun android/tools/device-iui-probe.mjs --serial DEVICE_S
 重新构建后的 `TestDSHWikiRecoveryBrowser|TestIntelligentUIBrowser|TestIntelligentUILifecycleBrowser` 三条生产 Chrome 流程通过 `-race`；Wiki 短流程覆盖真实 HTTP 快照读取、本地点击提交、Source/Read 状态恢复和问答恢复。修复测试内联语言初始化被严格 CSP 阻止的问题，改为应用启动前的同源外部脚本，未放宽生产 CSP；race 补验发现的夹具原生回合就绪时序和失败日志读写竞态也已修复并复验通过。16 块长文档的完整交互矩阵使用生产 `WikiReader`，但替换 `WikiHost` 数据边界，不冒充完整 HTTP 长文档或外部模型生成验收。深色主题下实际导出 11 页 PDF，并用[可选 macOS PDFKit 检查工具](../tools/inspect-pdf.swift)核对实际文本及首尾页图；320/390px 亮暗截图与工具栏可达性也已核验，最新诊断位于 `build/artifacts/intelligent-ui-phase2/`。本轮无 HTTP API 字段变更，Desktop/Web/PWA 共用前端；Android 保持有意的只读差异。未执行全仓套件、原生桌面 WebView/打印对话框、PWA 离线或 Android 真机；真机门禁按上方保留。
 
 **各阶段检查**。已按 `AGENTS.md` 执行受影响的 `make test-go`、`make test-race`（`internal/model`、`internal/builtinskills`、`internal/i18n` 及 `internal/agent`、`internal/workspace` 相关用例）、`make vet-go`、`CHROME_BIN=... make test-browser BROWSER_TESTS='TestIntelligentUIBrowser|TestWebPanelSecurityPolicy'`、`bun run --bun --cwd web build`、`make test-web`、Chrome + WebKit 真实 CSP/WASM/Relay 端到端验证及 Android Robolectric `NativeCodeBlockTest`；全仓 `make test`、全仓 `make test-race`、三平台桌面打包烟测与 Android 真机安装烟测待按发布/集成节奏补跑。
+
+### 新增基础选择控件：17 原语契约与独立验收门禁
+
+`RadioGroup`、`Checkbox`、`Switch` 已接入共享编译、沙箱协议与 React 渲染，构成 17 原语基础。以下保留当轮新增专项与受影响回归的验收记录，不改写上方历史 14 原语的实测数量，也不作为下方本轮 21 原语扩展的验收结论。
+
+- [x] **编译与组件契约**：共享 `ALLOWED_COMPONENTS`、guest 构造器、树/props 校验与 Desktop/Web/PWA 渲染保持一致；事件仍为 `onChange(string/boolean)`。专项覆盖字符串/对象混合项、无效/重复项、50 个有效唯一项上限、值不匹配无选中、严格布尔值及 disabled/无 handler 禁用；整块展开成本拒绝通过堆叠单选组绕过预算。
+- [x] **事件与确认协议**：真实 QuickJS 覆盖共享状态、流式追加保值、旧回调丢弃与失败事务回滚；真实浏览器覆盖本地联动及拒绝后恢复。确认协议夹具验证在途不重复派发，拒绝、丢弃、dispatch 未接受及 runtime epoch 变化时恢复权威值并反馈，不自动重放。原有事务/流式回归另行核验成功提交后重绘失败不回滚、旧实例隔离与跨块状态，不将这些通用回归冒充每种新控件的完整故障矩阵。
+- [x] **可访问性与外观**：真实 Chromium 验证角色和选中态、Tab/方向键/Home/End/Space/Enter、焦点保持、禁用状态、三语缺省名称及 320/390px 亮暗布局。单选组仅一个总外框，单个选项与独立复选框/开关无整行外框和底色；核对实际计算样式、组框包含全部选项及无横向溢出，并人工查看亮暗截图。
+- [x] **资源与共享编译边界**：Skill 1.1.0 的三个新用例均在生产 QuickJS 挂载并派发事件，核验受控值和说明文本变化；内嵌 Skill 名称/体积与三语资源检查通过。重建 Android 验证编译资源，主机 JNI 共 42 项断言通过，包括三种新原语的编译、guest 构造与树校验；原生验证 renderer 仍仅 `Stack/Button/Input/Text`，生产继续源码只读。
+- [ ] **补充平台验收**：新控件的真实 Worker 进程故障全矩阵、读屏器人工操作、三平台原生 Desktop WebView、PWA 离线和 Android 正式新控件渲染未在本轮验收；Android 正式接入仍按 §9.7 单独推进。
+
+**本轮补验（2026-12-25）**。[新控件专项](../web/test/intelligent-ui-choice.test.mjs)、[新控件浏览器流程](../web/test/intelligent-ui-choice.browser.test.mjs)、原控件/Select 浏览器、transpiler、stream-prefix、sandbox、transactions、streaming 共 9 个精确 Web 文件 101 项通过，其中 3 项为真实浏览器流程。Web TypeScript、浏览器夹具严格类型检查、生产构建，以及 `internal/builtinskills`、`internal/i18n` 的 scoped 普通测试与 vet 通过；构建仍提示部分 chunk 超过 500 kB，未将警告视为失败。最新亮暗截图位于 `build/artifacts/intelligent-ui-choices/`。本轮未安装 Android 验证包，不新增 HTTP 字段、宿主能力或 CSP 例外，也未运行全仓套件。
+
+### 新增集合与文本输入：21 原语契约与独立验收
+
+本轮在 17 原语基础上增加 `CheckboxGroup`、`NumberInput`、`Textarea`、`Segmented`，Skill 由 1.1.0 升为 1.2.0。四组件已接入共享沙箱与 React 渲染，只管理局部本地状态，不新增宿主/API/CSP 能力；Desktop/Web/PWA 共用，Android 生产继续源码只读，probe 原生 View 仍仅 `Stack/Button/Input/Text`。
+
+- [x] **编译与组件契约**：真实 QuickJS 与宿主渲染专项覆盖四组件、受控原始 JSON 事件、共享状态、跨块读取、流式追加保值、旧回调拒绝及异常事务回滚。CheckboxGroup/Segmented 分别按前 50/8 个有效唯一选项过滤；多选按 options 顺序返回唯一 string[]，maxSelected 仅限制新增、允许取消。四组件 disabled/无 handler 禁用；展开选项计入整块预算。
+- [x] **数字草稿与离散确认**：专项覆盖空值/null、负号等中间草稿、有限十进制/指数、非法或溢出拒绝、min/max clamp 与反转边界忽略。真实浏览器验证手输不按 step 取整、方向键增减、Enter/失焦提交、Escape 撤销、组字期间不提交、拒绝/未接受/epoch 变化时恢复。数组/字符串/数字/null 离散事件在途不重复派发，不自动重放；epoch 检查使用确认协议夹具，不冒充真实进程故障全矩阵。
+- [x] **多行草稿与连续确认**：复用 Input 的同一实现，真实浏览器验证多行与 Enter 换行、最新待发草稿、迟到确认、兄弟更新期间保留 IME 草稿、中文提交、拒绝及 epoch 恢复。rows/maxLength 归一化有专项；实际用户编辑受 maxLength 限制，受控超长值不在 props 更新时截断，高度有界并允许垂直调整。IME 使用 Chromium CDP/组合事件，不替代 OS 输入法人工验收。
+- [x] **语义、主题与键盘**：中/英/日默认名称、数字非法反馈及关联可读；Segmented 使用 radio/radiogroup 语义，与 RadioGroup 共用方向键/Home/End 路径及语义按钮，不提供 Tabs/tabpanel 或隐藏执行子树。CheckboxGroup/Segmented 仅整体外框，选项无独立外框，分段选中项有轻量底色。320/390px 亮暗布局、可见焦点、禁用态、无横向溢出均经真实 Chromium 核验，并查看亮暗截图。
+- [x] **Skill 示例、资源与 Android 编译兼容**：四个具名示例均在生产 QuickJS 挂载并派发事件；内嵌 Skill 1.2.0 的名称/示例/32 KiB 限额与三语键一致性、文档链接检查通过。Android 重建验证编译资源后，主机 42 项 JNI 断言通过，其中编译/guest/树校验用例同时包含新增四组件；不是 Android 原生 View 新控件验收。
+- [ ] **补充平台验收**：本轮新控件的真实 Worker 故障矩阵、人工读屏器/OS IME、三平台原生 Desktop WebView、PWA 离线、Android 正式新控件渲染；Android 原生接入仍按 §9.7 独立推进，编译资源可识别不等于四种原型 View 已扩展。
+
+**本轮补验（2026-12-25）**。[表单专项](../web/test/intelligent-ui-forms.test.mjs)、[表单浏览器流程](../web/test/intelligent-ui-forms.browser.test.mjs)、17 原语选择控件专项/浏览器、原控件/Select 浏览器及 transpiler、stream-prefix、sandbox、transactions、streaming 共 11 个精确 Web 文件 **110 项通过**，含 4 条真实浏览器流程。Web TypeScript、两套控件夹具的严格类型检查、最终生产构建，以及 `internal/builtinskills`、`internal/i18n` scoped 普通测试与 vet 通过；生产构建仍有部分 chunk 超过 500 kB 的警告。Skill 为 18,541 字节，三语各 2,294 个键一致；最新截图位于 `build/artifacts/intelligent-ui-forms/`。浏览器首轮对多行输入的拒绝恢复检查早于前一笔草稿确认，夹具改为等待生产树回显后复验通过，未改变生产确认或重放策略。本轮未安装 Android 包、未运行全仓套件。
 
 ### Phase 3：扩展入口与后续按需项
 
