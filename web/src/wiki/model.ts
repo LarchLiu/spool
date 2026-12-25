@@ -108,7 +108,16 @@ export function evidenceMarkdown(content: string) {
     position?: { start?: { offset?: number }; end?: { offset?: number } };
     children?: unknown[];
   }) => {
-    if (node.type === "code" || node.type === "inlineCode") {
+    if (
+      node.type === "code" ||
+      node.type === "inlineCode" ||
+      node.type === "link" ||
+      node.type === "linkReference" ||
+      node.type === "image" ||
+      node.type === "imageReference" ||
+      node.type === "definition" ||
+      node.type === "html"
+    ) {
       const start = node.position?.start?.offset;
       const end = node.position?.end?.offset;
       if (typeof start === "number" && typeof end === "number" && end > start) {

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -145,7 +146,13 @@ func TestDSHWikiRecoveryBrowser(t *testing.T) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "index.md"), []byte("# Overview\n\nSnapshot facts."), 0600); err != nil {
+	markdown := "# Overview\n\nSnapshot facts.\n\n" +
+		"```intelligent-ui\n" +
+		`export default function Example() {
+  const [count, setCount] = useValue("wiki-http-count", 0);
+  return <Button label={"Wiki local " + count} onClick={() => setCount(count + 1)} />;
+}` + "\n```\n\nSnapshot facts remain readable.\n"
+	if err := os.WriteFile(filepath.Join(root, "index.md"), []byte(markdown), 0600); err != nil {
 		t.Fatal(err)
 	}
 	runner := &dshWikiBrowserRunner{dshWorkflowTestRunner: newDSHWorkflowTestRunner(""), actions: make(chan string, 1), steers: make(chan agent.SteerRequest, 1)}
@@ -168,6 +175,9 @@ func TestDSHWikiRecoveryBrowser(t *testing.T) {
 		case "/smoke/login":
 			http.SetCookie(w, cookie)
 			http.Redirect(w, request, "/wiki.html?project="+project.ID+"&account="+ordinary.UserID+"&conversation="+chat.ID, http.StatusFound)
+		case "/smoke/preferences.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write([]byte(`localStorage.setItem("spool.ui-preferences.v1",JSON.stringify({theme:"dark",language:"en"}));`))
 		case "/smoke/probe.js":
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(probe)
@@ -204,7 +214,9 @@ func TestDSHWikiRecoveryBrowser(t *testing.T) {
 			}
 			w.Header().Del("Content-Length")
 			w.WriteHeader(recorder.Code)
-			_, _ = w.Write(bytes.Replace(recorder.Body.Bytes(), []byte("</body>"), []byte(`<script>localStorage.setItem("spool.ui-preferences.v1",JSON.stringify({theme:"dark",language:"en"}));</script><script src="/smoke/probe.js"></script></body>`), 1))
+			// 同源同步脚本先于应用 module 执行，保留生产 CSP 对内联脚本的限制。
+			page := bytes.Replace(recorder.Body.Bytes(), []byte("<head>"), []byte(`<head><script src="/smoke/preferences.js"></script>`), 1)
+			_, _ = w.Write(bytes.Replace(page, []byte("</body>"), []byte(`<script src="/smoke/probe.js"></script></body>`), 1))
 		default:
 			app.ServeHTTP(w, request)
 		}
@@ -217,14 +229,17 @@ func TestDSHWikiRecoveryBrowser(t *testing.T) {
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer driver.stop(command)
+	stop := sync.OnceFunc(func() { driver.stop(command) })
+	defer stop()
 	select {
 	case report := <-reports:
-		if report["complete"] != true || report["error"] != nil {
+		if report["complete"] != true || report["wikiInteractive"] != true || report["error"] != nil {
 			data, _ := json.Marshal(report)
+			stop() // 等待日志写入退出后再读取，失败路径同样不能与 exec 的输出复制竞争。
 			t.Fatalf("Wiki 浏览器短流程失败: %s\n%s", data, log.String())
 		}
 	case <-time.After(60 * time.Second):
+		stop()
 		t.Fatalf("Wiki 浏览器未报告\n%s", log.String())
 	}
 	if runner.runs.Load() != 2 {

@@ -135,7 +135,7 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 **状态所有权**。Worker 的可信代码持有 `scopeId → Map<key, JSON>` 和各块的依赖集合。每块使用独立 QuickJS runtime 与 context，全局对象、内置原型和回调均在块内。仅 `useValue` 暴露按 key 读写的副本。重新渲染后以本次读取的 key 替换旧依赖集合。
 
-1. **初始化**。已恢复的状态优先，随后采用首次成功初始化的值。相同 key 的所有块必须声明相同初值。快照保存初值与当前值，检测冲突时比较声明的初值，在源码视图提示冲突。懒挂载时首个成功初始化的块可能位于文档末尾。
+1. **初始化**。已恢复的状态优先，随后采用首次成功初始化的值。相同 key 的所有块必须声明相同初值；懒挂载时首个成功初始化的块可能位于文档末尾，后挂载块的默认值不能覆盖已有值。当前值与声明初值独立保存，JSON 对象比较忽略键顺序、数组保序，事件修改当前值不产生初值冲突。声明随成功渲染提交；事件首次初始化新 key 时，声明与当前值随成功事件原子提交，失败候选、异常或超限均回滚，读取已有 key 或调用 setter 不重新声明。冲突只随成功渲染发布，是非致命、有界的诊断；块源码视图仅以三语提示冲突数量，不展示 key、初值或用户值，也不为显示提示额外启动 guest。离屏重挂、Worker 重建及快照恢复携带声明元数据，淘汰和销毁同步清理；当前值与声明初值共同计入原有 scope/page 预算。
 2. **提交**。渲染期间只允许注册初值与读取状态。setter 仅在同步事件回调中有效。写入先暂存，回调成功且类型、配额校验通过后一次提交并递增 `stateVersion`。异常或超限时丢弃整批写入。相同标量值跳过更新。联动渲染失败只影响对应展示块，已提交的输入仍有效。
 3. **值域**。仅接受有限数值、字符串、布尔值、null、数组和普通 JSON 对象。读写均深拷贝，递归拒绝危险键（§6.4）。状态表用 `Map` 或无原型对象。禁止异步回调、Promise 返回值和动态模块加载，宿主不调度 guest 的异步任务。Skill 要求渲染可重复，避免依赖时间、随机数或全局可变状态。
 
@@ -269,6 +269,7 @@ type HostToWorker =
       pending?: boolean;
       revision?: number;
       initialValues?: ScopeValues;
+      initialDefaults?: ScopeValues;
     })
   | (ScopedBlock & {
       type: "event";
@@ -277,6 +278,11 @@ type HostToWorker =
       args: JsonValue[];
     })
   | (ScopedBlock & { type: "unmount" })
+  | (ScopedBlock & {
+      type: "restoreScope";
+      values: ScopeValues;
+      defaults?: ScopeValues;
+    })
   | (RequestRef & { type: "disposeScope" });
 
 type WorkerToHost =
@@ -291,11 +297,14 @@ type WorkerToHost =
       ackSeq?: number;
       tree: VNode | null;
       scopeValues?: ScopeValues;
+      scopeDefaults?: ScopeValues;
+      defaultConflicts?: string[];
     })
   | (ScopedBlock & {
       type: "commit";
       stateVersion: number;
       scopeValues: ScopeValues;
+      scopeDefaults?: ScopeValues;
     })
   | (ScopedBlock & { type: "ack"; ackSeq: number })
   | (ScopedBlock & {
@@ -311,9 +320,9 @@ type WorkerToHost =
 **调度与恢复**
 
 1. **串行调度**。每个页面使用一个 Worker，宿主管理待发队列，一次只发一个请求。Worker 加载和初始化单独计时。每次编译、回调、依赖块重绘都按实际执行者发 `started`，结束时发 `finished`。所有相关阶段结束后发 `done`，宿主再出队。恢复与释放请求也必须结束。初始化或请求长期无进展时按运行时故障处理，禁止把等待时间计入某个块。
-2. **提交与确认**。Worker 校验实例与 handler 中的候选身份、渲染代次。同步事件通过后先发 `commit` 保存已提交状态，再重绘触发块（`render` 或 `error` 携带 `ackSeq`），随后重绘依赖者；旧代次回调只发 `ack`，表示未执行，宿主按 §4.3 给出丢弃反馈或重发连续输入。成功挂载通过 `render.scopeValues` 同步默认值，不依赖事件提交。普通候选失败发 `pending` 保留旧树。可见性回收前已接收的事件保持队列顺序；重写、熔断和 scope 销毁则取消失效事件。
+2. **提交与确认**。Worker 校验实例与 handler 中的候选身份、渲染代次。同步事件通过后先发 `commit` 保存已提交状态，再重绘触发块（`render` 或 `error` 携带 `ackSeq`），随后重绘依赖者；旧代次回调只发 `ack`，表示未执行，宿主按 §4.3 给出丢弃反馈或重发连续输入。成功挂载通过 `render.scopeValues` 同步当前值，并用 `scopeDefaults` 独立同步声明初值，不依赖事件提交；`defaultConflicts` 仅包含有界的冲突 key 列表，源码视图只展示数量，不展示状态值。普通候选失败发 `pending` 保留旧树。可见性回收前已接收的事件保持队列顺序；重写、熔断和 scope 销毁则取消失效事件。
 3. **看门狗**。QuickJS runtime 设置内存、栈和 200ms 中断处理器，覆盖渲染、事件及结果转换。软超时销毁故障块的 runtime 并上报。宿主在 `started` 到对应 `finished` 之间启动 800ms 硬看门狗，覆盖转译器和无法及时中断的执行。若 A 的事件触发 B、C 重绘且 C 卡住，熔断当前执行的 C，保留 A 已提交的快照。
-4. **恢复与熔断**。硬超时终止 Worker，丢弃其未确认请求并提示用户，禁止自动重放。新 Worker 用新实例挂载健康可见块；真正派发 `mount`/`update` 时附带最新 `initialValues`，仅恢复缺少的 key，首帧尚无可执行前缀也先恢复。初始化失败则降级当前页面的交互入口。每页 60 秒内最多自动重建 2 次，超限显示源码。硬资源错误使用可信配额/中断/引擎标记，不按 guest 异常文案分类。故障块立即回收，熔断按 scope 与 block 独立保留，滚出再滚入或切换源码不解除；熔断期间仍记录最新源码、闭合状态与修订，手动 Retry 执行最新版本，scope 销毁时清理记录。
+4. **恢复与熔断**。硬超时终止 Worker，丢弃其未确认请求并提示用户，禁止自动重放。新 Worker 用新实例挂载健康可见块；真正派发 `mount`/`update` 时附带最新 `initialValues` 与 `initialDefaults`，仅恢复缺少的 key，首帧尚无可执行前缀也先恢复。初始化失败则降级当前页面的交互入口。每页 60 秒内最多自动重建 2 次，超限显示源码。硬资源错误使用可信配额/中断/引擎标记，不按 guest 异常文案分类。故障块立即回收，熔断按 scope 与 block 独立保留，滚出再滚入或切换源码不解除；熔断期间仍记录最新源码、闭合状态与修订，手动 Retry 执行最新版本，scope 销毁时清理记录。
 5. **回收**。不可见块保留测量高度，宿主按准确实例发 `unmount` 回收 runtime、回调与依赖；重写时单独回收旧实例，不能以新实例身份卸载旧 runtime。派发前核对 `mount`/`update` 是否仍有对应订阅，取消的挂载不执行、不初始化共享状态。跨 scope 回收由宿主发 `disposeScope`。再次进入视口时根据最新状态重算，不复用旧 handler。全部可见且达到上限时，后续块保留容量等待提示，释放名额后再挂载。
 
 ### 5.3 构建、Relay 路径与 PWA 资产
@@ -359,7 +368,7 @@ const worker = new Worker(
 | Select 选项 | 50 |
 | 柱状图或折线图数据点 / 饼图分类 | 48 / 8（单图） |
 | 图表标题 / 标签 / 单位 | 160 / 80 / 16 个 UTF-16 代码单元 |
-| 单 key 当前值 / 每 scope 键数 / 单 scope 快照总量 | 64 KiB / 64 / 256 KiB |
+| 单 key 当前值或声明初值 / 每 scope 键数 / 单 scope 当前值 + 初值快照总量 | 64 KiB / 64 / 256 KiB |
 | 每页保留快照总量 / scope 数（LRU 淘汰非活跃 scope） | 4 MiB / 32 |
 | 自动重建 | 每页每 60 秒最多 2 次 |
 
@@ -436,10 +445,10 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 
 ## 8. Wiki 复用细节
 
-1. **源码保真**。`web/src/wiki/model.ts` 的 `evidenceMarkdown` 目前按行匹配围栏，遇到引用或列表内围栏时可能改写示例。阅读态基于 Markdown 语法节点处理证据引用，只转换正文中的 `[ref: ...]`，跳过代码块、行内代码和已有链接。保留 `sourceRef` 校验和 `#wiki-source=` 本地动作。回归测试覆盖正文、提问窗和 Android `NativeWikiModel.evidence` 的展示、复制行为。
-2. **版本和挂载**。按 §4.2 获取实际版本或原文摘要。目录锚点直达、滚动返回和 Read / Raw 切换沿用同一版本的快照。新发布、无版本正文变更或切换文档时重建 scope。`published`、`unverified`、`unversioned` 都需通过相同沙箱与来源展示规则。
-3. **长文档**。离屏时保留占位高度，重回视口按最新共享值重绘。验收部署环境选择器与多处参数、说明联动，覆盖从底部首次挂载及初值冲突。超出快照预算按 §6.2 提示重置。
-4. **复制与导出**。原始 Markdown、外部阅读器和 PDF 路径保留源码与前后说明，复制内容取原文，避免包含临时输入值。以实际导出结果验收可读性。
+1. **源码保真**。`web/src/wiki/model.ts` 的 `evidenceMarkdown` 使用 `mdast-util-from-markdown` AST 源偏移保护，只转换正文中的 `[ref: ...]`，跳过围栏/缩进/行内代码、已有链接/图片及引用定义；不重建 Markdown。Android `NativeWikiModel.evidence` 复用 `NativeMarkdown` 的 CommonMark AST 源范围执行同样保护。保留路径校验和 `#wiki-source=` 本地动作。回归覆盖引用/列表内代码、长围栏、已有链接与图片、引用定义、前导空行和原文复制。
+2. **版本和挂载**。按 §4.2 获取实际版本或原文摘要。目录锚点直达、滚动返回和 Read / Raw 切换沿用同一版本的快照。阅读位置保存为标题锚点与视口偏移，兼容旧的纯滚动位置；`ResizeObserver` 在前置懒加载块展开时重新对齐，用户滚轮、触摸、指针或滚动键操作后解除对齐。新发布、无版本正文变更或切换文档时重建 scope。`published`、`unverified`、`unversioned` 都通过相同沙箱与来源展示规则。
+3. **长文档**。离屏时保留占位高度，重回视口按最新共享值重绘。16 块完整页面验收覆盖从底部首次挂载、环境选择器跨块联动、提交值恢复和版本重置；同 key 一致初值由写作规范约束，冲突时遵循 §4.3，不让后挂载块覆盖已有值。超过生产默认 4 MiB 快照预算后，Read 恢复显示 §6.2 的重置提示，下一次成功操作清除提示。
+4. **复制与导出**。工具栏「复制 Markdown」取 `current.content` 原文；「打印文档」调用浏览器打印。打印使用独立的原始 Markdown 副本，代码块只输出源码，不创建交互运行时，也不包含读者临时输入；打印 CSS 展开滚动容器并隐藏工具栏、导航与提问窗，独立使用浅色变量，避免深色屏幕主题产生黑字深底。块复制、整篇复制、外部 Markdown 与 PDF 均保留代码前后的业务说明。实际 Chromium PDF 导出及 macOS PDFKit 文本/首尾页图核验通过；原生桌面打印对话框不在该验收范围。
 
 ---
 
@@ -479,8 +488,11 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 
 ### Phase 2：Wiki 接入与写作规范（3–5 天）
 
-- [ ] 部分完成：Wiki 阅读态（`mode === "read"`）已接入 `intelligentUI`，`evidenceMarkdown` 已升级为 `mdast-util-from-markdown` AST 偏移保护（覆盖引用/列表/行内代码跳过），`scopeId` 绑定文档路径与 `revision_id`（无版本回退内容哈希）；待补目录锚点跳转、滚动恢复、Read/Raw 切换与快照预算耗尽提示的完整页面验收。
-- [ ] 部分完成：已同步更新 `skills/business-wiki/SKILL.md` 与 `internal/builtinskills/wiki.go` 维护指南，Android 侧只读展示单测已通过；待补长文档多块联动、PDF 导出可读性与真机 Android 展示走查。
+- [x] Wiki 阅读态（`mode === "read"`）接入 `intelligentUI`，scope 绑定账户、项目、文档路径与实际 `revision_id`（无版本回退正文哈希）。新增[完整 Wiki 浏览器验收](../web/test/intelligent-ui-wiki.browser.test.mjs)与[16 块长文档夹具](../web/test/intelligent-ui-wiki-fixture.tsx)，使用生产 `WikiReader`、CSS、原生 `IntersectionObserver` 和真实 QuickJS Worker，验证底部目录首挂、跨块联动、Read/Raw 阅读锚点及手动偏移恢复、同版本刷新保值、版本/无版本正文/文档切换重置，以及生产默认 4 MiB 预算耗尽提示。
+- [x] Web/Android evidence 改写按 AST 源范围保护代码、已有链接/图片和引用定义，保留源码与复制语义。Android 完整原生 Wiki 只读视图的亮暗主题、源码标签、原文选择/复制、正文证据点击与无 WebView/输入执行路径通过 Robolectric 验证。
+- [x] 同步 `skills/business-wiki/SKILL.md` 写作规范，沿用 `internal/builtinskills/wiki.go` 对 `intelligent-ui.skill` 的单一契约引用；要求一致初值、前后说明及不依赖交互的主要结论。新增整篇 Markdown 复制与源码打印路径，实际导出 11 页 PDF，核对完整原文、首尾说明、末块源码、长行折行与无临时输入值。
+- [x] 独立保存声明初值，在块源码视图以三语提示同 key 初值冲突，不覆盖已提交值、不泄露状态内容。新增[事务测试](../web/test/intelligent-ui-transactions.test.mjs)、[宿主恢复测试](../web/test/intelligent-ui-host-lifecycle.test.mjs)及[源码诊断浏览器测试](../web/test/intelligent-ui-host.test.mjs)，覆盖相反挂载顺序、结构相等、事件首次初始化与失败回滚、离屏重挂/Worker 重建、scope 隔离和当前值/声明双份预算；切换源码不新增运行时订阅。
+- [ ] **人工验收门禁（尚未完成）**：Android 真机 Wiki 只读展示、复制和证据导航走查。当前 `adb devices` 无已连接设备，未安装应用或操作真实数据；Robolectric 不替代真机验收。
 
 **Phase 1A 本轮补验**。`internal/workspace` 全包普通测试、`vet-go`、三 native CLI 本地 provider 与 ACP helper 的 scoped `-race`、两条真实应用浏览器用例各三轮 `-race`、Web TypeScript/生产构建、16 个精确前端文件（231 pass）与 `internal/i18n` 检查通过。主题/键盘场景使用真实 Chromium 与共享应用组件，完整聊天生命周期使用真实 Go 服务；未执行人工屏幕阅读器、原生桌面 WebView 或 Android 真机走查。外部模型自主创作验收按上方独立门禁保留。
 
@@ -489,6 +501,10 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 **流式审查边界回归**。新增[围栏定位与原始身份测试](../web/test/intelligent-ui-fence-identity.test.mjs)、[真实宿主/QuickJS 生命周期测试](../web/test/intelligent-ui-host-lifecycle.test.mjs)和[沙箱资源恢复测试](../web/test/intelligent-ui-sandbox-recovery.test.mjs)。浏览器回归覆盖闭围栏逐字符到达时的焦点与 CDP IME 草稿、重写提交后立即拒绝旧操作、React 尚未提交的新答复不污染旧 scope、离屏占位高度、硬熔断跨源码模式保持及 Retry 读取节流窗口内最新源码；同时保留最终原文错误、标签错配、停止与截断的源码降级断言。已执行的 17 个精确前端文件共 214 项通过，另有 15 项真实宿主/QuickJS 生命周期专项及浏览器夹具严格 TypeScript 检查通过；修复后生产构建通过，两条真实聊天页 Chrome 用例各三轮 `-race` 再次通过。这些检查不替代上方保留的真实外部模型、OS 输入法、原生 WebView 与 Android 真机门禁。
 
 **Phase 1B 本轮补验（2026-12-25）**。输入/宿主/事务/沙箱/主题相关的 10 个精确 Web 文件共 110 项通过，另有容量压力专项通过；新增重启提示断言后宿主生命周期 17 项复验通过。TypeScript、浏览器夹具严格类型检查、生产构建、两条真实 Go 聊天页浏览器用例及 `internal/i18n` 目录完整性测试通过。容量长模式在 Chromium 159 headless 下执行约 51.4s：18 个长面板实际 4 轮往返、144 次访问、137 次挂载和回收，18 个提交值全部恢复；占位/恢复高度差为 0px，重新挂载滚动偏差最大 0.25px；16 块同时可见时活跃峰值 12，4 个等待块逐一恢复；30.032s 原生拖动产生 1803 次 Worker 事件，未完成事件峰值 1，最终值 97 经三轮离屏恢复，事件发送至 Worker `done` 的 p95 为 1.5ms。该延迟仅是本机夹具采样，不是生产性能承诺或峰值内存测量；Phase 0 的内存/多平台门禁不据此关闭。本轮无服务端请求字段变更，Desktop/Web/PWA 共用行为，Android Phase 1 有意保持源码只读。未执行全仓测试、OS 输入法人工、多平台 WebView、Android 真机或 PWA 离线验收。
+
+**Phase 2 本轮补验（2026-12-25）**。18 个 Intelligent UI 前端文件的 189 项均已通过：扩大回归先通过 188 项，容量夹具按当前值与声明初值双份计费修正测试专用低预算后，剩余容量专项单独复验通过；另有 Wiki model、问答消息/投递/窗口与 Markdown 5 个文件共 33 项通过。Web TypeScript、夹具严格类型检查及生产构建通过。Android `NativeWikiReaderTest`、`NativeCodeBlockTest`、`NativeMarkdown*` 共 7 类 63 次测试执行通过；`internal/builtinskills`、`internal/i18n` scoped 普通测试，以及 `internal/workspace` 全包普通测试和 vet 通过。workspace 普通检查首次达到 120 秒后台时限被停止，延长时限后约 147 秒完成，不将被停止的运行计为通过。
+
+重新构建后的 `TestDSHWikiRecoveryBrowser|TestIntelligentUIBrowser|TestIntelligentUILifecycleBrowser` 三条生产 Chrome 流程通过 `-race`；Wiki 短流程覆盖真实 HTTP 快照读取、本地点击提交、Source/Read 状态恢复和问答恢复。修复测试内联语言初始化被严格 CSP 阻止的问题，改为应用启动前的同源外部脚本，未放宽生产 CSP；race 补验发现的夹具原生回合就绪时序和失败日志读写竞态也已修复并复验通过。16 块长文档的完整交互矩阵使用生产 `WikiReader`，但替换 `WikiHost` 数据边界，不冒充完整 HTTP 长文档或外部模型生成验收。深色主题下实际导出 11 页 PDF，并用[可选 macOS PDFKit 检查工具](../tools/inspect-pdf.swift)核对实际文本及首尾页图；320/390px 亮暗截图与工具栏可达性也已核验，最新诊断位于 `build/artifacts/intelligent-ui-phase2/`。本轮无 HTTP API 字段变更，Desktop/Web/PWA 共用前端；Android 保持有意的只读差异。未执行全仓套件、原生桌面 WebView/打印对话框、PWA 离线或 Android 真机；真机门禁按上方保留。
 
 **各阶段检查**。已按 `AGENTS.md` 执行受影响的 `make test-go`、`make test-race`（`internal/model`、`internal/builtinskills`、`internal/i18n` 及 `internal/agent`、`internal/workspace` 相关用例）、`make vet-go`、`CHROME_BIN=... make test-browser BROWSER_TESTS='TestIntelligentUIBrowser|TestWebPanelSecurityPolicy'`、`bun run --bun --cwd web build`、`make test-web`、Chrome + WebKit 真实 CSP/WASM/Relay 端到端验证及 Android Robolectric `NativeCodeBlockTest`；全仓 `make test`、全仓 `make test-race`、三平台桌面打包烟测与 Android 真机安装烟测待按发布/集成节奏补跑。
 

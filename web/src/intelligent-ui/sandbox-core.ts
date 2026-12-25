@@ -25,6 +25,7 @@ const MAX_ERROR_MESSAGE_LENGTH = 512;
 
 type ScopeState = {
   values: Map<string, JsonValue>;
+  defaults: Map<string, JsonValue>;
   stateVersion: number;
   valuesRevision: number;
 };
@@ -80,12 +81,32 @@ function validateStateKey(key: unknown): string {
   return key;
 }
 
-function scopeSnapshot(scope: ScopeState): Record<string, JsonValue> {
-  const out: Record<string, JsonValue> = {};
-  for (const [k, v] of scope.values.entries()) {
-    out[k] = v;
+function scopeSnapshot(
+  values: Map<string, JsonValue>,
+): Record<string, JsonValue> {
+  return Object.fromEntries(values);
+}
+
+/** JSON objects are unordered; arrays retain their declared order. */
+function equalJson(left: JsonValue, right: JsonValue): boolean {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object")
+    return false;
+  if (Array.isArray(left)) {
+    return (
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => equalJson(value, right[index]))
+    );
   }
-  return out;
+  if (Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every(
+      (key) => Object.hasOwn(right, key) && equalJson(left[key], right[key]),
+    )
+  );
 }
 
 function scopeTotalBytes(values: Map<string, JsonValue>): number {
@@ -313,6 +334,8 @@ export class IntelligentUISandboxCore {
   private activeBlock: BlockRecord | null = null;
   private activePhase: ExecutionPhase | null = null;
   private stagedWrites: Map<string, JsonValue> | null = null;
+  private stagedDefaults: Map<string, JsonValue> | null = null;
+  private defaultConflicts: Set<string> | null = null;
 
   constructor(
     QuickJS: QuickJSWASMModule,
@@ -369,10 +392,76 @@ export class IntelligentUISandboxCore {
   private getOrCreateScope(scopeId: string): ScopeState {
     let scope = this.scopes.get(scopeId);
     if (!scope) {
-      scope = { values: new Map(), stateVersion: 0, valuesRevision: 0 };
+      scope = {
+        values: new Map(),
+        defaults: new Map(),
+        stateVersion: 0,
+        valuesRevision: 0,
+      };
       this.scopes.set(scopeId, scope);
     }
     return scope;
+  }
+
+  private checkScopeBudget(
+    record: BlockRecord,
+    values: Map<string, JsonValue>,
+    defaults: Map<string, JsonValue>,
+  ): void {
+    if (
+      new Set([...values.keys(), ...defaults.keys()]).size >
+      QUOTAS.MAX_SCOPE_KEYS
+    ) {
+      this.failResource(
+        record,
+        `Scope state key limit exceeded (${QUOTAS.MAX_SCOPE_KEYS})`,
+      );
+    }
+    if (
+      scopeTotalBytes(values) + scopeTotalBytes(defaults) >
+      QUOTAS.MAX_SCOPE_TOTAL_BYTES
+    ) {
+      this.failResource(
+        record,
+        `Scope state byte limit exceeded (${QUOTAS.MAX_SCOPE_TOTAL_BYTES})`,
+      );
+    }
+  }
+
+  private restoreScopeSnapshot(
+    scope: ScopeState,
+    values?: Record<string, JsonValue>,
+    defaults?: Record<string, JsonValue>,
+  ): void {
+    for (const [target, snapshot] of [
+      [scope.values, values],
+      [scope.defaults, defaults],
+    ] as const) {
+      for (const [key, value] of Object.entries(snapshot ?? {})) {
+        if (target.has(key)) continue;
+        try {
+          validateStateKey(key);
+        } catch {
+          continue;
+        }
+        if (target === scope.defaults && !scope.values.has(key)) continue;
+        const clean = sanitizeJsonValue(value, QUOTAS.MAX_SCOPE_VALUE_BYTES);
+        if (!clean.ok) continue;
+        const preview = new Map(target).set(key, clean.value);
+        const nextValues = target === scope.values ? preview : scope.values;
+        const nextDefaults =
+          target === scope.defaults ? preview : scope.defaults;
+        if (
+          new Set([...nextValues.keys(), ...nextDefaults.keys()]).size >
+            QUOTAS.MAX_SCOPE_KEYS ||
+          scopeTotalBytes(nextValues) + scopeTotalBytes(nextDefaults) >
+            QUOTAS.MAX_SCOPE_TOTAL_BYTES
+        )
+          continue;
+        target.set(key, clean.value);
+        scope.valuesRevision++;
+      }
+    }
   }
 
   private hasActiveBlocksForScope(scopeId: string): boolean {
@@ -514,49 +603,45 @@ export class IntelligentUISandboxCore {
         const scope = this.getOrCreateScope(record.scopeId);
         record.deps.add(key);
 
-        if (this.stagedWrites && this.stagedWrites.has(key)) {
-          return ctx.newString(JSON.stringify(this.stagedWrites.get(key)));
-        }
-        if (scope.values.has(key)) {
-          return ctx.newString(JSON.stringify(scope.values.get(key)));
-        }
-
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(defJson);
-        } catch {
-          throw new Error("Invalid defaultValue JSON");
-        }
-        const clean = sanitizeJsonValue(parsed, QUOTAS.MAX_SCOPE_VALUE_BYTES);
-        if (!clean.ok) {
-          const message = `useValue("${key}") defaultValue invalid: ${clean.error}`;
-          if (clean.resource) this.failResource(record, message);
-          throw new Error(message);
-        }
-
-        if (this.stagedWrites) {
-          const preview = new Map<string, JsonValue>(scope.values);
-          for (const [sk, sv] of this.stagedWrites.entries()) {
-            preview.set(sk, sv);
+        const values = new Map([...scope.values, ...(this.stagedWrites ?? [])]);
+        // Existing event reads/setter updaters do not redeclare defaults.
+        // First initialization in an event stages its declaration atomically;
+        // diagnostics are only published by fully validated successful renders.
+        if (this.activePhase === "render" || !values.has(key)) {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(defJson);
+          } catch {
+            throw new Error("Invalid defaultValue JSON");
           }
-          if (!preview.has(key) && preview.size >= QUOTAS.MAX_SCOPE_KEYS) {
-            this.failResource(
-              record,
-              `Scope state key limit exceeded (${QUOTAS.MAX_SCOPE_KEYS})`,
+          const clean = sanitizeJsonValue(parsed, QUOTAS.MAX_SCOPE_VALUE_BYTES);
+          if (!clean.ok) {
+            const message = `useValue("${key}") defaultValue invalid: ${clean.error}`;
+            if (clean.resource) this.failResource(record, message);
+            throw new Error(message);
+          }
+          if (!this.stagedWrites)
+            throw new Error(
+              "State initialization requires an active transaction",
             );
-          }
-          preview.set(key, clean.value);
-          if (scopeTotalBytes(preview) > QUOTAS.MAX_SCOPE_TOTAL_BYTES) {
-            this.failResource(
-              record,
-              `Scope state byte limit exceeded (${QUOTAS.MAX_SCOPE_TOTAL_BYTES})`,
-            );
-          }
-          this.stagedWrites.set(key, clean.value);
-          return ctx.newString(JSON.stringify(clean.value));
+          const defaults = new Map([
+            ...scope.defaults,
+            ...(this.stagedDefaults ?? []),
+          ]);
+          const newValue = !values.has(key);
+          const newDefault = this.stagedDefaults && !defaults.has(key);
+          if (newDefault) defaults.set(key, clean.value);
+          if (newValue) values.set(key, clean.value);
+          this.checkScopeBudget(record, values, defaults);
+          if (newDefault) this.stagedDefaults!.set(key, clean.value);
+          if (
+            this.activePhase === "render" &&
+            !equalJson(defaults.get(key)!, clean.value)
+          )
+            this.defaultConflicts!.add(key);
+          if (newValue) this.stagedWrites.set(key, clean.value);
         }
-
-        throw new Error("State initialization requires an active transaction");
+        return ctx.newString(JSON.stringify(values.get(key)));
       },
     );
 
@@ -593,19 +678,12 @@ export class IntelligentUISandboxCore {
         for (const [sk, sv] of this.stagedWrites.entries()) {
           preview.set(sk, sv);
         }
-        if (!preview.has(key) && preview.size >= QUOTAS.MAX_SCOPE_KEYS) {
-          this.failResource(
-            record,
-            `Scope state key limit exceeded (${QUOTAS.MAX_SCOPE_KEYS})`,
-          );
-        }
         preview.set(key, clean.value);
-        if (scopeTotalBytes(preview) > QUOTAS.MAX_SCOPE_TOTAL_BYTES) {
-          this.failResource(
-            record,
-            `Scope state byte limit exceeded (${QUOTAS.MAX_SCOPE_TOTAL_BYTES})`,
-          );
-        }
+        this.checkScopeBudget(
+          record,
+          preview,
+          new Map([...scope.defaults, ...(this.stagedDefaults ?? [])]),
+        );
         this.stagedWrites.set(key, clean.value);
         return ctx.undefined;
       },
@@ -795,6 +873,7 @@ export class IntelligentUISandboxCore {
     initialValues?: Record<string, JsonValue>,
     pending = false,
     revision?: number,
+    initialDefaults?: Record<string, JsonValue>,
   ): void {
     const key = blockMapKey(scopeId, blockId);
     let existing = this.blocks.get(key);
@@ -849,19 +928,7 @@ export class IntelligentUISandboxCore {
     }
     // 未有有效 JSX 的帧也恢复快照；mount/update 均只补缺键，绝不覆盖已提交值。
     const scope = this.getOrCreateScope(scopeId);
-    if (initialValues && typeof initialValues === "object") {
-      for (const [k, v] of Object.entries(initialValues)) {
-        if (FORBIDDEN_STATE_KEYS.has(k) || scope.values.has(k)) continue;
-        const clean = sanitizeJsonValue(v, QUOTAS.MAX_SCOPE_VALUE_BYTES);
-        if (clean.ok && scope.values.size < QUOTAS.MAX_SCOPE_KEYS) {
-          const preview = new Map(scope.values).set(k, clean.value);
-          if (scopeTotalBytes(preview) <= QUOTAS.MAX_SCOPE_TOTAL_BYTES) {
-            scope.values.set(k, clean.value);
-            scope.valuesRevision++;
-          }
-        }
-      }
-    }
+    this.restoreScopeSnapshot(scope, initialValues, initialDefaults);
     let prefix;
     try {
       prefix = pending
@@ -1023,7 +1090,10 @@ export class IntelligentUISandboxCore {
       const prepared = this.prepareRender(requestId, record);
       for (const [stateKey, value] of prepared.staged)
         scope.values.set(stateKey, value);
-      if (prepared.staged.size) scope.valuesRevision++;
+      for (const [stateKey, value] of prepared.defaults)
+        scope.defaults.set(stateKey, value);
+      if (prepared.staged.size || prepared.defaults.size)
+        scope.valuesRevision++;
       this.attempts.delete(key);
       this.blocks.set(key, record);
       if (existing) this.disposeBlockRecord(existing);
@@ -1036,7 +1106,9 @@ export class IntelligentUISandboxCore {
         revision,
         stateVersion: scope.stateVersion,
         tree: prepared.tree,
-        scopeValues: scopeSnapshot(scope),
+        defaultConflicts: [...prepared.conflicts],
+        scopeValues: scopeSnapshot(scope.values),
+        scopeDefaults: scopeSnapshot(scope.defaults),
       });
     } catch (err) {
       this.disposeBlockRecord(record);
@@ -1051,7 +1123,11 @@ export class IntelligentUISandboxCore {
     record.deps.clear();
     record.renderGeneration++;
     const staged = new Map<string, JsonValue>();
+    const defaults = new Map<string, JsonValue>();
+    const conflicts = new Set<string>();
     this.stagedWrites = staged;
+    this.stagedDefaults = defaults;
+    this.defaultConflicts = conflicts;
     try {
       const rawJson = this.runWithPhase(requestId, record, "render", () => {
         const ctx = record.ctx;
@@ -1078,9 +1154,11 @@ export class IntelligentUISandboxCore {
         throw new (validated.resource ? ResourceLimitError : Error)(
           validated.error,
         );
-      return { tree: validated.tree, staged };
+      return { tree: validated.tree, staged, defaults, conflicts };
     } finally {
       this.stagedWrites = null;
+      this.stagedDefaults = null;
+      this.defaultConflicts = null;
     }
   }
 
@@ -1094,7 +1172,10 @@ export class IntelligentUISandboxCore {
       const prepared = this.prepareRender(requestId, record);
       // 默认值与渲染同属事务，执行、序列化和树校验全部成功后才占用配额。
       for (const [key, value] of prepared.staged) scope.values.set(key, value);
-      if (prepared.staged.size) scope.valuesRevision++;
+      for (const [key, value] of prepared.defaults)
+        scope.defaults.set(key, value);
+      if (prepared.staged.size || prepared.defaults.size)
+        scope.valuesRevision++;
       this.emit({
         type: "render",
         requestId,
@@ -1104,8 +1185,10 @@ export class IntelligentUISandboxCore {
         stateVersion: scope.stateVersion,
         ackSeq,
         tree: prepared.tree,
+        defaultConflicts: [...prepared.conflicts],
         revision: record.revision,
-        scopeValues: scopeSnapshot(scope),
+        scopeValues: scopeSnapshot(scope.values),
+        scopeDefaults: scopeSnapshot(scope.defaults),
       });
     } catch (err) {
       const hard = err instanceof ResourceLimitError;
@@ -1136,6 +1219,7 @@ export class IntelligentUISandboxCore {
       req.initialValues,
       req.pending,
       req.revision,
+      req.initialDefaults,
     );
   }
 
@@ -1149,6 +1233,7 @@ export class IntelligentUISandboxCore {
       req.initialValues,
       req.pending,
       req.revision,
+      req.initialDefaults,
     );
   }
 
@@ -1195,7 +1280,9 @@ export class IntelligentUISandboxCore {
     }
 
     const staged = new Map<string, JsonValue>();
+    const defaults = new Map<string, JsonValue>();
     this.stagedWrites = staged;
+    this.stagedDefaults = defaults;
     try {
       this.runWithPhase(req.requestId, record, "event", () => {
         const ctx = record.ctx;
@@ -1250,9 +1337,11 @@ export class IntelligentUISandboxCore {
       return;
     } finally {
       this.stagedWrites = null;
+      this.stagedDefaults = null;
     }
 
     const scope = this.getOrCreateScope(req.scopeId);
+    for (const [key, value] of defaults) scope.defaults.set(key, value);
     const changed = new Set<string>();
     for (const [k, v] of staged.entries()) {
       const had = scope.values.has(k);
@@ -1276,7 +1365,8 @@ export class IntelligentUISandboxCore {
       blockId: req.blockId,
       instanceId: req.instanceId,
       stateVersion: scope.stateVersion,
-      scopeValues: scopeSnapshot(scope),
+      scopeValues: scopeSnapshot(scope.values),
+      scopeDefaults: scopeSnapshot(scope.defaults),
     });
 
     // Re-render the triggering block first (carrying ackSeq), then any sibling
@@ -1327,13 +1417,16 @@ export class IntelligentUISandboxCore {
   ): void {
     this.handleUnmount({ ...req, type: "unmount" });
     const scope = this.getOrCreateScope(req.scopeId);
-    scope.values = new Map(Object.entries(req.values));
+    scope.values.clear();
+    scope.defaults.clear();
+    this.restoreScopeSnapshot(scope, req.values, req.defaults);
     scope.stateVersion++;
     scope.valuesRevision++;
     // The revoked event may already have regenerated sibling handlers. Publish
     // fresh authoritative trees so those controls do not retain stale IDs.
     for (const record of this.blocks.values()) {
-      if (record.scopeId === req.scopeId) this.renderBlock(req.requestId, record);
+      if (record.scopeId === req.scopeId)
+        this.renderBlock(req.requestId, record);
     }
   }
 

@@ -265,7 +265,8 @@ function start(next: "long" | "overlap" | "drag" | "budget") {
   reset();
   mode = next;
   audit = freshAudit();
-  host = createHost(next === "budget" ? { maxTotalSnapshotBytes: 1800 } : {});
+  // 当前值与声明初值均计费：容纳三份快照，第四份触发同一 LRU 场景。
+  host = createHost(next === "budget" ? { maxTotalSnapshotBytes: 3600 } : {});
   flushSync(() =>
     root.render(
       <main data-mode={mode}>

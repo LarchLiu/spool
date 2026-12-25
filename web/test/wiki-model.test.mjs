@@ -16,6 +16,21 @@ test("Evidence uses explicit local source actions and keeps fenced examples verb
   assert.ok(output.includes("[src/main.go:2](#wiki-source=src%2Fmain.go%3A2)"));
   assert.ok(output.includes("```md\n[ref: src/sample.go:3]\n```"));
 });
+test("Evidence preserves existing links, images, definitions and nested code byte for byte", () => {
+  const examples = [
+    "[[ref: src/linked.go:1]](guide.md)",
+    "![ref: src/image.go:2](image.png)",
+    "[[ref: src/reference.go:3]][guide]\n\n[guide]: guide.md \"[ref: src/title.go:4]\"",
+    "`[ref: src/inline.go:5]`",
+    "> ```intelligent-ui\n> <Text>[ref: src/quoted.go:6]</Text>\n> ```",
+    "- example\n\n  ```intelligent-ui\n  <Text>[ref: src/list.go:7]</Text>\n  ```",
+    "````md\n```intelligent-ui\n<Text>[ref: src/nested.go:8]</Text>\n```\n````",
+  ];
+  for (const example of examples) assert.equal(evidenceMarkdown(example), example);
+  const raw = examples.join("\n\n") + "\n\n[ref: src/body.go:9]";
+  assert.equal(evidenceMarkdown(raw), examples.join("\n\n") + "\n\n[src/body.go:9](#wiki-source=src%2Fbody.go%3A9)");
+});
+
 test("Graph evidence only includes explicit document paths or a matching business domain", () => {
   const graph = { features: [
     { domain_id: "access", code_refs: ["src/domain.go:10"] },

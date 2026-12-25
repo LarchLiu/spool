@@ -353,6 +353,38 @@ test(
       );
       await page.getByRole("button", { name: "预览", exact: true }).click();
     }
+    // 成功渲染诊断可在源码模式阅读；不显示key/初值/用户值，切换不创建guest。
+    for (const [locale, warning] of [
+      ["en", "Conflicting useValue initial values for 1 shared keys. The saved values were kept."],
+      ["zh-CN", "1 个共享键的 useValue 声明初值不一致，已保留现有保存值。"],
+      ["ja", "1 個の共有キーで useValue の初期値宣言が一致しません。保存済みの値を維持しました。"],
+    ]) {
+      await page.evaluate(() => {
+        window.iuiHostFixture.statuses();
+        window.iuiHostFixture.visibility([0], true);
+        window.iuiHostFixture.status({defaultConflicts:["private-key"]});
+      });
+      assert.equal(await page.getByText(warning,{exact:true}).count(),0);
+      await page.evaluate(locale => window.iuiHostFixture.sourceMode(locale),locale);
+      const notice = page.getByRole("status");
+      assert.equal(await notice.innerText(),warning);
+      assert.equal((await notice.innerText()).includes("private-key"),false);
+      await page.getByText("trusted fallback source",{exact:true}).waitFor();
+      assert.equal(await page.evaluate(()=>window.iuiHostFixture.attempts.length),1);
+      await page.evaluate(locale => window.iuiHostFixture.sourceMode(locale,"different-scope"),locale);
+      assert.equal(await page.getByRole("status").count(),0);
+      await page.evaluate(locale => window.iuiHostFixture.sourceMode(locale,"status","rewritten"),locale);
+      assert.equal(await page.getByRole("status").count(),0);
+      assert.equal(await page.evaluate(()=>window.iuiHostFixture.attempts.length),1);
+      // 失败态不显示过期冲突提示。
+      await page.evaluate(() => {
+        window.iuiHostFixture.statuses();
+        window.iuiHostFixture.visibility([0], true);
+        window.iuiHostFixture.status({status:"error",error:"boom",defaultConflicts:["private-key"]});
+      });
+      await page.evaluate(locale => window.iuiHostFixture.sourceMode(locale),locale);
+      assert.equal(await page.getByRole("status").count(),0);
+    }
     // React 已渲染但尚未提交的新答复不能污染旧订阅的节流或容量回调。
     await page.evaluate(() => {
       window.iuiHostFixture.concurrentSetup();

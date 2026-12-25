@@ -105,7 +105,13 @@ export function UIBlock({
   const blockId = config.blockIdPrefix
     ? `${config.blockIdPrefix}:ui-${blockIndex}`
     : `ui-${blockIndex}`;
-  const [snapshot, setSnapshot] = useState<BlockSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<
+    | (BlockSnapshot & {
+        diagnosticSource: string;
+        diagnosticHost: IntelligentUIRuntimeHost;
+      })
+    | null
+  >(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const instanceIdRef = useRef<string>("");
 
@@ -182,7 +188,12 @@ export function UIBlock({
         (next) => {
           if (!active) return;
           status = next.status;
-          setSnapshot(next);
+          setSnapshot({
+            ...next,
+            diagnosticSource:
+              next.renderedSource ?? committed.current?.source ?? current.source,
+            diagnosticHost: host,
+          });
         },
         { pending: current.pending, sourceIdentity: current.sourceIdentity },
       );
@@ -283,7 +294,28 @@ export function UIBlock({
   };
 
   if (showSource) {
-    return <>{children}</>;
+    const conflicts =
+      config.enabled &&
+      snapshot?.status === "ready" &&
+      snapshot.scopeId === config.scopeId &&
+      snapshot.blockId === blockId &&
+      snapshot.diagnosticHost === host &&
+      snapshot.diagnosticSource === source
+        ? (snapshot.defaultConflicts?.length ?? 0)
+        : 0;
+    return (
+      <>
+        {conflicts > 0 && (
+          <div className="iui-block-notice" role="status">
+            {t(
+              "Conflicting useValue initial values for {count} shared keys. The saved values were kept.",
+              { count: conflicts },
+            )}
+          </div>
+        )}
+        {children}
+      </>
+    );
   }
 
   if (

@@ -78,6 +78,8 @@ export type WorkerRequest =
       pending?: boolean;
       revision?: number;
       initialValues?: Record<string, JsonValue>;
+      /** 声明初值独立于可变当前值，随宿主快照恢复。 */
+      initialDefaults?: Record<string, JsonValue>;
     }
   | {
       type: "update";
@@ -89,6 +91,8 @@ export type WorkerRequest =
       pending?: boolean;
       revision?: number;
       initialValues?: Record<string, JsonValue>;
+      /** 声明初值独立于可变当前值，随宿主快照恢复。 */
+      initialDefaults?: Record<string, JsonValue>;
     }
   | {
       type: "event";
@@ -115,6 +119,7 @@ export type WorkerRequest =
       blockId: string;
       instanceId: string;
       values: Record<string, JsonValue>;
+      defaults?: Record<string, JsonValue>;
     }
   | {
       type: "disposeScope";
@@ -167,6 +172,8 @@ export type WorkerResponse =
       ackSeq?: number;
       tree: VNode | null;
       scopeValues?: Record<string, JsonValue>;
+      scopeDefaults?: Record<string, JsonValue>;
+      defaultConflicts?: string[];
     }
   | {
       type: "error";
@@ -188,6 +195,7 @@ export type WorkerResponse =
       instanceId: string;
       stateVersion: number;
       scopeValues: Record<string, JsonValue>;
+      scopeDefaults?: Record<string, JsonValue>;
     }
   | {
       type: "ack";

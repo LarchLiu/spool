@@ -79,18 +79,22 @@ final class NativeWikiModel {
         return new ArrayList<>(result.values());
     }
     static String evidence(String text) {
-        StringBuilder result = new StringBuilder(); String fence = "";
-        for (String line : text.split("\n", -1)) {
-            Matcher marker = Pattern.compile("^\\s{0,3}(`{3,}|~{3,})").matcher(line);
-            if (marker.find()) { String value = marker.group(1); if (fence.isEmpty()) fence = value; else if (value.charAt(0) == fence.charAt(0) && value.length() >= fence.length()) fence = ""; }
-            else if (fence.isEmpty()) {
-                Matcher ref = Pattern.compile("\\[ref:\\s*([^\\]]+)\\]").matcher(line); StringBuffer output = new StringBuffer();
-                while (ref.find()) { Ref value = reference(ref.group(1)); if (value != null) ref.appendReplacement(output, Matcher.quoteReplacement("[" + value.value() + "](#wiki-source=" + android.net.Uri.encode(value.value()) + ")")); }
-                ref.appendTail(output); line = output.toString();
-            }
-            if (result.length() > 0) result.append('\n'); result.append(line);
-        }
-        return result.toString();
+        Matcher refs = Pattern.compile("\\[ref:[ \\t]*([^\\]\\r\\n]+)\\]").matcher(text);
+        if (!refs.find()) return text;
+        List<org.commonmark.node.SourceSpan> protectedSpans = NativeMarkdown.evidenceProtectedSourceSpans(text);
+        StringBuilder result = new StringBuilder();
+        int cursor = 0, spanIndex = 0;
+        do {
+            while (spanIndex < protectedSpans.size() && protectedSpans.get(spanIndex).getInputIndex() + protectedSpans.get(spanIndex).getLength() <= refs.start()) spanIndex++;
+            // 按源范围保留代码定界符、容器缩进及已有链接/图片/定义，避免重建 Markdown。
+            if (spanIndex < protectedSpans.size() && protectedSpans.get(spanIndex).getInputIndex() < refs.end()) continue;
+            Ref value = reference(refs.group(1));
+            if (value == null) continue;
+            result.append(text, cursor, refs.start()).append('[').append(value.value())
+                    .append("](#wiki-source=").append(android.net.Uri.encode(value.value())).append(')');
+            cursor = refs.end();
+        } while (refs.find());
+        return result.append(text, cursor, text.length()).toString();
     }
     // A valid unified replacement hunk with shared edges trimmed. Bounded linear
     // work avoids quadratic diffs blocking a mobile UI on large generated files.

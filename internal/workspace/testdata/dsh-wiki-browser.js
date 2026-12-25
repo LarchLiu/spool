@@ -39,11 +39,23 @@ async function action(name) {
 async function run() {
   try {
     await waitFor(() => editor() && !editor().disabled, "Wiki question editor");
+    // 真实 HTTP Wiki 快照与严格 CSP 下先验证一个本地交互块，问答流程不接触它的临时值。
+    const localAction = label => [...document.querySelectorAll('.wiki-article .iui-root button')].find(item => item.textContent === label);
+    await waitFor(() => localAction("Wiki local 0"), "Wiki HTTP interactive block");
+    localAction("Wiki local 0").click();
+    await waitFor(() => localAction("Wiki local 1"), "Wiki local state commit");
+    document.querySelector('.wiki-mode button[aria-label="Source"]').click();
+    await waitFor(() => document.querySelector('.wiki-raw-source')?.textContent.includes('useValue("wiki-http-count", 0)'), "Wiki original source");
+    if (document.querySelector('.wiki-article .iui-root')) throw new Error("Source mode executed a Wiki block");
+    document.querySelector('.wiki-mode button[aria-label="Read"]').click();
+    await waitFor(() => localAction("Wiki local 1"), "Wiki Read preserves local state");
+    report.wikiInteractive = true;
     fill("Original Wiki question");
     await waitFor(() => button("Send message") && !button("Send message").disabled, "first send");
     button("Send message").click();
     await waitFor(() => button("Supplement current Wiki answer") && button("Stop response"), "active Wiki turn");
-    const original = await chat();
+    // accepted 快照不代表原生会话已绑定；活动回合补充必须等待真实 runner 就绪。
+    const original = await waitForChat(value => value.turns.at(-1)?.native_turn_id === "wiki-browser-turn-1" && value.agent_state?.connected === true, "first native turn started");
     fill("Supplement before recovery");
     await waitFor(() => !button("Supplement current Wiki answer").disabled, "supplement draft ready");
     button("Supplement current Wiki answer").click();

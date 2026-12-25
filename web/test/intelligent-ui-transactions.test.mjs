@@ -12,9 +12,15 @@ async function sandbox(t) {
   let requestId = 0;
   return {
     core, messages,
-    mount(source, blockId = "a") {
-      core.handleRequest({type: "mount", requestId: ++requestId, scopeId: "s", blockId, instanceId: blockId, source});
-      return messages.findLast(m => m.type === "render" && m.blockId === blockId);
+    mount(source, blockId = "a", extra = {}) {
+      const id = ++requestId;
+      core.handleRequest({type: "mount", requestId: id, scopeId: "s", blockId, instanceId: blockId, source, ...extra});
+      return messages.findLast(m => m.type === "render" && m.requestId === id);
+    },
+    send(request) {
+      const from = messages.length;
+      core.handleRequest({requestId: ++requestId, scopeId: "s", blockId: "a", instanceId: "a", ...request});
+      return messages.slice(from);
     },
     event(handlerId, eventSeq = 1) {
       core.handleRequest({type: "event", requestId: ++requestId, scopeId: "s", blockId: "a", instanceId: "a", handlerId, eventSeq, args: []});
@@ -61,6 +67,107 @@ for (const ending of ["throw Error('render failed')", "return <script/>", "retur
     assert.deepEqual(good.scopeValues, {fresh:7});
   });
 }
+
+for (const [firstId, nextId, initial, conflicting] of [
+  ["bottom", "top", 7, 1], ["top", "bottom", 1, 7],
+]) {
+  test(`声明初值冲突非致命且首个成功初始化优先：${firstId}先挂载`, async t => {
+    const s = await sandbox(t);
+    const source = value => `export default function App(){const[n]=useValue("n",${value});return <Text>{n}</Text>}`;
+    assert.deepEqual(s.mount(source(initial), firstId).defaultConflicts, []);
+    const next = s.mount(source(conflicting), nextId);
+    assert.equal(next.tree.children[0], initial);
+    assert.deepEqual(next.scopeDefaults, {n:initial});
+    assert.deepEqual(next.defaultConflicts, ["n"]);
+    assert.equal(s.messages.some(m => m.type === "error"), false);
+    const other = s.mount(source(conflicting), "other", {scopeId:"other"});
+    assert.deepEqual(other.defaultConflicts, []);
+    assert.equal(other.tree.children[0], conflicting);
+  });
+}
+
+test("声明按JSON结构比较，不把事件修改的当前值当成初值", async t => {
+  const s = await sandbox(t);
+  const first = s.mount(`export default function App(){const[v,set]=useValue("config",{a:1,nested:{b:[2,3],c:true}});return <Button onClick={()=>set({user:"private-current"})}/>}`);
+  s.event(first.tree.props.onClick.__iui_handler__);
+  const same = s.mount(`export default function App(){const[v]=useValue("config",{nested:{c:true,b:[2,3]},a:1});return <Text>{v.user}</Text>}`, "same");
+  assert.deepEqual(same.defaultConflicts, []);
+  assert.equal(same.tree.children[0], "private-current");
+  const conflict = s.mount(`export default function App(){useValue("config",{nested:{c:true,b:[3,2]},a:1});return <Text>ok</Text>}`, "conflict");
+  assert.deepEqual(conflict.defaultConflicts, ["config"]);
+  assert.equal(JSON.stringify(conflict.defaultConflicts).includes("private-current"), false);
+});
+
+test("失败流式候选和失败事件不提交声明，成功候选继续比较原始初值", async t => {
+  const s = await sandbox(t);
+  const head = `export default function App(){const[n,set]=useValue("n",1);return <Stack><Button onClick={()=>{useValue("eventOnly",99);set(3);throw Error("abort")}}/>`;
+  const first = s.mount(head, "a", {pending:true});
+  s.event(first.tree.children[0].props.onClick.__iui_handler__);
+  assert.deepEqual(s.core.scopes.get("s").defaults, new Map([["n",1]]));
+  const failed = s.send({type:"update",source:head + `<Text>{useValue("candidateOnly",99)[0]}{missing()}</Text>`,pending:true});
+  assert.equal(failed.some(m => m.type === "render"),false);
+  assert.deepEqual(s.core.scopes.get("s").defaults, new Map([["n",1]]));
+  const success = s.mount(`export default function App(){useValue("candidateOnly",7);useValue("eventOnly",8);const[n]=useValue("n",2);return <Text>{n}</Text>}`,"good");
+  assert.deepEqual(success.defaultConflicts,["n"]);
+  assert.deepEqual(success.scopeValues,{n:1,candidateOnly:7,eventOnly:8});
+});
+
+test("成功事件首次初始化连同独立声明提交，后续render不把已修改当前值当初值", async t => {
+  const s = await sandbox(t);
+  const first = s.mount(`export default function App(){return <Button onClick={()=>useValue("later",99)[1](12)}/>}`);
+  s.event(first.tree.props.onClick.__iui_handler__);
+  assert.deepEqual(s.messages.findLast(m=>m.type==="commit").scopeDefaults,{later:99});
+  const next = s.mount(`export default function App(){return <Text>{useValue("later",99)[0]}</Text>}`,"reader");
+  assert.deepEqual(next.scopeDefaults,{later:99});
+  assert.deepEqual(next.scopeValues,{later:12});
+  assert.deepEqual(next.defaultConflicts,[]);
+  const conflict = s.mount(`export default function App(){return <Text>{useValue("later",7)[0]}</Text>}`,"conflict");
+  assert.equal(conflict.tree.children[0],12);
+  assert.deepEqual(conflict.defaultConflicts,["later"]);
+});
+
+test("事件初始化元数据受同一预算且超限完整回滚", async t => {
+  const s = await sandbox(t);
+  const first = s.mount(`export default function App(){return <Button onClick={()=>{useValue("a","x".repeat(60000));useValue("b","x".repeat(60000));useValue("c","x".repeat(12000));}}/>}`);
+  s.event(first.tree.props.onClick.__iui_handler__);
+  assert.match(s.messages.findLast(m=>m.type==="error").message,/Scope state byte limit/);
+  assert.deepEqual(s.core.scopes.get("s").defaults,new Map());
+  assert.deepEqual(s.core.scopes.get("s").values,new Map());
+  assert.equal(s.messages.some(m=>m.type==="commit"),false);
+});
+
+test("声明元数据与当前值共用scope字节配额，失败后不占用预算", async t => {
+  const s = await sandbox(t);
+  const ok = s.mount(`export default function App(){useValue("a","x".repeat(60000));useValue("b","x".repeat(60000));return <Text>ok</Text>}`);
+  assert.ok(ok);
+  const rejected = s.mount(`export default function App(){useValue("c","x".repeat(12000));return <Text>never</Text>}`,"over");
+  assert.equal(rejected,undefined);
+  assert.match(s.messages.findLast(m=>m.type==="error").message,/Scope state byte limit/);
+  assert.deepEqual([...s.core.scopes.get("s").defaults.keys()],["a","b"]);
+  const small = s.mount(`export default function App(){return <Text>{useValue("c",1)[0]}</Text>}`,"small");
+  assert.equal(small.tree.children[0],1);
+});
+
+test("恢复值优先且声明快照独立恢复；冲突数量有界、dispose释放元数据", async t => {
+  const s = await sandbox(t);
+  const restored = s.mount(`export default function App(){const[n]=useValue("n",1);return <Text>{n}</Text>}`,"a",{initialValues:{n:42},initialDefaults:{n:1}});
+  assert.equal(restored.tree.children[0],42);
+  assert.deepEqual(restored.defaultConflicts,[]);
+  const conflict = s.mount(`export default function App(){const[n]=useValue("n",2);return <Text>{n}</Text>}`,"conflict");
+  assert.deepEqual(conflict.defaultConflicts,["n"]);
+  s.send({type:"disposeScope"});
+  assert.equal(s.core.scopes.has("s"),false);
+  const source = value => `export default function App(){for(let i=0;i<${QUOTAS.MAX_SCOPE_KEYS};i++){useValue("k"+i,${value});useValue("k"+i,${value});}return <Text>ok</Text>}`;
+  s.mount(source(0));
+  const many = s.mount(source(1),"many");
+  assert.equal(many.defaultConflicts.length,QUOTAS.MAX_SCOPE_KEYS);
+  s.send({type:"disposeScope"});
+  s.send({type:"restoreScope",values:{n:5},defaults:{n:3}});
+  assert.deepEqual(s.core.scopes.get("s").defaults,new Map([["n",3]]));
+  const next = s.mount(`export default function App(){return <Text>{useValue("n",3)[0]}</Text>}`);
+  assert.equal(next.tree.children[0],5);
+  assert.deepEqual(next.defaultConflicts,[]);
+});
 
 function fakeHost(options = {}) {
   const requests = [];

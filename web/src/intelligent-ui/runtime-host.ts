@@ -38,6 +38,10 @@ export type BlockSnapshot = {
   runtimeEpoch: number;
   /** True when the scope's cached state was previously evicted by the page memory budget. */
   stateResetNotice?: boolean;
+  /** Nonfatal declaration diagnostics from the last successful render. */
+  defaultConflicts?: readonly string[];
+  /** Exact source text that produced the last successful render. */
+  renderedSource?: string;
 };
 
 export type WorkerLike = {
@@ -55,6 +59,7 @@ type BlockEntry = {
   sourceIdentity?: string;
   pending: boolean;
   revision: number;
+  sources: Map<number, string>;
   snapshot: BlockSnapshot;
   listeners: Set<(snap: BlockSnapshot) => void>;
   circuitBroken: boolean;
@@ -168,6 +173,7 @@ export class IntelligentUIRuntimeHost {
     { scopeId: string; status: "error" | "circuit_broken"; error: string }
   >();
   private readonly scopeValues = new Map<string, Record<string, JsonValue>>();
+  private readonly scopeDefaults = new Map<string, Record<string, JsonValue>>();
   private readonly scopeBytes = new Map<string, number>();
   private readonly evictedScopes = new Set<string>();
   private totalSnapshotBytes = 0;
@@ -282,6 +288,7 @@ export class IntelligentUIRuntimeHost {
         sourceIdentity: options.sourceIdentity,
         pending: !!options.pending,
         revision: 1,
+        sources: new Map([[1, source]]),
         snapshot: {
           scopeId,
           blockId,
@@ -392,6 +399,8 @@ export class IntelligentUIRuntimeHost {
     entry.sourceIdentity = sourceIdentity;
     entry.pending = pending;
     entry.revision++;
+    if (!append) entry.sources.clear();
+    entry.sources.set(entry.revision, source);
     // 熔断后仍记录最新原文与身份；只有 Retry 可以再次执行。
     if (entry.circuitBroken || (append && unchanged)) return;
     if (!append) {
@@ -410,6 +419,8 @@ export class IntelligentUIRuntimeHost {
         rejectedEventSeqs: [],
         eventError: null,
         restartNotice: false,
+        defaultConflicts: [],
+        renderedSource: undefined,
         runtimeEpoch: ++this.runtimeEpoch,
       });
     }
@@ -483,6 +494,8 @@ export class IntelligentUIRuntimeHost {
       rejectedEventSeqs: [],
       eventError: null,
       restartNotice: false,
+      defaultConflicts: [],
+      renderedSource: undefined,
       runtimeEpoch: this.runtimeEpoch,
     });
     this.ensureWorker();
@@ -557,6 +570,7 @@ export class IntelligentUIRuntimeHost {
     this.workerInstances.clear();
     this.circuitBreakers.clear();
     this.scopeValues.clear();
+    this.scopeDefaults.clear();
     this.scopeBytes.clear();
     this.evictedScopes.clear();
     this.totalSnapshotBytes = 0;
@@ -667,6 +681,10 @@ export class IntelligentUIRuntimeHost {
           if (values && Object.keys(values).length > 0) {
             req.initialValues = values;
           }
+          const defaults = this.scopeDefaults.get(req.scopeId);
+          if (defaults && Object.keys(defaults).length > 0) {
+            req.initialDefaults = defaults;
+          }
           this.workerInstances.set(entryKey(req.scopeId, req.blockId), {
             scopeId: req.scopeId,
             blockId: req.blockId,
@@ -697,7 +715,9 @@ export class IntelligentUIRuntimeHost {
     for (let index = this.queue.length - 1; index >= 0; index--) {
       const req = this.queue[index].req;
       if (
-        (req.type === "mount" || req.type === "update" || req.type === "event") &&
+        (req.type === "mount" ||
+          req.type === "update" ||
+          req.type === "event") &&
         req.instanceId === instanceId
       )
         this.queue.splice(index, 1);
@@ -716,6 +736,7 @@ export class IntelligentUIRuntimeHost {
             blockId: req.blockId,
             instanceId,
             values: this.scopeValues.get(req.scopeId) ?? {},
+            defaults: this.scopeDefaults.get(req.scopeId) ?? {},
           },
           generation: this.generation,
         });
@@ -735,9 +756,7 @@ export class IntelligentUIRuntimeHost {
       : undefined;
   }
 
-  private matchesInFlight(
-    msg: CulpritTarget & { requestId: number },
-  ): boolean {
+  private matchesInFlight(msg: CulpritTarget & { requestId: number }): boolean {
     const req = this.inFlight?.req;
     if (
       !req ||
@@ -746,7 +765,12 @@ export class IntelligentUIRuntimeHost {
       this.revokedRequestId === req.requestId
     )
       return false;
-    if (req.type === "mount" || req.type === "update" || req.type === "event" || req.type === "restoreScope") {
+    if (
+      req.type === "mount" ||
+      req.type === "update" ||
+      req.type === "event" ||
+      req.type === "restoreScope"
+    ) {
       if (req.blockId === msg.blockId) return req.instanceId === msg.instanceId;
       // 事件的联动重绘沿用原请求号，但必须对应同 scope 中实际派发过的实例。
       return (
@@ -772,12 +796,22 @@ export class IntelligentUIRuntimeHost {
     });
     entry.circuitBroken = true;
     this.revokeInstance(target.instanceId);
-    this.updateEntry(entry, { status, error });
+    this.updateEntry(entry, {
+      status,
+      error,
+      defaultConflicts: [],
+      renderedSource: undefined,
+    });
     const current = this.entries.get(entryKey(target.scopeId, target.blockId));
     if (current && current !== entry) {
       current.circuitBroken = true;
       this.revokeInstance(current.instanceId);
-      this.updateEntry(current, { status, error });
+      this.updateEntry(current, {
+        status,
+        error,
+        defaultConflicts: [],
+        renderedSource: undefined,
+      });
     }
   }
 
@@ -858,11 +892,29 @@ export class IntelligentUIRuntimeHost {
           return;
         const validated = validateTree(msg.tree);
         if (!validated.ok) {
-          this.updateEntry(entry, { status: "error", error: validated.error });
+          this.updateEntry(entry, {
+            status: "error",
+            error: validated.error,
+            defaultConflicts: [],
+            renderedSource: undefined,
+          });
           return;
         }
         if (msg.scopeValues) {
-          this.recordScopeSnapshot(msg.scopeId, msg.scopeValues);
+          this.recordScopeSnapshot(
+            msg.scopeId,
+            msg.scopeValues,
+            msg.scopeDefaults,
+          );
+        }
+        const renderedSource =
+          msg.revision !== undefined
+            ? (entry.sources.get(msg.revision) ?? entry.source)
+            : entry.source;
+        if (msg.revision !== undefined) {
+          for (const rev of entry.sources.keys()) {
+            if (rev < msg.revision) entry.sources.delete(rev);
+          }
         }
         this.updateEntry(entry, {
           status: "ready",
@@ -870,8 +922,23 @@ export class IntelligentUIRuntimeHost {
           error: null,
           stateVersion: msg.stateVersion,
           revision: msg.revision,
+          renderedSource,
+          defaultConflicts: [
+            ...new Set(
+              (msg.defaultConflicts ?? [])
+                .slice(0, QUOTAS.MAX_SCOPE_KEYS)
+                .filter(
+                  (key) =>
+                    typeof key === "string" &&
+                    key.length > 0 &&
+                    key.length <= 128,
+                ),
+            ),
+          ],
           eventError: msg.ackSeq ? null : entry.snapshot.eventError,
-          staleEventNotice: msg.ackSeq ? false : entry.snapshot.staleEventNotice,
+          staleEventNotice: msg.ackSeq
+            ? false
+            : entry.snapshot.staleEventNotice,
           restartNotice: msg.ackSeq ? false : entry.snapshot.restartNotice,
           lastAckSeq:
             typeof msg.ackSeq === "number"
@@ -899,7 +966,11 @@ export class IntelligentUIRuntimeHost {
           this.matchingEntry(msg)?.circuitBroken
         )
           return;
-        this.recordScopeSnapshot(msg.scopeId, msg.scopeValues);
+        this.recordScopeSnapshot(
+          msg.scopeId,
+          msg.scopeValues,
+          msg.scopeDefaults,
+        );
         return;
       }
       case "ack": {
@@ -951,7 +1022,8 @@ export class IntelligentUIRuntimeHost {
           this.updateEntry(entry, {
             lastAckSeq: Math.max(entry.snapshot.lastAckSeq, req.eventSeq),
             rejectedEventSeqs: [
-              ...(entry.snapshot.rejectedEventSeqs ?? []), req.eventSeq,
+              ...(entry.snapshot.rejectedEventSeqs ?? []),
+              req.eventSeq,
             ].slice(-QUOTAS.MAX_HANDLERS * 2),
             eventError: msg.message,
           });
@@ -961,6 +1033,8 @@ export class IntelligentUIRuntimeHost {
         this.updateEntry(entry, {
           status: "error",
           error: msg.message,
+          defaultConflicts: [],
+          renderedSource: undefined,
           lastAckSeq:
             typeof msg.ackSeq === "number"
               ? Math.max(entry.snapshot.lastAckSeq, msg.ackSeq)
@@ -988,7 +1062,8 @@ export class IntelligentUIRuntimeHost {
           this.releaseInactiveScope(req.scopeId);
         } else if (req.type === "disposeScope") {
           for (const [key, target] of this.workerInstances) {
-            if (target.scopeId === req.scopeId) this.workerInstances.delete(key);
+            if (target.scopeId === req.scopeId)
+              this.workerInstances.delete(key);
           }
         }
         this.pumpQueue();
@@ -1119,6 +1194,8 @@ export class IntelligentUIRuntimeHost {
         rejectedEventSeqs: [],
         eventError: null,
         restartNotice: true,
+        defaultConflicts: [],
+        renderedSource: undefined,
         runtimeEpoch: this.runtimeEpoch,
       });
       this.enqueue({
@@ -1158,6 +1235,8 @@ export class IntelligentUIRuntimeHost {
       this.updateEntry(entry, {
         status: "unsupported",
         error: reason,
+        defaultConflicts: [],
+        renderedSource: undefined,
       });
     }
   }
@@ -1200,6 +1279,7 @@ export class IntelligentUIRuntimeHost {
       this.scopeBytes.delete(scopeId);
     }
     this.scopeValues.delete(scopeId);
+    this.scopeDefaults.delete(scopeId);
   }
 
   private markScopeEvicted(scopeId: string): void {
@@ -1233,7 +1313,8 @@ export class IntelligentUIRuntimeHost {
         Object.keys(this.scopeValues.get(candidateScope) ?? {}).length > 0;
       this.deleteScopeSnapshot(candidateScope);
       for (const [key, breaker] of this.circuitBreakers) {
-        if (breaker.scopeId === candidateScope) this.circuitBreakers.delete(key);
+        if (breaker.scopeId === candidateScope)
+          this.circuitBreakers.delete(key);
       }
       if (hadState) {
         this.markScopeEvicted(candidateScope);
@@ -1251,9 +1332,12 @@ export class IntelligentUIRuntimeHost {
   private recordScopeSnapshot(
     scopeId: string,
     values: Record<string, JsonValue>,
+    defaults = this.scopeDefaults.get(scopeId) ?? {},
   ): void {
     const prevBytes = this.scopeBytes.get(scopeId) ?? 0;
-    const nextBytes = estimateSnapshotBytes(values);
+    const nextBytes =
+      estimateSnapshotBytes(values) + estimateSnapshotBytes(defaults);
+    this.scopeDefaults.set(scopeId, defaults);
     this.scopeValues.delete(scopeId);
     this.scopeValues.set(scopeId, values);
     this.scopeBytes.set(scopeId, nextBytes);

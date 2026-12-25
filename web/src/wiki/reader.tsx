@@ -5,7 +5,10 @@ import {
   BookOpen,
   Check,
   ChevronRight,
+  CircleAlert,
   CodeXml,
+  Copy,
+  Printer,
   FileText,
   GitBranch,
   History,
@@ -28,6 +31,7 @@ import { ProjectPluginTitle } from "../project-plugin-title";
 import { CustomSelect } from "../custom-select";
 import { appBasePath } from "../app-path";
 import { APIError } from "../api";
+import { copyMessageText } from "../copy-text";
 import type { ProjectFile } from "../types";
 import type { WikiHost } from "./host";
 import { WikiQuestionWindow } from "./question-window";
@@ -66,6 +70,9 @@ const noQuestions: QuestionWindows = {
 };
 const headingInset = 26;
 const positionTolerance = 1;
+const printComponents: Components = {
+  pre: ({ children }) => <pre>{children}</pre>,
+};
 
 function hashWikiContent(content: string): string {
   let hash = 0x811c9dc5;
@@ -138,6 +145,10 @@ export function WikiReader({
   >([]);
   const [activeHeading, setActiveHeading] = useState("");
   const [source, setSource] = useState<SourceRef | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<"copied" | "failed" | null>(
+    null,
+  );
+  const copyRequest = useRef(0);
   const [questions, setQuestions] = useState(noQuestions);
   const [questionAccess, setQuestionAccess] = useState(false);
   const handledConversation = useRef<{ id: string; request?: number }>(null);
@@ -149,7 +160,13 @@ export function WikiReader({
   const clampedAnchor = useRef<{ id: string; offset: number } | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const hash = useRef(decodeHash());
-  const positions = useRef(new Map<string, number>());
+  const positions = useRef(
+    new Map<string, { scroll: number; anchor?: string; inset?: number }>(),
+  );
+  // 懒加载块展开会改变前置高度；按标题与视口偏移恢复，直到用户主动滚动。
+  const restoredAnchor = useRef<{ target: HTMLElement; inset: number } | null>(
+    null,
+  );
   const current =
     bundle?.documents.find((d) => d.path === path) ||
     bundle?.documents.find((d) => d.path === "index.md") ||
@@ -419,6 +436,17 @@ export function WikiReader({
   );
 
   const wikiUIScopeId = wikiUIConfig?.scopeId;
+  useEffect(() => {
+    setCopyFeedback(null);
+    return () => {
+      copyRequest.current++;
+    };
+  }, [wikiUIScopeId, current?.content]);
+  useEffect(() => {
+    if (!copyFeedback) return;
+    const timer = setTimeout(() => setCopyFeedback(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copyFeedback]);
   useLayoutEffect(() => {
     if (!wikiUIScopeId) return;
     const host = getIntelligentUIRuntimeHost();
@@ -430,6 +458,7 @@ export function WikiReader({
   useLayoutEffect(() => {
     const element = article.current;
     clampedAnchor.current = null;
+    restoredAnchor.current = null;
     if (!element || mode !== "read") {
       sections.current = [];
       setHeadings([]);
@@ -465,16 +494,25 @@ export function WikiReader({
       return;
     }
     if (scroll.current && current) {
-      let stored: number | undefined;
+      let stored = positions.current.get(current.path);
       try {
         const value = JSON.parse(sessionStorage.getItem(storageKey) || "{}");
-        if (value.path === current.path && Number.isFinite(value.scroll))
-          stored = value.scroll;
+        if (
+          !stored &&
+          value.path === current.path &&
+          Number.isFinite(value.scroll)
+        )
+          stored = value;
       } catch {
         /* optional position */
       }
-      scroll.current.scrollTop =
-        stored ?? positions.current.get(current.path) ?? 0;
+      const anchor = targets.find((h) => h.id === stored?.anchor);
+      if (anchor && Number.isFinite(stored?.inset)) {
+        restoredAnchor.current = { target: anchor, inset: stored!.inset! };
+        alignRestoredAnchor();
+      } else {
+        scroll.current.scrollTop = stored?.scroll ?? 0;
+      }
     }
     rememberScroll();
   }, [current, mode, bundle?.revision?.revision_id, storageKey]);
@@ -482,10 +520,40 @@ export function WikiReader({
     const container = scroll.current;
     const page = readingPage.current;
     if (mode !== "read" || !current || !container || !page) return;
-    const observer = new ResizeObserver(() => rememberScroll());
+    const observer = new ResizeObserver(() => {
+      alignRestoredAnchor();
+      rememberScroll();
+    });
+    const releaseAnchor = () => {
+      restoredAnchor.current = null;
+    };
+    const releaseForKey = (event: KeyboardEvent) => {
+      if (
+        [
+          "ArrowUp",
+          "ArrowDown",
+          "PageUp",
+          "PageDown",
+          "Home",
+          "End",
+          " ",
+        ].includes(event.key)
+      )
+        releaseAnchor();
+    };
+    container.addEventListener("wheel", releaseAnchor, { passive: true });
+    container.addEventListener("touchstart", releaseAnchor, { passive: true });
+    container.addEventListener("pointerdown", releaseAnchor);
+    container.addEventListener("keydown", releaseForKey);
     observer.observe(container);
     observer.observe(page);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      container.removeEventListener("wheel", releaseAnchor);
+      container.removeEventListener("touchstart", releaseAnchor);
+      container.removeEventListener("pointerdown", releaseAnchor);
+      container.removeEventListener("keydown", releaseForKey);
+    };
   }, [current, mode, storageKey]);
 
   useLayoutEffect(() => {
@@ -500,7 +568,19 @@ export function WikiReader({
       panel.scrollTop += bounds.bottom - viewport.bottom;
   }, [activeHeading, contentsVisible, headings]);
 
+  function alignRestoredAnchor() {
+    const container = scroll.current;
+    const anchor = restoredAnchor.current;
+    if (!container || !anchor?.target.isConnected) return;
+    const delta =
+      anchor.target.getBoundingClientRect().top -
+      container.getBoundingClientRect().top -
+      anchor.inset;
+    if (Math.abs(delta) > positionTolerance) container.scrollTop += delta;
+  }
+
   function jumpToHeading(target: HTMLElement) {
+    restoredAnchor.current = { target, inset: headingInset };
     const container = scroll.current;
     if (!container) return;
     const offset =
@@ -523,7 +603,6 @@ export function WikiReader({
     const container = scroll.current;
     if (mode !== "read" || !current || !container) return;
     const { scrollTop: offset, scrollHeight, clientHeight } = container;
-    positions.current.set(current.path, offset);
     const end = scrollHeight - clientHeight;
     const targets = sections.current;
     const pinned = clampedAnchor.current;
@@ -550,10 +629,34 @@ export function WikiReader({
         setActiveHeading(active);
       }
     }
+    const visibleAnchor =
+      [...targets]
+        .reverse()
+        .find(
+          (heading) =>
+            heading.getBoundingClientRect().top <=
+            container.getBoundingClientRect().top +
+              headingInset +
+              positionTolerance,
+        ) ?? targets[0];
+    const anchorInset = visibleAnchor
+      ? visibleAnchor.getBoundingClientRect().top -
+        container.getBoundingClientRect().top
+      : undefined;
+    positions.current.set(current.path, {
+      scroll: offset,
+      anchor: visibleAnchor?.id,
+      inset: anchorInset,
+    });
     try {
       sessionStorage.setItem(
         storageKey,
-        JSON.stringify({ path: current.path, scroll: offset }),
+        JSON.stringify({
+          path: current.path,
+          scroll: offset,
+          anchor: visibleAnchor?.id,
+          inset: anchorInset,
+        }),
       );
     } catch {
       /* storage is optional */
@@ -593,6 +696,19 @@ export function WikiReader({
     setCollapsedSearchGroups({});
   }
   const version = bundle?.revision;
+  const copyLabel = t(
+    copyFeedback === "copied"
+      ? "Markdown copied"
+      : copyFeedback === "failed"
+        ? "Could not copy Markdown"
+        : "Copy Markdown",
+  );
+  const CopyIcon =
+    copyFeedback === "copied"
+      ? Check
+      : copyFeedback === "failed"
+        ? CircleAlert
+        : Copy;
   return (
     <main className="wiki-shell">
       <header className="wiki-toolbar">
@@ -638,6 +754,38 @@ export function WikiReader({
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className="icon"
+            aria-label={copyLabel}
+            title={copyLabel}
+            disabled={!current}
+            onClick={async () => {
+              if (!current) return;
+              const request = ++copyRequest.current;
+              try {
+                await copyMessageText(current.content);
+                if (request === copyRequest.current) setCopyFeedback("copied");
+              } catch {
+                if (request === copyRequest.current) setCopyFeedback("failed");
+              }
+            }}
+          >
+            <CopyIcon size={15} aria-hidden="true" />
+          </button>
+          <span className="message-copy-status" role="status">
+            {copyFeedback ? copyLabel : ""}
+          </span>
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Print document")}
+            title={t("Print document")}
+            disabled={!current}
+            onClick={() => window.print()}
+          >
+            <Printer size={15} aria-hidden="true" />
+          </button>
           <button
             className="wiki-ask-button"
             aria-label={t("Ask Wiki")}
@@ -1052,6 +1200,16 @@ export function WikiReader({
           />
         </div>
       </div>
+      {current && (
+        <section className="wiki-print-document">
+          <header>
+            {[bundle?.project_name, current.path].filter(Boolean).join(" · ")}
+          </header>
+          <MarkdownMessage t={t} components={printComponents}>
+            {current.content}
+          </MarkdownMessage>
+        </section>
+      )}
       {questionAccess &&
         questions.conversations.map((item, index) => (
           <WikiQuestionWindow

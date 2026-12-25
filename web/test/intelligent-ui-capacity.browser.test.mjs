@@ -585,8 +585,9 @@ async function lowBudget(page) {
   assert.equal(await page.getByRole("alert").count(), 0);
   return {
     durationMs: Math.round(performance.now() - began),
-    snapshotBudgetBytes: 1800,
+    snapshotBudgetBytes: 3600,
     statePayloadCharsPerScope: 514,
+    includesDeclaredDefaults: true,
     lruVictim: "B",
     protectedActiveScope: "P",
     sameKeysIsolated: true,

@@ -1,3 +1,53 @@
+.wiki-print-document {
+  display: none;
+}
+
+@media print {
+  html:has(.wiki-shell),
+  body:has(.wiki-shell),
+  #root:has(.wiki-shell),
+  body .wiki-shell {
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: white;
+    color: black;
+  }
+  .wiki-shell > :not(.wiki-print-document) {
+    display: none !important;
+  }
+  .wiki-shell > .wiki-print-document {
+    color-scheme: light;
+    --text: #000;
+    --muted: #444;
+    --line: #ccc;
+    --border-strong: #aaa;
+    --input: #fff;
+    --soft: #f5f5f5;
+    --color-primary: #000;
+    display: block;
+    padding: 12mm;
+  }
+  .wiki-print-document .markdown {
+    color: black;
+    font-size: 11pt;
+  }
+  .wiki-print-document pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow: visible;
+    font-size: 8pt;
+    line-height: 1.4;
+    border: 1px solid #aaa;
+    padding: 8pt;
+  }
+  .wiki-print-document h1,
+  .wiki-print-document h2,
+  .wiki-print-document h3 {
+    break-after: avoid;
+  }
+}
+
 .wiki-shell {
   height: 100dvh;
   display: flex;

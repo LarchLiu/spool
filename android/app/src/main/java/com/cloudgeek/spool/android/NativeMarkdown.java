@@ -104,6 +104,23 @@ final class NativeMarkdown {
         this.codeContainerSize = codeContainerSize;
     }
 
+    /** Wiki 证据改写不能改变代码原文或已有 Markdown 链接的语义。 */
+    static List<SourceSpan> evidenceProtectedSourceSpans(String source) {
+        List<SourceSpan> spans = new ArrayList<>();
+        PARSER.parse(source).accept(new AbstractVisitor() {
+            @Override public void visit(FencedCodeBlock code) { spans.addAll(code.getSourceSpans()); }
+            @Override public void visit(IndentedCodeBlock code) { spans.addAll(code.getSourceSpans()); }
+            @Override public void visit(Code code) { spans.addAll(code.getSourceSpans()); }
+            @Override public void visit(Link link) { spans.addAll(link.getSourceSpans()); }
+            @Override public void visit(Image image) { spans.addAll(image.getSourceSpans()); }
+            @Override public void visit(LinkReferenceDefinition definition) { spans.addAll(definition.getSourceSpans()); }
+            @Override public void visit(HtmlBlock html) { spans.addAll(html.getSourceSpans()); }
+            @Override public void visit(HtmlInline html) { spans.addAll(html.getSourceSpans()); }
+        });
+        spans.sort(java.util.Comparator.comparingInt(SourceSpan::getInputIndex));
+        return spans;
+    }
+
     static LinearLayout view(NativeUi ui, String source, boolean mine, Consumer<String> open) {
         return render(new NativeMarkdown(ui, mine, open), source);
     }

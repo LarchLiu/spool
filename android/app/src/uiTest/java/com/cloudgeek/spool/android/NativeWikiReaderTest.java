@@ -336,6 +336,192 @@ public class NativeWikiReaderTest {
         root.findViewsWithText(matches, label, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
         return matches.stream().filter(view -> label.contentEquals(view.getContentDescription())).findFirst().orElseThrow();
     }
+    private <T extends View> List<T> views(View root, Class<T> type) {
+        List<T> result = new ArrayList<>();
+        if (type.isInstance(root)) result.add(type.cast(root));
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) result.addAll(views(group.getChildAt(i), type));
+        }
+        return result;
+    }
+    private List<NativeMarkdownLink> links(View root) {
+        List<NativeMarkdownLink> result = new ArrayList<>();
+        for (TextView text : views(root, TextView.class)) if (text.getText() instanceof Spanned) {
+            Spanned value = (Spanned) text.getText();
+            result.addAll(List.of(value.getSpans(0, value.length(), NativeMarkdownLink.class)));
+        }
+        return result;
+    }
+    @Test public void intelligentUiWikiIsSelectableSourceOnlyAndCopiesWithoutEvidenceRewriting() throws Exception {
+        String source = "export default function App() {\n"
+                + "  const evidence = '[ref: src/component.tsx:4]';\n"
+                + "  return <button onClick={() => alert(evidence)}>{evidence}</button>;\n}";
+        String markdown = "# Example\n\n```intelligent-ui\n" + source + "\n```\n\n[ref: src/main.go:2]";
+        for (boolean dark : new boolean[] {false, true}) try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), dark, "zh-CN");
+            JSONObject value = bundle("latest", markdown);
+            JSONObject evidenceFile = new JSONObject().put("kind", "text").put("content", "source evidence");
+            List<String> sourceReads = new ArrayList<>();
+            NativeWikiReader reader = new NativeWikiReader(ui, "project-123", "account-123", "Example", "Server", (path, done) -> {
+                if (path.contains("/source?")) {
+                    sourceReads.add(android.net.Uri.parse(path).getQueryParameter("path"));
+                    done.done(evidenceFile, null);
+                } else done.done(value, null);
+            }, (path, body, done) -> fail("Source-only components must not write"), link -> fail("Unexpected external link"));
+            try {
+                reader.show(); Shadows.shadowOf(Looper.getMainLooper()).idle(); layoutViewport(reader, 390, 850);
+                List<NativeCodeBlock> blocks = views(reader.body, NativeCodeBlock.class);
+                assertEquals(1, blocks.size());
+                NativeCodeBlock block = blocks.get(0);
+                assertEquals("交互组件 · 仅源码", block.language.getText().toString());
+                assertEquals(source, block.code.getText().toString()); assertTrue(block.code.isTextSelectable());
+                assertEquals(View.VISIBLE, block.scroll.getVisibility());
+                assertEquals(View.GONE, block.sourceToggle.getVisibility()); assertEquals(View.GONE, block.enlarge.getVisibility());
+                assertTrue(views(reader.body, android.webkit.WebView.class).isEmpty());
+                assertTrue(views(block, EditText.class).isEmpty()); assertTrue(links(block).isEmpty());
+                assertTrue(block.copy.isEnabled()); block.copy.performClick();
+                android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ui.context.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                assertEquals(source, clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+                assertTrue(sourceReads.isEmpty());
+                clickLink(text(reader.body, "src/main.go:2"));
+                assertEquals(List.of("src/main.go"), sourceReads);
+                assertNotNull(text(reader.body, "1  source evidence\n"));
+                control(reader.shell, "返回").performClick();
+                control(reader.toolbar, "源码").performClick();
+                TextView original = text(reader.body, markdown);
+                assertNotNull(original); assertTrue(original.isTextSelectable()); assertTrue(links(original).isEmpty());
+            } finally { reader.dismiss(); }
+        }
+    }
+    @Test public void evidencePreservesFencedAndIndentedCodeInMarkdownContainers() {
+        String ref = "[ref: src/example.tsx:7]";
+        String literal = "const evidence = '" + ref + "';";
+        String[][] examples = {
+                {"```intelligent-ui\n" + literal + "\n```", literal},
+                {"~~~intelligent-ui\n" + literal + "\n~~~", literal},
+                {"````markdown\n```intelligent-ui\n" + literal + "\n```\n````", "```intelligent-ui\n" + literal + "\n```"},
+                {"````intelligent-ui\n```\n" + literal + "\n````", "```\n" + literal},
+                {"~~~intelligent-ui\n```\n" + literal + "\n~~~", "```\n" + literal},
+                {"```intelligent-ui\n```not-a-closing-fence\n" + literal + "\n```", "```not-a-closing-fence\n" + literal},
+                {"> ```intelligent-ui\n> " + literal + "\n> ```", literal},
+                {"- Example\n\n  ```intelligent-ui\n  " + literal + "\n  ```", literal},
+                {"    " + literal, literal},
+                {">     " + literal, literal},
+        };
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            for (String[] example : examples) {
+                String markdown = "[ref: src/before.go:1]\n\n" + example[0] + "\n\n[ref: src/after.go:9]";
+                List<String> opened = new ArrayList<>();
+                LinearLayout root = NativeMarkdown.view(ui, NativeWikiModel.evidence(markdown), false, opened::add);
+                List<NativeCodeBlock> blocks = views(root, NativeCodeBlock.class);
+                assertEquals(example[0], 1, blocks.size());
+                NativeCodeBlock block = blocks.get(0);
+                assertEquals(example[0], example[1], block.code.getText().toString());
+                assertTrue(links(block).isEmpty());
+                block.copy.performClick();
+                android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ui.context.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                assertEquals(example[1], clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+                List<NativeMarkdownLink> evidence = links(root);
+                assertEquals(example[0], 2, evidence.size());
+                for (NativeMarkdownLink link : evidence) link.onClick(root);
+                assertEquals(List.of("#wiki-source=src%2Fbefore.go%3A1", "#wiki-source=src%2Fafter.go%3A9"), opened);
+            }
+        }
+    }
+    @Test public void evidencePreservesInlineCodeAcrossDelimiterLengthsAndLines() {
+        String ref = "[ref: src/example.tsx:7]";
+        String[][] examples = {
+                {"`" + ref + "`", ref},
+                {"```" + ref + "```", ref},
+                {"`` `" + ref + "` ``", "`" + ref + "`"},
+                {"`first\n" + ref + "`", "first " + ref},
+                {"> `" + ref + "`", ref},
+                {"- `" + ref + "`", ref},
+                {"| Code |\n| --- |\n| `" + ref + "` |", ref},
+                {"`" + ref + "` and `" + ref + "`", ref + " and " + ref},
+        };
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            for (String[] example : examples) {
+                String markdown = "[ref: src/before.go:1]\n\n" + example[0] + "\n\n[ref: src/after.go:9]";
+                List<String> opened = new ArrayList<>();
+                LinearLayout root = NativeMarkdown.view(ui, NativeWikiModel.evidence(markdown), false, opened::add);
+                TextView code = text(root, example[1]);
+                assertNotNull(example[0], code); assertTrue(links(code).isEmpty());
+                assertTrue(views(root, NativeCodeBlock.class).isEmpty());
+                List<NativeMarkdownLink> evidence = links(root);
+                assertEquals(example[0], 2, evidence.size());
+                for (NativeMarkdownLink link : evidence) link.onClick(root);
+                assertEquals(List.of("#wiki-source=src%2Fbefore.go%3A1", "#wiki-source=src%2Fafter.go%3A9"), opened);
+            }
+        }
+    }
+    @Test public void evidenceLinksProseBesideInlineCodeAndLeavesInvalidReferencesLiteral() {
+        String markdown = "[ref: src/before.go:1] `[ref: src/code.go:2]` [ref: src/after.go:3] [ref: ../outside.go:4]";
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            List<String> opened = new ArrayList<>();
+            LinearLayout root = NativeMarkdown.view(ui, NativeWikiModel.evidence(markdown), false, opened::add);
+            TextView paragraph = text(root, "src/before.go:1 [ref: src/code.go:2] src/after.go:3 [ref: ../outside.go:4]");
+            assertNotNull(paragraph);
+            Spanned value = (Spanned) paragraph.getText();
+            int start = value.toString().indexOf("[ref: src/code.go:2]");
+            assertEquals(0, value.getSpans(start, start + "[ref: src/code.go:2]".length(), NativeMarkdownLink.class).length);
+            List<NativeMarkdownLink> evidence = links(root);
+            assertEquals(2, evidence.size());
+            for (NativeMarkdownLink link : evidence) link.onClick(root);
+            assertEquals(List.of("#wiki-source=src%2Fbefore.go%3A1", "#wiki-source=src%2Fafter.go%3A3"), opened);
+        }
+    }
+    @Test public void evidencePreservesExistingLinkImageAndReferenceDefinitionSemantics() {
+        String[][] examples = {
+                {"[[ref: src/linked.go:1]](flows/login.md)", "[ref: src/linked.go:1]", "flows/login.md"},
+                {"![[ref: src/image.go:2]](images/diagram.svg)", "[ref: src/image.go:2]", "images/diagram.svg"},
+                {"[[ref: src/linked.go:3]][guide]\n\n[guide]: flows/login.md \"[ref: src/title.go:4]\"", "[ref: src/linked.go:3]", "flows/login.md"},
+                {"[ref: src/shortcut.go:5]\n\n[ref: src/shortcut.go:5]: flows/login.md", "ref: src/shortcut.go:5", "flows/login.md"},
+                {"[ref: src/collapsed.go:6][]\n\n[ref: src/collapsed.go:6]: flows/login.md", "ref: src/collapsed.go:6", "flows/login.md"},
+                {"![[ref: src/image.go:7]][diagram]\n\n[diagram]: images/diagram.svg", "[ref: src/image.go:7]", "images/diagram.svg"},
+        };
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            for (String[] example : examples) {
+                String markdown = "[ref: src/before.go:1]\n\n" + example[0] + "\n\n[ref: src/after.go:9]";
+                List<String> opened = new ArrayList<>();
+                LinearLayout root = NativeMarkdown.view(ui, NativeWikiModel.evidence(markdown), false, opened::add);
+                TextView existing = text(root, example[1]);
+                assertNotNull(example[0], existing);
+                assertEquals(example[0], 3, root.getChildCount());
+                clickLink(existing); assertEquals(List.of(example[2]), opened); opened.clear();
+                List<NativeMarkdownLink> all = links(root);
+                assertEquals(example[0], 3, all.size());
+                for (NativeMarkdownLink link : all) link.onClick(root);
+                assertEquals(List.of("#wiki-source=src%2Fbefore.go%3A1", example[2], "#wiki-source=src%2Fafter.go%3A9"), opened);
+            }
+            for (String definition : new String[] {
+                    "[ref: src/definition.go:1]: flows/login.md",
+                    "[guide]: flows/login.md\n  \"[ref: src/title.go:2]\"",
+            }) {
+                LinearLayout root = NativeMarkdown.view(ui, NativeWikiModel.evidence(definition), false, ignored -> fail("Definitions do not render links"));
+                assertEquals(definition, 0, root.getChildCount()); assertTrue(links(root).isEmpty());
+            }
+        }
+    }
+    @Test public void evidenceKeepsLeadingBlankLinesAndUnterminatedCodeIntact() {
+        for (String markdown : new String[] {
+                "\n\n```intelligent-ui\n[ref: src/example.tsx:7]\n",
+                "\n\n> ~~~intelligent-ui\n> [ref: src/example.tsx:7]\n",
+                "\n\n`[ref: src/example.tsx:7]`\n",
+                "<!-- [ref: src/comment.go:1] -->",
+                "Inline <span title=\"[ref: src/attr.go:2]\">text</span> stays literal.",
+        }) assertEquals(markdown, NativeWikiModel.evidence(markdown));
+    }
+    @Test public void evidencePreservesProtectedSpansWithCrlfLineEndings() {
+        String crlf = "[ref: src/before.go:1]\r\n\r\n```intelligent-ui\r\nconst a = '[ref: src/code.go:2]';\r\n```\r\n\r\n`[ref: src/inline.go:3]` [ref: src/after.go:4]";
+        String expected = "[src/before.go:1](#wiki-source=src%2Fbefore.go%3A1)\r\n\r\n```intelligent-ui\r\nconst a = '[ref: src/code.go:2]';\r\n```\r\n\r\n`[ref: src/inline.go:3]` [src/after.go:4](#wiki-source=src%2Fafter.go%3A4)";
+        assertEquals(expected, NativeWikiModel.evidence(crlf));
+    }
     private void clickLink(TextView view) {
         Spanned value = (Spanned) view.getText();
         NativeMarkdownLink[] links = value.getSpans(0, value.length(), NativeMarkdownLink.class);

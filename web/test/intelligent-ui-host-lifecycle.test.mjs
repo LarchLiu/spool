@@ -506,6 +506,81 @@ test("过期 started、finished、done 不改变真实在途联动块的看门�
   assert.equal(f.snapshot().restartNotice, false);
 });
 
+test("声明初值随离屏重挂、Worker重建和恢复快照保留而非采用当前值", async t => {
+  const f = await runtime(t);
+  const sub = f.subscribe();
+  f.ready(); f.flush();
+  f.click(); f.flush();
+  assert.deepEqual(f.host.scopeDefaults.get("s"),{n:1});
+  sub.unsubscribe(); f.flush();
+  f.subscribe("s","reader",`export default function App(){return <Text>{useValue("n",2)[0]}</Text>}`);
+  f.flush();
+  assert.equal(f.snapshot("s","reader").tree.children[0],2);
+  assert.deepEqual(f.snapshot("s","reader").defaultConflicts,["n"]);
+  f.subscribe("other","hold",quiet); f.flush();
+  f.workers[0].onerror({}); f.ready(); f.flush();
+  assert.deepEqual(f.snapshot("s","reader").defaultConflicts,["n"]);
+  const mount = f.requests.findLast(req=>req.type==="mount" && req.scopeId==="s");
+  assert.deepEqual(mount.initialValues,{n:2});
+  assert.deepEqual(mount.initialDefaults,{n:1});
+  f.subscribe("s","same",counter); f.flush();
+  assert.deepEqual(f.snapshot("s","same").defaultConflicts,[]);
+});
+
+test("渲染失败清空冲突诊断，且 renderedSource 记录实际成功渲染的源码版本", async t => {
+  const f = await runtime(t);
+  f.subscribe("s", "base", counter);
+  const head = `export default function App(){const[n]=useValue("n",2);return <Stack><Text>{n}</Text>`;
+  f.subscribe("s", "stream", head, { pending: true });
+  f.ready(); f.flush();
+  assert.deepEqual(f.snapshot("s", "stream").defaultConflicts, ["n"]);
+  assert.equal(f.snapshot("s", "stream").renderedSource, head);
+  const broken = head + `<Text>{missing()}</Text></Stack>}`;
+  f.host.updateSource("s", "stream", broken, false);
+  f.flush();
+  assert.equal(f.snapshot("s", "stream").status, "error");
+  assert.deepEqual(f.snapshot("s", "stream").defaultConflicts, []);
+  assert.equal(f.snapshot("s", "stream").renderedSource, undefined);
+});
+
+test("撤销在途事件连同成功重绘声明回滚，其他scope声明不被恢复覆盖", async t => {
+  const f = await runtime(t);
+  f.subscribe("s","a",`export default function App(){const[n,set]=useValue("n",1);if(n===2)useValue("revoked",99);return <Button onClick={()=>set(2)}/>}`);
+  f.subscribe("other","other",counter);
+  f.ready(); f.flush(); f.click();
+  f.host.updateSource("s","a",quiet); f.flush();
+  assert.deepEqual(f.host.scopeDefaults.get("s"),{n:1});
+  assert.deepEqual(f.workers[0].core.scopes.get("s").defaults,new Map([["n",1]]));
+  assert.deepEqual(f.host.scopeDefaults.get("other"),{n:1});
+  const restore = f.requests.find(req=>req.type==="restoreScope");
+  assert.deepEqual(restore.defaults,{n:1});
+  f.subscribe("s","reader",`export default function App(){return <Text>{useValue("revoked",7)[0]}</Text>}`);
+  f.flush();
+  assert.equal(f.snapshot("s","reader").tree.children[0],7);
+  assert.deepEqual(f.snapshot("s","reader").defaultConflicts,[]);
+});
+
+test("声明字节触发页面快照淘汰，dispose和淘汰清理host与Worker元数据", async t => {
+  const f = await runtime(t,{maxTotalSnapshotBytes:180});
+  const source = `export default function App(){useValue("n","x".repeat(100));return <Text>ok</Text>}`;
+  const sub = f.subscribe("s","a",source); f.ready(); f.flush();
+  assert.ok(f.host.totalSnapshotBytes > 180);
+  assert.ok(JSON.stringify(f.host.scopeValues.get("s")).length < 180);
+  sub.unsubscribe(); f.flush();
+  assert.equal(f.host.scopeDefaults.has("s"),false);
+  assert.equal(f.workers[0].core.scopes.has("s"),false);
+  f.subscribe(); f.flush();
+  assert.equal(f.snapshot().stateResetNotice,true);
+  assert.deepEqual(f.host.scopeDefaults.get("s"),{n:1});
+  f.host.disposeScope("s"); f.flush();
+  assert.equal(f.host.scopeDefaults.has("s"),false);
+  assert.equal(f.host.totalSnapshotBytes,0);
+  assert.equal(f.workers[0].core.scopes.has("s"),false);
+  f.subscribe(); f.flush();
+  f.host.dispose();
+  assert.equal(f.host.scopeDefaults.size,0);
+});
+
 test("scope 快照 LRU 淘汰同时释放熔断记录", async (t) => {
   const f = await runtime(t, { maxCachedScopes: 1 });
   const sub = f.subscribe();

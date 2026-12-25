@@ -196,6 +196,37 @@ class SnapshotHost extends IntelligentUIRuntimeHost {
   }
 }
 
+function statusPanel(
+  showSource = false,
+  locale: Locale = "en",
+  scopeId = "status",
+  source = "fixed",
+) {
+  return (
+    <IntelligentUIContext.Provider
+      value={{
+        enabled: true,
+        scopeId,
+        allowEOFClose: true,
+        locale,
+        blockIdPrefix: "message-2",
+      }}
+    >
+      <div data-index={0}>
+        <UIBlock
+          source={source}
+          blockIndex={0}
+          closedState="eof"
+          showSource={showSource}
+          runtimeHost={host!}
+        >
+          <pre>trusted fallback source</pre>
+        </UIBlock>
+      </div>
+    </IntelligentUIContext.Provider>
+  );
+}
+
 function reset() {
   flushSync(() => root.render(null));
   host?.dispose();
@@ -276,31 +307,10 @@ Object.assign(window, {
     statuses() {
       reset();
       host = snapshotHost = new SnapshotHost();
-      flushSync(() =>
-        root.render(
-          <IntelligentUIContext.Provider
-            value={{
-              enabled: true,
-              scopeId: "status",
-              allowEOFClose: true,
-              locale: "en",
-              blockIdPrefix: "message-2",
-            }}
-          >
-            <div data-index={0}>
-              <UIBlock
-                source="fixed"
-                blockIndex={0}
-                closedState="eof"
-                showSource={false}
-                runtimeHost={host!}
-              >
-                <pre>trusted fallback source</pre>
-              </UIBlock>
-            </div>
-          </IntelligentUIContext.Provider>,
-        ),
-      );
+      flushSync(() => root.render(statusPanel()));
+    },
+    sourceMode(locale: Locale = "en", scopeId = "status", source = "fixed") {
+      flushSync(() => root.render(statusPanel(true, locale, scopeId, source)));
     },
     status(patch: Partial<BlockSnapshot>, retryAccepted = true) {
       snapshotHost!.retryAccepted = retryAccepted;
