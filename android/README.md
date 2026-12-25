@@ -2118,9 +2118,11 @@ Outputs:
 - `build/android/gradle/app/reports/tests/testDebugUnitTest/index.html`
 - `build/android/gradle/app/reports/lint-results-debug.html`
 
-The debug application ID is `com.cloudgeek.spool.android.dev`. Its debug key is
-created in `build/android/debug.keystore`, not the developer's Android home.
-This debug build is not a signed production release.
+Debug 应用 ID 为 `com.cloudgeek.spool.android.dev`。Debug 密钥保存在
+`android/signing/debug.keystore`，与 Release 密钥同目录、各自独立，不放在构建输出
+或开发者的 Android home 中。构建脚本会优先迁移旧的 `build/android/debug.keystore`，
+仅在新旧位置均无密钥时生成新密钥；整个 `android/signing/` 目录由 Git 忽略。
+Debug 包不使用 Release 签名。
 
 `make build apk release` reads the ignored local signing files
 `android/signing/spool-release.p12` and `android/signing/github-secrets.env`.

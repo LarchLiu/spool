@@ -19,7 +19,7 @@
 __pycache__/
 *.pyc
 
-# Local Android release signing material
+# 本地 Android Debug / Release 签名材料
 /android/signing/
 *.keystore
 *.jks

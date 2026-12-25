@@ -31,10 +31,19 @@ echo "Building Go networking AAR for $TARGET..."
 )
 mv "$TMPDIR/spoolnet.aar" "$ROOT/build/android/spoolnet.aar"
 mv "$TMPDIR/spoolnet-sources.jar" "$ROOT/build/android/spoolnet-sources.jar"
-if [ ! -f "$ROOT/build/android/debug.keystore" ]; then
-    "${JAVA_HOME:+$JAVA_HOME/bin/}keytool" -genkeypair -keystore "$ROOT/build/android/debug.keystore" \
-        -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
-        -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
+# 签名密钥保存在构建输出之外；旧 checkout 优先迁移已有密钥，保留签名身份。
+SIGNING_DIR="$ROOT/android/signing"
+DEBUG_KEYSTORE="$SIGNING_DIR/debug.keystore"
+if [ ! -f "$DEBUG_KEYSTORE" ]; then
+    (umask 077; mkdir -p "$SIGNING_DIR")
+    if [ -f "$ROOT/build/android/debug.keystore" ]; then
+        mv "$ROOT/build/android/debug.keystore" "$DEBUG_KEYSTORE"
+    else
+        (umask 077; "${JAVA_HOME:+$JAVA_HOME/bin/}keytool" -genkeypair -keystore "$DEBUG_KEYSTORE" \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname 'CN=Android Debug,O=Android,C=US')
+    fi
+    chmod 600 "$DEBUG_KEYSTORE"
 fi
 if [ "$#" -eq 0 ]; then set -- :app:assembleDebug :app:testDebugUnitTest :app:lintDebug; fi
 echo "Running Android build tasks: $*"
