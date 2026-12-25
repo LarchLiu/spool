@@ -2,7 +2,7 @@ import { createContext } from "react";
 import type { Locale } from "../preferences.js";
 
 export type IntelligentUIConfig = {
-  /** Only true for explicitly opted-in trusted surfaces (model answers / Wiki read mode). */
+  /** 仅由显式启用的入口开启：模型答案、Wiki 阅读态或 Markdown 文件预览。 */
   enabled: boolean;
   /** Shared state isolation scope (e.g. JSON.stringify(["chat", chatId, turnId]) or Wiki doc+rev). */
   scopeId: string;

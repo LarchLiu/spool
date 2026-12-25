@@ -76,12 +76,14 @@ Agent 按需读取 intelligent-ui.skill          Wiki 作者提交 Markdown
                 受限组件树 → 宿主校验 → React 渲染
 ```
 
-`MarkdownMessage` 默认只展示代码。以下两个入口可显式启用交互，Skill 的调用记录不参与授权。
+`MarkdownMessage` 默认只展示代码。以下入口可显式启用交互，Skill 的调用记录不参与授权；文件内容只作为沙箱文档输入，不因启用预览而获得模型来源身份。
 
 | 入口 | 准入条件 | 其余情况 |
 | :--- | :--- | :--- |
-| 聊天 | 用户或本地普通会话，`answer` 的所有非空片段均为明确标注的模型文本，回合与围栏满足 §4.4 | 用户消息、工具输出、本地命令、委派、自动化、Kanban、文件预览、Wiki 提问窗、混合或未知来源均展示源码 |
-| Wiki | `mode === "read"` 的正文，绑定实际文档版本，满足 §4.4 | Raw、历史变更说明和提问窗保留现有展示行为 |
+| 聊天 | 用户或本地普通会话，`answer` 的全部片段均为明确标注的模型文本，回合与围栏满足 §4.4 | 用户消息、工具输出、本地命令、委派、自动化、Kanban、混合或未知来源均展示源码 |
+| Wiki 正文 | `mode === "read"` 的正文，绑定实际文档版本，满足 §4.4 | Source、历史变更说明只读 |
+| Wiki 提问窗 | 已打开且宿主身份、项目和会话匹配，按普通聊天的 `turnPresentation` 与 `text_origin` 规则选取当前逻辑答案，回合为 running/completed | 历史过程、commentary、停止/失败、截断、混合/未知来源只读；隐藏、关闭、换身份或权限失效撤销运行时 |
+| 侧栏 Markdown 预览 | 用户切换到 Preview，当前文件完整、可见并就绪；按宿主/账户/项目/会话/工作区/路径和完整正文隔离，使用文档来源标签 | 默认 Source 与截断文件不执行；HTML/PDF/Office 策略不变，隐藏或关闭预览释放状态 |
 
 **聊天来源契约**。Claude 的 `claudeCommandOutput` 会把本地命令结果映射为 `assistant/text/final_answer`，实时流与历史解析均复用这一逻辑。`phase` 只表达展示阶段。建议在 `internal/model/transcript.go` 的 `Part` 及前端 `TranscriptPart` 增加可选响应字段 `text_origin?: "model" | "local_command"`，仅由服务端根据原生事件或历史记录赋值。缺失、未知、截断或来源冲突时按普通代码展示。旧客户端可忽略该字段，旧服务端返回的消息仍可阅读和复制。
 
@@ -128,6 +130,8 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 - **聊天**。用 `["chat", server, account, chatId, turn.render_key || turn.id, answerBoundary]` 标识当前回复，延续 `web/src/chat-state.ts` 的乐观 ID 交接。`answerBoundary` 由逻辑输入序号与当前输入后的 continuation 次数组成，不随模型 token 或补齐消息 ID 改变。重试产生新回合时独立初始化。同一回合收到新的用户引导或 continuation 并切换答复时，切换到新 scope，历史过程正文不在新 scope 执行。认证失效及账户、服务端变化时销毁整个页面运行时，清除在途请求、队列与快照。
 - **Wiki**。用 `["wiki", account, projectId, docPath, bundle.revision?.revision_id || contentHash(current.content)]` 标识实际展示的文档。`reader.tsx` 中请求参数 `revision === ""` 表示跟随最新版本。对于 `unversioned` 文档，按原始正文内容变化重置状态。
+- **Wiki 提问窗**。`wiki-question` 命名空间包含服务端、账户、项目、窗口实例、会话、稳定回合标识与逻辑答复边界，与 Wiki 正文及普通聊天隔离。正文分片与 phase/完成更新不改变 scope；新引导或 continuation 撤销上一答复状态。隐藏/关闭窗口、切换身份/恢复目标、访问被拒绝或卸载时释放所属 scope，不清理同页其他交互。
+- **侧栏文件**。`file-preview` 命名空间为预览实例分配独立 scope，以服务端、账户、项目、会话、工作区、文件路径及完整正文精确比较身份。Source/Preview 切换及同内容刷新保留状态；内容或身份变化、切 Git/Web 面板、隐藏/关闭侧栏、工作区未就绪或卸载时清理。仅向沙箱传入代码，不传文件 API、宿主对象或目录权限。
 - **块与实例**。scope 标识元组用 JSON 编码，避免字符串拼接歧义。`blockId` 由可选消息前缀和 remark 分配的稳定块序号组成，不绑定随 token 改变的源码哈希。`instanceId` 标识一次挂载生命周期；同实例流式追加保持不变，重新挂载、重写、重试或 Worker 重建时更换。`revision` 标识源码修订，候选 runtime 另有唯一回调身份，防止两个 runtime 首次渲染都为 `g1` 时旧处理器误触发新回调。宿主保存已派发的 Worker 实例身份，与待提交的展示实例分开，用于精确卸载。熔断记录按 `scopeId + blockId` 存放，不随可见性订阅释放。
 - **生命周期**。状态仅保存在当前查看者的内存中。切换账户、离开会话或文档、版本变化时释放对应实例、队列与快照。滚动回收只释放运行时，保留预算内的状态。快照超限的行为见 §6.2。
 
@@ -152,9 +156,9 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 1. **只识别顶层围栏**。在启用交互的 `MarkdownMessage` 中通过 remark 识别父节点为 `root`、语言为 `intelligent-ui`（大小写不敏感）的 `code` 节点，按文档顺序写入 `data-intelligent-ui-index`。引用、列表、嵌套示例及缺少定位信息的节点保留普通代码展示。流式未闭合块只执行下述经语法验证的有效前缀，不能把 CommonMark 的 EOF 隐式闭合当作正式完成。
 2. **每个候选块都验证闭合**。优先读取解析器的开闭围栏 token。使用节点原文定位时，开围栏至少三个反引号或波浪号，闭围栏必须另起一行、缩进至多三个空格、字符相同且长度不少于开围栏，之后仅允许空格或制表符，兼容 LF / CRLF。CommonMark 允许 EOF 隐式结束代码块，因此只有 AST 节点不足以证明闭合。执行内容取自解析器的 `node.value`。
-3. **聊天**。普通会话中，仅执行当前答复边界内通过服务端模型来源检查的答案；显式 `commentary` 与历史过程只展示源码。`final_answer` 和最后工具／思考之后的无 phase 模型文本统一拼接为逻辑 Markdown，在同一答案子树中流式展示并保持块编号稳定；phase 更新或回合完成不迁移组件，以保留焦点、输入法草稿和源码视图。流式未闭合块交给 Worker 用 Lezer 容错 TSX 解析，选择默认组件直接返回路径下最新的完整 JSX 子节点、表达式或文本，只补齐外层 JSX/Fragment、return 圆括号与函数结束结构；不补写半截属性、字符串、表达式、回调或业务逻辑，也不选取 helper 内的 return。候选重解析并经过原有转译限制后才执行；无有效前缀显示「正在生成交互组件…」，新片段无法运行时保留上一版可交互画面。闭围栏行收到换行后立即用完整原文执行；流式帧停在闭围栏末尾时仍按 pending 前缀处理，不能提前宣布最终完成。`completed` 后允许明确闭围栏位于 EOF，也允许通过来源检查的无 phase 最终回复。`stopped`、`failed`、截断和最终仍未闭合的内容展示源码，卸载已失效实例。
+3. **聊天与 Wiki 提问窗**。仅执行当前答复边界内通过服务端模型来源检查的答案；显式 `commentary` 与历史过程只展示源码。`final_answer` 和最后工具／思考之后的无 phase 模型文本统一拼接为逻辑 Markdown，在同一答案子树中流式展示并保持块编号稳定；phase 更新或回合完成不迁移组件，以保留焦点、输入法草稿和源码视图。流式未闭合块交给 Worker 用 Lezer 容错 TSX 解析，选择默认组件直接返回路径下最新的完整 JSX 子节点、表达式或文本，只补齐外层 JSX/Fragment、return 圆括号与函数结束结构；不补写半截属性、字符串、表达式、回调或业务逻辑，也不选取 helper 内的 return。候选重解析并经过原有转译限制后才执行；无有效前缀显示「正在生成交互组件…」，新片段无法运行时保留上一版可交互画面。闭围栏行收到换行后立即用完整原文执行；流式帧停在闭围栏末尾时仍按 pending 前缀处理，不能提前宣布最终完成。`completed` 后允许明确闭围栏位于 EOF，也允许通过来源检查的无 phase 最终回复。`stopped`、`failed`、截断和最终仍未闭合的内容展示源码，卸载已失效实例。
 4. **候选提交与调度**。已显示的 Button、Slider、Input 等在生成期间可交互，`useValue` 保存在可信 scope 而非候选 QuickJS 堆内。新版本先在独立候选 runtime 编译、执行并校验树，默认值暂存；全部成功后才提交默认值并交换实例，失败销毁候选但不撤销旧回调。每个 Worker 串行执行，最多临时增加一个 16 MiB 候选 runtime；源码、树、执行配额失败停止自动增量重试。正常追加帧每 100ms 节流，合并相邻待发源码快照，不跨点击重排；非追加重写在 React 提交阶段立即撤销旧树，异步调度只读取已提交的 scope、block 与源码快照。追加关系按已验证的原始 Markdown 围栏判断，避免闭围栏分 token 到达时解析器回收反引号被误判为重写。有效补齐源码不变时不重复转译，同源码失败候选在相关状态不变时不重复创建 runtime。保持 React 节点、输入焦点和 IME 草稿；旧候选/渲染代次的事件只确认丢弃，不调用新回调。源码视图与复制始终使用模型原文，不暴露合成闭合内容。
-5. **Wiki 与历史回放**。完整输入同样执行闭合检查，不使用流式补齐。Wiki 和长聊天用 `IntersectionObserver` 按可见性挂载，离屏块不执行增量更新；重新可见时使用最新源码与预算内状态。复用稳定的 scope、块标识与源码。非追加重写更换实例并重新检查，不沿用旧成功画面；正式原文必须通过与候选一致的完整 TSX/JSX 标签配对及模块语法校验，不做结构补齐；编译失败降级源码，不把临时补齐结果冒充最终答案。
+5. **Wiki 正文、文件预览与历史回放**。完整输入同样执行闭合检查，不使用流式补齐；Wiki 提问窗的实时答案遵循上项聊天规则。各入口用 `IntersectionObserver` 按可见性挂载，离屏块不执行增量更新；重新可见时使用最新源码与预算内状态。复用稳定的 scope、块标识与源码。非追加重写更换实例并重新检查，不沿用旧成功画面；正式原文必须通过与候选一致的完整 TSX/JSX 标签配对及模块语法校验，不做结构补齐；编译失败降级源码，不把临时补齐结果冒充最终答案。
 
 ### 4.5 组件与 Props 契约
 
@@ -508,11 +512,16 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 
 **各阶段检查**。已按 `AGENTS.md` 执行受影响的 `make test-go`、`make test-race`（`internal/model`、`internal/builtinskills`、`internal/i18n` 及 `internal/agent`、`internal/workspace` 相关用例）、`make vet-go`、`CHROME_BIN=... make test-browser BROWSER_TESTS='TestIntelligentUIBrowser|TestWebPanelSecurityPolicy'`、`bun run --bun --cwd web build`、`make test-web`、Chrome + WebKit 真实 CSP/WASM/Relay 端到端验证及 Android Robolectric `NativeCodeBlockTest`；全仓 `make test`、全仓 `make test-race`、三平台桌面打包烟测与 Android 真机安装烟测待按发布/集成节奏补跑。
 
-### Phase 3：按需评估项（单独立项）
+### Phase 3：扩展入口与后续按需项
 
-- [ ] Android 阶段二单 WebView `/intelligent-ui-preview`
-- [ ] 评估是否向 Wiki 提问窗开放 UI 渲染（文件侧栏预览默认继续关闭）
+- [x] 向 Wiki 提问窗开放模型答案的 UI 渲染。复用 `turnPresentation` 选择逻辑答案，合并同消息分片，保留输入/附件顺序；正文流式到完成保持状态。commentary、旧引导/continuation 答复、本地命令、未知/混合来源、截断及停止/失败保持只读。关闭/隐藏窗口、切换宿主/账户/项目/会话、访问失效时撤销对应 scope；见[消息边界测试](../web/test/wiki-question-messages.test.mjs)和[真实提问窗浏览器验收](../web/test/intelligent-ui-wiki-question.browser.test.mjs)。生产 HTTP Wiki 短流程额外验证答案点击提交与文档同名 key 不串状态。
+- [x] 侧栏 Markdown Preview 支持 UI 渲染，明确文档来源，默认 Source 不执行。按完整身份与正文隔离，Source/Preview 和同内容刷新保值；隐藏、关闭、切换 Git/Web、工作区未就绪和卸载清理，不影响同页聊天。普通 Markdown 不启动 Worker，恶意/错误代码安全降级，HTML/PDF/Office 原策略不变；见[生产侧栏浏览器验收](../web/test/file-sidebar-intelligent-ui.browser.test.mjs)。
+- [ ] Android 阶段二单 WebView `/intelligent-ui-preview`（独立评估；提问窗与文件预览当前继续原生源码只读）
 - [ ] （可选）共享会话多人状态同步（SQLite 按 `scope_id + key` 存储 + 现有 WebSocket 广播）
+
+**Phase 3 本轮补验（2026-12-25）**。问答消息/窗口、共享答复边界、投递、完整 Wiki、Markdown 和文件预览相关的 14 个精确 Web 文件共 114 项通过；最终小改后问答 3 个文件的 13 项再次通过，不重复计数。Web TypeScript、两个新增浏览器夹具的严格类型检查、最终生产构建、`internal/workspace` 全包普通测试和 vet 通过。重新构建后的 `TestDSHWikiRecoveryBrowser|TestIntelligentUIBrowser|TestIntelligentUILifecycleBrowser` 三条生产 Chrome 流程通过 `-race`，最终构建后 Wiki HTTP 短流程再次通过 `-race`，验证文档与答案使用同名 key 时各自提交、互不串值。
+
+提问窗和侧栏的完整交互矩阵使用真实生产组件、CSS、原生可见性观察及 QuickJS Worker，但替换问答宿主/文件读取的数据边界；生产 HTTP 短流程使用本地可控 runner，不代表外部模型自主生成验收。两处继续使用原有 Worker/QuickJS 隔离、来源标签、配额与 CSP，没有新增宿主能力或 HTTP API 字段。Desktop/Web/PWA 共用前端，Android 提问窗与文件预览有意继续原生源码只读；本轮未执行 Android 真机、三平台原生 WebView、PWA 离线、OS IME 人工或全仓套件，以上已有门禁和 Phase 3 的其余按需项保持未完成。
 
 ---
 

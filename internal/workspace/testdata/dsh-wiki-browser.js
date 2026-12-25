@@ -73,6 +73,12 @@ async function run() {
     approve.click();
     await waitFor(() => document.body.textContent.includes("Wiki answer after recovery.") && button("Send message"), "final answer");
     if (editor().value !== "Keep this draft") throw new Error("Answer cleared an unsent draft");
+    const answerAction = label => [...document.querySelectorAll('.wiki-question-message .iui-root button')].find(item => item.textContent === label);
+    await waitFor(() => answerAction("Wiki answer local 0"), "Wiki answer interactive block");
+    answerAction("Wiki answer local 0").click();
+    await waitFor(() => answerAction("Wiki answer local 1"), "Wiki answer local commit");
+    if (!localAction("Wiki local 1")) throw new Error("Wiki answer shared state with document scope");
+    report.wikiAnswerInteractive = true;
     fill("Second Wiki question");
     await waitFor(() => button("Send message") && !button("Send message").disabled, "second send");
     button("Send message").click();

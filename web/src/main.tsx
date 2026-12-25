@@ -4903,7 +4903,10 @@ function App() {
           }}
         />
       )}
-      {user && !meetingNotes && <FileSidebar
+      {user && !meetingNotes && intelligentUIRuntimeOwner === intelligentUIRuntimeIdentity && <FileSidebar
+        serverIdentity={intelligentUIServer}
+        accountID={user.id}
+        locale={locale}
         project={fileProject}
         chatID={fileChatID}
         readOnly={fileWorkspaceReadOnly}

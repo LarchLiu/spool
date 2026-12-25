@@ -44,6 +44,64 @@ test("provider-restored attachments use the host's inline or authenticated file 
   assert.deepEqual(wikiQuestionMessages(null), []);
 });
 
+const fence = label => '```intelligent-ui\nexport default()=> <Button label="' + label + '"/>;\n```\n';
+const model = (text, extra = {}) => ({ ...reply(text), text_origin: "model", ...extra });
+function conversation(parts, status = "completed", extra = {}) {
+  return { id: "chat", project_id: "project", project_plugin: "wiki", origin_kind: "project_plugin", transcript: { parts }, turns: [{ id: "turn", render_key: "stable-turn", status, part_start: 0, part_end: parts.length }], ...extra };
+}
+
+test("Wiki 当前模型答案按逻辑 Markdown 合并，流式、phase 和完成交接身份稳定", () => {
+  const source = fence("Shared");
+  const chunks = [model(source.slice(0, 40), { id: "one" }), model(source.slice(40), { id: "one" })];
+  const live = wikiQuestionMessages(conversation([input("Question"), ...chunks], "running"));
+  assert.equal(live[1].text, source);
+  assert.equal(live[1].interactive.turn, "stable-turn");
+  assert.equal(live[1].interactive.streaming, true);
+  assert.equal(live[1].interactive.allowEOFClose, false);
+  const done = wikiQuestionMessages(conversation([input("Question"), ...chunks.map(part => ({ ...part, phase: "final_answer" }))]));
+  assert.equal(done[1].id, live[1].id);
+  assert.equal(done[1].text, source);
+  assert.equal(done[1].interactive.boundary, live[1].interactive.boundary);
+  assert.equal(done[1].interactive.allowEOFClose, true);
+});
+
+test("commentary、工具、历史答复与 continuation 之前的正文不执行", () => {
+  const old = model(fence("Old"), { phase: "final_answer" });
+  const continuation = { role: "system", kind: "continuation", text: "internal" };
+  for (const boundary of [input("Follow-up"), continuation]) {
+    const messages = wikiQuestionMessages(conversation([input("First"), old, boundary, model(fence("Progress"), { phase: "commentary" }), { role: "tool", kind: "tool_result", text: fence("Tool") }, model(fence("Current"), { phase: "final_answer" })]));
+    const interactive = messages.filter(message => message.interactive);
+    assert.equal(interactive.length, 1);
+    assert.match(interactive[0].text, /Current/);
+    assert.ok(messages.some(message => message.text?.includes("Old") && !message.interactive));
+    assert.ok(messages.some(message => message.text?.includes("Progress") && !message.interactive));
+    assert.ok(!messages.some(message => message.text?.includes("Tool")));
+  }
+});
+
+test("混合、未知、本地命令、截断、停止失败与非 Wiki 来源保持只读", () => {
+  for (const part of [reply(fence("Unknown")), model(fence("Local"), { text_origin: "local_command" }), model(fence("Cut"), { cut: 10 })]) {
+    assert.ok(wikiQuestionMessages(conversation([input("Question"), model("intro", { phase: "final_answer", id: "mixed" }), { ...part, id: "mixed" }])).every(message => !message.interactive));
+  }
+  for (const status of ["stopped", "failed"]) {
+    assert.ok(wikiQuestionMessages(conversation([input("Question"), model(fence("Read only"))], status)).every(message => !message.interactive));
+  }
+  for (const extra of [{ automation_chat: true }, { origin_kind: "agent_delegation" }, { origin_kind: "unexpected" }, { project_plugin: "kanban" }]) {
+    assert.ok(wikiQuestionMessages(conversation([input("Question"), model(fence("Read only"))], "completed", extra)).every(message => !message.interactive));
+  }
+});
+
+test("新的引导答复切换 scope 边界，消息重新编号不切换同一答复", () => {
+  const initial = wikiQuestionMessages(conversation([input("First"), model(fence("First"))]));
+  const changed = wikiQuestionMessages(conversation([input("First"), model(fence("First")), input("Next"), model(fence("Next"))]));
+  const next = changed.find(message => message.interactive);
+  assert.notEqual(initial[1].id, next.id);
+  assert.notEqual(initial[1].interactive.boundary, next.interactive.boundary);
+  const renumbered = conversation([input("First"), model(fence("First"), { id: "restored" })]);
+  renumbered.turns[0].id = "native-id";
+  assert.equal(wikiQuestionMessages(renumbered)[1].id, initial[1].id);
+});
+
 test("each turn keeps its own failure after its messages, including failures without transcript parts", () => {
   const first = { id: "first", part_start: 0, part_end: 2, status: "failed", error: "First failure", finished_at: 10 };
   const second = { id: "second", part_start: 2, part_end: 3, status: "completed" };

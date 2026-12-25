@@ -120,10 +120,15 @@ func (r *dshWikiBrowserRunner) Run(ctx context.Context, q agent.AgentRequest, em
 			if !answer.Allow && answer.Decision != "allow" {
 				return agent.AgentResult{}, fmt.Errorf("recovered approval was not granted")
 			}
-			const text = "Wiki answer after recovery."
-			parts = append(parts, chatmodel.Part{ID: turn + "-answer", Role: "assistant", Kind: "text", Text: text})
+			const text = "Wiki answer after recovery.\n\n```intelligent-ui\n" +
+				`export default function Answer() {
+  const [count, setCount] = useValue("wiki-http-count", 0);
+  return <Button label={"Wiki answer local " + count} onClick={() => setCount(count + 1)} />;
+}` + "\n```\n"
+			answerPart := chatmodel.Part{ID: turn + "-answer", Role: "assistant", Kind: "text", Text: text, TextOrigin: chatmodel.TextOriginModel}
+			parts = append(parts, answerPart)
 			saveHistory(chatmodel.StatusCompleted)
-			if err := emit(agent.AgentEvent{Type: "delta", Text: text}); err != nil {
+			if err := emit(agent.AgentEvent{Type: "delta", Text: text, Part: &answerPart}); err != nil {
 				return agent.AgentResult{}, err
 			}
 			return agent.AgentResult{SessionID: native, TurnID: turn, NativeTurnIDs: []string{turn}, Text: text}, nil
@@ -233,7 +238,7 @@ func TestDSHWikiRecoveryBrowser(t *testing.T) {
 	defer stop()
 	select {
 	case report := <-reports:
-		if report["complete"] != true || report["wikiInteractive"] != true || report["error"] != nil {
+		if report["complete"] != true || report["wikiInteractive"] != true || report["wikiAnswerInteractive"] != true || report["error"] != nil {
 			data, _ := json.Marshal(report)
 			stop() // 等待日志写入退出后再读取，失败路径同样不能与 exec 的输出复制竞争。
 			t.Fatalf("Wiki 浏览器短流程失败: %s\n%s", data, log.String())

@@ -2,7 +2,6 @@ import { apiPath } from "./app-path";
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -11,37 +10,32 @@ import { FileTree, useFileTree, useFileTreeSearch } from "@pierre/trees/react";
 import { Download, File, FolderTree, GitBranch, LoaderCircle, RefreshCw, X } from "lucide-react";
 import { api, APIError } from "./api";
 import type { Translator } from "./i18n";
+import type { Locale } from "./preferences";
 import type {
   Project,
   ProjectDirectory,
   ProjectFile,
   SessionWorkspace,
 } from "./types";
-import { LocalFileContext } from "./local-file-context";
+import { FileContent } from "./file-content";
 import {
   fileAPIBase,
   projectFileURL,
   type LocalFileTarget,
 } from "./local-file-links";
-import { MarkdownMessage } from "./markdown-message";
+import { filePreviewKind } from "./file-preview";
 import { PanelResizeHandle } from "./panel-resize-handle";
 import { FilePreviewSplit } from "./file-preview-split";
 import { FileSidebarHeader } from "./file-sidebar-header";
-import { FileSource } from "./file-source";
-import { filePreviewKind, HtmlFilePreview } from "./file-preview";
-import { OfficePreview, type OfficeDocument } from "./office-preview";
 import { desktopFileAccessURL, subscribeDesktopFileAccess } from "./runtime";
 import { FilePanelTabs } from "./file-panel-tabs";
 import { GitPanel } from "./git-panel";
 import { FilePanelButton } from "./file-panel-button";
 import { imageSource } from "./image-resource";
-import { ResourceImage } from "./resource-image";
 import { FileUploadMenu } from "./file-upload-menu";
 import { FileDownloadStatus, useFileDownload } from "./use-file-download";
 import { WebPanel } from "./web-panel";
 import type { WebPanelNavigation } from "./web-panel-navigation";
-
-const readOffice = (path: string, signal: AbortSignal) => api<OfficeDocument>(apiPath(path), undefined, signal);
 
 export type FileSelection = {
   target: LocalFileTarget;
@@ -49,6 +43,9 @@ export type FileSelection = {
   scope: string;
 };
 type Props = {
+  serverIdentity: string;
+  accountID: string;
+  locale: Locale;
   project?: Project;
   chatID?: string;
   readOnly?: boolean;
@@ -99,6 +96,8 @@ export function FileSidebar(props: Props) {
       resolved.workspaces !== context.workspaces)
   ) setResolved(context);
   const directoryScope = JSON.stringify([
+    props.serverIdentity,
+    props.accountID,
     props.project?.id,
     directory.workspace?.path,
     !!directory.workspace?.available,
@@ -174,6 +173,9 @@ export function FileSidebar(props: Props) {
 }
 
 function ProjectFiles({
+  serverIdentity,
+  accountID,
+  locale,
   project,
   chatID,
   workspace,
@@ -203,12 +205,18 @@ function ProjectFiles({
   const [busy, setBusy] = useState(0);
   const [count, setCount] = useState(0);
   const [truncated, setTruncated] = useState(false);
+  const fileOwner = JSON.stringify([project.id, chatID, workspacePath]);
   const [loaded, setLoaded] = useState<{
     file: ProjectFile;
     selection: FileSelection;
+    owner: string;
     revision: number;
   } | null>(null);
-  const file = loaded?.file;
+  // 新文件或上下文尚未加载完成时，不能执行暂留的旧文件。
+  const current = loaded?.owner === fileOwner &&
+    loaded.selection.scope === selection?.scope &&
+    loaded.selection.target.path === selection?.target.path ? loaded : null;
+  const file = current?.file;
   const [fileError, setFileError] = useState<{
     message: string;
     code?: string;
@@ -328,7 +336,7 @@ function ProjectFiles({
     )
       .then(async (next) => {
         if (controller.signal.aborted) return;
-        setLoaded({ file: next, selection, revision: previewRefresh });
+        setLoaded({ file: next, selection, owner: fileOwner, revision: previewRefresh });
         if (next.external) return;
         await loadDirectory(".");
         const segments = next.path.split("/");
@@ -367,6 +375,7 @@ function ProjectFiles({
     project.id,
     chatID,
     workspacePath,
+    fileOwner,
     model,
     loadDirectory,
     previewRefresh,
@@ -531,8 +540,8 @@ function ProjectFiles({
                 <span title={file?.path || selection.target.path}>
                   <File size={14} />
                   {file?.name || selection.target.path.split("/").pop()}
-                  {loaded?.selection.target.line
-                    ? `:${loaded.selection.target.line}`
+                  {current?.selection.target.line
+                    ? `:${current.selection.target.line}`
                     : ""}
                 </span>
                 <div>
@@ -588,14 +597,18 @@ function ProjectFiles({
                   )}
                 </p>
               )}
-              {loaded && (
+              {current && (
                 <FileContent
-                  key={`${loaded.selection.request}:${loaded.revision}`}
-                  file={loaded.file}
+                  key={filePreviewKind(current.file) === "markdown" ? "markdown" : `${current.selection.request}:${current.revision}`}
+                  file={current.file}
+                  serverIdentity={serverIdentity}
+                  accountID={accountID}
+                  locale={locale}
                   project={project.id}
                   chatID={chatID}
                   workspacePath={workspacePath}
-                  target={loaded.selection.target}
+                  target={selection.target}
+                  active={active && panel === "project" && !workspacePending}
                   t={t}
                   theme={theme}
                   onOpen={onOpen}
@@ -608,101 +621,6 @@ function ProjectFiles({
       </div>
       </div>
     </>
-  );
-}
-
-function FileContent({
-  file,
-  project,
-  chatID,
-  workspacePath,
-  target,
-  t,
-  theme,
-  onOpen,
-}: {
-  file: ProjectFile;
-  project: string;
-  chatID?: string;
-  workspacePath?: string;
-  target: LocalFileTarget;
-  t: Translator;
-  theme: "light" | "dark";
-  onOpen: Props["onOpen"];
-}) {
-  const [renderPreview, setRenderPreview] = useState(false);
-  const previewKind = filePreviewKind(file);
-  const office = previewKind === "word" || previewKind === "spreadsheet";
-  const context = useMemo(
-    () => ({ openFile: onOpen, basePath: file.path }),
-    [onOpen, file.path],
-  );
-  return (
-    <LocalFileContext.Provider value={context}>
-      {(previewKind === "markdown" || previewKind === "html") && (
-        <div className="file-preview-mode">
-          <button
-            aria-pressed={!renderPreview}
-            onClick={() => setRenderPreview(false)}
-          >
-            {t("Source")}
-          </button>
-          <button
-            aria-pressed={renderPreview}
-            onClick={() => setRenderPreview(true)}
-          >
-            {t("Preview")}
-          </button>
-        </div>
-      )}
-      <div className={`file-preview-scroll${office ? " office-preview-container" : ""}`}>
-        {office && <OfficePreview key={file.path} path={projectFileURL(project, file.path, undefined, chatID, workspacePath)} read={readOffice} t={t} />}
-        {previewKind === "pdf" && (
-          <iframe
-            className="file-pdf-preview"
-            allow="microphone 'none'"
-            src={projectFileURL(project, file.path, "preview", chatID, workspacePath)}
-            title={t("Preview {name}", { name: file.name })}
-            referrerPolicy="no-referrer"
-          />
-        )}
-        {file.kind === "text" && previewKind !== "pdf" &&
-          (renderPreview && previewKind === "html" ? (
-            <HtmlFilePreview
-              contents={file.content || ""}
-              title={t("Preview {name}", { name: file.name })}
-            />
-          ) : renderPreview && previewKind === "markdown" ? (
-            <MarkdownMessage t={t}>{file.content || ""}</MarkdownMessage>
-          ) : (
-            <FileSource
-              path={file.path}
-              contents={file.content || ""}
-              line={target.line}
-              theme={theme}
-            />
-          ))}
-        {file.kind === "image" && (
-          <ResourceImage
-            key={file.path}
-            className="project-file-image"
-            url={(file.preview_url && imageSource(file.preview_url, chatID)) || projectFileURL(project, file.path, "image", chatID, workspacePath)}
-            name={file.name}
-            t={t}
-          />
-        )}
-        {file.kind === "binary" && previewKind !== "pdf" && !office && (
-          <p className="file-panel-empty">
-            {t("This file has no text preview. Download it to open locally.")}
-          </p>
-        )}
-      </div>
-      {file.truncated && file.kind === "text" && (
-        <p className="file-panel-notice">
-          {t("Preview truncated. Download the full file to see all content.")}
-        </p>
-      )}
-    </LocalFileContext.Provider>
   );
 }
 

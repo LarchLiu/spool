@@ -60,5 +60,5 @@ export function turnPresentation(parts: TranscriptPart[], running: boolean, live
   }
   const allModelAnswer =
     final.length > 0 && final.every((part) => part.text_origin === "model" && !part.cut);
-  return { process, answer, expanded: running && !final.length, allModelAnswer };
+  return { process, answer, answerParts: final, expanded: running && !final.length, allModelAnswer };
 }

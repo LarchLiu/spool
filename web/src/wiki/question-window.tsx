@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -54,18 +55,10 @@ import { wikiQuestionSubmission, type WikiHost } from "./host";
 import { evidenceMarkdown } from "./model";
 import { wikiQuestionMessages, wikiQuestionText } from "./question-messages";
 import { DeliveryStatus } from "../message-delivery";
+import { getIntelligentUIRuntimeHost } from "../intelligent-ui/runtime-host";
+import { APIError } from "../api";
 
-export function WikiQuestionWindow({
-  host,
-  open,
-  document: currentDocument,
-  revision,
-  initialChatID,
-  components,
-  conversationPicker,
-  onClose,
-  onChatChange,
-}: {
+type Props = {
   host: WikiHost;
   open: boolean;
   document?: { path: string; title: string };
@@ -75,7 +68,25 @@ export function WikiQuestionWindow({
   conversationPicker?: ReactNode;
   onClose: () => void;
   onChatChange: (id: string | undefined, title?: string) => void;
-}) {
+};
+
+export function WikiQuestionWindow(props: Props) {
+  // 换宿主或恢复目标即撤销旧异步请求与私有快照，不把旧对话带到新身份。
+  const identity = JSON.stringify([props.host.server, props.host.account, props.host.project, props.initialChatID]);
+  return <WikiQuestionWindowContent key={identity} {...props} />;
+}
+
+function WikiQuestionWindowContent({
+  host,
+  open,
+  document: currentDocument,
+  revision,
+  initialChatID,
+  components,
+  conversationPicker,
+  onClose,
+  onChatChange,
+}: Props) {
   const { t } = host;
   const dialog = useRef<HTMLDialogElement>(null),
     log = useRef<HTMLDivElement>(null),
@@ -124,6 +135,16 @@ export function WikiQuestionWindow({
   } | null>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [uiRevoked, setUIRevoked] = useState(false);
+  useEffect(() => {
+    const revoke = () => {
+      setUIRevoked(true);
+      setChat(null);
+      mutation.current++;
+    };
+    window.addEventListener("auth-expired", revoke);
+    return () => window.removeEventListener("auth-expired", revoke);
+  }, []);
   const [composing, setComposing] = useState(false);
   const active = useRef(true),
     mutation = useRef(0),
@@ -179,12 +200,18 @@ export function WikiQuestionWindow({
         });
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
+        if (!controller.signal.aborted) {
+          if (e instanceof APIError && [401, 403].includes(e.status)) {
+            setUIRevoked(true);
+            setChat(null);
+          }
+          setError(e.message);
+        }
       });
     return () => controller.abort();
   }, [host.questions, open]);
   useEffect(() => {
-    if (!open || !chatID) return;
+    if (!open || !chatID || uiRevoked) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -196,7 +223,12 @@ export function WikiQuestionWindow({
           version === mutation.current &&
           !sending.current
         ) {
-          if (value.id !== chatID) throw new Error(t("Loading conversation…"));
+          if (value.id !== chatID || value.project_id !== host.project) {
+            setUIRevoked(true);
+            setChat(null);
+            throw new Error(t("Loading conversation…"));
+          }
+          setUIRevoked(false);
           if (restoredSelection.current === value.id) {
             setSelection(chatSelection([], value));
             restoredSelection.current = undefined;
@@ -208,8 +240,13 @@ export function WikiQuestionWindow({
           !controller.signal.aborted &&
           version === mutation.current &&
           !sending.current
-        )
+        ) {
+          if (e instanceof APIError && [401, 403, 404].includes(e.status)) {
+            setUIRevoked(true);
+            setChat(null);
+          }
           setError((e as Error).message);
+        }
       } finally {
         if (!controller.signal.aborted) timer = setTimeout(poll, 1000);
       }
@@ -219,10 +256,64 @@ export function WikiQuestionWindow({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [host.questions, open, chatID, t]);
+  }, [host.questions, host.project, open, chatID, t, uiRevoked]);
   const messages = useMemo(() => wikiQuestionMessages(chat), [chat]);
   const turn = chat?.turns?.at(-1),
     running = chat?.status === "running";
+  const instanceID = useId();
+  const uiScopePrefix = JSON.stringify(["wiki-question", host.server, host.account, host.project, instanceID, chatID]);
+  const uiEnabled = open && !uiRevoked && !!chat && chat.id === chatID && chat.project_id === host.project;
+  const assistantDisplay = useMemo(
+    () =>
+      new Map(
+        messages.flatMap((message) =>
+          message.role === "assistant"
+            ? [
+                [
+                  message.id,
+                  {
+                    markdown: evidenceMarkdown(message.text),
+                    intelligentUI:
+                      uiEnabled && message.interactive
+                        ? {
+                            enabled: true,
+                            scopeId: JSON.stringify([
+                              uiScopePrefix,
+                              message.interactive.turn,
+                              message.interactive.boundary,
+                            ]),
+                            streaming: message.interactive.streaming,
+                            allowEOFClose: message.interactive.allowEOFClose,
+                            locale: host.locale,
+                            sourceKind: "ai" as const,
+                          }
+                        : undefined,
+                  },
+                ] as const,
+              ]
+            : [],
+        ),
+      ),
+    [messages, uiEnabled, uiScopePrefix, host.locale],
+  );
+  const uiScopes = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    const activeScopes = new Set(
+      [...assistantDisplay.values()].flatMap((entry) =>
+        entry.intelligentUI ? [entry.intelligentUI.scopeId] : [],
+      ),
+    );
+    const runtime = getIntelligentUIRuntimeHost();
+    for (const scope of uiScopes.current) {
+      if (!activeScopes.has(scope)) runtime.disposeScope(scope);
+    }
+    uiScopes.current = activeScopes;
+  }, [assistantDisplay]);
+  useLayoutEffect(() => () => {
+    const runtime = getIntelligentUIRuntimeHost();
+    for (const scope of uiScopes.current) runtime.disposeScope(scope);
+    uiScopes.current.clear();
+  }, []);
   const connecting = !!chatID && !chat;
   const recovering = chat?.agent_state?.status === "recovering";
   const canSupplement = wikiSteering && chat?.backend === "deepseek-harness";
@@ -276,6 +367,7 @@ export function WikiQuestionWindow({
       if (controller.signal.aborted || historyCursor.current !== before) return;
       if (
         page.id !== chat.id ||
+        (page.project_id && page.project_id !== host.project) ||
         (page.history?.has_more &&
           (!page.history.before || page.history.before === before))
       ) {
@@ -294,7 +386,15 @@ export function WikiQuestionWindow({
           ? prependHistory(previous, page)
           : previous,
       );
-    } catch {
+    } catch (e) {
+      if (
+        !controller.signal.aborted &&
+        e instanceof APIError &&
+        [401, 403, 404].includes(e.status)
+      ) {
+        setUIRevoked(true);
+        setChat(null);
+      }
       failed = !controller.signal.aborted && historyCursor.current === before;
     } finally {
       if (olderRequest.current === controller) {
@@ -351,7 +451,12 @@ export function WikiQuestionWindow({
     (message) => setError(t(message as MessageKey)),
   );
   const fail = (e: unknown) => {
-    if (active.current) setError((e as Error).message);
+    if (!active.current) return;
+    if (e instanceof APIError && [401, 403, 404].includes(e.status)) {
+      setUIRevoked(true);
+      setChat(null);
+    }
+    setError((e as Error).message);
   };
   async function send(delivery?: "steer" | "queue") {
     if (running) delivery ??= "steer";
@@ -497,6 +602,7 @@ export function WikiQuestionWindow({
             setHistoryLoad("idle");
             setChat(null);
             setChatID(undefined);
+            setUIRevoked(false);
             setError("");
             stick.current = true;
           }}
@@ -599,8 +705,12 @@ export function WikiQuestionWindow({
               {message.role === "user" ? (
                 message.text && <p>{message.text}</p>
               ) : (
-                <MarkdownMessage t={t} components={components}>
-                  {evidenceMarkdown(message.text)}
+                <MarkdownMessage
+                  t={t}
+                  components={components}
+                  intelligentUI={assistantDisplay.get(message.id)?.intelligentUI}
+                >
+                  {assistantDisplay.get(message.id)?.markdown ?? ""}
                 </MarkdownMessage>
               )}
             </article>

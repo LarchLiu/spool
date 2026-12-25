@@ -1,5 +1,10 @@
 import type { Attachment, Chat, Turn } from "../types";
-import { exchangeFiles, turnExchanges } from "../turn-exchanges";
+import {
+  exchangeFiles,
+  turnExchanges,
+  turnPresentation,
+} from "../turn-presentation";
+import { intelligentUIAnswerBoundary } from "../intelligent-ui/chat-scope";
 
 export type WikiQuestionMessage =
   | {
@@ -7,6 +12,12 @@ export type WikiQuestionMessage =
       role: "user" | "assistant";
       text: string;
       files: Attachment[];
+      interactive?: {
+        turn: string;
+        boundary: string;
+        streaming: boolean;
+        allowEOFClose: boolean;
+      };
     }
   | { id: string; role: "error"; turn: Turn };
 
@@ -20,16 +31,48 @@ export function wikiQuestionText(text: string) {
       : text;
 }
 
-// Use the host's turn/input boundaries so attachments stay with their question,
-// including attachment-only inputs and provider-restored transcript files.
+// 保留宿主输入/附件边界；仅当前逻辑答案合并 Markdown，历史过程不执行。
 export function wikiQuestionMessages(chat: Chat | null): WikiQuestionMessage[] {
   if (!chat) return [];
   const all = chat.transcript?.parts || [];
-  const turns = chat.turns?.length
+  const turns: Turn[] = chat.turns?.length
     ? chat.turns
-    : [{ id: chat.id, part_start: 0, part_end: all.length, attachments: [] }];
+    : [
+        {
+          id: chat.id,
+          status: "",
+          started_at: 0,
+          part_start: 0,
+          input_end: 0,
+          part_end: all.length,
+          attachments: [],
+        },
+      ];
+  const eligible =
+    !chat.automation_chat &&
+    (!chat.project_plugin || chat.project_plugin === "wiki") &&
+    (!chat.origin_kind ||
+      ["user", "local", "project_plugin"].includes(chat.origin_kind));
   return turns.flatMap((turn) => {
     const parts = all.slice(turn.part_start, turn.part_end);
+    const identity = turn.render_key || turn.id;
+    const running = turn.status === "running";
+    const presentation = turnPresentation(parts, running, true);
+    const answerParts = new Set(presentation.answerParts);
+    const boundary = presentation.answerParts.length
+      ? intelligentUIAnswerBoundary(parts)
+      : "";
+    const interactive =
+      eligible &&
+      presentation.allModelAnswer &&
+      (running || turn.status === "completed")
+        ? {
+            turn: identity,
+            boundary,
+            streaming: running,
+            allowEOFClose: turn.status === "completed",
+          }
+        : undefined;
     const messages: WikiQuestionMessage[] = turnExchanges(parts).flatMap(
       (exchange, index) => {
         const input = parts.slice(exchange.start, exchange.inputEnd);
@@ -46,19 +89,28 @@ export function wikiQuestionMessages(chat: Chat | null): WikiQuestionMessage[] {
         const messages: WikiQuestionMessage[] = [];
         if (text.trim() || files.length)
           messages.push({
-            id: `${turn.id}-input-${exchange.start}`,
+            id: `${identity}-input-${exchange.start}`,
             role: "user",
             text,
             files,
           });
         parts.slice(exchange.inputEnd, exchange.end).forEach((part, offset) => {
-          if (
+          if (answerParts.has(part)) {
+            if (part === presentation.answerParts[0])
+              messages.push({
+                id: `${identity}-answer-${boundary}`,
+                role: "assistant",
+                text: presentation.answer,
+                files: [],
+                ...(interactive && { interactive }),
+              });
+          } else if (
             part.role === "assistant" &&
             part.kind === "text" &&
             part.text.trim()
           )
             messages.push({
-              id: `${turn.id}-response-${exchange.inputEnd + offset}`,
+              id: `${identity}-response-${exchange.inputEnd + offset}`,
               role: "assistant",
               text: part.text,
               files: [],
@@ -67,8 +119,12 @@ export function wikiQuestionMessages(chat: Chat | null): WikiQuestionMessage[] {
         return messages;
       },
     );
-    if ("error" in turn && turn.error)
-      messages.push({ id: `${turn.id}-error`, role: "error", turn });
+    if (turn.error)
+      messages.push({
+        id: `${identity}-error`,
+        role: "error",
+        turn,
+      });
     return messages;
   });
 }
