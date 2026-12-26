@@ -74,7 +74,11 @@ final class NativeSidebar extends LinearLayout {
     private String connectionAction = "";
     private boolean connectionPending;
     View connection;
-    private String project = "", chat = "", backend = "", signature = "";
+    private String project = "", chat = "", backend = "", signature = "", structureSignature = "";
+    // 只记录本次导航已有的普通会话分组，不缓存正文、历史页或额外的 View。
+    private record ChatGroup(String project, boolean pinned, int start, int total, int shown) {}
+    private final List<ChatGroup> groups = new ArrayList<>();
+    private final java.util.Map<NativeChatLink, String> rowMetadata = new java.util.IdentityHashMap<>();
     private boolean posting, cached, active = true;
     private boolean hasServer = true, desktopAvailable;
     private Runnable desktop = () -> {};
@@ -205,11 +209,11 @@ final class NativeSidebar extends LinearLayout {
     }
     private void list(String project, boolean nested) {
         List<JSONObject> ordered = NativeSidebarState.sorted(chats, project); int limit = project == null ? state.recentLimit : state.limit(project);
-        for (int i = 0; i < Math.min(ordered.size(), limit); i++) {
-            chatRow(ordered.get(i), nested, nested ? "project:" : "recent:");
-        }
+        int total = ordered.size(), shown = Math.min(total, limit);
+        groups.add(new ChatGroup(project, false, chatRows.size(), total, shown));
+        for (int i = 0; i < shown; i++) chatRow(ordered.get(i), nested, nested ? "project:" : "recent:");
         if (ordered.isEmpty()) empty("No conversations yet.", nested);
-        if (ordered.size() > 5) more(ordered.size() > limit ? "Show more" : "Show less", nested, "more:" + (project == null ? "recents" : project), () -> { state.moreChats(project, ordered.size()); render(); });
+        if (total > 5) more(total > limit ? "Show more" : "Show less", nested, "more:" + (project == null ? "recents" : project), () -> { state.moreChats(project, total); render(); });
     }
     private void threadList(String project, boolean canCreate) {
         if(kanban==null)return;
@@ -236,38 +240,101 @@ final class NativeSidebar extends LinearLayout {
         scheduleKanban();
     }
     private void chatRow(JSONObject value, boolean nested, String prefix) {
-        String id = value.optString("id");
-        NativeChatLink row = new NativeChatLink(ui, value, nested, chat.equals(id), backend, person, () -> { if (!active || cached) return; state.expanded.add(value.optString("project_id")); select.accept(id); }); row.open.setEnabled(!cached); row.open.setTag(prefix + id); navigation.addView(row, new LayoutParams(-1, ui.dp(31))); chatRows.add(row);
-        if(prefix.startsWith("kanban-chat:"))row.setPadding(ui.dp(56),row.getPaddingTop(),row.getPaddingRight(),row.getPaddingBottom());
+        NativeChatLink row = createChatRow(value, nested, prefix);
+        if (!isAttachedToWindow()) rowMetadata.put(row, chatMetadata(value));
+        navigation.addView(row); chatRows.add(row);
+    }
+    private NativeChatLink createChatRow(JSONObject value, boolean nested, String prefix) {
+        String id = value.optString("id"), projectID = value.optString("project_id");
+        NativeChatLink row = new NativeChatLink(ui, value, nested, chat.equals(id), backend, person, () -> {
+            if (!active || cached) return;
+            state.expanded.add(projectID); select.accept(id);
+        });
+        row.open.setEnabled(!cached); row.open.setTag(prefix + id);
+        row.setLayoutParams(new LayoutParams(-1, ui.dp(31)));
+        JSONObject linked = prefix.startsWith("kanban-chat:") ? value : null;
+        if (linked != null) row.setPadding(ui.dp(56), row.getPaddingTop(), row.getPaddingRight(), row.getPaddingBottom());
         row.notification(notifications.kind(id));
         View.OnLongClickListener options = view -> {
-            if (!active || cached) return false;
-            chatOptions.accept(value, row.open);
-            return true;
+            if (!active || cached || row.getParent() != navigation) return false;
+            // 同名同状态的会话也可能已更换权限或选项；看板关联行则来自独立的分页结果。
+            JSONObject current = linked;
+            for (int i = 0; current == null && i < chats.length(); i++) {
+                JSONObject item = chats.optJSONObject(i);
+                if (NativeSidebarState.mainChat(item) && id.equals(item.optString("id"))) current = item;
+            }
+            if (current == null) return false;
+            chatOptions.accept(current, row.open); return true;
         };
         row.open.setOnLongClickListener(options);
         row.setOnLongClickListener(options);
+        return row;
+    }
+    private String chatMetadata(JSONObject value) {
+        JSONObject history = value.optJSONObject("native_history");
+        JSONArray fields = new JSONArray().put(value.optString("id")).put(value.optString("project_id")).put(value.optString("title"))
+                .put(value.optString("backend")).put(value.optString("status")).put(value.opt("updated_at")).put(value.optBoolean("local_session"))
+                .put(NativeChatState.canEdit(value)).put(NativeSidebarState.mainChat(value)).put(history == null ? null : NativeChatState.nativeHistoryStatusKey(history));
+        JSONArray participants = value.optJSONArray("participants");
+        if (participants != null) for (int j = 0; j < participants.length(); j++) fields.put(ServerProfiles.displayAccount(person.apply(participants.optJSONObject(j).optString("id"))));
+        return fields.toString();
+    }
+
+    // 仅更新尚未上屏的预布局。分组条数改变可能影响空状态和分页按钮，沿用完整构建。
+    private boolean refreshPreparedChats() {
+        List<List<JSONObject>> ordered = new ArrayList<>();
+        for (ChatGroup group : groups) {
+            List<JSONObject> values = group.pinned ? state.pinnedChats(chats) : NativeSidebarState.sorted(chats, group.project);
+            if (values.size() != group.total) return false;
+            ordered.add(values);
+        }
+        List<View> wanted = new ArrayList<>(navigation.getChildCount());
+        for (int i = 0; i < navigation.getChildCount(); i++) wanted.add(navigation.getChildAt(i));
+        for (int g = 0; g < groups.size(); g++) {
+            ChatGroup group = groups.get(g);
+            if (group.shown == 0) continue;
+            int first = navigation.indexOfChild(chatRows.get(group.start));
+            // 每组独立匹配，同一会话的置顶、项目和最近行不能共用一个 View。
+            java.util.Map<String, NativeChatLink> previous = new java.util.HashMap<>();
+            for (int i = 0; i < group.shown; i++) {
+                NativeChatLink row = chatRows.get(group.start + i);
+                previous.put(rowMetadata.remove(row), row);
+            }
+            for (int i = 0; i < group.shown; i++) {
+                JSONObject value = ordered.get(g).get(i);
+                String metadata = chatMetadata(value);
+                NativeChatLink row = previous.remove(metadata);
+                if (row == null) row = createChatRow(value, group.project != null, group.pinned ? "pinned:" : group.project == null ? "recent:" : "project:");
+                rowMetadata.put(row, metadata);
+                chatRows.set(group.start + i, row); wanted.set(first + i, row);
+            }
+        }
+        NativeKeyedViews.sync(navigation, wanted);
+        for (NativeProjectRow row : projectRows) row.status(chats, notifications);
+        return true;
     }
     private void render() {
         if (!active) return;
-        StringBuilder next = new StringBuilder().append(serverID).append(serverLabel).append('\0').append(serverName).append(ServerProfiles.displayAccount(user)).append(project).append('\0').append(chat).append('\0').append(backend).append(posting).append(cached).append(state.projectLimit).append(state.recentLimit).append(state.expanded).append(state.chatLimits);
-        next.append(state.threadProjects).append(state.expandedThreads);
-        next.append(state.pinned).append(state.collapsed).append(localRecordingsAvailable);
-        if (user.optString("id").isEmpty() && !cached) next.append(connectionAction);
-        // Metadata signatures must never serialize transcript payloads or hidden agent catalogs.
+        // 签名只使用显示元数据，不能序列化对话正文、隐藏的 Agent 目录或项目库配置。
+        JSONArray structure = new JSONArray().put(serverID).put(serverLabel).put(serverName).put(ServerProfiles.displayAccount(user))
+                .put(project).put(chat).put(backend).put(posting).put(cached).put(state.projectLimit).put(state.recentLimit)
+                .put(new JSONArray(state.expanded)).put(new JSONObject(state.chatLimits)).put(new JSONArray(state.threadProjects))
+                .put(new JSONArray(state.expandedThreads)).put(new JSONArray(state.pinned)).put(new JSONArray(state.collapsed))
+                .put(localRecordingsAvailable).put(chats.length() == 0);
+        if (user.optString("id").isEmpty() && !cached) structure.put(connectionAction);
         for (int i = 0; i < projects.length(); i++) {
             JSONObject value = projects.optJSONObject(i);
-            next.append(new JSONArray().put(value.optString("id")).put(value.optString("name")).put(value.optBoolean("can_create", true)));
+            structure.put(new JSONArray().put(value.optString("id")).put(value.optString("name")).put(value.optBoolean("can_create", true))
+                    .put(NativeProjectRow.librarySummary(ui, value.optJSONArray("library"))));
         }
-        for (int i = 0; i < chats.length(); i++) {
-            JSONObject value = chats.optJSONObject(i);
-            next.append(new JSONArray().put(value.optString("id")).put(value.optString("project_id")).put(value.optString("title"))
-                    .put(value.optString("backend")).put(value.optString("status")).put(value.opt("updated_at")).put(value.optBoolean("local_session")).put(NativeChatState.canEdit(value)));
-            JSONArray participants = value.optJSONArray("participants");
-            if (participants != null) for (int j = 0; j < participants.length(); j++) next.append(ServerProfiles.displayAccount(person.apply(participants.optJSONObject(j).optString("id"))));
-        }
+        String layout = structure.toString();
+        StringBuilder next = new StringBuilder(layout);
+        for (int i = 0; i < chats.length(); i++) next.append(chatMetadata(chats.optJSONObject(i)));
         if (signature.contentEquals(next)) return;
-        signature = next.toString();
+        boolean refresh = !isAttachedToWindow() && !signature.isEmpty() && structureSignature.equals(layout) && state.threadProjects.isEmpty();
+        signature = next.toString(); structureSignature = layout;
+        if (refresh && refreshPreparedChats()) return;
+        groups.clear(); rowMetadata.clear();
         cancelScrollRestore();
         String focus = ""; View focused = findFocus(); if (focused != null && focused.getTag() != null) focus = focused.getTag().toString();
         int y = state.scrollY, renderEpoch = ++epoch;
@@ -289,6 +356,7 @@ final class NativeSidebar extends LinearLayout {
         }
         if (heading("Pinned", "pinned")) {
             List<JSONObject> pinned = state.pinnedChats(chats);
+            groups.add(new ChatGroup(null, true, chatRows.size(), pinned.size(), pinned.size()));
             for (JSONObject value : pinned) chatRow(value, false, "pinned:");
             if (pinned.isEmpty()) empty("No pinned chats", false);
         }
@@ -397,7 +465,11 @@ final class NativeSidebar extends LinearLayout {
         super.onVisibilityAggregated(visible); scheduleKanban();
         NativeCalendarClock.watch(getContext(), calendar, active && visible && isAttachedToWindow());
     }
-    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); refreshTimes(); scheduleKanban();  }
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        groups.clear(); rowMetadata.clear();
+        refreshTimes(); scheduleKanban();
+    }
     @Override protected void onVisibilityChanged(View changed, int visibility) { super.onVisibilityChanged(changed, visibility); refreshTimes(); }
     @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); refreshTimes(); }
     @Override public void onWindowFocusChanged(boolean focused) { super.onWindowFocusChanged(focused); if (focused) refreshTimes(); }

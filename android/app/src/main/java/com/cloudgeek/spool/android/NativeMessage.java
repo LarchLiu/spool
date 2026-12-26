@@ -111,6 +111,13 @@ final class NativeMessage extends LinearLayout {
         content.requestLayout();
     }
 
+    void bindIntelligentUI(String value, NativeIUIContext context) {
+        if (mine || content.getChildCount() == 0) { bindSource(value); return; }
+        // 身份与源码一起提交，不能先用上一答复的准入上下文渲染新正文。
+        source = value; NativeMarkdown.bind(content.getChildAt(0), value, context);
+        footer.bindText(value); requestLayout();
+    }
+
     void bindSource(String value) {
         if (source.equals(value)) return;
         boolean wasEmpty = source.isEmpty(); source = value;

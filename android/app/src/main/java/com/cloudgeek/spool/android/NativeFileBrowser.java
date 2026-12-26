@@ -148,7 +148,7 @@ final class NativeFileBrowser extends LinearLayout {
                     String url = NativeWebSession.webURL(address);
                     if (url == null) external.accept(address); else openWeb(url);
                 }, file -> { if (active) download.accept(file); }, this::clearPreview);
-        preview.reload = () -> { if (state.target != null) { preview.releaseDocuments(); select(state.target); } };
+        preview.reload = () -> { if (state.target != null) { preview.refreshDocuments(); select(state.target); } };
         preview.officeReader = (address, completion) -> {
             int epoch = state.epoch;
             if (active) read.read(address, (value, error) -> { if (active && epoch == state.epoch) completion.done(value,error); });
@@ -291,6 +291,7 @@ final class NativeFileBrowser extends LinearLayout {
     }
 
     private void loadPreview(NativeFileTarget target) {
+        if (state.target == null || !state.target.path.equals(target.path)) { preview.releaseDocuments(); state.file = null; state.loadedTarget = null; }
         state.target = target; state.selected = target.path; state.fileError = ""; revealing = "";
         int request = ++state.fileRequest, epoch = state.epoch;
         bindPreview(); renderTree();

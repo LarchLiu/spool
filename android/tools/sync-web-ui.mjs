@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { labMix } from './css-lab.mjs';
+import { hasSharedTranslation } from './shared-ui-text.mjs';
 import { VoiceMessageIcon } from '../../web/src/voice-message-icon.tsx';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const require = createRequire(path.join(root, 'web/package.json'));
@@ -45,7 +46,7 @@ const icons = {
   file_code:'FileCode2', chevron_down:'ChevronDown', chevron_up:'ChevronUp',
   chevron_left:'ChevronLeft', chevron_right:'ChevronRight', download:'Download', upload:'Upload', log_out:'LogOut', key_round:'KeyRound', scan_qr_code:'ScanQrCode',
   monitor:'Monitor', monitor_up:'MonitorUp', smartphone:'Smartphone', palette:'Palette', sun:'Sun', moon:'Moon', check:'Check', command:'Command',
-  copy:'Copy', split:'Split', clipboard_paste:'ClipboardPaste', code_xml:'CodeXml', circle_alert:'CircleAlert', circle_check:'CircleCheck', circle_x:'CircleX', shield_check:'ShieldCheck', shield_question:'ShieldQuestion',
+  copy:'Copy', split:'Split', clipboard_paste:'ClipboardPaste', code_xml:'CodeXml', eye:'Eye', mouse_pointer_click:'MousePointerClick', triangle_alert:'TriangleAlert', circle_alert:'CircleAlert', circle_check:'CircleCheck', circle_x:'CircleX', shield_check:'ShieldCheck', shield_question:'ShieldQuestion',
   message:'MessageCircle', search:'Search', refresh:'RefreshCw', repeat:'Repeat', spinner:'LoaderCircle', plug:'Plug',
   brain:'Brain', wrench:'Wrench', workflow:'Workflow', bot:'Bot', terminal:'Terminal', globe:'Globe', list:'List', image:'Image',
   book_open:'BookOpen', history:'History', file_pen:'FilePenLine', file_plus:'FilePlus2', file_x:'FileX2', crosshair:'Crosshair', arrow_up_right:'ArrowUpRight',
@@ -180,6 +181,7 @@ write('android/app/src/main/java/com/cloudgeek/spool/android/NativeDiffPalette.j
 const english=JSON.parse(fs.readFileSync(path.join(root,'locales/en.json'),'utf8'));
 const chinese=JSON.parse(fs.readFileSync(path.join(root,'locales/zh-CN.json'),'utf8'));
 const japanese=JSON.parse(fs.readFileSync(path.join(root,'locales/ja.json'),'utf8'));
+const catalogs=[english,chinese,japanese];
 const nativeSource=path.join(root,'android/app/src/main/java/com/cloudgeek/spool/android');
 const textKeys=new Set(['Default','Less','More','The next message creates a new chat with the selected agent and converted context.','Only sending with another agent creates a new chat. The original chat stays unchanged.']);
 // MCP approval status text comes from the server rather than native source literals.
@@ -254,7 +256,7 @@ for (const file of ['meetings.go', 'meetings_store.go', 'meeting_notes.go', 'mee
  const source=fs.readFileSync(path.join(root,'internal/workspace',file),'utf8');
  for(const match of source.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
   let key;try{key=JSON.parse('"'+match[1]+'"');}catch{continue;}
-  if(key in english&&key in chinese&&key in japanese)textKeys.add(key);
+  if(hasSharedTranslation(catalogs,key))textKeys.add(key);
  }
 }
 for(const file of fs.readdirSync(nativeSource).filter(file=>file.endsWith('.java')&&file!=='NativeText.java')) {
@@ -263,7 +265,7 @@ for(const file of fs.readdirSync(nativeSource).filter(file=>file.endsWith('.java
  // Legacy bilingual labels still share Web's Japanese translations when that locale is selected.
  for(const match of source.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
   let key;try{key=JSON.parse('"'+match[1]+'"');}catch{continue;}
-  if(key in english&&key in chinese&&key in japanese)textKeys.add(key);
+  if(hasSharedTranslation(catalogs,key))textKeys.add(key);
  }
 }
 // Approval labels arrive dynamically from the native provider adapters.
@@ -271,10 +273,10 @@ for (const file of ['approval_protocol.go','codex_permissions.go','claude_approv
  const source=fs.readFileSync(path.join(root,'internal/agent',file),'utf8');
  for(const match of source.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
   let key;try{key=JSON.parse('"'+match[1]+'"');}catch{continue;}
-  if(key in english&&key in chinese&&key in japanese)textKeys.add(key);
+  if(hasSharedTranslation(catalogs,key))textKeys.add(key);
  }
 }
-for(const key of textKeys)if(!(key in english)||!(key in chinese)||!(key in japanese))throw new Error(`Missing shared UI translation: ${key}`);
+for(const key of textKeys)if(!hasSharedTranslation(catalogs,key))throw new Error(`Missing shared UI translation: ${key}`);
 // Keep generated methods below the JVM 64 KiB bytecode limit as native UI grows.
 function localeMethods(name,catalog,keys=[...textKeys]) {
  const sorted=keys.sort(),chunks=[];for(let index=0;index<sorted.length;index+=200)chunks.push(sorted.slice(index,index+200));

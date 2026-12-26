@@ -26,6 +26,7 @@ final class NativeTurn extends LinearLayout {
     private JSONArray configOptions;
     private Object bound;
     private NativeTurnPresentation presentation;
+    private NativeIUIContext intelligentUI;
     private Runnable activityRowsChanged;
     private Runnable forkAction;
     private boolean forkDisabled;
@@ -94,6 +95,11 @@ final class NativeTurn extends LinearLayout {
         bind(NativeTurnPresentation.response(parts, start, end, turn));
     }
 
+    void intelligentUI(NativeIUIContext context) {
+        if (!(context == null ? intelligentUI == null : context.sameScope(intelligentUI) && context.streaming == intelligentUI.streaming && context.allowEOFClose == intelligentUI.allowEOFClose)) presentation = null;
+        intelligentUI = context;
+    }
+
     void bind(NativeTurnPresentation value) {
         if (presentation == value) return;
         presentation = value; current = value.turn; running = value.running; answered = value.answered;
@@ -112,7 +118,7 @@ final class NativeTurn extends LinearLayout {
         if (!value.answer.isEmpty() && renderAnswer) {
             NativeMessage message = (NativeMessage) children.use("answer", "answer",
                     () -> new NativeMessage(ui, value.answer, false, null, current.optLong("finished_at"), ui.chinese, open));
-            message.bindSource(value.answer); message.bindActions(value.actions, state.actions);
+            message.bindIntelligentUI(value.answer, intelligentUI); message.bindActions(value.actions, state.actions);
             message.footer.bindTimestamp(current.optLong("finished_at"));
             message.footer.fork(running ? null : forkAction, forkDisabled);
             message.footer.forkLabel(forkLabel);

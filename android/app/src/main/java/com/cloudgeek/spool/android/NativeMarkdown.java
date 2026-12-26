@@ -55,6 +55,8 @@ final class NativeMarkdown {
     private String inputSource;
     private int sourceOffset;
     private NativeMarkdownBlocks.NativeBlock boundBlock;
+    private NativeIUIContext intelligentUI;
+    private final Map<Node, Integer> interactiveBlocks = new java.util.IdentityHashMap<>();
     private final Map<Node, TextView> preparedCells = new java.util.IdentityHashMap<>();
     private TextView inlineView;
     private Flow document;
@@ -152,6 +154,23 @@ final class NativeMarkdown {
         return root;
     }
 
+    static LinearLayout interactive(NativeUi ui, String source, NativeIUIContext context, boolean wikiQuestion, Consumer<String> open) {
+        NativeMarkdown renderer = wikiQuestion ? new NativeMarkdown(ui, open, 13, 1.85f) : new NativeMarkdown(ui, false, open);
+        renderer.wikiQuestion = wikiQuestion; renderer.intelligentUI = context;
+        return render(renderer, source);
+    }
+    static LinearLayout filePreview(NativeUi ui, String source, NativeIUIContext context, Consumer<String> open) {
+        NativeMarkdown renderer = new NativeMarkdown(ui, open, 13, 1.2f); renderer.intelligentUI = context;
+        Root root = render(renderer, source); root.inset(ui.dp(18), ui.dp(8), ui.dp(18), ui.dp(28)); return root;
+    }
+    static void bind(View root, String source, NativeIUIContext context) {
+        if (!(root instanceof Root)) throw new IllegalArgumentException("Not a native Markdown root");
+        NativeMarkdown renderer = ((Root) root).renderer;
+        NativeIUIContext previous = renderer.intelligentUI;
+        if (previous != null && (context == null || !context.sameScope(previous))) previous.owner.disposeScope(previous.scopeId);
+        if (!(context == null ? previous == null : context.sameScope(previous) && context.streaming == previous.streaming && context.allowEOFClose == previous.allowEOFClose)) renderer.inputSource = null;
+        renderer.intelligentUI = context; renderer.update(source);
+    }
     static void bind(View root, String source) {
         if (!(root instanceof Root)) throw new IllegalArgumentException("Not a native Markdown root");
         ((Root) root).renderer.update(source);
@@ -195,7 +214,10 @@ final class NativeMarkdown {
         if (boundBlock == null && value.equals(inputSource)) return;
         inputSource = value;
         boundBlock = null;
-        blocks(parse(value), ui.text, false, document);
+        Node parsed = parse(value); interactiveBlocks.clear(); int index = 0;
+        for (Node node = parsed.getFirstChild(); node != null; node = node.getNext())
+            if (node instanceof FencedCodeBlock && NativeCodeBlock.isInteractiveUi(NativeCodeBlock.languageToken(((FencedCodeBlock) node).getInfo()))) interactiveBlocks.put(node, index++);
+        blocks(parsed, ui.text, false, document);
     }
 
     static CharSequence preview(NativeUi ui, String source) {
@@ -228,6 +250,7 @@ final class NativeMarkdown {
             String key = kind + ":" + index;
             Bound bound = state.children.getOrDefault(key, new Bound());
             String signature = sourceKey(node, color, tight);
+            if (interactiveBlocks.containsKey(node)) signature += "/iui/" + NativeIUIContext.fenceState(node, source, sourceOffset) + "/" + (intelligentUI == null ? "readonly" : intelligentUI.scopeId + "/" + intelligentUI.streaming + "/" + intelligentUI.allowEOFClose);
             if (!signature.equals(bound.signature)) {
                 bound.view = block(node, color, bound);
                 bound.signature = signature;
@@ -349,6 +372,11 @@ final class NativeMarkdown {
                     : ((IndentedCodeBlock) node).getLiteral();
             String info = node instanceof FencedCodeBlock ? ((FencedCodeBlock) node).getInfo() : "";
             NativeCodeBlock code = bound.view == null ? new NativeCodeBlock(ui, color, codeContainerSize) : (NativeCodeBlock) bound.view;
+            Integer index = interactiveBlocks.get(node);
+            String closed = index == null ? "invalid" : NativeIUIContext.fenceState(node, source, sourceOffset);
+            boolean complete = intelligentUI != null && (closed.equals("newline") || closed.equals("eof") && intelligentUI.allowEOFClose);
+            NativeIUIContext context = index != null && !closed.equals("invalid") && intelligentUI != null && (complete || intelligentUI.streaming) ? intelligentUI : null;
+            code.bindIntelligentUI(context, index == null ? "" : NativeIUIContext.blockId(node, index), !complete);
             code.bind(info, literal);
             return code;
         }

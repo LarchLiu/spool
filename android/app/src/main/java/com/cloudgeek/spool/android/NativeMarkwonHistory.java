@@ -78,6 +78,7 @@ final class NativeMarkwonHistory extends RecyclerView {
         final RecyclerView.Adapter<?> adapter;
         // 最新正文与生命周期分开；纯追加只合并目标值，不取消正在解析的合法前缀。
         String source;
+        NativeIUIContext intelligentUI;
         Future<?> parsing;
         TextEntry textEntry;
         boolean pending;
@@ -152,6 +153,14 @@ final class NativeMarkwonHistory extends RecyclerView {
         @Override public void bindHolder(Markwon renderer, CodeHolder holder, Node node) {
             long started = System.nanoTime();
             rowAnchors.put(holder.itemView, new RowAnchor(textEntry.segment, node));
+            Segment segment = textEntry.segment;
+            int position = textEntry.positions.getOrDefault(node, -1);
+            NativeMarkdownBlocks.Block block = position < 0 ? null : segment.blocks.get(position);
+            NativeIUIContext context = segment.intelligentUI;
+            String fence = block == null ? "invalid" : block.iuiFence;
+            boolean complete = context != null && (fence.equals("newline") || fence.equals("eof") && context.allowEOFClose);
+            holder.code.bindIntelligentUI(block != null && block.iuiIndex >= 0 && !fence.equals("invalid") && context != null && (complete || context.streaming) ? context : null,
+                    block == null ? "" : NativeIUIContext.blockId(node, block.iuiIndex), !complete, block == null ? null : block.iuiMeasurement);
             holder.code.bind(node instanceof FencedCodeBlock ? ((FencedCodeBlock) node).getInfo() : "", codeLiteral(node));
             long elapsed = System.nanoTime() - started;
             markdownBinds++; markdownNanos += elapsed; bound(elapsed);
@@ -160,7 +169,7 @@ final class NativeMarkwonHistory extends RecyclerView {
             // This widget owns its text buffer; unlike Markwon's shared prepared text it
             // cannot retain a holder through a document cache. Keep the bounded pool's
             // layout/tokens until the next bind, which replaces changed source/language.
-            rowAnchors.remove(holder.itemView);
+            rowAnchors.remove(holder.itemView); holder.code.releaseInteractive();
             // Legacy intrinsic paragraph rounding depends on a fresh layout (also below).
             if (android.os.Build.VERSION.SDK_INT < 28) holder.code.bind("", "");
             clearSelection(holder.itemView); holder.code.resetFeedback(); holder.code.scroll.scrollTo(0, 0); recycles++;
@@ -385,6 +394,19 @@ final class NativeMarkwonHistory extends RecyclerView {
         if (view instanceof NativeUserRow) { rows.add((NativeUserRow) view); return; }
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) userRows(((ViewGroup) view).getChildAt(i), rows);
     }
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        // 已 detach 的行收不到窗口或祖先的隐藏通知，随列表一起释放其控件外壳。
+        if (!visible && rowAnchors != null) for (View row : rowAnchors.keySet()) {
+            if (row instanceof ChromeRow && ((ChromeRow) row).getChildAt(0) instanceof NativeCodeBlock code)
+                code.releaseParkedRenderer();
+        }
+    }
+
+    private static void invalidateInteractive(View view, boolean onlyPending) {
+        if (view instanceof NativeCodeBlock) ((NativeCodeBlock) view).invalidateInteractive(onlyPending);
+        else if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) invalidateInteractive(((ViewGroup) view).getChildAt(i), onlyPending);
+    }
     private static void clearSelection(View view) {
         if (view instanceof NativeMessageFooter) ((NativeMessageFooter) view).resetFeedback();
         if (view instanceof TextView && ((TextView) view).getText() instanceof android.text.Spannable)
@@ -438,6 +460,9 @@ final class NativeMarkwonHistory extends RecyclerView {
                 .usePlugin(TaskListPlugin.create(ui.context))
                 .usePlugin(new NativeMarkwonLinks(open))
                 .usePlugin(new AbstractMarkwonPlugin() {
+                    @Override public void configureParser(org.commonmark.parser.Parser.Builder builder) {
+                        builder.includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS_AND_INLINES);
+                    }
                     @Override public void configureSpansFactory(io.noties.markwon.MarkwonSpansFactory.Builder builder) {
                         builder.setFactory(org.commonmark.node.Code.class, (configuration, props) -> new Object[] {
                                 new io.noties.markwon.core.spans.CodeSpan(configuration.theme()) {
@@ -530,7 +555,9 @@ final class NativeMarkwonHistory extends RecyclerView {
         next.put(key, segment);
     }
 
-    void markdown(String key, String source) {
+    void markdown(String key, String source) { markdown(key, source, null); }
+
+    void markdown(String key, String source, NativeIUIContext context) {
         Segment segment = current.get(key);
         if (segment == null || !(segment.adapter instanceof MarkwonAdapter)) {
             TextEntry entry = new TextEntry();
@@ -540,6 +567,17 @@ final class NativeMarkwonHistory extends RecyclerView {
                     .include(NativeMarkdownBlocks.NativeBlock.class, new NativeBlockEntry(entry, open)).build()); segment.textEntry = entry; entry.segment = segment;
         }
         next.put(key, segment);
+        NativeIUIContext previous = segment.intelligentUI;
+        boolean contextChanged = !(context == null ? previous == null : context.sameScope(previous) && context.streaming == previous.streaming && context.allowEOFClose == previous.allowEOFClose);
+        segment.intelligentUI = context;
+        if (previous != null && (context == null || !context.sameScope(previous))) previous.owner.disposeScope(previous.scopeId);
+        boolean replacement = segment.source != null && !source.startsWith(segment.source);
+        boolean sameScope = context != null && context.sameScope(previous);
+        if (contextChanged || replacement) for (View row : new ArrayList<>(rowAnchors.keySet())) {
+            RowAnchor anchor = rowAnchors.get(row);
+            if (anchor != null && anchor.segment == segment) invalidateInteractive(row, sameScope && !replacement);
+        }
+        if (contextChanged && segment.adapter.getItemCount() > 0) segment.adapter.notifyItemRangeChanged(0, segment.adapter.getItemCount());
         if (source.equals(segment.source)) return;
         if (segment.source != null && !source.startsWith(segment.source)) segment.cancel();
         segment.source = source;
@@ -562,10 +600,13 @@ final class NativeMarkwonHistory extends RecyclerView {
                     for (NativeMarkdownBlocks.Block block : previous)
                         available.computeIfAbsent(block.key, ignored -> new ArrayDeque<>()).add(block);
                     List<NativeMarkdownBlocks.Block> blocks = new ArrayList<>();
-                    long preparing = System.nanoTime(); int precomputed = 0, skipped = 0, failures = 0, reused = 0;
+                    long preparing = System.nanoTime(); int precomputed = 0, skipped = 0, failures = 0, reused = 0, iuiIndex = 0;
                     for (Node node : nodes) {
                         if (Thread.currentThread().isInterrupted()) return;
-                        String signature = NativeMarkdownBlocks.key(node, source);
+                        boolean iui = node instanceof FencedCodeBlock && NativeCodeBlock.isInteractiveUi(NativeCodeBlock.languageToken(((FencedCodeBlock) node).getInfo()));
+                        int blockIndex = iui ? iuiIndex++ : -1;
+                        String fence = iui ? NativeIUIContext.fenceState(node, source, 0) : "invalid";
+                        String signature = NativeMarkdownBlocks.key(node, source) + (iui ? "/iui/" + blockIndex + "/" + fence : "");
                         ArrayDeque<NativeMarkdownBlocks.Block> matches = available.get(signature);
                         if (matches != null && !matches.isEmpty()) { blocks.add(matches.removeFirst()); reused++; continue; }
                         // The table span renderer hides cell text behind placeholders and can
@@ -581,8 +622,10 @@ final class NativeMarkwonHistory extends RecyclerView {
                             try { text = PrecomputedTextCompat.create(text, textMetrics); precomputed++; }
                             catch (RuntimeException error) { failures++; }
                         } else skipped++;
-                        blocks.add(new NativeMarkdownBlocks.Block(nextBlockId.getAndIncrement(), signature,
-                                nativeLayout ? new NativeMarkdownBlocks.NativeBlock(node, source) : node, text));
+                        long stableId = nextBlockId.getAndIncrement();
+                        if (iui) for (NativeMarkdownBlocks.Block old : previous) if (old.iuiIndex == blockIndex) { stableId = old.id; break; }
+                        blocks.add(new NativeMarkdownBlocks.Block(stableId, signature,
+                                nativeLayout ? new NativeMarkdownBlocks.NativeBlock(node, source) : node, text, blockIndex, fence));
                     }
                     // A retained top-level node must not retain every old document via parent/sibling links.
                     for (Node node : nodes) node.unlink();
@@ -651,7 +694,9 @@ final class NativeMarkwonHistory extends RecyclerView {
             for (Segment segment : next.values()) wanted.add(segment.adapter);
             Set<RecyclerView.Adapter<?>> present = Collections.newSetFromMap(new IdentityHashMap<>());
             present.addAll(adapterOrder);
-            for (Segment segment : current.values()) if (!wanted.contains(segment.adapter)) segment.cancel();
+            for (Segment segment : current.values()) if (!wanted.contains(segment.adapter)) {
+                segment.cancel(); if (segment.intelligentUI != null) segment.intelligentUI.owner.disposeScope(segment.intelligentUI.scopeId);
+            }
             for (int i = adapterOrder.size() - 1; i >= 0; i--) if (!wanted.contains(adapterOrder.get(i))) {
                 RecyclerView.Adapter<?> removed = adapterOrder.remove(i); present.remove(removed); adapters.removeAdapter(removed);
             }
@@ -896,7 +941,9 @@ final class NativeMarkwonHistory extends RecyclerView {
         remember(); state.top = computeVerticalScrollOffset(); disposed = true; stopScroll();
         if (ownsParser) parser.shutdownNow();
         main.removeCallbacksAndMessages(null);
-        for (Segment segment : current.values()) segment.cancel();
+        for (Segment segment : current.values()) {
+            segment.cancel(); if (segment.intelligentUI != null) segment.intelligentUI.owner.disposeScope(segment.intelligentUI.scopeId);
+        }
         if (next != null) {
             for (Segment segment : next.values()) segment.cancel();
             next = null;

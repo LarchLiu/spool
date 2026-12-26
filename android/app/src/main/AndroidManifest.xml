@@ -55,6 +55,12 @@
                 android:value="Relays this phone's wireless debugging to the adb of a Spool server the user chose, while apps under development run in the foreground." />
         </service>
         <service android:name=".MeetingRecorderService" android:exported="false" android:foregroundServiceType="microphone" />
+        <!-- JS 仅在独立隔离 UID 执行，应用权限不会进入 guest 进程。 -->
+        <service
+            android:name=".NativeIUIService"
+            android:process=":iui_native"
+            android:exported="false"
+            android:isolatedProcess="true" />
         <activity
             android:name=".PairingScanActivity"
             android:exported="false"

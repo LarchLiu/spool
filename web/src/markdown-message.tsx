@@ -14,6 +14,7 @@ import {
   CircleAlert,
   CodeXml,
   Copy,
+  Eye,
   Maximize2,
   MousePointerClick,
   Workflow,
@@ -237,7 +238,7 @@ function MarkdownCodeBlock({
             onClick={() => setShowSource(!showSource)}
           >
             {showSource ? (
-              <MousePointerClick size={13} aria-hidden="true" />
+              <Eye size={13} aria-hidden="true" />
             ) : (
               <CodeXml size={13} aria-hidden="true" />
             )}

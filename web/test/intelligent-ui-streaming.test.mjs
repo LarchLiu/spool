@@ -125,6 +125,36 @@ test("相同有效前缀跳过重复编译，成功扩展和最终版本仍校�
   );
 });
 
+test("仅闭合围栏会确认同源码的新修订并保留已提交状态", async (t) => {
+  const s = await sandbox(t);
+  const source = head + end;
+  const first = render(s.update(source));
+  assert.equal(first.revision, 1);
+  const clicked = render(s.click(first.tree));
+  assert.equal(clicked.scopeValues.n, 2);
+  const results = s.update(source, false);
+  const final = render(results);
+  assert.ok(final);
+  assert.equal(final.revision, 2);
+  assert.equal(final.scopeValues.n, 2);
+  assert.equal(results.some((m) => m.phase === "compile"), false);
+  assert.equal(results.some((m) => m.type === "pending"), false);
+  assert.equal(s.click(clicked.tree, 2).some((m) => m.type === "commit"), false);
+  const next = render(s.click(final.tree, 3));
+  assert.equal(next.revision, 2);
+  assert.equal(next.scopeValues.n, 3);
+});
+
+test("复用相同流式前缀时事件仍使用已确认修订", async (t) => {
+  const s = await sandbox(t);
+  const first = render(s.update(head));
+  const results = s.update(head + '<Input label="half');
+  assert.equal(render(results), undefined);
+  const clicked = render(s.click(first.tree));
+  assert.equal(clicked.revision, first.revision);
+  assert.equal(clicked.scopeValues.n, 2);
+});
+
 test("硬配额与无关重写不能复用旧成功版本，scope 隔离不因流式更新改变", async (t) => {
   const s = await sandbox(t);
   const first = render(s.update(head));

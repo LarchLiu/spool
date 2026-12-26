@@ -81,7 +81,9 @@ android {
 
     sourceSets.test.java.srcDir 'src/uiTest/java'
     sourceSets.main.jniLibs.srcDir '../../build/android/syntax/jni'
+    sourceSets.main.jniLibs.srcDir '../../build/android/iui-native/jni'
     sourceSets.main.assets.srcDir '../../build/android/mermaid/assets'
+    sourceSets.main.assets.srcDir '../../build/android/iui-native/assets'
     sourceSets.test.resources.srcDir '../../internal/avatar/testdata'
     sourceSets.nativeVerify.assets.srcDir '../../build/android/native-verify/filtered-assets'
     if (iuiProbeEnabled) {
@@ -145,7 +147,24 @@ def mermaidAssets = tasks.register('prepareMermaidAssets', Exec) {
             rootProject.file('../web/bun.lock'), rootProject.file('tools/build-mermaid.mjs')
     outputs.dir rootProject.file('../build/android/mermaid/assets')
 }
-tasks.named('preBuild').configure { dependsOn mermaidAssets }
+def iuiNativeAssets = tasks.register('prepareIUINativeAssets', Exec) {
+    workingDir rootProject.file('..')
+    commandLine 'bun', 'android/tools/build-iui-native.mjs'
+    inputs.files rootProject.file('tools/build-iui-native.mjs'), rootProject.file('tools/iui-native-runtime.ts'),
+        rootProject.file('../web/src/intelligent-ui/sandbox-core.ts'), rootProject.file('../web/src/intelligent-ui/stream-prefix.ts'),
+        rootProject.file('../web/src/intelligent-ui/transpiler.ts'), rootProject.file('../web/src/intelligent-ui/protocol.ts'), rootProject.file('../web/bun.lock')
+    outputs.file rootProject.file('../build/android/iui-native/assets/iui-native/runtime.js')
+    outputs.file rootProject.file('../build/android/iui-native/assets/iui-native/THIRD-PARTY-NOTICES.txt')
+}
+def iuiNativeLibrary = tasks.register('buildIUINativeLibrary', Exec) {
+    workingDir rootProject.file('..')
+    commandLine 'bun', 'android/tools/build-iui-native-library.mjs'
+    inputs.files rootProject.file('tools/build-iui-native-library.mjs'), rootProject.file('app/src/main/cpp/iui-engine.c')
+    outputs.file rootProject.file('../build/android/iui-native/jni/arm64-v8a/libspool-iui.so')
+    outputs.file rootProject.file('../build/android/iui-native/assets/iui-native/QuickJS-LICENSE.txt')
+    outputs.file rootProject.file('../build/android/iui-native/assets/iui-native/QuickJS-SOURCE.txt')
+}
+tasks.named('preBuild').configure { dependsOn mermaidAssets, iuiNativeAssets, iuiNativeLibrary }
 tasks.matching { it.name == 'preNativeVerifyBuild' }.configureEach { dependsOn nativeVerifyAssets }
 if (iuiProbeEnabled) {
     def iuiProbeAssets = tasks.register('prepareIUIProbeAssets', Exec) {

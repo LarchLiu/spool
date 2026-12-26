@@ -20,8 +20,8 @@ final class NativeTurnPresentation {
     final long inputTimestamp;
     final JSONArray attachments, actions;
     final JSONObject approval;
-    final boolean running, answered;
-    final List<JSONObject> process, tasks;
+    final boolean running, answered, allModelAnswer;
+    final List<JSONObject> process, tasks, answerParts;
 
     private NativeTurnPresentation(JSONArray parts, int inputEnd, JSONObject turn) {
         this.turn = turn; this.parts = parts; this.inputEnd = inputEnd;
@@ -39,14 +39,29 @@ final class NativeTurnPresentation {
             if (activity(part) && !task(part)) lastActivity = i;
         }
         List<JSONObject> finals = new ArrayList<>();
+        Set<String> messages = new java.util.HashSet<>();
         for (int i = lastUser + 1; i < parts.length(); i++) {
             JSONObject part = parts.optJSONObject(i);
-            if (part != null && text(part) && part.optString("phase").equals("final_answer")) finals.add(part);
+            if (part != null && answerText(part) && part.optString("phase").equals("final_answer")) {
+                finals.add(part); if (!part.optString("id").isEmpty()) messages.add(part.optString("id"));
+            }
         }
-        if (finals.isEmpty() && !running) for (int i = Math.max(lastUser, lastActivity) + 1; i < parts.length(); i++) {
+        if (!finals.isEmpty()) {
+            finals.clear();
+            // 同一消息尚未补 phase 的片段与空白换行必须一起解析，不能只审查其中一片。
+            for (int i = lastUser + 1; i < parts.length(); i++) {
+                JSONObject part = parts.optJSONObject(i);
+                if (part != null && answerText(part) && (part.optString("phase").equals("final_answer")
+                        || part.optString("phase").isEmpty() && messages.contains(part.optString("id")))) finals.add(part);
+            }
+        } else for (int i = Math.max(lastUser, lastActivity) + 1; i < parts.length(); i++) {
             JSONObject part = parts.optJSONObject(i);
-            if (part != null && text(part) && part.optString("phase").isEmpty()) finals.add(part);
+            if (part != null && answerText(part) && part.optString("phase").isEmpty()
+                    && (!running || part.optString("text_origin").equals("model"))) finals.add(part);
         }
+        if (finals.stream().noneMatch(NativeTurnPresentation::text)) finals.clear();
+        answerParts = Collections.unmodifiableList(finals);
+        allModelAnswer = !finals.isEmpty() && finals.stream().allMatch(part -> part.optString("text_origin").equals("model") && !part.optBoolean("cut"));
         answered = !finals.isEmpty();
         Set<JSONObject> answers = Collections.newSetFromMap(new IdentityHashMap<>());
         answers.addAll(finals);
@@ -87,12 +102,15 @@ final class NativeTurnPresentation {
     private static JSONArray array(JSONObject value, String key) {
         JSONArray result = value.optJSONArray(key); return result == null ? new JSONArray() : result;
     }
+    private static boolean answerText(JSONObject part) {
+        return part.optString("role").equals("assistant") && part.optString("kind").equals("text");
+    }
     private static boolean text(JSONObject part) {
-        return part.optString("role").equals("assistant") && part.optString("kind").equals("text") && !part.optString("text").trim().isEmpty();
+        return answerText(part) && !part.optString("text").trim().isEmpty();
     }
     private static boolean activity(JSONObject part) {
         String kind = part.optString("kind");
-        return !part.optString("role").equals("user") && (kind.equals("thinking") || kind.equals("tool_use") || kind.equals("tool_result"));
+        return !part.optString("role").equals("user") && (kind.equals("thinking") || kind.equals("tool_use") || kind.equals("tool_result") || kind.equals("continuation"));
     }
     private static boolean task(JSONObject part) {
         JSONObject tool = part.optJSONObject("tool");

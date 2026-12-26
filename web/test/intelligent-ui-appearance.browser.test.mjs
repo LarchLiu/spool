@@ -224,12 +224,24 @@ test(
           exact: true,
         });
         await focused(source);
+        assert.equal(await source.locator("svg.lucide-code-xml").count(), 1);
+        assert.equal(await source.getAttribute("aria-pressed"), "false");
         await page.keyboard.press("Enter");
         const preview = page.getByRole("button", {
           name: "Preview",
           exact: true,
         });
         await focused(preview);
+        const previewGlyph = preview.locator("svg.lucide-eye");
+        assert.equal(await previewGlyph.count(), 1);
+        const glyphBox = await previewGlyph.boundingBox();
+        assert.equal(glyphBox.width, 13);
+        assert.equal(glyphBox.height, 13);
+        assert.equal(await preview.getAttribute("aria-pressed"), "true");
+        assert.equal(
+          await page.locator(".iui-block-header > svg.lucide-mouse-pointer-click").count(),
+          1,
+        );
         await page.locator(".markdown-code-block pre code").waitFor();
         await contained(page);
         if (theme === "dark" && width === 320)

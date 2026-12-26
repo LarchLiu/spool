@@ -198,7 +198,7 @@ public class NativeFilesTest {
         }
     }
 
-    @Test public void previewKeepsLoadedContentsUntilSelectionFinishesAndRendersErrorsBelowItsHeader() throws Exception {
+    @Test public void previewRevokesPreviousTargetWhileLoadingAndRendersErrorsBelowItsHeader() throws Exception {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         JSONObject fixture = fixtures();
         List<Pending> requests = new ArrayList<>();
@@ -211,8 +211,10 @@ public class NativeFilesTest {
             browser.select(new NativeFileTarget("README.md", 4, 0));
             requests.remove(0).result.done(fixture.getJSONObject("projectFiles").getJSONObject("README.md"), null);
             browser.select(new NativeFileTarget("missing.md", 20, 0));
-            assertEquals("README.md:4", browser.preview.name.getText().toString());
-            assertEquals("README.md:4", browser.preview.name.getContentDescription().toString());
+            assertEquals("missing.md", browser.preview.name.getText().toString());
+            assertEquals("missing.md:20", browser.preview.name.getContentDescription().toString());
+            assertNull(model.file);
+            assertEquals(View.GONE, browser.preview.scroll.getVisibility());
             requests.remove(requests.size() - 1).result.done(null, new java.io.IOException("File unavailable"));
             layout(browser, 331, 800);
             assertEquals("missing.md", browser.preview.name.getText().toString());

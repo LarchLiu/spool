@@ -2,7 +2,7 @@
 
 > 基于 `LarchLiu/spool` 的 `main` @ `e1fbec0e`（v0.1.54）设计并实施。后端来源契约、内置 Skill、Web/Desktop 沙箱运行时、Wiki 接入及 Android 阶段一均已落地。当前组件契约扩展为 **21 个原语**，在 `RadioGroup`、`Checkbox`、`Switch` 的 17 原语基础上新增 `CheckboxGroup`、`NumberInput`、`Textarea`、`Segmented`（§4.5），Skill 同步为 1.2.0。历史 14/17 原语的实测不代替本轮四组件的独立验证；各阶段实测记录与补充平台待补项见 §10。
 >
-> Desktop 和 Web/PWA 共用 `web/` 的 Worker + QuickJS WASM 运行时。模型通过只读 `intelligent-ui.skill` 按需获取写作规范，客户端独立判断内容来源、围栏完整性与运行环境。聊天按回复、Wiki 按文档版本共享本地状态。Android 生产端展示带标识、可复制的源码；原生 QuickJS 隔离服务 + Java View 的后续方案与真机原型验证见 §9，尚未正式接入。
+> Desktop 和 Web/PWA 共用 `web/` 的 Worker + QuickJS WASM 运行时。模型通过只读 `intelligent-ui.skill` 按需获取写作规范，客户端独立判断内容来源、围栏完整性与运行环境。聊天按回复、Wiki 按文档版本共享本地状态。Android 已接入原生 QuickJS 隔离服务 + Java View，覆盖聊天、Wiki 阅读、提问窗及文件 Preview，并完成本轮自动化与 APK 检查；真机及资源验收门禁仍见 §9.7，不能用 §9.6 的旧四组件真机原型替代本轮验收。
 
 ---
 
@@ -16,14 +16,14 @@
 
 | 决策项 | 选择 | 原因与取舍 |
 | :--- | :--- | :--- |
-| 执行位置 | 纯客户端：Web Worker 内 QuickJS WASM；Android 规划隔离服务内原生 QuickJS（§9） | 高频交互无需服务端往返。后端不承担多用户沙箱开销。UI 代码无法接触宿主机文件或 MCP Code Mode 工具。仓库 `internal/codemode` 已有 QuickJS WASM 内存/超时隔离经验可借鉴 |
+| 执行位置 | 纯客户端：Web Worker 内 QuickJS WASM；Android 隔离服务内原生 QuickJS（正式接入验证见 §9.7） | 高频交互无需服务端往返。后端不承担多用户沙箱开销。UI 代码无法接触宿主机文件或 MCP Code Mode 工具。仓库 `internal/codemode` 已有 QuickJS WASM 内存/超时隔离经验可借鉴 |
 | Markdown 解析接点 | 复用现有 `MarkdownCodeBlock` + 轻量 remark 插件，不自研 splitter | `react-markdown` 已正确处理嵌套围栏、列表与引用块，避免自研切分引入解析 bug。仓库已有 mermaid 渲染先例（`web/src/markdown-message.tsx`、`mermaid-renderer.ts`） |
 | 代码块语言标识 | ```` ```intelligent-ui ```` | 语义明确，避免 ```` ```ui ```` 与 Qt Designer `.ui` XML、通用界面伪代码等误匹配并触发沙箱报错 |
 | 协议注入方式 | 内置只读 `intelligent-ui.skill`（Code Mode MCP） | 复用现有授权和发现机制，避免与 `kanbanSystemPrompt` 竞争。Codex、Claude、DSH、Antigravity / 自定义 ACP 的可用性取决于 MCP 挂载和对应客户端对初始化指令的支持 |
 | 来源判定 | 服务端标注文本来源，客户端显式启用 | 实时与历史两条路径均保留来源，防止合成本地命令输出被当作模型回复。兼容旧服务端的展示规则见 §3 |
 | 渲染组件体系 | 自研白名单组件，Phase 1A 提供 11 个，1B 扩展到 14 个；加入单选组、复选框和开关后为 17 个，本轮再加入复选组、数字输入、多行输入和分段选择，共 21 个 | 柱状图、折线图和饼图使用宿主 SVG。复用 Spool 的主题和中/英/日 i18n；其它候选组件按 §4.7 评估，不因写入建议而开放白名单 |
 | 跨场景复用 | `scopeId` 统一抽象聊天与 Wiki | 同一套沙箱与组件表，聊天传 turn 作用域、Wiki 传文档 revision 作用域 |
-| 跨端覆盖 | Desktop 与 Web/PWA 共用 `web/`；Android 生产端仍只读，原生交互路线见 §9 | Web 构建一次覆盖两端。Android 已用原生 QuickJS + 隔离服务 + Java View 验证关键链路；正式接入复用语法、树协议和状态语义，不直接复用 React 或 WASM 引擎绑定 |
+| 跨端覆盖 | Desktop 与 Web/PWA 共用 `web/`；Android 正式原生实现与本轮自动化已完成，设备门禁未关闭（§9.7） | Web 构建一次覆盖两端。Android 直接复用可信核心、语法、树协议和状态语义，以原生 QuickJS + 隔离服务 + Java View 替换引擎与展示绑定；历史四组件原型不替代正式验收 |
 | 存储格式 | 纯文本 Markdown + ```` ```intelligent-ui ```` 代码块 | 历史回放零迁移成本。Wiki 源文件在 GitHub、外部编辑器与 PDF 导出中保持可读 |
 | 安全防线 | 沙箱隔离 + 最小化 CSP + 来源标识防钓鱼 | 沙箱阻止代码越权，但挡不住仿冒审批/登录表单的视觉钓鱼，因此必须叠加不可覆盖的来源角标与源码切换 |
 
@@ -163,7 +163,7 @@ return <Stat label="总内存需求" value={`${replicas * memGB} GB`} tone="succ
 
 ### 4.5 组件与 Props 契约
 
-Phase 1A 提供 `Stack`、`Row`、`Card`、`Text`、`Stat`、`Button`、`Slider`、`Select` 和 §4.6 的三种图表。Phase 1B 增加 `Badge`、`Input`、`Table`，合计 14 个；加入 `RadioGroup`、`Checkbox`、`Switch` 后为 17 个。本轮增加 `CheckboxGroup`、`NumberInput`、`Textarea`、`Segmented`，共 **21 个原语**；Desktop/Web/PWA 共享实现与语义，Android 生产端仍只读，probe 原生 View 仍仅四种。Skill 1.2.0 同步本轮四组件及各自用例，不新增宿主/API/CSP 能力；实现和验收按 §10 的 21 原语独立门禁记录，不沿用历史测试结论。
+Phase 1A 提供 `Stack`、`Row`、`Card`、`Text`、`Stat`、`Button`、`Slider`、`Select` 和 §4.6 的三种图表。Phase 1B 增加 `Badge`、`Input`、`Table`，合计 14 个；加入 `RadioGroup`、`Checkbox`、`Switch` 后为 17 个。本轮增加 `CheckboxGroup`、`NumberInput`、`Textarea`、`Segmented`，共 **21 个原语**；Desktop/Web/PWA 共享实现与语义，Android 正式实现使用等价 Java View 并按 §9.7 独立验收，历史 probe 原生 View 仍仅四种。Skill 1.2.0 同步本轮四组件及各自用例，不新增宿主/API/CSP 能力；实现和验收按 §10 的 21 原语独立门禁记录，不沿用历史测试结论。
 
 所有原语遵循「零样式 props 也美观、自动适配亮/暗主题与窄屏」，所有交互控件具备无障碍名称（宿主补齐 label / `aria-label`）与键盘可操作性。**严禁开放 `className`、`style` 或原始 HTML 标签**。
 
@@ -507,10 +507,10 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 
 ### 9.1 路线与当前状态
 
-- **已发布行为**。聊天、Wiki 和文件预览继续使用 `NativeMarkdown` / `NativeCodeBlock` 展示「交互组件 · 仅源码」及复制入口，不执行代码。保留现有语言识别、本地化与 `text_origin` 响应字段兼容性。
-- **后续推荐路线**。保留同一份 `intelligent-ui` JSX、`useValue` 和受限组件树协议，在 Android 使用**原生 QuickJS + JNI + `isolatedProcess` 服务 + Java View**，以原生增量更新替代 React 展示层。不需要为此迁移到 Compose，也不需要 WebView、HTML 页面、预览路由或登录态桥。
-- **证据等级**。§9.6 的独立原型已在真机证明编译、未闭合 JSX 提前显示、原生交互、输入组字保留及隔离服务恢复的关键链路；尚未接入正式聊天、Wiki 或文件预览，不等于产品实现、安全审计或完整性能验收。
-- **原 WebView 计划的定位**。原先的单实例 WebView `/intelligent-ui-preview` 保留为备选，不再作为原生路线的前置阶段。本次只记录方案与验证，不新增该路由或批准生产接入；是否实施原生路线仍以 §9.7 的门禁为准。
+- **本轮变更前的已发布行为**。聊天、Wiki 和文件预览使用 `NativeMarkdown` / `NativeCodeBlock` 展示「交互组件 · 仅源码」及复制入口，不执行代码；这是历史基线，不是本轮代码状态。正式接入保留语言识别、本地化与 `text_origin` 响应字段兼容性。
+- **本轮正式接入**。保留同一份 `intelligent-ui` JSX、`useValue` 和受限组件树协议，在 Android 使用**原生 QuickJS + JNI + `isolatedProcess` 服务 + Java View**，以原生增量更新替代 React 展示层。正式入口与构建路径已接线，当前检查结果见 §9.7；无需 Compose、WebView、HTML 预览路由或登录态桥。
+- **证据等级**。§9.6 是历史四组件真机原型，仅证明当时的关键链路。本轮新增的宿主、服务和正式入口使用独立自动化测试；Robolectric 的受控传输不等于真实隔离进程被杀死，主机 JNI 也不等于 Android 设备验收。
+- **原 WebView 计划的定位**。原先的单实例 WebView `/intelligent-ui-preview` 仅为备选，不作为本路线前置，也未新增该路由。正式接入的发布就绪状态仍受 §9.7 的设备、资源与安全门禁约束。
 
 ### 9.2 分层架构与复用边界
 
@@ -530,13 +530,13 @@ Only the bundled wiki.skill guide governs Wiki workflows and only the bundled in
 宿主进程再次校验 → 主线程增量更新原生 View
 ```
 
-上图是**生产目标**，并非当前原型的完整结构。状态表必须位于 guest 之外；宿主只保存已确认的 JSON 快照，隔离服务内的可信状态与 UI 本地草稿分开。隔离服务是共享故障域，某块触发服务重建会影响该服务内其他块，不能宣称每块均有独立 OS 进程。
+上图是本轮正式代码的分层结构，§9.6 的旧原型并不具备全部层次。状态表位于 guest 之外；宿主只保存已确认的 JSON 快照，隔离服务内的可信状态与 UI 本地草稿分开。隔离服务是共享故障域，某块触发服务重建会影响该服务内其他块，不能宣称每块均有独立 OS 进程。
 
 | 层次 | 复用内容 | Android 适配及限制 |
 | :--- | :--- | :--- |
 | 写作与来源契约 | `intelligent-ui.skill`、JSX/`useValue`、§3 准入、§4.4 围栏规则 | 不增加 Android 专用语法，不从正文自报来源；无需新增服务端 API 字段 |
 | 解析与转译 | [stream-prefix.ts](../web/src/intelligent-ui/stream-prefix.ts)、[transpiler.ts](../web/src/intelligent-ui/transpiler.ts) | 使用 Bun 打包 Lezer/Sucrase 为可信资源，在编译 runtime 运行；原型已验证，补齐 `TextEncoder` 等环境适配，不能假定浏览器库无需适配即可运行 |
-| 协议与 guest | [protocol.ts](../web/src/intelligent-ui/protocol.ts)、[sandbox-core.ts](../web/src/intelligent-ui/sandbox-core.ts) 的 guest 前导代码 | 复用组件、JSON、状态与事件语义；`sandbox-core.ts` 的 WASM 绑定和 Worker 调度不能原样搬到 JNI，需要引擎适配层及跨引擎契约测试 |
+| 协议与 guest | [protocol.ts](../web/src/intelligent-ui/protocol.ts)、[sandbox-core.ts](../web/src/intelligent-ui/sandbox-core.ts) 的完整可信核心 | 用泛型引擎接口适配 JNI 句柄，直接复用状态、声明初值、依赖、事务和候选交换；WASM Worker 调度不搬到 Android，跨引擎契约独立验证 |
 | 执行引擎 | 每块独立 runtime/context、资源限制、私有函数句柄 | 原生 QuickJS 代替 `quickjs-emscripten`；两者版本与绑定不同，异常分类、Unicode、内存/栈、中断、Promise 和结果转换必须分别验证 |
 | 可信调度 | §4.2–§4.4、§5.2 的身份、事务、确认、恢复和容量语义 | 在 Android 实现等价宿主/服务协议，不让模型调用 `Messenger`、JNI 或可信编译器；C 层当前句柄表遵循服务单线程约定，不是通用线程安全库 |
 | 展示层 | 当前 21 个原语的 props、标签、语义、主题与无障碍要求 | 用现有 Java View 体系映射，不复用 React/DOM；布局、文本、控件、表格和三种图表均须提供对应原生实现，包括 RadioGroup/Checkbox/Switch 及 CheckboxGroup/NumberInput/Textarea/Segmented，不能把原型的 4 种 View 算作完整组件支持 |
@@ -550,16 +550,18 @@ JNI 只提供创建、求值、私有持有/调用/释放函数和销毁 runtime
 1. **准入与原文**。只对 §3 允许的入口执行；用 Markdown AST 和原文位置识别顶层围栏，不能把 EOF 隐式结束当作正式闭合。始终保存原始 Markdown，源码、选择与复制不使用补齐后的候选文本。
 2. **有效前缀**。在后台复用 Lezer 规则，只截取默认组件直接返回路径上的有效连续前缀，补齐外层 JSX/Fragment、return 和函数收尾。不补半属性、表达式、事件函数或业务逻辑；没有前缀则展示生成占位，暂时无新前缀则保留旧画面。
 3. **串行候选提交**。同一逻辑块的追加保持 `scopeId/blockId/instanceId`，只递增源码 `revision`；采用 §4.4 的 100ms 节流和最新待发快照合并，不跨按钮点击重排。候选在新 guest runtime 中运行，渲染默认值暂存，树和状态全部校验成功才交换并释放旧 runtime；流式候选失败不替换旧树或旧 handler。最终闭合必须执行完整原文，最终原文编译失败、回合停止/失败、截断或最终未闭合时撤销交互并降级源码，不能永久保留补齐候选冒充最终结果。
-4. **View 身份**。主线程按稳定块身份及树路径/类型协调 View，不按完整源码 hash 重建整块。相同控件更新 props/handler，而非替换整个根布局；位置或类型改变无法确认是同一控件时取消旧在途操作。当前原型仅验证追加兄弟节点的路径/类型复用，不代表已覆盖任意列表重排或完整差分算法。
+4. **View 身份**。主线程按稳定块身份及树路径/类型协调 View，不按完整源码 hash 重建整块。相同控件更新 props/handler，而非替换整个根布局；位置或类型改变无法确认是同一控件时取消旧在途操作。正式渲染器已用增量测试覆盖追加、输入、焦点及选区连续性；身份仍是路径/类型，不承诺任意列表重排的有键差分语义。
 5. **事件与状态**。按 §4.3 使用可信 scope 值、独立声明初值、依赖重绘、候选身份、render generation、`eventSeq/ackSeq/stateVersion`。成功事件先提交，再重绘；重绘失败不能回滚已成功提交的事件。Button/Select 不合并、不自动重放；RadioGroup/Checkbox/Switch/CheckboxGroup/Segmented/NumberInput 每控件仅一个未确认离散事件，等待期间不重复派发、不合并或重放，拒绝时恢复权威值并反馈；Input/Textarea/Slider 每控件最多一个未确认事件，并保留最新待发值。新增类型仍只传 §4.5 的 JSON 值，不新增 JNI/宿主权限。
-6. **EditText 与 IME**。保留 `EditText` 和 `Editable`，值相同时不调用 `setText`；记录焦点、选区、本地编辑序号和 composing span。Input/Textarea 组字期间只更新草稿，结束后去重提交；迟到确认不得覆盖较新草稿，拒绝回包延后到组字结束处理。NumberInput 单独保留数字中间草稿，按 Enter/失焦提交、Escape 撤销、方向键步长及有限值规则处理，IME 期间不提交，不借原生数字控件吞掉草稿；Textarea 保留换行、UTF-16 长度与有界高度。完整接入仍需 `TextWatcher`/输入事件适配、ack 协调和中日文系统输入法人工验收，不能以调用一次 `InputConnection` 代替。
+6. **EditText 与 IME**。保留 `EditText` 和 `Editable`，值相同时不调用 `setText`；记录焦点、选区、本地编辑序号和 composing span。Input/Textarea 组字期间只更新草稿，结束后去重提交；迟到确认不得覆盖较新草稿，拒绝回包延后到组字结束处理。NumberInput 单独保留数字中间草稿，按 Enter/失焦提交、Escape 撤销、方向键步长及有限值规则处理，IME 期间不提交，不借原生数字控件吞掉草稿；Textarea 保留换行、UTF-16 长度与有界高度。正式接入已实现 `TextWatcher`/输入事件适配与 ack 协调，并用合成组字事件回归；中日文系统输入法人工验收仍未完成，不能以调用 `InputConnection` 代替。
 7. **可见性与生命周期**。使用 RecyclerView/View 可见性管理替代 `IntersectionObserver`，离屏回收 guest 并保留预算内快照与占位；重新可见用最新源码和状态重建，不复用旧 handler。切换账户/服务端/会话/文档版本、关闭窗口或预览、权限失效时释放对应 scope。旋转、页面重建及后台切换的保留/清理边界需明确测试，不把临时值写入真实会话或持久数据库。
 
 ### 9.4 隔离、安全与资源预算
 
 **进程隔离和引擎沙箱必须同时存在**。原生 JS 引擎存在 native 漏洞风险，普通后台线程不能替代隔离进程；`isolatedProcess` 也不替代树、状态、事件和资源校验。正式服务须 `exported=false`，只开放受控宿主 IPC，严格验证 schema、请求身份、顺序及字节上限。返回数据在服务与宿主两侧校验，原生渲染器只构造白名单 View，不把 props 反射映射成任意 Java 方法。宿主保留 §6.3 的来源图标、标签和源码入口，默认系统控件样式不是最终产品视觉规范。
 
-| 边界 | 当前验证原型 | 正式接入要求 |
+下表记录 §9.6 历史原型与当时提出的正式要求；本轮实际实现预算另列于表后。
+
+| 边界 | 历史验证原型 | 正式接入要求 |
 | :--- | :--- | :--- |
 | guest heap / stack | 16 MiB / 512 KiB | 对齐 §6.2，并实测 JNI、编译器、IPC 与 View 的总峰值 |
 | 可信编译 runtime | 128 MiB / 2 MiB；资源加载 5s、转译 3s、树校验 1s 上限 | 这些是验证配置，不是获准的生产预算；单独测量冷启动，热更新阶段须满足正式看门狗和响应预算 |
@@ -570,19 +572,37 @@ JNI 只提供创建、求值、私有持有/调用/释放函数和销毁 runtime
 | 调用边界 | native token 拒绝失效/跨 runtime 句柄；UTF-16 ↔ UTF-8/WTF-8；禁用阻塞式 `Atomics.wait` | 不执行 guest Promise jobs，不安装 quickjs-libc、模块或宿主能力；以契约与边界测试验证所有异常路径 |
 | 故障恢复 | 主动终止自身隔离服务后重绑定，临时值重置 | 宿主按已确认快照恢复健康块的值与声明初值，丢弃未确认事件并提示，不重放点击；熔断和 60s 内最多重建 2 次等策略对齐 §5.2 |
 
-构建还需固定可信源码与依赖、校验归档、审核许可证及升级方式，覆盖发布 ABI、最低 Android 版本和 16 KiB page size。原型仅构建 arm64-v8a/API 26，并在 API 34 真机执行；ELF 的 16 KiB LOAD 对齐检查不等于已在 16 KiB page-size 设备运行通过。
+上表的原型配置保留作历史对照。本轮正式实现的预算如下；数值是当前代码上限，不代表总峰值或响应分位数已经过设备验收。
+
+| 正式边界 | 当前实现 |
+| :--- | :--- |
+| 引擎与编译器 | guest 16 MiB heap / 512 KiB stack；可信编译 runtime 128 MiB / 2 MiB，独立测量总峰值仍待完成 |
+| 时间 | guest 软中断 200ms；宿主从可信 `started` 开始按编译/事件/重绘阶段计 800ms，队列等待不计；冷启动及阶段外无进展兜底各 5s |
+| 硬终止与重绑定 | `TERMINATE` 在 Binder 线程直接 `killProcess`，不排执行队列；独立死亡观察先于终止发送，后继连接等待旧 Binder 确认死亡；最多等 1500ms，超时降级源码而不连接仍存活的旧服务 |
+| 活跃与状态 | 全应用共享服务最多 12 个活跃块、全局串行至多 1 个候选；scope 最多 64 key、单值/default 64 KiB、values + defaults 256 KiB；宿主快照 4 MiB / 32 scope LRU |
+| IPC | 48 KiB 分帧、单消息最多 640 KiB；严格 UTF-8、深度、字段白名单、调用 UID、epoch/message/request 顺序校验；不直接放大为 Binder 单次大事务 |
+| 恢复与熔断 | 仅恢复已确认 values/defaults；丢弃未确认事件而不重放，硬故障跨源码/离屏保持；60s 内全页最多自动重建 2 次，手动 Retry 不绕过全页停用 |
+| 构建 | 固定 QuickJS `2026-06-04` 官方归档及摘要、NDK `29.0.14206865`，arm64-v8a/API 26；打包原始许可证与依赖声明，APK 中实际检查 7 个 JNI 导出和 16 KiB LOAD 对齐 |
+
+升级引擎时须显式更新固定版本/摘要，重新检查上游变更、许可证、真实 JNI 契约及发布 APK；不得复用旧原型结论。固定摘要来自首次官方下载一致性记录，不提供独立签名认证。ELF 的 16 KiB LOAD 对齐检查也不等于已在 16 KiB page-size 设备运行通过。
 
 ### 9.5 正式入口接入差异
 
-不能只把 `NativeCodeBlock` 换成可执行 View：现有原生答案选择、历史块 ID 和窗口生命周期还没有完整 Intelligent UI 语义，必须同步适配。
+正式接入同时适配答案选择、历史块 ID 和窗口生命周期；只替换 `NativeCodeBlock` 无法形成完整准入边界。以下是本轮已落地的代码路径，验收范围见 §9.7。
 
-| 接入点 | 当前差异 | 正式接入要求 |
+| 接入点 | 正式实现 | 保留的边界 |
 | :--- | :--- | :--- |
-| [NativeTurnPresentation](../android/app/src/main/java/com/cloudgeek/spool/android/NativeTurnPresentation.java) | 无 phase 的答案 fallback 当前仅在 `!running` 时选取，尚无等价的全部模型来源准入 | 与 Web 统一逻辑答案边界、`text_origin` 全片段检查和 running/completed 行为；commentary、命令、工具、委派、未知/混合来源只读 |
-| [NativeMarkwonHistory](../android/app/src/main/java/com/cloudgeek/spool/android/NativeMarkwonHistory.java) | 按内容签名复用 Markdown 块，变化块可能获得新 ID | 为 IUI 引入独立稳定 scope/block/instance/revision；保留后台解析、增量合并和 DiffUtil，防止每个 token 都卸载交互块 |
-| [NativeMarkdown](../android/app/src/main/java/com/cloudgeek/spool/android/NativeMarkdown.java) / [NativeCodeBlock](../android/app/src/main/java/com/cloudgeek/spool/android/NativeCodeBlock.java) | IUI 目前是带标签的可复制源码 | 增加明确宿主上下文、顶层围栏及闭合判断、来源外框、渲染/源码切换和安全降级；普通 Markdown 不启动引擎 |
-| [NativeWikiQuestions](../android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiQuestions.java) | 当前逐 assistant 文本片段展示 | 合并当前逻辑答案，保持流式到完成身份；窗口隐藏/关闭、身份切换和权限失效清理，不能只判断 `role=assistant` |
-| Wiki 阅读与 [NativeFilePreview](../android/app/src/main/java/com/cloudgeek/spool/android/NativeFilePreview.java) | 仍为原生只读 Markdown | Wiki Read 绑定实际文档版本，文件 Preview 绑定完整身份/正文并显示文档来源；Source、截断文件不执行，沿用 §4.2 生命周期与证据/复制保护 |
+| [NativeTurnPresentation](../android/app/src/main/java/com/cloudgeek/spool/android/NativeTurnPresentation.java) | 合并当前逻辑答案，同消息分片直接拼接，包含空白的全部片段检查 `text_origin=model` 且未截断 | running/completed 可交互；commentary、命令、工具、委派、未知/混合来源只读 |
+| [NativeMarkwonHistory](../android/app/src/main/java/com/cloudgeek/spool/android/NativeMarkwonHistory.java) | 顶层 IUI 按序号稳定标识，scope/block/instance/revision 与内容签名分开；保留后台解析、增量合并和 DiffUtil | 非追加替换立即禁用旧处理器；同 scope 已提交闭围栏在 running→completed 时不等待重复提交 |
+| [NativeMarkdown](../android/app/src/main/java/com/cloudgeek/spool/android/NativeMarkdown.java) / [NativeCodeBlock](../android/app/src/main/java/com/cloudgeek/spool/android/NativeCodeBlock.java) | 显式宿主上下文、原始 source span 围栏准入、来源外框、源码切换、可复制原文、错误及 Retry | 普通/嵌套/缩进 Markdown 不启动引擎；离屏回收保占位和快照，硬熔断跨源码切换保持 |
+| [NativeWikiQuestions](../android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiQuestions.java) | 使用同一答案选择与来源规则，当前 exchange/continuation 在流式至完成期间保持身份 | 隐藏/关闭、账户或会话变化、权限失效、后台/卸载清理独立 scope |
+| Wiki 阅读与 [NativeFilePreview](../android/app/src/main/java/com/cloudgeek/spool/android/NativeFilePreview.java) | Wiki Read 绑定实际 revision；文件 Preview 绑定完整身份与正文，展示文档来源 | Source、截断文件不执行；同版本刷新与 Read/Source 切换保快照，真实版本/文件变化清理；证据和复制始终使用原文 |
+
+Android 的离屏占位测量随逻辑 Markdown 块保存，而非只留在 Recycler holder 中；缓存行 detach/attach 和真正回收后的新 holder 都在异步重挂期间沿用已渲染高度。测量绑定 scope、block、原文、宽度及字体/语言环境，失配不复用；测量对象本身不持有 guest、View 或旧 handler。首次生成用紧凑占位，预览模式不测量整段 JSX 或启动隐藏源码的语法高亮；显式 Source 和错误降级仍展示、复制真实原文。重新渲染可根据最新状态产生真实高度变化，占位不强制锁死组件尺寸。
+
+聊天列表离屏时仍关闭订阅并卸载 guest。仅当 Recycler 仍持有原行、围栏已闭合、控件树可用且没有焦点时，才允许隐藏并复用最多 96 个实际 View 的小树（包括展开后的选项和表格单元格），不另建历史 View 缓存。清除旧 handler、未确认草稿和确认序号，拆除输入框及其旧输入连接；新实例的树通过校验并完成绑定后才显示。真正回收、切换源码、身份或原文变化、降级、列表隐藏时释放，已 detach 的行由列表补充清理。相同文本和样式不重复排版。对仍挂在列表边缘的可复用行，用 `INVISIBLE` 保留几何位置；首次生成立即提示，原行重挂仅将普通生成提示延后 150ms，真实等待、冲突和错误仍及时展示。提示、编辑器及树的实际尺寸变化允许重新测量。
+
+隐藏侧栏的预布局避开拖动和惯性滚动。已预布局但尚未挂到窗口时，若导航结构及分组条数不变，按置顶、各项目及最近会话分别匹配显示元数据，只替换变化行并按更新时间调整顺序。长按菜单读取当前会话数据。账户、权限或分组结构改变、看板线程模式及已打开的侧栏沿用完整刷新路径。
 
 Desktop/Web/PWA 继续共用现有 Worker + QuickJS WASM + React，不因 Android 新路线放宽 CSP 或改变 API。跨端应共享输入样例和可观察结果，覆盖来源、围栏、初值冲突、事务、过期事件及配额；平台控件外观可不同，图标、标签、状态语义与安全降级不能分叉。
 
@@ -592,7 +612,7 @@ Desktop/Web/PWA 继续共用现有 Worker + QuickJS WASM + React，不因 Androi
 
 - Redmi `22041211AC`，API 34、ARM64，通过现有无线 ADB 连接；单设备、合成数据、亮/暗各一轮。
 - 独立包名 `com.cloudgeek.spool.android.nativeverify`，无 `INTERNET` 权限，不覆盖正式或 `.dev` App，不读取登录、真实会话或 provider 数据，不调用模型/服务端。验证后已卸载，报告 `removed: true`。
-- [编译资源](../android/tools/iui-probe-compiler.ts)与[资源构建](../android/tools/build-iui-probe.mjs)直接复用生产 Lezer/Sucrase、树校验和导出的 guest 前导代码，不复制第二套 JSX 前缀规则。[隔离服务](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeService.java)通过[Java 引擎入口](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeEngine.java)与 [JNI 实现](../android/app/src/iuiProbe/cpp/iui-probe.c)执行原生 QuickJS；[Activity](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeActivity.java)仅实现 `Stack/Button/Input/Text` 的路径/类型增量映射，对应 `LinearLayout/Button/EditText/TextView`，不使用 WebView。本节原型记录对应共享白名单扩展至 17 个原语时的编译/guest 资源；本轮 `ALLOWED_COMPONENTS` 扩展至 21 个后，重新构建的资源会跟随识别新名称，但是否完成重建检查仍以 §10 本轮记录为准。这不改变验证 renderer 仅 4 种 View 的限制，不代表已支持或实测七种新增输入/选择原语的原生展示，Android 生产入口也仍只读。
+- [编译资源](../android/tools/iui-probe-compiler.ts)与[资源构建](../android/tools/build-iui-probe.mjs)直接复用生产 Lezer/Sucrase、树校验和导出的 guest 前导代码，不复制第二套 JSX 前缀规则。[隔离服务](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeService.java)通过[Java 引擎入口](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeEngine.java)与 [JNI 实现](../android/app/src/iuiProbe/cpp/iui-probe.c)执行原生 QuickJS；[Activity](../android/app/src/iuiProbe/java/com/cloudgeek/spool/android/NativeIUIProbeActivity.java)仅实现 `Stack/Button/Input/Text` 的路径/类型增量映射，对应 `LinearLayout/Button/EditText/TextView`，不使用 WebView。本节原型记录对应共享白名单扩展至 17 个原语时的编译/guest 资源；本轮 `ALLOWED_COMPONENTS` 扩展至 21 个后，重新构建的资源会跟随识别新名称，但是否完成重建检查仍以 §10 本轮记录为准。这不改变验证 renderer 仅 4 种 View 的限制，不代表已支持或实测七种新增输入/选择原语的原生展示；原型验证当时的 Android 生产入口仍只读，本轮正式实现另见 §9.7。
 - Bellard QuickJS `2026-06-04`，NDK `29.0.14206865`，arm64-v8a/API 26。[构建脚本](../android/tools/build-iui-probe-native.mjs)固定[官方源码归档](https://bellard.org/quickjs/quickjs-2026-06-04.tar.xz)及 SHA-256：`b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a`。该值是首次官方下载实测，用于后续一致性校验，不冒充独立签名认证。
 
 #### 场景与结果
@@ -635,27 +655,86 @@ sh android/tools/probe-devices.sh
 sh android/tools/run.sh bun android/tools/build-iui-probe.mjs
 sh android/tools/run.sh bun android/tools/build-iui-probe-native.mjs --host-check
 
-# 默认 nativeVerify 不包含 IUI；必须显式启用后才能运行设备原型。
+# 默认 nativeVerify 不包含旧 IUI probe；正式 iui-native 资源不受此开关控制。
 # 以下设备步骤会安装并在完成后卸载该独立包。
 sh android/gradlew --offline --no-daemon -PspoolIUIProbe=true :app:assembleNativeVerify
 sh android/tools/run.sh bun android/tools/device-iui-probe.mjs --serial DEVICE_SERIAL
 ```
 
-不传该属性或使用 `-PspoolIUIProbe=false` 时，普通 `nativeVerify` 保持原验证范围，不注册/执行原型资源和 QuickJS 构建任务；设备脚本会在安装前检查 APK 是否含原型组件，避免误装默认验证包。直接调用独立资源/JNI 脚本仍是显式执行，不受 Gradle 属性控制。
+以上开关和任务图结论记录的是旧 probe 接线。当前不传该属性或使用 `-PspoolIUIProbe=false` 时，`nativeVerify` 不注册/执行旧 `iui-probe` 资源和 JNI 任务；但各构建类型均从 `main` 获取本轮正式 `iui-native` 服务、资源及 JNI，不能把“默认排除 probe”解释为“默认不含正式 IUI”。设备脚本仍在安装前检查旧原型组件，避免误装默认验证包。直接调用独立资源/JNI 脚本是显式执行，不受 Gradle 属性控制。
 
 下载、解压、host JNI、Java class 及其他 scratch 均位于本次 wrapper 的自有临时目录并清理；标准工具缓存不迁移，普通构建输出留在现有 `build/`。诊断目录只保留最新有用集合，失败或安装拒绝不自动重试、换设备或绕过权限。
 
-### 9.7 正式接入步骤与验收门禁（尚未实施）
+### 9.7 正式实现、当前验证与剩余门禁（2026-12-25）
 
-1. **引擎与协议层**。抽离可复用引擎适配、可信状态和调度接口，建立 native/WASM 共用契约用例；补齐硬看门狗、资源错误归因、服务恢复、熔断、快照与声明初值预算，覆盖 guest 企图污染控制器/编译器和完整异常路径。
-2. **原生渲染与事件层**。按当前 21 原语契约实现受限 props、亮暗主题、窄屏、无障碍和图表文字等价信息，不把历史 14/17 原语的 Web 实测当作本轮四组件已验收；完整覆盖 Button/Select 离散事件、选择控件/NumberInput 的受控 JSON 与单次未确认离散事件/拒绝恢复、RadioGroup/CheckboxGroup 的 50 项及 Segmented 的 8 项有效唯一上限、CheckboxGroup 选中数限制、NumberInput 有限数值/空值/草稿提交、Slider 合并、Input/Textarea 草稿/IME/ack 与多行长度/高度、过期 handler 与树更新身份。无 handler 必须禁用，宿主三语缺省名称及键盘语义须与共享 Web/Desktop/PWA 一致；Segmented 不是 Tabs，不引入隐藏执行子树，不能把原型默认控件外观直接作为成品。
-3. **入口与生命周期**。先完善模型来源和稳定逻辑答案，再接普通聊天的实时/历史与停止/失败降级；随后按同一协议接 Wiki Read、Wiki 提问窗和 Markdown Preview。验证 RecyclerView 回收、窗口开关、身份/版本切换、旋转/后台及权限失效，保持普通 Markdown 不启动引擎、复制/证据导航不变。
-4. **容量与真实设备验收**。覆盖全部原语、多块活跃与候选峰值、总内存/编译成本、连续逐 token 更新和热交互延迟分位数；补真实模型/SSE 端到端、系统中日文输入法、最低 API/发布 ABI/16 KiB page-size 及不同厂商设备。当前单机、单块、合成流不能替代这些门禁。
-5. **发布与降级**。在明确生产预算、引擎来源/许可证/升级方式并通过安全与平台检查后再纳入正式构建；服务不可用、运行环境不支持或预算超限时保留可复制源码和明确原因，不退回宿主进程执行，不自动加载 WebView 绕过原生门禁。
+**代码实现与本轮自动化已完成；发布就绪门禁未关闭。** 正式构建已接入原生运行时，不再沿用旧 probe 的简化控制器。实现入口为 [JNI 引擎](../android/app/src/main/cpp/iui-engine.c)、[可信适配器](../android/tools/iui-native-runtime.ts)、[宿主](../android/app/src/main/java/com/cloudgeek/spool/android/NativeIUIHost.java)、[隔离服务](../android/app/src/main/java/com/cloudgeek/spool/android/NativeIUIService.java)及[原生渲染器](../android/app/src/main/java/com/cloudgeek/spool/android/NativeIUIRenderer.java)。
+
+#### 已实现与自动化覆盖
+
+- [x] **引擎与可信协议**：直接复用完整 `IntelligentUISandboxCore`，泛型窄引擎接口适配 JNI；状态/defaults/依赖/事务位于 guest 外。独立候选校验成功后原子交换；回调异常整批拒绝，成功事件先 commit，后续重绘失败不回滚。guest 无 Java/网络/文件/模块/定时器/宿主 bridge，Promise/thenable 回调不执行异步 jobs。
+- [x] **宿主与服务**：全应用共享 Broker、独立 Owner scope、串行队列、100ms 流式节流、分帧/双侧校验、分阶段硬看门狗、快照/LRU、熔断及重建上限。终止不依赖执行线程；独立死亡观察跨 transport 关闭保持，旧进程未确认死亡时不重绑。受控传输验证终止、迟到死亡、超时、恢复已确认快照、丢弃未确认事件及多 Owner 隔离；这不是设备实杀验收。
+- [x] **21 原语**：白名单 Java View、受限 props、亮暗主题、路径/类型增量复用、表格及图表完整文字等价信息。无 handler/disabled 禁止派发；单次未确认离散事件、连续控件最新草稿、拒绝恢复、过期身份和迟到 ack 均有回归。覆盖选项唯一性/50 与 8 项上限、CheckboxGroup 顺序及选择上限、NumberInput 数值/空值/Enter/失焦/Escape/步长/草稿、Input/Textarea 组字和长度/高度、三语默认名称及键盘语义；Segmented 不是 Tabs。Select 等待确认时保留触发器焦点，同时阻止重复派发并暴露不可操作语义。
+- [x] **四类正式入口**：普通聊天实时/历史、Wiki Read、Wiki 提问窗、Markdown 文件 Preview。来源矩阵、空白分片、顶层围栏/原文位置、稳定序号、closed running→completed、停止/失败/截断降级、窗口/身份/版本/后台清理与源码切换均有针对性回归。普通 Markdown 不启动引擎，复制与证据使用原文；新文件加载时立即撤销旧文件交互。
+- [x] **构建与实际 APK**：Debug 与 R8 Release 构建通过，`lintVitalRelease` 通过。[检查器](../android/tools/check-iui-native-package.mjs)直接读取两份最终 APK，确认服务 `exported=false`、`isolatedProcess=true`、`:iui_native`；实际 DEX 的 7 个 JNI 定义/完整签名及 `Sink.emit(String)` 实现名保留；AArch64 JNI 动态导出、16 KiB LOAD、与 Gradle strip 输出一致；正式 runtime、QuickJS 来源/许可证和 11 个 bundle 依赖许可证随包；不含旧 probe。此结论不等于完整 lint 或安全审计。
+
+#### 本轮实际结果
+
+| 检查 | 结果与范围 |
+| :--- | :--- |
+| Android 受影响回归 | **23 个测试类、380 次测试执行通过**，无失败/错误/跳过；包括宿主 26、服务 14、渲染器 24、准入 10、文档入口 9、块生命周期 4，以及聊天/历史/Wiki/文件既有回归。最终表格绘制修正后，渲染器 24 项再跑通过，不重复累加为新覆盖 |
+| 正式主机 JNI 契约 | `-Xcheck:jni` 下 **89 项断言通过**：真实生产核心/转译器、全部 21 原语、来源无关的引擎能力边界、Unicode、前缀/最终错误、过期 handler、状态冲突、回调同步/Promise/thenable 拒绝及事务、重绘失败保留已提交值、重入死循环中断和有界恢复。包含 40 次不同源码更新的句柄释放回归，不代表 89 个独立功能 |
+| 共享 Web 核心 | sandbox、transactions、stream-prefix、streaming、sandbox-recovery、choice、forms 共 **7 文件 120 项通过**；Web TypeScript 与 Android TS 适配器 strict 类型检查通过；未重复执行浏览器全矩阵 |
+| 工具与生成资源 | APK 检查器/共享翻译 helper 共 **6 项通过**；三语目录检查通过，**173 个共享生成资产一致**，差异格式检查通过 |
+| 原生合成视觉 | Robolectric native graphics，亮/暗 × 320/390px，4 张全原语截图均已查看；表格数值列、窄屏布局及图表文字等价信息可见。不是设备截图，也不是完整聊天来源外框的视觉验收 |
+
+最新合成截图与两份 APK 报告保留在 `build/artifacts/android-native/intelligent-ui/`（`components-{light,dark}-{320,390}.png`、`package-{debug,release}.json`），不包含真实会话。原生与 Web 的饼图分类配色当前仍不同；原生具备亮暗主题、CVD 检查及常驻名称/数值/占比，不靠颜色单独传意，亮主题部分色块对比度警告由分隔与完整文字补充，跨端配色统一仍是视觉差异项。
+
+#### 尚未完成的门禁
+
+- [ ] **正式 App 真机链路**：四入口真实来源/逐步传输、真实隔离 UID/权限、800ms 硬终止及旧 PID 死亡后重建、健康块已确认快照恢复。§9.6 的旧四组件原型不能替代。
+- [ ] **系统交互与生命周期**：人工中日文系统输入法候选、读屏器、完整 Activity 旋转/后台恢复及窗口切换走查。自动组字/可见性测试不替代系统人工检查。
+- [ ] **容量与性能**：12 活跃块和候选峰值下的编译器/JNI/Binder/View 总内存、冷启动及热更新端到端分位数、连续真实流式与内存压力。
+- [ ] **发布设备与安全**：最低 API 真机、16 KiB page-size 设备、不同厂商设备与发布引擎的完整安全检查；本轮未运行完整 lint、全仓测试或 race 套件。
+
+上述首次实现验收没有安装或覆盖设备 App，也没有读取真实账户/会话；后续滚动补验单独记录如下。环境不支持、服务不可用或预算超限时保留可复制源码和明确原因，不回宿主进程执行、不自动加载 WebView。Desktop/Web/PWA 只调整共享核心的引擎类型接口及可选 native 截止时间桥，继续使用原 Worker/QuickJS WASM，未新增 API 字段或放宽 CSP。
+
+#### Android 滚动补验（2026-12-25）
+
+- [x] 修复离屏卸载后退回整段源码测量的问题。新增回归在修复前观察到同一块由 91px 膨胀到 7012px；修复后覆盖 cached detach/attach、新 holder 重绑的首帧与异步 render 完成帧、阅读锚点、scope/block/正文/宽度隔离，以及隐藏源码不启动高亮。块生命周期、普通代码块、文档入口、Recycler 历史及 Activity 历史共 **5 类 96 次测试执行通过**，Debug 构建和实际 APK 检查通过。
+- [x] 经用户允许，在当前前台 Debug 会话执行无正文性能探针，并覆盖安装修复包，保留应用数据。Redmi API 34，同一 28 行/69 分片页面，从第 17 行开始、2 次预热、4 次交替滚动、每次间隔 3s：修改前卡顿帧 8.17%、p95 34ms、p99 101ms；修改后两轮分别为 4.68%/4.20%、p95 25/23ms、p99 42/44ms。停滚后 4 次约 1s 间隔采样的首行及 top offset 均保持 17/0，实际屏幕已查看。指标为进程级 `gfxinfo` 短测，不是触摸端到端延迟、全部回跳场景证明或发布性能承诺；重启后首次尝试因预热中行数变化中止，不计入有效对比。
+- [x] 第二轮定位剩余卡顿。第一轮修复包在相同起点、预热和间隔下交替滚动 **6 次**，无追踪基线为 70/1610 卡顿帧（4.35%）、p95 21ms、p99 36ms。Recycler 绑定次数未增加，进程内 `NativeTextView.textSets` 增加 1088 次。另一次 2ms 间隔的 ART 主线程采样显示隐藏侧栏预布局和 IUI 原生控件重建是热点；带追踪样本不用于帧率对照。
+- [x] 第二轮将隐藏侧栏预布局延后到列表空闲，复用原行中的小型控件树，避免重复设置文本、背景和布局参数。合成卡片连续 6 次重挂，标题保留同一文本布局，`NativeTextView.contentSets` 增量为 0；另覆盖新旧 handler、迟到 IME 消息、缓存上限、列表隐藏、重挂失败及正文和身份变化。**8 类 171 次测试执行通过**，亮暗两种主题 × 320/390px 的四份合成截图与改前逐文件一致，Debug 构建和实际 APK 检查通过。
+- [x] 第二轮修复包经用户授权覆盖安装，设备 APK 摘要与已核验的 Debug 包一致。用户重新打开目标会话后，按上述 **6 次**交替滚动条件做了两轮无追踪复测：卡顿帧 57/1665（3.42%）、69/1663（4.15%），合计 126/3328（3.79%）；`textSets` 分别增加 270、279 次，比基线减少约 75%。但 p95 为 23/24ms、p99 为 38/40ms，均高于基线，不能据此认定慢帧问题已解决。两轮首行和顶部偏移的采样路径都与基线一致，在 17/0 与 15/−53 之间往返，最终停滚后约 1s 间隔的 4 次采样均为 17/0。
+- [x] 第三轮定位仍使用第二轮安装包。相同起点和预热下，分段读取 4 次交替滚动及间隔内的 `framestats`，按 `IntendedVsync` 去重后共 1111 帧，18 帧耗时 ≥25ms，其中 11 帧最长阶段为 `IntendedVsync` 到 `HandleInputStart`；最慢一帧 75.2ms，其中该段 41.1ms，布局阶段 16.9ms。该段可能含调度及前序帧影响，25ms 是诊断阈值，不等同于系统卡顿帧口径。独立的 2ms ART 采样中，隐藏侧栏预布局仍为应用侧首要热点，不能据此将某一慢帧归因于特定方法。
+- [x] 第三轮本地验证：修复前，仍挂在父视图中的 IUI 块刚离开视口就触发父布局，列表外会话标题变化也会重建已预布局的项目行。修复后覆盖快速往返不重排、慢重挂提示可见、冲突提示消失后恢复真实高度，以及侧栏原行复用、排序、最新菜单、身份和权限变化。IUI、历史、导航及通知等 **12 类 249 次执行全部通过**，4 张合成截图与上轮一致。另加 `MainActivityConnectionTest` 后共 315 次执行、311 次通过；退出登录后页脚及删除服务器按钮两项在 API 26/35 均失败，使用滚动优化前的代码对照复现相同 4 次失败。Debug 构建及实际 APK 检查通过。
+- [x] 第三轮经授权覆盖安装，保留数据，设备 APK 摘要与已核验的 Debug 包一致。同一页面按上述 **6 次**交替滚动条件做两轮无追踪复测：卡顿帧 46/1646（2.79%）、45/1653（2.72%），合计 91/3299（2.76%），较第二轮的 3.79% 下降 1.03 个百分点；p95 为 20/18ms，p99 为 34/30ms。`textSets` 分别增加 62、61 次，合计比第二轮减少 77.6%。两轮首行和顶部偏移路径都与上轮一致，停滚后每轮 4 次采样均为 17/0，未观察到回跳。仍存在慢帧，短测不覆盖所有手势或页面。无正文汇总见 `build/artifacts/android-iui-scroll/fling-third.json`。
+- 仅保留无正文的最新对照报告于 `build/artifacts/android-iui-scroll/`；真实会话截图位于自有临时 run，查看后清理。此修复针对 Android 原生测量/Recycler 生命周期，Desktop/Web/PWA 无对应改动；不改变来源准入、配额、离屏 guest 释放或旧 handler 拒绝。上方容量、系统交互和发布设备门禁仍未关闭。
+
+#### 后续评估：ACP 重叠历史页的来源保留
+
+- [ ] 对齐并验证 ACP 旧页重叠的归并语义。当前 [Web `reconcileTurns`](../web/src/chat-state.ts) 仅对非旧页的 `acp-spool` 快照启用权威替换；[Android `mergeTurnsTracked`](../android/app/src/main/java/com/cloudgeek/spool/android/NativeChatState.java) 未排除 `older`。若旧页与已加载回合重叠、同一正文的新片段缺少 `text_origin`，Android 的直接替换可能丢失先前确认的来源，而 Web 普通归并可以保留。该差异来自静态代码对照，尚未补充生产路径复现或确认实际 ACP 影响；后续需覆盖旧页重叠、来源缺失/冲突、正文缩短/重写以及实时权威替换，不得将未知来源默认视为 `model`。此项独立于 Codex 原生历史的不渲染排查，本轮仅记录，不修改 ACP 行为。
+
+#### 无设备复现
+
+从仓库根目录执行，先按 Android 构建指南准备既有 AAR/依赖；需要 Bun、JDK、SDK 与固定 NDK。原生构建仍需下载并校验固定 QuickJS 归档，不因 Gradle `--offline` 变为离线。
+
+```sh
+export PATH="$HOME/.bun/bin:$PATH"
+sh android/gradlew :app:assembleDebug :app:assembleRelease
+sh android/tools/run.sh bun android/tools/build-iui-native-library.mjs --host-check
+sh android/gradlew :app:testDebugUnitTest --tests '*NativeIUI*Test'
+make test-tools TOOLS_TESTS='android/tools/check-iui-native-package.test.mjs android/tools/shared-ui-text.test.mjs'
+sh android/tools/run.sh bun android/tools/check-iui-native-package.mjs --variant debug
+sh android/tools/run.sh bun android/tools/check-iui-native-package.mjs --variant release
+```
+
+上面的 IUI 定向测试只复现新增组件组，不冒充完整 380 项受影响回归；主机 JNI 和 APK 检查也不启动 Android 隔离进程。所有 scratch 仍由仓库 wrapper 管理，复用标准工具缓存。
 
 ---
 
 ## 10. 分阶段计划与验收
+
+本节保留各阶段当轮的历史检查范围；其中 Android“只读”或“仅四种 probe View”描述不回写为后续结果。当前正式原生实现与未关闭门禁以 §9.7 及 Phase 3 的独立条目为准。
 
 > 进度说明：下方 `[x]` 表示已实现且已通过对应自动化/浏览器验证；未勾选 `[ ]` 中标明「部分完成」的条目表示核心实现与单测已落地，括号内列出了剩余待补的专项/人工/多平台验收项。
 
@@ -733,7 +812,8 @@ sh android/tools/run.sh bun android/tools/device-iui-probe.mjs --serial DEVICE_S
 - [x] 向 Wiki 提问窗开放模型答案的 UI 渲染。复用 `turnPresentation` 选择逻辑答案，合并同消息分片，保留输入/附件顺序；正文流式到完成保持状态。commentary、旧引导/continuation 答复、本地命令、未知/混合来源、截断及停止/失败保持只读。关闭/隐藏窗口、切换宿主/账户/项目/会话、访问失效时撤销对应 scope；见[消息边界测试](../web/test/wiki-question-messages.test.mjs)和[真实提问窗浏览器验收](../web/test/intelligent-ui-wiki-question.browser.test.mjs)。生产 HTTP Wiki 短流程额外验证答案点击提交与文档同名 key 不串状态。
 - [x] 侧栏 Markdown Preview 支持 UI 渲染，明确文档来源，默认 Source 不执行。按完整身份与正文隔离，Source/Preview 和同内容刷新保值；隐藏、关闭、切换 Git/Web、工作区未就绪和卸载清理，不影响同页聊天。普通 Markdown 不启动 Worker，恶意/错误代码安全降级，HTML/PDF/Office 原策略不变；见[生产侧栏浏览器验收](../web/test/file-sidebar-intelligent-ui.browser.test.mjs)。
 - [x] Android 原生渲染关键链路的独立可行性原型验证：原生 QuickJS/JNI、隔离服务、有效前缀、原生 View 增量更新及故障重绑定；见 §9.6。此项只验原型，不代表生产接入。
-- [ ] Android 原生渲染正式接入：按 §9.7 完成可信状态/事务与硬看门狗、全部原语和输入确认、正式入口、容量与多设备验收；聊天、Wiki、提问窗及文件预览当前继续源码只读。原单 WebView `/intelligent-ui-preview` 调整为可选备选方案，不是本路线前置。
+- [x] Android 原生渲染正式代码与自动化：完整可信核心、隔离服务、宿主硬看门狗与恢复、21 原语 View 及聊天/Wiki/提问窗/文件 Preview；380 次受影响测试执行、89 项真实主机 JNI 断言、共享 Web 核心 120 项及最终 Debug/R8 Release APK 检查通过，详见 §9.7。这里只关闭实现与本轮自动化项，不代表设备或安全验收。
+- [ ] Android 发布就绪：正式 App 真实设备硬终止/快照恢复、中日文系统 IME、读屏器、总峰值内存/性能及多设备门禁仍未完成，不将历史四组件原型或受控传输测试算作发布就绪。原单 WebView `/intelligent-ui-preview` 仅为可选备选，不用来绕过原生门禁。
 - [ ] （可选）共享会话多人状态同步（SQLite 按 `scope_id + key` 存储 + 现有 WebSocket 广播）
 
 **Phase 3 本轮补验（2026-12-25）**。问答消息/窗口、共享答复边界、投递、完整 Wiki、Markdown 和文件预览相关的 14 个精确 Web 文件共 114 项通过；最终小改后问答 3 个文件的 13 项再次通过，不重复计数。Web TypeScript、两个新增浏览器夹具的严格类型检查、最终生产构建、`internal/workspace` 全包普通测试和 vet 通过。重新构建后的 `TestDSHWikiRecoveryBrowser|TestIntelligentUIBrowser|TestIntelligentUILifecycleBrowser` 三条生产 Chrome 流程通过 `-race`，最终构建后 Wiki HTTP 短流程再次通过 `-race`，验证文档与答案使用同名 key 时各自提交、互不串值。

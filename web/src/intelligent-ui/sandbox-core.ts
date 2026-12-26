@@ -1,9 +1,41 @@
-import type {
-  QuickJSContext,
-  QuickJSHandle,
-  QuickJSRuntime,
-  QuickJSWASMModule,
-} from "quickjs-emscripten-core";
+// WASM 与 Android JNI 只实现这些引擎操作；可信状态和事务不进入 guest。
+export interface SandboxHandle { dispose(): void }
+export type SandboxResult<H extends SandboxHandle = SandboxHandle> = { value: H; error?: undefined } | { error: H; value?: undefined };
+export interface SandboxContext<H extends SandboxHandle = SandboxHandle> {
+  undefined: H;
+  true: H;
+  null: H;
+  newString(value: string): H;
+  newNumber(value: number): H;
+  newFunction(name: string, fn: (...args: H[]) => H): H;
+  evalCode(code: string, filename?: string): SandboxResult<H>;
+  callFunction(fn: H, self: H, args: H[]): SandboxResult<H>;
+  getProp(value: H, key: string): H;
+  typeof(value: H): string;
+  getString(value: H): string;
+  getNumber(value: H): number;
+  eq(left: H, right: H): boolean;
+  getPromiseState(value: H):
+    | { type: "fulfilled"; notAPromise: true }
+    | { type: "fulfilled"; notAPromise?: false; value: H }
+    | { type: "rejected"; error: H }
+    | { type: "pending" };
+  dispose(): void;
+}
+export interface SandboxRuntime<H extends SandboxHandle = SandboxHandle> {
+  setMemoryLimit(bytes: number): void;
+  setMaxStackSize(bytes: number): void;
+  setInterruptHandler(handler: () => boolean): void;
+  /** 原生引擎使用单调时钟执行同一个阶段截止时间。 */
+  setDeadline?(deadline: number): void;
+  newContext(): SandboxContext<H>;
+  dispose(): void;
+}
+export interface SandboxEngine<H extends SandboxHandle = SandboxHandle> { newRuntime(): SandboxRuntime<H> }
+function resultValue<H extends SandboxHandle>(result: SandboxResult<H>): H {
+  if (result.value === undefined) throw new Error("Sandbox result has no value");
+  return result.value;
+}
 import {
   ALLOWED_COMPONENTS,
   HANDLER_MARKER,
@@ -30,7 +62,7 @@ type ScopeState = {
   valuesRevision: number;
 };
 
-type BlockRecord = {
+type BlockRecord<H extends SandboxHandle> = {
   scopeId: string;
   blockId: string;
   instanceId: string;
@@ -38,12 +70,12 @@ type BlockRecord = {
   acceptedHead: string;
   candidateId: number;
   revision?: number;
-  runtime: QuickJSRuntime;
-  ctx: QuickJSContext;
-  mountFactoryFn: QuickJSHandle | null;
-  renderComponentFn: QuickJSHandle | null;
-  dispatchEventFn: QuickJSHandle | null;
-  classifyErrorFn: QuickJSHandle | null;
+  runtime: SandboxRuntime<H>;
+  ctx: SandboxContext<H>;
+  mountFactoryFn: H | null;
+  renderComponentFn: H | null;
+  dispatchEventFn: H | null;
+  classifyErrorFn: H | null;
   resourceError: ResourceLimitError | null;
   deps: Set<string>;
   renderGeneration: number;
@@ -60,9 +92,9 @@ function truncateErrorText(text: string): string {
     : text;
 }
 
-function requireStringHandle(
-  ctx: QuickJSContext,
-  handle: QuickJSHandle | undefined,
+function requireStringHandle<H extends SandboxHandle>(
+  ctx: SandboxContext<H>,
+  handle: H | undefined,
   label: string,
 ): string {
   if (!handle || ctx.typeof(handle) !== "string") {
@@ -305,11 +337,11 @@ export const GUEST_PRELUDE = `
 })
 `;
 
-export class IntelligentUISandboxCore {
-  private readonly QuickJS: QuickJSWASMModule;
+export class IntelligentUISandboxCore<H extends SandboxHandle = SandboxHandle> {
+  private readonly QuickJS: SandboxEngine<H>;
   private readonly emit: (response: WorkerResponse) => void;
   private readonly scopes = new Map<string, ScopeState>();
-  private readonly blocks = new Map<string, BlockRecord>();
+  private readonly blocks = new Map<string, BlockRecord<H>>();
   private candidateSeq = 0;
   // 每块仅保留最近候选的失败及转译结果，避免流式半截尾巴重复创建 runtime。
   private readonly attempts = new Map<
@@ -331,14 +363,14 @@ export class IntelligentUISandboxCore {
   >();
 
   // Transient execution context active during a single synchronous QuickJS call
-  private activeBlock: BlockRecord | null = null;
+  private activeBlock: BlockRecord<H> | null = null;
   private activePhase: ExecutionPhase | null = null;
   private stagedWrites: Map<string, JsonValue> | null = null;
   private stagedDefaults: Map<string, JsonValue> | null = null;
   private defaultConflicts: Set<string> | null = null;
 
   constructor(
-    QuickJS: QuickJSWASMModule,
+    QuickJS: SandboxEngine<H>,
     emit: (response: WorkerResponse) => void,
   ) {
     this.QuickJS = QuickJS;
@@ -404,7 +436,7 @@ export class IntelligentUISandboxCore {
   }
 
   private checkScopeBudget(
-    record: BlockRecord,
+    record: BlockRecord<H>,
     values: Map<string, JsonValue>,
     defaults: Map<string, JsonValue>,
   ): void {
@@ -471,7 +503,7 @@ export class IntelligentUISandboxCore {
     return false;
   }
 
-  private disposeBlockRecord(record: BlockRecord): void {
+  private disposeBlockRecord(record: BlockRecord<H>): void {
     for (const handle of [
       record.mountFactoryFn,
       record.renderComponentFn,
@@ -502,12 +534,12 @@ export class IntelligentUISandboxCore {
     }
   }
 
-  private failResource(record: BlockRecord, message: string): never {
+  private failResource(record: BlockRecord<H>, message: string): never {
     record.resourceError ??= new ResourceLimitError(message);
     throw record.resourceError;
   }
 
-  private removeFaultedBlock(record: BlockRecord): void {
+  private removeFaultedBlock(record: BlockRecord<H>): void {
     const key = blockMapKey(record.scopeId, record.blockId);
     if (this.blocks.get(key) === record) this.blocks.delete(key);
     this.attempts.delete(key);
@@ -515,7 +547,7 @@ export class IntelligentUISandboxCore {
     this.disposeBlockRecord(record);
   }
 
-  private quickJSError(record: BlockRecord, handle: QuickJSHandle): Error {
+  private quickJSError(record: BlockRecord<H>, handle: H): Error {
     if (record.resourceError) return record.resourceError;
     // 仅给受信错误检查预留少量内存，不把额外预算交给组件执行。
     record.runtime.setMemoryLimit(QUOTAS.QUICKJS_MEMORY_BYTES + 64 * 1024);
@@ -527,14 +559,14 @@ export class IntelligentUISandboxCore {
           [handle],
         );
         try {
-          if (!result.error && record.ctx.eq(result.value, record.ctx.true)) {
+          if (result.error === undefined && record.ctx.eq(resultValue(result), record.ctx.true)) {
             record.resourceError = new ResourceLimitError(
               this.formatQuickJSError(record, handle),
             );
             return record.resourceError;
           }
         } finally {
-          (result.error ?? result.value)?.dispose();
+          (result.error ?? resultValue(result))?.dispose();
         }
       }
       const message = this.formatQuickJSError(record, handle);
@@ -549,12 +581,12 @@ export class IntelligentUISandboxCore {
     blockId: string,
     instanceId: string,
     source: string,
-  ): BlockRecord {
+  ): BlockRecord<H> {
     const runtime = this.QuickJS.newRuntime();
     runtime.setMemoryLimit(QUOTAS.QUICKJS_MEMORY_BYTES);
     runtime.setMaxStackSize(QUOTAS.QUICKJS_STACK_BYTES);
 
-    const record: BlockRecord = {
+    const record: BlockRecord<H> = {
       scopeId,
       blockId,
       instanceId,
@@ -573,6 +605,12 @@ export class IntelligentUISandboxCore {
       deadline: Number.POSITIVE_INFINITY,
     };
 
+    // 同步原生阶段截止时间；WASM 继续使用现有中断回调。
+    let deadline = record.deadline;
+    Object.defineProperty(record, "deadline", {
+      get: () => deadline,
+      set: (value: number) => { deadline = value; runtime.setDeadline?.(value); },
+    });
     runtime.setInterruptHandler(() => {
       if (Date.now() <= record.deadline) return false;
       record.resourceError ??= new ResourceLimitError(
@@ -700,7 +738,7 @@ export class IntelligentUISandboxCore {
       record.deadline = Date.now() + QUOTAS.SOFT_INTERRUPT_MS;
       const preludeResult = ctx.evalCode(GUEST_PRELUDE, "prelude.js");
       record.deadline = Number.POSITIVE_INFINITY;
-      if (preludeResult.error) {
+      if (preludeResult.error !== undefined) {
         let msg: string;
         try {
           msg = this.formatQuickJSError(record, preludeResult.error);
@@ -710,7 +748,7 @@ export class IntelligentUISandboxCore {
         throw new Error(`Sandbox prelude failed: ${msg}`);
       }
 
-      const initFn = preludeResult.value;
+      const initFn = resultValue(preludeResult);
       try {
         record.deadline = Date.now() + QUOTAS.SOFT_INTERRUPT_MS;
         const candidateHandle = ctx.newNumber(record.candidateId);
@@ -726,7 +764,7 @@ export class IntelligentUISandboxCore {
           candidateHandle.dispose();
         }
         record.deadline = Number.POSITIVE_INFINITY;
-        if (apiRes.error) {
+        if (apiRes.error !== undefined) {
           let msg: string;
           try {
             msg = this.formatQuickJSError(record, apiRes.error);
@@ -735,7 +773,7 @@ export class IntelligentUISandboxCore {
           }
           throw new Error(`Sandbox prelude init failed: ${msg}`);
         }
-        const apiObj = apiRes.value;
+        const apiObj = resultValue(apiRes);
         try {
           record.mountFactoryFn = ctx.getProp(apiObj, "mountFactory");
           record.renderComponentFn = ctx.getProp(apiObj, "renderComponent");
@@ -766,8 +804,8 @@ export class IntelligentUISandboxCore {
    * without ever calling unbounded recursive `ctx.dump()` on guest objects.
    */
   private formatQuickJSError(
-    record: BlockRecord,
-    errHandle: QuickJSHandle,
+    record: BlockRecord<H>,
+    errHandle: H,
   ): string {
     const ctx = record.ctx;
     const prevDeadline = record.deadline;
@@ -793,7 +831,7 @@ export class IntelligentUISandboxCore {
         }
         let name = "";
         let message = "";
-        let nameHandle: QuickJSHandle | null = null;
+        let nameHandle: H | null = null;
         try {
           nameHandle = ctx.getProp(errHandle, "name");
           if (ctx.typeof(nameHandle) === "string") {
@@ -804,7 +842,7 @@ export class IntelligentUISandboxCore {
         } finally {
           nameHandle?.dispose();
         }
-        let msgHandle: QuickJSHandle | null = null;
+        let msgHandle: H | null = null;
         try {
           msgHandle = ctx.getProp(errHandle, "message");
           if (ctx.typeof(msgHandle) === "string") {
@@ -828,7 +866,7 @@ export class IntelligentUISandboxCore {
 
   private runWithPhase<T>(
     requestId: number,
-    record: BlockRecord,
+    record: BlockRecord<H>,
     phase: ExecutionPhase,
     fn: () => T,
   ): T {
@@ -950,8 +988,14 @@ export class IntelligentUISandboxCore {
     }
     if (existing?.source === prefix.source) {
       existing.acceptedHead = prefix.head;
-      existing.revision = revision;
-      waiting();
+      if (pending) {
+        // 未确认的新修订只复用旧候选，事件仍归属于最近已渲染的修订。
+        waiting();
+      } else {
+        // 仅关闭围栏也要确认最终修订；无需重复编译，但必须刷新树和处理器。
+        existing.revision = revision;
+        this.renderBlock(requestId, existing);
+      }
       return;
     }
 
@@ -1000,7 +1044,7 @@ export class IntelligentUISandboxCore {
       phase: "compile",
     });
 
-    let record: BlockRecord | null = null;
+    let record: BlockRecord<H> | null = null;
     let compileError: Error | null = null;
 
     try {
@@ -1033,28 +1077,28 @@ export class IntelligentUISandboxCore {
             transpiled.code,
             `block-${blockId}.js`,
           );
-          if (factoryRes.error) {
+          if (factoryRes.error !== undefined) {
             try {
               compileError = this.quickJSError(record, factoryRes.error);
             } finally {
               factoryRes.error.dispose();
             }
           } else {
-            const factoryHandle = factoryRes.value;
+            const factoryHandle = resultValue(factoryRes);
             try {
               const mountRes = ctx.callFunction(
                 record.mountFactoryFn!,
                 ctx.undefined,
                 [factoryHandle],
               );
-              if (mountRes.error) {
+              if (mountRes.error !== undefined) {
                 try {
                   compileError = this.quickJSError(record, mountRes.error);
                 } finally {
                   mountRes.error.dispose();
                 }
               } else {
-                mountRes.value.dispose();
+                resultValue(mountRes).dispose();
               }
             } finally {
               factoryHandle.dispose();
@@ -1119,7 +1163,7 @@ export class IntelligentUISandboxCore {
     }
   }
 
-  private prepareRender(requestId: number, record: BlockRecord) {
+  private prepareRender(requestId: number, record: BlockRecord<H>) {
     record.deps.clear();
     record.renderGeneration++;
     const staged = new Map<string, JsonValue>();
@@ -1136,7 +1180,7 @@ export class IntelligentUISandboxCore {
           ctx.undefined,
           [],
         );
-        if (res.error) {
+        if (res.error !== undefined) {
           try {
             throw this.quickJSError(record, res.error);
           } finally {
@@ -1144,9 +1188,9 @@ export class IntelligentUISandboxCore {
           }
         }
         try {
-          return requireStringHandle(ctx, res.value, "Rendered UI tree");
+          return requireStringHandle(ctx, resultValue(res), "Rendered UI tree");
         } finally {
-          res.value.dispose();
+          resultValue(res).dispose();
         }
       });
       const validated = validateTree(JSON.parse(rawJson));
@@ -1164,7 +1208,7 @@ export class IntelligentUISandboxCore {
 
   private renderBlock(
     requestId: number,
-    record: BlockRecord,
+    record: BlockRecord<H>,
     ackSeq?: number,
   ): void {
     const scope = this.getOrCreateScope(record.scopeId);
@@ -1298,7 +1342,7 @@ export class IntelligentUISandboxCore {
           handlerIdHandle.dispose();
           argsJsonHandle.dispose();
         }
-        if (res.error) {
+        if (res.error !== undefined) {
           try {
             throw this.quickJSError(record, res.error);
           } finally {
@@ -1307,7 +1351,7 @@ export class IntelligentUISandboxCore {
         }
         try {
           // 不信任可被 guest 修改的 Promise.prototype.then；直接检查 QuickJS 内部品牌。
-          const promise = ctx.getPromiseState(res.value);
+          const promise = ctx.getPromiseState(resultValue(res));
           if (promise.type === "rejected") promise.error.dispose();
           if (promise.type === "fulfilled" && !promise.notAPromise)
             promise.value.dispose();
@@ -1315,7 +1359,7 @@ export class IntelligentUISandboxCore {
             throw new Error("Async event handlers are not supported");
           }
         } finally {
-          res.value.dispose();
+          resultValue(res).dispose();
         }
       });
     } catch (err) {

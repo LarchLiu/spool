@@ -9,7 +9,7 @@ import org.commonmark.ext.gfm.tables.TableCell;
 import org.commonmark.ext.gfm.tables.TableBlock;
 import org.commonmark.ext.task.list.items.TaskListItemMarker;
 
-/** Immutable block results; retaining a block also retains its selectable document and identity. */
+/** 解析结果保留可选择文档与稳定身份；交互高度缓存仅由主线程更新。 */
 final class NativeMarkdownBlocks {
     /** Keep resolved references and only this block's source for the native renderer. */
     static final class NativeBlock extends org.commonmark.node.CustomBlock {
@@ -50,7 +50,14 @@ final class NativeMarkdownBlocks {
         final String key;
         final Node node;
         final Spanned text;
-        Block(long id, String key, Node node, Spanned text) { this.id = id; this.key = key; this.node = node; this.text = text; }
+        final int iuiIndex;
+        final String iuiFence;
+        final NativeCodeBlock.Measurement iuiMeasurement;
+        Block(long id, String key, Node node, Spanned text) { this(id, key, node, text, -1, "invalid"); }
+        Block(long id, String key, Node node, Spanned text, int iuiIndex, String iuiFence) {
+            this.id = id; this.key = key; this.node = node; this.text = text; this.iuiIndex = iuiIndex; this.iuiFence = iuiFence;
+            iuiMeasurement = iuiIndex < 0 ? null : new NativeCodeBlock.Measurement();
+        }
     }
     static String key(Node node, String source) {
         StringBuilder result = new StringBuilder();

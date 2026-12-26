@@ -31,7 +31,11 @@ final class NativeFilePreview extends LinearLayout {
     private final Consumer<String> external;
     private JSONObject file;
     private NativeFileTarget target;
-    private boolean rendered;
+    private boolean rendered, windowSuspended, ancestorSuspended;
+    private final NativeIUIContext.Owner intelligentUI;
+    private String hostIdentity = "", documentIdentity = "", fileIdentity = "";
+    private NativeIUIContext documentContext;
+    private String renderedTextIdentity;
     private String imageScope = "";
     String workspacePath = "";
 
@@ -46,6 +50,7 @@ final class NativeFilePreview extends LinearLayout {
     NativeFilePreview(NativeUi ui, String project, String chat, NativeImages images, NativePdfPreview.Factory pdfFactory, Consumer<NativeFileTarget> open, Consumer<String> external, Consumer<JSONObject> save, Runnable clear) {
         super(ui.context);
         this.ui = ui; this.project = project; this.chat = chat; this.images = images; this.pdfFactory = pdfFactory; this.open = open; this.external = external;
+        intelligentUI = new NativeIUIContext.Owner(ui.context);
         setOrientation(VERTICAL);
         setContentDescription(ui.t("File preview"));
         header = ui.row();
@@ -62,7 +67,7 @@ final class NativeFilePreview extends LinearLayout {
         LayoutParams sizeParams = new LayoutParams(-2, -2); sizeParams.setMarginStart(ui.dp(6)); sizeParams.setMarginEnd(ui.dp(6)); header.addView(size, sizeParams);
         download = ui.icon("download", 14, ui.t("Download file"), () -> { if (file != null) save.accept(file); });
         refresh = ui.icon("refresh", 14, ui.t("Refresh file preview"), () -> reload.run());
-        close = ui.icon("close", 15, ui.t("Close file preview"), clear);
+        close = ui.icon("close", 15, ui.t("Close file preview"), () -> { releaseDocuments(); clear.run(); });
         header.addView(download); header.addView(refresh); header.addView(close); addView(header);
         mode = ui.row(); mode.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); addView(mode);
         scroll = new ScrollView(ui.context); scroll.setFillViewport(false); scroll.setVerticalScrollBarEnabled(false);
@@ -70,13 +75,43 @@ final class NativeFilePreview extends LinearLayout {
         notices = ui.column(); addView(notices);
     }
 
+    void identity(String identity) {
+        String next = identity == null ? "" : identity;
+        if (hostIdentity.equals(next)) return;
+        hostIdentity = next; clearIntelligentUI(); rendered = false; file = null; fileIdentity = "";
+        renderContent();
+    }
+    private void clearIntelligentUI() {
+        // 已撤销的互动子树不能被相同正文复用；普通文本没有宿主状态需要重建。
+        if (documentContext != null) renderedTextIdentity = null;
+        intelligentUI.reset(); documentContext = null; documentIdentity = "";
+    }
+    private String identity(JSONObject value, NativeFileTarget selected) {
+        return new org.json.JSONArray().put(hostIdentity).put(project).put(chat).put(workspacePath)
+                .put(value == null ? selected == null ? "" : selected.path : value.optString("path")).toString();
+    }
+    private NativeIUIContext documentContext() {
+        // 完整正文只参与文档身份；块身份仍由 Markdown 的稳定序号分配。
+        String identity = new org.json.JSONArray().put(fileIdentity).put(file.optString("content")).toString();
+        if (!documentIdentity.equals(identity)) {
+            intelligentUI.identity(identity); documentIdentity = identity;
+            documentContext = intelligentUI.scope("doc", false, true, identity);
+        }
+        return documentContext;
+    }
     void bind(JSONObject file, NativeFileTarget target, String error) {
         bind(file, target, error, "");
     }
 
     void bind(JSONObject file, NativeFileTarget target, String error, String imageScope) {
+        String identity = identity(file, target);
+        if (!fileIdentity.equals(identity)) { rendered = false; clearIntelligentUI(); }
+        fileIdentity = identity;
+        String document = file == null ? "" : new org.json.JSONArray().put(fileIdentity).put(file.optString("content")).toString();
+        if (!documentIdentity.isEmpty() && !documentIdentity.equals(document)) clearIntelligentUI();
         this.imageScope = imageScope;
-        this.file = file; this.target = target; rendered = false;
+        this.file = file; this.target = target;
+        if (file == null || file.optBoolean("truncated")) clearIntelligentUI();
         String title = file == null ? target == null ? "" : target.path.substring(target.path.lastIndexOf('/') + 1) : file.optString("name");
         name.setText(title + (file != null && target != null && target.line > 0 ? ":" + target.line : "")); download.setVisibility(file == null ? GONE : VISIBLE);
         size.setVisibility(file == null ? GONE : VISIBLE);
@@ -94,10 +129,22 @@ final class NativeFilePreview extends LinearLayout {
     }
 
     private void renderContent() {
+        String preview = file == null ? "" : NativeFileModel.previewKind(file);
+        // 同文件选择和刷新会重复绑定旧正文，不能移除输入框、块内 Source 状态或阅读位置。
+        // 图片请求序号不属于文本身份；Source 的新行定位和互动权限变化仍需重新渲染。
+        boolean markdownPreview = rendered && preview.equals("markdown");
+        String textIdentity = file != null && file.optString("kind").equals("text") && !preview.equals("pdf")
+                ? new org.json.JSONArray().put(fileIdentity).put(preview).put(file.optString("content"))
+                        .put(file.optBoolean("truncated")).put(rendered)
+                        .put(markdownPreview || target == null ? 0 : target.line)
+                        .put(markdownPreview && (windowSuspended || ancestorSuspended)).toString()
+                : null;
+        if (textIdentity != null && textIdentity.equals(renderedTextIdentity)) return;
+        renderedTextIdentity = textIdentity;
         mode.removeAllViews(); scroll.removeAllViews();
         mode.setVisibility(GONE);
         if (file == null) { releaseDocuments(); return; }
-        String preview = NativeFileModel.previewKind(file);
+        if (!preview.equals("markdown")) clearIntelligentUI();
         if ((preview.equals("word") || preview.equals("spreadsheet")) && officeReader != null) {
             releasePdf(); scroll.setVisibility(GONE);
             String key = file.optString("path") + "\n" + imageScope;
@@ -138,7 +185,8 @@ final class NativeFilePreview extends LinearLayout {
         }
         if (file.optString("kind").equals("text")) {
             if (rendered && preview.equals("markdown")) {
-                View markdown = NativeMarkdown.filePreview(ui, file.optString("content"), address -> {
+                NativeIUIContext context = file.optBoolean("truncated") || windowSuspended || ancestorSuspended ? null : documentContext();
+                View markdown = NativeMarkdown.filePreview(ui, file.optString("content"), context, address -> {
                     NativeFileTarget link = NativeFileTarget.parse(address, file.optString("path"));
                     if (link != null) open.accept(link);
                     else if (NativeExternalLink.allowed(address)) external.accept(address);
@@ -176,8 +224,43 @@ final class NativeFilePreview extends LinearLayout {
     }
 
     private void releaseOffice() { if (office != null) { office.close(); removeView(office); office=null; } officeKey=""; }
-    void releaseDocuments() { releasePdf(); releaseOffice(); }
-    @Override protected void onDetachedFromWindow() { releaseDocuments(); super.onDetachedFromWindow(); }
+    void refreshDocuments() { releasePdf(); releaseOffice(); }
+    void releaseDocuments() { clearIntelligentUI(); refreshDocuments(); }
+    @Override protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (intelligentUI == null) return;
+        boolean suspended = visibility != VISIBLE;
+        if (windowSuspended == suspended) return;
+        windowSuspended = suspended;
+        if (suspended) clearIntelligentUI();
+        if (file != null && rendered && NativeFileModel.previewKind(file).equals("markdown")) renderContent();
+    }
+    private boolean hiddenByAncestor() {
+        for (View view = this; ; ) {
+            if (view.getVisibility() != VISIBLE) return true;
+            if (!(view.getParent() instanceof View)) return false;
+            view = (View) view.getParent();
+        }
+    }
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        // View 构造期间也可能回调，完整初始化前不读取文档或重建子树。
+        if (intelligentUI == null || scroll == null || notices == null) return;
+        boolean suspended = hiddenByAncestor();
+        if (ancestorSuspended == suspended) return;
+        ancestorSuspended = suspended;
+        if (suspended) clearIntelligentUI();
+        if (file != null && rendered && NativeFileModel.previewKind(file).equals("markdown")) renderContent();
+    }
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        boolean suspended = hiddenByAncestor();
+        boolean changed = ancestorSuspended != suspended || windowSuspended != (getWindowVisibility() != VISIBLE);
+        ancestorSuspended = suspended; windowSuspended = getWindowVisibility() != VISIBLE;
+        if (ancestorSuspended || windowSuspended) clearIntelligentUI();
+        if (changed && file != null) renderContent();
+    }
+    @Override protected void onDetachedFromWindow() { windowSuspended = true; releaseDocuments(); super.onDetachedFromWindow(); }
 
     static TextView empty(NativeUi ui, String value) {
         TextView text = ui.text(value, 12, ui.muted); ui.fixedLineHeight(text, 1.7f);

@@ -81,6 +81,9 @@ final class NativeIcons {
             case "split": resource = R.drawable.web_icon_split; break;
             case "clipboard_paste": resource = R.drawable.web_icon_clipboard_paste; break;
             case "code_xml": resource = R.drawable.web_icon_code_xml; break;
+            case "eye": resource = R.drawable.web_icon_eye; break;
+            case "mouse_pointer_click": resource = R.drawable.web_icon_mouse_pointer_click; break;
+            case "triangle_alert": resource = R.drawable.web_icon_triangle_alert; break;
             case "circle_alert": resource = R.drawable.web_icon_circle_alert; break;
             case "circle_check": resource = R.drawable.web_icon_circle_check; break;
             case "circle_x": resource = R.drawable.web_icon_circle_x; break;

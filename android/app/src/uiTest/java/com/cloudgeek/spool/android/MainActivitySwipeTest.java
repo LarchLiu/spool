@@ -220,6 +220,27 @@ public class MainActivitySwipeTest {
         }
     }
 
+    @Test public void hiddenSidebarWaitsUntilTranscriptDragEndsAndBindsTheLatestTitle() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, true)) {
+            FrameLayout root = h.get("root"); layout(root);
+            NativeMarkwonHistory history = h.get("markwonHistory");
+            history.begin(); history.markdown("answer", "长段落。\n\n".repeat(100)); history.end();
+            NativeMarkwonHistoryTest.await(history); settle(root);
+            h.call("clearSidebarPreparation");
+            long down = SystemClock.uptimeMillis();
+            touch(history, down, 0, MotionEvent.ACTION_DOWN, 100, 200);
+            touch(history, down, 80, MotionEvent.ACTION_MOVE, 100, 320);
+            assertEquals(NativeMarkwonHistory.SCROLL_STATE_DRAGGING, history.getScrollState());
+            JSONObject row = h.chat("chat-one").put("project_id", "project-one").put("title", "Before");
+            h.set("chats", new JSONArray().put(row)); h.call("renderNavigation"); settle(root);
+            assertNull("拖动时不能预构造隐藏的侧栏", h.get("preparedSidebar"));
+            row.put("title", "After"); h.call("renderNavigation");
+            touch(history, down, 340, MotionEvent.ACTION_CANCEL, 100, 320); settle(root);
+            NativeSidebar prepared = h.get("preparedSidebar"); assertNotNull(prepared);
+            assertEquals("After", prepared.chatRows.get(0).title.getText().toString());
+        }
+    }
+
     @Test public void preparedNavigationRefreshesWhileClosedAndIsReplacedWhenTheWorkspaceRenders() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             h.set("chats", new JSONArray().put(h.chat("chat-one").put("project_id", "project-one").put("title", "Existing chat")));

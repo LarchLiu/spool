@@ -1171,6 +1171,7 @@ public final class MainActivity extends Activity {
         if (retainedUpload != null) projectUpload = null;
         else closeProjectUpload();
         fileBrowser = null;
+        if (ui != null) ui.intelligentUI.reset();
         ui = new NativeUi(this, dark, locale());
         ui.avatars = avatarImages;
         ui.people = this::person;
@@ -2386,6 +2387,7 @@ public final class MainActivity extends Activity {
     private void clearWorkspace(boolean forget) { clearWorkspace(forget, false); }
 
     private void clearWorkspace(boolean forget, boolean preserveAdb) {
+        if (ui != null) ui.intelligentUI.reset();
         finishFederation();
         federationEnrollment = null;
         ++authEpoch;
@@ -3241,6 +3243,7 @@ public final class MainActivity extends Activity {
     }
 
     private void deferWorkspacePage() {
+        if (ui != null) ui.intelligentUI.reset();
         disposeModelMenu();
         sidebarPageDeferred = true;
         composer = null; composerView = null; composerDock = null;
@@ -4277,6 +4280,10 @@ public final class MainActivity extends Activity {
         sidebarPreparationPending = false;
         if (destroyed || root == null || drawer != null || composerDock == null || user == null
                 || routeLoginRequired || settingsOpen) return;
+        // 预布局不参与当前页面显示；拖动和惯性滚动期间合并刷新，打开抽屉仍直接绑定最新数据。
+        if (markwonHistory != null && markwonHistory.getScrollState() != NativeMarkwonHistory.SCROLL_STATE_IDLE) {
+            scheduleSidebarPreparation(); return;
+        }
         if (preparedSidebar == null) preparedSidebar = createSidebar();
         bindSidebar(preparedSidebar);
         int width = root.getWidth() - root.getPaddingLeft() - root.getPaddingRight();
@@ -4800,6 +4807,7 @@ public final class MainActivity extends Activity {
     private void renderChat() { renderChat(null); }
 
     private void renderChat(NativeHistoryScroll.Anchor anchor) {
+        if (ui != null) ui.intelligentUI.identity(intelligentUIIdentity() + "/" + selectionEpoch + "/" + chatID);
         settleDeliveries();
         restoreEditedQueueDraft();
         forkState.disabled(chat == null || forkDisabled(chat));
@@ -4943,6 +4951,24 @@ public final class MainActivity extends Activity {
         return view;
     }
 
+    private String intelligentUIIdentity() {
+        return new JSONArray().put(serverProfiles == null ? "" : serverProfiles.selected).put(authEpoch)
+                .put(user == null ? "" : user.optString("id")).toString();
+    }
+
+    private NativeIUIContext intelligentUIContext(JSONObject page, NativeTurnPresentation value) {
+        String origin = page.optString("origin_kind"), status = value.turn.optString("status");
+        if (user == null || !foreground || !value.allModelAnswer || page.optBoolean("automation_chat") || !page.optString("project_plugin").isEmpty()
+                || !origin.isEmpty() && !origin.equals("user") && !origin.equals("local") || !status.equals("running") && !status.equals("completed")) return null;
+        List<NativeTurnExchange> exchanges = NativeTurnExchange.split(value.parts, 0, value.parts.length());
+        NativeTurnExchange latest = exchanges.get(exchanges.size() - 1); int continuations = 0;
+        for (int i = latest.start; i < latest.end; i++) { JSONObject part = value.parts.optJSONObject(i);
+            if (part != null && part.optString("role").equals("system") && part.optString("kind").equals("continuation")) continuations++;
+        }
+        return ui.intelligentUI.scope("ai", value.running, status.equals("completed"), page.optString("id"), NativeChatState.renderKey(value.turn),
+                new JSONArray().put(exchanges.size() - 1).put(continuations).toString());
+    }
+
     private void renderMarkwonChat(Map<String, NativeTurnPresentation> turns, java.util.Set<String> rebinds) {
         NativeMarkwonHistory recycler = markwonHistory;
         updateHistoryLoading();
@@ -4992,7 +5018,7 @@ public final class MainActivity extends Activity {
                     taskRows.bindVirtualTasks(value); expanded.add(taskKey);
                     taskRows.appendVirtualRows(recycler, taskKey, refresh);
                 }
-                if (!value.answer.isEmpty()) recycler.markdown(key + "/answer", value.answer);
+                if (!value.answer.isEmpty()) recycler.markdown(key + "/answer", value.answer, intelligentUIContext(page, value));
                 recycler.chrome(key + "/footer", refresh, children -> {
                     NativeTurnActions audit = (NativeTurnActions) children.use("actions", "actions", () -> new NativeTurnActions(ui));
                     audit.bind(value.actions, state.actions);
@@ -5088,6 +5114,7 @@ public final class MainActivity extends Activity {
         if ((turnConfigOptions == null || turnConfigOptions.length() == 0) && agentConfig != null && agentConfig.directory != null)
             turnConfigOptions = agentConfig.directory.optJSONArray("config_options");
         response.configOptions(turnConfigOptions);
+        response.intelligentUI(intelligentUIContext(page, value));
         response.bind(value);
         String targetChatID = page.optString("id"), targetTurnID = turn.optString("id");
         response.fork(canForkTurn(page, turn) ? () -> forkFromTurn(targetChatID, targetTurnID) : null, forkState.disabled());
@@ -9121,6 +9148,7 @@ public final class MainActivity extends Activity {
                 this::readProjectFile, file -> downloadFile(NativeFileData.imageAction(ownerFiles.project, ownerFiles.chat, file, "download", ownerFiles.workspacePath()), file.optString("name")),
                 this::openExternalLink, this::closeDrawer,
                 value -> getPreferences(MODE_PRIVATE).edit().putFloat("fileTreeFraction", (float) value).apply());
+        fileBrowser.preview.identity(intelligentUIIdentity());
         if (!fileWorkspaceReadOnly()) fileBrowser.gitPanel.write = this::requestProjectFile;
         if (retainedUpload != null && retainedUpload.rebind(ui, fileBrowser)) projectUpload = retainedUpload;
         else {
@@ -9807,6 +9835,7 @@ public final class MainActivity extends Activity {
         if (projectPluginWindow instanceof NativeWikiReader) {
             wikiAttachments = new NativeChatAttachments(this, io);
             NativeWikiReader reader = (NativeWikiReader) projectPluginWindow;
+            reader.identity(intelligentUIIdentity());
             reader.attachmentPicker = wikiAttachments::pick;
             reader.attachmentAssets = new NativeWikiQuestions.Assets() {
                 public void load(NativeImageResource resource, ImageView target) {
@@ -10442,6 +10471,7 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         foreground = true;
+        if (ui != null && (historyContent != null || markwonHistory != null)) renderChat();
         NativePush.listener = pushListener;
         syncPushSubscriptions();
         openPushReturn();
@@ -10487,6 +10517,7 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         if (remoteAgents != null) remoteAgents.suspend();
         foreground = false;
+        if (ui != null) ui.intelligentUI.reset();
         cancelACPPreparation();
         suspendAgentConfigDirectory();
         suspendPermissionReads();
@@ -10546,6 +10577,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (ui != null) ui.intelligentUI.reset();
         suspendAgentConfigDirectory();
         suspendPermissionReads();
         if (NativePush.listener == pushListener) NativePush.listener = null;

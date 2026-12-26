@@ -353,7 +353,7 @@ public class NativeWikiReaderTest {
         }
         return result;
     }
-    @Test public void intelligentUiWikiIsSelectableSourceOnlyAndCopiesWithoutEvidenceRewriting() throws Exception {
+    @Test public void intelligentUiWikiKeepsSelectableOriginalSourceAndEvidenceNavigation() throws Exception {
         String source = "export default function App() {\n"
                 + "  const evidence = '[ref: src/component.tsx:4]';\n"
                 + "  return <button onClick={() => alert(evidence)}>{evidence}</button>;\n}";
@@ -374,10 +374,10 @@ public class NativeWikiReaderTest {
                 List<NativeCodeBlock> blocks = views(reader.body, NativeCodeBlock.class);
                 assertEquals(1, blocks.size());
                 NativeCodeBlock block = blocks.get(0);
-                assertEquals("交互组件 · 仅源码", block.language.getText().toString());
+                assertEquals(ui.t("Interactive component · Document"), block.language.getText().toString());
                 assertEquals(source, block.code.getText().toString()); assertTrue(block.code.isTextSelectable());
-                assertEquals(View.VISIBLE, block.scroll.getVisibility());
-                assertEquals(View.GONE, block.sourceToggle.getVisibility()); assertEquals(View.GONE, block.enlarge.getVisibility());
+                assertEquals(View.VISIBLE, block.sourceToggle.getVisibility()); assertEquals(View.GONE, block.enlarge.getVisibility());
+                block.sourceToggle.performClick(); assertEquals(View.VISIBLE, block.scroll.getVisibility());
                 assertTrue(views(reader.body, android.webkit.WebView.class).isEmpty());
                 assertTrue(views(block, EditText.class).isEmpty()); assertTrue(links(block).isEmpty());
                 assertTrue(block.copy.isEnabled()); block.copy.performClick();

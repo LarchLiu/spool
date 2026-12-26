@@ -128,6 +128,75 @@ public class NativeSidebarTest {
         }
     }
 
+    @Test public void preparedSidebarRefreshesPermissionsOriginAndGroupBoundaries() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeSidebar sidebar = new NativeSidebar(ui, new NativeSidebarState(), id -> new JSONObject(), () -> {}, id -> {}, id -> {}, () -> {}, () -> {}, () -> {});
+            JSONObject user = new JSONObject().put("id", "account");
+            JSONObject project = new JSONObject().put("id", "p").put("name", "Project");
+            JSONObject value = new JSONObject().put("id", "a").put("project_id", "p").put("title", "Chat");
+            JSONArray projects = new JSONArray().put(project), chats = new JSONArray().put(value);
+            sidebar.bind(user, projects, chats, "p", "a", "", false);
+            NativeProjectRow original = sidebar.projectRows.get(0); assertTrue(original.create.isEnabled());
+            value.put("native_history", new JSONObject().put("status", "pending"));
+            sidebar.bind(user, projects, chats, "p", "a", "", false);
+            assertSame(original, sidebar.projectRows.get(0));
+            assertTrue(sidebar.findViewWithTag("project:a").getContentDescription().toString().contains("waiting to sync"));
+            value.put("project_plugin", "wiki");
+            sidebar.bind(user, projects, chats, "p", "a", "", false);
+            assertTrue(sidebar.chatRows.isEmpty()); assertNull(sidebar.findViewWithTag("recent:a"));
+            value.remove("project_plugin"); project.put("can_create", false);
+            sidebar.bind(user, projects, chats, "p", "a", "", false);
+            assertFalse(sidebar.projectRows.get(0).create.isEnabled()); assertEquals(2, sidebar.chatRows.size());
+            View previous = sidebar.findViewWithTag("recent:a"); user.put("id", "another");
+            sidebar.bind(user, projects, chats, "p", "a", "", false);
+            assertNotSame(previous, sidebar.findViewWithTag("recent:a"));
+            sidebar.bind(user, projects, chats, "p", "a", "", false, true);
+            assertFalse(sidebar.findViewWithTag("recent:a").isEnabled()); assertFalse(sidebar.projectRows.get(0).wiki.isEnabled());
+            sidebar.deactivate();
+        }
+    }
+
+    @Test public void preparedSidebarOnlyRebuildsChangedChatRowsAndUsesLatestActions() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeSidebarState state = new NativeSidebarState(); state.togglePin("c0");
+            List<String> selected = new ArrayList<>(); List<JSONObject> menus = new ArrayList<>();
+            NativeSidebar sidebar = new NativeSidebar(ui, state, id -> new JSONObject(), () -> {}, selected::add, id -> {}, () -> {}, () -> {}, () -> {});
+            sidebar.chatOptions((value, anchor) -> menus.add(value));
+            JSONObject user = new JSONObject().put("id", "account");
+            JSONArray projects = new JSONArray().put(new JSONObject().put("id", "p").put("name", "Project"));
+            JSONArray chats = new JSONArray();
+            for (int i = 0; i < 6; i++) chats.put(new JSONObject().put("id", "c" + i).put("project_id", "p").put("title", "Chat " + i).put("updated_at", 100 - i));
+            sidebar.bind(user, projects, chats, "p", "c0", "codex", false); layout(sidebar, 320, 800);
+            NativeProjectRow project = sidebar.projectRows.get(0);
+            NativeChatLink recent = sidebar.chatRows.get(6); assertEquals("recent:c0", recent.open.getTag());
+            android.text.Layout measured = recent.title.getLayout(); assertNotNull(measured);
+            View pinned = sidebar.findViewWithTag("pinned:c0"), nested = sidebar.findViewWithTag("project:c0");
+            chats.getJSONObject(5).put("title", "Outside");
+            sidebar.bind(user, projects, chats, "p", "c0", "codex", false);
+            assertSame(project, sidebar.projectRows.get(0));
+            assertFalse("列表外标题变化不应使预布局失效", sidebar.navigation.isLayoutRequested());
+            chats = new JSONArray(chats.toString());
+            chats.getJSONObject(5).put("updated_at", 200).put("title", "Newest").put("status", "running");
+            sidebar.bind(user, projects, chats, "p", "c0", "codex", false); layout(sidebar, 320, 800);
+            assertSame(project, sidebar.projectRows.get(0)); assertSame(pinned, sidebar.findViewWithTag("pinned:c0"));
+            assertSame(nested, sidebar.findViewWithTag("project:c0")); assertSame(recent, sidebar.chatRows.get(7));
+            assertSame(measured, recent.title.getLayout()); assertNull(sidebar.findViewWithTag("recent:c4"));
+            for (int index : new int[]{1, 6}) {
+                NativeChatLink first = sidebar.chatRows.get(index);
+                assertEquals("Newest", first.title.getText().toString()); assertNotNull(first.spinner);
+                assertTrue(first.getTop() < sidebar.chatRows.get(index + 1).getTop());
+            }
+            chats = new JSONArray(chats.toString());
+            sidebar.bind(user, projects, chats, "p", "c0", "codex", false);
+            controller.get().setContentView(sidebar); layout(sidebar, 320, 800);
+            recent.open.performLongClick(); assertSame(chats.getJSONObject(0), menus.get(0));
+            nested.performClick(); assertEquals(List.of("c0"), selected);
+            sidebar.deactivate();
+        }
+    }
+
     @Test public void longPressOpensOptionsWithoutSelectingAndCachedOrClosedRowsCannotAct() throws Exception {
         JSONObject fixture = fixtures(); JSONArray profiles = fixture.getJSONArray("peopleProfiles"), projects = fixture.getJSONArray("sidebarProjects"), chats = fixture.getJSONArray("sidebarChats");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {

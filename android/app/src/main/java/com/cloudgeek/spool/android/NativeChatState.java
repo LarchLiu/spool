@@ -554,11 +554,15 @@ final class NativeChatState {
             }
             boolean same = true;
             for (String key : new String[] {"role", "kind", "name", "model", "id"}) same &= before.optString(key).equals(after.optString(key));
-            if (!same) continue;
+            String oldOrigin = before.optString("text_origin"), newOrigin = after.optString("text_origin");
+            if (!same || !oldOrigin.isEmpty() && !newOrigin.isEmpty() && !oldOrigin.equals(newOrigin)) continue;
             after = shallow(after);
+            if (!oldOrigin.isEmpty() && newOrigin.isEmpty() && before.optString("text").startsWith(after.optString("text")))
+                put(after, "text_origin", oldOrigin);
             if (!before.optString("phase").isEmpty() && after.optString("phase").isEmpty()) put(after, "phase", before.opt("phase"));
             if (before.optString("text").length() > after.optString("text").length()) {
                 put(after, "text", before.optString("text")); put(after, "cut", before.opt("cut"));
+                if (!oldOrigin.isEmpty()) put(after, "text_origin", oldOrigin);
             }
             try { parts.put(i, after); } catch (Exception error) { throw new IllegalArgumentException(error); }
         }

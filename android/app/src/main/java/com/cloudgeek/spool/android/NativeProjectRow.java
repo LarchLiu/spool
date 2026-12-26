@@ -71,7 +71,7 @@ final class NativeProjectRow extends LinearLayout {
     void bind(JSONObject project, boolean open, boolean posting) {
         projectID = project.optString("id"); expanded = open; statusSignature = ""; status.removeAllViews(); status.setVisibility(GONE);
         String name = project.optString("name"); wiki.setContentDescription(ui.t("Open Wiki for {project}", "project", name)); title.setText(name);
-        String library = librarySummary(project.optJSONArray("library"));
+        String library = librarySummary(ui, project.optJSONArray("library"));
         projectDescription = name + (library.isEmpty() ? "" : ", " + library); toggle.setContentDescription(projectDescription);
         toggle.setTooltipText(name + (library.isEmpty() ? "" : "\n" + library));
         folder.setImageDrawable(NativeIcons.drawable(ui.context, open ? "project-folder-open" : "project-folder", ui.text, ui.dp(15)));
@@ -90,7 +90,7 @@ final class NativeProjectRow extends LinearLayout {
     }
 
     // 提示仅使用服务器公开摘要的数量，不读取配置或占用项目名称空间。
-    private String librarySummary(JSONArray items) {
+    static String librarySummary(NativeUi ui, JSONArray items) {
         int mcps = 0, skills = 0;
         if (items != null) for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);

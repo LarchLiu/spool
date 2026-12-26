@@ -33,6 +33,7 @@ final class NativeUi extends WebPalette {
     NativeSyntax syntax;
     NativeCjkFallback cjkFonts;
     NativeToolDetails toolDetails;
+    final NativeIUIContext.Owner intelligentUI;
     final NativeMermaidCache mermaidCache = new NativeMermaidCache();
     java.util.function.Consumer<View> beforeDisclosure = view -> {};
     java.util.function.Function<String, org.json.JSONObject> people;
@@ -48,6 +49,7 @@ final class NativeUi extends WebPalette {
     NativeUi(Context context, boolean dark, String locale) {
         super(dark);
         this.context = context;
+        this.intelligentUI = new NativeIUIContext.Owner(context);
         this.dark = dark;
         this.locale = locale;
         this.chinese = locale.startsWith("zh");

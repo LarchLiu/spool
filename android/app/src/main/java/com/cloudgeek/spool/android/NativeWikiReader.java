@@ -31,6 +31,10 @@ final class NativeWikiReader extends Dialog {
     NativeWikiQuestions.Assets attachmentAssets;
     private final Consumer<String> external;
     private final String project, account, endpoint, server, projectName;
+    private final NativeIUIContext.Owner intelligentUI;
+    private String hostIdentity = "";
+    private NativeIUIContext documentContext;
+    private LinearLayout documentMarkdown;
     private final Handler main = new Handler(Looper.getMainLooper());
     private JSONObject bundle;
     private LinkedHashMap<String, JSONObject> documents = new LinkedHashMap<>();
@@ -43,12 +47,12 @@ final class NativeWikiReader extends Dialog {
     private NativeWikiInspector contentsView;
     private final TextView notice;
     private int epoch, viewEpoch;
-    private boolean closed, loadingBundle;
+    private boolean closed, loadingBundle, windowSuspended;
     private final NativeWikiInspector.State inspectorState = new NativeWikiInspector.State();
     private String loadError;
     private Runnable refreshDetail, refreshNavigation;
     private android.window.OnBackInvokedCallback backCallback;
-    private final Runnable polling = () -> { if (!closed && isShowing()) load(false); };
+    private final Runnable polling = () -> { if (!closed && !windowSuspended && isShowing()) load(false); };
 
     NativeWikiReader(NativeUi ui, String project, String account, String name, String server,
                      NativeFileBrowser.Read read, Consumer<String> external) {
@@ -58,12 +62,28 @@ final class NativeWikiReader extends Dialog {
                      NativeFileBrowser.Read read, NativeFileBrowser.Write write, Consumer<String> external) {
         super(ui.context); this.ui = ui; this.project = project; this.account = account; this.read = read; this.write = write; this.external = external; this.server = server;
         projectName = name;
+        intelligentUI = new NativeIUIContext.Owner(ui.context);
         // Plugin disclosures must not invoke the host chat's scroll hooks.
         disclosureUi = new NativeUi(ui.context, ui.dark, ui.locale);
         endpoint = "/api/project-plugins/" + android.net.Uri.encode(project) + "/wiki";
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         shell = ui.column(); shell.setBackgroundColor(ui.surface);
-        viewport=new FrameLayout(ui.context);
+        viewport=new FrameLayout(ui.context) {
+            @Override protected void onDetachedFromWindow() {
+                if (!closed) { windowSuspended = true; clearDocument(); main.removeCallbacks(polling); }
+                super.onDetachedFromWindow();
+            }
+            @Override protected void onWindowVisibilityChanged(int visibility) {
+                super.onWindowVisibilityChanged(visibility);
+                if (body == null || closed) return;
+                boolean suspended = visibility != VISIBLE;
+                if (windowSuspended == suspended) return;
+                windowSuspended = suspended;
+                if (suspended) { clearDocument(); main.removeCallbacks(polling); }
+                if (mode.equals("Read")) render();
+                if (!suspended && isShowing()) main.post(polling);
+            }
+        };
         viewport.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) { Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()); view.setPadding(safe.left, safe.top, safe.right, safe.bottom); }
             else view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
@@ -98,6 +118,31 @@ final class NativeWikiReader extends Dialog {
         });
         render();
     }
+    void identity(String identity) {
+        String next = identity == null ? "" : identity;
+        if (hostIdentity.equals(next)) return;
+        hostIdentity = next; clearDocument(); epoch++;
+        bundle = null; documents.clear(); headings.clear(); headingContent = "";
+        if (questions != null) { questions.identity(next); questions.unbindContext(); }
+        if (!closed) render();
+    }
+    private void clearDocument() {
+        intelligentUI.reset(); documentContext = null; documentMarkdown = null;
+    }
+    private void bindDocumentContext() {
+        JSONObject document = bundle == null ? null : documents.get(path);
+        if (document == null || windowSuspended) { clearDocument(); return; }
+        JSONObject version = bundle.optJSONObject("revision");
+        String id = version == null ? "" : version.optString("revision_id");
+        // 跟随最新只是请求方式；作用域必须绑定实际版本，无版本时绑定完整正文。
+        String identity = new JSONArray().put(hostIdentity).put(server).put(account).put(project).put(path)
+                .put(id.isEmpty() ? new JSONArray().put("unversioned").put(document.optString("content"))
+                        : new JSONArray().put("revision").put(id)).toString();
+        intelligentUI.identity(identity);
+        NativeIUIContext next = intelligentUI.scope("doc", false, true, identity);
+        if (!next.sameScope(documentContext)) documentMarkdown = null;
+        documentContext = next;
+    }
     private NativeUi.IconButton headerButton(String icon,int size,String label,Runnable action) {
         NativeUi.IconButton button=ui.icon(icon,size,label,action);
         button.setPadding(ui.dp((28-size)/2f),ui.dp((28-size)/2f),ui.dp((28-size)/2f),ui.dp((28-size)/2f));
@@ -113,14 +158,14 @@ final class NativeWikiReader extends Dialog {
         if (window != null) { window.getDecorView().setPadding(0, 0, 0, 0); window.setLayout(-1, -1); }
         load(true);
     }
-    @Override public void onWindowFocusChanged(boolean focused) { super.onWindowFocusChanged(focused); if (closed) return; main.removeCallbacks(polling); if (focused && isShowing()) main.post(polling); }
+    @Override public void onWindowFocusChanged(boolean focused) { super.onWindowFocusChanged(focused); if (closed) return; main.removeCallbacks(polling); if (focused && !windowSuspended && isShowing()) main.post(polling); }
     @Override public void dismiss() {
         closed = true; epoch++;
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); backCallback = null;
         }
         ui.dismissMenus(); main.removeCallbacksAndMessages(null); closeNavigation(); closeInspector();
-        clearQuestions();
+        clearQuestions(); clearDocument();
         refreshDetail = null; bundle = null; documents.clear(); headings.clear(); headingContent = ""; body.removeAllViews();
         super.dismiss();
     }
@@ -194,6 +239,7 @@ final class NativeWikiReader extends Dialog {
         closeNavigation(); closeInspector();
         if (questions == null) {
             questions = new NativeWikiQuestions(ui, url(""), read, write, href -> { questions.hide(); openLinkFrom("index.md", href); });
+            questions.identity(hostIdentity);
             viewport.addView(questions, new FrameLayout.LayoutParams(-1, -1));
         }
         questions.attachmentPicker(attachmentPicker); questions.attachmentAssets(attachmentAssets); bindQuestions(); questions.reveal();
@@ -212,11 +258,11 @@ final class NativeWikiReader extends Dialog {
     }
     private void openRevision(String id) {
         if (!revision.equals(id)) {
-            bundle = null; documents.clear(); closeNavigation(); closeInspector(); refreshDetail = null; bindQuestions();
+            clearDocument(); bundle = null; documents.clear(); closeNavigation(); closeInspector(); refreshDetail = null; bindQuestions();
         }
         revision = id; mode = "Read"; load(true);
     }
-    private void selectTab(String tab) { closeNavigation(); closeInspector(); refreshDetail = null; mode = tab; render(); }
+    private void selectTab(String tab) { closeNavigation(); closeInspector(); if (!tab.equals("Read") && !tab.equals("Source")) clearDocument(); refreshDetail = null; mode = tab; render(); }
     private String url(String suffix) { return endpoint + suffix + (suffix.contains("?") ? "&" : "?") + "account=" + android.net.Uri.encode(account); }
     private String readError(Exception error) {
         return ui.t(error == null || error.getMessage() == null ? "Project plugin is unavailable" : error.getMessage());
@@ -241,7 +287,7 @@ final class NativeWikiReader extends Dialog {
                             || (failure.status == 404 && !failure.code.equals("wiki_revision_unavailable"));
                 }
                 if (revoked) clearQuestions();
-                bundle = null; documents.clear(); headings.clear(); headingContent = "";
+                clearDocument(); bundle = null; documents.clear(); headings.clear(); headingContent = "";
                 bindQuestions();
                 loadError = readError(error);
                 render();
@@ -289,7 +335,10 @@ final class NativeWikiReader extends Dialog {
         int renderedView = ++viewEpoch;
         clampedHeading = null;
         renderToolbar(); updateNotice();
-        body.removeAllViews();
+        if ((mode.equals("Read") || mode.equals("Source")) && bundle != null && documents.containsKey(path)) bindDocumentContext();
+        // 同版本刷新保留 Markdown 根节点，避免重新挂载组件和输入框。
+        for (int i = body.getChildCount() - 1; i >= 0; i--)
+            if (!mode.equals("Read") || body.getChildAt(i) != documentMarkdown) body.removeViewAt(i);
         boolean noDocument = bundle != null && documents.isEmpty() && !mode.equals("History");
         boolean centered = bundle == null || noDocument;
         body.setGravity(centered ? Gravity.CENTER : Gravity.START | Gravity.TOP);
@@ -365,8 +414,12 @@ final class NativeWikiReader extends Dialog {
     }
     private void renderDocument(String anchor, int renderedView) {
         JSONObject document = documents.get(path); if (document == null) return;
-        TextView meta = ui.text(path, 10, ui.muted); body.addView(meta); body.addView(ui.space(18));
-        LinearLayout markdown = NativeMarkdown.view(ui, NativeWikiModel.evidence(document.optString("content")), false, this::openLink); body.addView(markdown);
+        TextView meta = ui.text(path, 10, ui.muted); body.addView(meta, 0); body.addView(ui.space(18), 1);
+        String source = NativeWikiModel.evidence(document.optString("content"));
+        if (documentMarkdown == null) documentMarkdown = NativeMarkdown.interactive(ui, source, documentContext, false, this::openLink);
+        else NativeMarkdown.bind(documentMarkdown, source, documentContext);
+        LinearLayout markdown = documentMarkdown;
+        if (markdown.getParent() != body) body.addView(markdown);
         headings.clear(); collectHeadings(markdown); headingPath=path; headingContent=document.optString("content");
         body.addView(ui.space(24)); body.addView(ui.divider());
         JSONObject state = bundle.optJSONObject("state");
@@ -523,7 +576,7 @@ final class NativeWikiReader extends Dialog {
         if(expanded)populate.accept(content);
     }
     private void showDetail(String detail, Runnable refresh) {
-        closeNavigation(); closeInspector();
+        closeNavigation(); closeInspector(); clearDocument();
         mode = detail;
         refreshDetail = refresh;
         renderToolbar();

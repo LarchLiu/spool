@@ -35,6 +35,18 @@ public class NativeChatStateTest {
         else assertEquals(label, expected == JSONObject.NULL ? null : expected, actual == JSONObject.NULL ? null : actual);
     }
 
+    @Test public void transcriptOriginStaysBoundToItsBodyAcrossStaleSnapshotsAndOriginChanges() throws Exception {
+        JSONObject before = new JSONObject("{id:'chat',backend:'codex',updated_at:1,status:'running',turns:[{id:'turn',status:'running',part_start:0,part_end:1}],transcript:{parts:[{id:'answer',role:'assistant',kind:'text',text:'long model answer',text_origin:'model'}]}}");
+        JSONObject stale = NativeChatState.copy(before).put("updated_at", 2);
+        JSONObject incoming = stale.getJSONObject("transcript").getJSONArray("parts").getJSONObject(0);
+        incoming.put("text", "long"); incoming.remove("text_origin");
+        JSONObject kept = NativeChatState.reconcile(before, stale).getJSONObject("transcript").getJSONArray("parts").getJSONObject(0);
+        assertEquals("long model answer", kept.getString("text")); assertEquals("model", kept.getString("text_origin"));
+        incoming.put("text", "command").put("text_origin", "local_command");
+        JSONObject changed = NativeChatState.reconcile(before, stale).getJSONObject("transcript").getJSONArray("parts").getJSONObject(0);
+        assertEquals("command", changed.getString("text")); assertEquals("local_command", changed.getString("text_origin"));
+    }
+
     @Test public void commandOperationsRemainSeparateFromTurnsAndLateReceiptsCannotReviveTerminalResults() throws Exception {
         String id = "12345678-1234-4234-8234-123456789abc";
         JSONObject operation = new JSONObject().put("id", id).put("command", "/compact").put("status", "running").put("started_at", 1000);

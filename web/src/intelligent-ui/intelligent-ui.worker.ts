@@ -1,6 +1,7 @@
 import {
   newQuickJSWASMModuleFromVariant,
   newVariant,
+  type QuickJSHandle,
 } from "quickjs-emscripten-core";
 import releaseSyncVariant from "@jitl/quickjs-wasmfile-release-sync";
 import wasmLocation from "@jitl/quickjs-wasmfile-release-sync/wasm?url&no-inline";
@@ -15,7 +16,7 @@ const workerScope = self as unknown as {
   ) => void;
 };
 
-let core: IntelligentUISandboxCore | null = null;
+let core: IntelligentUISandboxCore<QuickJSHandle> | null = null;
 const pendingQueue: WorkerRequest[] = [];
 let initFailed: string | null = null;
 
@@ -57,7 +58,7 @@ async function boot(): Promise<void> {
       wasmLocation: resolvedWasmUrl,
     });
     const QuickJS = await newQuickJSWASMModuleFromVariant(variant);
-    core = new IntelligentUISandboxCore(QuickJS, post);
+    core = new IntelligentUISandboxCore<QuickJSHandle>(QuickJS, post);
     post({ type: "ready" });
     drainQueue();
   } catch (err) {

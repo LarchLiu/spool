@@ -151,6 +151,21 @@ public class NativeMarkwonHistoryTest {
         return null;
     }
 
+    @Test public void streamingIuiKeepsRecyclerHolderWhileSourceAndFenceCompletionChange() throws Exception {
+        try (ControlledParser parser = new ControlledParser(); Fixture f = new Fixture(parser)) {
+            String head = "```intelligent-ui\nexport default () => <Text>";
+            f.source(head + "First"); parser.runNext(); f.commit();
+            NativeCodeBlock first = code(f.history); assertNotNull(first);
+            long id = f.history.getChildViewHolder((View) first.getParent()).getItemId();
+            f.source(head + "First second</Text>;\n```\n"); parser.runNext(); f.commit();
+            NativeCodeBlock after = code(f.history); assertSame(first, after);
+            assertEquals(id, f.history.getChildViewHolder((View) after.getParent()).getItemId());
+            assertTrue(after.code.getText().toString().contains("First second"));
+            assertEquals(View.GONE, after.sourceToggle.getVisibility());
+            assertEquals(0, f.history.metrics().getLong("parseErrors"));
+        }
+    }
+
     @Test public void codeRowsUseNativeHeadersHorizontalScrollAndLazySyntaxWithoutChangingCopiedBytes() throws Exception {
         try (Fixture f = new Fixture()) {
             List<Runnable> jobs = new ArrayList<>();
