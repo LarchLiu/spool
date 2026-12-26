@@ -107,6 +107,18 @@ export const typographyTokens = freeze({
     "relaxed": 1.65,
     "tight": 1.25
   },
+  "presentation": {
+    "cornerScale": {
+      "normal": 1,
+      "rounded": 1.5,
+      "subtle": 0.5
+    },
+    "densitySpacing": {
+      "comfortable": 1.25,
+      "compact": 0.75,
+      "normal": 1
+    }
+  },
   "roles": {
     "text.body": {
       "color": "primary",

@@ -812,6 +812,13 @@ final class NativeMarkwonHistory extends RecyclerView {
         return top;
     }
 
+    /** 排版不等同于手动展开，保留原有贴底状态和逻辑行锚点。 */
+    void preserveTypographyPosition() {
+        if (disposed) return;
+        if (!state.following) remember();
+        requestLayout();
+    }
+
     void preservePosition(View heading) {
         state.following = false; movingToLatest = false;
         View item = findContainingItemView(heading);
@@ -820,6 +827,15 @@ final class NativeMarkwonHistory extends RecyclerView {
         } else remember();
         following.accept(false); requestLayout();
     }
+    private boolean reduceMotion;
+
+    /** 只停止自有 latest 平滑滚动，不干预用户手势或重建文档。 */
+    void reduceMotion(boolean value) {
+        reduceMotion = value;
+        if (disposed || !movingToLatest || !value && android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+        stopScroll(); finishLatest();
+    }
+
     private void interruptLatest() {
         if (!movingToLatest) return;
         movingToLatest = false;
@@ -840,6 +856,7 @@ final class NativeMarkwonHistory extends RecyclerView {
     void latest() {
         if (disposed || adapters.getItemCount() == 0) return;
         stopScroll(); disclosureHeading = null; state.following = true; following.accept(true); movingToLatest = true;
+        if (reduceMotion || !android.animation.ValueAnimator.areAnimatorsEnabled()) { finishLatest(); return; }
         View tail = layout.findViewByPosition(adapters.getItemCount() - 1);
         if (tail != null && layout.getDecoratedBottom(tail) <= getHeight() - getPaddingBottom()) {
             // 零距离不会产生 IDLE 状态转换，也必须结束定位并允许后续内容跟随。

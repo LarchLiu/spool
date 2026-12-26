@@ -1,0 +1,28 @@
+/* 仅合成场景外壳，无字号/颜色/密度覆盖；正式组件必须自行绑定。 */
+.cp-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 250px) minmax(0, 1fr);
+  height: 100dvh;
+  min-width: 0;
+}
+.cp-preview .workspace {
+  min-width: 0;
+  min-height: 0;
+}
+.cp-preview .workspace > header {
+  min-height: 56px;
+  gap: 8px;
+  padding: 8px 16px;
+}
+.cp-sidebar {
+  min-width: 0;
+  overflow: auto;
+  background: var(--sidebar);
+  padding: 8px;
+}
+@media (max-width: 720px) {
+  .cp-preview {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+}

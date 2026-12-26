@@ -1,0 +1,259 @@
+package com.cloudgeek.spool.android;
+
+import static org.junit.Assert.*;
+
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.Spanned;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.util.ReflectionHelpers;
+
+@RunWith(org.robolectric.RobolectricTestRunner.class)
+@Config(sdk = {26, 35})
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class NativeChatPresentationTest {
+    private ActivityController<NativeVisualProbeActivity> scene(int width) {
+        RuntimeEnvironment.setQualifiers("w" + width + "dp-h800dp-mdpi");
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), NativeVisualProbeActivity.class)
+                .putExtra("screen", "chat-roles").putExtra("locale", "en");
+        return Robolectric.buildActivity(NativeVisualProbeActivity.class, intent).setup();
+    }
+
+    private void frames(NativeVisualProbeActivity activity, int width) {
+        View root = activity.findViewById(android.R.id.content);
+        for (int i = 0; i < 8; i++) {
+            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, width, 800);
+            root.getViewTreeObserver().dispatchOnPreDraw();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+
+    private NativeMarkwonHistory history(NativeVisualProbeActivity activity) { return (NativeMarkwonHistory) activity.typographyView("markwon"); }
+    private NativeUi.Composer composer(NativeVisualProbeActivity activity) { return (NativeUi.Composer) activity.typographyView("composer"); }
+    private NativeMessage user(NativeVisualProbeActivity activity) {
+        NativeMessage view = mountedMessage(history(activity), true); assertNotNull("必须读取当前已挂载的用户消息，而非旧 holder 的探针引用", view); return view;
+    }
+    private NativeMessage mountedMessage(View view, boolean plain) {
+        if (view instanceof NativeMessage) {
+            NativeMessage message = (NativeMessage) view;
+            if (message.content.getChildCount() > 0 && NativeMarkdown.chatPlaintext(message.content.getChildAt(0)) == plain
+                    && message.getGlobalVisibleRect(new android.graphics.Rect())) return message;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                NativeMessage found = mountedMessage(group.getChildAt(i), plain); if (found != null) return found;
+            }
+        }
+        return null;
+    }
+    private List<TextView> texts(View view) {
+        List<TextView> result = new ArrayList<>();
+        if (view instanceof TextView) result.add((TextView) view);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) result.addAll(texts(group.getChildAt(i)));
+        }
+        return result;
+    }
+    private TextView body(NativeMessage message) { return texts(message.content).get(0); }
+
+    @Test public void threeModesAtNarrowAndWideWidthsUseIndependentProductionRoleExpectations() throws Exception {
+        for (int width : new int[] {360, 600, 1000}) try (ActivityController<NativeVisualProbeActivity> controller = scene(width)) {
+            NativeVisualProbeActivity activity = controller.get(); frames(activity, width);
+            assertTrue(history(activity).probePosition(0)); frames(activity, width);
+            String[] modes = {"small", "normal", "large"};
+            float[] bodies = {14, 15, 18}, inputs = width < 720 ? new float[] {16, 16, 18} : new float[] {14, 15, 18};
+            float[] controls = {13, 14, 16}, metadata = {11, 12, 13};
+            NativeUi.Composer composer = composer(activity);
+            Editable editable = composer.input.getText();
+            assertTrue(composer.input.requestFocus()); composer.input.setSelection(2, 8);
+            Object composing = new Object();
+            editable.setSpan(composing, 3, 7, Spanned.SPAN_COMPOSING | Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            for (int i = 0; i < modes.length; i++) {
+                activity.selectTypography(modes[i]); frames(activity, width);
+                assertEquals(bodies[i], body(user(activity)).getTextSize(), .01f);
+                assertEquals(inputs[i], composer.input.getTextSize(), .01f);
+                if (width >= 400) {
+                    assertEquals(controls[i], composer.model.label.getTextSize(), .01f);
+                    assertEquals(controls[i], composer.permission.label.getTextSize(), .01f);
+                } else {
+                    // 360dp 沿用正式 Composer 的图标收起策略，隐藏文字在显示时再消费当前版本。
+                    assertEquals(View.GONE, composer.model.label.getVisibility()); assertEquals(View.GONE, composer.permission.label.getVisibility());
+                }
+                assertEquals(controls[i], ((TextView) activity.typographyView("navigation")).getTextSize(), .01f);
+                assertEquals(metadata[i], ((TextView) activity.typographyView("metadata")).getTextSize(), .01f);
+                assertTrue(((TextView) activity.typographyView("metadata")).getFontFeatureSettings().contains("tnum"));
+                assertSame(composer, composer(activity)); assertSame(editable, composer.input.getText());
+                assertEquals(2, composer.input.getSelectionStart()); assertEquals(8, composer.input.getSelectionEnd());
+                assertEquals(3, editable.getSpanStart(composing)); assertEquals(7, editable.getSpanEnd(composing)); assertTrue(composer.input.hasFocus());
+                assertEquals(32, composer.send.getWidth()); assertEquals(32, composer.send.getHeight());
+                assertTrue(user(activity).content.getHeight() <= Math.round(bodies[i] * 1.75f * 8) + 1);
+                assertTrue(composer.model.getHeight() >= 30); assertTrue(composer.permission.getHeight() >= 32);
+            }
+        }
+    }
+
+    @Test public void editorFloorUsesTheViewportBoundaryNotThePaddedInputWidth() throws Exception {
+        for (int width : new int[] {720, 721}) try (ActivityController<NativeVisualProbeActivity> controller = scene(width)) {
+            NativeVisualProbeActivity activity = controller.get(); frames(activity, width);
+            NativeUi.Composer composer = composer(activity);
+            float expected = width == 720 ? 16 : 15;
+            assertEquals(expected, composer.input.getTextSize(), .01f);
+            activity.updateAppearance("layout", new JSONObject("{\"density\":\"comfortable\"}"));
+            activity.updateAppearance("reading", new JSONObject("{\"reading_width\":\"narrow\"}")); frames(activity, width);
+            assertEquals(expected, composer.input.getTextSize(), .01f);
+            activity.selectTypography("large"); frames(activity, width); assertEquals(18f, composer.input.getTextSize(), .01f);
+        }
+    }
+
+    @Test public void paletteOnlyPaintsAndLayoutShapeMotionKeepTheSameInputAndMeasurementContract() throws Exception {
+        try (ActivityController<NativeVisualProbeActivity> controller = scene(360)) {
+            NativeVisualProbeActivity activity = controller.get(); frames(activity, 360);
+            history(activity).probePosition(0); frames(activity, 360);
+            NativeTypographySession session = activity.chatTypography();
+            NativeUi.Composer composer = composer(activity); Editable text = composer.input.getText();
+            composer.input.requestFocus(); composer.input.setSelection(1, 6);
+            NativeAppearanceSnapshot before = activity.appearanceSnapshot();
+            int measurements = session.measurements, applications = session.applications;
+            android.text.Layout bodyLayout = body(user(activity)).getLayout();
+            activity.chatTheme("dark"); frames(activity, 360);
+            NativeAppearanceSnapshot color = activity.appearanceSnapshot();
+            assertTrue(color.paletteRevision > before.paletteRevision);
+            assertEquals(before.typographyRevision, color.typographyRevision); assertEquals(before.layoutRevision, color.layoutRevision);
+            assertEquals(measurements, session.measurements); assertEquals(applications, session.applications);
+            assertSame(bodyLayout, body(user(activity)).getLayout());
+            assertEquals(new WebPalette(true).text, body(user(activity)).getCurrentTextColor());
+            assertEquals(new WebPalette(true).muted, user(activity).footer.time.getCurrentTextColor());
+            assertEquals(new WebPalette(true).text, composer.input.getCurrentTextColor());
+            assertEquals(new WebPalette(true).muted, composer.input.getCurrentHintTextColor());
+            assertEquals(new WebPalette(true).onPrimary, composer.send.getImageTintList().getDefaultColor());
+            Bitmap bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
+            try { composer.send.draw(new Canvas(bitmap)); assertEquals(new WebPalette(true).primary, bitmap.getPixel(16, 4)); }
+            finally { bitmap.recycle(); }
+            activity.updateAppearance("accessibility", new JSONObject("{\"contrast\":\"more\",\"transparency\":\"reduce\"}")); frames(activity, 360);
+            assertEquals(new WebPalette(true).text, user(activity).footer.time.getCurrentTextColor());
+            assertEquals(new WebPalette(true).text, composer.input.getCurrentHintTextColor());
+            assertEquals(new WebPalette(true).text, ReflectionHelpers.<Integer>getField(composer.box, "border").intValue());
+            assertEquals(new WebPalette(true).elevated, ((android.graphics.drawable.ColorDrawable) activity.typographyView("header").getBackground()).getColor());
+            assertEquals(measurements, session.measurements); assertSame(bodyLayout, body(user(activity)).getLayout());
+            int padding = composer.input.getPaddingTop();
+            activity.updateAppearance("layout", new JSONObject("{\"density\":\"comfortable\"}")); frames(activity, 360);
+            NativeAppearanceSnapshot layout = activity.appearanceSnapshot();
+            assertTrue(layout.layoutRevision > color.layoutRevision); assertEquals(color.typographyRevision, layout.typographyRevision);
+            assertTrue(composer.input.getPaddingTop() > padding); assertEquals(16f, composer.input.getTextSize(), .01f);
+            assertTrue(session.measurements > measurements);
+            measurements = session.measurements;
+            composer.send.setKind("spinner");
+            float corner = ReflectionHelpers.getField(composer.box, "radius");
+            activity.updateAppearance("layout", new JSONObject("{\"corner_style\":\"rounded\"}"));
+            activity.updateAppearance("accessibility", new JSONObject("{\"motion\":\"reduce\"}")); frames(activity, 360);
+            assertNull(ReflectionHelpers.getField(composer.send, "spin"));
+            assertEquals(corner * 1.5f, ReflectionHelpers.<Float>getField(composer.box, "radius"), .01f);
+            assertArrayEquals(new float[] {29,29,29,29,8,8,29,29}, ((android.graphics.drawable.GradientDrawable) user(activity).bubble.getBackground()).getCornerRadii(), .01f);
+            assertEquals(layout.layoutRevision, activity.appearanceSnapshot().layoutRevision);
+            assertEquals(measurements, session.measurements);
+            assertSame(text, composer.input.getText()); assertEquals(1, composer.input.getSelectionStart()); assertEquals(6, composer.input.getSelectionEnd());
+            assertEquals(32, composer.send.getHeight());
+            // 未校验的主题库和自定义配色不能偷偷变成生产 P4 色板。
+            activity.updateAppearance("palette", new JSONObject("{\"theme_style\":\"custom\",\"custom_colors\":{\"base\":\"spool\",\"dark\":{\"text\":\"#397257\"}}}"));
+            frames(activity, 360); assertEquals(new WebPalette(true).text, body(user(activity)).getCurrentTextColor());
+            assertEquals(measurements, session.measurements);
+        }
+    }
+
+    @Test public void recyclingReadsTheCurrentSnapshotAndUnmigratedRichTextMarkwonAndIUIStayUnchanged() throws Exception {
+        try (ActivityController<NativeVisualProbeActivity> controller = scene(360)) {
+            NativeVisualProbeActivity activity = controller.get(); frames(activity, 360);
+            NativeMessage rich = (NativeMessage) activity.typographyView("rich-user"); TextView richBody = body(rich);
+            List<TextView> iuiTexts = texts(activity.typographyView("iui"));
+            EditText iui = (EditText) iuiTexts.stream().filter(view -> view instanceof EditText).findFirst().orElseThrow();
+            Editable draft = iui.getText(); float iuiSize = iui.getTextSize();
+            android.text.Spanned spans = (android.text.Spanned) richBody.getText();
+            Object[] links = spans.getSpans(0, spans.length(), android.text.style.ClickableSpan.class);
+            assertTrue(links.length > 0); float richSize = richBody.getTextSize();
+            history(activity).probePosition(0); frames(activity, 360);
+            NativeMessage first = user(activity);
+            activity.selectTypography("large"); frames(activity, 360);
+            history(activity).latest(); frames(activity, 360);
+            assertEquals(richSize, richBody.getTextSize(), .01f); assertEquals(iuiSize, iui.getTextSize(), .01f); assertSame(draft, iui.getText());
+            assertSame(links[0], ((Spanned) richBody.getText()).getSpans(0, spans.length(), android.text.style.ClickableSpan.class)[0]);
+            NativeMessage mountedRich = mountedMessage(history(activity), false); assertNotNull(mountedRich);
+            assertEquals(14f, body(mountedRich).getTextSize(), .01f);
+            int markwonViews = 0;
+            for (TextView view : texts(history(activity))) if (view instanceof NativeMarkwonTextView) {
+                markwonViews++; assertEquals(14f, view.getTextSize(), .01f);
+            }
+            assertTrue("必须验证实际挂载的 Markwon 文字", markwonViews > 0);
+            activity.selectTypography("small"); frames(activity, 360);
+            history(activity).probePosition(0); frames(activity, 360);
+            assertEquals(14f, body(user(activity)).getTextSize(), .01f);
+            assertEquals(11f, user(activity).footer.time.getTextSize(), .01f);
+            first = user(activity);
+            // 同一正式消息从纯文本变为富文本后必须退出绑定，而非继续放大代码/span。
+            first.bindSource("Now **rich** with `code`"); frames(activity, 360);
+            float size = body(first).getTextSize(); activity.selectTypography("large"); frames(activity, 360);
+            assertEquals(size, body(first).getTextSize(), .01f);
+        }
+    }
+
+    @Test public void largeSystemFontUsesSpAndLetsControlsGrowWithoutShrinkingTouchTargets() throws Exception {
+        try (ActivityController<NativeVisualProbeActivity> controller = scene(600)) {
+            NativeVisualProbeActivity activity = controller.get(); frames(activity, 600);
+            android.content.res.Configuration original = new android.content.res.Configuration(activity.getResources().getConfiguration());
+            android.util.DisplayMetrics metrics = new android.util.DisplayMetrics(); metrics.setTo(activity.getResources().getDisplayMetrics());
+            android.content.res.Configuration config = new android.content.res.Configuration(original); config.fontScale = 1.5f;
+            NativeUi.Composer composer = composer(activity); Editable editable = composer.input.getText();
+            try {
+                activity.getResources().updateConfiguration(config, metrics); activity.onConfigurationChanged(config);
+                activity.selectTypography("large"); frames(activity, 600);
+                assertEquals(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 18,
+                        activity.getResources().getDisplayMetrics()), composer.input.getTextSize(), .01f);
+                assertTrue(composer.model.getHeight() >= composer.model.label.getLineHeight());
+                assertTrue(composer.permission.getHeight() >= composer.permission.label.getLineHeight());
+                assertTrue(composer.bottom.getHeight() >= 49); assertEquals(32, composer.send.getWidth()); assertEquals(32, composer.send.getHeight());
+                assertSame(editable, composer.input.getText()); assertSame(composer, composer(activity));
+            } finally {
+                // Resources 的系统字体转换缓存必须恢复，不能影响其他正式场景。
+                activity.getResources().updateConfiguration(original, metrics); activity.onConfigurationChanged(original);
+            }
+        }
+    }
+
+    @Test public void typographyAndDensityPreserveRecyclerReadingAnchorAndFollowingState() throws Exception {
+        try (ActivityController<NativeVisualProbeActivity> controller = scene(360)) {
+            NativeVisualProbeActivity activity = controller.get(); frames(activity, 360);
+            NativeMarkwonHistory history = history(activity);
+            history.probePosition(3); frames(activity, 360);
+            NativeHistoryScroll.State state = ReflectionHelpers.getField(history, "state");
+            String key = state.recyclerKey; int offset = state.recyclerOffset; assertFalse(state.following);
+            activity.selectTypography("large"); frames(activity, 360);
+            assertEquals(key, state.recyclerKey); assertEquals(offset, state.recyclerOffset); assertFalse(state.following);
+            activity.updateAppearance("layout", new JSONObject("{\"density\":\"compact\"}")); frames(activity, 360);
+            assertEquals(key, state.recyclerKey); assertEquals(offset, state.recyclerOffset); assertFalse(state.following);
+            history.latest(); frames(activity, 360); assertTrue(state.following);
+            activity.selectTypography("normal"); frames(activity, 360); assertTrue(state.following);
+        }
+    }
+}

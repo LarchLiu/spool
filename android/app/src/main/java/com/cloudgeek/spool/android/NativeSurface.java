@@ -13,8 +13,9 @@ import android.widget.LinearLayout;
 
 /** Rounded CSS border box with a cached, theme-colored shadow, not platform elevation. */
 class NativeSurface extends LinearLayout {
-    private final float radius, stroke, offsetX, offsetY, sigma, density;
-    private final int fill, border;
+    private float radius;
+    private final float stroke, offsetX, offsetY, sigma, density;
+    private int fill, border;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint clipPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -61,6 +62,15 @@ class NativeSurface extends LinearLayout {
         clipPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
         setOrientation(VERTICAL);
         setWillNotDraw(false);
+    }
+
+    /** 颜色和形状仅失效绘制缓存，不请求文字重测或重建子控件。 */
+    void updateAppearance(int fill, int border, float radius, int shadowColor) {
+        float nextRadius = radius * density;
+        if (this.radius != nextRadius) { this.radius = nextRadius; shadow = null; }
+        this.fill = fill; this.border = border;
+        shadowPaint.setColorFilter(new PorterDuffColorFilter(shadowColor, PorterDuff.Mode.SRC_IN));
+        invalidate();
     }
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {

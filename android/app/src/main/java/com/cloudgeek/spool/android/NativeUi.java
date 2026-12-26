@@ -28,6 +28,7 @@ final class NativeUi extends WebPalette {
     final boolean chinese;
     final String locale;
     NativePopover activePopover;
+    NativeChatPresentation chatPresentation;
     NativeAvatars avatars;
     java.util.concurrent.Executor codeWorker;
     NativeSyntax syntax;
@@ -184,16 +185,50 @@ final class NativeUi extends WebPalette {
         }
     }
 
-    /** 显式启用的角色绑定，P2 仅在隔离的排版候选场景中使用。 */
+    /** 显式角色绑定；正式聊天仅接入首批已审定的控件。 */
     void applyTypography(TextView view, String role, NativeTypographyRuntime runtime, int availableWidthPx) {
+        int editorWidth = chatPresentation == null ? availableWidthPx : chatPresentation.viewportWidth();
         NativeTypography.TextStyle style = NativeTypography.resolve(role, runtime.textSize(),
-                availableWidthPx <= dp(NativeTypography.NARROW_EDITOR_MAX_WIDTH), null);
-        typography(view, style.fontSizeSp, NativeTypography.color(this, style.colorRole), style.fontWeight);
+                editorWidth <= dp(NativeTypography.NARROW_EDITOR_MAX_WIDTH), null);
+        String features = view.getFontFeatureSettings();
+        typography(view, style.fontSizeSp, chatPresentation == null ? NativeTypography.color(this, style.colorRole)
+                : chatPresentation.color(style.colorName), style.fontWeight);
+        if (features != null && features.contains("tnum")) view.setFontFeatureSettings(features);
         if (style.fontFamily.equals("monospace")) view.setTypeface(android.graphics.Typeface.create("monospace", android.graphics.Typeface.NORMAL));
         view.setLetterSpacing(style.letterSpacingEm);
         if (view instanceof NativeAutosizeInput) ((NativeAutosizeInput) view).bindTypographyLineHeight(style.lineHeight);
         else lineHeight(view, style.lineHeight);
         view.requestLayout(); view.invalidate();
+    }
+
+    boolean chatText(TextView view, String role, boolean readingRow) {
+        if (chatPresentation == null) return false;
+        chatPresentation.text(view, role, readingRow);
+        return true;
+    }
+
+    int chatColor(String role, int legacy) {
+        return chatPresentation == null ? legacy : chatPresentation.color(role);
+    }
+
+    int chatSpacing(float normal) { return chatPresentation == null ? dp(normal) : chatPresentation.spacing(normal); }
+
+    void chatIcon(IconButton view, float radius, boolean softPressed) {
+        if (chatPresentation == null) return;
+        view.chatBound = true;
+        chatPresentation.paint(view, snapshot -> {
+            if (snapshot.paletteChanged)
+                view.setImageTintList(ColorStateList.valueOf(chatColor(view.send ? "onPrimary" : "muted", muted)));
+            if (snapshot.paletteChanged || snapshot.shapeChanged) {
+                view.setBackground(states(view.send ? chatColor("primary", primary) : 0,
+                        radius >= 50 ? radius : chatPresentation.corner(radius), 0,
+                        chatColor(view.send ? "primaryHover" : softPressed ? "soft" : "controlActive", controlActive),
+                        view.send ? chatColor("border", borderStrong) : 0,
+                        chatColor(view.send ? "primaryHover" : "controlHover", controlHover)));
+            }
+            view.reduceMotion = snapshot.reduceMotion;
+            view.updateSpin();
+        });
     }
 
     void normalFallbackLineSpacing(TextView view) {
@@ -420,6 +455,7 @@ final class NativeUi extends WebPalette {
         private final boolean send;
         private android.animation.ValueAnimator spin;
         private float glyphRotation;
+        private boolean reduceMotion, chatBound;
         IconButton(NativeUi ui, String kind, int size, boolean send) {
             super(ui.context);
             this.ui = ui;
@@ -441,12 +477,14 @@ final class NativeUi extends WebPalette {
             setScaleType(ScaleType.FIT_CENTER);
             int pad = ui.dp((32 - glyphSize) / 2f);
             setPadding(pad, pad, pad, pad);
-            if (send) setBackground(ui.states(ui.primary, 50, 0, ui.primaryHover, ui.borderStrong));
+            if (send) setBackground(ui.states(chatBound ? ui.chatColor("primary", ui.primary) : ui.primary, 50, 0,
+                    chatBound ? ui.chatColor("primaryHover", ui.primaryHover) : ui.primaryHover,
+                    chatBound ? ui.chatColor("border", ui.borderStrong) : ui.borderStrong));
             updateSpin();
         }
         private void updateSpin() {
             if ("spinner".equals(kind) && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE
-                    && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    && !reduceMotion && android.animation.ValueAnimator.areAnimatorsEnabled()) {
                 if (spin != null) return;
                 spin = android.animation.ValueAnimator.ofFloat(0, 360);
                 spin.setDuration(800); spin.setRepeatCount(android.animation.ValueAnimator.INFINITE);
@@ -605,7 +643,24 @@ final class NativeUi extends WebPalette {
             filesButton = icon("files", 18, label("Open file sidebar", "打开文件侧边栏"), files);
             addView(filesButton, file);
             // The separate divider completes the CSS 50px border box, also at fractional DPR.
-            setLayoutParams(new LinearLayout.LayoutParams(-1, dp(50) - dp(1)));
+            setLayoutParams(new LinearLayout.LayoutParams(-1, chatPresentation == null ? dp(50) - dp(1) : -2));
+            if (chatPresentation != null) {
+                setMinimumHeight(dp(50) - dp(1));
+                chatText(title, "text.ui", false); chatText(subtitle, "text.meta", false);
+                chatIcon(filesButton, 50, false); chatIcon(newChatButton, 50, false);
+                chatIcon((IconButton) getChildAt(0), 50, false);
+                chatPresentation.paint(this, snapshot -> {
+                    if (snapshot.paletteChanged) {
+                        setBackgroundColor(chatColor("header", header));
+                        titleChevron.setImageTintList(ColorStateList.valueOf(chatColor("muted", muted)));
+                    }
+                    if (snapshot.paletteChanged || snapshot.shapeChanged) {
+                        titleAction.setBackground(states(0, chatPresentation.corner(6), 0, chatColor("controlActive", controlActive), 0));
+                        online.setBackground(states(0, chatPresentation.corner(9), 0, chatColor("controlActive", controlActive), 0));
+                    }
+                    if (snapshot.layoutChanged) setPadding(chatSpacing(16), 0, chatSpacing(16), 0);
+                });
+            }
         }
 
         void chatOptions(boolean visible, boolean enabled, Runnable open) {
@@ -653,9 +708,21 @@ final class NativeUi extends WebPalette {
 
     }
 
+    /** 选项状态拥有前景色，通用 text.ui 排版和配色更新不能覆盖业务颜色。 */
+    static final class ChoiceLabel extends NativeTextView {
+        private boolean inkOwned;
+        private int ink;
+        ChoiceLabel(Context context) { super(context); }
+        void setInkColor(int color) { inkOwned = true; ink = color; super.setTextColor(color); }
+        @Override public void setTextColor(int color) { super.setTextColor(inkOwned ? ink : color); }
+        @Override public void setTextColor(ColorStateList colors) {
+            super.setTextColor(inkOwned ? ColorStateList.valueOf(ink) : colors);
+        }
+    }
+
     final class ChoiceButton extends LinearLayout {
         final ImageView symbol, chevron;
-        final TextView label;
+        final ChoiceLabel label;
         final boolean permission;
         boolean danger;
         String kind;
@@ -663,6 +730,7 @@ final class NativeUi extends WebPalette {
         int viewportWidth;
         private boolean compact;
         private int fontSize;
+        private boolean typographyBound;
         private int inkColor;
         private String inkKind;
         private boolean inkReady;
@@ -673,7 +741,9 @@ final class NativeUi extends WebPalette {
             setPadding(dp(10), 0, dp(10), 0);
             symbol = decorativeIcon(permission ? "shield-question" : "codex", permission ? 15 : 14);
             addView(symbol);
-            label = text("", permission ? 10 : 9, muted);
+            label = new ChoiceLabel(context);
+            typography(label, permission ? 10 : 9, muted, 400);
+            lineHeight(label, 1.2f);
             label.setSingleLine();
             label.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams name = new LinearLayout.LayoutParams(-2, -2);
@@ -697,6 +767,22 @@ final class NativeUi extends WebPalette {
             setBackground(background);
             setOnClickListener(v -> click.run());
         }
+        void bindChatRole() {
+            if (typographyBound) { updateInk(); return; }
+            typographyBound = chatText(label, "text.ui", false);
+            if (!typographyBound) return;
+            updateInk();
+            chatPresentation.paint(this, snapshot -> {
+                if (!snapshot.paletteChanged) return;
+                StateListDrawable background = new StateListDrawable();
+                background.addState(new int[] {-android.R.attr.state_enabled}, shape(permission ? 0 : chatColor("soft", soft), 99, 0));
+                background.addState(new int[] {android.R.attr.state_activated}, shape(chatColor("controlActive", controlActive), 99, 0));
+                background.addState(new int[] {android.R.attr.state_pressed}, shape(chatColor("controlActive", controlActive), 99, 0));
+                background.addState(new int[] {android.R.attr.state_hovered}, shape(chatColor("controlHover", controlHover), 99, 0));
+                background.addState(new int[0], shape(permission ? 0 : chatColor("soft", soft), 99, 0));
+                setBackground(background); inkReady = false; updateInk();
+            });
+        }
         void bind(String text, String kind, String description) {
             if (!TextUtils.equals(label.getText(), text)) label.setText(text);
             this.kind = kind;
@@ -719,10 +805,13 @@ final class NativeUi extends WebPalette {
         }
         private void updateInk() {
             if (label == null || symbol == null || chevron == null) return;
-            int color = danger ? primary : isEnabled() && (isPressed() || isHovered() || !permission && isActivated()) ? NativeUi.this.text : muted;
+            int color = danger ? typographyBound ? chatColor("primary", primary) : primary
+                    : isEnabled() && (isPressed() || isHovered() || !permission && isActivated())
+                    ? typographyBound ? chatColor("text", NativeUi.this.text) : NativeUi.this.text
+                    : typographyBound ? chatColor("muted", muted) : muted;
             if (inkReady && inkColor == color && java.util.Objects.equals(inkKind, kind)) return;
             inkReady = true; inkColor = color; inkKind = kind;
-            label.setTextColor(color);
+            label.setInkColor(color);
             if (kind != null) symbol.setImageDrawable(NativeIcons.drawable(context, kind, color, dp(permission ? 15 : 14)));
             chevron.setImageTintList(ColorStateList.valueOf(color));
         }
@@ -734,7 +823,7 @@ final class NativeUi extends WebPalette {
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             boolean phone = viewportWidth > 0 ? viewportWidth <= dp(600) : getResources().getConfiguration().screenWidthDp <= 600;
             int size = permission ? phone ? 10 : 11 : phone ? 9 : 10;
-            if (fontSize != size) { fontSize = size; label.setTextSize(TypedValue.COMPLEX_UNIT_SP, size); lineHeight(label, 1.2f); }
+            if (!typographyBound && fontSize != size) { fontSize = size; label.setTextSize(TypedValue.COMPLEX_UNIT_SP, size); lineHeight(label, 1.2f); }
             label.setVisibility(compact ? GONE : VISIBLE);
             int labelWidth = dp(permission ? phone ? 77 : 132 : maximumLabel);
             if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
@@ -805,6 +894,22 @@ final class NativeUi extends WebPalette {
             box.addView(bottom, new LinearLayout.LayoutParams(-1, dp(49)));
             addView(box, new LinearLayout.LayoutParams(-1, -2));
             commands = new NativeComposerCommands(NativeUi.this, this, submit);
+            if (chatPresentation != null) {
+                chatText(input, "text.input", false);
+                chatPresentation.paint(input, snapshot -> {
+                    if (snapshot.paletteChanged) input.setHintTextColor(chatColor("muted", muted));
+                });
+                permission.bindChatRole(); model.bindChatRole();
+                chatIcon(send, 50, false); chatIcon(add, 50, false);
+                if (voice != null) chatIcon(voice, 50, false);
+                bottom.getLayoutParams().height = -2;
+                chatPresentation.paint(this, snapshot -> {
+                    if (snapshot.paletteChanged || snapshot.shapeChanged)
+                        box.updateAppearance(chatColor("elevated", elevated), chatColor("border", borderStrong),
+                                chatPresentation.corner(19), chatColor("shadow", shadow));
+                    if (snapshot.layoutChanged) requestLayout();
+                });
+            }
         }
 
         private void bindVoiceGesture(Runnable start, Runnable finish, Runnable cancel) {
@@ -883,13 +988,14 @@ final class NativeUi extends WebPalette {
             boolean floating = floatingViewportWidth > 0, phone = viewport <= dp(600);
             int horizontal = floating ? dp(14) : phone ? dp(12) : Math.max(Math.round(width * .04f), dp(26));
             setPadding(horizontal, floating ? dp(10) : 0, horizontal, dp(floating || phone ? 10 : 12));
-            if (phoneLayout == null || phoneLayout != phone) {
+            if (chatPresentation != null || phoneLayout == null || phoneLayout != phone) {
                 phoneLayout = phone;
                 if (!input.typographyBound) {
                     input.setTextSize(TypedValue.COMPLEX_UNIT_SP, phone ? 16 : 14);
                     lineHeight(input, 1.6f);
                 }
-                input.setPadding(dp(phone ? 15 : 19), dp(phone ? 14 : 17), dp(phone ? 15 : 19), dp(8));
+                input.setPadding(chatSpacing(phone ? 15 : 19), chatSpacing(phone ? 14 : 17),
+                        chatSpacing(phone ? 15 : 19), chatSpacing(8));
             }
             LinearLayout.LayoutParams boxParams = (LinearLayout.LayoutParams) box.getLayoutParams();
             boxParams.width = Math.min(dp(900), Math.max(0, width - horizontal * 2));

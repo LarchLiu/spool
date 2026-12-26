@@ -57,6 +57,7 @@ public final class NativeVisualProbeActivity extends Activity {
     private NativeTypographyPreferences.Subscription typographySubscription;
     private NativeTypographyRuntime typographyRuntime;
     private NativeTypographySession typographySession;
+    private NativeChatPresentation chatPresentation;
     private NativeAppearancePreferences appearancePreferences;
     private NativeAppearancePreferences.Subscription appearanceSubscription;
     private NativeAppearanceRuntime appearanceRuntime;
@@ -82,7 +83,8 @@ public final class NativeVisualProbeActivity extends Activity {
         root = NativeWindow.content(this, ui);
         screen = getIntent().getStringExtra("screen"); if (screen == null) screen = "login";
         try {
-            if (screen.equals("typography")) typography();
+            if (screen.equals("chat-roles")) chatRoles();
+            else if (screen.equals("typography")) typography();
             else if (screen.equals("markdown")) markdown();
             else if (screen.equals("messages")) messages();
             else if (screen.equals("workspace")) workspace();
@@ -151,6 +153,65 @@ public final class NativeVisualProbeActivity extends Activity {
         scroll.addView(page, new ScrollView.LayoutParams(-1, -2)); root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         measured.put("scroll", scroll); measured.put("page", page); return page;
     }
+
+    /** P3 使用与 MainActivity 相同的正式绑定，不以候选角色替代生产组件。 */
+    private void chatRoles() throws Exception {
+        typographyRuntime = new NativeTypographyRuntime();
+        typographyPreferences = new NativeTypographyPreferences(new NativeTypographyPreferences.Storage() {
+            private String value = "normal";
+            public String read() { return value; }
+            public boolean save(String next) { value = next; return true; }
+        });
+        appearancePreferences = new NativeAppearancePreferences(new NativeAppearancePreferences.Storage() {
+            public String read(String group) { return appearanceStorage.get(group); }
+            public boolean save(String group, String value) { appearanceStorage.put(group, value); return true; }
+        });
+        appearanceRuntime = new NativeAppearanceRuntime(typographyRuntime);
+        appearanceSystem = new NativeAppearanceSystem(this, signals -> { appearanceSignals = signals; refreshAppearance(); });
+        appearanceSystem.refresh();
+        refreshAppearance();
+        chatPresentation = new NativeChatPresentation(root, ui, typographyRuntime, appearanceRuntime);
+        typographySession = chatPresentation.typography;
+        typographySubscription = typographyPreferences.subscribe(ignored -> refreshAppearance());
+        appearanceSubscription = appearancePreferences.subscribe(ignored -> refreshAppearance());
+        root.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> refreshAppearance());
+        LinearLayout page = ui.workspace();
+        NativeUi.Header header = ui.new Header("Production chat", "Project metadata", () -> {}, () -> {}, () -> {});
+        page.addView(header); measured.put("header", header); measured.put("navigation", header.title);
+        typographyHistory = new NativeMarkwonHistory(ui, new NativeHistoryScroll.State(), ignored -> {});
+        chatPresentation.beforeReflow = typographyHistory::preserveTypographyPosition;
+        page.addView(typographyHistory, new LinearLayout.LayoutParams(-1, 0, 1)); measured.put("markwon", typographyHistory);
+        typographyHistory.begin();
+        for (int i = 0; i < 12; i++) {
+            final int index = i;
+            typographyHistory.chrome("user-" + i + "/heading", true, children -> children.use("message", "plain", () -> {
+                NativeMessage message = new NativeMessage(ui, ("Plain user message 中文、日本語 and a long English sentence.\n").repeat(12),
+                        true, "User", 1735787045000L, false, ignored -> {});
+                measured.put("user-" + index, message);
+                if (index == 0) { measured.put("metadata", message.footer.time); measured.put("author", message.footer.author); }
+                return message;
+            }));
+        }
+        typographyHistory.chrome("rich/heading", true, children -> children.use("message", "rich", () -> {
+            NativeMessage rich = new NativeMessage(ui, "**Rich user** and [link](https://example.invalid) with `code`", true, "User", 0, false, ignored -> {});
+            measured.put("rich-user", rich); return rich;
+        }));
+        typographyHistory.markdown("answer", "# Unmigrated heading\n\nAssistant paragraph with [link](https://example.invalid) and `code`.\n\n```text\nunchanged code\n```");
+        typographyIUI = new NativeIUIRenderer(ui, (handler, values) -> ++typographyIUIEvents);
+        typographyIUI.handle(new JSONObject().put("type", "render").put("tree", iuiNode("Input", new JSONObject().put("value", "Unsubmitted IUI draft"))));
+        measured.put("iui", typographyIUI);
+        typographyHistory.end();
+        page.addView(typographyIUI, new LinearLayout.LayoutParams(-1, -2));
+        NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {}, () -> {});
+        composer.model.bind("Model", "codex", "Model"); composer.permission.bind("Ask", "shield-question", "Permission");
+        composer.input.setText("Draft with composition 中文、日本語\nSecond line");
+        page.addView(composer, new LinearLayout.LayoutParams(-1, -2));
+        measured.put("composer", composer); measured.put("input", composer.input);
+        root.addView(page, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    NativeTypographySession chatTypography() { return typographySession; }
+    void chatTheme(String theme) { getIntent().putExtra("theme", theme); refreshAppearance(); }
 
     /** 默认保留 P0 基线；显式候选场景只使用内存偏好，不接触设备偏好或运行时 guest。 */
     private void typography() throws Exception {
@@ -877,7 +938,8 @@ public final class NativeVisualProbeActivity extends Activity {
         if (appearanceSubscription != null) appearanceSubscription.close();
         if (appearanceSystem != null) appearanceSystem.close();
         if (appearanceDraft != null) appearanceDraft.close();
-        if (typographySession != null) typographySession.close();
+        if (chatPresentation != null) chatPresentation.close();
+        else if (typographySession != null) typographySession.close();
         if (settings != null) settings.dismiss(); if (avatars != null) avatars.clear();
         if (syntax != null) syntax.close(); if (codeWorker != null) codeWorker.shutdown();
         if (pdfBrowser != null) pdfBrowser.deactivate(); if (pdfWorker != null) pdfWorker.shutdown();

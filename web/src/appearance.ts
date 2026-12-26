@@ -119,7 +119,9 @@ export function createDocumentAppearance(
       signatures.layout,
       () => {
         const root = surface.document.documentElement;
-        // P2 仅发布呈现状态，正式角色绑定及全局动效策略留给 P3。
+        // 与字号在同一布局批次应用；纯配色、形状和动效不会增加度量版本。
+        root.dataset.appearanceDensity = next.preferences.layout.density;
+        root.dataset.appearanceCorner = next.preferences.layout.corner_style;
         root.dataset.appearanceContrast = next.moreContrast ? "more" : "system";
         root.dataset.appearanceMotion = next.reduceMotion ? "reduce" : "system";
         root.dataset.appearanceTransparency = next.reduceTransparency
@@ -178,6 +180,15 @@ export function documentAppearance() {
 }
 export function notifyAppearanceTheme(theme: "light" | "dark") {
   if (typeof window !== "undefined") documentAppearance().setTheme(theme);
+}
+// JS 滚动同 CSS 策略一致；系统减少动效不能被应用默认值关闭。
+export function presentationScrollBehavior(
+  surface: Window = window,
+): ScrollBehavior {
+  return surface.document.documentElement.dataset.appearanceMotion ===
+    "reduce" || surface.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto"
+    : "smooth";
 }
 export function useAppearance() {
   const instance =

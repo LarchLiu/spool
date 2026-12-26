@@ -21,7 +21,7 @@ final class NativeComposerControls extends ViewGroup {
     void setViewportWidth(int width) {
         phone = width <= ui.dp(600);
         permission.setViewportWidth(width); model.setViewportWidth(width);
-        setPadding(ui.dp(phone ? 10 : 17), 0, ui.dp(11), ui.dp(9));
+        setPadding(ui.chatSpacing(phone ? 10 : 17), 0, ui.chatSpacing(11), ui.chatSpacing(9));
     }
 
     private boolean voiceVisible() {
@@ -32,7 +32,10 @@ final class NativeComposerControls extends ViewGroup {
         int width = MeasureSpec.getSize(widthSpec);
         int available = Math.max(0, width - getPaddingLeft() - getPaddingRight());
         int buttonSpec = MeasureSpec.makeMeasureSpec(ui.dp(32), MeasureSpec.EXACTLY);
-        int modelHeight = MeasureSpec.makeMeasureSpec(ui.dp(30), MeasureSpec.EXACTLY);
+        int permissionHeight = MeasureSpec.makeMeasureSpec(Math.max(ui.dp(32), ui.chatPresentation == null ? 0
+                : permission.label.getLineHeight()), MeasureSpec.EXACTLY);
+        int modelHeight = MeasureSpec.makeMeasureSpec(Math.max(ui.dp(30), ui.chatPresentation == null ? 0
+                : model.label.getLineHeight()), MeasureSpec.EXACTLY);
         int natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
         // Match Web: phone gutters do not count toward the 400dp label breakpoint.
         boolean compact = (phone ? permission.viewportWidth : width) < ui.dp(400);
@@ -43,7 +46,7 @@ final class NativeComposerControls extends ViewGroup {
             voice.measure(buttonSpec, buttonSpec);
             voiceExtra = voice.getMeasuredWidth() + ui.dp(4);
         }
-        permission.measure(natural, buttonSpec);
+        permission.measure(natural, permissionHeight);
         model.maximumLabel = phone ? 100 : 155;
         model.measure(natural, modelHeight);
         float tools = add.getMeasuredWidth() + voiceExtra + ui.dp(6) + permission.getMeasuredWidth();
@@ -55,10 +58,13 @@ final class NativeComposerControls extends ViewGroup {
         float actionWidth = actions - Math.max(0, deficit) * actions / (tools + actions);
         if (phone) actionWidth = Math.min(actionWidth, available * (permission.viewportWidth <= ui.dp(400) ? .72f : .57f));
         int permissionWidth = Math.max(0, Math.round(toolWidth) - add.getMeasuredWidth() - voiceExtra - ui.dp(6));
-        permission.measure(MeasureSpec.makeMeasureSpec(permissionWidth, MeasureSpec.EXACTLY), buttonSpec);
+        permission.measure(MeasureSpec.makeMeasureSpec(permissionWidth, MeasureSpec.EXACTLY), permissionHeight);
         int modelWidth = Math.max(0, Math.round(actionWidth) - actionGap - send.getMeasuredWidth());
         model.measure(MeasureSpec.makeMeasureSpec(modelWidth, MeasureSpec.EXACTLY), modelHeight);
-        setMeasuredDimension(resolveSize(width, widthSpec), resolveSize(ui.dp(49), heightSpec));
+        int contentHeight = Math.max(ui.dp(32), Math.max(permission.getMeasuredHeight(), model.getMeasuredHeight()));
+        int height = ui.chatPresentation == null ? ui.dp(49)
+                : Math.max(ui.dp(49), contentHeight + getPaddingTop() + getPaddingBottom() + ui.dp(8));
+        setMeasuredDimension(resolveSize(width, widthSpec), resolveSize(height, heightSpec));
     }
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {

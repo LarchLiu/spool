@@ -281,6 +281,9 @@ function renderCSS(tokens, model) {
     add(`${prefix}-color`, `var(--typography-color-${cssName(role.color)})`);
   }
   add("text-input-editor-font-size", "var(--text-input-font-size)");
+  for (const [name, values] of Object.entries(tokens.presentation))
+    for (const [option, value] of Object.entries(values))
+      add(`presentation-${cssName(name)}-${option}`, value);
   const modes = model.modes
     .map(
       (mode) =>
@@ -415,6 +418,22 @@ ${Object.entries(tokens.spacing)
             default: throw new IllegalArgumentException("未知排版间距");
         }
     }
+${Object.entries(tokens.presentation)
+  .map(
+    ([name, values]) => `    static float ${name}(String option) {
+        if (option == null) throw new IllegalArgumentException("未知呈现选项");
+        switch (option) {
+${Object.entries(values)
+  .map(
+    ([option, value]) =>
+      `            case ${quote(option)}: return ${float(value)};`,
+  )
+  .join("\n")}
+            default: throw new IllegalArgumentException("未知呈现选项: " + option);
+        }
+    }`,
+  )
+  .join("\n")}
     static float width(String name) {
         switch (name) {
 ${Object.entries(tokens.widths)

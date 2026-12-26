@@ -78,6 +78,24 @@ final class NativeTypography {
             default: throw new IllegalArgumentException("未知排版间距");
         }
     }
+    static float cornerScale(String option) {
+        if (option == null) throw new IllegalArgumentException("未知呈现选项");
+        switch (option) {
+            case "normal": return 1.0f;
+            case "rounded": return 1.5f;
+            case "subtle": return 0.5f;
+            default: throw new IllegalArgumentException("未知呈现选项: " + option);
+        }
+    }
+    static float densitySpacing(String option) {
+        if (option == null) throw new IllegalArgumentException("未知呈现选项");
+        switch (option) {
+            case "comfortable": return 1.25f;
+            case "compact": return 0.75f;
+            case "normal": return 1.0f;
+            default: throw new IllegalArgumentException("未知呈现选项: " + option);
+        }
+    }
     static float width(String name) {
         switch (name) {
             case "contentMaxWidth": return 900.0f;

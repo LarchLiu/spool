@@ -32,4 +32,6 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
   });
 }
 
-void import("./typography-preview");
+if (location.pathname === "/dev/chat-presentation")
+  void import("./chat-presentation-preview");
+else void import("./typography-preview");

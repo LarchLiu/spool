@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { setAPILanguage } from "./api";
 import { useAppearance, notifyAppearanceTheme } from "./appearance";
 import {
@@ -57,7 +63,7 @@ export function usePresentation(preferences: UIPreferences) {
   // Updating the request locale during render also covers requests from sibling
   // effects in the same frame, rather than waiting for a later effect.
   setAPILanguage(locale);
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = locale;
     notifyAppearanceTheme(theme);

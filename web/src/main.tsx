@@ -222,6 +222,7 @@ import { chatSelection, chooseModel, compatibleChatBackend, ModelSelectionMemory
 import type { Translator } from "./i18n";
 import { parsePreferences, preferencesStorageKey, type UIPreferences } from "./preferences";
 import { usePresentation } from "./use-presentation";
+import { createLatestScroll } from "./latest-scroll";
 import { AttachmentCards, ImagePreview } from "./attachments";
 import { ChatStatusIndicator } from "./chat-status-indicator";
 import { useAttachmentDrop } from "./use-attachment-drop";
@@ -891,6 +892,7 @@ function App() {
     serviceWorker = useRef<ServiceWorkerRegistration | null>(null),
     follow = useRef(true),
     activeID = useRef(chatID);
+  const latestScroll = useRef<ReturnType<typeof createLatestScroll> | null>(null);
   const [notificationChat, setNotificationChat] = useState<{
     id: string;
     account?: string;
@@ -987,10 +989,7 @@ function App() {
   function latest() {
     if (history.current) cancelTypographyScroll(history.current);
     follow.current = true;
-    history.current?.scrollTo({
-      top: history.current.scrollHeight,
-      behavior: "smooth",
-    });
+    latestScroll.current?.latest();
     setShowLatest(false);
   }
   function fail(e: unknown) {
@@ -2269,6 +2268,19 @@ function App() {
     resize.observe(element);
     resize.observe(scroller);
     return () => resize.disconnect();
+  }, [chat?.id, user?.id]);
+  useLayoutEffect(() => {
+    const scroller = history.current;
+    if (!scroller) return;
+    const controller = createLatestScroll(scroller, undefined, () => {
+      follow.current = true;
+      setShowLatest(false);
+    });
+    latestScroll.current = controller;
+    return () => {
+      controller.dispose();
+      latestScroll.current = null;
+    };
   }, [chat?.id, user?.id]);
   useLayoutEffect(() => {
     const scroller = history.current;

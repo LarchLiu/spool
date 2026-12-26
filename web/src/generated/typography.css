@@ -101,6 +101,12 @@
   --text-code-letter-spacing: var(--typography-letter-spacing-default);
   --text-code-color: var(--typography-color-primary);
   --text-input-editor-font-size: var(--text-input-font-size);
+  --presentation-corner-scale-normal: 1;
+  --presentation-corner-scale-rounded: 1.5;
+  --presentation-corner-scale-subtle: 0.5;
+  --presentation-density-spacing-comfortable: 1.25;
+  --presentation-density-spacing-compact: 0.75;
+  --presentation-density-spacing-normal: 1;
 }
 
 :where([data-text-size="small"]) {

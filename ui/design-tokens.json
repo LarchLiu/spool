@@ -43,6 +43,10 @@
     "wideContentMaxWidth": { "value": 900, "unit": "px" }
   },
   "editor": { "narrowMaxWidth": 720, "minFontSize": 16 },
+  "presentation": {
+    "densitySpacing": { "compact": 0.75, "normal": 1, "comfortable": 1.25 },
+    "cornerScale": { "subtle": 0.5, "normal": 1, "rounded": 1.5 }
+  },
   "colors": {
     "primary": { "web": "--text", "android": "text" },
     "secondary": { "web": "--muted", "android": "muted" },

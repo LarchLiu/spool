@@ -174,6 +174,7 @@ public final class MainActivity extends Activity {
     private NativeAppearancePreferences.Subscription appearanceSubscription;
     private final NativeAppearanceRuntime appearanceRuntime = new NativeAppearanceRuntime(typographyRuntime);
     private NativeAppearanceSystem appearanceSystem;
+    private NativeChatPresentation chatPresentation;
     private NativeAppearanceSystem.Signals appearanceSignals = NativeAppearanceSystem.Signals.defaults();
     private FrameLayout root, drawer;
     private LinearLayout historyContent;
@@ -1188,6 +1189,7 @@ public final class MainActivity extends Activity {
         if (retainedUpload != null) projectUpload = null;
         else closeProjectUpload();
         fileBrowser = null;
+        if (chatPresentation != null) { chatPresentation.close(); chatPresentation = null; }
         if (ui != null) ui.intelligentUI.reset();
         ui = new NativeUi(this, dark, locale());
         ui.avatars = avatarImages;
@@ -1205,6 +1207,7 @@ public final class MainActivity extends Activity {
         root = NativeWindow.content(this, ui);
         root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> refreshTypographySnapshot());
         refreshTypographySnapshot();
+        chatPresentation = new NativeChatPresentation(root, ui, typographyRuntime, appearanceRuntime);
         composer = null;
         composerView = null;
         modelMenu = null;
@@ -3668,7 +3671,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** P2 仅复核组合快照，正式 View 迁移留到 P3；新偏好与系统事件绝不调用 render()。 */
+    /** 组合快照局部通知首批聊天角色；新偏好与系统事件绝不调用 render()。 */
     private void refreshTypographySnapshot() {
         if (typographyPreferences == null || appearancePreferences == null) return;
         int width = root != null && root.getWidth() > 0 ? root.getWidth() : getWindow().getDecorView().getWidth();
@@ -3888,6 +3891,14 @@ public final class MainActivity extends Activity {
         page.addView(composerView, new LinearLayout.LayoutParams(-1, -2));
         final NativeHistoryScroll behavior = historyScroll;
         final NativeMarkwonHistory recycler = markwonHistory;
+        chatPresentation.beforeReflow = () -> {
+            if (recycler != null && markwonHistory == recycler) recycler.preserveTypographyPosition();
+            else if (behavior != null && historyScroll == behavior) behavior.preserveTypographyPosition();
+        };
+        chatPresentation.paint(historyViewport, snapshot -> {
+            if (recycler != null && markwonHistory == recycler) recycler.reduceMotion(snapshot.reduceMotion);
+            else if (behavior != null && historyScroll == behavior) behavior.reduceMotion(snapshot.reduceMotion);
+        });
         composerDock = new NativeComposerDock(ui, page, composerView, () -> {
             if (foreground && !destroyed && user != null) {
                 if (recycler != null && markwonHistory == recycler) recycler.latest();
@@ -10613,6 +10624,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (chatPresentation != null) { chatPresentation.close(); chatPresentation = null; }
         if (typographySubscription != null) typographySubscription.close();
         if (appearanceSubscription != null) appearanceSubscription.close();
         if (appearanceSystem != null) appearanceSystem.close();

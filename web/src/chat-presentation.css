@@ -1,0 +1,73 @@
+/* P3 首批：只绑定聊天、输入和会话列表，不改根字号或外部内容。 */
+:root {
+  --chat-density-spacing: var(--presentation-density-spacing-normal, 1);
+  --chat-corner-scale: var(--presentation-corner-scale-normal, 1);
+}
+:root[data-appearance-density="compact"] {
+  --chat-density-spacing: var(--presentation-density-spacing-compact);
+}
+:root[data-appearance-density="comfortable"] {
+  --chat-density-spacing: var(--presentation-density-spacing-comfortable);
+}
+:root[data-appearance-corner="subtle"] {
+  --chat-corner-scale: var(--presentation-corner-scale-subtle);
+}
+:root[data-appearance-corner="rounded"] {
+  --chat-corner-scale: var(--presentation-corner-scale-rounded);
+}
+
+/* 密度不缩小原有按钮目标；文字增大时控件允许自然增高。 */
+.composer :is(.picker-summary, .permission-summary) {
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  font-weight: var(--text-ui-font-weight);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
+}
+.composer :is(.composer-hint, .composer-shortcut) {
+  color: var(--text-meta-color);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  font-weight: var(--text-meta-font-weight);
+  line-height: var(--text-meta-line-height);
+}
+:root[data-appearance-contrast="more"] {
+  /* P4 校准前先引用现有正文色，不在这里增加一套色值。 */
+  --typography-color-secondary: var(--text);
+  --typography-color-tertiary: var(--text);
+}
+:root[data-appearance-contrast="more"] .composer {
+  border-color: var(--text);
+}
+:root[data-appearance-contrast="more"]
+  .composer
+  :is(.picker-summary, .permission-summary:not(.danger)) {
+  color: var(--text);
+}
+:root[data-appearance-transparency="reduce"] .workspace > header {
+  background: var(--elevated);
+  backdrop-filter: none;
+}
+
+/* 状态仍由原有图标和文字表达，不依赖动画结束事件推进业务。 */
+:root[data-appearance-motion="reduce"] :is(.history, .tp-history) {
+  scroll-behavior: auto;
+}
+:root[data-appearance-motion="reduce"]
+  :is(.turn, .welcome, .composer, .nav-chat, .message-footer),
+:root[data-appearance-motion="reduce"]
+  :is(.composer, .nav-chat, .message-footer)
+  *,
+:root[data-appearance-motion="reduce"]
+  :is(.chat-status-grid i, .voice-rec-dot, .message-delivery-status > svg) {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.turn, .welcome, .composer, .nav-chat, .message-footer),
+  :is(.composer, .nav-chat, .message-footer) *,
+  :is(.chat-status-grid i, .voice-rec-dot, .message-delivery-status > svg) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -35,7 +35,7 @@ final class NativeMessage extends LinearLayout {
         createBubble(source);
         if (!mine || !source.isEmpty()) addView(bubble, new LinearLayout.LayoutParams(mine ? -2 : -1, -2));
         footer = new NativeMessageFooter(ui, mine, author, source, timestamp);
-        LinearLayout.LayoutParams footerParams = new LinearLayout.LayoutParams(mine ? -2 : -1, ui.dp(28));
+        LinearLayout.LayoutParams footerParams = new LinearLayout.LayoutParams(mine ? -2 : -1, ui.chatPresentation == null ? ui.dp(28) : -2);
         footerParams.topMargin = mine && source.isEmpty() ? 0 : ui.dp(9);
         footerParams.gravity = mine ? Gravity.END : Gravity.START;
         addView(footer, footerParams);
@@ -54,20 +54,30 @@ final class NativeMessage extends LinearLayout {
         };
         bubble.setOrientation(VERTICAL);
         content = new ClipContent(ui, mine);
-        content.addView(NativeMarkdown.view(ui, source, mine, open), new FrameLayout.LayoutParams(mine ? -2 : -1, -2));
+        content.addView(mine ? NativeMarkdown.chatUserMessage(ui, source, open) : NativeMarkdown.view(ui, source, false, open),
+                new FrameLayout.LayoutParams(mine ? -2 : -1, -2));
         bubble.addView(content, new LinearLayout.LayoutParams(mine ? -2 : -1, -2));
         if (mine) {
-            toggle = ui.quietButton(ui.t("Show more"), () -> {});
+            toggle = newToggle(ui.t("Show more"));
             toggle.setVisibility(GONE);
             android.graphics.drawable.GradientDrawable shape = ui.shape(ui.soft, 19, 0);
             shape.setCornerRadii(new float[] {ui.dp(19),ui.dp(19),ui.dp(19),ui.dp(19),ui.dp(5),ui.dp(5),ui.dp(19),ui.dp(19)});
             bubble.setBackground(shape);
             bubble.setPadding(ui.dp(17), ui.dp(13), ui.dp(17), ui.dp(13));
             configureToggle();
+            if (ui.chatPresentation != null) ui.chatPresentation.paint(bubble, snapshot -> {
+                if (snapshot.paletteChanged || snapshot.shapeChanged) {
+                    float radius = ui.chatPresentation.corner(19), tail = ui.chatPresentation.corner(5);
+                    android.graphics.drawable.GradientDrawable background = ui.shape(ui.chatColor("soft", ui.soft), radius, 0);
+                    background.setCornerRadii(new float[] {ui.dp(radius),ui.dp(radius),ui.dp(radius),ui.dp(radius),ui.dp(tail),ui.dp(tail),ui.dp(radius),ui.dp(radius)});
+                    bubble.setBackground(background);
+                }
+                if (snapshot.layoutChanged) bubble.setPadding(ui.chatSpacing(17), ui.chatSpacing(13), ui.chatSpacing(17), ui.chatSpacing(13));
+            });
             content.overflow = value -> {
                 if (value && toggle.getParent() == null) {
                     if (mountedToggle) {
-                        toggle = ui.quietButton("", () -> {}); configureToggle();
+                        toggle = newToggle(""); configureToggle();
                     }
                     mountedToggle = true; toggle.setVisibility(VISIBLE);
                     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
@@ -80,14 +90,25 @@ final class NativeMessage extends LinearLayout {
         if (mine && source.isEmpty()) bubble.setVisibility(GONE);
     }
 
+    private Button newToggle(String title) {
+        Button button = ui.quietButton(title, () -> {});
+        if (ui.chatPresentation != null) ui.chatPresentation.paint(button, snapshot -> {
+            if (snapshot.paletteChanged || snapshot.shapeChanged)
+                button.setBackground(ui.states(0, ui.chatPresentation.corner(9), 0, ui.chatColor("controlActive", ui.controlActive), 0));
+            if (snapshot.layoutChanged) button.setPadding(0, ui.chatSpacing(2), 0, ui.chatSpacing(2));
+        });
+        return button;
+    }
+
     private void configureToggle() {
         toggle.setText(ui.t(content.expanded ? "Show less" : "Show more"));
-        toggle.setTextSize(12);
+        if (ui.chatPresentation == null) toggle.setTextSize(12);
         toggle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         toggle.setPadding(0, ui.dp(2), 0, ui.dp(2));
         ui.preciseText(toggle);
         ui.fixedLineHeight(toggle, 1.5f);
         toggle.setMinimumHeight(Math.round(toggle.getTextSize() * 1.5f) + ui.dp(4));
+        ui.chatText(toggle, "text.ui", false);
         toggle.setVisibility(GONE);
         ui.setButtonIcon(toggle, content.expanded ? "chevron-up" : "chevron-down", 14, true);
         toggle.setCompoundDrawablePadding(ui.dp(4));
@@ -169,9 +190,24 @@ final class NativeMessage extends LinearLayout {
             maximum = Math.round(14 * 1.75f * 8 * getResources().getDisplayMetrics().scaledDensity);
             collapsible = mine;
         }
+        private static TextView firstText(View view) {
+            if (view instanceof TextView) return (TextView) view;
+            if (view instanceof android.view.ViewGroup) {
+                android.view.ViewGroup group = (android.view.ViewGroup) view;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    TextView found = firstText(group.getChildAt(i)); if (found != null) return found;
+                }
+            }
+            return null;
+        }
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
             int full = getMeasuredHeight();
+            int maximum = this.maximum;
+            if (getChildCount() > 0 && NativeMarkdown.chatPlaintext(getChildAt(0))) {
+                TextView paragraph = firstText(getChildAt(0));
+                if (paragraph instanceof NativeTextView) maximum = Math.round(((NativeTextView) paragraph).lineBox * 8);
+            }
             if (overflow != null) overflow.accept(full > maximum + 1);
             if (collapsible && !expanded && full > maximum) setMeasuredDimension(getMeasuredWidth(), maximum);
         }

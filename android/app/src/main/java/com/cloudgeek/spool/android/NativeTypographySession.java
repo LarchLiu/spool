@@ -36,6 +36,7 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
     private boolean closed;
     private long observedTypography = -1, observedLayout = -1;
     private NativeAppearancePreferences.Snapshot appearance;
+    Runnable beforeReflow = () -> {};
     java.util.function.BiConsumer<TextView, String> afterTypography = (view, role) -> {};
     int applications, measurements, rejectedMeasurements, anchorRestores;
 
@@ -49,6 +50,15 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
         NativeTypography.resolve(role, runtime.textSize());
         bindings.put(id, new Binding(view, role));
         if (readingRow) readingRows.put(id, view);
+    }
+
+    void invalidate(String id) {
+        Binding binding = bindings.get(id);
+        if (binding != null) binding.revision = -1;
+    }
+
+    void unbind(String id) {
+        bindings.remove(id); readingRows.remove(id);
     }
 
     void protectReading(ScrollView viewport) {
@@ -75,7 +85,7 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
         applyVisible();
     }
 
-    /** 仅显式绑定的候选视图消费新选项，正式组件迁移仍留在 P3。 */
+    /** 仅显式绑定的视图消费新选项，不整体放大未迁移的宿主。 */
     void refreshAppearance(NativeAppearanceSnapshot snapshot) {
         appearance = snapshot.preferences; runtime.configure(appearance);
         refresh(new NativeTypographyPreferences.Snapshot(snapshot.textSize, snapshot.sequence));
@@ -83,12 +93,14 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
 
     private void applyVisible() {
         NativeTypographyProtection.Input input = new NativeTypographyProtection.Input(root);
+        boolean protectedLayout = false;
         for (Binding binding : bindings.values()) {
             TextView view = binding.view;
             int width = availableWidth(view);
             // 屏外绑定保留待更新状态，真正进入可见区域时再应用。
             if (width <= 0 || !view.getGlobalVisibleRect(new Rect())) continue;
             if (binding.revision != runtime.revision() || binding.width != width) {
+                if (!protectedLayout) { beforeReflow.run(); protectedLayout = true; }
                 // Rows may enter the viewport long after this runtime revision was published.
                 // Their deferred reflow needs the same protection as an immediate preference change.
                 if (pendingAnchor == null && reading != null)

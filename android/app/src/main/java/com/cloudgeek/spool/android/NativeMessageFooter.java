@@ -69,6 +69,8 @@ final class NativeMessageFooter extends LinearLayout {
         copy = ui.icon("copy", 13, ui.t("Copy message"), () -> {});
         copyPadding();
         copy.setBackground(ui.states(0, 6, 0, ui.soft, 0));
+        ui.chatText(author, "text.meta", false); ui.chatText(time, "text.meta", false);
+        ui.chatIcon(copy, 6, true);
         reset = () -> { copyState = "idle"; feedback("copy", "Copy message", false); };
         copy.setOnClickListener(view -> {
             String next;
@@ -85,6 +87,9 @@ final class NativeMessageFooter extends LinearLayout {
         add(copy, ui.dp(28));
         if (!mine && formatted != null) add(time, -2);
         setMinimumHeight(ui.dp(28));
+        if (ui.chatPresentation != null) ui.chatPresentation.paint(this, snapshot -> {
+            if (snapshot.layoutChanged) metadataMargins();
+        });
     }
 
     void bindText(String value) {
@@ -129,6 +134,7 @@ final class NativeMessageFooter extends LinearLayout {
             int gap = ui.dp(28) - ui.dp(13);
             fork.setPadding(gap / 2, gap / 2, gap - gap / 2, gap - gap / 2);
             fork.setBackground(ui.states(0, 6, 0, ui.soft, 0));
+            ui.chatIcon(fork, 6, true);
         }
         if (fork.getParent() != this) {
             addView(fork, indexOfChild(copy) + 1, new LayoutParams(ui.dp(28), ui.dp(28)));
@@ -184,7 +190,7 @@ final class NativeMessageFooter extends LinearLayout {
     private void metadataMargins() {
         for (int i = 0; i < getChildCount(); i++) {
             LayoutParams params = (LayoutParams) getChildAt(i).getLayoutParams();
-            params.setMarginStart(i == 0 ? 0 : ui.dp(7));
+            params.setMarginStart(i == 0 ? 0 : ui.chatSpacing(7));
             getChildAt(i).setLayoutParams(params);
         }
     }

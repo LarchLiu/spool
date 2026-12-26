@@ -1,3 +1,5 @@
+@import "./generated/typography.css";
+@import "./chat-presentation.css";
 @import "./segmented-tabs.css";
 @import "./history-search.css";
 @import "./intelligent-ui/components.css";
@@ -557,18 +559,21 @@ input[type="checkbox"]:disabled {
   user-select: none;
   width: 100%;
   min-width: 0;
-  height: 31px;
+  min-height: 31px;
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 5px 9px;
+  padding: calc(5px * var(--chat-density-spacing)) 9px;
   border: 0;
   background: transparent;
-  border-radius: 10px;
-  color: var(--text);
-  font-size: 13px;
+  border-radius: calc(10px * var(--chat-corner-scale));
+  color: var(--text-ui-color);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  font-weight: var(--text-ui-font-weight);
   text-align: left;
-  line-height: 21px;
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .nav-chat-title {
   flex: 1;
@@ -594,8 +599,12 @@ input[type="checkbox"]:disabled {
 }
 .nav-chat-time {
   flex-shrink: 0;
-  color: var(--muted);
-  font-size: 11px;
+  color: var(--text-meta-color);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  font-weight: var(--text-meta-font-weight);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1879,7 +1888,7 @@ input[type="checkbox"]:disabled {
   padding: 38px var(--chat-inline-padding);
 }
 .history-inner {
-  max-width: 900px;
+  max-width: var(--typography-content-max-width);
   margin: auto;
   min-height: 100%;
   display: flow-root;
@@ -2083,10 +2092,17 @@ input[type="checkbox"]:disabled {
 .user-bubble {
   max-width: min(80%, 680px);
   background: var(--soft);
-  padding: 13px 17px;
-  border-radius: 19px 19px 5px 19px;
-  font-size: 14px;
-  line-height: 1.75;
+  padding: calc(13px * var(--chat-density-spacing))
+    calc(17px * var(--chat-density-spacing));
+  border-radius: calc(19px * var(--chat-corner-scale))
+    calc(19px * var(--chat-corner-scale)) calc(5px * var(--chat-corner-scale))
+    calc(19px * var(--chat-corner-scale));
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  font-weight: var(--text-body-font-weight);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
+  color: var(--text-body-color);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2116,9 +2132,12 @@ input[type="checkbox"]:disabled {
   padding: 2px 0;
   border: 0;
   background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
+  color: var(--text-ui-color);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  font-weight: var(--text-ui-font-weight);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
   white-space: normal;
 }
 .user-message-toggle:hover {
@@ -2135,9 +2154,12 @@ input[type="checkbox"]:disabled {
   align-items: center;
   gap: 7px;
   min-height: 28px;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1;
+  color: var(--text-meta-color);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  font-weight: var(--text-meta-font-weight);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .message-footer-user {
   align-self: flex-end;
@@ -2420,11 +2442,14 @@ a.attachment-open {
   display: none;
 }
 .assistant-text {
-  font-size: 14px;
-  line-height: 1.85;
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  font-weight: var(--text-body-font-weight);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--text);
+  color: var(--text-body-color);
 }
 .markdown {
   min-width: 0;
@@ -3050,17 +3075,17 @@ a.attachment-open {
   flex-shrink: 0;
 }
 .composer {
-  --composer-input-font-size: 14px;
-  --composer-input-line-height: 1.6;
-  --composer-input-top: 17px;
-  --composer-input-bottom: 8px;
-  --composer-input-inline: 19px;
+  --composer-input-font-size: var(--text-input-editor-font-size);
+  --composer-input-line-height: var(--text-input-line-height);
+  --composer-input-top: calc(17px * var(--chat-density-spacing));
+  --composer-input-bottom: calc(8px * var(--chat-density-spacing));
+  --composer-input-inline: calc(19px * var(--chat-density-spacing));
   position: relative;
   container: composer / inline-size;
-  max-width: 900px;
+  max-width: var(--typography-content-max-width);
   margin: auto;
   border: 1px solid var(--border-strong);
-  border-radius: 19px;
+  border-radius: calc(19px * var(--chat-corner-scale));
   background: var(--elevated);
   box-shadow: 0 8px 32px var(--shadow);
 }
@@ -3091,14 +3116,18 @@ a.attachment-open {
   resize: none;
   overflow-y: hidden;
   padding: var(--composer-input-top) var(--composer-input-inline) var(--composer-input-bottom);
-  border-radius: 19px 19px 0 0;
+  border-radius: calc(19px * var(--chat-corner-scale))
+    calc(19px * var(--chat-corner-scale)) 0 0;
   background: transparent;
-  color: var(--text);
+  color: var(--text-input-color);
+  font-family: var(--text-input-font-family);
   font-size: var(--composer-input-font-size);
+  font-weight: var(--text-input-font-weight);
   line-height: var(--composer-input-line-height);
+  letter-spacing: var(--text-input-letter-spacing);
 }
 .composer textarea::placeholder {
-  color: var(--subtle);
+  color: var(--text-secondary-color);
 }
 .slash-command-menu {
   position: absolute;
@@ -3438,7 +3467,7 @@ a.attachment-open {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 0 11px 9px 17px;
+  padding: 0 11px calc(9px * var(--chat-density-spacing)) 17px;
 }
 .chat-agent-action-description {
   display: block;
@@ -4513,9 +4542,8 @@ a.attachment-open {
     padding-bottom: max(10px, env(safe-area-inset-bottom));
   }
   .composer {
-    --composer-input-font-size: 16px;
-    --composer-input-top: 14px;
-    --composer-input-inline: 15px;
+    --composer-input-top: calc(14px * var(--chat-density-spacing));
+    --composer-input-inline: calc(15px * var(--chat-density-spacing));
   }
   .composer-bottom {
     padding-left: 10px;
@@ -4560,7 +4588,6 @@ a.attachment-open {
   }
   .user-bubble {
     max-width: 90%;
-    font-size: 14px;
   }
   .login {
     display: flex;

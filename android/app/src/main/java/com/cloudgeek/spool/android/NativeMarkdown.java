@@ -51,6 +51,7 @@ final class NativeMarkdown {
     private boolean preserveRawHtml;
     private boolean normalWhitespace;
     private boolean wikiQuestion;
+    private boolean chatUserMessage, chatPlaintext;
     private String source;
     private String inputSource;
     private int sourceOffset;
@@ -125,6 +126,23 @@ final class NativeMarkdown {
 
     static LinearLayout view(NativeUi ui, String source, boolean mine, Consumer<String> open) {
         return render(new NativeMarkdown(ui, mine, open), source);
+    }
+
+    /** 只在正式用户消息中启用；完整富文本/span/prototype 链留给下一批。 */
+    static LinearLayout chatUserMessage(NativeUi ui, String source, Consumer<String> open) {
+        NativeMarkdown renderer = new NativeMarkdown(ui, true, open);
+        renderer.chatUserMessage = ui.chatPresentation != null;
+        return render(renderer, source);
+    }
+
+    static boolean chatPlaintext(View root) {
+        return root instanceof Root && ((Root) root).renderer.chatPlaintext;
+    }
+
+    private static boolean plaintext(Node node) {
+        if (!(node instanceof Document || node instanceof Paragraph || node instanceof Text || node instanceof SoftLineBreak)) return false;
+        for (Node child = node.getFirstChild(); child != null; child = child.getNext()) if (!plaintext(child)) return false;
+        return true;
     }
 
     static LinearLayout wikiQuestion(NativeUi ui, String source, Consumer<String> open) {
@@ -214,7 +232,9 @@ final class NativeMarkdown {
         if (boundBlock == null && value.equals(inputSource)) return;
         inputSource = value;
         boundBlock = null;
-        Node parsed = parse(value); interactiveBlocks.clear(); int index = 0;
+        Node parsed = parse(value);
+        chatPlaintext = chatUserMessage && parsed.getFirstChild() != null && plaintext(parsed);
+        interactiveBlocks.clear(); int index = 0;
         for (Node node = parsed.getFirstChild(); node != null; node = node.getNext())
             if (node instanceof FencedCodeBlock && NativeCodeBlock.isInteractiveUi(NativeCodeBlock.languageToken(((FencedCodeBlock) node).getInfo()))) interactiveBlocks.put(node, index++);
         blocks(parsed, ui.text, false, document);
@@ -301,7 +321,9 @@ final class NativeMarkdown {
     }
 
     private String sourceKey(Node node, int color, boolean tight) {
-        StringBuilder key = new StringBuilder().append(color).append('/').append(tight).append('/').append(node.getClass().getName());
+        // 文档正文分类变化时，内容未变的段落也必须重新绑定角色。
+        StringBuilder key = new StringBuilder().append(color).append('/').append(tight).append('/').append(chatPlaintext)
+                .append('/').append(node.getClass().getName());
         for (SourceSpan span : node.getSourceSpans()) key.append('\n').append(source, span.getInputIndex() - sourceOffset, span.getInputIndex() - sourceOffset + span.getLength());
         resolvedKey(node, key);
         return key.toString();
@@ -522,6 +544,8 @@ final class NativeMarkdown {
         boolean fresh = text == null;
         if (fresh) text = ui.text("", fontSize, color);
         inlineView = text;
+        if (!fresh && chatUserMessage && !chatPlaintext && ui.chatPresentation != null && ui.chatPresentation.unbindText(text))
+            ui.typography(text, fontSize, color, 400);
         if (fresh) {
             ui.preciseText(text, true);
             if (parent instanceof Heading) {
@@ -557,6 +581,7 @@ final class NativeMarkdown {
         float box = (float) Math.floor(usedSize * multiplier * 64) / 64 * density;
         if (fresh || ((NativeTextView) text).lineBox != box) ui.cssLineHeight(text, multiplier);
         if (fresh) text.setText(out); else ((NativeTextView) text).bindMarkdownText(out);
+        if (chatPlaintext) ui.chatText(text, "text.body", true);
         return text;
     }
 

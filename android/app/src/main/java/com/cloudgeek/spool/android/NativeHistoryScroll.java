@@ -36,7 +36,7 @@ final class NativeHistoryScroll implements ViewTreeObserver.OnPreDrawListener {
     private final View content;
     private final State state;
     private final float threshold;
-    private boolean pending, restoring, disposed;
+    private boolean pending, restoring, disposed, reduceMotion;
     private ViewTreeObserver observer;
     private final View.OnLayoutChangeListener resized;
     private Consumer<Boolean> following = value -> {};
@@ -71,7 +71,13 @@ final class NativeHistoryScroll implements ViewTreeObserver.OnPreDrawListener {
         following.accept(state.following);
     }
 
-    /** A manual disclosure anchors its heading and pauses following, including delayed tool bodies. */
+    /** 度量变化复用现有行锚点，不把贴底阅读改成暂停跟随。 */
+    void preserveTypographyPosition() {
+        if (disposed) return;
+        changing(state.following ? null : anchor()); changed();
+    }
+
+    /** 手动展开仍锚定标题并暂停跟随，包含延迟显示的工具正文。 */
     void preservePosition(View heading) {
         Integer top = contentTop(heading);
         if (disposed || top == null) return;
@@ -98,7 +104,7 @@ final class NativeHistoryScroll implements ViewTreeObserver.OnPreDrawListener {
         if (disposed) return;
         cancelAnimation(); state.anchor = null; state.following = true; following.accept(true);
         int from = view.getScrollY(), target = Math.max(0, content.getHeight() - view.getHeight());
-        if (from == target || !ValueAnimator.areAnimatorsEnabled()) { scroll(target); return; }
+        if (from == target || reduceMotion || !ValueAnimator.areAnimatorsEnabled()) { scroll(target); return; }
         animation = ValueAnimator.ofInt(from, target);
         animation.setDuration(250);
         animation.setInterpolator(new android.view.animation.DecelerateInterpolator());
@@ -107,6 +113,14 @@ final class NativeHistoryScroll implements ViewTreeObserver.OnPreDrawListener {
             if (!disposed && top != view.getScrollY()) scroll(top);
         });
         animation.start();
+    }
+
+    /** 中途减少动效只终止自有 latest 动画，保留跟随并落到既有滚动终态。 */
+    void reduceMotion(boolean value) {
+        reduceMotion = value;
+        if (disposed || animation == null || !value && ValueAnimator.areAnimatorsEnabled()) return;
+        cancelAnimation();
+        if (state.following) bottom();
     }
 
     private void cancelAnimation() { if (animation != null) { animation.cancel(); animation = null; } }

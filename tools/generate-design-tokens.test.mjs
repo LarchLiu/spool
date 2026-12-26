@@ -208,6 +208,36 @@ test("schema 与语义校验拒绝缺失、非法值、未知引用及字阶倒�
       },
       /未知枚举/,
     ],
+    [
+      (tokens) => {
+        delete tokens.presentation.densitySpacing;
+      },
+      /densitySpacing/,
+    ],
+    [
+      (tokens) => {
+        tokens.presentation.densitySpacing.compact = 0;
+      },
+      /必须大于 0/,
+    ],
+    [
+      (tokens) => {
+        tokens.presentation.densitySpacing.normal = 2;
+      },
+      /必须为 1/,
+    ],
+    [
+      (tokens) => {
+        tokens.presentation.cornerScale.rounded = 3;
+      },
+      /不能大于 2/,
+    ],
+    [
+      (tokens) => {
+        tokens.presentation.cornerScale.private = 1;
+      },
+      /未知属性/,
+    ],
   ];
   for (const [change, expected] of cases) {
     const tokens = fresh();
@@ -240,6 +270,22 @@ test("改变共享档位只影响对应模式和角色，阅读行距不覆盖�
   const spacing = await runtime(tokens);
   assert.equal(spacing.resolveTypography("text.body").lineHeight, 1.8);
   assert.equal(spacing.resolveTypography("text.input").lineHeight, 1.65);
+});
+
+test("P3 密度和圆角共享定义有独立预期，不改字号角色", async () => {
+  const api = await runtime(fresh());
+  assert.deepEqual(api.typographyTokens.presentation.densitySpacing, {
+    compact: 0.75,
+    normal: 1,
+    comfortable: 1.25,
+  });
+  assert.deepEqual(api.typographyTokens.presentation.cornerScale, {
+    subtle: 0.5,
+    normal: 1,
+    rounded: 1.5,
+  });
+  assert.ok(Object.isFrozen(api.typographyTokens.presentation.densitySpacing));
+  assert.equal(api.resolveTypography("text.body").fontSize, 15);
 });
 
 test("有效角色别名解析到同一基础引用，新增角色不另建字阶", async () => {

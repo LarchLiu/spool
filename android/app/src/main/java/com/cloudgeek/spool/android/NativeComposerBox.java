@@ -35,7 +35,9 @@ final class NativeComposerBox extends NativeSurface {
     private float height(View child) {
         if (child instanceof NativeAutosizeInput) return ((NativeAutosizeInput) child).cssHeight();
         if (child instanceof NativeVoiceBar && ((NativeVoiceBar) child).inputCssHeight > 0) return ((NativeVoiceBar) child).inputCssHeight;
-        if (child instanceof NativeComposerControls) return 49 * density;
+        // 标准工具栏保留原有分数像素边界，只在大字等使控件变高时扩展。
+        if (child instanceof NativeComposerControls) return child.getMeasuredHeight() > Math.round(49 * density)
+                ? child.getMeasuredHeight() : 49 * density;
         return child.getMeasuredHeight();
     }
 

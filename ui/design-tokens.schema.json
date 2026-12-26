@@ -14,6 +14,7 @@
     "spacing",
     "widths",
     "editor",
+    "presentation",
     "colors",
     "roles"
   ],
@@ -113,6 +114,37 @@
           "maximum": 1280
         },
         "minFontSize": { "type": "number", "minimum": 16, "maximum": 48 }
+      }
+    },
+    "presentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["densitySpacing", "cornerScale"],
+      "properties": {
+        "densitySpacing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["compact", "normal", "comfortable"],
+          "properties": {
+            "compact": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "normal": { "const": 1 },
+            "comfortable": { "type": "number", "minimum": 1, "maximum": 2 }
+          }
+        },
+        "cornerScale": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["subtle", "normal", "rounded"],
+          "properties": {
+            "subtle": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+            "normal": { "const": 1 },
+            "rounded": { "type": "number", "minimum": 1, "maximum": 2 }
+          }
+        }
       }
     },
     "colors": {
