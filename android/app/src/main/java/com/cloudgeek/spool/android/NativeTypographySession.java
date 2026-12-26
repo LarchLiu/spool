@@ -34,6 +34,9 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
     private NativeTypographyProtection.Reading reading;
     private NativeTypographyProtection.Reading.Anchor pendingAnchor;
     private boolean closed;
+    private long observedTypography = -1, observedLayout = -1;
+    private NativeAppearancePreferences.Snapshot appearance;
+    java.util.function.BiConsumer<TextView, String> afterTypography = (view, role) -> {};
     int applications, measurements, rejectedMeasurements, anchorRestores;
 
     NativeTypographySession(View root, NativeUi ui, NativeTypographyRuntime runtime) {
@@ -59,15 +62,23 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
     void refresh(NativeTypographyPreferences.Snapshot snapshot) {
         if (closed) return;
         this.snapshot = snapshot;
-        if (runtime.refresh(snapshot, root.getResources().getConfiguration(), root.getResources().getDisplayMetrics(), root.getWidth(), ui.locale)) {
+        runtime.refresh(snapshot, root.getResources().getConfiguration(), root.getResources().getDisplayMetrics(), root.getWidth(), ui.locale);
+        if (observedTypography != runtime.revision() || observedLayout != runtime.layoutRevision()) {
             if (pendingAnchor != null) {
-                pendingAnchor = new NativeTypographyProtection.Reading.Anchor(runtime.revision(),
+                pendingAnchor = new NativeTypographyProtection.Reading.Anchor(runtime.revision(), runtime.layoutRevision(),
                         pendingAnchor.movement, pendingAnchor.id, pendingAnchor.offset, pendingAnchor.following);
             } else {
-                pendingAnchor = reading == null ? null : reading.capture(runtime.revision());
+                pendingAnchor = reading == null ? null : reading.capture(runtime.revision(), runtime.layoutRevision());
             }
+            observedTypography = runtime.revision(); observedLayout = runtime.layoutRevision();
         }
         applyVisible();
+    }
+
+    /** 仅显式绑定的候选视图消费新选项，正式组件迁移仍留在 P3。 */
+    void refreshAppearance(NativeAppearanceSnapshot snapshot) {
+        appearance = snapshot.preferences; runtime.configure(appearance);
+        refresh(new NativeTypographyPreferences.Snapshot(snapshot.textSize, snapshot.sequence));
     }
 
     private void applyVisible() {
@@ -81,8 +92,18 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
                 // Rows may enter the viewport long after this runtime revision was published.
                 // Their deferred reflow needs the same protection as an immediate preference change.
                 if (pendingAnchor == null && reading != null)
-                    pendingAnchor = reading.capture(runtime.revision());
+                    pendingAnchor = reading.capture(runtime.revision(), runtime.layoutRevision());
                 ui.applyTypography(view, binding.role, runtime, width);
+                if (appearance != null && readingRows.containsValue(view)) {
+                    view.setTypeface(appearance.value("reading", "reading_font").equals("serif")
+                            ? android.graphics.Typeface.create("serif", android.graphics.Typeface.NORMAL) : android.graphics.Typeface.DEFAULT);
+                    String spacing = appearance.value("reading", "reading_spacing");
+                    // 最终字体确定后，normal 也必须重算角色行高，不能沿用系统字体的度量。
+                    ui.lineHeight(view, spacing.equals("compact") ? 1.5f : spacing.equals("relaxed") ? 1.9f
+                            : NativeTypography.resolve(binding.role, runtime.textSize()).lineHeight);
+                }
+                // 延迟进入视口的角色也要重涂；不能等下一次外观快照事件。
+                afterTypography.accept(view, binding.role);
                 binding.revision = runtime.revision(); binding.width = width; applications++;
             }
             if (!view.isLayoutRequested() && !runtime.accepts(binding.requested, view, width)) measure(binding, width);
@@ -115,7 +136,7 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
         refresh(snapshot);
         // 等待尺寸变化完成布局，不应用旧版本或用户手势之前的校正。
         if (pendingAnchor != null && !root.isLayoutRequested()) {
-            if (reading.restore(pendingAnchor, runtime.revision())) anchorRestores++;
+            if (reading.restore(pendingAnchor, runtime.revision(), runtime.layoutRevision())) anchorRestores++;
             pendingAnchor = null;
         }
         return true;

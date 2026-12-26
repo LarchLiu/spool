@@ -32,8 +32,17 @@ import java.util.Objects;
 /** 单个渲染环境的临时度量版本，与偏好通知序号相互独立。 */
 final class NativeTypographyRuntime {
     private String textSize = NativeTypography.DEFAULT_TEXT_SIZE;
-    private String environment;
-    private long typographyRevision;
+    private String environment, layoutEnvironment;
+    private String typographyChoices = "", layoutChoices = "";
+    private long typographyRevision, layoutRevision;
+
+    void configure(NativeAppearancePreferences.Snapshot appearance) {
+        typographyChoices = appearance.value("reading", "reading_font") + '|' + appearance.value("reading", "reading_spacing")
+                + '|' + appearance.value("code", "code_size");
+        layoutChoices = appearance.value("reading", "reading_width") + '|' + appearance.value("layout", "density");
+    }
+
+    long layoutRevision() { return layoutRevision; }
 
     String textSize() { return textSize; }
     long revision() { return typographyRevision; }
@@ -43,18 +52,17 @@ final class NativeTypographyRuntime {
         // 有意排除 uiMode、主题和颜色；SP 转换保留 Android 的非线性字体缩放。
         StringBuilder key = new StringBuilder(snapshot.textSize).append('|').append(config.fontScale)
                 .append('|').append(metrics.density).append('|').append(metrics.densityDpi)
-                .append('|').append(config.screenWidthDp).append('|').append(config.screenHeightDp)
-                .append('|').append(config.orientation).append('|').append(config.getLocales().toLanguageTags())
-                .append('|').append(locale).append('|').append(availableWidthPx);
+                .append('|').append(config.getLocales().toLanguageTags()).append('|').append(locale).append('|').append(typographyChoices);
         if (Build.VERSION.SDK_INT >= 31) key.append('|').append(config.fontWeightAdjustment);
         for (String tier : NativeTypography.tiers()) key.append('|').append(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP, NativeTypography.fontSize(tier, snapshot.textSize), metrics));
         String next = key.toString();
-        if (next.equals(environment)) return false;
-        environment = next;
-        textSize = snapshot.textSize;
-        typographyRevision++;
-        return true;
+        String layout = config.screenWidthDp + "|" + config.screenHeightDp + '|' + config.orientation
+                + '|' + availableWidthPx + '|' + metrics.widthPixels + '|' + metrics.heightPixels + '|' + layoutChoices;
+        boolean changed = false;
+        if (!next.equals(environment)) { environment = next; textSize = snapshot.textSize; typographyRevision++; changed = true; }
+        if (!layout.equals(layoutEnvironment)) { layoutEnvironment = layout; layoutRevision++; changed = true; }
+        return changed;
     }
 
     private static TextPaint copyPaint(TextPaint paint) {
@@ -168,14 +176,14 @@ final class NativeTypographyRuntime {
     }
 
     static final class Measurement {
-        final long typographyRevision;
+        final long typographyRevision, layoutRevision;
         final CharSequence content;
         final TextPaint paint;
         final int availableWidthPx;
         private final LayoutParameters parameters;
         private final List<SpanMetrics> spans = new ArrayList<>();
-        Measurement(long revision, CharSequence content, TextPaint paint, int width, LayoutParameters parameters) {
-            typographyRevision = revision;
+        Measurement(long revision, long layoutRevision, CharSequence content, TextPaint paint, int width, LayoutParameters parameters) {
+            typographyRevision = revision; this.layoutRevision = layoutRevision;
             this.content = new SpannedString(content); this.paint = copyPaint(paint); availableWidthPx = width; this.parameters = parameters;
             if (this.content instanceof Spanned) {
                 Spanned text = (Spanned) this.content;
@@ -189,7 +197,7 @@ final class NativeTypographyRuntime {
             return (parameters == null ? builder : parameters.apply(builder)).build();
         }
         boolean matches(Measurement other) {
-            if (typographyRevision != other.typographyRevision
+            if (typographyRevision != other.typographyRevision || layoutRevision != other.layoutRevision
                     || availableWidthPx != other.availableWidthPx || !content.toString().equals(other.content.toString())
                     || !samePaint(paint, other.paint) || spans.size() != other.spans.size()
                     || !Objects.equals(parameters == null ? null : parameters.key, other.parameters == null ? null : other.parameters.key)) return false;
@@ -200,14 +208,14 @@ final class NativeTypographyRuntime {
 
     Measurement measurement(CharSequence content, int availableWidthPx) {
         if (availableWidthPx <= 0) throw new IllegalArgumentException("Measurement needs an available width");
-        return new Measurement(typographyRevision, content, new TextPaint(), availableWidthPx, null);
+        return new Measurement(typographyRevision, layoutRevision, content, new TextPaint(), availableWidthPx, null);
     }
 
     Measurement measurement(TextView view, int availableWidthPx) {
         if (availableWidthPx <= 0) throw new IllegalArgumentException("Measurement needs an available width");
         CharSequence text = view.getText();
         if (view.getTransformationMethod() != null) text = view.getTransformationMethod().getTransformation(text, view);
-        return new Measurement(typographyRevision, text, view.getPaint(), availableWidthPx,
+        return new Measurement(typographyRevision, layoutRevision, text, view.getPaint(), availableWidthPx,
                 new LayoutParameters(view, availableWidthPx));
     }
 

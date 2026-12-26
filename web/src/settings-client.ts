@@ -395,6 +395,9 @@ export function hasSettingsBridge(surface: unknown = globalThis) {
   return !!runtime(surface);
 }
 type SettingsMethod =
+  | "Appearance"
+  | "UpdateAppearance"
+  | "ResetAppearance"
   | "Typography"
   | "SetTypography"
   | "Action"

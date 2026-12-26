@@ -34,12 +34,12 @@ final class NativeTypographyProtection {
 
     static final class Reading implements AutoCloseable {
         static final class Anchor {
-            final long revision, movement;
+            final long revision, layoutRevision, movement;
             final String id;
             final int offset;
             final boolean following;
-            Anchor(long revision, long movement, String id, int offset, boolean following) {
-                this.revision = revision; this.movement = movement;
+            Anchor(long revision, long layoutRevision, long movement, String id, int offset, boolean following) {
+                this.revision = revision; this.layoutRevision = layoutRevision; this.movement = movement;
                 this.id = id; this.offset = offset; this.following = following;
             }
         }
@@ -77,26 +77,30 @@ final class NativeTypographyProtection {
         /** 所属组件也应在用户手势发生时调用，抢在延迟布局校正之前取消旧校正。 */
         void userMoved() { movement++; }
 
-        Anchor capture(long revision) {
+        Anchor capture(long revision) { return capture(revision, 0); }
+
+        Anchor capture(long revision, long layoutRevision) {
             observeScroll();
             View content = viewport.getChildCount() == 0 ? null : viewport.getChildAt(0);
             int height = viewport.getHeight() - viewport.getPaddingTop() - viewport.getPaddingBottom();
             // 首次布局前不存在可保护的阅读位置，不能把零高度误判成跟随底部。
             if (closed || height <= 0 || viewport.getWidth() <= 0 || content == null || content.getHeight() <= 0) return null;
             boolean following = content == null || content.getHeight() - viewport.getScrollY() - height <= bottomThreshold;
-            if (following) return new Anchor(revision, movement, null, 0, true);
+            if (following) return new Anchor(revision, layoutRevision, movement, null, 0, true);
             for (Map.Entry<String, ? extends View> row : rows.entrySet()) {
                 View view = row.getValue();
                 int offset = offset(view);
                 if (view.isShown() && offset + view.getHeight() > 0 && offset < height)
-                    return new Anchor(revision, movement, row.getKey(), offset, false);
+                    return new Anchor(revision, layoutRevision, movement, row.getKey(), offset, false);
             }
             return null;
         }
 
-        boolean restore(Anchor anchor, long currentRevision) {
+        boolean restore(Anchor anchor, long currentRevision) { return restore(anchor, currentRevision, 0); }
+
+        boolean restore(Anchor anchor, long currentRevision, long currentLayoutRevision) {
             observeScroll();
-            if (closed || anchor == null || currentRevision != anchor.revision
+            if (closed || anchor == null || currentRevision != anchor.revision || currentLayoutRevision != anchor.layoutRevision
                     || movement != anchor.movement) return false;
             int target;
             if (anchor.following) {

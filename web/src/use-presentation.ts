@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { setAPILanguage } from "./api";
+import { useAppearance, notifyAppearanceTheme } from "./appearance";
 import {
   useTypographyPreferences,
   notifyTypographyEnvironment,
@@ -20,6 +21,7 @@ import {
 
 export function usePresentation(preferences: UIPreferences) {
   const typography = useTypographyPreferences();
+  const appearance = useAppearance();
   const nativeLocale = useSyncExternalStore(
     subscribeDesktopLocale,
     desktopLocale,
@@ -58,10 +60,11 @@ export function usePresentation(preferences: UIPreferences) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = locale;
+    notifyAppearanceTheme(theme);
     notifyTypographyEnvironment();
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", theme === "dark" ? "#1e1e1e" : "#f6f6f3");
   }, [theme, locale]);
-  return { locale, theme, t, typography };
+  return { locale, theme, t, typography, appearance };
 }

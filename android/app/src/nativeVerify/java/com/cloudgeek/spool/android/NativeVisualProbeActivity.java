@@ -57,6 +57,21 @@ public final class NativeVisualProbeActivity extends Activity {
     private NativeTypographyPreferences.Subscription typographySubscription;
     private NativeTypographyRuntime typographyRuntime;
     private NativeTypographySession typographySession;
+    private NativeAppearancePreferences appearancePreferences;
+    private NativeAppearancePreferences.Subscription appearanceSubscription;
+    private NativeAppearanceRuntime appearanceRuntime;
+    private NativeAppearanceSystem appearanceSystem;
+    private NativeAppearanceSystem.Signals appearanceSignals = NativeAppearanceSystem.Signals.defaults();
+    private NativeAppearancePreferences.Draft appearanceDraft;
+    private LinearLayout appearancePreview;
+    private TextView appearanceStatus, appearancePreviewText;
+    private NativeUi.Composer appearancePreviewComposer;
+    private String appearanceResult = "READY";
+    private final Map<String, String> appearanceStorage = new LinkedHashMap<>();
+    private boolean appearanceSaveFailed;
+    private int appearanceWrites, appearanceEvents;
+    private boolean appearanceBackRegistered;
+    private android.window.OnBackInvokedCallback appearanceBack;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -82,6 +97,10 @@ public final class NativeVisualProbeActivity extends Activity {
             root.addView(ui.text(error.getClass().getSimpleName() + ": " + error.getMessage(), 14, ui.error));
         }
         setContentView(root); root.requestApplyInsets();
+        if (appearancePreferences != null && Build.VERSION.SDK_INT >= 33) {
+            appearanceBack = this::onBackPressed;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, appearanceBack); appearanceBackRegistered = true;
+        }
         root.getViewTreeObserver().addOnGlobalLayoutListener(this::report);
         root.post(this::report);
         if (screen.equals("settings") || screen.equals("language")) root.postDelayed(() -> {
@@ -135,7 +154,7 @@ public final class NativeVisualProbeActivity extends Activity {
 
     /** 默认保留 P0 基线；显式候选场景只使用内存偏好，不接触设备偏好或运行时 guest。 */
     private void typography() throws Exception {
-        if (getIntent().getBooleanExtra("typography_candidate", false)) {
+        if (getIntent().getBooleanExtra("typography_candidate", false) || getIntent().getBooleanExtra("appearance_candidate", false)) {
             typographyRuntime = new NativeTypographyRuntime();
             typographyPreferences = new NativeTypographyPreferences(new NativeTypographyPreferences.Storage() {
                 private String value = NativeTypography.DEFAULT_TEXT_SIZE;
@@ -143,7 +162,27 @@ public final class NativeVisualProbeActivity extends Activity {
                 public boolean save(String next) { value = next; return true; }
             });
             typographySession = new NativeTypographySession(root, ui, typographyRuntime);
-            typographySubscription = typographyPreferences.subscribe(typographySession::refresh);
+            if (getIntent().getBooleanExtra("appearance_candidate", false)) {
+                appearancePreferences = new NativeAppearancePreferences(new NativeAppearancePreferences.Storage() {
+                    public String read(String group) { return appearanceStorage.get(group); }
+                    public boolean save(String group, String value) {
+                        appearanceWrites++; if (appearanceSaveFailed) return false;
+                        appearanceStorage.put(group, value); return true;
+                    }
+                });
+                appearanceRuntime = new NativeAppearanceRuntime(typographyRuntime);
+                typographySession.afterTypography = (view, role) -> {
+                    if (role.equals("text.body")) applyAppearanceText(view, appearanceRuntime.snapshot());
+                };
+                appearanceRuntime.subscribe(snapshot -> {
+                    appearanceEvents++; typographySession.refreshAppearance(snapshot); applyAppearanceCandidate(snapshot);
+                });
+                appearanceSubscription = appearancePreferences.subscribe(ignored -> refreshAppearance());
+                typographySubscription = typographyPreferences.subscribe(ignored -> refreshAppearance());
+                appearanceSystem = new NativeAppearanceSystem(this, signals -> { appearanceSignals = signals; refreshAppearance(); });
+                root.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> refreshAppearance());
+                appearanceSystem.refresh();
+            } else typographySubscription = typographyPreferences.subscribe(typographySession::refresh);
             typographyPreferences.update(getIntent().getStringExtra("text_size") == null ? "normal" : getIntent().getStringExtra("text_size"));
         }
         typographyFixture = new JSONObject(asset("typography-fixtures.json"));
@@ -169,6 +208,7 @@ public final class NativeVisualProbeActivity extends Activity {
             choices.addView(ui.button("Reset", false, this::restoreTypography));
             page.addView(choices);
         }
+        if (appearancePreferences != null) appearanceControls(page);
         if (typographyCase.equals("markwon")) {
             // 复用 NativeMarkwonHistoryTest 的生产 Recycler/Markwon API，不用 NativeMarkdown.view() 代替。
             typographyHistory = new NativeMarkwonHistory(ui, new NativeHistoryScroll.State(), ignored -> {});
@@ -239,9 +279,115 @@ public final class NativeVisualProbeActivity extends Activity {
         if (typographySession != null) {
             typographySession.bind("input", composer.input, "text.input", false);
             selectTypography(typographyPreferences.snapshot().textSize);
-            typographySession.refresh(typographyPreferences.snapshot());
+            if (appearancePreferences != null) refreshAppearance();
+            else typographySession.refresh(typographyPreferences.snapshot());
         }
     }
+
+    /** 仅验证场景开放新选项与隔离草稿，不读写正式应用偏好。 */
+    private void appearanceControls(LinearLayout page) {
+        LinearLayout choices = ui.row();
+        choices.addView(ui.button("Color", false, () -> updateAppearance("palette", new JSONObject(java.util.Map.of(
+                "theme_style", "custom", "custom_colors", new JSONObject(java.util.Map.of("base", "spool", "light",
+                        new JSONObject(java.util.Map.of("text", "#397257")))))))));
+        choices.addView(ui.button("Font", false, () -> updateAppearance("reading", new JSONObject(java.util.Map.of("reading_font", "serif")))));
+        choices.addView(ui.button("Density", false, () -> updateAppearance("layout", new JSONObject(java.util.Map.of("density", "comfortable")))));
+        choices.addView(ui.button("Draft", false, this::beginAppearanceDraft)); page.addView(choices);
+        appearanceStatus = ui.text("Appearance development candidate", 12, ui.muted); page.addView(appearanceStatus);
+        appearancePreview = ui.padded(8, 8);
+        appearancePreviewText = ui.text("Isolated theme draft", 14, ui.text); appearancePreview.addView(appearancePreviewText);
+        appearancePreviewComposer = ui.new Composer("Isolated draft input", () -> {}, () -> {}, () -> {}, () -> {});
+        appearancePreviewComposer.input.setText("Preview only"); appearancePreview.addView(appearancePreviewComposer);
+        LinearLayout actions = ui.row();
+        actions.addView(ui.button("Preview", false, () -> previewAppearance(new JSONObject(java.util.Map.of("theme_style", "custom",
+                "custom_colors", new JSONObject(java.util.Map.of("base", "spool", "light", new JSONObject(java.util.Map.of("text", "#397257")))))))));
+        actions.addView(ui.button("Apply", false, () -> commitAppearanceDraft(false)));
+        actions.addView(ui.button("Overwrite", false, () -> commitAppearanceDraft(true)));
+        actions.addView(ui.button("Cancel", false, this::cancelAppearanceDraft)); appearancePreview.addView(actions);
+        appearancePreview.setVisibility(View.GONE); page.addView(appearancePreview);
+        measured.put("appearance-status", appearanceStatus); measured.put("appearance-preview", appearancePreview);
+        measured.put("appearance-preview-input", appearancePreviewComposer.input);
+    }
+
+    private void refreshAppearance() {
+        if (destroyed || appearanceRuntime == null) return;
+        appearanceRuntime.refresh(getIntent().getStringExtra("theme") == null ? (ui.dark ? "dark" : "light") : getIntent().getStringExtra("theme"),
+                typographyPreferences.snapshot(), appearancePreferences.snapshot(), appearanceSignals,
+                getResources().getConfiguration(), getResources().getDisplayMetrics(), root.getWidth(), ui.locale);
+    }
+
+    private void applyAppearanceCandidate(NativeAppearanceSnapshot snapshot) {
+        // P2 仅显式候选角色传播；不新建平行色板或迁移全部正式组件。
+        for (Map.Entry<String, View> entry : measured.entrySet()) {
+            if ((entry.getKey().equals("paragraph") || entry.getKey().startsWith("reading-")) && entry.getValue() instanceof TextView)
+                applyAppearanceText((TextView) entry.getValue(), snapshot);
+        }
+        if (snapshot.layoutChanged) {
+            View components = measured.get("components");
+            if (components != null) {
+                String density = snapshot.preferences.value("layout", "density");
+                int padding = ui.dp(density.equals("comfortable") ? 24 : density.equals("compact") ? 12 : 18);
+                components.setPadding(padding, components.getPaddingTop(), padding, components.getPaddingBottom());
+            }
+        }
+        if (appearanceStatus != null) appearanceStatus.setText(appearanceStateText());
+    }
+
+    private void applyAppearanceText(TextView view, NativeAppearanceSnapshot snapshot) {
+        if (snapshot == null) return;
+        JSONObject colors = snapshot.preferences.value("palette", "theme_style").equals("custom")
+                ? snapshot.preferences.group("palette").optJSONObject("custom_colors") : null;
+        JSONObject variant = colors == null ? null : colors.optJSONObject(snapshot.dark ? "dark" : "light");
+        view.setTextColor(variant != null && variant.has("text") ? android.graphics.Color.parseColor(variant.optString("text")) : ui.text);
+    }
+
+    private String appearanceStateText() {
+        StringBuilder status = new StringBuilder(appearanceResult);
+        for (String group : NativeAppearancePreferences.GROUPS) {
+            NativeAppearancePreferences.State state = appearancePreferences.snapshot().state(group);
+            if (state != NativeAppearancePreferences.State.READY) status.append(" — ").append(group).append(' ').append(state);
+        }
+        if (appearanceDraft != null && appearanceDraft.conflicted()) status.append(" — draft conflict");
+        return status.toString();
+    }
+
+    NativeAppearancePreferences.Update updateAppearance(String group, JSONObject patch) {
+        NativeAppearancePreferences.Update result = appearancePreferences.update(group, patch);
+        appearanceResult = result.name(); if (appearanceStatus != null) appearanceStatus.setText(appearanceStateText());
+        return result;
+    }
+    void beginAppearanceDraft() {
+        if (appearanceDraft != null) appearanceDraft.close(); appearanceDraft = appearancePreferences.draft("palette");
+        appearancePreview.setVisibility(View.VISIBLE); appearanceStatus.setText("DRAFT");
+    }
+    NativeAppearancePreferences.Update previewAppearance(JSONObject patch) {
+        if (appearanceDraft == null) beginAppearanceDraft();
+        NativeAppearancePreferences.Update result = appearanceDraft.update(patch);
+        if (result != NativeAppearancePreferences.Update.INVALID) {
+            NativeAppearancePreferences.Snapshot preview = appearanceDraft.preview();
+            JSONObject colors = preview.value("palette", "theme_style").equals("custom")
+                    ? preview.group("palette").optJSONObject("custom_colors") : null;
+            JSONObject variant = colors == null ? null : colors.optJSONObject(ui.dark ? "dark" : "light");
+            int text = variant != null && variant.has("text") ? android.graphics.Color.parseColor(variant.optString("text")) : ui.text;
+            int background = variant != null && variant.has("background") ? android.graphics.Color.parseColor(variant.optString("background")) : ui.elevated;
+            appearancePreview.setBackgroundColor(background); appearancePreviewText.setTextColor(text); appearancePreviewComposer.input.setTextColor(text);
+        }
+        appearanceStatus.setText(result == NativeAppearancePreferences.Update.INVALID ? "INVALID" : "DRAFT"); return result;
+    }
+    NativeAppearancePreferences.Update commitAppearanceDraft(boolean overwrite) {
+        NativeAppearancePreferences.Update result = appearanceDraft.commit(overwrite); appearanceResult = result.name();
+        if (result == NativeAppearancePreferences.Update.SAVED || result == NativeAppearancePreferences.Update.UNCHANGED) {
+            appearanceDraft = null; appearancePreview.setVisibility(View.GONE);
+        }
+        appearanceStatus.setText(appearanceResult); return result;
+    }
+    void cancelAppearanceDraft() {
+        if (appearanceDraft != null) appearanceDraft.close(); appearanceDraft = null;
+        appearancePreview.setVisibility(View.GONE); appearanceStatus.setText("CANCELLED");
+    }
+    void failAppearanceSave(boolean fail) { appearanceSaveFailed = fail; }
+    NativeAppearanceSnapshot appearanceSnapshot() { refreshAppearance(); return appearanceRuntime.snapshot(); }
+    NativeAppearancePreferences.Snapshot appearanceDraftSnapshot() { return appearanceDraft.preview(); }
 
     NativeTypographyPreferences.Update selectTypography(String value) {
         if (typographyPreferences == null) throw new IllegalStateException("Candidate scene required");
@@ -271,7 +417,27 @@ public final class NativeVisualProbeActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (typographySession != null) typographySession.refresh(typographyPreferences.refresh());
+        if (appearancePreferences != null) {
+            typographyPreferences.refresh(); appearancePreferences.refresh(); appearanceSystem.refresh(); refreshAppearance();
+        } else if (typographySession != null) typographySession.refresh(typographyPreferences.refresh());
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (appearanceSystem != null) appearanceSystem.refresh();
+        else if (typographySession != null) typographySession.refresh(typographyPreferences.snapshot());
+    }
+
+    @Override public void onBackPressed() {
+        if (appearanceDraft != null) cancelAppearanceDraft(); else super.onBackPressed();
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (appearanceDraft != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ESCAPE) {
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP) cancelAppearanceDraft();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
@@ -562,6 +728,7 @@ public final class NativeVisualProbeActivity extends Activity {
                 if (typographySession != null) {
                     NativeTypographySession.Measured input = typographySession.measured("input");
                     typography.put("textSize", typographyRuntime.textSize()).put("typographyRevision", typographyRuntime.revision())
+                            .put("layoutRevision", typographyRuntime.layoutRevision())
                             .put("applications", typographySession.applications).put("measurements", typographySession.measurements)
                             .put("rejectedMeasurements", typographySession.rejectedMeasurements).put("anchorRestores", typographySession.anchorRestores)
                             .put("iuiEvents", typographyIUIEvents);
@@ -579,6 +746,18 @@ public final class NativeVisualProbeActivity extends Activity {
                         .put("timestamp", typographyFixture.getString("timestamp")));
                 data.put("fontScale", getResources().getConfiguration().fontScale)
                         .put("textViews", texts).put("typography", typography.put("ready", ready));
+            }
+            if (appearanceRuntime != null) {
+                NativeAppearanceSnapshot appearance = appearanceRuntime.snapshot(); JSONObject states = new JSONObject();
+                for (String group : NativeAppearancePreferences.GROUPS) states.put(group, appearance.preferences.state(group).name());
+                data.put("appearance", new JSONObject().put("preferences", appearance.preferences.json()).put("sequence", appearance.sequence)
+                        .put("states", states).put("badFields", new JSONArray(appearance.preferences.badFields))
+                        .put("paletteRevision", appearance.paletteRevision).put("typographyRevision", appearance.typographyRevision)
+                        .put("layoutRevision", appearance.layoutRevision).put("shapeChanged", appearance.shapeChanged).put("motionChanged", appearance.motionChanged)
+                        .put("events", appearanceEvents).put("writes", appearanceWrites).put("result", appearanceResult)
+                        .put("draft", appearanceDraft != null).put("conflict", appearanceDraft != null && appearanceDraft.conflicted())
+                        .put("motionSupported", appearance.system.motionSupported).put("contrastSupported", appearance.system.contrastSupported)
+                        .put("transparencySupported", appearance.system.transparencySupported));
             }
             if (source != null) {
                 android.text.Spanned text = (android.text.Spanned) source.getText();
@@ -691,7 +870,13 @@ public final class NativeVisualProbeActivity extends Activity {
 
     @Override protected void onDestroy() {
         destroyed = true;
+        if (appearanceBackRegistered && Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(appearanceBack); appearanceBackRegistered = false;
+        }
         if (typographySubscription != null) typographySubscription.close();
+        if (appearanceSubscription != null) appearanceSubscription.close();
+        if (appearanceSystem != null) appearanceSystem.close();
+        if (appearanceDraft != null) appearanceDraft.close();
         if (typographySession != null) typographySession.close();
         if (settings != null) settings.dismiss(); if (avatars != null) avatars.clear();
         if (syntax != null) syntax.close(); if (codeWorker != null) codeWorker.shutdown();

@@ -1,7 +1,8 @@
-# P2：本地字号通道与布局保护
+# P2：本地外观通道、分类更新与布局保护
 
-本阶段实现 [统一排版方案](typography-design.zh-CN.md) 的动态机制。
-**不开放正式字号设置，不迁移正式组件字阶，不修改账户或远端 API。**
+本阶段实现 [统一排版方案](typography-design.zh-CN.md) 与
+[外观方案](appearance-design.zh-CN.md) 的联合动态机制，保留已实现的独立字号通道。
+**不开放正式外观设置，不迁移全部正式组件，不修改账户或远端 API。**
 生成的角色数据仍是候选值，只有开发候选场景应用新字号；P3 才逐批绑定正式组件。
 
 ## 本地权威来源
@@ -44,13 +45,57 @@ DOM 通知为 `spool:typography-changed`。`sequence` 是宿主会话内的通�
 `MainActivity` 的新字号订阅仅更新度量快照，**不调用完整 `render()`**，
 不停止录音、关闭预览或销毁 Markwon/IUI 会话。
 
+## 独立外观通道与组合快照
+
+新增偏好按 `palette / reading / code / layout / accessibility` 五组更新与恢复。
+完整快照带 `version: 1`，不包含字号、主题、语言或运行时版本。现有字号键和事件不改名，
+也不把新增字段塞进字号通道。主题库、导入导出与实际主题派生算法留到 P4/P5。
+
+| 平台    | 新增保存位置                                            | 写入与同步                                                                                                        |
+| ------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Web/PWA | 同 `appBasePath()` 前缀的 `spool.appearance.v1.<group>` | 每组独立键；提交前重读合并，仅写该组；同页直通知，其他页 `storage`，恢复前台复核。                                |
+| Desktop | 本机 `ui:desktop:appearance`                            | 私有设置桥 `Appearance / UpdateAppearance(group, patch) / ResetAppearance(group)`；宿主串行保存并发布带序号快照。 |
+| Android | 应用私有 `appearance_v1` 命名空间                       | 应用共享入口、主线程更新与通知，恢复前台重读；不接远端 API。                                                      |
+
+Desktop 的 patch 传 JSON 对象，不传字符串。新事件为 `spool:appearance-preferences-changed`，
+只读 getter 为 `window.spoolDesktopAppearancePreferences`，快照形状为
+`{ preferences, sequence, read_only? }`。受管页面与窗口复用字号的权限门禁和生命周期回放；
+普通页面不可写，旧 Windows `spool:appearance` 字符串协议及截图动作权限保持不变。
+
+- 缺失字段取默认值，损坏只回退坏字段/色彩角色，不修复写盘；非法主动写入拒绝。
+- 缺失版本兼容 v1；显式版本不是数字 1 时只读且禁止更新/恢复。Web 仅锁定对应组，
+  Desktop 整份存储锁定，Android 按组保护；不能用较旧客户端覆盖未知版本。
+- `custom_colors` 在组 patch 中是原子替换，要求有效内置 `base`；亮暗独立，色值只接受不透明
+  `#RRGGBB`。省略角色清除旧覆盖，`null` 清除整个自定义对象；其他普通字段不接受 `null`。
+- 直接改色取消本地主题 ID；切内置风格保留自定义值。读取已保存的颜色与 ID 可共存，
+  不因 JSON 字段顺序执行取消关联。ID 非空白、无 Unicode 控制字符、最多 128 个码点。
+- 失败保留最近成功值；Web 存储不可用明确为“仅本页生效”；只读和未知版本状态可见。
+
+Web `AppearanceSnapshot`、Android `NativeAppearanceSnapshot / Runtime` 组合现有显示模式、
+现有字号、新增偏好及可检测系统信号，不成为整份持久化写入来源。Web 订阅增强对比度、
+减少动效、减少透明和强制颜色媒体信号，并复核前台、字体加载及窗口环境；Android 使用实际
+可检测的系统信号，不把不支持的透明检测伪装成能力。系统订阅随所属运行时关闭。
+
+### 草稿与开发预览
+
+草稿只编辑一组，不写盘或广播；连续取色按绘制帧合并。取消、Esc 或 Android 返回丢弃草稿；
+应用只提交相对基线的字段变化。保存失败保留草稿，同组外部变化保留草稿并提示重新加载或
+确认覆盖，不用过期整份快照覆盖其他组、字号或语言。
+
+Web 独立预览新增阅读、代码、密度和辅助项，以及亮暗配色草稿；Android 隔离验证场景提供
+对应内存入口和草稿。候选局部绑定只验证更新机制，不代表正式色板、对比度、全组件绑定或
+系统壳已经迁移；预览仍不读写真实用户偏好。
+
 ## 度量版本与状态保护
 
-`typographyRevision` 只描述当前渲染环境，不写入偏好、不作为跨窗口序号：
+运行时版本不写入偏好，不作为跨窗口序号：
 
-- 字号模式、字体、字重、行高、字距、宽度、语言或系统字体度量改变时使旧测量失效。
-- 纯颜色变化不增加新增排版度量版本；不扫描整段聊天历史来重测。
-- 手动/异步结果同时校验版本、内容及可用宽度；迟到结果不得用于新布局。
+- `paletteRevision`：亮暗、风格、颜色、气泡、对比度、透明度及纯代码配色；只更新绘制。
+- `typographyRevision`：字号、字体、字重、行高、字距、代码字号、语言或系统字体度量。
+- `layoutRevision`：阅读宽度、界面密度与可用宽高变化；必要时重新测量换行，不改字号。
+- 圆角和减少动效使用独立形状/策略标志，不推进文字或布局版本，不重启业务生命周期。
+- 同次提交合成最终快照，布局重测与锚点恢复合并；纯颜色不全量重测文字。
+- 手动/异步结果同时校验文字版本、布局版本、内容及可用宽度；迟到结果不得用于新布局。
 - Web 在应用变量前记录阅读条目的稳定 ID 与视口偏移，布局后先重测再校正；
   快速更新合并恢复批次，用户操作或页面离开后取消旧校正。
 - Web 聊天与 Wiki 注册阅读保护，`AutosizeTextarea` 在内容和宽度不变时也按新行高重测，
@@ -73,9 +118,9 @@ Android 隔离验证场景使用 `screen=typography` 和 `typography_candidate=t
 
 ```sh
 sh tools/run.sh typography-typecheck bun run --bun --cwd web check
-make test-web WEB_TESTS='./test/typography-preferences.test.mjs ./test/typography-layout.test.mjs ./test/typography-runtime.test.mjs ./test/autosize-textarea.test.mjs ./test/runtime.test.mjs'
+make test-web WEB_TESTS='./test/appearance-preferences.test.mjs ./test/appearance-runtime.test.mjs ./test/typography-preferences.test.mjs ./test/typography-layout.test.mjs ./test/typography-runtime.test.mjs ./test/autosize-textarea.test.mjs ./test/runtime.test.mjs'
 CHROME_BIN='/path/to/chrome' make test-web \
-  WEB_TESTS='./test/typography-dynamic.browser.test.mjs ./test/typography-preview.browser.test.mjs ./test/typography-preview.test.mjs'
+  WEB_TESTS='./test/appearance-dynamic.browser.test.mjs ./test/typography-dynamic.browser.test.mjs ./test/typography-preview.browser.test.mjs ./test/typography-preview.test.mjs'
 sh tools/run.sh typography-android-test sh android/tools/gradle.sh --offline --no-daemon \
   :app:testNativeVerifyUnitTest \
   --tests com.cloudgeek.spool.android.NativeTypographyPreferencesTest \
@@ -84,21 +129,39 @@ sh tools/run.sh typography-android-test sh android/tools/gradle.sh --offline --n
   --tests com.cloudgeek.spool.android.NativeTypographyTest \
   --tests com.cloudgeek.spool.android.NativeComposerCommandsTest \
   --tests com.cloudgeek.spool.android.NativeIUIRendererTest
-make test-go GO_PACKAGES='./internal/workspace ./cmd/desktop' GO_TEST_FLAGS='-run TestDesktopTypography'
+sh tools/run.sh appearance-p2-android sh android/tools/gradle.sh --offline --no-daemon \
+  :app:testNativeVerifyUnitTest \
+  --tests com.cloudgeek.spool.android.NativeAppearancePreferencesTest \
+  --tests com.cloudgeek.spool.android.NativeAppearanceRuntimeTest \
+  --tests com.cloudgeek.spool.android.NativeAppearanceProbeTest
+make test-go GO_PACKAGES='./internal/workspace ./cmd/desktop' \
+  GO_TEST_FLAGS="-run 'TestDesktop(Appearance|Typography)'"
 make vet-go GO_PACKAGES='./internal/workspace ./cmd/desktop'
-make test-race GO_PACKAGES='./internal/workspace ./cmd/desktop' GO_TEST_FLAGS='-run TestDesktopTypography'
+make test-race GO_PACKAGES='./internal/workspace ./cmd/desktop' \
+  GO_TEST_FLAGS="-run 'TestDesktop(Appearance|Typography)'"
 make check-design-tokens
 sh tools/run.sh typography-sync-check bun android/tools/sync-web-ui.mjs --check
 ```
 
 Web 浏览器测试使用工具创建的全新 profile 验证真实 storage 事件、重载与路径隔离；
 Desktop 注入协议在浏览器中模拟验证，不能替代原生窗口验收。
-最新 Web 动态截图与报告位于 `build/artifacts/typography-p2/`。
+字号动态截图与报告位于 `build/artifacts/typography-p2/`，新增外观报告位于
+`build/artifacts/appearance-p2/`；均只包含合成场景，不保留真实账号或浏览器 profile。
 
-本轮 Web scoped 检查为 81 项通过，Android 六个相关类为 132 项通过（新增偏好/机制 14 项）。
-Go 两个受影响包的普通测试和 vet 通过，新增排版相关 race 通过，Desktop 完整 race 通过。
-两个包一起跑完整 race 的一次尝试达到命令时限，workspace 未完成，不计为通过；
-没有为重复全量检查另建缓存或重新运行已通过的无关套件。
+最新外观 P2 增量的实际检查：
+
+- Web 类型检查通过；18 个相关测试文件共 113 项通过，包含真实 Chromium 外观/字号动态、
+  草稿预览/取消/应用、原生 preload、正常初值解除门控后的系统策略重放、路径与跨页隔离。
+- Android 最终独立外观检查共 21 项通过：偏好 9、运行时 7、开发场景 5，零失败/错误/跳过。
+  共享排版修复由并行线程验证机制 15、生成数据 4、字号偏好 6、外观运行时 7，共 32 项通过；
+  两组运行时测试有重合，不相加当成独立覆盖数。
+- Go 两个受影响包完整普通测试、vet 与排版/外观相关 race 已通过。
+  最后的版本、ID 与 BOM 纯校验对齐后，重跑相应定向测试及 vet 通过，未重复完整 race。
+- 生成的 3 个排版产物、174 个 Web/native 同步资产、本地文档链接与差异格式检查通过。
+
+前一轮字号 P2 的 Android 六类 132 项及 Desktop 完整 race 已通过；此前一起运行两个包的
+完整 race 达到命令时限，workspace 未完成，不计为通过。本轮不以这些旧结果替代新增外观
+与当前共享排版的定向验证，也未另建缓存或运行无关全量套件。
 
 ## 阶段边界
 

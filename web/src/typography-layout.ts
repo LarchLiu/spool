@@ -2,6 +2,7 @@ export type TypographyMeasurement = Readonly<{
   revision: number;
   content: string;
   width: number;
+  layoutRevision?: number;
 }>;
 export class TypographyRevision {
   revision = 0;
@@ -111,58 +112,122 @@ export function restoreTypographyAnchor(
 
 // 一轮变化先记录状态、应用变量，下一布局帧重测，再校正锚点。
 // 快速变化合并为同一恢复批次，不让旧帧覆盖新布局。
-const revision = new TypographyRevision();
-const participants = new Set<() => (() => void) | void>();
-const measurements = new Set<() => void>();
-let restores: (() => void)[] | undefined;
-let frame: number | undefined;
-export function typographyRevision() {
-  return revision.revision;
+type PresentationLayout = {
+  revision: TypographyRevision;
+  layout: TypographyRevision;
+  participants: Set<() => (() => void) | void>;
+  measurements: Set<() => void>;
+  restores?: (() => void)[];
+  frame?: number;
+};
+const fallbackSurface = {};
+const presentationLayouts = new WeakMap<object, PresentationLayout>();
+function presentationLayout(surface?: Window) {
+  const owner =
+    surface ?? (typeof window === "undefined" ? fallbackSurface : window);
+  let state = presentationLayouts.get(owner);
+  if (!state) {
+    state = {
+      revision: new TypographyRevision(),
+      layout: new TypographyRevision(),
+      participants: new Set(),
+      measurements: new Set(),
+    };
+    presentationLayouts.set(owner, state);
+  }
+  return state;
 }
-export function subscribeTypographyMeasurements(listener: () => void) {
+export function typographyRevision(surface?: Window) {
+  return presentationLayout(surface).revision.revision;
+}
+export function subscribeTypographyMeasurements(
+  listener: () => void,
+  surface?: Window,
+) {
+  const { measurements } = presentationLayout(surface);
   measurements.add(listener);
   return () => {
     measurements.delete(listener);
   };
 }
-export function typographyMeasurement(content: string, width: number) {
-  return revision.capture(content, width);
+export function layoutRevision(surface?: Window) {
+  return presentationLayout(surface).layout.revision;
+}
+export function typographyMeasurement(
+  content: string,
+  width: number,
+  surface?: Window,
+) {
+  const { revision, layout } = presentationLayout(surface);
+  return Object.freeze({
+    ...revision.capture(content, width),
+    layoutRevision: layout.revision,
+  });
 }
 export function acceptsTypographyMeasurement(
   value: TypographyMeasurement,
   content: string,
   width: number,
+  surface?: Window,
 ) {
-  return revision.accepts(value, content, width);
+  const { revision, layout } = presentationLayout(surface);
+  return (
+    revision.accepts(value, content, width) &&
+    value.layoutRevision === layout.revision
+  );
 }
 export function updateTypographyLayout(
   signature: string,
   apply: () => void = () => {},
+  surface?: Window,
 ) {
-  if (!revision.update(signature)) {
+  updatePresentationLayout(signature, undefined, apply, surface);
+}
+export function updatePresentationLayout(
+  typographySignature: string,
+  layoutSignature: string | undefined,
+  apply: () => void = () => {},
+  surface?: Window,
+) {
+  const state = presentationLayout(surface);
+  const typographyChanged = state.revision.update(typographySignature);
+  const layoutChanged =
+    layoutSignature !== undefined && state.layout.update(layoutSignature);
+  if (!typographyChanged && !layoutChanged) {
     apply();
     return;
   }
-  if (!restores)
-    restores = [...participants]
+  if (!state.restores)
+    state.restores = [...state.participants]
       .map((prepare) => prepare())
       .filter((restore): restore is () => void => !!restore);
   apply();
-  if (typeof requestAnimationFrame !== "function") {
-    for (const measure of measurements) measure();
-    const current = restores;
-    restores = undefined;
+  const owner = surface ?? (typeof window === "undefined" ? undefined : window);
+  const requestFrame = owner
+    ? owner.requestAnimationFrame?.bind(owner)
+    : typeof requestAnimationFrame === "function"
+      ? requestAnimationFrame
+      : undefined;
+  const cancelFrame = owner
+    ? owner.cancelAnimationFrame?.bind(owner)
+    : typeof cancelAnimationFrame === "function"
+      ? cancelAnimationFrame
+      : undefined;
+  if (!requestFrame) {
+    for (const measure of state.measurements) measure();
+    const current = state.restores;
+    state.restores = undefined;
     for (const restore of current) restore();
     return;
   }
-  if (frame !== undefined) cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(() => {
-    frame = undefined;
-    for (const measure of measurements) measure();
-    frame = requestAnimationFrame(() => {
-      frame = undefined;
-      const current = restores ?? [];
-      restores = undefined;
+  if (state.frame !== undefined) cancelFrame?.(state.frame);
+  state.frame = requestFrame(() => {
+    state.frame = undefined;
+    for (const measure of state.measurements) measure();
+    state.frame = requestFrame(() => {
+      state.frame = undefined;
+      const current = state.restores ?? [];
+      state.restores = undefined;
       for (const restore of current) restore();
     });
   });
@@ -204,6 +269,9 @@ export function protectTypographyScroll(
         restoreTypographyAnchor(scroller, anchor, latest);
     };
   };
+  const { participants } = presentationLayout(
+    scroller.ownerDocument?.defaultView ?? undefined,
+  );
   participants.add(prepare);
   return () => {
     subscribed = false;

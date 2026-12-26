@@ -36,11 +36,52 @@ const desktopTypographyPreload = `{
 }
 `
 
-// 截图编辑器只共享排版，不接入聊天的导航标记。
-const desktopScreenshotPreload = desktopTypographyPreload + `Object.defineProperty(window, "spoolDesktop", {value: true});
+// 外观偏好与 Windows 的显示模式字符串事件独立；只接受完整、只读的宿主快照。
+const desktopAppearancePreferencesPreload = `{
+  let snapshot;
+  Object.defineProperty(window, "spoolDesktopAppearancePreferences", {get: () => snapshot});
+  const styles = ["spool", "paper", "mist", "forest", "graphite"];
+  const color = value => typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
+  const identity = value => typeof value === "string" && value.trim().length > 0 && Array.from(value).length <= 128 && !/[\p{Cc}]/u.test(value);
+  const colors = Object.fromEntries(["accent", "background", "sidebar", "elevated", "input", "text", "muted", "border"].map(key => [key, {test: color, optional: true}]));
+  const custom = {fields: {base: styles, light: {fields: colors, optional: true}, dark: {fields: colors, optional: true}}, optional: true};
+  const preferences = {fields: {
+    version: value => value === 1,
+    palette: {fields: {theme_style: [...styles, "custom"], custom_colors: custom, active_theme_id: {test: identity, optional: true}}},
+    reading: {fields: {reading_font: ["system", "serif"], reading_spacing: ["compact", "normal", "relaxed"], reading_width: ["narrow", "normal", "wide"]}},
+    code: {fields: {code_size: ["smaller", "inherit", "larger"], code_theme: ["auto", "light", "dark"]}},
+    layout: {fields: {density: ["compact", "normal", "comfortable"], bubble_style: ["auto", "neutral", "tinted"], corner_style: ["subtle", "normal", "rounded"]}},
+    accessibility: {fields: {contrast: ["system", "more"], motion: ["system", "reduce"], transparency: ["system", "reduce"]}}
+  }};
+  const copy = (value, rule) => {
+    if (Array.isArray(rule)) return rule.includes(value) ? value : undefined;
+    if (typeof rule === "function") return rule(value) ? value : undefined;
+    if (rule.test) return rule.test(value) ? value : undefined;
+    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !Object.hasOwn(rule.fields, key))) return;
+    const result = {};
+    for (const [key, field] of Object.entries(rule.fields)) {
+      if (!Object.hasOwn(value, key) && field.optional) continue;
+      const next = copy(value[key], field);
+      if (next === undefined) return;
+      result[key] = next;
+    }
+    return Object.freeze(result);
+  };
+  const protocol = {fields: {preferences, sequence: value => Number.isSafeInteger(value) && value >= 1, read_only: {test: value => typeof value === "boolean", optional: true}}};
+  window.mygo?.on("spool:appearance-preferences-changed", value => {
+    const next = copy(value, protocol);
+    if (!next || (snapshot && next.sequence <= snapshot.sequence)) return;
+    snapshot = next;
+    window.dispatchEvent(new CustomEvent("spool:appearance-preferences-changed", {detail: snapshot}));
+  });
+}
 `
 
-const desktopWindowPreload = desktopTypographyPreload + `Object.defineProperty(window, "spoolDesktop", {value: true});
+// 截图编辑器只共享只读展示快照，不接入聊天的导航标记或新的动作权限。
+const desktopScreenshotPreload = desktopTypographyPreload + desktopAppearancePreferencesPreload + `Object.defineProperty(window, "spoolDesktop", {value: true});
+`
+
+const desktopWindowPreload = desktopTypographyPreload + desktopAppearancePreferencesPreload + `Object.defineProperty(window, "spoolDesktop", {value: true});
 Object.defineProperty(window, "spoolServerNavigationAck", {value: true});
 Object.defineProperty(window, "spoolNativeWebPanel", {value: true});
 window.mygo?.on("spool:web-panel", state => {

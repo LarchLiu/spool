@@ -173,6 +173,11 @@ func desktopTypographyDocumentAllowed(address, current string) bool {
 }
 
 func (p *panel) desktopTypographyPageAllowed(page *mygo.Page, current string) bool {
+	return p.desktopPresentationPageAllowed(page, current)
+}
+
+// 字号与外观快照共用受管页验证，不授予任何写入或截图动作权限。
+func (p *panel) desktopPresentationPageAllowed(page *mygo.Page, current string) bool {
 	if page == nil || p.quitting {
 		return false
 	}
@@ -204,6 +209,10 @@ func (p *panel) desktopTypographyPageAllowed(page *mygo.Page, current string) bo
 }
 
 func deliverDesktopTypography(snapshot desktopTypographySnapshot, current string, allowed func(string) bool, send func(desktopTypographySnapshot)) bool {
+	return deliverDesktopPresentation(snapshot, current, allowed, send)
+}
+
+func deliverDesktopPresentation[T any](snapshot T, current string, allowed func(string) bool, send func(T)) bool {
 	if !allowed(current) {
 		return false
 	}
@@ -240,48 +249,71 @@ func watchDesktopTypographyPage(page desktopTypographyPageLifecycle, refresh fun
 	page.OnDidFinishLoad(refresh)
 }
 
+func (p *panel) sendDesktopPresentation(page *mygo.Page) {
+	p.sendDesktopTypography(page)
+	p.sendDesktopAppearancePreferences(page)
+}
+
 func (p *panel) trackDesktopTypographyPage(page *mygo.Page) {
-	watchDesktopTypographyPage(page, func() { p.sendDesktopTypography(page) })
+	watchDesktopTypographyPage(page, func() { p.sendDesktopPresentation(page) })
+}
+
+type desktopPresentationWindowLifecycle interface {
+	OnFocus(func()) func()
+	OnShow(func()) func()
+	OnRestore(func()) func()
+}
+
+func watchDesktopPresentationWindow(window desktopPresentationWindowLifecycle, refresh func()) {
+	window.OnFocus(refresh)
+	window.OnShow(refresh)
+	window.OnRestore(refresh)
 }
 
 func (p *panel) trackDesktopTypographyWindow(window *mygo.Window) {
 	page := window.Page()
 	p.trackDesktopTypographyPage(page)
-	window.OnFocus(func() { p.sendDesktopTypography(page) })
-	window.OnShow(func() { p.sendDesktopTypography(page) })
-	window.OnRestore(func() { p.sendDesktopTypography(page) })
+	watchDesktopPresentationWindow(window, func() { p.sendDesktopPresentation(page) })
 }
 
 func (p *panel) refreshDesktopTypography() {
 	if p.typography != nil {
 		p.broadcastDesktopTypography(p.typography.Snapshot())
 	}
+	if p.appearance != nil {
+		p.broadcastDesktopAppearancePreferences(p.appearance.Snapshot())
+	}
 }
 
 func (p *panel) broadcastDesktopTypography(snapshot desktopTypographySnapshot) {
+	p.forEachDesktopPresentationPage(func(page *mygo.Page) { p.sendDesktopTypographySnapshot(page, snapshot) })
+}
+
+// 共用已登记且仍存活的页面清单，最终发送前还需验证当前文档。
+func (p *panel) forEachDesktopPresentationPage(send func(*mygo.Page)) {
 	if p.quitting {
 		return
 	}
 	for _, view := range []*mygo.WebView{p.settingsView, p.serverDialog} {
 		if view != nil && !view.IsDestroyed() {
-			p.sendDesktopTypographySnapshot(view.Page(), snapshot)
+			send(view.Page())
 		}
 	}
 	for _, window := range p.screenshotWindows {
 		if !window.IsDestroyed() {
-			p.sendDesktopTypographySnapshot(window.Page(), snapshot)
+			send(window.Page())
 		}
 	}
 	for _, chat := range p.serverChats {
 		if chat.view != nil && !chat.view.IsDestroyed() {
-			p.sendDesktopTypographySnapshot(chat.view.Page(), snapshot)
+			send(chat.view.Page())
 		}
 		if chat.remoteDesktop != nil && !chat.remoteDesktop.IsDestroyed() {
-			p.sendDesktopTypographySnapshot(chat.remoteDesktop.Page(), snapshot)
+			send(chat.remoteDesktop.Page())
 		}
 		for _, window := range chat.projectPlugins {
 			if !window.IsDestroyed() {
-				p.sendDesktopTypographySnapshot(window.Page(), snapshot)
+				send(window.Page())
 			}
 		}
 	}

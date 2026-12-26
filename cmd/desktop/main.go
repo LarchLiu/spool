@@ -33,6 +33,7 @@ type panel struct {
 	window                 *mygo.Window
 	windowChrome           windowChrome
 	typography             *desktopTypographyHost
+	appearance             *desktopAppearanceHost
 	chatView               *mygo.WebView
 	chatPresentedView      *mygo.WebView
 	chatURL                string
@@ -278,6 +279,10 @@ func runDesktop() (runErr error) {
 	if err != nil {
 		return err
 	}
+	p.appearance, err = newDesktopAppearanceHost(service.Store, func(fn func()) { p.window.Update(fn) }, p.broadcastDesktopAppearancePreferences)
+	if err != nil {
+		return err
+	}
 	p.initUpdates()
 	assets, err := settingsAssets()
 	if err != nil {
@@ -360,9 +365,8 @@ func runDesktop() (runErr error) {
 		p.notificationEvents = service.SubscribeDesktopNotifications()
 		p.watchDesktopNotifications(done)
 		p.setDesktopNotificationFocused(p.window.IsFocused())
-		p.window.OnShow(func() { p.refreshDesktopTypography() })
+		watchDesktopPresentationWindow(p.window, p.refreshDesktopTypography)
 		p.window.OnFocus(func() {
-			p.refreshDesktopTypography()
 			p.setDesktopNotificationFocused(true)
 			p.restoreDesktopFocus()
 			if p.tab == "Appearance" {
@@ -370,7 +374,6 @@ func runDesktop() (runErr error) {
 			}
 		})
 		p.window.OnRestore(func() {
-			p.refreshDesktopTypography()
 			p.restoreDesktopFocus()
 		})
 		p.window.OnBlur(func() {

@@ -137,6 +137,19 @@ test("布局先保存后应用、合并快速切换、先重测后恢复，用�
   );
 });
 
+test("阅读锚点只响应所属窗口的布局批次", t => {
+  const surface = new EventTarget(), other = new EventTarget();
+  const { scroller, items } = scrollFixture();
+  scroller.ownerDocument = { defaultView: surface };
+  t.after(protectTypographyScroll(scroller, () => false));
+  t.after(subscribeTypographyMeasurements(() => {
+    items[1].getBoundingClientRect = () => ({ top: 120, bottom: 400 });
+  }, surface));
+  updateTypographyLayout("other-window", () => {}, other);
+  assert.equal(scroller.scrollTop, 80);
+  updateTypographyLayout("own-window", () => {}, surface);
+  assert.equal(scroller.scrollTop, 180);
+});
 test("长回复保留可见段落而不只是整条回复的顶部", () => {
   const { scroller, items } = scrollFixture();
   const turn = items[1];

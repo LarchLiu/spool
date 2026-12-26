@@ -170,6 +170,11 @@ public final class MainActivity extends Activity {
     private NativeTypographyPreferences typographyPreferences;
     private NativeTypographyPreferences.Subscription typographySubscription;
     private final NativeTypographyRuntime typographyRuntime = new NativeTypographyRuntime();
+    private NativeAppearancePreferences appearancePreferences;
+    private NativeAppearancePreferences.Subscription appearanceSubscription;
+    private final NativeAppearanceRuntime appearanceRuntime = new NativeAppearanceRuntime(typographyRuntime);
+    private NativeAppearanceSystem appearanceSystem;
+    private NativeAppearanceSystem.Signals appearanceSignals = NativeAppearanceSystem.Signals.defaults();
     private FrameLayout root, drawer;
     private LinearLayout historyContent;
     private NativeKeyedViews transcriptViews;
@@ -702,7 +707,13 @@ public final class MainActivity extends Activity {
         theme = getPreferences(MODE_PRIVATE).getString("theme", "system");
         language = getPreferences(MODE_PRIVATE).getString("language", "system");
         typographyPreferences = NativeTypographyPreferences.get(this);
+        appearancePreferences = NativeAppearancePreferences.get(this);
         typographySubscription = typographyPreferences.subscribe(ignored -> refreshTypographySnapshot());
+        appearanceSubscription = appearancePreferences.subscribe(ignored -> refreshTypographySnapshot());
+        appearanceSystem = new NativeAppearanceSystem(this, signals -> {
+            appearanceSignals = signals; refreshTypographySnapshot();
+        });
+        appearanceSystem.refresh();
         refreshTypographySnapshot();
         origin = getPreferences(MODE_PRIVATE).getString("serverOrigin", "");
         connectionMode = ConnectionMode.restore(getPreferences(MODE_PRIVATE).getString("connectionMode", ""), origin);
@@ -3657,13 +3668,13 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** P2 仅跟踪本地度量，正式 View 迁移留到 P3；字号事件绝不调用 render()。 */
+    /** P2 仅复核组合快照，正式 View 迁移留到 P3；新偏好与系统事件绝不调用 render()。 */
     private void refreshTypographySnapshot() {
-        if (typographyPreferences == null) return;
+        if (typographyPreferences == null || appearancePreferences == null) return;
         int width = root != null && root.getWidth() > 0 ? root.getWidth() : getWindow().getDecorView().getWidth();
         if (width == 0) width = Math.round(getResources().getConfiguration().screenWidthDp * getResources().getDisplayMetrics().density);
-        typographyRuntime.refresh(typographyPreferences.snapshot(), getResources().getConfiguration(),
-                getResources().getDisplayMetrics(), width, locale());
+        appearanceRuntime.refresh(theme, typographyPreferences.snapshot(), appearancePreferences.snapshot(), appearanceSignals,
+                getResources().getConfiguration(), getResources().getDisplayMetrics(), width, locale());
     }
 
     private void saveLocalPreferences() {
@@ -10522,6 +10533,8 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (typographyPreferences != null) typographyPreferences.refresh();
+        if (appearancePreferences != null) appearancePreferences.refresh();
+        if (appearanceSystem != null) appearanceSystem.refresh();
         refreshTypographySnapshot();
         refreshPushSettings();
     }
@@ -10601,6 +10614,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (typographySubscription != null) typographySubscription.close();
+        if (appearanceSubscription != null) appearanceSubscription.close();
+        if (appearanceSystem != null) appearanceSystem.close();
         if (ui != null) ui.intelligentUI.reset();
         suspendAgentConfigDirectory();
         suspendPermissionReads();

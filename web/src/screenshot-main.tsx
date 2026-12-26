@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TypographyReady } from "./typography";
+import { notifyAppearanceTheme } from "./appearance";
 import { Check, Minus, Move, RotateCcw, Square, Undo2, X } from "lucide-react";
 import { translator } from "./i18n";
 import { resolveLanguage } from "./preferences";
@@ -507,6 +508,7 @@ async function startScreenshot() {
       Object.assign(surface, content);
     }
     document.documentElement.dataset.theme = surface.theme;
+    notifyAppearanceTheme(surface.theme);
     createRoot(document.getElementById("root")!).render(
       <TypographyReady>
         <ScreenshotSelection surface={surface} />

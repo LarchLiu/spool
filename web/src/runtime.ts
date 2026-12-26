@@ -5,6 +5,17 @@ import {
 } from "./preferences.js";
 import { appBasePath } from "./app-path.js";
 import { parseTextSize, type TextSize } from "./generated/typography.js";
+import type { StoredAppearance } from "./appearance-preferences.js";
+
+export function desktopAppearancePreferences(surface: unknown = globalThis): StoredAppearance | undefined {
+  if (!isDesktopChat(surface) || !("spoolDesktopAppearancePreferences" in surface)) return;
+  const value = surface.spoolDesktopAppearancePreferences;
+  if (!value || typeof value !== "object" || !("preferences" in value) || !("sequence" in value) || typeof value.sequence !== "number" || !Number.isSafeInteger(value.sequence) || value.sequence < 0) return;
+  return { preferences: value.preferences, sequence: value.sequence, read_only: "read_only" in value && value.read_only === true };
+}
+export function subscribeDesktopAppearancePreferences(listener: () => void, surface: unknown = globalThis): () => void {
+  return subscribeDesktopEvent("spool:appearance-preferences-changed", listener, surface);
+}
 
 export type DesktopTypography = Readonly<{ text_size: TextSize; sequence: number }>;
 export function desktopTypography(surface: unknown = globalThis): DesktopTypography | undefined {

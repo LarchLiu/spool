@@ -1,3 +1,26 @@
+/* 外观 P2 只在开发候选区域验证传播，不改正式色板或组件绑定。 */
+.tp-scenes[data-configuration="candidate"] {
+  background: var(--surface);
+}
+.tp-scenes[data-configuration="candidate"]
+  :is(.assistant-text, .wiki-article)
+  :is(p, ul, ol, blockquote) {
+  font-family: var(--tp-reading-font);
+  max-width: min(100%, var(--tp-reading-width));
+  line-height: var(--tp-reading-line-height);
+}
+.tp-scenes[data-configuration="candidate"][data-density="compact"] .tp-section {
+  padding-block: 12px;
+}
+.tp-scenes[data-configuration="candidate"][data-corner="rounded"] .user-bubble {
+  border-radius: 18px;
+}
+.tp-scenes[data-configuration="candidate"][data-corner="subtle"] .user-bubble {
+  border-radius: 4px;
+}
+.tp-scenes[data-configuration="candidate"][data-motion="reduce"] {
+  scroll-behavior: auto;
+}
 /* 仅独立 P0 预览导入；这些场景外壳不改变生产组件的基线字体。 */
 body:has(.tp-preview) {
   margin: 0;
@@ -133,6 +156,7 @@ body:has(.tp-preview) {
   > p,
 .tp-scenes[data-configuration="candidate"] .wiki-article > p {
   max-width: min(100%, var(--tp-reading-width));
+  font-family: var(--tp-reading-font);
 }
 .tp-scenes[data-configuration="candidate"] :is(.markdown, .wiki-article) h1 {
   font-size: var(--text-heading-lg-font-size);

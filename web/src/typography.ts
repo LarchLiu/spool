@@ -10,7 +10,7 @@ import {
   subscribeDesktopTypography,
 } from "./runtime";
 import { settingsCall } from "./settings-client";
-import { updateTypographyLayout } from "./typography-layout";
+import { updatePresentationLayout } from "./typography-layout";
 
 let preferences: ReturnType<typeof createTypographyPreferences> | undefined;
 let serverPreferences:
@@ -18,6 +18,43 @@ let serverPreferences:
 let fontGeneration = 0;
 let extraEnvironment = "";
 let layoutEnvironment = "";
+let appearanceTypography = "";
+let appearanceLayout = "";
+export function notifyAppearanceEnvironment(
+  typography: string,
+  layout: string,
+  apply: () => void = () => {},
+  target?: {
+    surface: Window;
+    preferences: ReturnType<typeof createTypographyPreferences>;
+  },
+) {
+  // 独立文档或偏好实例不能转回全局 Window 和 typography singleton。
+  if (
+    target &&
+    (typeof window === "undefined" ||
+      target.surface !== window ||
+      target.preferences !== preferences)
+  ) {
+    const { surface } = target;
+    if (isDesktopChat(surface) && !desktopTypography(surface)) return;
+    const root = surface.document.documentElement;
+    const mode = target.preferences.getSnapshot().textSize;
+    updatePresentationLayout(
+      typography,
+      layout,
+      () => {
+        root.dataset.textSize = mode;
+        apply();
+      },
+      surface,
+    );
+    return;
+  }
+  appearanceTypography = typography;
+  appearanceLayout = layout;
+  notifyTypographyEnvironment(undefined, undefined, apply);
+}
 export function notifyTypographyEnvironment(
   extra?: string,
   layoutExtra?: string,
@@ -42,13 +79,17 @@ export function notifyTypographyEnvironment(
     style.fontWeight,
     style.lineHeight,
     style.letterSpacing,
-    window.innerWidth,
     window.devicePixelRatio,
     fontGeneration,
     extraEnvironment,
-    layoutEnvironment,
+    appearanceTypography,
   ]);
-  updateTypographyLayout(signature, () => {
+  const layoutSignature = JSON.stringify([
+    window.innerWidth,
+    layoutEnvironment,
+    appearanceLayout,
+  ]);
+  updatePresentationLayout(signature, layoutSignature, () => {
     root.dataset.textSize = mode;
     apply();
   });

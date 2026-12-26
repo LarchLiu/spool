@@ -259,7 +259,7 @@ public class NativeTypographyMechanismTest {
             scroll.addView(content); activity.setContentView(scroll); layout(scroll, 240, 200);
             scroll.scrollTo(0, 300);
             try (NativeTypographyProtection.Reading protection = new NativeTypographyProtection.Reading(scroll, rows, 8)) {
-                NativeTypographyProtection.Reading.Anchor anchor = protection.capture(1);
+                NativeTypographyProtection.Reading.Anchor anchor = protection.capture(1, 1);
                 assertNotNull(anchor); assertFalse(anchor.following); assertEquals("row-3", anchor.id);
                 for (int i = 0; i < 3; i++) {
                     View row = rows.get("row-" + i); row.getLayoutParams().height = 30; row.requestLayout();
@@ -267,11 +267,11 @@ public class NativeTypographyMechanismTest {
                 layout(scroll, 240, 200);
                 assertEquals("The new scroll range clamps the old offset", 190, scroll.getScrollY());
                 org.robolectric.util.ReflectionHelpers.callInstanceMethod(scroll.getViewTreeObserver(), "dispatchOnScrollChanged");
-                assertTrue("Layout-only clamping must not invalidate the reading ticket", protection.restore(anchor, 1));
+                assertTrue("Layout-only clamping must not invalidate the reading ticket", protection.restore(anchor, 1, 1));
                 assertEquals(anchor.offset, screenOffset(rows.get(anchor.id), scroll));
-                NativeTypographyProtection.Reading.Anchor next = protection.capture(1);
+                NativeTypographyProtection.Reading.Anchor next = protection.capture(1, 1);
                 scroll.scrollBy(0, 20); org.robolectric.util.ReflectionHelpers.callInstanceMethod(scroll.getViewTreeObserver(), "dispatchOnScrollChanged");
-                assertFalse("Actual scrolling still cancels correction", protection.restore(next, 1));
+                assertFalse("Actual scrolling still cancels correction", protection.restore(next, 1, 1));
             }
         }
     }
@@ -381,6 +381,35 @@ public class NativeTypographyMechanismTest {
             assertSameLayout(view.getLayout(), clipped);
             assertTrue("The actual ellipsis is reproduced", clipped.getEllipsisCount(2) > 0);
         }
+    }
+
+    @Test public void appearanceReadingSpacingUsesFinalFontMetricsForEveryFontSpacingAndSize() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), NativeVisualProbeActivity.class)
+                .putExtra("screen", "typography").putExtra("case", "components").putExtra("locale", "en")
+                .putExtra("appearance_candidate", true);
+        try (ActivityController<NativeVisualProbeActivity> controller = Robolectric.buildActivity(NativeVisualProbeActivity.class, intent).setup()) {
+            NativeVisualProbeActivity activity = controller.get(); frames(activity);
+            TextView paragraph = (TextView) activity.typographyView("paragraph");
+            assertReadingLineHeight(paragraph, NativeTypography.resolve("text.body", "normal").lineHeight);
+            for (String size : new String[] {"normal", "large", "small"}) {
+                activity.selectTypography(size); frames(activity);
+                for (String font : new String[] {"serif", "system", "serif"}) {
+                    for (String spacing : new String[] {"normal", "compact", "relaxed", "normal"}) {
+                        activity.updateAppearance("reading", new JSONObject().put("reading_font", font).put("reading_spacing", spacing)); frames(activity);
+                        assertEquals(font.equals("serif") ? Typeface.create("serif", Typeface.NORMAL) : Typeface.DEFAULT, paragraph.getTypeface());
+                        assertReadingLineHeight(paragraph, spacing.equals("compact") ? 1.5f : spacing.equals("relaxed") ? 1.9f
+                                : NativeTypography.resolve("text.body", size).lineHeight);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void assertReadingLineHeight(TextView view, float expected) {
+        Paint.FontMetrics metrics = view.getPaint().getFontMetrics();
+        float actual = (metrics.descent - metrics.ascent) * view.getLineSpacingMultiplier() + view.getLineSpacingExtra();
+        assertEquals(expected * view.getTextSize(), actual, .01f);
     }
 
     private static void assertSameLayout(Layout actual, Layout measured) {

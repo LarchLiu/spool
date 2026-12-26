@@ -21,6 +21,13 @@ import type { WikiBundle } from "../wiki/model";
 import { translator } from "../i18n";
 import type { Locale } from "../preferences";
 import { measureTypography } from "./typography-measurements";
+import { AppearancePreviewControls } from "./appearance-preview";
+import {
+  useAppearance,
+  useAppearancePreferences,
+  notifyAppearanceTheme,
+} from "../appearance";
+import type { AppearancePreferences } from "../appearance-preferences";
 import {
   typographyPreferences,
   TypographyReady,
@@ -30,6 +37,7 @@ import {
 import {
   protectTypographyScroll,
   typographyRevision,
+  layoutRevision,
 } from "../typography-layout";
 import { resolveTypography, typographyTokens } from "../generated/typography";
 import "../generated/typography.css";
@@ -74,6 +82,11 @@ function Preview() {
     params.get("configuration") === "candidate" ? "candidate" : "baseline",
   );
   const preference = useTypographyPreferences();
+  const appearancePreference = useAppearancePreferences();
+  const appearance = useAppearance();
+  const [previewPalette, setPreviewPalette] = useState<
+    AppearancePreferences["palette"] | undefined
+  >();
   const mode = preference.textSize;
   const setMode = (value: PreviewMode) => {
     void previewPreferences.update(value).catch(() => {});
@@ -106,6 +119,7 @@ function Preview() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = locale;
+    notifyAppearanceTheme(theme === "dark" ? "dark" : "light");
   }, [theme, locale]);
   const updatePreviewEnvironment = (
     next: Partial<{
@@ -188,15 +202,65 @@ function Preview() {
       },
     };
   }, [locale, markdown, sample, t]);
+  const effectiveAppearance = appearancePreference.preferences;
+  const codeTier = resolveTypography("text.code", mode).sizeTier;
+  const codeOffset =
+    effectiveAppearance.code.code_size === "smaller"
+      ? -1
+      : effectiveAppearance.code.code_size === "larger"
+        ? 1
+        : 0;
+  const codeIndex = Math.max(
+    0,
+    Math.min(tiers.length - 1, tiers.indexOf(codeTier) + codeOffset),
+  );
+  const palette = previewPalette ?? effectiveAppearance.palette;
+  const colors =
+    palette.theme_style === "custom"
+      ? palette.custom_colors?.[theme === "dark" ? "dark" : "light"]
+      : undefined;
   const variables: CSSProperties & Record<string, string> = {
-    "--tp-reading-line-height": lineHeight,
-    "--tp-reading-width": readingWidth,
+    "--tp-reading-line-height":
+      effectiveAppearance.reading.reading_spacing === "compact"
+        ? "1.5"
+        : effectiveAppearance.reading.reading_spacing === "relaxed"
+          ? "1.9"
+          : lineHeight,
+    "--tp-reading-width":
+      effectiveAppearance.reading.reading_width === "narrow"
+        ? "40em"
+        : effectiveAppearance.reading.reading_width === "wide"
+          ? "56em"
+          : readingWidth,
+    "--tp-reading-font":
+      effectiveAppearance.reading.reading_font === "serif"
+        ? 'ui-serif, "Noto Serif CJK SC", serif'
+        : typographyTokens.fonts.system.web,
+    "--text-code-font-size": `${typographyTokens.fontSizes[tiers[codeIndex]][mode] / 16}rem`,
   };
+  if (configuration === "candidate" && !appearance.system.forcedColors) {
+    const mapping = {
+      background: "--surface",
+      accent: "--color-primary",
+      sidebar: "--sidebar",
+      elevated: "--elevated",
+      input: "--input",
+      text: "--text",
+      muted: "--muted",
+      border: "--line",
+    } as const;
+    for (const [key, variable] of Object.entries(mapping))
+      if (colors?.[key as keyof typeof mapping])
+        variables[variable] = colors[key as keyof typeof mapping]!;
+  }
   const measure = () => ({
     fixture: { version: fixtures.version, timestamp: fixtures.timestamp },
     configuration,
     mode,
     typographyRevision: typographyRevision(),
+    layoutRevision: layoutRevision(),
+    appearance,
+    appearancePersistence: appearancePreference.status,
     persistence: preference.status,
     theme,
     locale,
@@ -379,6 +443,10 @@ function Preview() {
             : `候选实验：${mode}；七档 ${candidateSizes[mode].join(" / ")}；正文行高 ${lineHeight}；阅读宽度 ${readingWidth}；场景间距 ${density}。`}
         </p>
         {preference.error && <p role="alert">{preference.error}</p>}
+        <AppearancePreviewControls
+          enabled={configuration === "candidate"}
+          onPreview={setPreviewPalette}
+        />
         {showReport && (
           <details open>
             <summary>布局报告（复制后保存；不会写入偏好）</summary>
@@ -391,7 +459,14 @@ function Preview() {
         className="tp-scenes"
         data-configuration={configuration}
         data-text-size={mode}
-        data-density={density}
+        data-density={
+          effectiveAppearance.layout.density === "normal"
+            ? density
+            : effectiveAppearance.layout.density
+        }
+        data-code-theme={effectiveAppearance.code.code_theme}
+        data-motion={appearance.reduceMotion ? "reduce" : "system"}
+        data-corner={effectiveAppearance.layout.corner_style}
         style={{
           ...variables,
           maxWidth: viewportWidth === "auto" ? undefined : `${viewportWidth}px`,
@@ -552,7 +627,12 @@ function Preview() {
                 },
               )}
               options={{
-                themeType: theme === "dark" ? "dark" : "light",
+                themeType:
+                  effectiveAppearance.code.code_theme === "auto"
+                    ? theme === "dark"
+                      ? "dark"
+                      : "light"
+                    : effectiveAppearance.code.code_theme,
                 diffStyle: "unified",
               }}
             />
