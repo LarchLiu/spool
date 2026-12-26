@@ -18,11 +18,16 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
     private static final class Binding {
         final TextView view;
         final String role;
-        long revision = -1;
+        long revision = -1, layoutRevision = -1;
+        final boolean reading;
+        final java.util.function.Consumer<TextView> metrics, laidOut;
         int width;
         NativeTypographyRuntime.Measurement requested, measured;
         Measured result;
-        Binding(TextView view, String role) { this.view = view; this.role = role; }
+        Binding(TextView view, String role, boolean reading, java.util.function.Consumer<TextView> metrics,
+                java.util.function.Consumer<TextView> laidOut) {
+            this.view = view; this.role = role; this.reading = reading; this.metrics = metrics; this.laidOut = laidOut;
+        }
     }
     private final View root;
     private final NativeUi ui;
@@ -46,10 +51,32 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
     }
 
     void bind(String id, TextView view, String role, boolean readingRow) {
+        bind(id, view, role, readingRow, null, null);
+    }
+
+    void bind(String id, TextView view, String role, boolean readingRow, java.util.function.Consumer<TextView> metrics,
+            java.util.function.Consumer<TextView> laidOut) {
         if (bindings.containsKey(id)) throw new IllegalArgumentException("Duplicate typography binding " + id);
         NativeTypography.resolve(role, runtime.textSize());
-        bindings.put(id, new Binding(view, role));
+        bindings.put(id, new Binding(view, role, readingRow, metrics, laidOut));
         if (readingRow) readingRows.put(id, view);
+    }
+
+    void apply(TextView view, String role, boolean readingRow, java.util.function.Consumer<TextView> metrics, int width) {
+        boolean nativeReading = appearance != null && readingRow && metrics == null;
+        String family = nativeReading ? NativeTypography.fontFamily(appearance.value("reading", "reading_font")) : null;
+        if (view instanceof NativeTextView)
+            ((NativeTextView) view).platformReadingFallback = nativeReading && !"sans-serif".equals(family);
+        ui.applyTypography(view, role, runtime, width);
+        if (nativeReading) {
+            view.setTypeface(android.graphics.Typeface.create(family, android.graphics.Typeface.NORMAL));
+            float spacing = NativeTypography.readingSpacing(appearance.value("reading", "reading_spacing"));
+            if (view.getText() instanceof android.text.Spanned)
+                spacing = NativeMarkdown.inlineLineHeight(view, (android.text.Spanned) view.getText(), spacing);
+            ui.lineHeight(view, spacing);
+        }
+        if (metrics != null) metrics.accept(view);
+        afterTypography.accept(view, role);
     }
 
     void invalidate(String id) {
@@ -99,26 +126,21 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
             int width = availableWidth(view);
             // 屏外绑定保留待更新状态，真正进入可见区域时再应用。
             if (width <= 0 || !view.getGlobalVisibleRect(new Rect())) continue;
-            if (binding.revision != runtime.revision() || binding.width != width) {
+            if (binding.revision != runtime.revision() || binding.layoutRevision != runtime.layoutRevision() || binding.width != width) {
                 if (!protectedLayout) { beforeReflow.run(); protectedLayout = true; }
                 // Rows may enter the viewport long after this runtime revision was published.
                 // Their deferred reflow needs the same protection as an immediate preference change.
                 if (pendingAnchor == null && reading != null)
                     pendingAnchor = reading.capture(runtime.revision(), runtime.layoutRevision());
-                ui.applyTypography(view, binding.role, runtime, width);
-                if (appearance != null && readingRows.containsValue(view)) {
-                    view.setTypeface(appearance.value("reading", "reading_font").equals("serif")
-                            ? android.graphics.Typeface.create("serif", android.graphics.Typeface.NORMAL) : android.graphics.Typeface.DEFAULT);
-                    String spacing = appearance.value("reading", "reading_spacing");
-                    // 最终字体确定后，normal 也必须重算角色行高，不能沿用系统字体的度量。
-                    ui.lineHeight(view, spacing.equals("compact") ? 1.5f : spacing.equals("relaxed") ? 1.9f
-                            : NativeTypography.resolve(binding.role, runtime.textSize()).lineHeight);
-                }
-                // 延迟进入视口的角色也要重涂；不能等下一次外观快照事件。
-                afterTypography.accept(view, binding.role);
-                binding.revision = runtime.revision(); binding.width = width; applications++;
+                apply(view, binding.role, binding.reading, binding.metrics, width);
+                binding.revision = runtime.revision(); binding.layoutRevision = runtime.layoutRevision();
+                binding.width = width; applications++;
             }
-            if (!view.isLayoutRequested() && !runtime.accepts(binding.requested, view, width)) measure(binding, width);
+            if (!view.isLayoutRequested()) {
+                // 专用行拥有自己的 worker 度量，不再额外排队主线程 StaticLayout。
+                if (binding.laidOut != null) binding.laidOut.accept(view);
+                else if (!runtime.accepts(binding.requested, view, width)) measure(binding, width);
+            }
         }
         input.restore();
     }
@@ -131,7 +153,7 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
         view.post(() -> {
             if (closed) return;
             Measured result = new Measured(ticket.layout());
-            if (binding.requested != ticket || !runtime.accepts(ticket, view, availableWidth(view))) {
+            if (!bindings.containsValue(binding) || binding.requested != ticket || !runtime.accepts(ticket, view, availableWidth(view))) {
                 rejectedMeasurements++; return;
             }
             binding.measured = ticket; binding.result = result; measurements++;

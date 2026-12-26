@@ -122,6 +122,12 @@ export function createDocumentAppearance(
         // 与字号在同一布局批次应用；纯配色、形状和动效不会增加度量版本。
         root.dataset.appearanceDensity = next.preferences.layout.density;
         root.dataset.appearanceCorner = next.preferences.layout.corner_style;
+        root.dataset.appearanceReadingFont =
+          next.preferences.reading.reading_font;
+        root.dataset.appearanceReadingSpacing =
+          next.preferences.reading.reading_spacing;
+        root.dataset.appearanceReadingWidth =
+          next.preferences.reading.reading_width;
         root.dataset.appearanceContrast = next.moreContrast ? "more" : "system";
         root.dataset.appearanceMotion = next.reduceMotion ? "reduce" : "system";
         root.dataset.appearanceTransparency = next.reduceTransparency

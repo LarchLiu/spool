@@ -9,6 +9,7 @@
   --typography-size-2xl: 1.375rem;
   --typography-size-3xl: 1.625rem;
   --typography-font-mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --typography-font-serif: ui-serif, Georgia, "Times New Roman", serif;
   --typography-font-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --typography-weight-medium: 500;
   --typography-weight-regular: 400;
@@ -100,6 +101,42 @@
   --text-code-line-height: var(--typography-line-height-relaxed);
   --text-code-letter-spacing: var(--typography-letter-spacing-default);
   --text-code-color: var(--typography-color-primary);
+  --markdown-h1-font-size: var(--text-heading-lg-font-size);
+  --markdown-h1-font-family: var(--text-heading-lg-font-family);
+  --markdown-h1-font-weight: var(--text-heading-lg-font-weight);
+  --markdown-h1-line-height: var(--text-heading-lg-line-height);
+  --markdown-h1-letter-spacing: var(--text-heading-lg-letter-spacing);
+  --markdown-h1-color: var(--text-heading-lg-color);
+  --markdown-h2-font-size: var(--text-heading-md-font-size);
+  --markdown-h2-font-family: var(--text-heading-md-font-family);
+  --markdown-h2-font-weight: var(--text-heading-md-font-weight);
+  --markdown-h2-line-height: var(--text-heading-md-line-height);
+  --markdown-h2-letter-spacing: var(--text-heading-md-letter-spacing);
+  --markdown-h2-color: var(--text-heading-md-color);
+  --markdown-h3-font-size: var(--text-heading-sm-font-size);
+  --markdown-h3-font-family: var(--text-heading-sm-font-family);
+  --markdown-h3-font-weight: var(--text-heading-sm-font-weight);
+  --markdown-h3-line-height: var(--text-heading-sm-line-height);
+  --markdown-h3-letter-spacing: var(--text-heading-sm-letter-spacing);
+  --markdown-h3-color: var(--text-heading-sm-color);
+  --markdown-h4-font-size: var(--text-heading-sm-font-size);
+  --markdown-h4-font-family: var(--text-heading-sm-font-family);
+  --markdown-h4-font-weight: var(--text-heading-sm-font-weight);
+  --markdown-h4-line-height: var(--text-heading-sm-line-height);
+  --markdown-h4-letter-spacing: var(--text-heading-sm-letter-spacing);
+  --markdown-h4-color: var(--text-heading-sm-color);
+  --markdown-h5-font-size: var(--text-heading-sm-font-size);
+  --markdown-h5-font-family: var(--text-heading-sm-font-family);
+  --markdown-h5-font-weight: var(--text-heading-sm-font-weight);
+  --markdown-h5-line-height: var(--text-heading-sm-line-height);
+  --markdown-h5-letter-spacing: var(--text-heading-sm-letter-spacing);
+  --markdown-h5-color: var(--text-heading-sm-color);
+  --markdown-h6-font-size: var(--text-heading-sm-font-size);
+  --markdown-h6-font-family: var(--text-heading-sm-font-family);
+  --markdown-h6-font-weight: var(--text-heading-sm-font-weight);
+  --markdown-h6-line-height: var(--text-heading-sm-line-height);
+  --markdown-h6-letter-spacing: var(--text-heading-sm-letter-spacing);
+  --markdown-h6-color: var(--text-heading-sm-color);
   --text-input-editor-font-size: var(--text-input-font-size);
   --presentation-corner-scale-normal: 1;
   --presentation-corner-scale-rounded: 1.5;
@@ -107,6 +144,12 @@
   --presentation-density-spacing-comfortable: 1.25;
   --presentation-density-spacing-compact: 0.75;
   --presentation-density-spacing-normal: 1;
+  --presentation-reading-spacing-compact: 1.5;
+  --presentation-reading-spacing-normal: 1.75;
+  --presentation-reading-spacing-relaxed: 1.9;
+  --presentation-reading-width-narrow: 40;
+  --presentation-reading-width-normal: 48;
+  --presentation-reading-width-wide: 56;
 }
 
 :where([data-text-size="small"]) {

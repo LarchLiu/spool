@@ -183,7 +183,7 @@ public class NativeChatPresentationTest {
         }
     }
 
-    @Test public void recyclingReadsTheCurrentSnapshotAndUnmigratedRichTextMarkwonAndIUIStayUnchanged() throws Exception {
+    @Test public void recyclingReadsTheCurrentRichTextSnapshotWhileIUIStaysUnchanged() throws Exception {
         try (ActivityController<NativeVisualProbeActivity> controller = scene(360)) {
             NativeVisualProbeActivity activity = controller.get(); frames(activity, 360);
             NativeMessage rich = (NativeMessage) activity.typographyView("rich-user"); TextView richBody = body(rich);
@@ -192,18 +192,17 @@ public class NativeChatPresentationTest {
             Editable draft = iui.getText(); float iuiSize = iui.getTextSize();
             android.text.Spanned spans = (android.text.Spanned) richBody.getText();
             Object[] links = spans.getSpans(0, spans.length(), android.text.style.ClickableSpan.class);
-            assertTrue(links.length > 0); float richSize = richBody.getTextSize();
+            assertTrue(links.length > 0);
             history(activity).probePosition(0); frames(activity, 360);
             NativeMessage first = user(activity);
             activity.selectTypography("large"); frames(activity, 360);
             history(activity).latest(); frames(activity, 360);
-            assertEquals(richSize, richBody.getTextSize(), .01f); assertEquals(iuiSize, iui.getTextSize(), .01f); assertSame(draft, iui.getText());
-            assertSame(links[0], ((Spanned) richBody.getText()).getSpans(0, spans.length(), android.text.style.ClickableSpan.class)[0]);
+            assertEquals(iuiSize, iui.getTextSize(), .01f); assertSame(draft, iui.getText());
             NativeMessage mountedRich = mountedMessage(history(activity), false); assertNotNull(mountedRich);
-            assertEquals(14f, body(mountedRich).getTextSize(), .01f);
+            assertEquals(18f, body(mountedRich).getTextSize(), .01f);
             int markwonViews = 0;
             for (TextView view : texts(history(activity))) if (view instanceof NativeMarkwonTextView) {
-                markwonViews++; assertEquals(14f, view.getTextSize(), .01f);
+                markwonViews++; assertEquals(18f, view.getTextSize(), .01f);
             }
             assertTrue("必须验证实际挂载的 Markwon 文字", markwonViews > 0);
             activity.selectTypography("small"); frames(activity, 360);
@@ -211,10 +210,12 @@ public class NativeChatPresentationTest {
             assertEquals(14f, body(user(activity)).getTextSize(), .01f);
             assertEquals(11f, user(activity).footer.time.getTextSize(), .01f);
             first = user(activity);
-            // 同一正式消息从纯文本变为富文本后必须退出绑定，而非继续放大代码/span。
+            // 同一正式消息从纯文本变为富文本仍消费正文角色，代码语义和 IUI 不被迁移。
             first.bindSource("Now **rich** with `code`"); frames(activity, 360);
-            float size = body(first).getTextSize(); activity.selectTypography("large"); frames(activity, 360);
-            assertEquals(size, body(first).getTextSize(), .01f);
+            activity.selectTypography("large"); frames(activity, 360);
+            assertEquals(18f, body(first).getTextSize(), .01f);
+            assertTrue(body(first).getText().toString().contains("code"));
+            assertSame(draft, iui.getText());
         }
     }
 

@@ -76,6 +76,23 @@ function ChatPresentationPreview() {
     latestScroll.current?.latest();
   };
   const timestamp = Date.parse(fixtures.timestamp);
+  const longPath = "src/components/LongUnbrokenComponentName.tsx";
+  const readingMarkdown = [
+    sample.paragraph,
+    sample.paragraph,
+    ...Array.from(
+      { length: 6 },
+      (_, index) => `${"#".repeat(index + 1)} ${sample.heading}`,
+    ),
+    `- ${sample.paragraph}\n  - ${sample.quote}\n    - ${sample.secondary}`,
+    `1. ${sample.paragraph}\n2. ${sample.secondary}`,
+    `> ${sample.quote}\n>\n> > ${sample.paragraph}`,
+    `\`\`\`text\n${longPath.repeat(4)}\n\`\`\``,
+    `| ${sample.heading} | ${sample.secondary} |\n| --- | --- |\n| ${longPath} | ${sample.paragraph} |`,
+    `> ${sample.quote}\n>\n> \`\`\`text\n> ${longPath.repeat(4)}\n> \`\`\``,
+    `> | ${sample.heading} | ${sample.secondary} |\n> | --- | --- |\n> | ${longPath} | ${sample.paragraph} |`,
+    `[${sample.heading}](https://example.invalid) · **${sample.secondary}** · *${sample.quote}* · \`inline-code\``,
+  ].join("\n\n");
   return (
     <main className="cp-preview">
       <aside className="cp-sidebar">
@@ -118,10 +135,21 @@ function ChatPresentationPreview() {
                     />
                   </div>
                 </div>
-                <div className="assistant-text">
-                  <MarkdownMessage
-                    t={t}
-                  >{`${sample.paragraph}\n\n${sample.paragraph}\n\n[${sample.heading}](https://example.invalid)\n\n> ${sample.quote}\n\n**${sample.secondary}**`}</MarkdownMessage>
+                {index === 0 && (
+                  <div className="user-row cp-rich-user">
+                    <div className="user-message">
+                      <UserMessage text={readingMarkdown} t={t} />
+                    </div>
+                  </div>
+                )}
+                <div
+                  className={`assistant-text${index === 0 ? " cp-rich" : ""}`}
+                >
+                  <MarkdownMessage t={t}>
+                    {index === 0
+                      ? readingMarkdown
+                      : `${sample.paragraph}\n\n${sample.paragraph}\n\n[${sample.heading}](https://example.invalid)\n\n> ${sample.quote}\n\n**${sample.secondary}**`}
+                  </MarkdownMessage>
                 </div>
                 <MessageFooter
                   role="assistant"

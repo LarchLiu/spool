@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
-/** 首批聊天角色只登记已挂载的正式控件，不扫描历史，也不接管富文本业务会话。 */
+/** 聊天角色只登记已挂载的正式控件，不扫描历史，也不接管富文本业务会话。 */
 final class NativeChatPresentation implements AutoCloseable {
     final NativeTypographySession typography;
     private final NativeUi ui;
@@ -15,6 +15,9 @@ final class NativeChatPresentation implements AutoCloseable {
     private final NativeTypographyRuntime runtime;
     private final NativeAppearancePreferences.Subscription subscription;
     private final Map<TextView, String> textIds = new WeakHashMap<>();
+    private final Map<TextView, View.OnAttachStateChangeListener> textListeners = new WeakHashMap<>();
+    private final Map<TextView, Runnable> textPainters = new WeakHashMap<>();
+    private final Map<TextView, String> textColors = new WeakHashMap<>();
     private final Map<View, java.util.List<Consumer<NativeAppearanceSnapshot>>> painters = new LinkedHashMap<>();
     private NativeAppearanceSnapshot snapshot;
     private WebPalette palette;
@@ -28,6 +31,8 @@ final class NativeChatPresentation implements AutoCloseable {
         subscription = appearance.subscribe(this::refresh);
         snapshot = appearance.snapshot(); palette = new WebPalette(snapshot == null ? ui.dark : snapshot.dark);
         typography.beforeReflow = () -> beforeReflow.run();
+        // 延迟进入视口的角色完成度量后，也要恢复当前快照的颜色。
+        typography.afterTypography = this::paintText;
         if (snapshot != null) typography.refreshAppearance(snapshot);
     }
 
@@ -44,57 +49,191 @@ final class NativeChatPresentation implements AutoCloseable {
     }
 
     void text(TextView view, String role, boolean readingRow) {
-        if (closed) return;
         if (textIds.containsKey(view)) { typography.invalidate(textIds.get(view)); return; }
+        text(view, role, readingRow, null, null);
+    }
+
+    void text(TextView view, String role, boolean readingRow, Consumer<TextView> metrics, Consumer<TextView> laidOut) {
+        if (closed) return;
+        unbindText(view);
         String id = "chat-" + nextId++;
         textIds.put(view, id);
         // 构造时也读当前快照，复用项不能等到下一次偏好事件才得到正确初值。
-        ui.applyTypography(view, role, runtime, viewportWidth());
+        typography.apply(view, role, readingRow, metrics, viewportWidth());
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View attached) {
-                if (!closed && id.equals(textIds.get(view))) typography.bind(id, view, role, readingRow);
+                TextView text = (TextView) attached;
+                if (!closed && id.equals(textIds.get(text))) typography.bind(id, text, role, readingRow, metrics, laidOut);
             }
             @Override public void onViewDetachedFromWindow(View detached) { typography.unbind(id); }
         };
-        view.addOnAttachStateChangeListener(listener);
+        textListeners.put(view, listener); view.addOnAttachStateChangeListener(listener);
         if (view.isAttachedToWindow()) listener.onViewAttachedToWindow(view);
-        paint(view, next -> {
-            if (next.paletteChanged && id.equals(textIds.get(view))) {
-                int foreground = color(NativeTypography.resolve(role, runtime.textSize()).colorName);
-                view.setTextColor(foreground);
-                view.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(foreground));
+        java.lang.ref.WeakReference<TextView> owner = new java.lang.ref.WeakReference<>(view);
+        textPainters.put(view, paint(view, next -> {
+            TextView text = owner.get();
+            if (text != null && next.paletteChanged && id.equals(textIds.get(text))) {
+                paintText(text, role);
             }
-        });
+        }));
+    }
+
+    private void paintText(TextView view, String role) {
+        String foregroundRole = textColors.get(view);
+        int foreground = color(foregroundRole == null ? NativeTypography.resolve(role, runtime.textSize()).colorName : foregroundRole);
+        view.setTextColor(foreground); view.setLinkTextColor(color("primary"));
+        view.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(foreground));
+    }
+
+    /** 引用保留次要文字语义，增强对比度仍由当前快照决定。 */
+    void textColor(TextView view, String role) {
+        int foreground = color(role);
+        textColors.put(view, role); view.setTextColor(foreground);
     }
 
     boolean unbindText(TextView view) {
         String id = textIds.remove(view);
         if (id == null) return false;
-        typography.unbind(id); painters.remove(view);
+        typography.unbind(id); textColors.remove(view);
+        View.OnAttachStateChangeListener listener = textListeners.remove(view);
+        if (listener != null) view.removeOnAttachStateChangeListener(listener);
+        Runnable cleanup = textPainters.remove(view); if (cleanup != null) cleanup.run();
         return true;
     }
 
-    void paint(View view, Consumer<NativeAppearanceSnapshot> painter) {
+    Runnable paint(View view, Consumer<NativeAppearanceSnapshot> painter) {
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View attached) {
                 if (closed) return;
-                painters.computeIfAbsent(view, key -> new java.util.ArrayList<>()).add(painter);
+                painters.computeIfAbsent(attached, key -> new java.util.ArrayList<>()).add(painter);
                 if (snapshot != null) painter.accept(initialPaint());
             }
             @Override public void onViewDetachedFromWindow(View detached) {
-                java.util.List<Consumer<NativeAppearanceSnapshot>> bindings = painters.get(view);
-                if (bindings != null) { bindings.remove(painter); if (bindings.isEmpty()) painters.remove(view); }
+                java.util.List<Consumer<NativeAppearanceSnapshot>> bindings = painters.get(detached);
+                if (bindings != null) { bindings.remove(painter); if (bindings.isEmpty()) painters.remove(detached); }
             }
         };
         view.addOnAttachStateChangeListener(listener);
         if (snapshot != null) painter.accept(initialPaint());
         if (view.isAttachedToWindow()) listener.onViewAttachedToWindow(view);
+        java.lang.ref.WeakReference<View> owner = new java.lang.ref.WeakReference<>(view);
+        return () -> {
+            View target = owner.get(); if (target == null) return;
+            target.removeOnAttachStateChangeListener(listener);
+            java.util.List<Consumer<NativeAppearanceSnapshot>> bindings = painters.get(target);
+            if (bindings != null) { bindings.remove(painter); if (bindings.isEmpty()) painters.remove(target); }
+        };
     }
 
     /** 新建和复用项应用完整初值，不能依赖最后一个事件恰好带有颜色或布局变化标记。 */
     private NativeAppearanceSnapshot initialPaint() {
         return new NativeAppearanceSnapshot(snapshot.theme, snapshot.textSize, snapshot.dark, snapshot.preferences, snapshot.system,
                 snapshot.sequence, snapshot.paletteRevision, snapshot.typographyRevision, snapshot.layoutRevision, true, false, true, true, true);
+    }
+
+    NativeTypographyRuntime runtime() { return runtime; }
+    String readingChoice(String name) {
+        return snapshot == null ? (name.equals("reading_font") ? "system" : "normal") : snapshot.preferences.value("reading", name);
+    }
+
+    /** 只限制正文叶子的宽度；含原生宽内容的列表/引用保持可用宽度。 */
+    static final class ReadingBox extends android.widget.FrameLayout implements NativeMarkdownFlowBox {
+        final TextView text;
+        final NativeChatPresentation presentation;
+        boolean reading;
+        ReadingBox(NativeChatPresentation presentation, TextView text, boolean reading) {
+            super(text.getContext()); this.presentation = presentation; this.text = text; this.reading = reading;
+            addView(text, new LayoutParams(-1, -2));
+        }
+        @Override protected void onMeasure(int width, int height) {
+            int available = MeasureSpec.getSize(width);
+            int cap = reading ? Math.round(text.getPaint().getTextSize()
+                    * NativeTypography.readingWidth(presentation.readingChoice("reading_width"))) : available;
+            int used = Math.min(available, cap);
+            text.measure(MeasureSpec.makeMeasureSpec(used, MeasureSpec.getMode(width)),
+                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+            setMeasuredDimension(resolveSize(text.getMeasuredWidth(), width), resolveSize(text.getMeasuredHeight(), height));
+        }
+        @Override public float cssHeight() { return NativeMarkdownFlow.contentHeight(text); }
+        @Override public void roundingOffset(float x, float y) { NativeUi.cssTextRounding(text, y); }
+        @Override public void layoutRounding() { NativeUi.alignCssText(text); }
+    }
+
+    /** 不可变的绝对角色 span 替换 Markwon 标题倍率，也覆盖引用中的标题。 */
+    static final class HeadingMetrics extends android.text.style.MetricAffectingSpan implements android.text.style.LineHeightSpan {
+        final int level;
+        final float size, spacing;
+        final android.graphics.Typeface face;
+        final int height;
+        HeadingMetrics(int level, NativeTypography.TextStyle style, TextView view) {
+            this.level = level; size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                    style.fontSizeSp, view.getResources().getDisplayMetrics());
+            spacing = style.letterSpacingEm; face = NativeTypefaces.weight(style.fontWeight);
+            height = Math.round(size * style.lineHeight);
+        }
+        private void apply(android.text.TextPaint paint) {
+            int style = paint.getTypeface() == null ? 0 : paint.getTypeface().getStyle();
+            paint.setTypeface(android.graphics.Typeface.create(face, style)); paint.setTextSize(size); paint.setLetterSpacing(spacing);
+        }
+        @Override public void updateMeasureState(android.text.TextPaint paint) { apply(paint); }
+        @Override public void updateDrawState(android.text.TextPaint paint) { apply(paint); }
+        @Override public void chooseHeight(CharSequence text, int start, int end, int top, int y, android.graphics.Paint.FontMetricsInt fm) {
+            lineHeight(fm, height);
+        }
+    }
+    static final class ReadingFace extends android.text.style.MetricAffectingSpan {
+        final String family;
+        ReadingFace(String family) { this.family = family; }
+        private void apply(android.text.TextPaint paint) {
+            paint.setTypeface(android.graphics.Typeface.create(family, paint.getTypeface() == null ? 0 : paint.getTypeface().getStyle()));
+        }
+        @Override public void updateMeasureState(android.text.TextPaint paint) { apply(paint); }
+        @Override public void updateDrawState(android.text.TextPaint paint) { apply(paint); }
+    }
+    static final class ReadingHeight implements android.text.style.LineHeightSpan {
+        final int height;
+        ReadingHeight(int height) { this.height = height; }
+        @Override public void chooseHeight(CharSequence text, int start, int end, int top, int y, android.graphics.Paint.FontMetricsInt fm) {
+            lineHeight(fm, height);
+        }
+    }
+    private static void lineHeight(android.graphics.Paint.FontMetricsInt fm, int height) {
+        int extra = Math.max(0, height - (fm.descent - fm.ascent));
+        fm.ascent -= extra / 2; fm.descent += extra - extra / 2;
+        fm.top = Math.min(fm.top, fm.ascent); fm.bottom = Math.max(fm.bottom, fm.descent);
+    }
+
+    android.text.Spanned richText(TextView view, android.text.Spanned raw) {
+        android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder(raw);
+        int length = text.length(); boolean[] special = new boolean[length], code = new boolean[length];
+        for (io.noties.markwon.core.spans.HeadingSpan span : text.getSpans(0, length, io.noties.markwon.core.spans.HeadingSpan.class)) {
+            int start = text.getSpanStart(span), end = text.getSpanEnd(span), flags = text.getSpanFlags(span);
+            int lineEnd = end < length && text.charAt(end) == '\n' ? end + 1 : end;
+            java.util.Arrays.fill(special, start, lineEnd, true); text.removeSpan(span);
+            // 标题基础度量先执行，内部 CodeSpan、强调等样式再叠加，不能覆盖其字体与缩放。
+            text.setSpan(new HeadingMetrics(span.getLevel(), NativeTypography.resolve(NativeTypography.headingRole(span.getLevel()),
+                    runtime.textSize()), view), start, end, flags | android.text.Spanned.SPAN_PRIORITY);
+        }
+        for (io.noties.markwon.core.spans.CodeBlockSpan span : text.getSpans(0, length, io.noties.markwon.core.spans.CodeBlockSpan.class)) {
+            int start = text.getSpanStart(span), end = text.getSpanEnd(span);
+            java.util.Arrays.fill(special, start, end, true); java.util.Arrays.fill(code, start, end, true);
+        }
+        for (io.noties.markwon.core.spans.CodeSpan span : text.getSpans(0, length, io.noties.markwon.core.spans.CodeSpan.class))
+            java.util.Arrays.fill(code, text.getSpanStart(span), text.getSpanEnd(span), true);
+        String family = NativeTypography.fontFamily(readingChoice("reading_font"));
+        int height = Math.round(view.getPaint().getTextSize() * NativeTypography.readingSpacing(readingChoice("reading_spacing")));
+        for (int start = 0; start < length;) {
+            if (special[start]) { start++; continue; }
+            int end = start + 1; while (end < length && !special[end]) end++;
+            text.setSpan(new ReadingHeight(height), start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            start = end;
+        }
+        for (int start = 0; start < length;) {
+            if (special[start] || code[start]) { start++; continue; }
+            int end = start + 1; while (end < length && !special[end] && !code[end]) end++;
+            text.setSpan(new ReadingFace(family), start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); start = end;
+        }
+        return text;
     }
 
     int viewportWidth() {
@@ -133,7 +272,9 @@ final class NativeChatPresentation implements AutoCloseable {
 
     @Override public void close() {
         if (closed) return;
-        closed = true; subscription.close(); typography.close(); painters.clear(); textIds.clear();
+        closed = true; subscription.close();
+        for (TextView view : new java.util.ArrayList<>(textIds.keySet())) unbindText(view);
+        typography.close(); painters.clear(); textIds.clear(); textListeners.clear(); textPainters.clear(); textColors.clear();
         if (ui.chatPresentation == this) ui.chatPresentation = null;
     }
 }

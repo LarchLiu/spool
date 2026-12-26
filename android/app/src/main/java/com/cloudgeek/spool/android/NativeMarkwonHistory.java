@@ -45,6 +45,30 @@ import org.json.JSONObject;
 /** Chat history with the official Markwon block adapter inside one native RecyclerView. */
 final class NativeMarkwonHistory extends RecyclerView {
     private final NativeUi ui;
+    private final NativeChatPresentation presentation;
+    private final Map<TextView, TypographyRow> typographyRows = new IdentityHashMap<>();
+    private long typographyPrecomputes, rejectedPrecomputes;
+
+    private static final class TypographyRow {
+        final Segment segment;
+        final Node node;
+        final Spanned raw;
+        long generation;
+        long applied = -1;
+        volatile NativeTypographyRuntime.Measurement requested;
+        NativeTypographyRuntime.Measurement cached;
+        Future<?> precomputing;
+        TypographyRow(Segment segment, Node node, Spanned raw) {
+            this.segment = segment; this.node = node; this.raw = raw; generation = segment.generation;
+        }
+    }
+    private static final class ChatTextHolder extends SimpleEntry.Holder {
+        final TextView text;
+        ChatTextHolder(View root, TextView text) { super(android.R.id.text1, root); this.text = text; }
+    }
+    private static TextView holderText(SimpleEntry.Holder holder) {
+        return holder instanceof ChatTextHolder ? ((ChatTextHolder) holder).text : (TextView) holder.itemView;
+    }
     private final NativeHistoryScroll.State state;
     private final LinearLayoutManager layout;
     private final ConcatAdapter adapters;
@@ -86,7 +110,12 @@ final class NativeMarkwonHistory extends RecyclerView {
         int position;
         List<NativeMarkdownBlocks.Block> blocks = Collections.emptyList();
         Segment(String key, RecyclerView.Adapter<?> adapter) { this.key = key; this.adapter = adapter; }
-        void cancel() { generation++; if (parsing != null) parsing.cancel(true); parsing = null; pending = false; }
+        void cancel() {
+            generation++; if (parsing != null) parsing.cancel(true); parsing = null; pending = false;
+            for (TypographyRow row : typographyRows.values()) if (row.segment == this) {
+                cancelTypographyRow(row); row.generation = generation; row.cached = null;
+            }
+        }
     }
 
     /** Bound row identity avoids walking ConcatAdapter's segments on every scroll frame. */
@@ -111,20 +140,42 @@ final class NativeMarkwonHistory extends RecyclerView {
             TextView text = (TextView) holder.itemView;
             configureText(text);
             creates++;
-            return holder;
+            if (presentation == null) return holder;
+            text.setId(android.R.id.text1);
+            NativeChatPresentation.ReadingBox row = new NativeChatPresentation.ReadingBox(presentation, text, false);
+            row.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+            return new ChatTextHolder(row, text);
         }
         @Override public void bindHolder(Markwon renderer, SimpleEntry.Holder holder, Node node) {
             long started = System.nanoTime();
             rowAnchors.put(holder.itemView, new RowAnchor(segment, node));
             Spanned text = prepared.get(node);
-            if (text == null) super.bindHolder(renderer, holder, node);
-            else renderer.setParsedMarkdown((TextView) holder.itemView, text);
+            if (presentation == null) {
+                if (text == null) super.bindHolder(renderer, holder, node);
+                else renderer.setParsedMarkdown(holderText(holder), text);
+            } else {
+                TextView view = holderText(holder);
+                // 偏好更新保留每个块的原始语义 spans，不重新渲染或解析业务内容。
+                if (text == null) throw new IllegalStateException("缺少已准备的聊天块");
+                TypographyRow row = new TypographyRow(segment, node, text);
+                cancelTypographyRow(typographyRows.put(view, row));
+                if (view instanceof NativeMarkwonTextView)
+                    ((NativeMarkwonTextView) view).bindInteraction(() -> cancelTypographyRow(row));
+                NativeChatPresentation.ReadingBox box = (NativeChatPresentation.ReadingBox) holder.itemView;
+                box.reading = !(node instanceof org.commonmark.node.Heading) && !containsWide(node);
+                presentation.text(view, "text.body", true, target -> applyTypographyRow(target, row),
+                        target -> precomputeTypographyRow(target, row));
+            }
             long elapsed = System.nanoTime() - started;
             markdownBinds++; markdownNanos += elapsed; bound(elapsed);
         }
         @Override public void onViewRecycled(SimpleEntry.Holder holder) {
             // Release TextView watchers from the cached document before this holder changes blocks.
-            rowAnchors.remove(holder.itemView); ((TextView) holder.itemView).setText(""); recycles++;
+            TextView text = holderText(holder);
+            rowAnchors.remove(holder.itemView); cancelTypographyRow(typographyRows.remove(text));
+            if (text instanceof NativeMarkwonTextView) ((NativeMarkwonTextView) text).bindInteraction(null);
+            if (presentation != null) presentation.unbindText(text);
+            text.setText(""); recycles++;
             super.onViewRecycled(holder);
         }
         @Override public void clear() {
@@ -302,7 +353,7 @@ final class NativeMarkwonHistory extends RecyclerView {
                 if (holder.content == null && nativePreparation != null && nativePreparation.block == node) {
                     holder.content = nativePreparation.root; nativePreparation = null;
                 }
-                if (holder.content == null) holder.content = NativeMarkdown.view(ui, "", false, open);
+                if (holder.content == null) holder.content = NativeMarkdown.chatAssistantBlock(ui, open);
                 holder.block = node;
                 ((ViewGroup) holder.itemView).addView(holder.content, new LinearLayout.LayoutParams(-1, -2));
             }
@@ -323,10 +374,94 @@ final class NativeMarkwonHistory extends RecyclerView {
             resetHorizontalScroll(((ViewGroup) view).getChildAt(i));
     }
 
+    private static boolean containsWide(Node node) {
+        if (codeBlock(node) || node instanceof org.commonmark.ext.gfm.tables.TableBlock) return true;
+        for (Node child = node.getFirstChild(); child != null; child = child.getNext()) if (containsWide(child)) return true;
+        return false;
+    }
+
+    private void applyTypographyRow(TextView view, TypographyRow row) {
+        cancelTypographyRow(row);
+        view.setLineSpacing(0, 1); // 按文字范围设置行框，标题/代码不消费阅读行距。
+        if (row.applied == presentation.runtime().revision()) return;
+        int start = view.getSelectionStart(), end = view.getSelectionEnd();
+        // 最终字体确定后保留 Markwon 设置回调，首帧就测量编号边距并安装行局部 TextViewSpan。
+        markwon.setParsedMarkdown(view, presentation.richText(view, row.raw));
+        if (start >= 0 && end >= 0 && start <= view.length() && end <= view.length())
+            android.text.Selection.setSelection((android.text.Spannable) view.getText(), start, end);
+        row.applied = presentation.runtime().revision();
+    }
+
+    private static int textWidth(TextView view) { return view.getWidth() - view.getCompoundPaddingLeft() - view.getCompoundPaddingRight(); }
+
+    private void cancelTypographyRow(TypographyRow row) {
+        if (row == null) return;
+        if (row.requested != null) rejectedPrecomputes++;
+        row.requested = null;
+        if (row.precomputing != null) row.precomputing.cancel(true);
+        row.precomputing = null;
+    }
+
+    private static boolean allowsPrecompute(TextView view) {
+        return view instanceof NativeMarkwonTextView ? ((NativeMarkwonTextView) view).allowsPrecompute()
+                : view.getSelectionStart() < 0 && view.getSelectionEnd() < 0;
+    }
+
+    private void precomputeTypographyRow(TextView view, TypographyRow row) {
+        int width = textWidth(view);
+        NativeTypographyRuntime runtime = presentation.runtime();
+        if (disposed || typographyRows.get(view) != row || current.get(row.segment.key) != row.segment
+                || row.generation != row.segment.generation || !view.isAttachedToWindow() || !allowsPrecompute(view)) {
+            cancelTypographyRow(row); return;
+        }
+        if (width <= 0 || view.isLayoutRequested()) return;
+        if (runtime.accepts(row.cached, view, width) || runtime.accepts(row.requested, view, width)) return;
+        cancelTypographyRow(row);
+        NativeTypographyRuntime.Measurement ticket = runtime.measurement(view, width);
+        row.requested = ticket;
+        // 最终字体、spans 与真实宽度确定后，再捕获参数和内容。
+        PrecomputedTextCompat.Params actual = TextViewCompat.getTextMetricsParams(view);
+        PrecomputedTextCompat.Params params = new PrecomputedTextCompat.Params.Builder(new android.text.TextPaint(actual.getTextPaint()))
+                .setTextDirection(actual.getTextDirection()).setBreakStrategy(actual.getBreakStrategy())
+                .setHyphenationFrequency(actual.getHyphenationFrequency()).build();
+        try {
+            row.precomputing = parser.submit(() -> {
+                // 取消的排队任务不再度量旧文档，也不读取 worker 上的 View 状态。
+                if (Thread.currentThread().isInterrupted() || row.requested != ticket) return;
+                PrecomputedTextCompat computed;
+                try {
+                    // 预计算文本不复制 TextView 的 ChangeWatcher/选区 NoCopySpans。
+                    computed = PrecomputedTextCompat.create(new android.text.SpannableStringBuilder(ticket.content), params);
+                }
+                catch (RuntimeException error) {
+                    main.post(() -> { if (!disposed && typographyRows.get(view) == row && row.requested == ticket) {
+                        row.cached = ticket; row.requested = null; row.precomputing = null; precomputeFailures++;
+                    }}); return;
+                }
+                if (Thread.currentThread().isInterrupted() || row.requested != ticket) return;
+                main.post(() -> {
+                    if (disposed || typographyRows.get(view) != row || current.get(row.segment.key) != row.segment
+                            || row.generation != row.segment.generation || !view.isAttachedToWindow() || !allowsPrecompute(view)
+                            || row.requested != ticket || !runtime.accepts(ticket, view, textWidth(view))) {
+                        if (row.requested == ticket) cancelTypographyRow(row);
+                        return;
+                    }
+                    try { TextViewCompat.setPrecomputedText(view, computed); }
+                    catch (IllegalArgumentException changed) { cancelTypographyRow(row); return; }
+                    row.cached = ticket; row.requested = null; row.precomputing = null; typographyPrecomputes++;
+                });
+            });
+        } catch (RejectedExecutionException stopped) { row.requested = null; if (!disposed) throw stopped; }
+    }
+
     private void configureText(TextView text) {
         // Selectable TextViews already have ArrowKeyMovementMethod, so Markwon
         // leaves it in place. Install link handling explicitly, as NativeMarkdown does.
         text.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        text.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) {}
+            @Override public void onViewDetachedFromWindow(View view) { cancelTypographyRow(typographyRows.get(text)); }
+        });
         text.setTextColor(ui.text); text.setLinkTextColor(ui.primary);
         text.setTextLocale(java.util.Locale.forLanguageTag(ui.locale));
         text.setTypeface(NativeTypefaces.weight(400));
@@ -426,7 +561,8 @@ final class NativeMarkwonHistory extends RecyclerView {
 
     private NativeMarkwonHistory(NativeUi ui, NativeHistoryScroll.State state, Consumer<String> open,
             ExecutorService parser, boolean ownsParser) {
-        super(ui.context); this.ui = ui; this.state = state; this.parser = parser; this.ownsParser = ownsParser;
+        super(ui.context); this.ui = ui; this.presentation = ui.chatPresentation;
+        this.state = state; this.parser = parser; this.ownsParser = ownsParser;
         layout = new LinearLayoutManager(ui.context);
         // Welcome and short conversations start at the top; restorePosition follows long histories.
         layout.setStackFromEnd(false); layout.setInitialPrefetchItemCount(4);
@@ -498,7 +634,9 @@ final class NativeMarkwonHistory extends RecyclerView {
                 }).build();
         this.open = open;
         TextView prototype = (TextView) LayoutInflater.from(ui.context).inflate(R.layout.markwon_block, this, false);
-        configureText(prototype); textMetrics = TextViewCompat.getTextMetricsParams(prototype);
+        configureText(prototype);
+        // 只有旧的非聊天入口使用构造度量；正式聊天捕获各行 View 的最终度量。
+        textMetrics = presentation == null ? TextViewCompat.getTextMetricsParams(prototype) : null;
         // Prepare data before publishing nodes. Never asynchronously setText on a holder:
         // upstream PrecomputedTextSetterCompat cannot safely track RecyclerView ownership.
         addOnScrollListener(new OnScrollListener() {
@@ -614,11 +752,12 @@ final class NativeMarkwonHistory extends RecyclerView {
                         // including tables nested in a quote/list, while keeping the parsed AST.
                         // Nested Mermaid also needs a view rather than a code span.
                         boolean nativeLayout = NativeMarkdownBlocks.containsTable(node)
-                                || !codeBlock(node) && NativeMarkdownBlocks.containsMermaid(node);
+                                || !codeBlock(node) && (NativeMarkdownBlocks.containsMermaid(node)
+                                    || presentation != null && containsWide(node));
                         Spanned text = nativeLayout ? new android.text.SpannableString("")
                                 : codeBlock(node) ? new android.text.SpannableString(codeLiteral(node)) : markwon.render(node);
                         if (nativeLayout || codeBlock(node)) skipped++;
-                        else if (text.getSpans(0, text.length(), android.text.style.ReplacementSpan.class).length == 0) {
+                        else if (presentation == null && text.getSpans(0, text.length(), android.text.style.ReplacementSpan.class).length == 0) {
                             try { text = PrecomputedTextCompat.create(text, textMetrics); precomputed++; }
                             catch (RuntimeException error) { failures++; }
                         } else skipped++;
@@ -949,6 +1088,7 @@ final class NativeMarkwonHistory extends RecyclerView {
                 .put("reusedBlocks", reusedBlocks).put("reconciledSegments", reconciledSegments)
                 .put("prepareMs", prepareNanos / 1_000_000d).put("preparedBlocks", preparedBlocks).put("precomputedBlocks", precomputedBlocks)
                 .put("precomputeSkips", precomputeSkips).put("precomputeFailures", precomputeFailures).put("precomputeFallbacks", precomputeFallbacks)
+                .put("typographyPrecomputes", typographyPrecomputes).put("rejectedPrecomputes", rejectedPrecomputes)
                 .put("parseMs", parseNanos / 1_000_000d).put("parseErrors", parseErrors); }
         catch (org.json.JSONException impossible) { throw new IllegalStateException(impossible); }
         return result;
@@ -965,6 +1105,12 @@ final class NativeMarkwonHistory extends RecyclerView {
             for (Segment segment : next.values()) segment.cancel();
             next = null;
         }
+        for (TextView text : new ArrayList<>(typographyRows.keySet())) {
+            cancelTypographyRow(typographyRows.get(text));
+            if (text instanceof NativeMarkwonTextView) ((NativeMarkwonTextView) text).bindInteraction(null);
+            if (presentation != null) presentation.unbindText(text);
+        }
+        typographyRows.clear();
         setAdapter(null); getRecycledViewPool().clear(); nativeBlockCache.clear(); nativeCacheCells = nativeCacheChars = 0; nativePreparation = null;
         current.clear(); adapterOrder.clear(); owners.clear(); rowAnchors.clear(); rowCount = 0; disclosureHeading = null; following = value -> {};
     }

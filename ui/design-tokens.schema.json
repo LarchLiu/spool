@@ -15,6 +15,7 @@
     "widths",
     "editor",
     "presentation",
+    "markdownHeadings",
     "colors",
     "roles"
   ],
@@ -39,10 +40,11 @@
     "fonts": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["system", "mono"],
+      "required": ["system", "mono", "serif"],
       "properties": {
         "system": { "$ref": "#/$defs/font" },
-        "mono": { "$ref": "#/$defs/font" }
+        "mono": { "$ref": "#/$defs/font" },
+        "serif": { "$ref": "#/$defs/font" }
       }
     },
     "fontWeights": {
@@ -119,7 +121,12 @@
     "presentation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["densitySpacing", "cornerScale"],
+      "required": [
+        "densitySpacing",
+        "cornerScale",
+        "readingSpacing",
+        "readingWidth"
+      ],
       "properties": {
         "densitySpacing": {
           "type": "object",
@@ -144,7 +151,42 @@
             "normal": { "const": 1 },
             "rounded": { "type": "number", "minimum": 1, "maximum": 2 }
           }
+        },
+        "readingSpacing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["compact", "relaxed"],
+          "properties": {
+            "compact": { "$ref": "#/$defs/lineHeight" },
+            "relaxed": { "$ref": "#/$defs/lineHeight" }
+          }
+        },
+        "readingWidth": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["narrow", "wide"],
+          "properties": {
+            "narrow": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 128
+            },
+            "wide": { "type": "number", "exclusiveMinimum": 0, "maximum": 128 }
+          }
         }
+      }
+    },
+    "markdownHeadings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["h1", "h2", "h3", "h4", "h5", "h6"],
+      "properties": {
+        "h1": { "$ref": "#/$defs/headingRole" },
+        "h2": { "$ref": "#/$defs/headingRole" },
+        "h3": { "$ref": "#/$defs/headingRole" },
+        "h4": { "$ref": "#/$defs/headingRole" },
+        "h5": { "$ref": "#/$defs/headingRole" },
+        "h6": { "$ref": "#/$defs/headingRole" }
       }
     },
     "colors": {
@@ -212,8 +254,11 @@
           "minLength": 1,
           "pattern": "^[a-zA-Z0-9 ,\"'_.-]+$"
         },
-        "android": { "enum": ["sans-serif", "monospace"] }
+        "android": { "enum": ["sans-serif", "monospace", "serif"] }
       }
+    },
+    "headingRole": {
+      "enum": ["text.heading.lg", "text.heading.md", "text.heading.sm"]
     },
     "lineHeight": { "type": "number", "exclusiveMinimum": 0, "maximum": 4 },
     "spacing": { "type": "number", "minimum": 0, "maximum": 8 },

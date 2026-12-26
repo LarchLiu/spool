@@ -91,6 +91,10 @@ export const typographyTokens = freeze({
       "android": "monospace",
       "web": "ui-monospace, \"SFMono-Regular\", Consolas, \"Liberation Mono\", monospace"
     },
+    "serif": {
+      "android": "serif",
+      "web": "ui-serif, Georgia, \"Times New Roman\", serif"
+    },
     "system": {
       "android": "sans-serif",
       "web": "system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif"
@@ -107,6 +111,14 @@ export const typographyTokens = freeze({
     "relaxed": 1.65,
     "tight": 1.25
   },
+  "markdownHeadings": {
+    "h1": "text.heading.lg",
+    "h2": "text.heading.md",
+    "h3": "text.heading.sm",
+    "h4": "text.heading.sm",
+    "h5": "text.heading.sm",
+    "h6": "text.heading.sm"
+  },
   "presentation": {
     "cornerScale": {
       "normal": 1,
@@ -117,6 +129,16 @@ export const typographyTokens = freeze({
       "comfortable": 1.25,
       "compact": 0.75,
       "normal": 1
+    },
+    "readingSpacing": {
+      "compact": 1.5,
+      "normal": 1.75,
+      "relaxed": 1.9
+    },
+    "readingWidth": {
+      "narrow": 40,
+      "normal": 48,
+      "wide": 56
     }
   },
   "roles": {

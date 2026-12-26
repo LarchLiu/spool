@@ -37,6 +37,26 @@ final class NativeTypography {
         for (String mode : MODES) if (mode.equals(value)) return mode;
         return DEFAULT_TEXT_SIZE;
     }
+    static String fontFamily(String name) {
+        if (name == null) throw new IllegalArgumentException("未知字体族");
+        switch (name) {
+            case "mono": return "monospace";
+            case "serif": return "serif";
+            case "system": return "sans-serif";
+            default: throw new IllegalArgumentException("未知字体族: " + name);
+        }
+    }
+    static String headingRole(int level) {
+        switch (level) {
+            case 1: return "text.heading.lg";
+            case 2: return "text.heading.md";
+            case 3: return "text.heading.sm";
+            case 4: return "text.heading.sm";
+            case 5: return "text.heading.sm";
+            case 6: return "text.heading.sm";
+            default: throw new IllegalArgumentException("未知标题级别: " + level);
+        }
+    }
     static float fontSize(String tier, String mode) { return FONT_SIZES[tierIndex(tier)][modeIndex(mode)]; }
     static TextStyle resolve(String role, String mode) { return resolve(role, mode, false, null); }
     static TextStyle resolve(String role, String mode, boolean narrowEditor, String color) {
@@ -93,6 +113,24 @@ final class NativeTypography {
             case "comfortable": return 1.25f;
             case "compact": return 0.75f;
             case "normal": return 1.0f;
+            default: throw new IllegalArgumentException("未知呈现选项: " + option);
+        }
+    }
+    static float readingSpacing(String option) {
+        if (option == null) throw new IllegalArgumentException("未知呈现选项");
+        switch (option) {
+            case "compact": return 1.5f;
+            case "normal": return 1.75f;
+            case "relaxed": return 1.9f;
+            default: throw new IllegalArgumentException("未知呈现选项: " + option);
+        }
+    }
+    static float readingWidth(String option) {
+        if (option == null) throw new IllegalArgumentException("未知呈现选项");
+        switch (option) {
+            case "narrow": return 40.0f;
+            case "normal": return 48.0f;
+            case "wide": return 56.0f;
             default: throw new IllegalArgumentException("未知呈现选项: " + option);
         }
     }

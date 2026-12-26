@@ -17,7 +17,14 @@ import android.widget.TextView;
 public final class NativeMarkwonTextView extends TextView {
     public NativeMarkwonTextView(Context context, AttributeSet attributes) { super(context, attributes); }
 
+    private boolean interacted;
+    private Runnable onInteraction;
+    void bindInteraction(Runnable listener) { interacted = false; onInteraction = listener; }
+    boolean allowsPrecompute() { return !interacted && getSelectionStart() < 0 && getSelectionEnd() < 0; }
+
     private void prepareSelection() {
+        interacted = true;
+        if (onInteraction != null) onInteraction.run();
         if (Build.VERSION.SDK_INT < 28 || !(getText() instanceof PrecomputedText)) return;
         // Some platform TextLine paths measure a partial PrecomputedText run as the
         // whole run. Selection handles/highlights then disagree with copied offsets.

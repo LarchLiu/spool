@@ -11,6 +11,49 @@
   font-size: 14px;
   line-height: 1.75;
 }
+.tp-scenes[data-configuration="baseline"]
+  :is(.assistant-text, .user-bubble-content)
+  > .markdown
+  :is(p, ul, ol, blockquote) {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  max-width: none;
+}
+.tp-scenes[data-configuration="baseline"]
+  :is(.assistant-text, .user-bubble-content)
+  > .markdown
+  :is(.markdown-code-block, .markdown-table) {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+}
+.tp-scenes[data-configuration="baseline"] .user-bubble-content {
+  line-height: inherit;
+}
+.tp-scenes[data-configuration="baseline"]
+  .markdown
+  :is(h1, h2, h3, h4, h5, h6) {
+  font-family: inherit;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+  color: inherit;
+}
+.tp-scenes[data-configuration="baseline"] .markdown h1 {
+  font-size: 1.65em;
+}
+.tp-scenes[data-configuration="baseline"] .markdown h2 {
+  font-size: 1.4em;
+}
+.tp-scenes[data-configuration="baseline"] .markdown h3 {
+  font-size: 1.18em;
+}
+.tp-scenes[data-configuration="baseline"] .markdown :is(h4, h5, h6) {
+  font-size: 1em;
+}
 .tp-scenes[data-configuration="baseline"] .composer {
   --composer-input-font-size: 14px;
   --composer-input-line-height: 1.6;

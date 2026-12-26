@@ -178,6 +178,21 @@ export function validateDesignTokens(
     !/\b(?:ui-monospace|monospace)\b/.test(tokens.fonts.mono.web)
   )
     fail("fonts", "Web 必须保留系统及等宽字体回退");
+  // 按字体族分段，保留引号内的逗号；带引号的 "serif" 也不是 generic family。
+  const serifFamilies = tokens.fonts.serif.web.match(
+    /(?:[^,"']|"[^"]*"|'[^']*')+/g,
+  );
+  if (
+    tokens.fonts.serif.android !== "serif" ||
+    !serifFamilies?.some((family) => family.trim().toLowerCase() === "serif")
+  )
+    fail("fonts.serif", "阅读字体必须保留平台 serif 回退");
+  if (tokens.widths.readingMaxWidth.unit !== "em")
+    fail("widths.readingMaxWidth", "阅读宽度必须按正文字号使用 em");
+  const width = tokens.widths.readingMaxWidth.value;
+  const widths = tokens.presentation.readingWidth;
+  if (widths.narrow > width || widths.wide < width)
+    fail("presentation.readingWidth", "较窄、标准、较宽阅读宽度不能倒置");
   const variables = colorVariables(root);
   for (const [name, color] of Object.entries(tokens.colors)) {
     if (!variables.has(color.web))
@@ -218,6 +233,10 @@ export function validateDesignTokens(
       .sort(),
   ];
   for (const name of names) resolve(name);
+  const reading = tokens.lineHeights[roles["text.body"].lineHeight];
+  const spacing = tokens.presentation.readingSpacing;
+  if (spacing.compact > reading || spacing.relaxed < reading)
+    fail("presentation.readingSpacing", "紧凑、标准、宽松行距不能倒置");
   return {
     modes,
     tiers,
@@ -280,6 +299,19 @@ function renderCSS(tokens, model) {
     );
     add(`${prefix}-color`, `var(--typography-color-${cssName(role.color)})`);
   }
+  for (const [heading, role] of Object.entries(tokens.markdownHeadings))
+    for (const property of [
+      "font-size",
+      "font-family",
+      "font-weight",
+      "line-height",
+      "letter-spacing",
+      "color",
+    ])
+      add(
+        `markdown-${heading}-${property}`,
+        `var(--${cssName(role)}-${property})`,
+      );
   add("text-input-editor-font-size", "var(--text-input-font-size)");
   for (const [name, values] of Object.entries(tokens.presentation))
     for (const [option, value] of Object.entries(values))
@@ -374,6 +406,29 @@ ${rows}
     static String parseTextSize(String value) {
         for (String mode : MODES) if (mode.equals(value)) return mode;
         return DEFAULT_TEXT_SIZE;
+    }
+    static String fontFamily(String name) {
+        if (name == null) throw new IllegalArgumentException("未知字体族");
+        switch (name) {
+${Object.entries(tokens.fonts)
+  .map(
+    ([name, font]) =>
+      `            case ${quote(name)}: return ${quote(font.android)};`,
+  )
+  .join("\n")}
+            default: throw new IllegalArgumentException("未知字体族: " + name);
+        }
+    }
+    static String headingRole(int level) {
+        switch (level) {
+${Object.entries(tokens.markdownHeadings)
+  .map(
+    ([heading, role]) =>
+      `            case ${heading.slice(1)}: return ${quote(role)};`,
+  )
+  .join("\n")}
+            default: throw new IllegalArgumentException("未知标题级别: " + level);
+        }
     }
     static float fontSize(String tier, String mode) { return FONT_SIZES[tierIndex(tier)][modeIndex(mode)]; }
     static TextStyle resolve(String role, String mode) { return resolve(role, mode, false, null); }
@@ -482,7 +537,21 @@ ${indexSwitch("role", roleNames)}
 
 export function renderDesignTokens(tokens, options = {}) {
   const model = validateDesignTokens(tokens, options);
-  const normalized = canonical(tokens);
+  // 标准阅读值复用已有角色/宽度定义，人工源不保存第二份数字。
+  const normalized = canonical({
+    ...tokens,
+    presentation: {
+      ...tokens.presentation,
+      readingSpacing: {
+        ...tokens.presentation.readingSpacing,
+        normal: tokens.lineHeights[model.roles["text.body"].lineHeight],
+      },
+      readingWidth: {
+        ...tokens.presentation.readingWidth,
+        normal: tokens.widths.readingMaxWidth.value,
+      },
+    },
+  });
   return new Map([
     ["web/src/generated/typography.css", renderCSS(normalized, model)],
     ["web/src/generated/typography.ts", renderTypeScript(normalized, model)],

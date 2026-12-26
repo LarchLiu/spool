@@ -19,6 +19,10 @@
     "mono": {
       "web": "ui-monospace, \"SFMono-Regular\", Consolas, \"Liberation Mono\", monospace",
       "android": "monospace"
+    },
+    "serif": {
+      "web": "ui-serif, Georgia, \"Times New Roman\", serif",
+      "android": "serif"
     }
   },
   "fontWeights": { "regular": 400, "medium": 500, "semibold": 600 },
@@ -45,7 +49,17 @@
   "editor": { "narrowMaxWidth": 720, "minFontSize": 16 },
   "presentation": {
     "densitySpacing": { "compact": 0.75, "normal": 1, "comfortable": 1.25 },
-    "cornerScale": { "subtle": 0.5, "normal": 1, "rounded": 1.5 }
+    "cornerScale": { "subtle": 0.5, "normal": 1, "rounded": 1.5 },
+    "readingSpacing": { "compact": 1.5, "relaxed": 1.9 },
+    "readingWidth": { "narrow": 40, "wide": 56 }
+  },
+  "markdownHeadings": {
+    "h1": "text.heading.lg",
+    "h2": "text.heading.md",
+    "h3": "text.heading.sm",
+    "h4": "text.heading.sm",
+    "h5": "text.heading.sm",
+    "h6": "text.heading.sm"
   },
   "colors": {
     "primary": { "web": "--text", "android": "text" },

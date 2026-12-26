@@ -16,6 +16,7 @@ class NativeTextView extends TextView {
     int fontWeight = 400;
     NativeCjkFallback fallback;
     boolean normalFallback;
+    boolean platformReadingFallback;
     NativeLineHeight lineMetrics;
     boolean cssPositioned, observingOrigin, aligningOrigin;
     float cssRoundingY;
@@ -141,6 +142,16 @@ class NativeTextView extends TextView {
             android.text.Selection.setSelection((android.text.Spannable) getText(), Math.min(start, length()), Math.min(end, length()));
     }
     private CharSequence fallback(CharSequence value) {
+        // 衬线阅读字体使用自身的平台回退链，不能留下旧 sans-serif CJK 度量。
+        if (platformReadingFallback) {
+            if (value instanceof android.text.Spanned && ((android.text.Spanned) value)
+                    .getSpans(0, value.length(), NativeCjkFallback.FaceSpan.class).length > 0) {
+                android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder(value);
+                for (NativeCjkFallback.FaceSpan span : text.getSpans(0, text.length(), NativeCjkFallback.FaceSpan.class)) text.removeSpan(span);
+                return text;
+            }
+            return value;
+        }
         if (fallback != null) {
             if (normalFallback && Build.VERSION.SDK_INT < 28) value = fallback.apply(value, getTextLocale().toLanguageTag(), fontWeight);
             value = fallback.applyCss(value, getTextLocale().toLanguageTag(), fontWeight, preservePlainFallback);

@@ -1,7 +1,7 @@
 # P3：正式组件分批迁移
 
 本阶段联合实施[排版方案](typography-design.zh-CN.md)和[外观方案](appearance-design.zh-CN.md)。
-**第一批聊天、输入和基础界面已接入并通过相关自动检查；不代表 P3 全部完成，也不开放 P5 正式设置。**
+**第一批聊天、输入和基础界面，以及第二批默认聊天富文本与阅读链已接入并通过相关自动检查；不代表 P3 全部完成，也不开放 P5 正式设置。**
 保留 P2 的独立字号/外观存储、宿主权限与事件、失败保护及分类版本，不修改账户或远端 API。
 
 ## 第一批范围
@@ -45,7 +45,61 @@ Android 使用对应浮点 sp 和平台 SP 转换，不手乘 `scaledDensity`；
 - Web 同时处理首批 CSS 动画和 JS 主动贴底的平滑滚动；Android 处理局部状态图标、普通历史和 Recycler 历史的主动贴底。系统减少动效优先，中途改变策略只终止自有动画并落到既有滚动终态，保留跟随；进度、录音和运行状态保留原静态图标/文字。减少透明效果仅迁移本批顶栏，强制颜色继续允许系统替换。
 - 应用内字号、密度和局部外观更新不重建输入或消息业务对象。Android 正式 theme/语言的既有 `render()` 路径本批仍保留；这不是全应用无重建主题迁移。
 
-## 开发预览与验证
+## 第二批：聊天富文本与阅读链
+
+本批范围是正式聊天的段落、列表、引用和六级标题，不将 Wiki、文件预览、代码主题或 IUI 的完整角色迁移提前合并。
+
+- **共享定义**：`markdownHeadings` 保留 H1–H6 语义级别，分别引用 `text.heading.lg/md/sm`，H4–H6 复用小标题角色。新增平台 `serif` 映射和 `presentation.readingSpacing/readingWidth`；紧凑/宽松行距为 1.5/1.9，较窄/较宽为 40/56em。标准行距从 `text.body` 的行高引用派生，标准宽度从已有 `readingMaxWidth` 派生，人工源不保存第二份标准数字。
+- **Web/PWA 与 Desktop**：正式聊天 Markdown 的自然段、列表和引用消费阅读字体/行距/宽度；标题独立使用共享字号、字重、行框及系统字体。阅读属性与 P2 的同一布局批次提交，不通过重新挂载消息实现更新。用户消息的八行折叠使用实际阅读行框，原展开状态保留。
+- **Android 默认聊天链**：正式用户富文本和助手 Markwon 接入正文、六级标题及阅读选项；含宽内容的助手块复用 NativeMarkdown fallback，正文叶子限宽，保留原生列表/引用缩进。标题使用不可变的绝对角色 span，不沿用 Markwon 标题倍率或继承衬线字体。列表数字和几何标记消费当前正文度量，任务勾选框按阅读容器内的真实首行基线对齐；引用保留次要文字语义，增强对比度和延迟进入视口的文字使用当前快照配色。
+- **Android 预计算与复用**：保留 worker 解析和语义块缓存；正式聊天不再使用构造时的旧 prototype 度量。每个绑定行在真实布局完成后复制最终 paint/参数，捕获实际 spans、文字/布局版本、内容、宽度和 generation，提交前核对行身份与附着状态并拒绝迟到结果。最终度量缓存只属于当前行，回收时解绑并释放文本，预计算输入不复制 View 的 watcher/选区 `NoCopySpan`；复用只重新度量，不重新解析或重执行业务。
+- **宽内容边界**：阅读上限按共享正文字号计算，不逐层累乘嵌套 `em`。代码、表格和 IUI 宿主不被阅读上限收窄；包含它们的列表/引用祖先保留可用宽度。宽内容边界恢复系统正文度量，避免嵌套表格或 IUI 继承衬线字体及阅读行距；代码内部继续沿用自身规则，完整代码角色与主题仍是下一批。
+- **P0 对照**：六级标题正常模式改为 22/18/15/15/15/15，字重 600，H1 行高 1.25、其余 1.4；不再随正文 `em` 倍率漂移。自然段默认 15/1.75，标准阅读上限 48em，受实际可用宽度限制。原始基线只在开发 CSS 保留旧值，未改旧预期掩盖差异；数值仍待 P4 校准。
+
+### 第二批 Web 检查
+
+- 原 54 组正式组件矩阵新增用户/助手六级标题的真实标签、字号、字重、字距和行框检查。
+- 三档字号 × 两种阅读字体 × 三种行距 × 三种宽度，共 54 组真实阅读组合；包含嵌套列表/引用、代码、宽表格和引用内宽内容。验证标题、输入、界面和表格不使用阅读字体，宽内容不继承阅读行距，320px 不产生页面横向溢出。
+- 阅读切换保留原消息、代码块 DOM、输入节点、草稿、选区、展开状态和段落锚点；贴底恢复保留跟随。阅读宽度只推进布局版本，阅读字体/行距只推进文字度量版本。
+- Desktop 实际 preload 在首个字号初值前收到完整阅读快照，首次正式渲染直接使用衬线/宽松/较窄值；迟到阅读快照被拒绝，重载后 `normal` 同值初值仍可挂载。没有增加普通受管页面的写权限。
+
+类型检查、生成器 9 项测试、3 个生成产物和 174 个 Web/native 同步资产检查通过。
+8 个相关 Web 文件共 34 项通过；收尾补齐引用内宽内容继承边界和 Desktop 阅读初值后，重跑聊天、P0 基线、外观动态及用户消息 4 个文件共 16 项通过。
+没有将两轮重叠的检查相加，也不将真实 preload 测试当作原生 Desktop 窗口验收。
+随后在组合工作区重跑正式聊天、Latest/状态色浏览器回归及 Latest 控制器 3 个文件，共 22 项通过；前端类型检查再次通过。
+合成正式阅读截图 `build/artifacts/typography-p3/reading.png` 已查看，包含正文衬线、六级标题和嵌套列表，不是实机验收。
+
+### 第二批 Android 检查
+
+最终主范围共 **49 项通过，失败、错误、跳过均为 0**，已逐项核对实际 XML：
+
+| 检查范围                                      | 项数 |
+| --------------------------------------------- | ---: |
+| `NativeChatRichTextTest`                      |   16 |
+| `NativeChatPresentationTest`                  |   12 |
+| `NativeTypographyMechanismTest`               |   15 |
+| `MainActivityChatPresentationTest`            |    4 |
+| `NativeMarkdownTest` 列表、规则及任务状态方法 |    2 |
+
+包含 API 26/35 的真实标题 spans、阅读字体/行框/宽度、嵌套代码和表格、最终预计算与回收缓存、文字/宽度/内容/绑定身份迟到拒绝、原 Editable/选区/composition、阅读锚点及贴底、列表标记与任务勾选框基线。纯色更新不新增 worker 工作，原生 fallback 的引用色和延迟进入视口的配色已补测。
+另对组合工作区的 `NativeChatBindingRegressionTest` 运行 10 项 API 26/35 检查并通过，确认状态色及双向纯文本/富文本绑定修复兼容；不与第一批 72 项重复相加。
+
+配置现有 SDK/JBR 后的主范围命令：
+
+```sh
+export PATH="$HOME/.bun/bin:$PATH"
+sh tools/run.sh android-p3-reading-final sh android/tools/gradle.sh --offline \
+  :app:testNativeVerifyUnitTest \
+  --tests com.cloudgeek.spool.android.NativeChatRichTextTest \
+  --tests com.cloudgeek.spool.android.NativeChatPresentationTest \
+  --tests com.cloudgeek.spool.android.NativeTypographyMechanismTest \
+  --tests com.cloudgeek.spool.android.MainActivityChatPresentationTest \
+  --tests '*NativeMarkdownTest.rulesListsAndTaskStatesKeepTheirNativeSemanticsAtBothDensities*'
+```
+
+旧 non-Markwon 助手 renderer、复杂富文本的旧折叠预算及原生 fallback 段距/缩进几何未在本批全面迁移，继续列入后续 P3；不能将新的正文角色绑定视为这些细节已完成。没有修改 MainActivity 的完整 theme/语言生命周期，没有执行真机、安装或打包验证。
+
+## 开发预览与验证（第一批）
 
 新增独立 `/dev/chat-presentation`，复用 P0 的 loopback-only Vite 配置、整页内存存储隔离及生产组件，
 场景外壳不覆盖字号、行高、颜色或密度。它不读真实账号/历史/设备偏好，不访问业务 API，不进入生产 chunk。
@@ -105,8 +159,8 @@ Android 使用现有 SDK/JBR、默认共享 Gradle 用户缓存和本 checkout �
 
 ## 下一批与剩余平台边界
 
-下一批先补齐三端聊天富文本与会话列表：Android Markwon/span/prototype/复用项、六级标题、阅读字体/行距/宽度；
-然后逐批处理 Wiki、代码/文件/Pierre Shadow DOM、IUI 真表单/Canvas、看板、会议、设置和其他独立窗口。
+后续 P3 继续补齐原生会话列表、旧助手链及复杂富文本折叠/几何细节；Web 会话列表已在第一批迁移，原生列表仍是当前跨端剩余差异。
+再逐批处理 Wiki、代码/文件/Pierre Shadow DOM、IUI 真表单/Canvas、看板、会议、设置和其他独立窗口。
 代码配色、密度与动效必须使用对应生产接口，不能只染宿主或缩放位图。
 
 真实 Desktop 嵌入及独立窗口、安装态 PWA、浏览器 200% 缩放、Android 实机/OEM、系统大字和真实 IME 仍待验收。

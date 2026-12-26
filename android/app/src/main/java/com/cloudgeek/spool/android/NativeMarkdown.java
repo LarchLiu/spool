@@ -73,7 +73,7 @@ final class NativeMarkdown {
         Flow(NativeMarkdownFlow view) { this.view = view; }
     }
     private static final class Bound {
-        View view;
+        View view, readingBox;
         String signature = "", marker = "";
         boolean checked;
         Flow flow;
@@ -128,11 +128,17 @@ final class NativeMarkdown {
         return render(new NativeMarkdown(ui, mine, open), source);
     }
 
-    /** 只在正式用户消息中启用；完整富文本/span/prototype 链留给下一批。 */
+    /** 正式聊天启用角色与阅读链；Wiki、detail 和 file 保留各自的度量。 */
     static LinearLayout chatUserMessage(NativeUi ui, String source, Consumer<String> open) {
         NativeMarkdown renderer = new NativeMarkdown(ui, true, open);
         renderer.chatUserMessage = ui.chatPresentation != null;
         return render(renderer, source);
+    }
+
+    static LinearLayout chatAssistantBlock(NativeUi ui, Consumer<String> open) {
+        NativeMarkdown renderer = new NativeMarkdown(ui, false, open);
+        renderer.chatUserMessage = ui.chatPresentation != null;
+        return render(renderer, "");
     }
 
     static boolean chatPlaintext(View root) {
@@ -210,7 +216,7 @@ final class NativeMarkdown {
         final List<Node> cells = new ArrayList<>();
         int index;
         Preparation(NativeUi ui, NativeMarkdownBlocks.NativeBlock block, Consumer<String> open) {
-            root = render(new NativeMarkdown(ui, false, open), ""); this.block = block;
+            root = (Root) chatAssistantBlock(ui, open); this.block = block;
             root.renderer.source = block.source; root.renderer.sourceOffset = block.sourceOffset;
             collect(block.content);
         }
@@ -276,15 +282,19 @@ final class NativeMarkdown {
                 bound.signature = signature;
             }
             View block = bound.view;
+            if (chatUserMessage && ui.chatPresentation != null && (node instanceof Paragraph || node instanceof HtmlBlock && preserveRawHtml)) {
+                if (bound.readingBox == null) bound.readingBox = new NativeChatPresentation.ReadingBox(ui.chatPresentation, (TextView) block, true);
+                block = bound.readingBox;
+            }
             if (node instanceof Paragraph && !tight || node instanceof HtmlBlock) element(block, "p");
             if (node instanceof Heading) element(block, "h" + ((Heading) node).getLevel());
             float before = before(node), after = after(node);
-            if (node instanceof Paragraph && parent instanceof ListItem) after = tight ? 0 : fontSize * .35f;
+            if (node instanceof Paragraph && listItem(parent)) after = tight ? 0 : fontSize * .35f;
             items.add(new NativeMarkdownFlow.Item(block, px(before), px(after)));
             next.put(key, bound);
             keys.add(key);
         }
-        reconcileSelection(state, next, keys, !single && (parent instanceof BlockQuote || parent instanceof ListItem && !tight));
+        reconcileSelection(state, next, keys, !single && (parent instanceof BlockQuote || listItem(parent) && !tight));
         column.replace(items); state.children = next;
         return state;
     }
@@ -340,6 +350,8 @@ final class NativeMarkdown {
         key.append(':').append(value.length()).append(':').append(value);
         if (node instanceof ListBlock) key.append(':').append(((ListBlock) node).isTight());
         if (node instanceof TaskListItemMarker) key.append(':').append(((TaskListItemMarker) node).isChecked());
+        if (node instanceof io.noties.markwon.ext.tasklist.TaskListItem)
+            key.append(':').append(((io.noties.markwon.ext.tasklist.TaskListItem) node).isDone());
         if (node instanceof TableCell) key.append(':').append(((TableCell) node).getAlignment());
         for (Node child = node.getFirstChild(); child != null; child = child.getNext()) resolvedKey(child, key);
     }
@@ -364,7 +376,7 @@ final class NativeMarkdown {
 
     private float before(Node node) {
         if (node instanceof Heading) return fontSize * headingScale((Heading) node) * 1.2f;
-        if (node instanceof ListBlock) return fontSize * (node.getParent() instanceof ListItem ? .3f : .6f);
+        if (node instanceof ListBlock) return fontSize * (listItem(node.getParent()) ? .3f : .6f);
         if (node instanceof BlockQuote || node instanceof FencedCodeBlock || node instanceof IndentedCodeBlock) return fontSize * .9f;
         if (node instanceof TableBlock) return fontSize;
         if (node instanceof ThematicBreak) return fontSize * 1.4f;
@@ -373,7 +385,7 @@ final class NativeMarkdown {
 
     private float after(Node node) {
         if (node instanceof Heading) return fontSize * headingScale((Heading) node) * .55f;
-        if (node instanceof ListBlock) return fontSize * (node.getParent() instanceof ListItem ? .3f : 1);
+        if (node instanceof ListBlock) return fontSize * (listItem(node.getParent()) ? .3f : 1);
         if (node instanceof TableBlock) return fontSize;
         if (node instanceof FencedCodeBlock || node instanceof IndentedCodeBlock) return fontSize * 1.1f;
         if (node instanceof ThematicBreak) return fontSize * 1.4f;
@@ -423,6 +435,19 @@ final class NativeMarkdown {
         return null;
     }
 
+    private static boolean listItem(Node node) {
+        return node instanceof ListItem || node instanceof io.noties.markwon.ext.tasklist.TaskListItem;
+    }
+
+    /** 原生 CommonMark marker 与 Markwon 替代 ListItem 的节点保留同一任务语义。 */
+    private static Boolean taskChecked(Node item) {
+        if (item instanceof io.noties.markwon.ext.tasklist.TaskListItem)
+            return ((io.noties.markwon.ext.tasklist.TaskListItem) item).isDone();
+        for (Node child = item.getFirstChild(); child != null; child = child.getNext())
+            if (child instanceof TaskListItemMarker) return ((TaskListItemMarker) child).isChecked();
+        return null;
+    }
+
     private View list(ListBlock list, int color, Bound bound) {
         NativeMarkdownFlow column = bound.view == null ? new NativeMarkdownFlow(ui) : (NativeMarkdownFlow) bound.view;
         Map<String, Bound> next = new HashMap<>();
@@ -433,20 +458,18 @@ final class NativeMarkdown {
         String style = ordered ? "decimal" : depth == 1 ? "disc" : depth == 2 ? "circle" : "square";
         boolean tasks = false;
         for (Node item = list.getFirstChild(); item != null; item = item.getNext())
-            for (Node child = item.getFirstChild(); child != null; child = child.getNext()) if (child instanceof TaskListItemMarker) tasks = true;
+            if (taskChecked(item) != null) tasks = true;
         column.inset(tasks ? 0 : px(fontSize * 1.7f), 0, 0, 0);
         int number = list instanceof OrderedList ? ((OrderedList) list).getMarkerStartNumber() : 0;
         int index = 0;
         for (Node item = list.getFirstChild(); item != null; item = item.getNext()) {
             String key = "li:" + index++;
             Bound rowState = bound.children.getOrDefault(key, new Bound());
-            TaskListItemMarker task = null;
-            for (Node child = item.getFirstChild(); child != null; child = child.getNext())
-                if (child instanceof TaskListItemMarker) task = (TaskListItemMarker) child;
+            Boolean task = taskChecked(item);
             rowState.flow = blocks(item, color, list.isTight(), rowState.flow);
             NativeMarkdownListItem row = rowState.view == null ? new NativeMarkdownListItem(ui, rowState.flow.view, px(fontSize * 1.7f)) : (NativeMarkdownListItem) rowState.view;
             row.markerType = tasks ? "none" : style;
-            rowState.checked = task != null && task.isChecked();
+            rowState.checked = Boolean.TRUE.equals(task);
             String marker = task != null ? "task" : tasks ? "none" : ordered ? "number:" + number : style;
             if (!marker.equals(rowState.marker) && task != null) {
                 final Bound checkedState = rowState;
@@ -467,8 +490,21 @@ final class NativeMarkdown {
                     ui.cssLineHeight(bullet, lineHeight); ui.preciseText(bullet, true);
                     bullet.setSingleLine(true); bullet.setHorizontallyScrolling(true);
                     bullet.setGravity(Gravity.END); bullet.setPadding(0, 0, ui.dp(4), 0);
+                    if (chatUserMessage && ui.chatPresentation != null) {
+                        ui.chatPresentation.text(bullet, "text.body", true);
+                        ui.chatPresentation.textColor(bullet, color == ui.muted ? "muted" : "text");
+                    }
                     row.marker(bullet);
-                } else row.marker(new NativeMarkdownBullet(ui, px(fontSize), px(fontSize * lineHeight), style, color));
+                } else {
+                    NativeMarkdownBullet bullet = new NativeMarkdownBullet(ui, px(fontSize), px(fontSize * lineHeight), style, color);
+                    if (chatUserMessage && ui.chatPresentation != null) ui.chatPresentation.paint(bullet, snapshot -> {
+                        float size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                                NativeTypography.resolve("text.body", snapshot.textSize).fontSizeSp, ui.context.getResources().getDisplayMetrics());
+                        bullet.update(size, size * NativeTypography.readingSpacing(snapshot.preferences.value("reading", "reading_spacing")),
+                                ui.chatPresentation.color(color == ui.muted ? "muted" : "text"));
+                    });
+                    row.marker(bullet);
+                }
             } else if (!marker.equals(rowState.marker)) row.marker(null);
             if (task != null) row.refreshMarker();
             rowState.marker = marker; rowState.view = row; next.put(key, rowState);
@@ -544,8 +580,6 @@ final class NativeMarkdown {
         boolean fresh = text == null;
         if (fresh) text = ui.text("", fontSize, color);
         inlineView = text;
-        if (!fresh && chatUserMessage && !chatPlaintext && ui.chatPresentation != null && ui.chatPresentation.unbindText(text))
-            ui.typography(text, fontSize, color, 400);
         if (fresh) {
             ui.preciseText(text, true);
             if (parent instanceof Heading) {
@@ -570,7 +604,7 @@ final class NativeMarkdown {
         }
         SpannableStringBuilder out = new SpannableStringBuilder();
         boolean oldWhitespace = normalWhitespace;
-        normalWhitespace = !(parent instanceof Paragraph) || parent.getParent() instanceof ListItem
+        normalWhitespace = !(parent instanceof Paragraph) || listItem(parent.getParent())
                 && parent.getParent().getParent() instanceof ListBlock && ((ListBlock) parent.getParent().getParent()).isTight();
         if (parent instanceof HtmlBlock) out.append(((HtmlBlock) parent).getLiteral());
         else appendChildren(parent, out, true);
@@ -581,12 +615,18 @@ final class NativeMarkdown {
         float box = (float) Math.floor(usedSize * multiplier * 64) / 64 * density;
         if (fresh || ((NativeTextView) text).lineBox != box) ui.cssLineHeight(text, multiplier);
         if (fresh) text.setText(out); else ((NativeTextView) text).bindMarkdownText(out);
-        if (chatPlaintext) ui.chatText(text, "text.body", true);
+        if (chatUserMessage && ui.chatPresentation != null && !(parent instanceof TableCell)) {
+            String role = parent instanceof Heading ? NativeTypography.headingRole(((Heading) parent).getLevel()) : "text.body";
+            boolean reading = parent instanceof Paragraph || parent instanceof HtmlBlock && preserveRawHtml;
+            // 度量更新保留现有文字和选区，不重新解析或重建交互业务上下文。
+            ui.chatPresentation.text(text, role, reading, null, null);
+            if (reading) ui.chatPresentation.textColor(text, color == ui.muted ? "muted" : "text");
+        }
         return text;
     }
 
-    private float inlineLineHeight(TextView view, Spanned text, float requested) {
-        float density = ui.context.getResources().getDisplayMetrics().density;
+    static float inlineLineHeight(TextView view, Spanned text, float requested) {
+        float density = view.getResources().getDisplayMetrics().density;
         android.text.TextPaint base = new android.text.TextPaint(view.getPaint());
         base.setTextSize(base.getTextSize() / density);
         Paint.FontMetrics strut = base.getFontMetrics();
@@ -599,8 +639,9 @@ final class NativeMarkdown {
                 style.updateMeasureState(run);
             float padding;
             if (span instanceof InlineCode) {
+                float sourceSize = run.getTextSize();
                 run.set(((InlineCode) span).paint(run));
-                padding = base.getTextSize() * .15f + .5f; // Include the chip's 1dp border.
+                padding = sourceSize * .15f + .5f; // 使用最终文字范围的 padding，并包含 1dp 边框。
             } else padding = run.getTextSize() * .15f;
             Paint.FontMetrics font = run.getFontMetrics();
             android.graphics.Rect ink = new android.graphics.Rect();

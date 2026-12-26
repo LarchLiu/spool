@@ -7,7 +7,7 @@ import android.view.View;
 /** Browser list symbols are geometry, not the smaller font-dependent U+2022 glyph. */
 final class NativeMarkdownBullet extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final float size, lineHeight;
+    private float size, lineHeight;
     final String style;
 
     NativeMarkdownBullet(NativeUi ui, float size, float lineHeight, String style, int color) {
@@ -15,6 +15,14 @@ final class NativeMarkdownBullet extends View {
         this.size = size; this.lineHeight = lineHeight; this.style = style;
         paint.setColor(color);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    /** 正式聊天使用当前正文度量；纯配色变化不请求重新布局。 */
+    void update(float size, float lineHeight, int color) {
+        if (this.size != size || this.lineHeight != lineHeight) {
+            this.size = size; this.lineHeight = lineHeight; requestLayout();
+        }
+        paint.setColor(color); invalidate();
     }
 
     @Override protected void onMeasure(int width, int height) {

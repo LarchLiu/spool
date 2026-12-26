@@ -33,8 +33,12 @@ final class NativeMarkdownListItem extends ViewGroup implements NativeMarkdownFl
     @Override protected void onMeasure(int width, int height) {
         int available = Math.max(0, MeasureSpec.getSize(width) - taskInset);
         content.measure(MeasureSpec.makeMeasureSpec(available, MeasureSpec.getMode(width)), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-        if (taskSize > 0 && content.getChildCount() > 0 && content.getChildAt(0) instanceof TextView)
-            taskTop = ((TextView) content.getChildAt(0)).getBaseline() - taskSize;
+        if (taskSize > 0 && content.getChildCount() > 0) {
+            View first = content.getChildAt(0);
+            TextView text = first instanceof TextView ? (TextView) first
+                    : first instanceof NativeChatPresentation.ReadingBox ? ((NativeChatPresentation.ReadingBox) first).text : null;
+            if (text != null) taskTop = text.getBaseline() - taskSize;
+        }
         if (marker != null) {
             int markerPixels = taskSize > 0 ? taskSize : Math.round(markerWidth);
             if (marker instanceof TextView) {
