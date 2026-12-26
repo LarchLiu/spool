@@ -5364,6 +5364,9 @@ public final class MainActivity extends Activity {
             if (!agent.optBoolean("enabled")
                     || !agent.optBoolean("installed")
                     || !agent.optString("backend").equals(backend)) continue;
+            // 动态配置 Agent 的模型与思考级别来自原生目录，不在静态 catalog.models；
+            // 空的兼容字段不能让新建会话改回列表中的第一个 Agent。
+            if (NativeAgentPresentation.supportsAgentConfig(backend)) { updateComposer(); return; }
             JSONArray models = array(agent.optJSONObject("catalog"), "models");
             for (int j = 0; j < models.length(); j++) {
                 if (at(models, j).optString("model").equals(model)) {
