@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  TypographyRevision,
+  captureTypographyAnchor,
+  restoreTypographyAnchor,
+  protectTypographyScroll,
+  cancelTypographyScroll,
+  updateTypographyLayout,
+  subscribeTypographyMeasurements,
+  typographyRevision,
+} from "../.test-build/typography-layout.js";
+
+function scrollFixture() {
+  const scroller = new EventTarget();
+  const items = [
+    {
+      dataset: { anchorId: "first" },
+      getBoundingClientRect: () => ({ top: -60, bottom: 0 }),
+    },
+    {
+      dataset: { anchorId: "reading" },
+      getBoundingClientRect: () => ({ top: 20, bottom: 240 }),
+    },
+  ];
+  Object.assign(scroller, {
+    scrollTop: 80,
+    scrollHeight: 1000,
+    clientHeight: 200,
+    isConnected: true,
+    querySelectorAll: () => items,
+    getBoundingClientRect: () => ({ top: 10, bottom: 210 }),
+  });
+  return { scroller, items };
+}
+
+test("临时版本仅随度量变化，异步结果同时核对版本、内容和宽度", () => {
+  const revision = new TypographyRevision();
+  assert.equal(revision.update("normal/system/400/1.5/0/640"), true);
+  const measured = revision.capture("未提交草稿", 640);
+  assert.equal(revision.accepts(measured, "未提交草稿", 640), true);
+  assert.equal(revision.update("normal/system/400/1.5/0/640"), false);
+  assert.equal(revision.revision, 1);
+  assert.equal(revision.accepts(measured, "新内容", 640), false);
+  assert.equal(revision.accepts(measured, "未提交草稿", 320), false);
+  revision.update("large/system/400/1.5/0/640");
+  assert.equal(revision.accepts(measured, "未提交草稿", 640), false);
+});
+
+test("阅读位置按稳定 ID 和可见偏移恢复，贴底继续跟随最新", () => {
+  const { scroller, items } = scrollFixture();
+  const anchor = captureTypographyAnchor(scroller);
+  assert.deepEqual(anchor, { id: "reading", offset: 10 });
+  items[1].getBoundingClientRect = () => ({ top: 90, bottom: 400 });
+  restoreTypographyAnchor(scroller, anchor, false);
+  assert.equal(scroller.scrollTop, 150);
+  restoreTypographyAnchor(scroller, anchor, true);
+  assert.equal(scroller.scrollTop, 1000);
+});
+
+test("布局先保存后应用、合并快速切换、先重测后恢复，用户操作取消旧校正", (t) => {
+  const previousRequest = globalThis.requestAnimationFrame;
+  const previousCancel = globalThis.cancelAnimationFrame;
+  const frames = new Map();
+  let next = 0;
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.set(++next, callback);
+    return next;
+  };
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+  t.after(() => {
+    globalThis.requestAnimationFrame = previousRequest;
+    globalThis.cancelAnimationFrame = previousCancel;
+  });
+  const tick = () => {
+    const callbacks = [...frames.values()];
+    frames.clear();
+    callbacks.forEach((callback) => callback());
+  };
+  const { scroller, items } = scrollFixture();
+  let following = false;
+  const stop = protectTypographyScroll(scroller, () => following);
+  t.after(stop);
+  const stopMeasure = subscribeTypographyMeasurements(() => {
+    items[1].getBoundingClientRect = () => ({ top: 120, bottom: 400 });
+  });
+  t.after(stopMeasure);
+  updateTypographyLayout("first", () => {
+    items[1].getBoundingClientRect = () => ({ top: 80, bottom: 300 });
+  });
+  updateTypographyLayout("second");
+  tick();
+  tick();
+  assert.equal(
+    scroller.scrollTop,
+    180,
+    "恢复第一轮更新前的锚点，不采用中间状态",
+  );
+  const version = typographyRevision();
+  updateTypographyLayout("second", () => {});
+  assert.equal(typographyRevision(), version, "同一度量下的绘制变化不失效测量");
+  updateTypographyLayout("third");
+  scroller.dispatchEvent(new Event("wheel"));
+  scroller.scrollTop = 300;
+  tick();
+  tick();
+  assert.equal(scroller.scrollTop, 300);
+  updateTypographyLayout("navigation");
+  tick();
+  cancelTypographyScroll(scroller);
+  scroller.scrollTop = 400;
+  tick();
+  assert.equal(
+    scroller.scrollTop,
+    400,
+    "容器外的主动导航取消两个布局帧之间的旧校正",
+  );
+  updateTypographyLayout("following-changed");
+  tick();
+  following = true;
+  scroller.scrollTop = 800;
+  tick();
+  assert.equal(
+    scroller.scrollTop,
+    800,
+    "恢复前重新核对跟随状态，不覆盖滚到最新",
+  );
+  following = false;
+  updateTypographyLayout("retired");
+  stop();
+  tick();
+  tick();
+  assert.equal(
+    scroller.scrollTop,
+    800,
+    "取消订阅后已捕获的校正不能再改变滚动位置",
+  );
+});
+
+test("长回复保留可见段落而不只是整条回复的顶部", () => {
+  const { scroller, items } = scrollFixture();
+  const turn = items[1];
+  turn.getBoundingClientRect = () => ({ top: -200, bottom: 500 });
+  const paragraphs = [
+    { getBoundingClientRect: () => ({ top: -200, bottom: -10 }) },
+    { getBoundingClientRect: () => ({ top: 20, bottom: 180 }) },
+  ];
+  for (const paragraph of paragraphs)
+    paragraph.closest = (selector) =>
+      selector === "[data-anchor-id]" ? turn : null;
+  turn.querySelectorAll = () => paragraphs;
+  const anchor = captureTypographyAnchor(scroller);
+  assert.deepEqual(anchor, { id: "reading", offset: 10, block: 1 });
+  paragraphs[1].getBoundingClientRect = () => ({ top: 110, bottom: 280 });
+  restoreTypographyAnchor(scroller, anchor, false);
+  assert.equal(scroller.scrollTop, 170);
+});

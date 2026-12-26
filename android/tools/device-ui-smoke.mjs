@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Exercise an owned, network-free nativeVerify package, never the user's app.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ROOT,
@@ -14,6 +14,9 @@ import {
 } from "./common.mjs";
 const args = serialArgs();
 requireRunTmp();
+const typographyFixture = JSON.parse(
+  readFileSync(join(ROOT, "ui/typography-fixtures.json"), "utf8"),
+);
 const pkg = "com.cloudgeek.spool.android.nativeverify",
   output = join(ROOT, "build/artifacts/android-native/device-ui"),
   apk = join(
@@ -109,6 +112,9 @@ try {
     scenes.push(["messages", dark, "en"], ["settings", dark, "zh-CN"]);
     for (const locale of ["zh-CN", "en", "ja"])
       scenes.push(["language", dark, locale]);
+    for (const locale of ["zh-CN", "en", "ja"])
+      for (const name of ["components", "markwon", "iui"])
+        scenes.push(["typography", dark, locale, name]);
     scenes.push(["source", dark, "en"]);
   }
   function start(screen, dark, locale, name, ime = false) {
@@ -143,9 +149,34 @@ try {
         (screen !== "language" || value.languageMenuShowing) &&
         (screen !== "source" ||
           value.syntaxColorSpans > 0 ||
-          value.syntaxError),
+          value.syntaxError) &&
+        (screen !== "typography" ||
+          value.typography?.error ||
+          value.typography?.ready),
     );
     if (data.syntaxError) throw new Error(data.syntaxError);
+    if (screen === "typography") {
+      if (data.typography?.error) throw new Error(data.typography.error);
+      if (
+        data.fixture?.version !== typographyFixture.version ||
+        data.fixture?.timestamp !== typographyFixture.timestamp ||
+        data.typography?.case !== name ||
+        data.typography?.baseline !== "current-native" ||
+        !Object.values(data.textViews || {}).some((text) => text.lines?.length)
+      )
+        throw new Error("Synthetic typography fixture or measurements differ");
+      if (
+        name === "markwon" &&
+        (data.markdownRenderer !== "markwon-recycler" ||
+          data.productionDefault !== true ||
+          data.typography.markwon?.pendingParses !== 0 ||
+          data.typography.markwon?.parseErrors !== 0 ||
+          !(data.typography.markwon?.blocks > 0))
+      )
+        throw new Error("Production Markwon typography scene is not ready");
+    }
+    if (screen === "markdown" && data.productionDefault !== false)
+      throw new Error("Legacy Markdown scene must not claim production default");
     if (
       screen === "language" &&
       (data.languageOptions?.length !== 4 ||

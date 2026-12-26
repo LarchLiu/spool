@@ -1,0 +1,144 @@
+{
+  "$schema": "./design-tokens.schema.json",
+  "version": 1,
+  "defaultTextSize": "normal",
+  "fontSizes": {
+    "xs": { "small": 11, "normal": 12, "large": 13 },
+    "sm": { "small": 12, "normal": 13, "large": 15 },
+    "md": { "small": 13, "normal": 14, "large": 16 },
+    "lg": { "small": 14, "normal": 15, "large": 18 },
+    "xl": { "small": 16, "normal": 18, "large": 21 },
+    "2xl": { "small": 20, "normal": 22, "large": 25 },
+    "3xl": { "small": 24, "normal": 26, "large": 29 }
+  },
+  "fonts": {
+    "system": {
+      "web": "system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+      "android": "sans-serif"
+    },
+    "mono": {
+      "web": "ui-monospace, \"SFMono-Regular\", Consolas, \"Liberation Mono\", monospace",
+      "android": "monospace"
+    }
+  },
+  "fontWeights": { "regular": 400, "medium": 500, "semibold": 600 },
+  "lineHeights": {
+    "tight": 1.25,
+    "compact": 1.4,
+    "normal": 1.5,
+    "relaxed": 1.65,
+    "reading": 1.75
+  },
+  "letterSpacing": { "default": 0, "uppercase": 0.04 },
+  "spacing": {
+    "paragraph": 0.9,
+    "headingBefore": 1.2,
+    "headingAfter": 0.55,
+    "listItem": 0.25
+  },
+  "widths": {
+    "contentMaxWidth": { "value": 900, "unit": "px" },
+    "readingMaxWidth": { "value": 48, "unit": "em" },
+    "documentMaxWidth": { "value": 900, "unit": "px" },
+    "wideContentMaxWidth": { "value": 900, "unit": "px" }
+  },
+  "editor": { "narrowMaxWidth": 720, "minFontSize": 16 },
+  "colors": {
+    "primary": { "web": "--text", "android": "text" },
+    "secondary": { "web": "--muted", "android": "muted" },
+    "tertiary": { "web": "--muted", "android": "muted" },
+    "link": { "web": "--color-primary", "android": "primary" },
+    "error": { "web": "--error-text", "android": "error" },
+    "onPrimary": { "web": "--color-on-primary", "android": "onPrimary" }
+  },
+  "roles": {
+    "text.meta": {
+      "size": "xs",
+      "weight": "regular",
+      "font": "system",
+      "lineHeight": "normal",
+      "letterSpacing": "default",
+      "color": "tertiary"
+    },
+    "text.secondary": {
+      "size": "sm",
+      "weight": "regular",
+      "font": "system",
+      "lineHeight": "normal",
+      "letterSpacing": "default",
+      "color": "secondary"
+    },
+    "text.label": {
+      "size": "sm",
+      "weight": "medium",
+      "font": "system",
+      "lineHeight": "normal",
+      "letterSpacing": "default",
+      "color": "primary"
+    },
+    "text.ui": {
+      "size": "md",
+      "weight": "regular",
+      "font": "system",
+      "lineHeight": "normal",
+      "letterSpacing": "default",
+      "color": "primary"
+    },
+    "text.body": {
+      "size": "lg",
+      "weight": "regular",
+      "font": "system",
+      "lineHeight": "reading",
+      "letterSpacing": "default",
+      "color": "primary"
+    },
+    "text.input": {
+      "size": "lg",
+      "weight": "regular",
+      "font": "system",
+      "lineHeight": "relaxed",
+      "letterSpacing": "default",
+      "color": "primary"
+    },
+    "text.heading.sm": {
+      "size": "lg",
+      "weight": "semibold",
+      "font": "system",
+      "lineHeight": "compact",
+      "letterSpacing": "default",
+      "color": "primary"
+    },
+    "text.heading.md": {
+      "size": "xl",
+      "weight": "semibold",
+      "font": "system",
+      "lineHeight": "compact",
+      "letterSpacing": "default",
+      "color": "primary"
+    },
+    "text.heading.lg": {
+      "size": "2xl",
+      "weight": "semibold",
+      "font": "system",
+      "lineHeight": "tight",
+      "letterSpacing": "default",
+      "color": "primary"
+    },
+    "text.title": {
+      "size": "3xl",
+      "weight": "semibold",
+      "font": "system",
+      "lineHeight": "tight",
+      "letterSpacing": "default",
+      "color": "primary"
+    },
+    "text.code": {
+      "size": "sm",
+      "weight": "regular",
+      "font": "mono",
+      "lineHeight": "relaxed",
+      "letterSpacing": "default",
+      "color": "primary"
+    }
+  }
+}

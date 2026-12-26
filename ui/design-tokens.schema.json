@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spool 共享排版 token",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "defaultTextSize",
+    "fontSizes",
+    "fonts",
+    "fontWeights",
+    "lineHeights",
+    "letterSpacing",
+    "spacing",
+    "widths",
+    "editor",
+    "colors",
+    "roles"
+  ],
+  "properties": {
+    "$schema": { "const": "./design-tokens.schema.json" },
+    "version": { "const": 1 },
+    "defaultTextSize": { "enum": ["small", "normal", "large"] },
+    "fontSizes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xs", "sm", "md", "lg", "xl", "2xl", "3xl"],
+      "properties": {
+        "xs": { "$ref": "#/$defs/sizeModes" },
+        "sm": { "$ref": "#/$defs/sizeModes" },
+        "md": { "$ref": "#/$defs/sizeModes" },
+        "lg": { "$ref": "#/$defs/sizeModes" },
+        "xl": { "$ref": "#/$defs/sizeModes" },
+        "2xl": { "$ref": "#/$defs/sizeModes" },
+        "3xl": { "$ref": "#/$defs/sizeModes" }
+      }
+    },
+    "fonts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["system", "mono"],
+      "properties": {
+        "system": { "$ref": "#/$defs/font" },
+        "mono": { "$ref": "#/$defs/font" }
+      }
+    },
+    "fontWeights": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["regular", "medium", "semibold"],
+      "properties": {
+        "regular": { "const": 400 },
+        "medium": { "const": 500 },
+        "semibold": { "const": 600 }
+      }
+    },
+    "lineHeights": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tight", "compact", "normal", "relaxed", "reading"],
+      "properties": {
+        "tight": { "$ref": "#/$defs/lineHeight" },
+        "compact": { "$ref": "#/$defs/lineHeight" },
+        "normal": { "$ref": "#/$defs/lineHeight" },
+        "relaxed": { "$ref": "#/$defs/lineHeight" },
+        "reading": { "$ref": "#/$defs/lineHeight" }
+      }
+    },
+    "letterSpacing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default", "uppercase"],
+      "properties": {
+        "default": { "const": 0 },
+        "uppercase": { "type": "number", "minimum": 0, "maximum": 0.2 }
+      }
+    },
+    "spacing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paragraph", "headingBefore", "headingAfter", "listItem"],
+      "properties": {
+        "paragraph": { "$ref": "#/$defs/spacing" },
+        "headingBefore": { "$ref": "#/$defs/spacing" },
+        "headingAfter": { "$ref": "#/$defs/spacing" },
+        "listItem": { "$ref": "#/$defs/spacing" }
+      }
+    },
+    "widths": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contentMaxWidth",
+        "readingMaxWidth",
+        "documentMaxWidth",
+        "wideContentMaxWidth"
+      ],
+      "properties": {
+        "contentMaxWidth": { "$ref": "#/$defs/width" },
+        "readingMaxWidth": { "$ref": "#/$defs/width" },
+        "documentMaxWidth": { "$ref": "#/$defs/width" },
+        "wideContentMaxWidth": { "$ref": "#/$defs/width" }
+      }
+    },
+    "editor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["narrowMaxWidth", "minFontSize"],
+      "properties": {
+        "narrowMaxWidth": {
+          "type": "integer",
+          "minimum": 240,
+          "maximum": 1280
+        },
+        "minFontSize": { "type": "number", "minimum": 16, "maximum": 48 }
+      }
+    },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "primary",
+        "secondary",
+        "tertiary",
+        "link",
+        "error",
+        "onPrimary"
+      ],
+      "properties": {
+        "primary": { "$ref": "#/$defs/color" },
+        "secondary": { "$ref": "#/$defs/color" },
+        "tertiary": { "$ref": "#/$defs/color" },
+        "link": { "$ref": "#/$defs/color" },
+        "error": { "$ref": "#/$defs/color" },
+        "onPrimary": { "$ref": "#/$defs/color" }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text.meta",
+        "text.secondary",
+        "text.label",
+        "text.ui",
+        "text.body",
+        "text.input",
+        "text.heading.sm",
+        "text.heading.md",
+        "text.heading.lg",
+        "text.title",
+        "text.code"
+      ],
+      "patternProperties": {
+        "^text\\.[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*)*$": {
+          "$ref": "#/$defs/role"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "size": { "type": "number", "exclusiveMinimum": 0, "maximum": 96 },
+    "sizeModes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["small", "normal", "large"],
+      "properties": {
+        "small": { "$ref": "#/$defs/size" },
+        "normal": { "$ref": "#/$defs/size" },
+        "large": { "$ref": "#/$defs/size" }
+      }
+    },
+    "font": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["web", "android"],
+      "properties": {
+        "web": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9 ,\"'_.-]+$"
+        },
+        "android": { "enum": ["sans-serif", "monospace"] }
+      }
+    },
+    "lineHeight": { "type": "number", "exclusiveMinimum": 0, "maximum": 4 },
+    "spacing": { "type": "number", "minimum": 0, "maximum": 8 },
+    "width": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit"],
+      "properties": {
+        "value": { "type": "number", "exclusiveMinimum": 0, "maximum": 4096 },
+        "unit": { "enum": ["px", "rem", "em"] }
+      }
+    },
+    "color": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["web", "android"],
+      "properties": {
+        "web": { "type": "string", "pattern": "^--[a-z][a-z0-9-]*$" },
+        "android": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9]*$" }
+      }
+    },
+    "role": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "size",
+            "weight",
+            "font",
+            "lineHeight",
+            "letterSpacing",
+            "color"
+          ],
+          "properties": {
+            "size": { "enum": ["xs", "sm", "md", "lg", "xl", "2xl", "3xl"] },
+            "weight": { "enum": ["regular", "medium", "semibold"] },
+            "font": { "enum": ["system", "mono"] },
+            "lineHeight": {
+              "enum": ["tight", "compact", "normal", "relaxed", "reading"]
+            },
+            "letterSpacing": { "enum": ["default", "uppercase"] },
+            "color": {
+              "enum": [
+                "primary",
+                "secondary",
+                "tertiary",
+                "link",
+                "error",
+                "onPrimary"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias"],
+          "properties": {
+            "alias": {
+              "type": "string",
+              "pattern": "^text\\.[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*)*$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

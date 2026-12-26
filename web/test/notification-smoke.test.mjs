@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { readDesktopPreload } from "./desktop-preload-fixture.mjs";
 import test from "node:test";
 import vm from "node:vm";
 import {
@@ -10,9 +11,8 @@ import {
   subscribeDesktopSessionView,
 } from "../.test-build/runtime.js";
 
-const chrome = await readFile(new URL("../../cmd/desktop/window_chrome.go", import.meta.url), "utf8");
 const smoke = await readFile(new URL("../../cmd/desktop/notifications_smoke.go", import.meta.url), "utf8");
-const preload = chrome.match(/const desktopWindowPreload = `([^`]+)`/)?.[1];
+const preload = await readDesktopPreload();
 const observer = smoke.match(/const smokeNotificationObserverScript = `([^`]+)`/)?.[1];
 const checks = smoke.match(/func waitSmokeNotification[\s\S]*?fmt\.Sprintf\(`([^`]+)`/)?.[1];
 assert.ok(preload && observer && checks, "exercise the actual native preload, smoke observer and assertions");

@@ -8,11 +8,18 @@ BROWSER_TESTS ?= Browser
 
 DESKTOP_BUILD = sh tools/desktop-build-env.sh native
 
-.PHONY: dev web desktop server test test-tools test-web test-go test-race test-browser vet-go package auto-format branding build apk release
+.PHONY: dev web desktop server test test-tools test-web test-go test-race test-browser vet-go package auto-format branding build apk release design-tokens check-design-tokens
+
 web: branding
 	# Force dependency lifecycle scripts to use Bun as well.
 	bun run --bun --cwd web bun install --frozen-lockfile
 	bun run --bun --cwd web build
+
+design-tokens:
+	sh tools/run.sh design-tokens bun tools/generate-design-tokens.mjs
+
+check-design-tokens:
+	sh tools/run.sh design-tokens-check bun tools/generate-design-tokens.mjs --check
 
 dev: web
 	bun tools/build-asr-helper.mjs native

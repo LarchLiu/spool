@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "timestamp": "2026-12-26T08:00:00Z",
+  "samples": {
+    "zh-CN": {
+      "title": "排版合成场景",
+      "paragraph": "这是一段仅用于开发预览的合成正文。中文标点「引号」、括号（补充说明）、顿号、逗号和句号应当清晰可辨。中英混排 Spool UI、I/l/1、0123456789 与路径 src/components/LongUnbrokenComponentName.tsx 不应造成不可恢复的裁切。",
+      "heading": "标题与阅读节奏",
+      "secondary": "辅助说明：不访问真实账号、会话历史或设备偏好。",
+      "action": "本地操作",
+      "input": "未提交的多行草稿\n第二行：保留输入焦点与选区。\n第三行：文字与宽度不变时也需要重新测量。",
+      "note": "未提交的表单内容",
+      "navigation": "一个很长的会话名称：检查省略与可访问的完整内容",
+      "meeting": "合成会议：阅读纪要、说话人和时间戳",
+      "speaker": "说话人 1",
+      "task": "检查三端的文字、按钮与长名称",
+      "quote": "引用保留层级；嵌套列表不应该重复收窄阅读宽度。"
+    },
+    "en": {
+      "title": "Synthetic typography scenes",
+      "paragraph": "This paragraph is synthetic development content. Punctuation, parentheses (additional context), bold text and mixed scripts 中文・日本語 should stay readable. Compare I/l/1, 0123456789 and src/components/LongUnbrokenComponentName.tsx with a deliberately long word: AntidisestablishmentarianismWithoutAnyBreakOpportunities.",
+      "heading": "Headings and reading rhythm",
+      "secondary": "Supporting text: no real accounts, chat history or device preferences.",
+      "action": "Local action",
+      "input": "Unsubmitted multiline draft\nSecond line: preserve focus and selection.\nThird line: remeasure even when text and width are unchanged.",
+      "note": "Unsubmitted form content",
+      "navigation": "A deliberately long conversation name: truncation needs an accessible full label",
+      "meeting": "Synthetic meeting: minutes, speakers and timestamps",
+      "speaker": "Speaker 1",
+      "task": "Check text, buttons and long names across clients",
+      "quote": "A quotation retains its hierarchy; nested lists must not narrow the reading width repeatedly."
+    },
+    "ja": {
+      "title": "タイポグラフィの合成シーン",
+      "paragraph": "これは開発プレビュー専用の合成本文です。日本語の句読点、かぎ括弧「引用」、丸括弧（補足）と長い文章を確認します。日本語・中文・English の混在、I/l/1、0123456789、src/components/LongUnbrokenComponentName.tsx を読みやすく表示します。",
+      "heading": "見出しと読みやすさ",
+      "secondary": "補足説明：実際のアカウント、会話履歴、端末設定にはアクセスしません。",
+      "action": "ローカル操作",
+      "input": "未送信の複数行の下書き\n2行目：フォーカスと選択範囲を保持します。\n3行目：文字と幅が同じでも再計測します。",
+      "note": "未送信のフォーム内容",
+      "navigation": "長い会話名：省略時もアクセシブルな完全な名前を確認します",
+      "meeting": "合成会議：議事録、話者、タイムスタンプ",
+      "speaker": "話者 1",
+      "task": "各クライアントの文字、ボタン、長い名前を確認します",
+      "quote": "引用の階層を保持し、入れ子のリストで本文幅を繰り返し狭めないようにします。"
+    }
+  }
+}

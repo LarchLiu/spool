@@ -125,7 +125,9 @@ func TestPushBrowser(t *testing.T) {
 		}
 	}
 	body, _ := json.Marshal(sub)
-	setup := fmt.Sprintf(`window.pushSmokeSubscription = null;
+	setup := fmt.Sprintf(`// 探针使用英文可访问标签，不能依赖开发者的浏览器系统语言。
+Object.defineProperty(navigator, "languages", {value: ["en-US"]});
+window.pushSmokeSubscription = null;
 PushManager.prototype.getSubscription = async function() { return window.pushSmokeSubscription; };
 PushManager.prototype.subscribe = async function(options) {
   const value = %s;
@@ -257,6 +259,7 @@ PushManager.prototype.subscribe = async function(options) {
 	// 并发送确认以停止重试。通知点击仍由预加载事件触发。
 	nativeSetup := fmt.Sprintf(`
 window.spoolDesktop = true;
+window.spoolDesktopTypography = {text_size: "normal", sequence: 1};
 window.spoolNotificationTarget = {url: %q, user: %q};
 window.pushSmokeMeetingStatusRequests = 0;
 window.navigation.addEventListener("navigate", (event) => {

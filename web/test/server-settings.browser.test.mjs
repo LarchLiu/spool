@@ -50,7 +50,10 @@ test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用�
     let preferences = { auto_delegate: false, auto_send: false, parent_review: false, include_remote: false };
     page.on("pageerror", error => errors.push(error.message));
     await page.addInitScript(({ desktop, remote }) => {
-      if (desktop) window.spoolDesktop = true;
+      if (desktop) {
+        window.spoolDesktop = true;
+        window.spoolDesktopTypography = { text_size: "normal", sequence: 1 };
+      }
       if (desktop && remote) {
         window.spoolServers = {
           entries: [{ id: "remote-1", name: "办公室", local: false, status: "connected" }],

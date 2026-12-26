@@ -110,6 +110,10 @@ async function runPushBrowserSmoke(otherChat, width, owner, peer, group) {
   document
     .querySelector(".appearance-dialog [aria-label='Close settings']")
     ?.click();
+  await wait(
+    () => document.querySelector("[aria-label='Appearance and language']"),
+    "appearance control " + JSON.stringify({ languages: navigator.languages, desktop: window.spoolDesktop === true }),
+  );
   document.querySelector("[aria-label='Appearance and language']").click();
   await wait(
     () =>

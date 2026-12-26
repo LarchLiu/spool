@@ -23,6 +23,7 @@ import {
 import { MultiFileDiff } from "@pierre/diffs/react";
 import type { Components } from "react-markdown";
 import { MarkdownMessage } from "../markdown-message";
+import { cancelTypographyScroll, protectTypographyScroll } from "../typography-layout";
 import { getIntelligentUIRuntimeHost } from "../intelligent-ui/runtime-host";
 import { RenderBoundary } from "../render-boundary";
 import { PlainFileSource } from "../file-source";
@@ -465,6 +466,9 @@ export function WikiReader({
       setActiveHeading("");
       return;
     }
+    element.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6,p,pre,table").forEach((item, index) => {
+      if (!item.closest(".iui-root, .iui-block-panel")) item.dataset.anchorId = `${current?.path ?? "document"}:${index}`;
+    });
     const used = new Set<string>();
     const nextSuffix = new Map<string, number>();
     const targets = [
@@ -516,6 +520,14 @@ export function WikiReader({
     }
     rememberScroll();
   }, [current, mode, bundle?.revision?.revision_id, storageKey]);
+  useLayoutEffect(() => {
+    const container = scroll.current;
+    const element = article.current;
+    if (mode !== "read" || !container || !element) return;
+    let active = true;
+    const stop = protectTypographyScroll(container, () => false, () => active && article.current === element);
+    return () => { active = false; stop(); };
+  }, [current, mode, bundle?.revision?.revision_id]);
   useLayoutEffect(() => {
     const container = scroll.current;
     const page = readingPage.current;
@@ -583,6 +595,7 @@ export function WikiReader({
     restoredAnchor.current = { target, inset: headingInset };
     const container = scroll.current;
     if (!container) return;
+    cancelTypographyScroll(container);
     const offset =
       container.scrollTop +
       target.getBoundingClientRect().top -

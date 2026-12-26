@@ -183,6 +183,7 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 		chat.projectPlugins = map[string]*mygo.Window{}
 	}
 	chat.projectPlugins[key] = window
+	p.trackDesktopTypographyWindow(window)
 	pageCtx, cancelPage := context.WithCancel(context.Background())
 	window.OnClosed(func() {
 		cancelPage()

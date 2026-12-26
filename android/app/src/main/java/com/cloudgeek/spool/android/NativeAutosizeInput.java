@@ -11,7 +11,14 @@ final class NativeAutosizeInput extends EditText {
     Runnable selectionChanged;
     @Override protected void onSelectionChanged(int start,int end) { super.onSelectionChanged(start,end); if(selectionChanged!=null)selectionChanged.run(); }
 
-    private final float lineMultiplier;
+    private float lineMultiplier;
+    boolean typographyBound;
+
+    void bindTypographyLineHeight(float multiplier) {
+        typographyBound = true;
+        lineMultiplier = multiplier;
+        requestLayout();
+    }
     private NativeLineHeight lineSpan;
     private float spanHeight;
     private float cssHeight;

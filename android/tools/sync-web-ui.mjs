@@ -6,6 +6,8 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { labMix } from './css-lab.mjs';
+import { webPaletteBindings } from './web-palette-bindings.mjs';
+import { generateDesignTokens } from '../../tools/generate-design-tokens.mjs';
 import { hasSharedTranslation } from './shared-ui-text.mjs';
 import { VoiceMessageIcon } from '../../web/src/voice-message-icon.tsx';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -17,6 +19,8 @@ const postcss = require('postcss');
 const check = process.argv.includes('--check');
 // Text-only tasks can avoid rewriting unrelated shared icon/style assets.
 const textOnly = process.argv.includes('--text-only');
+// 完整同步复用唯一排版生成入口；纯文字任务仍保持原有 scoped 范围。
+if (!textOnly) generateDesignTokens({ root, check });
 // A text task may also add one shared icon without rewriting other assets.
 const textIcon = process.argv.find(arg => arg.startsWith('--icon='))?.slice('--icon='.length);
 const generated = [];
@@ -146,7 +150,7 @@ function palette(selector) {
   return result;
 }
 const light=palette(':root'), dark={...light,...palette(':root[data-theme="dark"]')};
-const colors={text:'--text',muted:'--muted',subtle:'--subtle',line:'--line',green:'--green',primary:'--color-primary',primaryHover:'--color-primary-hover',surface:'--surface',sidebar:'--sidebar',elevated:'--elevated',soft:'--soft',hover:'--hover',controlHover:'--control-hover',controlActive:'--control-active',selected:'--selected',input:'--input',header:'--header',atmosphere:'--atmosphere',borderStrong:'--border-strong',error:'--error-text',errorBg:'--error-bg',errorBorder:'--error-border',noticeBg:'--notice-bg',noticeText:'--notice-text',notificationCompleted:'--notification-completed',notificationFailed:'--notification-failed',notificationApproval:'--notification-approval',shadow:'--shadow',track:'--track',thumb:'--thumb'};
+const colors=webPaletteBindings;
 function argb(value) {
   let s=value.slice(1);
   if(s.length===3||s.length===4)s=[...s].map(c=>c+c).join('');

@@ -9,6 +9,7 @@ class WebPalette {
     final int green;
     final int primary;
     final int primaryHover;
+    final int onPrimary;
     final int surface;
     final int sidebar;
     final int elevated;
@@ -40,6 +41,7 @@ class WebPalette {
         green = dark ? 0xff46725a : 0xff304e3b;
         primary = dark ? 0xffca7657 : 0xffb74e2d;
         primaryHover = dark ? 0xffd78869 : 0xff963e25;
+        onPrimary = dark ? 0xffffffff : 0xffffffff;
         surface = dark ? 0xff242423 : 0xffffffff;
         sidebar = dark ? 0xff1e1e1e : 0xfff5f5f2;
         elevated = dark ? 0xff2b2b29 : 0xffffffff;

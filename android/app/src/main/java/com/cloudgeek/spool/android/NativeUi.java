@@ -158,6 +158,10 @@ final class NativeUi extends WebPalette {
     }
 
     void typography(TextView view, int size, int color, int weight) {
+        typography(view, (float) size, color, weight);
+    }
+
+    void typography(TextView view, float size, int color, int weight) {
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
         view.setTextColor(color);
         view.setTextLocale(java.util.Locale.forLanguageTag(locale));
@@ -178,6 +182,18 @@ final class NativeUi extends WebPalette {
             text.fallback = cjkFonts == null ? NativeCjkFallback.system() : cjkFonts;
             if (NativeCjkFallback.containsCjk(text.getText())) text.refreshFallback();
         }
+    }
+
+    /** 显式启用的角色绑定，P2 仅在隔离的排版候选场景中使用。 */
+    void applyTypography(TextView view, String role, NativeTypographyRuntime runtime, int availableWidthPx) {
+        NativeTypography.TextStyle style = NativeTypography.resolve(role, runtime.textSize(),
+                availableWidthPx <= dp(NativeTypography.NARROW_EDITOR_MAX_WIDTH), null);
+        typography(view, style.fontSizeSp, NativeTypography.color(this, style.colorRole), style.fontWeight);
+        if (style.fontFamily.equals("monospace")) view.setTypeface(android.graphics.Typeface.create("monospace", android.graphics.Typeface.NORMAL));
+        view.setLetterSpacing(style.letterSpacingEm);
+        if (view instanceof NativeAutosizeInput) ((NativeAutosizeInput) view).bindTypographyLineHeight(style.lineHeight);
+        else lineHeight(view, style.lineHeight);
+        view.requestLayout(); view.invalidate();
     }
 
     void normalFallbackLineSpacing(TextView view) {
@@ -869,8 +885,10 @@ final class NativeUi extends WebPalette {
             setPadding(horizontal, floating ? dp(10) : 0, horizontal, dp(floating || phone ? 10 : 12));
             if (phoneLayout == null || phoneLayout != phone) {
                 phoneLayout = phone;
-                input.setTextSize(TypedValue.COMPLEX_UNIT_SP, phone ? 16 : 14);
-                lineHeight(input, 1.6f);
+                if (!input.typographyBound) {
+                    input.setTextSize(TypedValue.COMPLEX_UNIT_SP, phone ? 16 : 14);
+                    lineHeight(input, 1.6f);
+                }
                 input.setPadding(dp(phone ? 15 : 19), dp(phone ? 14 : 17), dp(phone ? 15 : 19), dp(8));
             }
             LinearLayout.LayoutParams boxParams = (LinearLayout.LayoutParams) box.getLayoutParams();

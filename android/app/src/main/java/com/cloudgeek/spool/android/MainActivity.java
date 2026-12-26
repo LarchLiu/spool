@@ -167,6 +167,9 @@ public final class MainActivity extends Activity {
     private NativeDevicePairingDialog devicePairingDialog;
     private static final int SCAN_PAIRING = 49371;
     private NativeUi ui;
+    private NativeTypographyPreferences typographyPreferences;
+    private NativeTypographyPreferences.Subscription typographySubscription;
+    private final NativeTypographyRuntime typographyRuntime = new NativeTypographyRuntime();
     private FrameLayout root, drawer;
     private LinearLayout historyContent;
     private NativeKeyedViews transcriptViews;
@@ -698,6 +701,9 @@ public final class MainActivity extends Activity {
         appUpdates = new NativeAppUpdate(this, this::bindAppUpdates);
         theme = getPreferences(MODE_PRIVATE).getString("theme", "system");
         language = getPreferences(MODE_PRIVATE).getString("language", "system");
+        typographyPreferences = NativeTypographyPreferences.get(this);
+        typographySubscription = typographyPreferences.subscribe(ignored -> refreshTypographySnapshot());
+        refreshTypographySnapshot();
         origin = getPreferences(MODE_PRIVATE).getString("serverOrigin", "");
         connectionMode = ConnectionMode.restore(getPreferences(MODE_PRIVATE).getString("connectionMode", ""), origin);
         connectionPlan = ConnectionPlan.restore(getPreferences(MODE_PRIVATE).getString("directOrigin", null),
@@ -1186,6 +1192,8 @@ public final class MainActivity extends Activity {
         });
         setTheme(dark ? R.style.SpoolDarkTheme : R.style.SpoolTheme);
         root = NativeWindow.content(this, ui);
+        root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> refreshTypographySnapshot());
+        refreshTypographySnapshot();
         composer = null;
         composerView = null;
         modelMenu = null;
@@ -3647,6 +3655,15 @@ public final class MainActivity extends Activity {
                 runtime.candidate = null; runtime.selecting = false; runtime.health.clear(); runtime.states.clear();
             }
         }
+    }
+
+    /** P2 仅跟踪本地度量，正式 View 迁移留到 P3；字号事件绝不调用 render()。 */
+    private void refreshTypographySnapshot() {
+        if (typographyPreferences == null) return;
+        int width = root != null && root.getWidth() > 0 ? root.getWidth() : getWindow().getDecorView().getWidth();
+        if (width == 0) width = Math.round(getResources().getConfiguration().screenWidthDp * getResources().getDisplayMetrics().density);
+        typographyRuntime.refresh(typographyPreferences.snapshot(), getResources().getConfiguration(),
+                getResources().getDisplayMetrics(), width, locale());
     }
 
     private void saveLocalPreferences() {
@@ -10467,6 +10484,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
+        refreshTypographySnapshot();
         render();
     }
 
@@ -10503,6 +10521,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (typographyPreferences != null) typographyPreferences.refresh();
+        refreshTypographySnapshot();
         refreshPushSettings();
     }
 
@@ -10580,6 +10600,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (typographySubscription != null) typographySubscription.close();
         if (ui != null) ui.intelligentUI.reset();
         suspendAgentConfigDirectory();
         suspendPermissionReads();

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readDesktopPreload } from "./desktop-preload-fixture.mjs";
 import test from "node:test";
 import vm from "node:vm";
 import { createElement } from "react";
@@ -49,8 +49,7 @@ test("render diagnostics are native-only bounded hints without exception message
 });
 
 test("native connection recovery crosses the preload bridge without changing the selected server", async () => {
-  const source = await readFile(new URL("../../cmd/desktop/window_chrome.go", import.meta.url), "utf8");
-  const script = source.match(/const desktopWindowPreload = `([\s\S]*?)`/)[1];
+  const script = await readDesktopPreload();
   const callbacks = new Map(), listeners = new Map(), navigations = [];
   const surface = {
     spoolDesktop: true,
@@ -255,8 +254,7 @@ test("download cancellation retries are independent and release listeners on ack
 });
 
 test("native downloads cross the preload bridge, validate results and unsubscribe", async () => {
-  const source = await readFile(new URL("../../cmd/desktop/window_chrome.go", import.meta.url), "utf8");
-  const preload = source.match(/const desktopWindowPreload = `([\s\S]*?)`/)[1];
+  const preload = await readDesktopPreload();
   const listeners = new Map();
   const surface = Object.assign(new EventTarget(), {
     mygo: { platform: "linux", on: (name, listener) => listeners.set(name, listener) },

@@ -3,7 +3,12 @@ package com.cloudgeek.spool.android;
 import android.app.Activity;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Layout;
+import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.EditText;
@@ -42,6 +47,16 @@ public final class NativeVisualProbeActivity extends Activity {
     private NativeSidebar sidebarProbe;
     private NativeQueuedMessages queueProbe;
     private final JSONArray queueMoves = new JSONArray();
+    private JSONObject typographyFixture;
+    private String typographyCase;
+    private String typographyError;
+    private NativeMarkwonHistory typographyHistory;
+    private NativeIUIRenderer typographyIUI;
+    private int typographyIUIEvents;
+    private NativeTypographyPreferences typographyPreferences;
+    private NativeTypographyPreferences.Subscription typographySubscription;
+    private NativeTypographyRuntime typographyRuntime;
+    private NativeTypographySession typographySession;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -52,7 +67,8 @@ public final class NativeVisualProbeActivity extends Activity {
         root = NativeWindow.content(this, ui);
         screen = getIntent().getStringExtra("screen"); if (screen == null) screen = "login";
         try {
-            if (screen.equals("markdown")) markdown();
+            if (screen.equals("typography")) typography();
+            else if (screen.equals("markdown")) markdown();
             else if (screen.equals("messages")) messages();
             else if (screen.equals("workspace")) workspace();
             else if (screen.equals("source")) source();
@@ -61,7 +77,10 @@ public final class NativeVisualProbeActivity extends Activity {
             else if (screen.equals("sidebar")) sidebar();
             else if (screen.equals("queue")) queue();
             else login();
-        } catch (Exception error) { root.addView(ui.text(error.getClass().getSimpleName() + ": " + error.getMessage(), 14, ui.error)); }
+        } catch (Exception error) {
+            if (screen.equals("typography")) typographyError = error.toString();
+            root.addView(ui.text(error.getClass().getSimpleName() + ": " + error.getMessage(), 14, ui.error));
+        }
         setContentView(root); root.requestApplyInsets();
         root.getViewTreeObserver().addOnGlobalLayoutListener(this::report);
         root.post(this::report);
@@ -114,7 +133,174 @@ public final class NativeVisualProbeActivity extends Activity {
         measured.put("scroll", scroll); measured.put("page", page); return page;
     }
 
+    /** 默认保留 P0 基线；显式候选场景只使用内存偏好，不接触设备偏好或运行时 guest。 */
+    private void typography() throws Exception {
+        if (getIntent().getBooleanExtra("typography_candidate", false)) {
+            typographyRuntime = new NativeTypographyRuntime();
+            typographyPreferences = new NativeTypographyPreferences(new NativeTypographyPreferences.Storage() {
+                private String value = NativeTypography.DEFAULT_TEXT_SIZE;
+                public String read() { return value; }
+                public boolean save(String next) { value = next; return true; }
+            });
+            typographySession = new NativeTypographySession(root, ui, typographyRuntime);
+            typographySubscription = typographyPreferences.subscribe(typographySession::refresh);
+            typographyPreferences.update(getIntent().getStringExtra("text_size") == null ? "normal" : getIntent().getStringExtra("text_size"));
+        }
+        typographyFixture = new JSONObject(asset("typography-fixtures.json"));
+        if (typographyFixture.getInt("version") != 1 || typographyFixture.getString("timestamp").isEmpty())
+            throw new IllegalArgumentException("Unsupported synthetic typography fixture");
+        JSONObject sample = typographyFixture.getJSONObject("samples").getJSONObject(ui.locale);
+        typographyCase = getIntent().getStringExtra("case");
+        if (typographyCase == null) typographyCase = "components";
+        if (!java.util.List.of("components", "markwon", "iui").contains(typographyCase))
+            throw new IllegalArgumentException("Unknown typography case");
+
+        LinearLayout page = ui.workspace();
+        NativeUi.Header header = ui.new Header(sample.getString("navigation"), sample.getString("title"), () -> {}, () -> {}, () -> {});
+        page.addView(header); page.addView(ui.divider());
+        measured.put("header", header); measured.put("navigation", header.title);
+        if (typographySession != null) {
+            LinearLayout choices = ui.row();
+            for (String mode : NativeTypography.modes()) {
+                View choice = ui.button(mode, false, () -> selectTypography(mode));
+                choice.setContentDescription("Development text size: " + mode);
+                choices.addView(choice); measured.put("text-size-" + mode, choice);
+            }
+            choices.addView(ui.button("Reset", false, this::restoreTypography));
+            page.addView(choices);
+        }
+        if (typographyCase.equals("markwon")) {
+            // 复用 NativeMarkwonHistoryTest 的生产 Recycler/Markwon API，不用 NativeMarkdown.view() 代替。
+            typographyHistory = new NativeMarkwonHistory(ui, new NativeHistoryScroll.State(), ignored -> {});
+            page.addView(typographyHistory, new LinearLayout.LayoutParams(-1, 0, 1));
+            measured.put("markwon", typographyHistory);
+            typographyHistory.begin(); typographyHistory.markdown("typography", typographyMarkdown(sample)); typographyHistory.end();
+        } else {
+            ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true);
+            LinearLayout body = ui.padded(18, 25);
+            scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
+            page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1)); measured.put("scroll", scroll);
+            if (typographyCase.equals("iui")) {
+                // 候选场景的编辑保留本地待确认状态，不连接 guest 或服务器，也不模拟重放。
+                typographyIUI = new NativeIUIRenderer(ui, (handler, values) -> typographySession == null ? 0 : ++typographyIUIEvents);
+                JSONObject localHandler = new JSONObject().put("__iui_handler__", "typography-local");
+                JSONObject tree = iuiNode("Stack", new JSONObject(),
+                        iuiNode("Card", new JSONObject().put("title", sample.getString("title")).put("subtitle", sample.getString("secondary")),
+                                iuiNode("Text", new JSONObject(), sample.getString("paragraph")),
+                                iuiNode("Input", new JSONObject().put("label", sample.getString("heading")).put("value", sample.getString("note")).put("onChange", localHandler)),
+                                iuiNode("Textarea", new JSONObject().put("label", sample.getString("title")).put("value", sample.getString("input")).put("rows", 3).put("onChange", localHandler)),
+                                iuiNode("Button", new JSONObject().put("onClick", localHandler), sample.getString("action"))),
+                        iuiNode("Card", new JSONObject().put("title", sample.getString("meeting")).put("subtitle", typographyFixture.getString("timestamp")),
+                                iuiNode("Text", new JSONObject(), sample.getString("speaker")),
+                                iuiNode("Text", new JSONObject(), sample.getString("quote"))),
+                        iuiNode("Card", new JSONObject().put("title", sample.getString("task")),
+                                iuiNode("Text", new JSONObject(), sample.getString("note"))));
+                if (!typographyIUI.handle(new JSONObject().put("type", "render").put("tree", tree).put("stateVersion", 1).put("ackSeq", 0)))
+                    throw new IllegalStateException("Synthetic IUI tree was not rendered");
+                body.addView(typographyIUI, new LinearLayout.LayoutParams(-1, -2)); measured.put("iui", typographyIUI);
+                if (typographySession != null) bindTypographyInputs(typographyIUI, "iui");
+            } else {
+                TextView title = ui.bold(sample.getString("title"), 22); body.addView(title); measured.put("title", title);
+                body.addView(ui.bold(sample.getString("heading"), 18));
+                TextView paragraph = ui.text(sample.getString("paragraph"), 14, ui.text); ui.lineHeight(paragraph, 1.85f);
+                body.addView(paragraph); measured.put("paragraph", paragraph);
+                body.addView(ui.text(sample.getString("secondary"), 12, ui.muted));
+                body.addView(ui.text(typographyFixture.getString("timestamp"), 11, ui.muted));
+                TextView navigation = ui.text(sample.getString("navigation"), 14, ui.text);
+                navigation.setSingleLine(true); navigation.setEllipsize(TextUtils.TruncateAt.END);
+                navigation.setContentDescription(sample.getString("navigation")); body.addView(navigation); measured.put("ellipsis", navigation);
+                View action = ui.button(sample.getString("action"), true, () -> {}); body.addView(action); measured.put("action", action);
+                long timestamp = java.time.Instant.parse(typographyFixture.getString("timestamp")).getEpochSecond();
+                View user = new NativeUserRow(ui, null, sample.getString("paragraph"), timestamp, null, ignored -> {});
+                body.addView(user, new LinearLayout.LayoutParams(-1, -2)); measured.put("user", user);
+                body.addView(ui.bold(sample.getString("meeting"), 16));
+                body.addView(ui.text(sample.getString("speaker"), 12, ui.muted));
+                body.addView(ui.text(sample.getString("task"), 14, ui.text));
+                if (typographySession != null) {
+                    typographySession.bind("title", title, "text.title", false);
+                    typographySession.bind("paragraph", paragraph, "text.body", true);
+                    // 使用有界的合成阅读夹具验证可见区域按需更新和稳定段落 ID。
+                    for (int i = 0; i < 12; i++) {
+                        TextView reading = ui.text(sample.getString("paragraph"), 14, ui.text);
+                        ui.lineHeight(reading, 1.85f); body.addView(reading);
+                        String id = "reading-" + i;
+                        measured.put(id, reading); typographySession.bind(id, reading, "text.body", true);
+                    }
+                    typographySession.protectReading(scroll);
+                }
+                measured.put("components", body);
+            }
+        }
+        // Composer 使用真实生产 NativeAutosizeInput，不主动打开输入法或提交草稿。
+        NativeUi.Composer composer = ui.new Composer(sample.getString("input"), () -> {}, () -> {}, () -> {}, () -> {});
+        composer.input.setText(sample.getString("input")); composer.input.setSelection(0);
+        page.addView(composer); measured.put("composer", composer); measured.put("input", composer.input);
+        root.addView(page, new FrameLayout.LayoutParams(-1, -1)); measured.put("page", page);
+        if (typographySession != null) {
+            typographySession.bind("input", composer.input, "text.input", false);
+            selectTypography(typographyPreferences.snapshot().textSize);
+            typographySession.refresh(typographyPreferences.snapshot());
+        }
+    }
+
+    NativeTypographyPreferences.Update selectTypography(String value) {
+        if (typographyPreferences == null) throw new IllegalStateException("Candidate scene required");
+        NativeTypographyPreferences.Update result = typographyPreferences.update(value);
+        for (String mode : NativeTypography.modes()) {
+            View choice = measured.get("text-size-" + mode);
+            if (choice != null) choice.setSelected(mode.equals(typographyPreferences.snapshot().textSize));
+        }
+        return result;
+    }
+
+    NativeTypographyPreferences.Update restoreTypography() {
+        return selectTypography(NativeTypography.DEFAULT_TEXT_SIZE);
+    }
+
+    View typographyView(String id) { return measured.get(id); }
+
+    private void bindTypographyInputs(View view, String id) {
+        if (view instanceof EditText) {
+            typographySession.bind(id, (TextView) view, "text.input", false); measured.put(id, view);
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) bindTypographyInputs(group.getChildAt(i), id + "." + i);
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (typographySession != null) typographySession.refresh(typographyPreferences.refresh());
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (typographySession != null && event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) typographySession.userMoved();
+        return super.dispatchTouchEvent(event);
+    }
+
+    private JSONObject iuiNode(String type, JSONObject props, Object... children) throws Exception {
+        JSONArray list = new JSONArray(); for (Object child : children) list.put(child);
+        return new JSONObject().put("type", type).put("props", props).put("children", list);
+    }
+
+    private String typographyMarkdown(JSONObject sample) throws Exception {
+        StringBuilder source = new StringBuilder("# ").append(sample.getString("title")).append("\n\n");
+        source.append(sample.getString("paragraph")).append("\n\n");
+        for (int level = 1; level <= 6; level++) source.append("#".repeat(level)).append(" ").append(sample.getString("heading")).append("\n\n");
+        source.append("**").append(sample.getString("task")).append("** `").append(sample.getString("speaker")).append("`\n\n")
+                .append("- ").append(sample.getString("task")).append("\n  - ").append(sample.getString("note"))
+                .append("\n    - ").append(sample.getString("navigation")).append("\n\n> ").append(sample.getString("quote")).append("\n\n")
+                .append("| ").append(sample.getString("heading")).append(" | ").append(sample.getString("action")).append(" | ").append(sample.getString("speaker"))
+                .append(" |\n| --- | --- | --- |\n| ").append(sample.getString("paragraph")).append(" | ").append(sample.getString("navigation"))
+                .append(" | ").append(sample.getString("secondary")).append(" |\n\n- [ ] ").append(sample.getString("task"))
+                .append("\n\n```text\n").append(sample.getString("input")).append("\n```\n\n[").append(sample.getString("action"))
+                .append("](https://example.invalid/typography)\n\n").append(sample.getString("paragraph"));
+        return source.toString();
+    }
+
     private void markdown() throws Exception {
+        // 仅用于旧 NativeMarkdown 基线，不能代表生产默认的 Markwon 渲染器。
         JSONArray cases = fixture().getJSONArray("markdownCases");
         LinearLayout page = scrollPage();
         String selected = getIntent().getStringExtra("case");
@@ -307,13 +493,93 @@ public final class NativeVisualProbeActivity extends Activity {
         return new JSONObject().put("x", position[0]).put("y", position[1]).put("width", view.getWidth()).put("height", view.getHeight());
     }
 
-    private JSONObject snapshot() throws Exception {
+    private JSONObject textMetrics(TextView view) throws Exception {
+        Layout layout = view.getLayout();
+        float pixels = view.getTextSize();
+        float sp = Build.VERSION.SDK_INT >= 34
+                ? TypedValue.deriveDimension(TypedValue.COMPLEX_UNIT_SP, pixels, getResources().getDisplayMetrics())
+                : pixels / getResources().getDisplayMetrics().scaledDensity;
+        JSONObject box = bounds(view);
+        JSONObject result = new JSONObject().put("bounds", box).put("type", view.getClass().getSimpleName())
+                .put("text", view.getText().toString()).put("textLength", view.length())
+                .put("contentDescription", String.valueOf(view.getContentDescription()))
+                .put("fontSizePx", pixels).put("fontSizeSp", sp).put("lineHeightPx", view.getLineHeight())
+                .put("availableWidthPx", view.getWidth() - view.getCompoundPaddingLeft() - view.getCompoundPaddingRight())
+                .put("includeFontPadding", view.getIncludeFontPadding()).put("layoutReady", layout != null).put("enabled", view.isEnabled())
+                .put("scrollX", view.getScrollX()).put("scrollY", view.getScrollY());
+        JSONArray lines = new JSONArray();
+        if (layout != null) {
+            result.put("layoutHeightPx", layout.getHeight());
+            for (int line = 0; line < layout.getLineCount(); line++) lines.put(new JSONObject()
+                    .put("baseline", layout.getLineBaseline(line))
+                    .put("screenBaselineY", box.getInt("y") + view.getTotalPaddingTop() - view.getScrollY() + layout.getLineBaseline(line))
+                    .put("start", layout.getLineStart(line)).put("end", layout.getLineEnd(line)).put("width", layout.getLineWidth(line))
+                    .put("top", layout.getLineTop(line)).put("bottom", layout.getLineBottom(line))
+                    .put("height", layout.getLineBottom(line) - layout.getLineTop(line))
+                    .put("ellipsisStart", layout.getEllipsisStart(line)).put("ellipsisCount", layout.getEllipsisCount(line)));
+        }
+        if (view instanceof EditText) result.put("selectionStart", view.getSelectionStart()).put("selectionEnd", view.getSelectionEnd()).put("focused", view.hasFocus());
+        // Markwon 标题和行内代码可通过 span 改变度量，不能只报告 TextView 的基础字号。
+        JSONArray runs = new JSONArray();
+        if (view.getText() instanceof android.text.Spanned) {
+            android.text.Spanned text = (android.text.Spanned) view.getText();
+            for (int start = 0; start < text.length();) {
+                int end = text.nextSpanTransition(start, text.length(), android.text.style.MetricAffectingSpan.class);
+                android.text.TextPaint paint = new android.text.TextPaint(view.getPaint());
+                for (android.text.style.MetricAffectingSpan span : text.getSpans(start, end, android.text.style.MetricAffectingSpan.class)) span.updateMeasureState(paint);
+                runs.put(new JSONObject().put("start", start).put("end", end).put("fontSizePx", paint.getTextSize())); start = end;
+            }
+        }
+        return result.put("lines", lines).put("metricRuns", runs);
+    }
+
+    private void textMetrics(View view, String path, JSONObject result) throws Exception {
+        if (view.getVisibility() != View.VISIBLE) return;
+        if (view instanceof TextView) result.put(path, textMetrics((TextView) view));
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) textMetrics(group.getChildAt(i), path + "/" + i, result);
+        }
+    }
+
+    JSONObject snapshot() throws Exception {
             JSONObject boxes = new JSONObject(); for (Map.Entry<String, View> entry : measured.entrySet()) boxes.put(entry.getKey(), bounds(entry.getValue()));
             WindowInsets insets = root.getRootWindowInsets();
             JSONObject data = new JSONObject().put("screen", screen).put("locale", ui.locale).put("dark", ui.dark).put("api", Build.VERSION.SDK_INT)
                     .put("density", getResources().getDisplayMetrics().density).put("scaledDensity", getResources().getDisplayMetrics().scaledDensity)
                     .put("root", bounds(root)).put("paddingTop", root.getPaddingTop()).put("paddingBottom", root.getPaddingBottom()).put("boxes", boxes);
             if (Build.VERSION.SDK_INT >= 30 && insets != null) data.put("imeVisible", insets.isVisible(WindowInsets.Type.ime()));
+            if (screen.equals("markdown")) data.put("markdownRenderer", "native-markdown-legacy").put("productionDefault", false);
+            if (screen.equals("typography")) {
+                JSONObject texts = new JSONObject(); textMetrics(root, "root", texts);
+                boolean ready = typographyError == null && typographyFixture != null && texts.length() > 0 && root.getWidth() > 0;
+                for (java.util.Iterator<String> keys = texts.keys(); keys.hasNext();) {
+                    JSONObject text = texts.getJSONObject(keys.next());
+                    if (text.getInt("textLength") > 0 && (!text.getBoolean("layoutReady") || text.getJSONArray("lines").length() == 0)) ready = false;
+                }
+                JSONObject typography = new JSONObject().put("case", typographyCase).put("baseline", typographySession == null ? "current-native" : "candidate-local-bindings")
+                        .put("measurementScope", typographySession == null ? "mounted-text-views" : "registered-visible-views");
+                if (typographySession != null) {
+                    NativeTypographySession.Measured input = typographySession.measured("input");
+                    typography.put("textSize", typographyRuntime.textSize()).put("typographyRevision", typographyRuntime.revision())
+                            .put("applications", typographySession.applications).put("measurements", typographySession.measurements)
+                            .put("rejectedMeasurements", typographySession.rejectedMeasurements).put("anchorRestores", typographySession.anchorRestores)
+                            .put("iuiEvents", typographyIUIEvents);
+                    if (input != null) typography.put("inputMeasurement", new JSONObject().put("height", input.height).put("lines", input.lines));
+                }
+                if (typographyHistory != null) {
+                    JSONObject metrics = typographyHistory.metrics(); typography.put("markwon", metrics);
+                    ready &= typographyHistory.pending() == 0 && metrics.getInt("parseErrors") == 0 && metrics.getInt("blocks") > 0
+                            && !typographyHistory.hasPendingAdapterUpdates() && typographyHistory.getChildCount() > 0;
+                    if (metrics.getInt("parseErrors") > 0) typography.put("error", "Production Markwon could not parse the synthetic fixture");
+                    data.put("markdownRenderer", "markwon-recycler").put("productionDefault", true);
+                }
+                if (typographyError != null) typography.put("error", typographyError);
+                if (typographyFixture != null) data.put("fixture", new JSONObject().put("version", typographyFixture.getInt("version"))
+                        .put("timestamp", typographyFixture.getString("timestamp")));
+                data.put("fontScale", getResources().getConfiguration().fontScale)
+                        .put("textViews", texts).put("typography", typography.put("ready", ready));
+            }
             if (source != null) {
                 android.text.Spanned text = (android.text.Spanned) source.getText();
                 int colors = text.getSpans(0, text.length(), android.text.style.ForegroundColorSpan.class).length;
@@ -378,6 +644,7 @@ public final class NativeVisualProbeActivity extends Activity {
             }
             if (!destroyed && source != null && syntaxError == null && ((android.text.Spanned) source.getText()).getSpans(0, source.length(), android.text.style.ForegroundColorSpan.class).length == 0)
                 root.postDelayed(this::report, 150);
+            if (!destroyed && typographyHistory != null && typographyHistory.pending() > 0) root.postDelayed(this::report, 150);
             if (!destroyed && pdfBrowser != null) root.postDelayed(this::report, 150);
             if (!destroyed && sidebarProbe != null) root.postDelayed(this::report, 150);
             if (!destroyed && queueProbe != null) root.postDelayed(this::report, 50);
@@ -424,10 +691,14 @@ public final class NativeVisualProbeActivity extends Activity {
 
     @Override protected void onDestroy() {
         destroyed = true;
+        if (typographySubscription != null) typographySubscription.close();
+        if (typographySession != null) typographySession.close();
         if (settings != null) settings.dismiss(); if (avatars != null) avatars.clear();
         if (syntax != null) syntax.close(); if (codeWorker != null) codeWorker.shutdown();
         if (pdfBrowser != null) pdfBrowser.deactivate(); if (pdfWorker != null) pdfWorker.shutdown();
         if (panelBrowser != null) panelBrowser.deactivate();
+        if (typographyHistory != null) typographyHistory.dispose();
+        if (typographyIUI != null) typographyIUI.close();
         if (ui != null) ui.dismissMenus(); super.onDestroy();
     }
 }

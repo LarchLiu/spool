@@ -313,6 +313,7 @@ func (p *panel) loadSettingsView() error {
 	}
 	p.settingsView = view
 	page := view.Page()
+	p.trackDesktopTypographyPage(page)
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
 		if failure, ok := desktopRenderErrorNavigation(p.settingsURL(), e.URL); ok {
 			e.PreventDefault()
@@ -379,16 +380,7 @@ func settingsUI[T any](ctx context.Context, p *panel, fn func() (T, error)) (T, 
 			reply <- result{err: err}
 			return
 		}
-		caller := mygo.CallerPage(ctx)
-		var current *mygo.Page
-		if p.settingsView != nil {
-			current = p.settingsView.Page()
-		}
-		address := ""
-		if !p.quitting && !p.settingsFailed && caller != nil && caller == current {
-			address = caller.URL()
-		}
-		value, err := settingsUIRequest(ctx, p, caller, current, address, fn)
+		value, err := settingsPageUIRequest(ctx, p, fn)
 		reply <- result{value, err}
 	})
 	select {
@@ -397,6 +389,20 @@ func settingsUI[T any](ctx context.Context, p *panel, fn func() (T, error)) (T, 
 	case <-ctx.Done():
 		return zero, ctx.Err()
 	}
+}
+
+// 在 UI 线程解析页面身份，排队的字号操作同样重新核对。
+func settingsPageUIRequest[T any](ctx context.Context, p *panel, fn func() (T, error)) (T, error) {
+	caller := mygo.CallerPage(ctx)
+	var current *mygo.Page
+	if p != nil && p.settingsView != nil {
+		current = p.settingsView.Page()
+	}
+	address := ""
+	if p != nil && !p.quitting && !p.settingsFailed && caller != nil && caller == current {
+		address = caller.URL()
+	}
+	return settingsUIRequest(ctx, p, caller, current, address, fn)
 }
 
 // 在 UI 线程执行设置操作前立即核对请求状态和私有页面。

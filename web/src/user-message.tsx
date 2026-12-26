@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import type { Translator } from "./i18n";
 import { MarkdownMessage } from "./markdown-message.js";
 import { userMessageMarkdown } from "./user-markdown.js";
+import { subscribeTypographyMeasurements } from "./typography-layout";
 
 export function hasUserMessage(text: string, files: readonly unknown[]) {
   return !!text.trim() || files.length > 0;
@@ -21,7 +22,11 @@ export function observeUserMessageOverflow(
   observer.observe(content);
   // The clipped viewport stays the same height when its Markdown grows.
   if (content.firstElementChild) observer.observe(content.firstElementChild);
-  return () => observer.disconnect();
+  const stopTypography = subscribeTypographyMeasurements(measure);
+  return () => {
+    stopTypography();
+    observer.disconnect();
+  };
 }
 
 export function UserMessage({ text, t }: { text: string; t: Translator }) {

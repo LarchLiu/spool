@@ -101,6 +101,7 @@ window.mygo?.on("spool:remote-desktop-server", name => {
 		Page:            pageOptions,
 	})
 	chat.remoteDesktop = window
+	p.trackDesktopTypographyWindow(window)
 	window.OnClosed(func() {
 		if chat.remoteDesktop != window {
 			return

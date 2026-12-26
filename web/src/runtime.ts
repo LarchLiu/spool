@@ -4,6 +4,19 @@ import {
   type UIPreferences,
 } from "./preferences.js";
 import { appBasePath } from "./app-path.js";
+import { parseTextSize, type TextSize } from "./generated/typography.js";
+
+export type DesktopTypography = Readonly<{ text_size: TextSize; sequence: number }>;
+export function desktopTypography(surface: unknown = globalThis): DesktopTypography | undefined {
+  if (!isDesktopChat(surface) || !("spoolDesktopTypography" in surface)) return;
+  const value = surface.spoolDesktopTypography;
+  if (typeof value !== "object" || !value || !("sequence" in value) ||
+      typeof value.sequence !== "number" || !Number.isSafeInteger(value.sequence) || value.sequence < 0) return;
+  return { text_size: parseTextSize("text_size" in value ? value.text_size : undefined), sequence: value.sequence };
+}
+export function subscribeDesktopTypography(listener: () => void, surface: unknown = globalThis): () => void {
+  return subscribeDesktopEvent("spool:typography-changed", listener, surface);
+}
 
 // A presentation-only hint injected by the desktop's page preload. It must
 // never be used for authentication or to grant API/native privileges.

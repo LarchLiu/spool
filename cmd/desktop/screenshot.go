@@ -387,7 +387,7 @@ func (p *panel) prepareScreenshotSelection(ctx context.Context, displays []scree
 			Title: "Spool Screenshot", X: bounds.X, Y: bounds.Y, Width: bounds.Width, Height: bounds.Height,
 			Hidden: true, Frameless: true, Panel: !picked, AlwaysOnTop: true, DisableResize: true, DisableMove: true,
 			DisableShadow: true, DisableMinimize: true, DisableMaximize: true, SkipTaskbar: true,
-			Page: mygo.PageOptions{PreloadScript: "Object.defineProperty(window, 'spoolScreenshot', {value:" + string(payload) + "});", DevTools: mygo.DevToolsDisabled},
+			Page: mygo.PageOptions{PreloadScript: desktopScreenshotPreload + "Object.defineProperty(window, 'spoolScreenshot', {value:" + string(payload) + "});", DevTools: mygo.DevToolsDisabled},
 		})
 		if !picked {
 			screencapture.ConfigureOverlay(window.NativeHandle())
@@ -400,6 +400,7 @@ func (p *panel) prepareScreenshotSelection(ctx context.Context, displays []scree
 		window.SetMovable(false)
 		p.screenshotWindows = append(p.screenshotWindows, window)
 		editor.pages[window.Page()] = &screenshotExport{bounds: bounds, ready: make(chan struct{})}
+		p.trackDesktopTypographyWindow(window)
 		window.OnClosed(func() { finish(screenshotChoice{Cancel: true}) })
 		window.Page().SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
 		window.Page().OnWillNavigate(func(event *mygo.NavigateEvent) {

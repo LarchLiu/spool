@@ -3,6 +3,7 @@ import { translator } from "./i18n";
 import { resolveLanguage } from "./preferences";
 import { desktopLocale } from "./runtime";
 import { RenderBoundary } from "./render-boundary";
+import { TypographyReady } from "./typography";
 
 function ApplicationError({ onRetry }: { onRetry: () => void }) {
   // Do not depend on the failed application's hooks or API to render recovery.
@@ -35,7 +36,7 @@ export function ApplicationBoundary({ children }: { children: ReactNode }) {
         <ApplicationError onRetry={() => setRevision((value) => value + 1)} />
       }
     >
-      {children}
+      <TypographyReady>{children}</TypographyReady>
     </RenderBoundary>
   );
 }

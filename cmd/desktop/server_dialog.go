@@ -105,6 +105,7 @@ window.mygo.on("spool:server-dialog-visible", value => {
 		return
 	}
 	p.serverDialog = dialog
+	p.trackDesktopTypographyPage(dialog.Page())
 	p.serverDialogFailed = false
 	fail := func(err error) {
 		if p.serverDialog != dialog || p.quitting {

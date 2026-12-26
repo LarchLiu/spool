@@ -171,6 +171,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 			p.chatView = view
 		}
 		page := view.Page()
+		p.trackDesktopTypographyPage(page)
 		state.downloads = observeDesktopDownloads(page)
 		// Keep microphone grants separate from MyGo's native bridge trust. Read
 		// the chat and committed document at request time: cached views can be

@@ -1,0 +1,140 @@
+/* 由 tools/generate-design-tokens.mjs 生成，请修改 ui/design-tokens.json，不要手工编辑。 */
+/* 只定义变量，不改变根字号、zoom、字体或任何生产组件样式。 */
+:where([data-text-size]) {
+  --typography-size-xs: 0.75rem;
+  --typography-size-sm: 0.8125rem;
+  --typography-size-md: 0.875rem;
+  --typography-size-lg: 0.9375rem;
+  --typography-size-xl: 1.125rem;
+  --typography-size-2xl: 1.375rem;
+  --typography-size-3xl: 1.625rem;
+  --typography-font-mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --typography-font-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --typography-weight-medium: 500;
+  --typography-weight-regular: 400;
+  --typography-weight-semibold: 600;
+  --typography-line-height-compact: 1.4;
+  --typography-line-height-normal: 1.5;
+  --typography-line-height-reading: 1.75;
+  --typography-line-height-relaxed: 1.65;
+  --typography-line-height-tight: 1.25;
+  --typography-letter-spacing-default: 0em;
+  --typography-letter-spacing-uppercase: 0.04em;
+  --typography-spacing-heading-after: 0.55em;
+  --typography-spacing-heading-before: 1.2em;
+  --typography-spacing-list-item: 0.25em;
+  --typography-spacing-paragraph: 0.9em;
+  --typography-content-max-width: 900px;
+  --typography-document-max-width: 900px;
+  --typography-reading-max-width: 48em;
+  --typography-wide-content-max-width: 900px;
+  --typography-color-error: var(--error-text);
+  --typography-color-link: var(--color-primary);
+  --typography-color-on-primary: var(--color-on-primary);
+  --typography-color-primary: var(--text);
+  --typography-color-secondary: var(--muted);
+  --typography-color-tertiary: var(--muted);
+  --text-meta-font-size: var(--typography-size-xs);
+  --text-meta-font-family: var(--typography-font-system);
+  --text-meta-font-weight: var(--typography-weight-regular);
+  --text-meta-line-height: var(--typography-line-height-normal);
+  --text-meta-letter-spacing: var(--typography-letter-spacing-default);
+  --text-meta-color: var(--typography-color-tertiary);
+  --text-secondary-font-size: var(--typography-size-sm);
+  --text-secondary-font-family: var(--typography-font-system);
+  --text-secondary-font-weight: var(--typography-weight-regular);
+  --text-secondary-line-height: var(--typography-line-height-normal);
+  --text-secondary-letter-spacing: var(--typography-letter-spacing-default);
+  --text-secondary-color: var(--typography-color-secondary);
+  --text-label-font-size: var(--typography-size-sm);
+  --text-label-font-family: var(--typography-font-system);
+  --text-label-font-weight: var(--typography-weight-medium);
+  --text-label-line-height: var(--typography-line-height-normal);
+  --text-label-letter-spacing: var(--typography-letter-spacing-default);
+  --text-label-color: var(--typography-color-primary);
+  --text-ui-font-size: var(--typography-size-md);
+  --text-ui-font-family: var(--typography-font-system);
+  --text-ui-font-weight: var(--typography-weight-regular);
+  --text-ui-line-height: var(--typography-line-height-normal);
+  --text-ui-letter-spacing: var(--typography-letter-spacing-default);
+  --text-ui-color: var(--typography-color-primary);
+  --text-body-font-size: var(--typography-size-lg);
+  --text-body-font-family: var(--typography-font-system);
+  --text-body-font-weight: var(--typography-weight-regular);
+  --text-body-line-height: var(--typography-line-height-reading);
+  --text-body-letter-spacing: var(--typography-letter-spacing-default);
+  --text-body-color: var(--typography-color-primary);
+  --text-input-font-size: var(--typography-size-lg);
+  --text-input-font-family: var(--typography-font-system);
+  --text-input-font-weight: var(--typography-weight-regular);
+  --text-input-line-height: var(--typography-line-height-relaxed);
+  --text-input-letter-spacing: var(--typography-letter-spacing-default);
+  --text-input-color: var(--typography-color-primary);
+  --text-heading-sm-font-size: var(--typography-size-lg);
+  --text-heading-sm-font-family: var(--typography-font-system);
+  --text-heading-sm-font-weight: var(--typography-weight-semibold);
+  --text-heading-sm-line-height: var(--typography-line-height-compact);
+  --text-heading-sm-letter-spacing: var(--typography-letter-spacing-default);
+  --text-heading-sm-color: var(--typography-color-primary);
+  --text-heading-md-font-size: var(--typography-size-xl);
+  --text-heading-md-font-family: var(--typography-font-system);
+  --text-heading-md-font-weight: var(--typography-weight-semibold);
+  --text-heading-md-line-height: var(--typography-line-height-compact);
+  --text-heading-md-letter-spacing: var(--typography-letter-spacing-default);
+  --text-heading-md-color: var(--typography-color-primary);
+  --text-heading-lg-font-size: var(--typography-size-2xl);
+  --text-heading-lg-font-family: var(--typography-font-system);
+  --text-heading-lg-font-weight: var(--typography-weight-semibold);
+  --text-heading-lg-line-height: var(--typography-line-height-tight);
+  --text-heading-lg-letter-spacing: var(--typography-letter-spacing-default);
+  --text-heading-lg-color: var(--typography-color-primary);
+  --text-title-font-size: var(--typography-size-3xl);
+  --text-title-font-family: var(--typography-font-system);
+  --text-title-font-weight: var(--typography-weight-semibold);
+  --text-title-line-height: var(--typography-line-height-tight);
+  --text-title-letter-spacing: var(--typography-letter-spacing-default);
+  --text-title-color: var(--typography-color-primary);
+  --text-code-font-size: var(--typography-size-sm);
+  --text-code-font-family: var(--typography-font-mono);
+  --text-code-font-weight: var(--typography-weight-regular);
+  --text-code-line-height: var(--typography-line-height-relaxed);
+  --text-code-letter-spacing: var(--typography-letter-spacing-default);
+  --text-code-color: var(--typography-color-primary);
+  --text-input-editor-font-size: var(--text-input-font-size);
+}
+
+:where([data-text-size="small"]) {
+  --typography-size-xs: 0.6875rem;
+  --typography-size-sm: 0.75rem;
+  --typography-size-md: 0.8125rem;
+  --typography-size-lg: 0.875rem;
+  --typography-size-xl: 1rem;
+  --typography-size-2xl: 1.25rem;
+  --typography-size-3xl: 1.5rem;
+}
+
+:where([data-text-size="normal"]) {
+  --typography-size-xs: 0.75rem;
+  --typography-size-sm: 0.8125rem;
+  --typography-size-md: 0.875rem;
+  --typography-size-lg: 0.9375rem;
+  --typography-size-xl: 1.125rem;
+  --typography-size-2xl: 1.375rem;
+  --typography-size-3xl: 1.625rem;
+}
+
+:where([data-text-size="large"]) {
+  --typography-size-xs: 0.8125rem;
+  --typography-size-sm: 0.9375rem;
+  --typography-size-md: 1rem;
+  --typography-size-lg: 1.125rem;
+  --typography-size-xl: 1.3125rem;
+  --typography-size-2xl: 1.5625rem;
+  --typography-size-3xl: 1.8125rem;
+}
+
+@media (max-width: 720px) {
+  :where([data-text-size]) {
+    --text-input-editor-font-size: max(var(--text-input-font-size), 1rem);
+  }
+}

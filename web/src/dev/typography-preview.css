@@ -1,0 +1,195 @@
+/* 仅独立 P0 预览导入；这些场景外壳不改变生产组件的基线字体。 */
+body:has(.tp-preview) {
+  margin: 0;
+  overflow: auto;
+  height: auto;
+}
+.tp-preview {
+  min-height: 100dvh;
+}
+.tp-controls {
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar);
+}
+.tp-controls h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.tp-controls p,
+.tp-section > p {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.tp-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.tp-control-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 0.8125rem;
+}
+.tp-control-row select,
+.tp-control-row button {
+  max-width: 100%;
+  padding: 6px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+}
+.tp-control-row :focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.tp-report {
+  max-height: 240px;
+  overflow: auto;
+  font-size: 0.75rem;
+}
+.tp-scenes {
+  width: 100%;
+  margin: 0 auto;
+  min-width: 0;
+}
+.tp-section {
+  min-width: 0;
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.tp-section > h2 {
+  margin: 0 0 16px;
+  font-size: 1.125rem;
+}
+.tp-tier-list,
+.tp-role-list {
+  display: grid;
+  gap: 8px;
+}
+.tp-tier-list p,
+.tp-role-list p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.tp-sidebar {
+  max-width: 280px;
+  background: var(--sidebar);
+}
+.tp-history {
+  height: 560px;
+  overflow: auto;
+  overflow-anchor: none;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 12px;
+  box-sizing: border-box;
+}
+.tp-history [data-anchor-id] + [data-anchor-id] {
+  margin-top: 24px;
+}
+.tp-scenes .composer {
+  max-width: 900px;
+  margin: 0 auto;
+}
+.tp-scenes .settings-app {
+  display: block;
+  min-height: 0;
+  height: auto;
+}
+.tp-wiki {
+  height: 700px;
+  position: relative;
+  overflow: hidden;
+}
+.tp-board {
+  height: 560px;
+  position: relative;
+  overflow: hidden;
+}
+.tp-meeting.meeting-room {
+  display: block;
+  height: auto;
+  min-height: 0;
+}
+
+/* 独立实验维度：不设置根字号、不使用 zoom，也不写入正式偏好。 */
+.tp-scenes[data-configuration="candidate"] .assistant-text,
+.tp-scenes[data-configuration="candidate"] .user-bubble,
+.tp-scenes[data-configuration="candidate"] .wiki-article,
+.tp-scenes[data-configuration="candidate"] .wiki-article .markdown {
+  font-size: var(--text-body-font-size);
+  line-height: var(--tp-reading-line-height);
+}
+.tp-scenes[data-configuration="candidate"]
+  :is(.assistant-text, .wiki-article)
+  > .markdown
+  > p,
+.tp-scenes[data-configuration="candidate"] .wiki-article > p {
+  max-width: min(100%, var(--tp-reading-width));
+}
+.tp-scenes[data-configuration="candidate"] :is(.markdown, .wiki-article) h1 {
+  font-size: var(--text-heading-lg-font-size);
+}
+.tp-scenes[data-configuration="candidate"] :is(.markdown, .wiki-article) h2 {
+  font-size: var(--text-heading-md-font-size);
+}
+.tp-scenes[data-configuration="candidate"]
+  :is(.markdown, .wiki-article)
+  :is(h3, h4, h5, h6) {
+  font-size: var(--text-heading-sm-font-size);
+}
+.tp-scenes[data-configuration="candidate"] :is(.markdown, .wiki-article) code {
+  font-size: var(--text-code-font-size);
+}
+.tp-scenes[data-configuration="candidate"] .composer {
+  --composer-input-font-size: var(--text-input-editor-font-size);
+}
+.tp-scenes[data-configuration="candidate"]
+  :is(.settings-row-label > span, .iui-label) {
+  font-size: var(--text-label-font-size);
+}
+.tp-scenes[data-configuration="candidate"]
+  :is(.settings-row-label p, .iui-card-subtitle, .tool-detail-label) {
+  font-size: var(--text-secondary-font-size);
+}
+.tp-scenes[data-configuration="candidate"]
+  :is(
+    .nav-chat-title,
+    .iui-select-trigger,
+    .iui-button,
+    .tool-activity-summary,
+    .kanban-app button
+  ) {
+  font-size: var(--text-ui-font-size);
+}
+.tp-scenes[data-configuration="candidate"]
+  :is(.settings-row-control input, .settings-row-control textarea, .iui-input) {
+  font-size: var(--text-input-editor-font-size);
+}
+.tp-scenes[data-configuration="candidate"]
+  :is(.nav-chat-time, .meeting-timestamp) {
+  font-size: var(--text-meta-font-size);
+  font-variant-numeric: tabular-nums;
+}
+.tp-scenes[data-configuration="candidate"] .iui-card-title {
+  font-size: var(--text-heading-sm-font-size);
+}
+.tp-scenes[data-configuration="candidate"] .meeting-transcript p {
+  font-size: var(--text-body-font-size);
+  line-height: var(--tp-reading-line-height);
+}
+.tp-scenes[data-configuration="candidate"] .tool-diff {
+  --diffs-font-size: var(--text-code-font-size);
+  --diffs-line-height: var(--text-code-line-height);
+}
+.tp-scenes[data-configuration="candidate"][data-density="comfortable"]
+  .tp-section {
+  padding-block: 24px;
+}

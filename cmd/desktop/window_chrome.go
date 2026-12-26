@@ -21,7 +21,26 @@ func desktopPageOptions(preload string) mygo.PageOptions {
 	}
 }
 
-const desktopWindowPreload = `Object.defineProperty(window, "spoolDesktop", {value: true});
+// 只读宿主快照与账户主题、语言独立。
+// 浏览器存储或默认值不能替代宿主初值和回放值。
+const desktopTypographyPreload = `{
+  let snapshot;
+  Object.defineProperty(window, "spoolDesktopTypography", {get: () => snapshot});
+  window.mygo?.on("spool:typography-changed", value => {
+    if (!value || !["small", "normal", "large"].includes(value.text_size) ||
+        !Number.isSafeInteger(value.sequence) || value.sequence < 1 ||
+        (snapshot && value.sequence <= snapshot.sequence)) return;
+    snapshot = Object.freeze({text_size: value.text_size, sequence: value.sequence});
+    window.dispatchEvent(new CustomEvent("spool:typography-changed", {detail: snapshot}));
+  });
+}
+`
+
+// 截图编辑器只共享排版，不接入聊天的导航标记。
+const desktopScreenshotPreload = desktopTypographyPreload + `Object.defineProperty(window, "spoolDesktop", {value: true});
+`
+
+const desktopWindowPreload = desktopTypographyPreload + `Object.defineProperty(window, "spoolDesktop", {value: true});
 Object.defineProperty(window, "spoolServerNavigationAck", {value: true});
 Object.defineProperty(window, "spoolNativeWebPanel", {value: true});
 window.mygo?.on("spool:web-panel", state => {

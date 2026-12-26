@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ComponentPropsWithoutRef } from "react";
+import { subscribeTypographyMeasurements } from "./typography-layout";
 
 type Props = Omit<ComponentPropsWithoutRef<"textarea">, "value"> & {
   value: string;
@@ -54,6 +55,13 @@ export function AutosizeTextarea({ value, maxRows = 6, ...props }: Props) {
   useLayoutEffect(() => {
     if (ref.current) resizeTextarea(ref.current, maxRows);
   }, [value, maxRows]);
+  useLayoutEffect(
+    () =>
+      subscribeTypographyMeasurements(() => {
+        if (ref.current?.isConnected) resizeTextarea(ref.current, maxRows);
+      }),
+    [maxRows],
+  );
   useLayoutEffect(() => {
     const textarea = ref.current!;
     let width = textarea.getBoundingClientRect().width;

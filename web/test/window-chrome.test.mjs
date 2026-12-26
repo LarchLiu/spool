@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readDesktopPreload } from "./desktop-preload-fixture.mjs";
 import test from "node:test";
 import vm from "node:vm";
 import { createElement } from "react";
@@ -26,11 +26,7 @@ test("custom Mac chrome requires both the desktop preload and the native macOS p
 });
 
 test("preload retains native insets before DOM creation and updates them for fullscreen", async () => {
-  const source = await readFile(
-    new URL("../../cmd/desktop/window_chrome.go", import.meta.url),
-    "utf8",
-  );
-  const script = source.match(/const desktopWindowPreload = `([\s\S]*?)`/)[1];
+  const script = await readDesktopPreload();
   const listeners = new Map();
   const properties = new Map();
   const document = {
@@ -83,11 +79,7 @@ test("preload retains native insets before DOM creation and updates them for ful
 });
 
 test("Windows preload forwards native appearance changes to embedded pages", async () => {
-  const source = await readFile(
-    new URL("../../cmd/desktop/window_chrome.go", import.meta.url),
-    "utf8",
-  );
-  const script = source.match(/const desktopWindowPreload = `([\s\S]*?)`/)[1];
+  const script = await readDesktopPreload();
   const listeners = new Map();
   const notifications = [];
   const window = {

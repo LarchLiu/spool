@@ -94,6 +94,7 @@ import {
   type HistoryAnchor,
 } from "./history-loading";
 import { hasRunningTurn, runningTurn, stopReply } from "./turn-control";
+import { cancelTypographyScroll, protectTypographyScroll } from "./typography-layout";
 import type {
   User,
   Project,
@@ -984,6 +985,7 @@ function App() {
     if (changed) refreshComposer(value => value + 1);
   }
   function latest() {
+    if (history.current) cancelTypographyScroll(history.current);
     follow.current = true;
     history.current?.scrollTo({
       top: history.current.scrollHeight,
@@ -2268,6 +2270,12 @@ function App() {
     resize.observe(scroller);
     return () => resize.disconnect();
   }, [chat?.id, user?.id]);
+  useLayoutEffect(() => {
+    const scroller = history.current;
+    if (!chat || !scroller) return;
+    const id = chat.id;
+    return protectTypographyScroll(scroller, () => follow.current, () => activeID.current === id);
+  }, [chat?.id]);
   useLayoutEffect(() => {
     if (!chat || !history.current) return;
     if (initialHistoryScroll.current === chat.id) {
@@ -4350,7 +4358,7 @@ function App() {
                   ) : null;
                 };
                 return (
-                  <article className="turn" data-turn-id={turn.id} data-turn-status={turn.status} key={turn.render_key || turn.id}>
+                  <article className="turn" data-anchor-id={turn.render_key || turn.id} data-turn-id={turn.id} data-turn-status={turn.status} key={turn.render_key || turn.id}>
                     {renderInput(parts.slice(0, inputEnd), true)}
                     <TurnResponse
                       parts={response}
