@@ -303,7 +303,10 @@ test(
     assert.ok(anchor);
     assert.equal(restored.id, anchor.id);
     assert.equal(restored.block, anchor.block);
-    assert.ok(Math.abs(restored.offset - anchor.offset) < 2);
+    assert.ok(
+      Math.abs(restored.offset - anchor.offset) < 2,
+      `阅读锚点偏移：${JSON.stringify({ anchor, restored })}`,
+    );
     await input.evaluate((el) =>
       el.dispatchEvent(
         new KeyboardEvent("keydown", {

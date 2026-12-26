@@ -51,7 +51,7 @@ final class NativeMarkdown {
     private boolean preserveRawHtml;
     private boolean normalWhitespace;
     private boolean wikiQuestion;
-    private boolean chatUserMessage, chatPlaintext;
+    private boolean chatMessage, chatPlaintext;
     private String source;
     private String inputSource;
     private int sourceOffset;
@@ -131,14 +131,19 @@ final class NativeMarkdown {
     /** 正式聊天启用角色与阅读链；Wiki、detail 和 file 保留各自的度量。 */
     static LinearLayout chatUserMessage(NativeUi ui, String source, Consumer<String> open) {
         NativeMarkdown renderer = new NativeMarkdown(ui, true, open);
-        renderer.chatUserMessage = ui.chatPresentation != null;
+        renderer.chatMessage = ui.chatPresentation != null;
+        return render(renderer, source);
+    }
+
+    /** 旧助手链和 Markwon fallback 共用正式聊天入口，普通 Wiki/view 入口保持独立。 */
+    static LinearLayout chatAssistantMessage(NativeUi ui, String source, Consumer<String> open) {
+        NativeMarkdown renderer = new NativeMarkdown(ui, false, open);
+        renderer.chatMessage = ui.chatPresentation != null;
         return render(renderer, source);
     }
 
     static LinearLayout chatAssistantBlock(NativeUi ui, Consumer<String> open) {
-        NativeMarkdown renderer = new NativeMarkdown(ui, false, open);
-        renderer.chatUserMessage = ui.chatPresentation != null;
-        return render(renderer, "");
+        return chatAssistantMessage(ui, "", open);
     }
 
     static boolean chatPlaintext(View root) {
@@ -239,7 +244,7 @@ final class NativeMarkdown {
         inputSource = value;
         boundBlock = null;
         Node parsed = parse(value);
-        chatPlaintext = chatUserMessage && parsed.getFirstChild() != null && plaintext(parsed);
+        chatPlaintext = chatMessage && parsed.getFirstChild() != null && plaintext(parsed);
         interactiveBlocks.clear(); int index = 0;
         for (Node node = parsed.getFirstChild(); node != null; node = node.getNext())
             if (node instanceof FencedCodeBlock && NativeCodeBlock.isInteractiveUi(NativeCodeBlock.languageToken(((FencedCodeBlock) node).getInfo()))) interactiveBlocks.put(node, index++);
@@ -282,7 +287,7 @@ final class NativeMarkdown {
                 bound.signature = signature;
             }
             View block = bound.view;
-            if (chatUserMessage && ui.chatPresentation != null && (node instanceof Paragraph || node instanceof HtmlBlock && preserveRawHtml)) {
+            if (chatMessage && ui.chatPresentation != null && (node instanceof Paragraph || node instanceof HtmlBlock && preserveRawHtml)) {
                 if (bound.readingBox == null) bound.readingBox = new NativeChatPresentation.ReadingBox(ui.chatPresentation, (TextView) block, true);
                 block = bound.readingBox;
             }
@@ -490,14 +495,14 @@ final class NativeMarkdown {
                     ui.cssLineHeight(bullet, lineHeight); ui.preciseText(bullet, true);
                     bullet.setSingleLine(true); bullet.setHorizontallyScrolling(true);
                     bullet.setGravity(Gravity.END); bullet.setPadding(0, 0, ui.dp(4), 0);
-                    if (chatUserMessage && ui.chatPresentation != null) {
+                    if (chatMessage && ui.chatPresentation != null) {
                         ui.chatPresentation.text(bullet, "text.body", true);
                         ui.chatPresentation.textColor(bullet, color == ui.muted ? "muted" : "text");
                     }
                     row.marker(bullet);
                 } else {
                     NativeMarkdownBullet bullet = new NativeMarkdownBullet(ui, px(fontSize), px(fontSize * lineHeight), style, color);
-                    if (chatUserMessage && ui.chatPresentation != null) ui.chatPresentation.paint(bullet, snapshot -> {
+                    if (chatMessage && ui.chatPresentation != null) ui.chatPresentation.paint(bullet, snapshot -> {
                         float size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
                                 NativeTypography.resolve("text.body", snapshot.textSize).fontSizeSp, ui.context.getResources().getDisplayMetrics());
                         bullet.update(size, size * NativeTypography.readingSpacing(snapshot.preferences.value("reading", "reading_spacing")),
@@ -611,11 +616,10 @@ final class NativeMarkdown {
         normalWhitespace = oldWhitespace;
         float multiplier = inlineLineHeight(text, out, parent instanceof Heading ? 1.4f : lineHeight);
         float density = ui.context.getResources().getDisplayMetrics().density;
-        float usedSize = (float) Math.floor(text.getTextSize() / density * 64) / 64;
-        float box = (float) Math.floor(usedSize * multiplier * 64) / 64 * density;
+        float box = NativeUi.cssLineBox(text.getTextSize(), multiplier, density);
         if (fresh || ((NativeTextView) text).lineBox != box) ui.cssLineHeight(text, multiplier);
         if (fresh) text.setText(out); else ((NativeTextView) text).bindMarkdownText(out);
-        if (chatUserMessage && ui.chatPresentation != null && !(parent instanceof TableCell)) {
+        if (chatMessage && ui.chatPresentation != null && !(parent instanceof TableCell)) {
             String role = parent instanceof Heading ? NativeTypography.headingRole(((Heading) parent).getLevel()) : "text.body";
             boolean reading = parent instanceof Paragraph || parent instanceof HtmlBlock && preserveRawHtml;
             // 度量更新保留现有文字和选区，不重新解析或重建交互业务上下文。

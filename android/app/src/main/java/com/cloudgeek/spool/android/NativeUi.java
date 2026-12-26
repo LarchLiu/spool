@@ -253,11 +253,15 @@ final class NativeUi extends WebPalette {
         if (view instanceof NativeTextView) {
             NativeTextView text = (NativeTextView) view;
             float density = context.getResources().getDisplayMetrics().density;
-            // Blink stores both used font size and line-height in 1/64 CSS-pixel LayoutUnits.
-            float usedSize = (float) Math.floor(view.getTextSize() / density * 64) / 64;
-            text.lineBox = text.cssFontMetrics ? (float) Math.floor(usedSize * multiplier * 64) / 64 * density : view.getTextSize() * multiplier;
+            text.lineBox = text.cssFontMetrics ? cssLineBox(view.getTextSize(), multiplier, density) : view.getTextSize() * multiplier;
             if (text.fixedLineBox) text.applyLineBox();
         }
+    }
+
+    /** Blink 的字号和行框以 1/64 CSS 像素量化，裁剪预算与实际原生文字使用同一规则。 */
+    static float cssLineBox(float sizePx, float multiplier, float density) {
+        float usedSize = (float) Math.floor(sizePx / density * 64) / 64;
+        return (float) Math.floor(usedSize * multiplier * 64) / 64 * density;
     }
 
     void fixedLineHeight(TextView view, float multiplier) {

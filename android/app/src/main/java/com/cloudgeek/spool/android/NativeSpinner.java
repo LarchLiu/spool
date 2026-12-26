@@ -11,6 +11,7 @@ final class NativeSpinner extends ImageView {
     private ObjectAnimator spin;
     private final boolean task;
     private final android.graphics.Paint ring;
+    private boolean reduceMotion;
 
     NativeSpinner(NativeUi ui, int size, String label) {
         this(ui, size, label, false);
@@ -25,8 +26,17 @@ final class NativeSpinner extends ImageView {
         setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
     }
 
+    /** 会话列表局部消费当前配色与动效；保留原工作状态和静态图形。 */
+    void bindChat(NativeChatPresentation presentation) {
+        presentation.paint(this, snapshot -> {
+            ring.setColor(presentation.color("muted"));
+            if (!task) setImageTintList(android.content.res.ColorStateList.valueOf(presentation.color("muted")));
+            reduceMotion = snapshot.reduceMotion; update(); invalidate();
+        });
+    }
+
     private void update() {
-        if (isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE && ValueAnimator.areAnimatorsEnabled()) {
+        if (!reduceMotion && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE && ValueAnimator.areAnimatorsEnabled()) {
             if (spin != null) return;
             spin = ObjectAnimator.ofFloat(this, View.ROTATION, 0, 360);
             spin.setDuration(task ? 1100 : 800);

@@ -1,7 +1,7 @@
 # P3：正式组件分批迁移
 
 本阶段联合实施[排版方案](typography-design.zh-CN.md)和[外观方案](appearance-design.zh-CN.md)。
-**第一批聊天、输入和基础界面，以及第二批默认聊天富文本与阅读链已接入并通过相关自动检查；不代表 P3 全部完成，也不开放 P5 正式设置。**
+**第一批聊天、输入和基础界面、第二批默认聊天富文本与阅读链，以及第三批聊天旧链、完整文档折叠与原生会话列表已接入并通过相关自动检查；不代表 P3 全部完成，也不开放 P5 正式设置。**
 保留 P2 的独立字号/外观存储、宿主权限与事件、失败保护及分类版本，不修改账户或远端 API。
 
 ## 第一批范围
@@ -97,7 +97,43 @@ sh tools/run.sh android-p3-reading-final sh android/tools/gradle.sh --offline \
   --tests '*NativeMarkdownTest.rulesListsAndTaskStatesKeepTheirNativeSemanticsAtBothDensities*'
 ```
 
-旧 non-Markwon 助手 renderer、复杂富文本的旧折叠预算及原生 fallback 段距/缩进几何未在本批全面迁移，继续列入后续 P3；不能将新的正文角色绑定视为这些细节已完成。没有修改 MainActivity 的完整 theme/语言生命周期，没有执行真机、安装或打包验证。
+第二批结束时，旧 non-Markwon 助手 renderer、复杂富文本的旧折叠预算及原生 fallback 段距/缩进几何仍待后续 P3；不能将正文角色绑定视为这些细节已完成。第二批没有修改 MainActivity 的完整 theme/语言生命周期，没有执行真机、安装或打包验证。
+
+## 第三批：聊天旧链、文档折叠与原生会话列表
+
+本批补齐以下正式聊天入口并通过相关检查，不将 Wiki、代码主题或 IUI 内部角色迁移合并进来。
+
+- **完整文档折叠**：正式 `NativeMessage.ClipContent` 对纯文本和富文本统一使用共享正文 strut 的八行预算，消费当前字号与阅读行距，使用平台 SP 转换和与实际文字一致的 CSS 亚像素行框量化。首块是标题、代码或表格时也不改变预算；只有代码的消息仍响应阅读行距。展开状态、原 Markdown root、正文实例和选区保留，展开时显示整个文档，而非第一段的八行。没有接入聊天 presentation 的旧独立组件保留原规则。
+- **旧助手链**：`NativeMessage` 的 non-Markwon 助手改用独立 `chatAssistantMessage` 正式入口，与 Markwon native fallback 共用角色和阅读绑定；普通 `view`、`interactive`、Wiki/detail/file 入口保持独立。偏好更新不重新解析或重建正文，`bindIntelligentUI` 仍同时提交源码与准入上下文，保留原 scope、CodeBlock 和真实表单；本批不提前改变 IUI 内部字号。
+- **原生会话列表**：最近、项目、置顶和看板关联会话共用 `NativeChatLink` 的 `text.ui` 名称与 `text.meta` 时间，保留等宽数字和相对时间/时区更新。行高改为自然增高，保留原 31dp 最小高度和独立打开/操作 hit target；字号更新不重建 row、title 或 age。阅读字体/行距不传播到界面文字。
+- **局部外观**：会话行消费已有密度和圆角因子，保留看板关联会话的独立缩进；名称、时间、Agent 与通知图标使用当前经典 WebPalette 角色，通知继续区分成功、失败和待审批。减少动效停止自有工作圆环动画但保留静态状态，不隐藏工作或通知语义，不推进文字度量版本。
+- **侧栏阅读保护**：复用 `NativeTypographyProtection.Reading` 保护侧栏自己的逻辑行锚点和底部位置，不接管历史的阅读状态。合并快速更新，布局完成后核对双版本及用户移动；从滚动容器的事件分发入口取消旧触摸校正，避免子会话行接收事件时遗漏。导航内容改变或侧栏关闭时取消校正、释放行映射和 observer，仍沿用原业务导航与时间生命周期。
+
+Web/PWA 与 Desktop 的同类行为已在前两批接入：`UserMessage` 按整个文档的 `8lh` 裁剪，会话名称/时间使用 UI/meta 角色，列表允许自然增高。本批不新增 API 字段或偏好通道，也不改账户、宿主权限、完整 theme/语言生命周期或 Windows 旧事件协议。
+
+### 第三批检查
+
+本轮原生范围共 **63 个独立用例通过，失败、错误、跳过均为 0**：
+
+| 检查范围                                                 | 项数 |
+| -------------------------------------------------------- | ---: |
+| `NativeChatContinuityTest`                               |   16 |
+| `NativeChatBindingRegressionTest`                        |   10 |
+| `MainActivityChatPresentationTest`                       |    6 |
+| `NativeIUIBlockTest` 新增聊天表单连续性方法              |    2 |
+| `NativeMessageTest`                                      |   23 |
+| `NativeSidebarTest` 准备、分页、权限及独立操作的四个方法 |    4 |
+| `MainActivitySwipeTest` 已准备侧栏入口方法               |    2 |
+
+最终收尾执行其中 51 项并核对实际 XML；`NativeChatBindingRegressionTest` 的 10 项和 IUI 新增方法的 2 项已在前一组合检查通过，未受最后的会话行横向缩进校准影响，因此没有无关重跑。两轮存在重叠，不直接相加，也不与前两批的历史检查累计。
+
+新增检查覆盖 API 26/35、三档字号、阅读行距、窄宽布局和系统字体缩放，验证完整文档预算、仅代码消息、展开/选区、旧助手与普通 Wiki 入口隔离、会话行自然增高、侧栏锚点/贴底与手势取消，以及静态工作状态和通知语义。会话行密度只改变纵向间距，横向目标与结构缩进保持不变，与 Web 行为一致。
+
+IUI 检查使用真实 Markdown/CodeBlock、Host/Renderer 和原生表单，仅替换隔离引擎 transport；验证原 scope、Editable、焦点、选区和模拟 composition 保留，偏好更新不增加 transport 消息。MainActivity 检查覆盖 Markwon 与旧历史两条链，保留侧栏、消息、输入和业务对象，不重放请求。它们不替代真实 QuickJS、设备输入法或平台窗口验收。
+
+Web/PWA 与 Desktop 共用组件的 `chat-presentation.browser.test.mjs` 与 `user-message.test.mjs` 两个文件最终 **14 项通过**，每次先重新编译测试夹具。首次出现的一项阅读锚点断言失败，在单项与完整组合复核中均通过；仅补充失败诊断，没有放宽偏移阈值，也未将未证实的问题记为生产修复。
+
+本轮未修改 Go 或前端 TypeScript 生产代码，没有重跑无关的全仓库、Go/race 或平台打包检查，也没有执行 ADB、安装、真实 Desktop 或安装态 PWA 验收。三份设计/阶段文档的格式、本地链接目标和工作区/index 的空白检查通过。
 
 ## 开发预览与验证（第一批）
 
@@ -159,8 +195,8 @@ Android 使用现有 SDK/JBR、默认共享 Gradle 用户缓存和本 checkout �
 
 ## 下一批与剩余平台边界
 
-后续 P3 继续补齐原生会话列表、旧助手链及复杂富文本折叠/几何细节；Web 会话列表已在第一批迁移，原生列表仍是当前跨端剩余差异。
-再逐批处理 Wiki、代码/文件/Pierre Shadow DOM、IUI 真表单/Canvas、看板、会议、设置和其他独立窗口。
+原生会话列表、旧助手链和复杂富文本文档折叠已在第三批接入并通过相关检查。NativeMarkdown fallback 的段距、列表/引用缩进及其他旧几何仍未全面迁移；侧栏项目行、分组、空状态、品牌及账户区也不是本批会话行角色迁移的范围。
+后续逐批处理这些几何与其他界面文字，以及 Wiki、代码/文件/Pierre Shadow DOM、IUI 真表单/Canvas、看板、会议、设置和其他独立窗口。
 代码配色、密度与动效必须使用对应生产接口，不能只染宿主或缩放位图。
 
 真实 Desktop 嵌入及独立窗口、安装态 PWA、浏览器 200% 缩放、Android 实机/OEM、系统大字和真实 IME 仍待验收。

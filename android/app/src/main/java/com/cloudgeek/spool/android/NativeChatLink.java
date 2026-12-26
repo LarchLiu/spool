@@ -28,12 +28,15 @@ final class NativeChatLink extends LinearLayout {
     private String updatedTitle = "", notificationLabel = "";
     private java.util.TimeZone timestampZone;
     private boolean pointerHovered;
+    private float leading;
     ImageView notification;
     private String notificationKind = "";
 
     NativeChatLink(NativeUi ui, JSONObject chat, boolean nested, boolean selected, String activeBackend, Function<String, JSONObject> person, Runnable select) {
-        super(ui.context); setGravity(Gravity.CENTER_VERTICAL); setPadding(ui.dp(nested ? 32 : 9), ui.dp(5), ui.dp(9), ui.dp(5)); setSelected(selected); setAddStatesFromChildren(true); setBackground(ui.states(selected ? ui.selected : 0, 10, 0, ui.hover, selected ? ui.selected : 0));
-        this.ui = ui; chatID = chat.optString("id"); updatedAt = chat.optLong("updated_at");
+        super(ui.context); setGravity(Gravity.CENTER_VERTICAL); setPadding(ui.dp(nested ? 32 : 9), ui.dp(5), ui.dp(9), ui.dp(5)); setSelected(selected); setAddStatesFromChildren(true);
+        this.ui = ui; leading = nested ? 32 : 9; paintBackground(selected);
+        if (ui.chatPresentation != null) setMinimumHeight(ui.dp(31));
+        chatID = chat.optString("id"); updatedAt = chat.optLong("updated_at");
         List<JSONObject> members = new ArrayList<>(); JSONArray participants = chat.optJSONArray("participants"); if (participants != null) for (int i = 0; i < participants.length(); i++) members.add(person.apply(participants.optJSONObject(i).optString("id")));
         operators = members.isEmpty() ? null : new NativeChatOperators(ui, members);
         if (operators != null) { addView(operators); }
@@ -49,7 +52,8 @@ final class NativeChatLink extends LinearLayout {
         } else agent = null;
         String label = chat.optString("title"); if (label.equals("New chat")) label = ui.t("New chat");
         title = ui.text(label, 13, ui.text); ui.fixedLineHeight(title, 21f / 13); ui.preciseText(title); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LayoutParams copy = new LayoutParams(0, -1, 1); if (operators == null) copy.setMarginStart(ui.dp(9)); open.addView(title, copy);
+        ui.chatText(title, "text.ui", false);
+        LayoutParams copy = new LayoutParams(0, ui.chatPresentation == null ? -1 : -2, 1); if (operators == null) copy.setMarginStart(ui.dp(9)); open.addView(title, copy);
         spinner = chat.optString("status").equals("running") ? new NativeSpinner(ui, 11, ui.t("Working"), true) : null;
         if (spinner != null) { LayoutParams at = new LayoutParams(ui.dp(11), ui.dp(11)); at.setMarginStart(ui.dp(13)); at.setMarginEnd(ui.dp(4)); open.addView(spinner, at); }
         JSONObject source = chat.optJSONObject("native_history");
@@ -61,10 +65,37 @@ final class NativeChatLink extends LinearLayout {
         if (age != null) {
             age.setTag("chat-updated-at"); age.setSingleLine(true); age.setGravity(Gravity.CENTER_VERTICAL); age.setFontFeatureSettings("tnum");
             ui.fixedLineHeight(age, 13f / 11); ui.preciseText(age); age.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            LayoutParams at = new LayoutParams(-2, -1); at.setMarginStart(ui.dp(9)); open.addView(age, at);
+            ui.chatText(age, "text.meta", false);
+            LayoutParams at = new LayoutParams(-2, ui.chatPresentation == null ? -1 : -2); at.setMarginStart(ui.dp(9)); open.addView(age, at);
+        }
+        if (ui.chatPresentation != null) {
+            if (spinner != null) spinner.bindChat(ui.chatPresentation);
+            ui.chatPresentation.paint(this, snapshot -> {
+                if (snapshot.layoutChanged) indent(leading);
+                if (snapshot.paletteChanged || snapshot.shapeChanged) paintBackground(selected);
+                if (snapshot.paletteChanged) {
+                    if (agent != null) ((ImageView) agent.getChildAt(0)).setColorFilter(ui.chatColor("text", ui.text));
+                    paintNotification();
+                }
+            });
         }
         refreshTime(System.currentTimeMillis());
         open.setAccessibilityDelegate(new View.AccessibilityDelegate() { @Override public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) { super.onInitializeAccessibilityNodeInfo(view, info); info.setClassName("android.widget.Button"); info.setSelected(selected); } });
+    }
+
+    private void paintBackground(boolean selected) {
+        int background = selected ? ui.chatColor("selected", ui.selected) : 0;
+        int interaction = selected ? background : ui.chatColor("hover", ui.hover);
+        float corner = ui.chatPresentation == null ? 10 : ui.chatPresentation.corner(10);
+        // 与 Web active 优先级一致：已选会话在悬停或按下时仍保留选中背景。
+        setBackground(ui.states(background, corner, 0, interaction, background, interaction));
+    }
+
+    /** 看板关联会话保留独立缩进，密度更新不能把它恢复成普通项目行。 */
+    void indent(float normal) {
+        leading = normal;
+        // 与 Web 会话行一致：密度改变纵向间距，层级缩进和横向目标保持不变。
+        setPadding(ui.dp(leading), ui.chatSpacing(5), ui.dp(9), ui.chatSpacing(5));
     }
 
     void refreshTime(long now) { refreshTime(now, java.util.TimeZone.getDefault()); }
@@ -112,12 +143,19 @@ final class NativeChatLink extends LinearLayout {
             LayoutParams at = new LayoutParams(ui.dp(16), ui.dp(16)); at.setMarginStart(ui.dp(8));
             open.addView(notification, at);
         }
-        String icon = kind.equals("completed") ? "circle-check" : kind.equals("failed") ? "circle-x" : "shield-question";
         String label = ui.t(kind.equals("completed") ? "Completed" : kind.equals("failed") ? "Failed" : "Approval required");
         notificationLabel = label;
-        int color = kind.equals("completed") ? ui.notificationCompleted : kind.equals("failed") ? ui.notificationFailed : ui.notificationApproval;
-        notification.setImageDrawable(NativeIcons.drawable(ui.context, icon, color, ui.dp(14)));
+        paintNotification();
         notification.setTag("session-notification:" + kind); notification.setContentDescription(label);
         updateAgeVisibility();
+    }
+
+    private void paintNotification() {
+        if (notification == null || notificationKind.isEmpty()) return;
+        String icon = notificationKind.equals("completed") ? "circle-check" : notificationKind.equals("failed") ? "circle-x" : "shield-question";
+        int color = notificationKind.equals("completed") ? ui.chatColor("notificationCompleted", ui.notificationCompleted)
+                : notificationKind.equals("failed") ? ui.chatColor("notificationFailed", ui.notificationFailed)
+                : ui.chatColor("notificationApproval", ui.notificationApproval);
+        notification.setImageDrawable(NativeIcons.drawable(ui.context, icon, color, ui.dp(14)));
     }
 }

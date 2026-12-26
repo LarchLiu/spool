@@ -5,7 +5,6 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 
 import java.util.function.Consumer;
 
@@ -54,7 +53,7 @@ final class NativeMessage extends LinearLayout {
         };
         bubble.setOrientation(VERTICAL);
         content = new ClipContent(ui, mine);
-        content.addView(mine ? NativeMarkdown.chatUserMessage(ui, source, open) : NativeMarkdown.view(ui, source, false, open),
+        content.addView(mine ? NativeMarkdown.chatUserMessage(ui, source, open) : NativeMarkdown.chatAssistantMessage(ui, source, open),
                 new FrameLayout.LayoutParams(mine ? -2 : -1, -2));
         bubble.addView(content, new LinearLayout.LayoutParams(mine ? -2 : -1, -2));
         if (mine) {
@@ -182,32 +181,23 @@ final class NativeMessage extends LinearLayout {
     /** CSS 8lh clips the complete block layout, not eight lines of one TextView. */
     static final class ClipContent extends FrameLayout {
         private final int maximum;
+        private final NativeUi ui;
         private final boolean collapsible;
         boolean expanded;
         Consumer<Boolean> overflow;
         ClipContent(NativeUi ui, boolean mine) {
-            super(ui.context);
+            super(ui.context); this.ui = ui;
             maximum = Math.round(14 * 1.75f * 8 * getResources().getDisplayMetrics().scaledDensity);
             collapsible = mine;
-        }
-        private static TextView firstText(View view) {
-            if (view instanceof TextView) return (TextView) view;
-            if (view instanceof android.view.ViewGroup) {
-                android.view.ViewGroup group = (android.view.ViewGroup) view;
-                for (int i = 0; i < group.getChildCount(); i++) {
-                    TextView found = firstText(group.getChildAt(i)); if (found != null) return found;
-                }
-            }
-            return null;
+            if (ui.chatPresentation != null) ui.chatPresentation.paint(this, snapshot -> {
+                // 只有代码/表格的消息也要更新正文裁剪预算，但纯色更新不触发布局。
+                if (snapshot.typographyChanged || snapshot.layoutChanged) requestLayout();
+            });
         }
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
             int full = getMeasuredHeight();
-            int maximum = this.maximum;
-            if (getChildCount() > 0 && NativeMarkdown.chatPlaintext(getChildAt(0))) {
-                TextView paragraph = firstText(getChildAt(0));
-                if (paragraph instanceof NativeTextView) maximum = Math.round(((NativeTextView) paragraph).lineBox * 8);
-            }
+            int maximum = ui.chatPresentation == null ? this.maximum : Math.round(ui.chatPresentation.readingLineBox() * 8);
             if (overflow != null) overflow.accept(full > maximum + 1);
             if (collapsible && !expanded && full > maximum) setMeasuredDimension(getMeasuredWidth(), maximum);
         }

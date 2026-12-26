@@ -34,6 +34,7 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
     private final NativeTypographyRuntime runtime;
     private final Map<String, Binding> bindings = new LinkedHashMap<>();
     private final Map<String, TextView> readingRows = new LinkedHashMap<>();
+    private final Map<View, Runnable> reflowProtections = new java.util.IdentityHashMap<>();
     private final ViewTreeObserver observer;
     private NativeTypographyPreferences.Snapshot snapshot;
     private NativeTypographyProtection.Reading reading;
@@ -88,6 +89,20 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
         bindings.remove(id); readingRows.remove(id);
     }
 
+    /** 局部视口的绑定只保护自己的滚动生命周期，不触发聊天历史的全局校正。 */
+    void protectReflow(View viewport, Runnable prepare) { reflowProtections.put(viewport, prepare); }
+
+    void unprotectReflow(View viewport) { reflowProtections.remove(viewport); }
+
+    private Runnable reflowProtection(View view) {
+        for (View current = view; current != null;) {
+            Runnable prepare = reflowProtections.get(current);
+            if (prepare != null) return prepare;
+            current = current.getParent() instanceof View ? (View) current.getParent() : null;
+        }
+        return beforeReflow;
+    }
+
     void protectReading(ScrollView viewport) {
         pendingAnchor = null;
         if (reading != null) reading.close();
@@ -120,17 +135,19 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
 
     private void applyVisible() {
         NativeTypographyProtection.Input input = new NativeTypographyProtection.Input(root);
-        boolean protectedLayout = false;
+        java.util.Set<Runnable> protectedLayouts = null;
         for (Binding binding : bindings.values()) {
             TextView view = binding.view;
             int width = availableWidth(view);
             // 屏外绑定保留待更新状态，真正进入可见区域时再应用。
             if (width <= 0 || !view.getGlobalVisibleRect(new Rect())) continue;
             if (binding.revision != runtime.revision() || binding.layoutRevision != runtime.layoutRevision() || binding.width != width) {
-                if (!protectedLayout) { beforeReflow.run(); protectedLayout = true; }
-                // Rows may enter the viewport long after this runtime revision was published.
-                // Their deferred reflow needs the same protection as an immediate preference change.
-                if (pendingAnchor == null && reading != null)
+                Runnable prepare = reflowProtection(view);
+                if (protectedLayouts == null)
+                    protectedLayouts = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+                if (protectedLayouts.add(prepare)) prepare.run();
+                // 屏外行在同一版本下延迟排版，也只捕获所属视口的锚点。
+                if (prepare == beforeReflow && pendingAnchor == null && reading != null)
                     pendingAnchor = reading.capture(runtime.revision(), runtime.layoutRevision());
                 apply(view, binding.role, binding.reading, binding.metrics, width);
                 binding.revision = runtime.revision(); binding.layoutRevision = runtime.layoutRevision();
@@ -186,6 +203,6 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
         if (observer.isAlive()) observer.removeOnPreDrawListener(this);
         ViewTreeObserver attached = root.getViewTreeObserver();
         if (attached != observer && attached.isAlive()) attached.removeOnPreDrawListener(this);
-        bindings.clear(); readingRows.clear();
+        bindings.clear(); readingRows.clear(); reflowProtections.clear();
     }
 }

@@ -206,9 +206,8 @@ public class NativeChatBindingRegressionTest {
             for (String source : new String[] {plain, rich, plain}) {
                 message.bindSource(source); scene.frames();
                 assertSame(retained, bodies(message).get(0));
-                boolean plaintext = NativeMarkdown.chatPlaintext(message.content.getChildAt(0));
-                int budget = plaintext ? Math.round(((NativeTextView) retained).lineBox * 8)
-                        : Math.round(14 * 1.75f * 8 * scene.root.getResources().getDisplayMetrics().scaledDensity);
+                // P3 第三批统一使用共享正文八行预算，富文本不再回退到旧 14sp。
+                int budget = Math.round(18 * 1.75f * 8);
                 assertEquals(budget, message.content.getHeight());
                 assertSame(message.bubble, message.toggle.getParent()); assertEquals(View.VISIBLE, message.toggle.getVisibility());
                 assertTrue(message.toggle.performClick()); scene.frames();

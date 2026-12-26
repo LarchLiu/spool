@@ -8,6 +8,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -435,6 +436,57 @@ public class NativeIUIBlockTest {
                     unmounted.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
                     assertTrue(unmounted.getMeasuredHeight() < height);
                 }
+            } finally { ui.intelligentUI.reset(); }
+        }
+    }
+
+    @Test @Config(sdk = {26, 35}) public void chatAssistantTypographyKeepsTheRealFormScopeEditableAndTransport() throws Exception {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (var activity = Robolectric.buildActivity(Activity.class).setup().visible()) {
+            NativeUi ui = new NativeUi(activity.get(), false, "en"); Transport transport = new Transport();
+            host(ui.intelligentUI, new NativeIUIHost(activity.get(), new NativeIUIHost.Broker(() -> transport, new Clock())));
+            LinearLayout root = ui.column(); NativeTypographyRuntime typography = new NativeTypographyRuntime();
+            NativeAppearanceRuntime appearance = new NativeAppearanceRuntime(typography);
+            java.util.Map<String, String> storage = new java.util.HashMap<>();
+            NativeAppearancePreferences preferences = new NativeAppearancePreferences(new NativeAppearancePreferences.Storage() {
+                public String read(String group) { return storage.get(group); }
+                public boolean save(String group, String value) { storage.put(group, value); return true; }
+            });
+            appearance.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(),
+                    NativeAppearanceSystem.Signals.defaults(), root.getResources().getConfiguration(), root.getResources().getDisplayMetrics(), 360, "en");
+            try (NativeChatPresentation presentation = new NativeChatPresentation(root, ui, typography, appearance)) {
+                String source = "Assistant paragraph.\n\n```intelligent-ui\n" + SOURCE + "\n```";
+                NativeIUIContext context = ui.intelligentUI.scope("ai", false, true, "chat", "turn");
+                NativeMessage message = new NativeMessage(ui, source, false, null, 0, false, ignored -> {});
+                message.bindIntelligentUI(source, context); root.addView(message); activity.get().setContentView(root);
+                for (int i = 0; i < 6; i++) layout(root);
+                started(transport, root); transport.emit(json("type", "ready")); JSONObject mount = transport.latest();
+                JSONObject tree = json("type", "Input", "props", json("label", "Local field", "value", "Initial value",
+                        "onChange", json("__iui_handler__", HANDLER)), "children", new JSONArray());
+                transport.emit(response(mount, "render").put("revision", mount.getInt("revision")).put("stateVersion", 1)
+                        .put("tree", tree).put("scopeValues", new JSONObject()).put("scopeDefaults", new JSONObject()));
+                transport.emit(json("type", "done", "requestId", mount.getLong("requestId"), "ok", true));
+                for (int i = 0; i < 6; i++) layout(root);
+                NativeIUIInput input = find(root, NativeIUIInput.class); assertNotNull(input);
+                NativeIUIRenderer renderer = find(root, NativeIUIRenderer.class); NativeCodeBlock block = find(root, NativeCodeBlock.class);
+                View markdown = message.content.getChildAt(0);
+                input.setText("Local draft"); input.requestFocus(); input.setSelection(2, 6);
+                android.text.Editable editable = input.getText(); Object composition = new Object();
+                editable.setSpan(composition, 3, 5, android.text.Spanned.SPAN_COMPOSING); drain();
+                int sent = transport.sent.size(); float inputSize = input.getTextSize();
+                preferences.update("reading", json("reading_font", "serif", "reading_spacing", "relaxed", "reading_width", "narrow"));
+                appearance.refresh("light", new NativeTypographyPreferences.Snapshot("large", 0), preferences.snapshot(),
+                        NativeAppearanceSystem.Signals.defaults(), root.getResources().getConfiguration(), root.getResources().getDisplayMetrics(), 360, "en");
+                for (int i = 0; i < 8; i++) layout(root);
+                assertSame(markdown, message.content.getChildAt(0)); assertSame(block, find(root, NativeCodeBlock.class));
+                assertSame(renderer, find(root, NativeIUIRenderer.class)); assertSame(input, find(root, NativeIUIInput.class));
+                assertTrue(context.valid()); assertSame(editable, input.getText()); assertEquals("Local draft", editable.toString());
+                assertEquals(2, input.getSelectionStart()); assertEquals(6, input.getSelectionEnd()); assertTrue(input.hasFocus());
+                assertEquals(3, editable.getSpanStart(composition)); assertEquals(5, editable.getSpanEnd(composition));
+                assertEquals("本批不提前迁移 IUI 内部字号", inputSize, input.getTextSize(), .01f);
+                assertEquals("排版不能重挂载、重放表单或调用引擎", sent, transport.sent.size());
+                TextView paragraph = find(message.content, TextView.class); assertNotNull(paragraph);
+                assertEquals("Assistant paragraph.", paragraph.getText().toString()); assertEquals(18, paragraph.getTextSize(), .01f);
             } finally { ui.intelligentUI.reset(); }
         }
     }

@@ -88,6 +88,55 @@ public class MainActivityChatPresentationTest {
         }
     }
 
+    @Test public void sidebarAndBothHistoriesKeepRowsAndBusinessObjectsDuringLocalTypography() throws Exception {
+        for (boolean markwon : new boolean[] {true, false}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, markwon)) {
+            org.json.JSONArray chats = new org.json.JSONArray();
+            java.util.Map<String, Long> timestamps = new java.util.HashMap<>();
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < 18; i++) {
+                String id = "chat-" + i; long updatedAt = now - (600L + i) * 1000;
+                timestamps.put(id, updatedAt);
+                chats.put(h.chat(id).put("project_id", "project-one").put("title", "Conversation " + i).put("updated_at", updatedAt));
+            }
+            h.set("chats", chats); h.<NativeSidebarState>get("sidebarState").recentLimit = 18;
+            frames(h);
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "openSidebar",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(boolean.class, false));
+            frames(h);
+            NativeSidebar sidebar = h.get("sidebar"); assertNotNull(sidebar); assertFalse(sidebar.chatRows.isEmpty());
+            java.util.List<NativeChatLink> rows = new java.util.ArrayList<>(sidebar.chatRows);
+            View root = h.get("root"), history = markwon ? h.get("markwonHistory") : h.get("history");
+            Object client = h.get("client"), owner = h.<NativeUi>get("ui").intelligentUI;
+            NativeUi.Composer composer = h.composer(); composer.input.setText("Unsubmitted sidebar draft"); composer.input.setSelection(2, 7);
+            Editable editable = composer.input.getText();
+            withoutBusinessReplay(h, () -> h.<NativeTypographyPreferences>get("typographyPreferences").update("large"));
+            withoutBusinessReplay(h, () -> h.<NativeAppearancePreferences>get("appearancePreferences").update("layout",
+                    new JSONObject(java.util.Map.of("density", "comfortable"))));
+            withoutBusinessReplay(h, () -> h.<NativeAppearancePreferences>get("appearancePreferences").update("reading",
+                    new JSONObject(java.util.Map.of("reading_font", "serif", "reading_spacing", "relaxed", "reading_width", "narrow"))));
+            frames(h);
+            assertSame(sidebar, h.get("sidebar")); assertEquals(rows, sidebar.chatRows); assertSame(root, h.get("root"));
+            assertSame(history, markwon ? h.get("markwonHistory") : h.get("history")); assertSame(composer, h.composer());
+            assertSame(client, h.get("client")); assertSame(owner, h.<NativeUi>get("ui").intelligentUI);
+            assertSame(editable, composer.input.getText()); assertEquals(2, composer.input.getSelectionStart()); assertEquals(7, composer.input.getSelectionEnd());
+            NativeChatLink first = rows.stream().filter(row -> row.title.getGlobalVisibleRect(new android.graphics.Rect())).findFirst().orElseThrow();
+            assertNotNull(first.age); assertEquals(16, first.title.getTextSize(), .01f); assertEquals(13, first.age.getTextSize(), .01f);
+            // API 时间戳与刷新时钟均使用毫秒；本地偏好不能把十分钟前的会话显示为多年以前。
+            java.util.TimeZone zone = java.util.TimeZone.getTimeZone("UTC");
+            first.refreshTime(now, zone);
+            assertEquals("10m", first.age.getText().toString());
+            java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("M/d/yyyy, HH:mm:ss", java.util.Locale.ROOT);
+            format.setTimeZone(zone);
+            String absoluteTime = format.format(new java.util.Date(timestamps.get(first.chatID)));
+            assertEquals(absoluteTime, first.open.getTooltipText().toString());
+            assertTrue(first.open.getContentDescription().toString().contains(absoluteTime));
+            first.refreshTime(now + 60_000, zone);
+            assertEquals("11m", first.age.getText().toString());
+            assertEquals(absoluteTime, first.open.getTooltipText().toString());
+            assertTrue(first.getHeight() > 31); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+    }
+
     @Test public void localPreferencesNeverRenderOrReplaceBusinessObjectsAndDoNotSendRequests() throws Exception {
         RuntimeEnvironment.setQualifiers("w600dp-h800dp-mdpi");
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {

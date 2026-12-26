@@ -136,6 +136,14 @@ final class NativeChatPresentation implements AutoCloseable {
         return snapshot == null ? (name.equals("reading_font") ? "system" : "normal") : snapshot.preferences.value("reading", name);
     }
 
+    /** 整份文档的八行预算取正文 strut，不受首块标题、代码或表格字号影响。 */
+    float readingLineBox() {
+        android.util.DisplayMetrics metrics = root.getResources().getDisplayMetrics();
+        float size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                NativeTypography.resolve("text.body", runtime.textSize()).fontSizeSp, metrics);
+        return NativeUi.cssLineBox(size, NativeTypography.readingSpacing(readingChoice("reading_spacing")), metrics.density);
+    }
+
     /** 只限制正文叶子的宽度；含原生宽内容的列表/引用保持可用宽度。 */
     static final class ReadingBox extends android.widget.FrameLayout implements NativeMarkdownFlowBox {
         final TextView text;
@@ -256,6 +264,11 @@ final class NativeChatPresentation implements AutoCloseable {
             case "controlHover": return palette.controlHover;
             case "header": return snapshot != null && snapshot.reduceTransparency ? palette.elevated : palette.header;
             case "shadow": return palette.shadow;
+            case "selected": return palette.selected;
+            case "hover": return palette.hover;
+            case "notificationCompleted": return palette.notificationCompleted;
+            case "notificationFailed": return palette.notificationFailed;
+            case "notificationApproval": return palette.notificationApproval;
             default: throw new IllegalArgumentException("未知聊天颜色角色 " + role);
         }
     }

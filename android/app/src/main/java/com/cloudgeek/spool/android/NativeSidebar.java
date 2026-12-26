@@ -94,6 +94,50 @@ final class NativeSidebar extends LinearLayout {
     private BiConsumer<JSONObject, View> chatOptions = (value, anchor) -> {};
     private NativeSessionNotifications notifications = new NativeSessionNotifications();
     private final Runnable refreshTimes = this::refreshTimes;
+    private final java.util.Map<String, View> typographyRows = new java.util.LinkedHashMap<>();
+    private NativeTypographyProtection.Reading typographyReading;
+    private NativeTypographyProtection.Reading.Anchor typographyAnchor;
+    private boolean typographyLaidOut;
+    private NativeTypographySession typographySession;
+    private final android.view.ViewTreeObserver.OnPreDrawListener typographyDraw = this::restoreTypography;
+
+    private boolean restoreTypography() {
+        if (!navigation.isLayoutRequested() && !scroll.isLayoutRequested()) {
+            typographyLaidOut = true;
+            if (typographyAnchor != null && ui.chatPresentation != null) {
+                NativeTypographyRuntime runtime = ui.chatPresentation.runtime();
+                typographyReading.restore(typographyAnchor, runtime.revision(), runtime.layoutRevision());
+                typographyAnchor = null;
+            }
+        }
+        return true;
+    }
+
+    /** 只保护已登记的侧栏行；不重建导航，也不改变用户的滚动意图。 */
+    private void prepareTypography(NativeAppearanceSnapshot snapshot) {
+        if (snapshot.typographyChanged || snapshot.layoutChanged)
+            prepareTypography(snapshot.typographyRevision, snapshot.layoutRevision);
+    }
+
+    private void prepareTypography() {
+        if (ui.chatPresentation == null) return;
+        NativeTypographyRuntime runtime = ui.chatPresentation.runtime();
+        prepareTypography(runtime.revision(), runtime.layoutRevision());
+    }
+
+    private void prepareTypography(long revision, long layoutRevision) {
+        if (!active || !typographyLaidOut || typographyReading == null) return;
+        typographyRows.clear();
+        for (NativeChatLink row : chatRows) typographyRows.put(row.open.getTag().toString(), row);
+        if (typographyAnchor == null) typographyAnchor = typographyReading.capture(revision, layoutRevision);
+        else typographyAnchor = new NativeTypographyProtection.Reading.Anchor(revision, layoutRevision,
+                typographyAnchor.movement, typographyAnchor.id, typographyAnchor.offset, typographyAnchor.following);
+    }
+
+    private void typographyUserMoved() {
+        typographyAnchor = null;
+        if (typographyReading != null) typographyReading.userMoved();
+    }
     private final NativeCalendarClock.Label calendar = (now, zone) -> {
         for (NativeChatLink row : chatRows) row.refreshTime(now, zone);
     };
@@ -125,9 +169,45 @@ final class NativeSidebar extends LinearLayout {
         brand = ui.row(); brand.setPadding(ui.dp(18), 0, ui.dp(18), 0); brand.addView(ui.logo(32));
         TextView name = ui.text("Spool", 17, ui.text); ui.typography(name, 17, ui.text, 750); ui.fixedLineHeight(name, 20f / 17); name.setLetterSpacing(-.5f / 17);
         LayoutParams label = new LayoutParams(0, -2, 1); label.setMarginStart(ui.dp(10)); brand.addView(name, label); brand.addView(ui.icon("settings_gear", 18, ui.t("App settings"), () -> { if (active) appearance.run(); })); brand.addView(ui.icon("close", 18, ui.t("Close sidebar"), () -> { if (active) close.run(); })); addView(brand, new LayoutParams(-1, ui.dp(49))); addView(ui.divider());
-        scroll = new ScrollView(ui.context); scroll.setVerticalScrollBarEnabled(false); scroll.setContentDescription(ui.t("Workspace"));
+        scroll = new ScrollView(ui.context) {
+            @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+                // 子会话行可能处理触摸；不能等到 ScrollView 自己的 onTouch 才取消旧校正。
+                if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN || event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE)
+                    typographyUserMoved();
+                return super.dispatchTouchEvent(event);
+            }
+            @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+                if (event.getActionMasked() == android.view.MotionEvent.ACTION_SCROLL) typographyUserMoved();
+                return super.dispatchGenericMotionEvent(event);
+            }
+            @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+                    switch (event.getKeyCode()) {
+                        case android.view.KeyEvent.KEYCODE_DPAD_UP:
+                        case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
+                        case android.view.KeyEvent.KEYCODE_PAGE_UP:
+                        case android.view.KeyEvent.KEYCODE_PAGE_DOWN:
+                        case android.view.KeyEvent.KEYCODE_MOVE_HOME:
+                        case android.view.KeyEvent.KEYCODE_MOVE_END:
+                        case android.view.KeyEvent.KEYCODE_SPACE:
+                            typographyUserMoved();
+                    }
+                }
+                return super.dispatchKeyEvent(event);
+            }
+            @Override public boolean performAccessibilityAction(int action, android.os.Bundle arguments) {
+                if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        || action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                        || action == android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.getId()
+                        || action == android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.getId())
+                    typographyUserMoved();
+                return super.performAccessibilityAction(action, arguments);
+            }
+        };
+        scroll.setVerticalScrollBarEnabled(false); scroll.setContentDescription(ui.t("Workspace"));
         navigation = ui.column(); navigation.setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(24)); scroll.addView(navigation, new ScrollView.LayoutParams(-1, -2)); addView(scroll, new LayoutParams(-1, 0, 1));
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> { if (active) state.scrollY = y; });
+        if (ui.chatPresentation != null) ui.chatPresentation.paint(scroll, this::prepareTypography);
         addView(ui.divider()); footer = ui.row(); footer.setPadding(ui.dp(10), ui.dp(14), ui.dp(10), ui.dp(14)); addView(footer, new LayoutParams(-1, ui.dp(63)));
     }
 
@@ -251,9 +331,9 @@ final class NativeSidebar extends LinearLayout {
             state.expanded.add(projectID); select.accept(id);
         });
         row.open.setEnabled(!cached); row.open.setTag(prefix + id);
-        row.setLayoutParams(new LayoutParams(-1, ui.dp(31)));
+        row.setLayoutParams(new LayoutParams(-1, ui.chatPresentation == null ? ui.dp(31) : -2));
         JSONObject linked = prefix.startsWith("kanban-chat:") ? value : null;
-        if (linked != null) row.setPadding(ui.dp(56), row.getPaddingTop(), row.getPaddingRight(), row.getPaddingBottom());
+        if (linked != null) row.indent(56);
         row.notification(notifications.kind(id));
         View.OnLongClickListener options = view -> {
             if (!active || cached || row.getParent() != navigation) return false;
@@ -332,6 +412,7 @@ final class NativeSidebar extends LinearLayout {
         for (int i = 0; i < chats.length(); i++) next.append(chatMetadata(chats.optJSONObject(i)));
         if (signature.contentEquals(next)) return;
         boolean refresh = !isAttachedToWindow() && !signature.isEmpty() && structureSignature.equals(layout) && state.threadProjects.isEmpty();
+        typographyAnchor = null; typographyLaidOut = false; typographyRows.clear();
         signature = next.toString(); structureSignature = layout;
         if (refresh && refreshPreparedChats()) return;
         groups.clear(); rowMetadata.clear();
@@ -460,7 +541,15 @@ final class NativeSidebar extends LinearLayout {
         if (active) footer();
     }
     private void cancelScrollRestore() { if (restoreScroll != null) scroll.removeCallbacks(restoreScroll); restoreScroll = null; }
-    void deactivate() { active = false; removeCallbacks(refreshKanban); if(kanban!=null)kanban.close(); epoch++; cancelScrollRestore(); removeCallbacks(refreshTimes); NativeCalendarClock.watch(getContext(), calendar, false); for (NativeChatLink row : chatRows) if (row.operators != null) row.operators.deactivate(); }
+    void deactivate() {
+        active = false; typographyAnchor = null; typographyLaidOut = false; typographyRows.clear();
+        if (typographySession != null) { typographySession.unprotectReflow(scroll); typographySession = null; }
+        if (typographyReading != null) { typographyReading.close(); typographyReading = null; }
+        if (getViewTreeObserver().isAlive()) getViewTreeObserver().removeOnPreDrawListener(typographyDraw);
+        removeCallbacks(refreshKanban); if(kanban!=null)kanban.close(); epoch++; cancelScrollRestore(); removeCallbacks(refreshTimes);
+        NativeCalendarClock.watch(getContext(), calendar, false);
+        for (NativeChatLink row : chatRows) if (row.operators != null) row.operators.deactivate();
+    }
     @Override public void onVisibilityAggregated(boolean visible) {
         super.onVisibilityAggregated(visible); scheduleKanban();
         NativeCalendarClock.watch(getContext(), calendar, active && visible && isAttachedToWindow());
@@ -468,6 +557,12 @@ final class NativeSidebar extends LinearLayout {
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         groups.clear(); rowMetadata.clear();
+        if (active && ui.chatPresentation != null) {
+            typographySession = ui.chatPresentation.typography;
+            typographySession.protectReflow(scroll, this::prepareTypography);
+            typographyReading = new NativeTypographyProtection.Reading(scroll, typographyRows, ui.dp(24));
+            getViewTreeObserver().addOnPreDrawListener(typographyDraw);
+        }
         refreshTimes(); scheduleKanban();
     }
     @Override protected void onVisibilityChanged(View changed, int visibility) { super.onVisibilityChanged(changed, visibility); refreshTimes(); }
