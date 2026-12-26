@@ -85,15 +85,15 @@ func (r *Runner) DSHValidateSession(ctx context.Context, q AgentRequest) error {
 	defer release()
 	return r.DSH.ValidateSession(ctx, q)
 }
+// DSHCommands 是只读目录读取，不申请 runner 执行槽，因此会话运行中也能发现命令；
+// 归属、来源与 Host generation 由 DSHRunner.Commands 核验，控制命令仍走 DSHCommand 的独占准入。
 func (r *Runner) DSHCommands(ctx context.Context, q AgentRequest) ([]chatmodel.SlashCommand, bool, error) {
 	if r.DSH == nil {
 		return nil, false, errors.New("DSH adapter is unavailable")
 	}
-	ctx, release, err := r.admit(ctx, q)
-	if err != nil {
-		return nil, false, err
+	if !chatmodel.ValidID(q.ChatID) {
+		return nil, false, errors.New("invalid chat ID")
 	}
-	defer release()
 	return r.DSH.Commands(ctx, q)
 }
 func (r *Runner) DSHCommand(ctx context.Context, q AgentRequest, command string) (DSHCommandResult, error) {

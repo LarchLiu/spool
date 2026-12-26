@@ -48,6 +48,38 @@ func TestDSHCommandsReadDuringActiveReservation(t *testing.T) {
 	assertDSHMetadataPassive(t, f.f)
 }
 
+// The workspace reads the directory through Runner.DSHCommands. That dispatch
+// must not take the exclusive runner slot used by a running turn.
+func TestRunnerDSHCommandsReadsThroughBusyDispatch(t *testing.T) {
+	f, dsh := newDSHCommandsFixture(t)
+	q := dshMetadataRequest(f.f)
+	if _, err := dsh.Prepare(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	chat, active, release, err := dsh.reserve(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := dsh.bind(q, chat, q.NativeSessionID); err != nil {
+		t.Fatal(err)
+	}
+	runner := &Runner{DSH: dsh, chats: map[string]*runnerChat{
+		q.ChatID: {busy: true, done: make(chan struct{})},
+	}}
+	f.f.mu.Lock()
+	f.f.pending[q.NativeSessionID] = true
+	f.metadata.queue[q.NativeSessionID] = true
+	f.f.mu.Unlock()
+	commands, ready, err := runner.DSHCommands(t.Context(), q)
+	if err != nil || !ready || len(commands) != 2 {
+		t.Fatalf("busy dispatch directory: commands=%+v ready=%t err=%v", commands, ready, err)
+	}
+	if active.Err() != nil || !chat.busy || runner.chats[q.ChatID] == nil || !runner.chats[q.ChatID].busy {
+		t.Fatal("directory changed the running reservation")
+	}
+}
+
 func TestDSHCommandsReadRevalidatesSourceWhileHistoryAdvances(t *testing.T) {
 	for _, scenario := range []string{"revoked", "cwd", "archive", "generation"} {
 		t.Run(scenario, func(t *testing.T) {
