@@ -1,0 +1,128 @@
+package com.cloudgeek.spool.android;
+
+import android.view.View;
+import android.view.ViewTreeObserver;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.function.Consumer;
+
+/** 正式文档显式绑定复用共享角色，但独立持有根节点、可用宽度与阅读锚点。 */
+final class NativeDocumentPresentation implements AutoCloseable {
+    final NativeUi ui;
+    final NativeTypographyRuntime runtime = new NativeTypographyRuntime();
+    final NativeTypographySession typography;
+    final NativeAppearanceRuntime appearance;
+    private final View root;
+    private final ScrollView scroll;
+    private final Map<View, Consumer<NativeAppearanceSnapshot>> painters = new LinkedHashMap<>();
+    private final Map<TextView, String> ids = new WeakHashMap<>();
+    private final Map<TextView, String> colors = new WeakHashMap<>();
+    private NativeAppearancePreferences.Subscription subscription;
+    private NativeAppearanceSnapshot snapshot;
+    private NativeDocumentAnchor pending;
+    private int nextId, movement, pendingMovement;
+    private boolean closed, attached;
+    private final ViewTreeObserver.OnPreDrawListener restore = this::restoreAnchor;
+    private boolean restoreAnchor() {
+        if (pending != null && !root.isLayoutRequested()) {
+            NativeDocumentAnchor anchor = pending; pending = null;
+            if (pendingMovement == movement) anchor.restore(scroll);
+        }
+        return true;
+    }
+    NativeDocumentPresentation(NativeUi parent, View root, ScrollView scroll) {
+        this.root = root; this.scroll = scroll;
+        appearance = parent.documentPresentation != null ? parent.documentPresentation.appearance
+                : parent.chatPresentation == null ? null : parent.chatPresentation.appearanceRuntime();
+        ui = new NativeUi(parent.context, parent.dark, parent.locale);
+        ui.syntax = parent.syntax; ui.codeWorker = parent.codeWorker; ui.cjkFonts = parent.cjkFonts;
+        ui.documentPresentation = this;
+        typography = new NativeTypographySession(root, ui, runtime);
+        typography.detach();
+        typography.beforeReflow = this::beforeReflow;
+        typography.afterTypography = (view, role) -> {
+            NativeCodePresentation.inlineText(view, snapshot);
+            WebPalette palette = new WebPalette(snapshot.dark);
+            view.setTextColor("muted".equals(colors.get(view)) && !snapshot.moreContrast ? palette.muted : palette.text);
+            view.setLinkTextColor(palette.primary);
+        };
+        if (scroll instanceof NativeDocumentScroll) ((NativeDocumentScroll) scroll).userMoved = this::userMoved;
+        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View view) { attach(); }
+            public void onViewDetachedFromWindow(View view) { detach(); }
+        });
+        snapshot = appearance == null || appearance.snapshot() == null ? NativeCodePresentation.defaults(ui) : appearance.snapshot();
+        typography.refreshAppearance(snapshot);
+        if (root.isAttachedToWindow()) attach();
+    }
+    private void attach() {
+        if (closed || attached) return;
+        attached = true; typography.attach();
+        if (appearance != null) subscription = appearance.subscribe(this::refresh);
+        root.getViewTreeObserver().addOnPreDrawListener(restore);
+        refresh(appearance == null || appearance.snapshot() == null ? snapshot : appearance.snapshot());
+    }
+    private void detach() {
+        attached = false;
+        if (subscription != null) { subscription.close(); subscription = null; }
+        typography.detach();
+        ViewTreeObserver observer = root.getViewTreeObserver();
+        if (observer.isAlive()) observer.removeOnPreDrawListener(restore);
+        pending = null;
+    }
+    private void refresh(NativeAppearanceSnapshot next) {
+        if (closed) return;
+        NativeTypographyProtection.Input input = new NativeTypographyProtection.Input(root);
+        snapshot = next; typography.refreshAppearance(next);
+        for (Consumer<NativeAppearanceSnapshot> painter : new ArrayList<>(painters.values())) painter.accept(next);
+        input.restore();
+    }
+    void text(TextView view, String role, boolean reading) {
+        if (view instanceof NativeTextView) ((NativeTextView) view).preservePresentationBuffer = true;
+        String previous = ids.get(view);
+        if (previous != null) { typography.invalidate(previous); return; }
+        String id = "document-" + nextId++; ids.put(view, id);
+        typography.apply(view, role, reading, null, root.getWidth());
+        View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View attached) {
+                if (!closed && id.equals(ids.get(view))) typography.bind(id, view, role, reading);
+            }
+            public void onViewDetachedFromWindow(View detached) { typography.unbind(id); }
+        };
+        view.addOnAttachStateChangeListener(listener);
+        if (view.isAttachedToWindow()) listener.onViewAttachedToWindow(view);
+        paint(view, next -> {
+            if (!id.equals(ids.get(view))) return;
+            WebPalette palette = new WebPalette(next.dark);
+            view.setTextColor("muted".equals(colors.get(view)) && !next.moreContrast ? palette.muted : palette.text);
+            view.setLinkTextColor(palette.primary);
+        });
+    }
+    void paint(View view, Consumer<NativeAppearanceSnapshot> painter) {
+        painter.accept(snapshot);
+        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View attached) { if (!closed) { painters.put(view, painter); painter.accept(snapshot); } }
+            public void onViewDetachedFromWindow(View detached) { painters.remove(view); }
+        });
+        if (view.isAttachedToWindow()) painters.put(view, painter);
+    }
+    void textColor(TextView view, String role) {
+        colors.put(view, role); WebPalette palette = new WebPalette(snapshot.dark);
+        view.setTextColor(role.equals("muted") && !snapshot.moreContrast ? palette.muted : palette.text);
+    }
+    NativeAppearanceSnapshot snapshot() { return snapshot; }
+    String readingChoice(String field) { return snapshot.preferences.value("reading", field); }
+    void beforeReflow() {
+        if (pending == null) { pending = NativeDocumentAnchor.capture(scroll); pendingMovement = movement; }
+    }
+    void userMoved() { movement++; pending = null; }
+    @Override public void close() {
+        if (closed) return;
+        closed = true; detach(); typography.close(); painters.clear(); ids.clear(); colors.clear(); ui.documentPresentation = null;
+        if (scroll instanceof NativeDocumentScroll) ((NativeDocumentScroll) scroll).userMoved = () -> {};
+    }
+}

@@ -21,12 +21,13 @@ import {
   X,
 } from "lucide-react";
 import { MultiFileDiff } from "@pierre/diffs/react";
+import { useCodeThemeOptions } from "../appearance";
 import type { Components } from "react-markdown";
 import { MarkdownMessage } from "../markdown-message";
 import { cancelTypographyScroll, protectTypographyScroll } from "../typography-layout";
 import { getIntelligentUIRuntimeHost } from "../intelligent-ui/runtime-host";
 import { RenderBoundary } from "../render-boundary";
-import { PlainFileSource } from "../file-source";
+import { PlainFileSource, sourceScrollAnchors } from "../file-source";
 import { PanelResizeHandle } from "../panel-resize-handle";
 import { ProjectPluginTitle } from "../project-plugin-title";
 import { CustomSelect } from "../custom-select";
@@ -1385,6 +1386,9 @@ function WikiHistory({
   onVersion: (revision: string) => void;
 }) {
   const { t } = host;
+  const diffOptions = useCodeThemeOptions(
+    useMemo(() => ({ diffStyle: "unified" as const }), []),
+  );
   const [older, setOlder] = useState(bundle.revisions[1]?.revision_id || "");
   const [newer, setNewer] = useState(bundle.revisions[0]?.revision_id || "");
   const [comparison, setComparison] = useState<[WikiBundle, WikiBundle] | null>(
@@ -1429,12 +1433,26 @@ function WikiHistory({
     [comparison],
   );
   const selected = changes.find((d) => d.path === file);
+  // MultiFileDiff 按文件对象身份缓存解析结果；纯主题/字号更新不应重新解析差异。
+  const diffFiles = useMemo(
+    () => ({
+      oldFile: { name: selected?.path || "", contents: selected?.before?.content || "" },
+      newFile: { name: selected?.path || "", contents: selected?.after?.content || "" },
+    }),
+    [selected],
+  );
+  const reading = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const scroller = reading.current;
+    if (!selected || !scroller) return;
+    return protectTypographyScroll(scroller, () => false, () => scroller.isConnected, sourceScrollAnchors(scroller));
+  }, [selected?.path, comparison]);
   const revisionOptions = bundle.revisions.map(({ revision_id }) => ({
     value: revision_id,
     label: revision_id,
   }));
   return (
-    <div className="wiki-reading-scroll">
+    <div className="wiki-reading-scroll" ref={reading}>
       <div className="wiki-history-page">
         <span className="wiki-eyebrow">{t("PROJECT KNOWLEDGE")}</span>
         <h1>{t("Version history")}</h1>
@@ -1582,21 +1600,9 @@ function WikiHistory({
                   >
                     <MultiFileDiff
                       key={file + older + newer}
-                      oldFile={{
-                        name: selected.path,
-                        contents: selected.before?.content || "",
-                      }}
-                      newFile={{
-                        name: selected.path,
-                        contents: selected.after?.content || "",
-                      }}
-                      options={{
-                        diffStyle: "unified",
-                        themeType:
-                          document.documentElement.dataset.theme === "dark"
-                            ? "dark"
-                            : "light",
-                      }}
+                      oldFile={diffFiles.oldFile}
+                      newFile={diffFiles.newFile}
+                      options={diffOptions}
                       disableWorkerPool
                     />
                   </RenderBoundary>

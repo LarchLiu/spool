@@ -649,7 +649,7 @@
   overscroll-behavior: contain;
 }
 .wiki-reading-page {
-  max-width: 850px;
+  max-width: var(--typography-document-max-width);
   padding: 30px 52px 40px;
   margin: 0 auto;
 }
@@ -689,39 +689,17 @@
 .wiki-article {
   min-width: 0;
 }
-.wiki-article .markdown {
-  font-size: 14px;
-  line-height: 1.85;
-  color: var(--text);
-}
-.wiki-article .markdown > :first-child {
-  margin-top: 0;
-}
-.wiki-article .markdown h1,
+/* 正文和六级 Markdown 标题共用正式阅读角色，源码页标题独立。 */
 .wiki-article > h1 {
-  font-size: 30px;
-  letter-spacing: -0.8px;
-  line-height: 1.4;
-  font-weight: 650;
-  padding: 0 0 20px;
-  margin: 0 0 25px;
+  font-family: var(--text-title-font-family);
+  font-size: var(--text-title-font-size);
+  font-weight: var(--text-title-font-weight);
+  line-height: var(--text-title-line-height);
+  letter-spacing: var(--text-title-letter-spacing);
+  color: var(--text-title-color);
+  padding: 0 0 var(--typography-spacing-heading-after);
+  margin: 0 0 var(--typography-spacing-paragraph);
   border-bottom: 1px solid var(--line);
-}
-.wiki-article .markdown h2 {
-  font-size: 19px;
-  font-weight: 620;
-  letter-spacing: -0.35px;
-  padding: 0;
-  margin: 36px 0 14px;
-  border: 0;
-}
-.wiki-article .markdown h3 {
-  font-size: 15px;
-  font-weight: 650;
-  margin: 25px 0 10px;
-}
-.wiki-article .markdown p {
-  margin: 12px 0 18px;
 }
 .wiki-article .markdown a {
   color: var(--color-primary);
@@ -733,7 +711,7 @@
   text-underline-offset: 3px;
 }
 .wiki-article .markdown li {
-  margin: 7px 0;
+  margin-block: var(--typography-spacing-list-item);
 }
 .wiki-article .markdown blockquote {
   border-left: 2px solid var(--color-primary);
@@ -745,7 +723,9 @@
 }
 .wiki-article .markdown .markdown-table {
   margin: 20px 0 25px;
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
 }
 .wiki-article .markdown th {
   font-weight: 600;
@@ -1024,17 +1004,11 @@
   text-decoration: underline;
 }
 .wiki-raw-source {
-  font:
-    12px/1.85 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 20px;
-  background: var(--sidebar);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: calc(8px * var(--chat-corner-scale));
 }
 .wiki-history-page {
   padding: 38px 40px;
@@ -1417,15 +1391,6 @@
   }
   .wiki-breadcrumb {
     margin-bottom: 24px;
-  }
-  .wiki-article .markdown {
-    font-size: 14px;
-  }
-  .wiki-article .markdown h1 {
-    font-size: 26px;
-  }
-  .wiki-article .markdown h2 {
-    font-size: 18px;
   }
   .wiki-history-page {
     padding: 28px 20px;

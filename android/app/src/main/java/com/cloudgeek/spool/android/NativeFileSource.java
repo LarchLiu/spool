@@ -5,58 +5,61 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.view.Gravity;
-import android.widget.TextView;
 
-/** Selectable native source with unwrapped lines and viewport-only gutters, not thousands of views. */
-final class NativeFileSource extends TextView {
+/** 原生可选源码保持不换行，只绘制视口内行号，并让行号沟槽随水平滚动保持固定。 */
+final class NativeFileSource extends NativeTextView {
     private final NativeUi ui;
     private final Paint number = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint();
     private final Rect clip = new Rect();
-    private final NativeSourcePalette palette;
-    private final int gutter;
-    final float character;
+    private NativeSourcePalette palette;
+    private NativeDiffPalette chrome;
+    private int gutter;
+    float character;
     final int targetLine;
+    private final int digits;
+    private final String path, contents;
+    private NativeSyntax.Binding syntaxBinding;
+    private Boolean syntaxDark;
+    private float presentationSize = -1;
 
-    @android.annotation.SuppressLint("InlinedApi") // Constant is inlined; TextView's setter exists since API 23.
-    NativeFileSource(NativeUi ui, String contents, int line) {
-        this(ui, "", contents, line);
-    }
-
-    @android.annotation.SuppressLint("InlinedApi")
+    NativeFileSource(NativeUi ui, String contents, int line) { this(ui, "", contents, line); }
     NativeFileSource(NativeUi ui, String path, String contents, int line) {
         super(ui.context);
-        this.ui = ui; targetLine = line;
-        palette = new NativeSourcePalette(ui.dark);
-        ui.typography(this, 11, palette.foreground, 400);
-        setTypeface(Typeface.MONOSPACE);
-        getPaint().setLinearText(true);
-        getPaint().setSubpixelText(true);
-        int digits = 1, lineCount = 1;
-        for (int i = 0; i < contents.length(); i++) if (contents.charAt(i) == '\n') lineCount++;
-        digits = String.valueOf(lineCount).length();
-        float[] advances = new float[1];
-        // measureText() rounds up; ch-based gutters must retain the fractional glyph advance.
-        getPaint().getTextWidths("0", advances);
-        character = advances[0];
-        gutter = Math.round((digits + 3) * character) + ui.dp(2);
-        setIncludeFontPadding(false);
-        setGravity(Gravity.TOP | Gravity.START);
-        setPadding(gutter + Math.round(character), ui.dp(20), Math.round(character * 2), ui.dp(32));
-        setHorizontallyScrolling(true);
-        setTextIsSelectable(true);
-        NativeCodeTabs.setText(this, contents);
-        setLineSpacing(ui.dp(20) - (getPaint().getFontMetrics().descent - getPaint().getFontMetrics().ascent), 1);
+        this.ui = ui; this.path = path; this.contents = contents; targetLine = line;
+        int count = 1;
+        for (int i = 0; i < contents.length(); i++) if (contents.charAt(i) == '\n') count++;
+        digits = String.valueOf(count).length();
+        setTypeface(Typeface.MONOSPACE); getPaint().setLinearText(true); getPaint().setSubpixelText(true);
+        setIncludeFontPadding(false); setGravity(Gravity.TOP | Gravity.START);
+        setHorizontallyScrolling(true); setTextIsSelectable(true);
         setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
-        number.setTypeface(Typeface.MONOSPACE);
-        number.setLinearText(true);
-        number.setSubpixelText(true);
-        number.setTextSize(getTextSize());
+        number.setTypeface(Typeface.MONOSPACE); number.setLinearText(true); number.setSubpixelText(true);
         number.setTextAlign(Paint.Align.RIGHT);
-        number.setColor(ui.subtle);
+        NativeCodeTabs.setText(this, contents);
         setContentDescription(ui.t("Source"));
-        if (ui.syntax != null && !path.isEmpty()) ui.syntax.bind(this, path, contents, ui.dark, lines -> NativeSyntax.apply(this, lines));
+        NativeCodePresentation.bind(ui, this, this::presentation);
     }
-
+    private void presentation(NativeAppearanceSnapshot snapshot) {
+        float size = NativeCodePresentation.sizePx(this, snapshot);
+        if (presentationSize != size) {
+            NativeCodePresentation.beforeReflow(ui); presentationSize = size;
+            NativeCodePresentation.text(ui, this, snapshot);
+            float[] advances = new float[1]; getPaint().getTextWidths("0", advances); character = advances[0];
+            gutter = Math.round((digits + 3) * character) + ui.dp(2);
+            setPadding(gutter + Math.round(character), ui.dp(20), Math.round(character * 2), ui.dp(32));
+            number.setTextSize(getTextSize()); requestLayout();
+        }
+        boolean dark = NativeCodePresentation.dark(snapshot);
+        palette = new NativeSourcePalette(dark); chrome = new NativeDiffPalette(dark);
+        setTextColor(palette.foreground); setHighlightColor(palette.selection); setBackgroundColor(chrome.bg);
+        if (syntaxDark == null || syntaxDark != dark) {
+            syntaxDark = dark;
+            if (syntaxBinding != null) { syntaxBinding.close(); syntaxBinding = null; }
+            NativeSyntax.clearSpans(getText());
+            if (ui.syntax != null && !path.isEmpty()) syntaxBinding = ui.syntax.bind(this, path, contents, dark, lines -> NativeSyntax.apply(this, lines));
+        }
+        invalidate();
+    }
     @Override protected void onDraw(Canvas canvas) {
         android.text.Layout layout = getLayout();
         int first = 0, last = -1;
@@ -64,31 +67,25 @@ final class NativeFileSource extends TextView {
             canvas.getClipBounds(clip);
             first = layout.getLineForVertical(Math.max(0, clip.top - getPaddingTop()));
             last = layout.getLineForVertical(Math.max(0, clip.bottom - getPaddingTop()));
-            for (int i = first; i <= last; i++) {
-                float top = getPaddingTop() + layout.getLineTop(i) - ui.dp(4), bottom = top + ui.dp(20);
-                if (i + 1 == targetLine) {
-                    fill.setColor(palette.selection);
-                    canvas.drawRect(0, top, getWidth(), bottom, fill);
-                }
+            for (int i = first; i <= last; i++) if (i + 1 == targetLine) {
+                fill.setColor(palette.selection);
+                canvas.drawRect(0, getPaddingTop() + layout.getLineTop(i), getWidth(), getPaddingTop() + layout.getLineBottom(i), fill);
             }
         }
         super.onDraw(canvas);
         if (layout != null) {
-            // Pierre keeps the gutter sticky while source text scrolls underneath it.
             int left = getParent() instanceof android.widget.HorizontalScrollView ? ((android.widget.HorizontalScrollView) getParent()).getScrollX() : 0;
-            fill.setColor(ui.elevated);
-            canvas.drawRect(left, clip.top, left + gutter, clip.bottom, fill);
+            fill.setColor(chrome.bg); canvas.drawRect(left, clip.top, left + gutter, clip.bottom, fill);
             for (int i = first; i <= last; i++) {
-                float top = getPaddingTop() + layout.getLineTop(i) - ui.dp(4), bottom = top + ui.dp(20);
                 if (i + 1 == targetLine) {
                     fill.setColor(palette.gutterSelection);
-                    canvas.drawRect(left, top, left + gutter - ui.dp(2), bottom, fill);
+                    canvas.drawRect(left, getPaddingTop() + layout.getLineTop(i), left + gutter - ui.dp(2), getPaddingTop() + layout.getLineBottom(i), fill);
                 }
-                number.setColor(i + 1 == targetLine ? palette.selectedNumber : ui.subtle);
+                number.setColor(i + 1 == targetLine ? palette.selectedNumber : chrome.number);
                 canvas.drawText(String.valueOf(i + 1), left + gutter - character - ui.dp(2), getPaddingTop() + layout.getLineBaseline(i), number);
             }
         }
     }
-
-    int targetTop() { return getLayout() == null || targetLine < 1 || targetLine > getLineCount() ? -1 : getPaddingTop() + getLayout().getLineTop(targetLine - 1) - ui.dp(4); }
+    int targetTop() { return getLayout() == null || targetLine < 1 || targetLine > getLineCount() ? -1 : getPaddingTop() + getLayout().getLineTop(targetLine - 1); }
+    int targetHeight() { return getLayout() == null || targetLine < 1 || targetLine > getLineCount() ? 0 : getLayout().getLineBottom(targetLine - 1) - getLayout().getLineTop(targetLine - 1); }
 }

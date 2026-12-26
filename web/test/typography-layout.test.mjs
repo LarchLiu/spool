@@ -150,6 +150,22 @@ test("阅读锚点只响应所属窗口的布局批次", t => {
   updateTypographyLayout("own-window", () => {}, surface);
   assert.equal(scroller.scrollTop, 180);
 });
+test("源码 Shadow DOM 锚点共用所属窗口批次与用户取消，不回退宿主条目", t => {
+  const { scroller } = scrollFixture();
+  const surface = new EventTarget();
+  scroller.ownerDocument = { defaultView: surface };
+  let captures = 0, restores = 0;
+  const anchors = {
+    capture() { captures++; return { id: "line-20", offset: 3 }; },
+    restore(anchor, following) { assert.deepEqual(anchor, { id: "line-20", offset: 3 }); assert.equal(following, false); restores++; },
+  };
+  t.after(protectTypographyScroll(scroller, () => false, () => true, anchors));
+  updateTypographyLayout("shadow-lines", () => {}, surface);
+  assert.equal(captures, 1); assert.equal(restores, 1);
+  updateTypographyLayout("shadow-navigation", () => cancelTypographyScroll(scroller), surface);
+  assert.equal(captures, 2); assert.equal(restores, 1);
+});
+
 test("长回复保留可见段落而不只是整条回复的顶部", () => {
   const { scroller, items } = scrollFixture();
   const turn = items[1];

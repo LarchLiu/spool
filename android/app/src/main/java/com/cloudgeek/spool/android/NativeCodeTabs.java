@@ -4,6 +4,7 @@ import android.graphics.Paint;
 import android.graphics.Canvas;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.Spannable;
 import android.text.style.TabStopSpan;
 import android.widget.TextView;
 import java.util.ArrayList;
@@ -18,12 +19,21 @@ final class NativeCodeTabs {
     }
 
     static void setText(TextView view, String text, float containerTextSize) {
-        if (text.indexOf('\t') < 0) { view.setText(text); return; }
+        view.setText(new SpannableStringBuilder(text), TextView.BufferType.SPANNABLE);
+        update(view, containerTextSize);
+    }
+
+    static void update(TextView view) { update(view, view.getTextSize()); }
+
+    /** 真实度量变化后只更新原可选择／Editable 缓冲区中的制表位。 */
+    static void update(TextView view, float containerTextSize) {
+        if (!(view.getText() instanceof Spannable)) return;
+        Spannable source = (Spannable) view.getText(); String text = source.toString();
         Paint paint = view.getPaint();
         float[] widths = new float[1]; paint.getTextWidths(" ", widths);
         float interval = widths[0] * 2 * containerTextSize / view.getTextSize();
-        if (interval <= 0) { view.setText(text); return; }
-        SpannableStringBuilder source = new SpannableStringBuilder(text);
+        if (interval <= 0) return;
+        for (TabStopSpan stop : source.getSpans(0, source.length(), TabStopSpan.class)) source.removeSpan(stop);
         List<Integer> stops = new ArrayList<>();
         int paragraph = 0, segment = 0;
         float advance = 0;
@@ -39,7 +49,7 @@ final class NativeCodeTabs {
                 stops.add(Math.round(advance)); segment = i + 1;
             }
         }
-        view.setText(source);
+        view.requestLayout(); view.invalidate();
     }
 
     private static float nextStop(float advance, float interval) {

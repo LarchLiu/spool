@@ -71,6 +71,8 @@ public class NativeSyntaxTest {
             assertTrue(tasks.isEmpty()); FrameLayout page = new FrameLayout(controller.get()); controller.get().setContentView(page); page.addView(source);
             assertEquals(1, tasks.size()); measure(source);
             int height = source.getMeasuredHeight(), lineHeight = source.getLineHeight(), lines = source.getLineCount();
+            int[] tops = new int[lines + 1];
+            for (int i = 0; i <= lines; i++) tops[i] = source.getLayout().getLineTop(i);
             Spannable selectable = (Spannable) source.getText(); Selection.setSelection(selectable, 1, text.length() - 1);
             TabStopSpan[] stops = selectable.getSpans(0, text.length(), TabStopSpan.class); assertTrue(stops.length > 0);
             tasks.get(0).run(); Shadows.shadowOf(Looper.getMainLooper()).idle(); measure(source);
@@ -78,6 +80,7 @@ public class NativeSyntaxTest {
             assertEquals(1, source.getSelectionStart()); assertEquals(text.length() - 1, source.getSelectionEnd());
             assertArrayEquals(stops, selectable.getSpans(0, text.length(), TabStopSpan.class));
             assertEquals(height, source.getMeasuredHeight()); assertEquals(lineHeight, source.getLineHeight()); assertEquals(lines, source.getLineCount());
+            for (int i = 0; i <= lines; i++) assertEquals(tops[i], source.getLayout().getLineTop(i));
             assertEquals(2, selectable.getSpans(0, text.length(), ForegroundColorSpan.class).length);
             assertEquals(Typeface.BOLD_ITALIC, selectable.getSpans(0, text.length(), StyleSpan.class)[0].getStyle());
             assertEquals(2, selectable.getSpans(0, text.length(), UnderlineSpan.class).length);

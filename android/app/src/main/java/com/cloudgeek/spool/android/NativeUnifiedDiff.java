@@ -11,21 +11,21 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** One custom-painted unified column; only the rows in the viewport are drawn. */
-final class NativeUnifiedDiff extends View {
+final class NativeUnifiedDiff extends View implements NativeDocumentAnchor.Lines {
     static final class Row {
         final String text; final char kind; final int old, next;
         Row(String text, char kind, int old, int next) { this.text = text; this.kind = kind; this.old = old; this.next = next; }
     }
     final List<Row> rows = new ArrayList<>();
     private final NativeUi ui;
-    private final NativeDiffPalette palette;
+    private NativeDiffPalette palette;
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint();
     private final Rect clip = new Rect();
-    private final int lineHeight, gutter, contentWidth;
+    private int lineHeight, gutter, numberWidth, contentWidth;
     NativeUnifiedDiff(NativeUi ui, String patch) {
         super(ui.context); this.ui = ui; palette = new NativeDiffPalette(ui.dark);
-        text.setTypeface(Typeface.MONOSPACE); text.setTextSize(11 * getResources().getDisplayMetrics().scaledDensity);
-        text.setSubpixelText(true); text.setLinearText(true); lineHeight = ui.dp(20); gutter = Math.round(text.measureText("0") * 12);
+        text.setTypeface(Typeface.MONOSPACE);
+        text.setSubpixelText(true); text.setLinearText(true);
         Pattern pattern = Pattern.compile("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@");
         int old = 0, next = 0; boolean hunk = false; float width = 0;
         for (String value : patch.replaceFirst("\\n$", "").split("\n", -1)) {
@@ -49,7 +49,24 @@ final class NativeUnifiedDiff extends View {
         StringBuilder accessible = new StringBuilder(ui.t("Git diff"));
         for (Row row : rows) accessible.append('\n').append(row.kind == 'm' ? ' ' : row.kind).append(row.text);
         setContentDescription(accessible);
+        NativeCodePresentation.bind(ui, this, snapshot -> {
+            float size = NativeCodePresentation.sizePx(this, snapshot);
+            if (text.getTextSize() != size || lineHeight == 0) {
+                NativeCodePresentation.beforeReflow(ui); NativeCodePresentation.paint(text, this, snapshot);
+                lineHeight = NativeCodePresentation.lineHeight(this, snapshot);
+                int digits = 1;
+                for (Row row : rows) digits = Math.max(digits, Math.max(String.valueOf(row.old).length(), String.valueOf(row.next).length()));
+                numberWidth = Math.round(text.measureText("0") * Math.max(4, digits + 1));
+                gutter = numberWidth * 2 + Math.round(text.measureText("0") * 4);
+                float widest = 0;
+                for (Row row : rows) widest = Math.max(widest, NativeCodeTabs.width(text, row.text, row.text.length()));
+                contentWidth = Math.round(widest) + gutter + ui.dp(12); requestLayout();
+            }
+            palette = new NativeDiffPalette(NativeCodePresentation.dark(snapshot)); invalidate();
+        });
     }
+    @Override public int lineAt(int y) { return Math.max(0, Math.min(rows.size() - 1, (y - ui.dp(8)) / lineHeight)); }
+    @Override public int lineTop(int line) { return ui.dp(8) + Math.max(0, Math.min(rows.size(), line)) * lineHeight; }
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         setMeasuredDimension(resolveSize(contentWidth, widthSpec), resolveSize(ui.dp(32) + rows.size() * lineHeight, heightSpec));
     }
@@ -57,14 +74,14 @@ final class NativeUnifiedDiff extends View {
         canvas.getClipBounds(clip); int first = Math.max(0, (clip.top - ui.dp(8)) / lineHeight);
         for (int i = first; i < rows.size(); i++) {
             int top = ui.dp(8) + i * lineHeight; if (top > clip.bottom) break;
-            Row row = rows.get(i); fill.setColor(row.kind == '+' ? palette.additionBg : row.kind == '-' ? palette.deletionBg : row.kind == 'm' ? ui.soft : ui.elevated);
+            Row row = rows.get(i); fill.setColor(row.kind == '+' ? palette.additionBg : row.kind == '-' ? palette.deletionBg : row.kind == 'm' ? palette.separator : palette.bg);
             canvas.drawRect(0, top, getWidth(), top + lineHeight, fill);
             float baseline = top + (lineHeight - text.ascent() - text.descent()) / 2;
-            float ch = text.measureText("0"); text.setColor(ui.muted);
+            float ch = text.measureText("0"); text.setColor(palette.number);
             if (row.old > 0) canvas.drawText(String.valueOf(row.old), ch, baseline, text);
-            if (row.next > 0) canvas.drawText(String.valueOf(row.next), ch * 5, baseline, text);
-            if (row.kind == '+' || row.kind == '-') canvas.drawText(String.valueOf(row.kind), ch * 10, baseline, text);
-            text.setColor(row.kind == 'm' ? ui.muted : ui.text); NativeCodeTabs.draw(canvas, text, row.text, gutter, baseline);
+            if (row.next > 0) canvas.drawText(String.valueOf(row.next), ch + numberWidth, baseline, text);
+            if (row.kind == '+' || row.kind == '-') canvas.drawText(String.valueOf(row.kind), gutter - ch * 2, baseline, text);
+            text.setColor(row.kind == 'm' ? palette.number : palette.fg); NativeCodeTabs.draw(canvas, text, row.text, gutter, baseline);
         }
     }
 }

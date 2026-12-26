@@ -1,7 +1,7 @@
 # P3：正式组件分批迁移
 
 本阶段联合实施[排版方案](typography-design.zh-CN.md)和[外观方案](appearance-design.zh-CN.md)。
-**第一批聊天、输入和基础界面、第二批默认聊天富文本与阅读链，以及第三批聊天旧链、完整文档折叠与原生会话列表已接入并通过相关自动检查；不代表 P3 全部完成，也不开放 P5 正式设置。**
+**第一批聊天、输入和基础界面、第二批默认聊天富文本与阅读链、第三批聊天旧链/完整文档折叠/原生会话列表，以及第四批 Wiki 阅读、文件源码与 Diff 已接入并通过相关自动检查；不代表 P3 全部完成，也不开放 P5 正式设置。**
 保留 P2 的独立字号/外观存储、宿主权限与事件、失败保护及分类版本，不修改账户或远端 API。
 
 ## 第一批范围
@@ -135,6 +135,54 @@ Web/PWA 与 Desktop 共用组件的 `chat-presentation.browser.test.mjs` 与 `us
 
 本轮未修改 Go 或前端 TypeScript 生产代码，没有重跑无关的全仓库、Go/race 或平台打包检查，也没有执行 ADB、安装、真实 Desktop 或安装态 PWA 验收。三份设计/阶段文档的格式、本地链接目标和工作区/index 的空白检查通过。
 
+## 第四批：Wiki 阅读、文件源码与 Diff
+
+本批迁移正式 Wiki/Markdown 文件正文和代码渲染器，Web/PWA、Desktop 共用组件与 Android 原生已通过相关自动检查。不将 Wiki 全部工具栏、文件树、IUI 内部角色或代码主题的 P4 视觉校准提前合并。
+
+- **正式阅读入口**：Web 的 Wiki 与 Markdown 文件预览复用聊天正文、六级标题、阅读字体/行距/宽度和宽内容边界；页面宽度引用共享 `documentMaxWidth`。Android 使用明确启用的文档 Markdown 入口，独立文档 presentation 复用角色与局部绑定，保留普通 `NativeMarkdown.view/interactive` 的旧独立契约；Wiki 的窗口宽度与锚点不覆盖主聊天 runtime。
+- **代码字号**：从共享 `text.code` 的 `sm` 档位向前/后移动一档，再按全局模式查表，边界钳制；不在组件保存第二份字号表或累乘倍率。正常模式小一档/跟随/大一档分别为 12/13/14，代码行高使用共享 1.65。行内代码使用相同绝对字号，但保留所在段落行框与原有粗体/斜体语义，不逐层继承 `em` 缩小。
+- **真实 renderer**：Web 对正式 `File`、工具 `FileDiff` 和 Wiki `MultiFileDiff` 使用已安装 Pierre 的公开 CSS 变量与 `themeType`，核对 Shadow DOM 内真实字体/行框；保留原高亮器、源码字节、选区、目标行和双轴滚动。Android 更新 CodeBlock、Source、UnifiedDiff 和 Patch 的真实 TextPaint、行框、tabs、gutter 与 Canvas 内容几何，不缩放位图、不重新做语义 diff。
+- **独立代码配色**：`auto/light/dark` 使用现有完整 Pierre 主题及原生对应 Source/Diff 色板，包含背景、语法、行号、选区与差异色；不把主题色套进语法，不引入新的人工色值源。Web 原生 DOM 代码块从同一已安装主题读取背景/前景/选区，纯代码配色只推进绘制版本，不重建高亮语义。P4 仍负责色板统一与代码主题可读性校准。
+- **状态保护**：Wiki 文档、文件 Source/Preview 与代码块保留原节点、普通可选择文本 buffer、选区、横滚和已有 IUI scope，不通过重挂载、重新读取或业务重放实现更新。文件源码与 Wiki 比较的 Shadow DOM 行锚点复用所属窗口的布局批次和用户取消机制；主动源码行导航取消旧恢复。原生正文/代码的行框、fallback 与 tabs 在普通原 Spannable 内更新；Compat/native 预计算文字不原地修改度量 span，需要选择时转换为普通 buffer 并保留选区，度量改变则使用新不可变 span 重新排队。原生文档在子段落消费触摸前取消恢复，主动文档/模式/目标行导航及叶子身份或原文变化拒绝旧锚点。
+- **原文边界**：HTML、PDF、Office、图片和外部页面的内容保持自身规则，仅宿主已迁移部分消费角色。Wiki 打印保持独立的 pt 字号、浅色文档及完整原始源码，不携带应用阅读或代码偏好；没有新增原生源文件编辑/保存功能。
+
+### 第四批 Web 检查
+
+新增隔离 `/dev/document-presentation`，只提供合成 Wiki、源文件、Markdown 文件与工具 patch，复用正式生产组件和整页内存存储。它仅在 loopback 开发服务器可用，不访问真实业务 API、不写设备偏好，也不进入生产资源。
+
+`document-presentation.browser.test.mjs` 的 6 项检查通过，覆盖两种阅读入口 × 窄宽布局 × 三档字号 × 两种字体 × 三种行距的 72 组真实阅读组合，以及文件 Preview/代码选区、源码 Shadow DOM 行锚点与双轴位置、三个 Pierre 入口、Desktop 实际 preload 的首次代码/阅读初值和迟到快照拒绝。代码档位与既有主题解析的 2 项独立检查通过。
+
+本轮首次 Wiki 锚点断言选择了顶部仍可见的上一段之外的段落；夹具改为先将被检段落放在实际视口顶部，原节点、选区、请求次数与严格偏移断言保持不变。随后发现代码块旧 `background: transparent` 覆盖主题背景，以及前批明确保留的 12px 代码预期：前者移除旧覆盖，后者按已迁移角色改为独立的 12/13/15 预期并新增 1.65 行框检查，不放宽阈值。
+
+相关 scoped 回归包含聊天、用户消息、代码高亮、源码 fallback/主动导航、布局保护、工具详情、外观动态、真实 Wiki/文件 IUI 和 P0 原始基线。在捕获阶段补齐子控件停止冒泡时的手势取消后，文档、聊天、布局保护、源码、文件 IUI 和 Wiki IUI 6 个文件共 **30 项通过**；此前代码档位/主题的 2 项及 IUI/P0 的 3 个文件 8 项通过，不直接累计重叠项。最后补齐行内代码的强调继承后，重新执行正式 Wiki/文件 Markdown 的 72 组阅读组合方法通过，实际验证普通、粗体和斜体代码字号与强调语义。固定深色代码模式下的独立 Wiki 打印方法也通过，保留原黑字/白底断言。前端类型检查、最终正式生产构建、3 个共享生成产物及 174 个 Web/native 同步资产检查通过，生产资源不包含开发文档预览。
+
+### 第四批 Android 检查
+
+最终两组 scoped 检查共 **69 项通过，失败、错误、跳过均为 0**，已分别核对最新 XML。新增 `NativeDocumentPresentationTest` 的 9 个方法在 API 26/35 共 18 项，覆盖正式 Wiki/文件预览、普通与预计算文本、短/长行内代码、CodeBlock、两个 Diff Canvas、手势/主动导航取消与旧锚点拒绝，以及普通 Markdown/IUI 入口隔离。旧入口使用同一精确范围复核 51 项，两组互不重叠，不累计最小迭代轮次。
+
+| 检查范围                                                                 | 项数 |
+| ------------------------------------------------------------------------ | ---: |
+| `NativeDocumentPresentationTest` 完整类，API 26/35                       |   18 |
+| `NativeChatPresentationTest` 完整类                                      |   12 |
+| `NativeChatBindingRegressionTest` 完整类                                 |   10 |
+| `MainActivityChatPresentationTest` 完整类                                |    6 |
+| `NativeChatRichTextTest` 预计算、回收、迟到票据、行内代码与 CJK 代表方法 |    6 |
+| `NativeWikiReaderTest` 目录、polling/evidence 与 comparison/refresh 方法 |    3 |
+| `NativeFilesTest` 共享预览、目标行与 sticky gutter 方法                  |    3 |
+| `NativeSyntaxTest` 高亮几何、detach/迟到结果与 plain fallback 方法       |    3 |
+| `NativeCodeBlockTest` syntax/选区/回收与复制反馈方法                     |    2 |
+| `NativeDiffLayoutTest` 双侧行号、异步/迟到工作方法                       |    2 |
+| `NativeGitPanelTest` 双轴位置与 commit draft 方法                        |    2 |
+| `NativeMarkwonInteractionTest` 段落选区与回收后链接交互方法              |    2 |
+
+旧入口首轮实际 51 项中有 3 项失败，修复并最小复核后，同一 51 项全部通过；Source 继承调整后重新执行新增 18 项也全部通过。代表方法不等于完整 SDK 矩阵，额外的 Source 高亮 API 26/35 最小复核不重复计入总数。检查使用现有 SDK/JBR、默认共享缓存和仓库包装入口，不将独立窗口模拟或 Robolectric 结果作为实机、真实 IME、安装或打包验收。最新诊断位于 `build/artifacts/android-p3-document/`，不包含真实业务数据。
+
+检查发现并修复普通正式文本更新行框/fallback 时仍替换 buffer，以及 API 26 的 Compat 预计算文字未进入选择转换路径：普通可选择文本原地更新格式，预计算文字使用不可变 span 并保留必要转换边界。Source 原先继承普通 TextView，`setLineSpacing` 未能保持高亮 StyleSpan 前后的固定行框，改为复用已有 NativeTextView/NativeLineHeight；保持高亮前后总高度与每行实际 Top 的严格检查。
+
+Wiki 标题导航夹具统一真实 Dialog 与手动测量的窗口宽度，避免互相重排；行框使用实际 Layout 的相邻行 Top 差检查，不能用未包含 LineHeightSpan 效果的 `TextView.getLineHeight()` 代替。源码检查转为真实 Source 的行数、目标行几何与复制原文，比较弹窗覆盖独立文档 ui 的实际打开、两侧选择、关闭与 dismiss 清理，并验证不污染父 ui。未独立证实的旧选区揭示归因与临时滚动/focus 抑制已撤去，不作为生产修复。
+
+未挂载的 lazy 正文保持 lazy，attach/bind 时使用最新快照，在可见前更新，不通过业务 render 重放样式。本批没有修改生成物、账户或远端 API，没有执行全量 Android、Go/race、ADB、安装、真实 Desktop 或安装态 PWA 检查。
+
 ## 开发预览与验证（第一批）
 
 新增独立 `/dev/chat-presentation`，复用 P0 的 loopback-only Vite 配置、整页内存存储隔离及生产组件，
@@ -195,10 +243,11 @@ Android 使用现有 SDK/JBR、默认共享 Gradle 用户缓存和本 checkout �
 
 ## 下一批与剩余平台边界
 
-原生会话列表、旧助手链和复杂富文本文档折叠已在第三批接入并通过相关检查。NativeMarkdown fallback 的段距、列表/引用缩进及其他旧几何仍未全面迁移；侧栏项目行、分组、空状态、品牌及账户区也不是本批会话行角色迁移的范围。
-后续逐批处理这些几何与其他界面文字，以及 Wiki、代码/文件/Pierre Shadow DOM、IUI 真表单/Canvas、看板、会议、设置和其他独立窗口。
+原生会话列表、旧助手链和复杂富文本文档折叠已在第三批接入并通过相关检查；Wiki/Markdown 文件正文及代码、Source、Diff/Pierre 的迁移与检查范围见第四批，不再将这些入口整体列为待办。NativeMarkdown fallback 的段距、列表/引用缩进及其他旧几何仍未全面迁移；侧栏项目行、分组、空状态、品牌及账户区也不是会话行角色迁移的范围。
+后续逐批处理这些几何与其他界面文字，以及 Wiki 工具栏/目录外壳、文件树、IUI 真表单/Canvas、看板、会议、设置和其他独立窗口。
 代码配色、密度与动效必须使用对应生产接口，不能只染宿主或缩放位图。
 
+Android 完整 theme/语言与系统 configuration 的旧 render 生命周期仍待后续迁移，本批只验证已接入的局部排版与绘制更新。
 真实 Desktop 嵌入及独立窗口、安装态 PWA、浏览器 200% 缩放、Android 实机/OEM、系统大字和真实 IME 仍待验收。
 本批模拟 composition 与 Robolectric 不替代真实输入法或平台窗口结果。
 外部网页、远程画面、PDF、Office 原文、图片和打印内容保持自身规则。

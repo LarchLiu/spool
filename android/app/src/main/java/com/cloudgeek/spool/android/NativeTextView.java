@@ -17,6 +17,7 @@ class NativeTextView extends TextView {
     NativeCjkFallback fallback;
     boolean normalFallback;
     boolean platformReadingFallback;
+    boolean preservePresentationBuffer;
     NativeLineHeight lineMetrics;
     boolean cssPositioned, observingOrigin, aligningOrigin;
     float cssRoundingY;
@@ -129,12 +130,34 @@ class NativeTextView extends TextView {
                 ? baseline - getLayout().getLineBaseline(0) + lineMetrics.intrinsicBaseline() : baseline;
     }
     void refreshFallback() {
+        if (preservePresentationBuffer && getText() instanceof android.text.Spannable && !NativeCodePresentation.precomputed(getText())) {
+            android.text.Spannable document = (android.text.Spannable) getText();
+            CharSequence updated = fallback(document);
+            if (updated != document) {
+                for (NativeCjkFallback.FaceSpan span : document.getSpans(0, document.length(), NativeCjkFallback.FaceSpan.class)) document.removeSpan(span);
+                if (updated instanceof android.text.Spanned) {
+                    android.text.Spanned spans = (android.text.Spanned) updated;
+                    for (NativeCjkFallback.FaceSpan span : spans.getSpans(0, spans.length(), NativeCjkFallback.FaceSpan.class))
+                        document.setSpan(span, spans.getSpanStart(span), spans.getSpanEnd(span), spans.getSpanFlags(span));
+                }
+            }
+            requestLayout(); invalidate(); return;
+        }
         int start = getSelectionStart(), end = getSelectionEnd();
         setText(getText(), BufferType.SPANNABLE);
         if (start >= 0 && end >= 0 && getText() instanceof android.text.Spannable)
             android.text.Selection.setSelection((android.text.Spannable) getText(), Math.min(start, length()), Math.min(end, length()));
     }
     void applyLineBox() {
+        if (preservePresentationBuffer && getText() instanceof android.text.Spannable && !NativeCodePresentation.precomputed(getText())) {
+            android.text.Spannable document = (android.text.Spannable) getText();
+            setLineSpacing(0, 1);
+            for (NativeLineHeight old : document.getSpans(0, document.length(), NativeLineHeight.class)) document.removeSpan(old);
+            lineMetrics = fixedLineBox && lineBox > 0 && document.length() > 0
+                    ? new NativeLineHeight(lineBox, cssFontMetrics ? getResources().getDisplayMetrics().density : 0, getPaint(), cssNormalAscent) : null;
+            if (lineMetrics != null) document.setSpan(lineMetrics, 0, document.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            requestLayout(); invalidate(); return;
+        }
         int start = getSelectionStart(), end = getSelectionEnd();
         setLineSpacing(0, 1);
         setText(getText(), BufferType.SPANNABLE);

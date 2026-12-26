@@ -1,0 +1,112 @@
+/* 代码独立使用共享档位与行框，不继承阅读字体、行距或限宽。 */
+:root {
+  --presentation-code-font-size: var(--text-code-font-size);
+}
+.markdown code:not(.iui-root *, .iui-block-panel *),
+.file-source,
+.wiki-raw-source,
+.wiki-raw-comparison pre,
+.tool-diff pre {
+  font-family: var(--text-code-font-family);
+  font-size: var(--presentation-code-font-size);
+  font-weight: var(--text-code-font-weight);
+  letter-spacing: var(--text-code-letter-spacing);
+}
+/* 行内代码只改变自身字形，不额外扩大所在段落的行框。 */
+.markdown :not(pre) > code:not(.iui-root *, .iui-block-panel *) {
+  line-height: inherit;
+  font-weight: inherit;
+}
+.markdown pre,
+.markdown .markdown-code-block pre,
+.file-source,
+.wiki-raw-source,
+.wiki-raw-comparison pre,
+.tool-diff pre {
+  font-size: var(--presentation-code-font-size);
+  line-height: var(--text-code-line-height);
+}
+.markdown pre code {
+  font-size: inherit;
+}
+.markdown-code-header,
+.file-preview-mode button {
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  font-weight: var(--text-meta-font-weight);
+  line-height: var(--text-meta-line-height);
+}
+.markdown-code-header .markdown-code-copy {
+  color: inherit;
+}
+.file-code-preview,
+.tool-diff diffs-container,
+.wiki-history-page diffs-container {
+  --diffs-font-size: var(--presentation-code-font-size);
+  --diffs-line-height: calc(
+    var(--presentation-code-font-size) * var(--text-code-line-height)
+  );
+  --diffs-font-family: var(--text-code-font-family);
+}
+/* Pierre 自己处理整套背景、语法、行号、选区与差异色，不套主题色覆盖。 */
+.markdown-code-block,
+.markdown pre,
+.file-source,
+.wiki-raw-source,
+.wiki-raw-comparison pre,
+.tool-diff pre {
+  --code-block-bg: var(--code-block-light-bg, var(--input));
+  --code-block-fg: var(--code-block-light-fg, var(--text));
+  --code-block-selection: var(--code-block-light-selection, var(--selected));
+  background: var(--code-block-bg);
+  color: var(--code-block-fg);
+  color-scheme: light;
+}
+:root[data-appearance-code-theme="dark"]
+  :is(
+    .markdown-code-block,
+    .markdown pre,
+    .file-source,
+    .wiki-raw-source,
+    .wiki-raw-comparison pre,
+    .tool-diff pre
+  ) {
+  --code-block-bg: var(--code-block-dark-bg, var(--input));
+  --code-block-fg: var(--code-block-dark-fg, var(--text));
+  --code-block-selection: var(--code-block-dark-selection, var(--selected));
+  color-scheme: dark;
+}
+.markdown .markdown-code-block pre {
+  background: var(--code-block-bg);
+}
+.markdown pre ::selection,
+.file-source ::selection,
+.wiki-raw-source::selection,
+.wiki-raw-comparison pre::selection,
+.tool-diff pre::selection {
+  background: var(--code-block-selection);
+}
+@media print {
+  /* Wiki 打印正文保持原来的独立 pt 规则，不携带设备代码字号/主题。 */
+  .wiki-print-document .markdown pre {
+    background: var(--input);
+    color: inherit;
+    color-scheme: light;
+  }
+  .wiki-print-document .markdown code {
+    font-size: 0.88em;
+    line-height: inherit;
+  }
+  .wiki-print-document .markdown pre code {
+    font-size: inherit;
+  }
+}
+@media (forced-colors: active) {
+  .markdown pre {
+    background: Canvas;
+    color: CanvasText;
+  }
+  .markdown-code-token {
+    color: inherit !important;
+  }
+}

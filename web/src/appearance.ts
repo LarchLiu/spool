@@ -1,4 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import type { PostRenderPhase } from "@pierre/diffs";
+import { codeFontSize } from "./code-presentation";
+import { codeThemePalette } from "./code-highlight";
 import {
   browserAppearanceChannel,
   createAppearancePreferences,
@@ -128,6 +131,14 @@ export function createDocumentAppearance(
           next.preferences.reading.reading_spacing;
         root.dataset.appearanceReadingWidth =
           next.preferences.reading.reading_width;
+        root.style.setProperty(
+          "--presentation-code-font-size",
+          `${codeFontSize(next.textSize, next.preferences.code.code_size) / 16}rem`,
+        );
+        root.dataset.appearanceCodeTheme =
+          next.preferences.code.code_theme === "auto"
+            ? next.theme
+            : next.preferences.code.code_theme;
         root.dataset.appearanceContrast = next.moreContrast ? "more" : "system";
         root.dataset.appearanceMotion = next.reduceMotion ? "reduce" : "system";
         root.dataset.appearanceTransparency = next.reduceTransparency
@@ -155,6 +166,16 @@ export function createDocumentAppearance(
     system = value;
     refresh();
   });
+  // 原生 DOM 源码（例如纯正文 Wiki 的 Source 页）也需要完整亮暗色板。
+  void codeThemePalette()
+    .then((palette) => {
+      if (disposed) return;
+      for (const [name, value] of Object.entries(palette))
+        surface.document.documentElement.style.setProperty(name, value);
+    })
+    .catch(() => {
+      /* 高亮不可用时保留可读源码与当前界面配色。 */
+    });
   refresh();
   return {
     getSnapshot: () => snapshot,
@@ -204,6 +225,56 @@ export function useAppearance() {
     instance?.getSnapshot ?? (() => serverSnapshot),
     () => serverSnapshot,
   );
+}
+export function useCodeTheme(base?: "light" | "dark") {
+  const snapshot = useAppearance();
+  const choice = snapshot.preferences.code.code_theme;
+  return choice === "auto" ? (base ?? snapshot.theme) : choice;
+}
+
+type CodeThemeRenderer = {
+  setThemeType(theme: "light" | "dark"): void;
+};
+type CodeThemeOptions = {
+  onPostRender?(
+    node: HTMLElement,
+    instance: CodeThemeRenderer,
+    phase: PostRenderPhase,
+  ): unknown;
+};
+/** 纯配色走绘制接口；同步保留 options，避免 React adapter 下次重建文本节点。 */
+export function useCodeThemeOptions<T extends object>(
+  options: T & CodeThemeOptions,
+  base?: "light" | "dark",
+) {
+  const theme = useCodeTheme(base);
+  const instances = useRef(new Set<CodeThemeRenderer>());
+  const themed = useMemo(() => {
+    const value = {
+      ...options,
+      themeType: theme,
+      onPostRender(
+        node: HTMLElement,
+        instance: CodeThemeRenderer,
+        phase: PostRenderPhase,
+      ) {
+        if (phase === "unmount") instances.current.delete(instance);
+        else {
+          instances.current.add(instance);
+          // 异步高亮完成时也使用最新主题，而非首次挂载的快照。
+          instance.setThemeType(value.themeType);
+        }
+        return options.onPostRender?.(node, instance, phase);
+      },
+    };
+    return value;
+  }, [options]);
+  useLayoutEffect(() => {
+    // adapter 的子布局 effect 先运行；此处同时更新两边的主题才不会触发 forceRender。
+    themed.themeType = theme;
+    for (const instance of instances.current) instance.setThemeType(theme);
+  });
+  return themed;
 }
 export function useAppearancePreferences() {
   const store = appearancePreferences();

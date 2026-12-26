@@ -1,5 +1,6 @@
 @import "./generated/typography.css";
 @import "./chat-presentation.css";
+@import "./code-presentation.css";
 @import "./segmented-tabs.css";
 @import "./history-search.css";
 @import "./intelligent-ui/components.css";
@@ -2514,10 +2515,6 @@ a.attachment-open {
 .markdown a:hover {
   text-decoration-thickness: 2px;
 }
-.markdown code {
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  font-size: 0.88em;
-}
 .markdown :not(pre) > code {
   padding: 0.15em 0.35em;
   border: 1px solid var(--line);
@@ -2538,23 +2535,21 @@ a.attachment-open {
   overflow-wrap: normal;
   tab-size: 2;
 }
-.markdown pre code {
-  font-size: 12px;
-}
 .markdown-code-token {
   color: var(--code-light, inherit);
   font-style: var(--code-light-font-style, normal);
   font-weight: var(--code-light-font-weight, normal);
   text-decoration: var(--code-light-text-decoration, none);
 }
-:root[data-theme="dark"] .markdown-code-token {
+:root[data-appearance-code-theme="dark"] .markdown-code-token,
+:root:not([data-appearance-code-theme])[data-theme="dark"] .markdown-code-token {
   color: var(--code-dark, inherit);
   font-style: var(--code-dark-font-style, normal);
   font-weight: var(--code-dark-font-weight, normal);
   text-decoration: var(--code-dark-text-decoration, none);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .markdown-code-token {
+  :root:not([data-appearance-code-theme]):not([data-theme]) .markdown-code-token {
     color: var(--code-dark, inherit);
     font-style: var(--code-dark-font-style, normal);
     font-weight: var(--code-dark-font-weight, normal);
@@ -2566,8 +2561,7 @@ a.attachment-open {
   overflow: hidden;
   margin: .9em 0 1.1em;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  background: var(--input);
+  border-radius: calc(10px * var(--chat-corner-scale));
 }
 .markdown-code-header {
   position: relative;
@@ -2576,9 +2570,7 @@ a.attachment-open {
   gap: 8px;
   min-width: 0;
   padding: 7px 12px 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
+  color: inherit;
 }
 .markdown-code-header > svg {
   flex-shrink: 0;
@@ -2595,8 +2587,6 @@ a.attachment-open {
   padding: 8px 16px 14px;
   border: 0;
   border-radius: 0;
-  background: transparent;
-  line-height: 1.65;
   white-space: pre;
   overflow-wrap: normal;
 }
@@ -5617,7 +5607,6 @@ option {
 }
 .file-preview-scroll > .markdown {
   padding: 8px 18px 28px;
-  font-size: 13px;
 }
 .file-html-preview,
 .file-pdf-preview {
@@ -5653,34 +5642,22 @@ option {
   min-width: 0;
   width: 100%;
   padding: 8px 0 28px;
-  --diffs-font-size: 11px;
-  --diffs-line-height: 20px;
-  --diffs-font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --diffs-bg: var(--elevated);
-  --diffs-fg-number-override: var(--subtle);
-  --diffs-bg-selection-override: var(--color-primary);
-  --diffs-bg-selection-number-override: var(--color-primary);
 }
 .file-source {
   margin: 0;
   padding: 8px 0 28px;
-  font:
-    11px/1.8 "SFMono-Regular",
-    Consolas,
-    "Liberation Mono",
-    monospace;
   tab-size: 2;
   min-width: 100%;
   width: max-content;
 }
 .file-source-line {
   display: flex;
-  min-height: 1.8em;
+  min-height: 1lh;
   padding-right: 18px;
 }
 .file-source-line.highlighted {
-  background: var(--notice-bg);
-  box-shadow: inset 2px 0 var(--color-primary);
+  background: color-mix(in srgb, var(--code-block-fg) 10%, var(--code-block-bg));
+  box-shadow: inset 2px 0 var(--code-block-fg);
 }
 .file-source-line code {
   font: inherit;
@@ -5688,7 +5665,7 @@ option {
 }
 .file-line-number {
   user-select: none;
-  color: var(--subtle);
+  color: var(--code-block-fg);
   width: 46px;
   flex: 0 0 46px;
   text-align: right;

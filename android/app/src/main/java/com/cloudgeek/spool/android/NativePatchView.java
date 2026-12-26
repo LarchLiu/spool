@@ -33,12 +33,13 @@ final class NativePatchView extends LinearLayout {
         }
     }
     private final NativeUi ui;
-    private final NativeDiffPalette palette;
-    private final boolean diffDark;
+    private NativeDiffPalette palette;
+    private boolean diffDark;
+    private NativeAppearanceSnapshot presentation;
     private final List<FileRender> renders = new ArrayList<>();
     private LayoutTask layoutTask;
     private int layoutEpoch;
-    private boolean precise;
+    private boolean precise, syntaxDirty;
 
     private final class FileRender {
         final NativePatch.File file;
@@ -52,22 +53,23 @@ final class NativePatchView extends LinearLayout {
         private final int epoch;
         private final NativeSyntax syntax;
         private final int syntaxEpoch;
-        LayoutTask(NativePatchView view, List<NativePatch.File> files, int epoch, NativeSyntax syntax, int syntaxEpoch, boolean dark) {
+        private final boolean recolor;
+        LayoutTask(NativePatchView view, List<NativePatch.File> files, List<List<Row>> cached, int epoch, NativeSyntax syntax, int syntaxEpoch, boolean dark) {
             super(() -> {
                 List<List<Row>> result = new ArrayList<>();
                 for (NativePatch.File file : files) {
-                    List<Row> rows = NativeDiffLayout.rows(file);
+                    List<Row> rows = cached == null ? NativeDiffLayout.rows(file) : cached.get(result.size());
                     if (syntax != null) try { syntax.decorateDiff(file, rows, dark, syntaxEpoch); }
                     catch (java.util.concurrent.CancellationException canceled) { throw canceled; }
                     catch (Exception unavailable) {
                         for (Row row : rows) { if (row.old != null) row.old.syntax = java.util.Collections.emptyList(); if (row.next != null) row.next.syntax = java.util.Collections.emptyList(); }
                     }
-                    result.add(NativeDiffLayout.unifiedRows(rows));
+                    result.add(cached == null ? NativeDiffLayout.unifiedRows(rows) : rows);
                 }
                 return result;
             });
             target = new WeakReference<>(view); this.epoch = epoch;
-            this.syntax = syntax; this.syntaxEpoch = syntaxEpoch;
+            this.syntax = syntax; this.syntaxEpoch = syntaxEpoch; recolor = cached != null;
         }
         @Override protected void done() {
             if (isCancelled()) return;
@@ -77,10 +79,17 @@ final class NativePatchView extends LinearLayout {
                 NativePatchView view = target.get();
                 if (view == null || view.layoutEpoch != epoch || !view.isAttachedToWindow()) return;
                 if (syntax != null && !syntax.current(syntaxEpoch)) return;
-                view.precise = true; view.layoutTask = null;
+                view.precise = true; view.syntaxDirty = false; view.layoutTask = null;
                 for (int file = 0; file < result.size(); file++) {
                     FileRender render = view.renders.get(file);
-                    render.rows = result.get(file);
+                    if (recolor) {
+                        List<Row> colored = result.get(file);
+                        for (int i = 0; i < render.rows.size(); i++) {
+                            Row row = render.rows.get(i), next = colored.get(i);
+                            if (row.old != null) row.old.syntax = next.old.syntax;
+                            if (row.next != null) row.next.syntax = next.next.syntax;
+                        }
+                    } else render.rows = result.get(file);
                     for (Code code : render.views) {
                         // Unified ordering preserves row counts, heights and maximum width after realignment.
                         code.rows = render.rows; code.invalidate();
@@ -92,12 +101,30 @@ final class NativePatchView extends LinearLayout {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (precise || ui.codeWorker == null || renders.isEmpty()) return;
+        startLayout();
+    }
+
+    private void startLayout() {
+        if (!isAttachedToWindow() || precise && !syntaxDirty || layoutTask != null || ui.codeWorker == null || renders.isEmpty()) return;
         List<NativePatch.File> files = new ArrayList<>();
-        for (FileRender render : renders) files.add(render.file);
-        layoutTask = new LayoutTask(this, files, ++layoutEpoch, ui.syntax, ui.syntax == null ? 0 : ui.syntax.epoch(), diffDark);
+        List<List<Row>> cached = precise ? new ArrayList<>() : null;
+        for (FileRender render : renders) {
+            files.add(render.file);
+            if (cached != null) cached.add(copyRows(render.rows));
+        }
+        layoutTask = new LayoutTask(this, files, cached, ++layoutEpoch, ui.syntax, ui.syntax == null ? 0 : ui.syntax.epoch(), diffDark);
         try { ui.codeWorker.execute(layoutTask); }
         catch (java.util.concurrent.RejectedExecutionException ignored) { layoutTask.cancel(false); layoutTask = null; }
+    }
+
+    private static List<Row> copyRows(List<Row> rows) {
+        List<Row> result = new ArrayList<>(rows.size());
+        for (Row row : rows) result.add(row.separator == null ? new Row(copyCell(row.old), copyCell(row.next), false) : new Row(row.separator, row.simple));
+        return result;
+    }
+    private static Cell copyCell(Cell cell) {
+        if (cell == null) return null;
+        Cell copy = new Cell(cell.text, cell.number, cell.kind, cell.hunk); copy.emphasis = cell.emphasis; return copy;
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -129,9 +156,9 @@ final class NativePatchView extends LinearLayout {
     private NativePatchView(NativeUi ui, String source, boolean input, List<NativePatch.File> files, State state) {
         super(ui.context);
         this.ui = ui;
-        // FileDiff's default follows prefers-color-scheme, independently of the workspace preference.
-        diffDark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        palette = new NativeDiffPalette(diffDark);
+        presentation = ui.documentPresentation != null ? null : ui.chatPresentation == null ? null : ui.chatPresentation.snapshot();
+        if (presentation == null) presentation = NativeCodePresentation.defaults(ui);
+        diffDark = NativeCodePresentation.dark(presentation); palette = new NativeDiffPalette(diffDark);
         setOrientation(VERTICAL);
         for (int i = 0; i < files.size(); i++) {
             if (i > 0) addView(ui.space(8));
@@ -155,11 +182,30 @@ final class NativePatchView extends LinearLayout {
         rawParams.topMargin = ui.dp(8);
         addView(toggle, rawParams);
         addView(raw);
+        NativeCodePresentation.bind(ui, this, this::updatePresentation);
+    }
+
+    private void updatePresentation(NativeAppearanceSnapshot next) {
+        boolean dark = NativeCodePresentation.dark(next), recolor = dark != diffDark;
+        presentation = next; diffDark = dark; palette = new NativeDiffPalette(dark);
+        for (FileRender render : renders) for (Code code : render.views) code.updateMetrics(next);
+        if (recolor) {
+            ++layoutEpoch;
+            if (layoutTask != null) { layoutTask.cancel(true); layoutTask = null; }
+            for (FileRender render : renders) for (Row row : render.rows) {
+                if (row.old != null) row.old.syntax = java.util.Collections.emptyList();
+                if (row.next != null) row.next.syntax = java.util.Collections.emptyList();
+            }
+            syntaxDirty = ui.syntax != null; startLayout();
+        }
+        invalidate();
     }
 
     private View file(NativePatch.File file) {
         LinearLayout card = ui.column();
         card.setBackground(ui.shape(palette.bg, 7, ui.line));
+        NativeCodePresentation.bind(ui, card, next -> card.setBackground(ui.shape(
+                new NativeDiffPalette(NativeCodePresentation.dark(next)).bg, 7, new WebPalette(NativeCodePresentation.dark(next)).borderStrong)));
         card.setClipToOutline(true);
         card.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
         LinearLayout header = ui.row();
@@ -169,6 +215,10 @@ final class NativePatchView extends LinearLayout {
         int color = file.type.equals("new") ? palette.added : file.type.equals("deleted") ? palette.deleted : palette.modified;
         android.widget.ImageView image = ui.decorativeIcon(icon, 16);
         image.setImageDrawable(NativeIcons.drawable(ui.context, icon, color, ui.dp(16)));
+        NativeCodePresentation.bind(ui, image, next -> {
+            NativeDiffPalette p = new NativeDiffPalette(NativeCodePresentation.dark(next));
+            image.setImageTintList(android.content.res.ColorStateList.valueOf(file.type.equals("new") ? p.added : file.type.equals("deleted") ? p.deleted : p.modified));
+        });
         header.addView(image, new LayoutParams(ui.dp(16), ui.dp(16)));
         LinearLayout titles = ui.row();
         if (!file.prevName.isEmpty()) {
@@ -177,6 +227,7 @@ final class NativePatchView extends LinearLayout {
             titles.addView(previous, new LayoutParams(0, -2, 1));
             android.widget.ImageView arrow = ui.decorativeIcon("diff-arrow-right-short", 16);
             arrow.setImageDrawable(NativeIcons.drawable(ui.context, "diff-arrow-right-short", palette.fg, ui.dp(16)));
+            NativeCodePresentation.bind(ui, arrow, next -> arrow.setImageTintList(android.content.res.ColorStateList.valueOf(new NativeDiffPalette(NativeCodePresentation.dark(next)).fg)));
             LayoutParams arrowParams = new LayoutParams(ui.dp(16), ui.dp(16));
             arrowParams.setMarginStart(ui.dp(8));
             arrowParams.setMarginEnd(ui.dp(8));
@@ -211,6 +262,7 @@ final class NativePatchView extends LinearLayout {
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.START);
         name.setContentDescription(title);
+        NativeCodePresentation.bind(ui, name, next -> name.setTextColor(new NativeDiffPalette(NativeCodePresentation.dark(next)).fg));
         return name;
     }
 
@@ -221,6 +273,10 @@ final class NativePatchView extends LinearLayout {
         LayoutParams params = new LayoutParams(-2, -2);
         params.setMarginStart(ui.dp(8));
         view.setLayoutParams(params);
+        NativeCodePresentation.bind(ui, view, next -> {
+            NativeDiffPalette p = new NativeDiffPalette(NativeCodePresentation.dark(next));
+            view.setTextColor(text.startsWith("-") ? p.deleted : p.added);
+        });
         return view;
     }
 
@@ -230,6 +286,7 @@ final class NativePatchView extends LinearLayout {
         Pane(FileRender render) {
             super(ui.context);
             setBackgroundColor(palette.bg);
+            NativeCodePresentation.bind(ui, this, next -> setBackgroundColor(new NativeDiffPalette(NativeCodePresentation.dark(next)).bg));
             code = new Code(render.file, render.rows, false);
             render.views.add(code);
             scroll = new HorizontalScrollView(ui.context);
@@ -247,21 +304,29 @@ final class NativePatchView extends LinearLayout {
     }
 
     /** Draw only visible lines; a 25,000-line tool patch must not allocate 25,000 Android views. */
-    private final class Code extends View {
+    private final class Code extends View implements NativeDocumentAnchor.Lines {
         List<Row> rows;
         final boolean gutter;
         final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint();
-        final int lineHeight, gutterWidth, numberWidth, contentWidth;
-        final int[] tops;
+        int lineHeight, gutterWidth, numberWidth, contentWidth;
+        int[] tops;
+        final NativePatch.File file;
         final Rect clip = new Rect();
         Code(NativePatch.File file, List<Row> rows, boolean gutter) {
             super(ui.context);
-            this.rows = rows;
+            this.rows = rows; this.file = file;
             this.gutter = gutter;
             text.setTypeface(Typeface.MONOSPACE);
             text.setLinearText(true); text.setSubpixelText(true);
-            text.setTextSize(13 * getResources().getDisplayMetrics().scaledDensity);
-            lineHeight = Math.round(text.getTextSize() * 20f / 13);
+            updateMetrics(presentation);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        void updateMetrics(NativeAppearanceSnapshot next) {
+            float size = NativeCodePresentation.sizePx(this, next);
+            if (text.getTextSize() == size && tops != null) { invalidate(); return; }
+            NativeCodePresentation.beforeReflow(ui);
+            NativeCodePresentation.paint(text, this, next);
+            lineHeight = NativeCodePresentation.lineHeight(this, next);
             int digits = 1;
             for (Row row : rows) {
                 if (row.old != null) digits = Math.max(digits, String.valueOf(row.old.number).length());
@@ -278,8 +343,13 @@ final class NativePatchView extends LinearLayout {
                 if (cell != null) { String value = plain(cell.text); width = Math.max(width, NativeCodeTabs.width(text, value, value.length())); }
             }
             contentWidth = Math.round(width + text.measureText("0") * 2) + gutterWidth;
-            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            if (gutter && getLayoutParams() != null) {
+                getLayoutParams().width = gutterWidth;
+            }
+            requestLayout(); invalidate();
         }
+        @Override public int lineAt(int y) { return Math.max(0, Math.min(rows.size() - 1, y / lineHeight)); }
+        @Override public int lineTop(int line) { return tops[Math.max(0, Math.min(rows.size(), line))]; }
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             setMeasuredDimension(resolveSize(gutter ? gutterWidth : contentWidth, widthSpec), resolveSize(tops[rows.size()] + ui.dp(8), heightSpec));
         }

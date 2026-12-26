@@ -76,7 +76,13 @@ export default defineConfig({
             res.end("独立预览不提供生产页面。");
             return;
           }
-          if (path !== "/" && path !== "/dev/typography" && path !== "/dev/chat-presentation") return next();
+          if (
+            path !== "/" &&
+            path !== "/dev/typography" &&
+            path !== "/dev/chat-presentation" &&
+            path !== "/dev/document-presentation"
+          )
+            return next();
           try {
             const html = await server.transformIndexHtml(
               path,

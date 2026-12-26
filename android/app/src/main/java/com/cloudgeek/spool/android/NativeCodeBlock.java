@@ -24,6 +24,9 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
     private String source = "";
     private String syntaxLanguage = "";
     private NativeSyntax.Binding syntaxBinding;
+    private boolean syntaxDark;
+    private float presentationSize = -1;
+    private WebPalette codeChrome;
     private NativeMermaid mermaid;
     private boolean diagram, sourceVisible, diagramReady;
     private int diagramHeight;
@@ -134,7 +137,37 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
         scroll.addView(code, new android.widget.FrameLayout.LayoutParams(-2, -2));
         scroll.setTag("markdown:pre");
         addView(scroll, new LayoutParams(-1, -2));
-        copy.setEnabled(false);
+        copy.setEnabled(false); syntaxDark = ui.dark;
+        NativeCodePresentation.bind(ui, this, this::presentation);
+    }
+
+    private void presentation(NativeAppearanceSnapshot snapshot) {
+        float size = NativeCodePresentation.sizePx(code, snapshot);
+        boolean metrics = presentationSize != size;
+        boolean dark = NativeCodePresentation.dark(snapshot);
+        if (metrics) {
+            NativeCodePresentation.beforeReflow(ui);
+            presentationSize = size; NativeCodePresentation.text(ui, code, snapshot);
+            requestLayout();
+        }
+        NativeDiffPalette palette = new NativeDiffPalette(dark);
+        NativeSourcePalette sourcePalette = new NativeSourcePalette(dark);
+        WebPalette chrome = codeChrome = new WebPalette(dark);
+        setBackground(ui.shape(palette.bg, 10, chrome.borderStrong));
+        code.setTextColor(sourcePalette.foreground); code.setHighlightColor(sourcePalette.selection);
+        language.setTextColor(chrome.muted);
+        sourceIcon.setImageTintList(android.content.res.ColorStateList.valueOf(chrome.muted));
+        for (NativeUi.IconButton control : new NativeUi.IconButton[] {copy, sourceToggle, enlarge}) {
+            control.setImageTintList(android.content.res.ColorStateList.valueOf(chrome.muted));
+            control.setBackground(ui.states(0, 6, 0, chrome.soft, 0));
+        }
+        sourceToggle.setImageTintList(new android.content.res.ColorStateList(new int[][] {new int[] {android.R.attr.state_selected}, new int[0]},
+                new int[] {chrome.text, chrome.muted}));
+        if (syntaxDark != dark) {
+            syntaxDark = dark;
+            if (syntaxBinding != null) { syntaxBinding.close(); syntaxBinding = null; }
+            NativeSyntax.clearSpans(code.getText()); code.invalidate(); reconcileSyntax();
+        }
     }
 
     void bindIntelligentUI(NativeIUIContext context, String blockId, boolean pending) {
@@ -157,7 +190,7 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
         boolean interactiveUi = isInteractiveUi(token);
         interactiveKind = interactiveUi && intelligentUI != null && intelligentUI.valid();
         if (!interactiveKind) releaseInteractive();
-        int headerColor = interactiveUi ? androidx.core.graphics.ColorUtils.blendARGB(ui.muted, ui.text, .4f) : ui.muted;
+        int headerColor = interactiveUi ? androidx.core.graphics.ColorUtils.blendARGB(codeChrome.muted, codeChrome.text, .4f) : codeChrome.muted;
         language.setTextColor(headerColor);
         sourceIcon.setImageDrawable(NativeIcons.drawable(ui.context, interactiveUi ? "mouse-pointer-click" : "code-xml", headerColor, ui.dp(14)));
         sourceToggle.setVisibility(diagram || interactiveKind ? VISIBLE : GONE);
@@ -173,7 +206,7 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
         if (changed) {
             releaseParkedRenderer();
             source = literal;
-            NativeCodeTabs.setText(code, source, code.getTextSize() * containerSize / 12);
+            NativeCodeTabs.setText(code, source);
             copy.removeCallbacks(reset); reset.run();
         }
         String syntaxToken = interactiveUi ? "jsx" : token;
@@ -210,7 +243,7 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
         boolean needed = !interactiveKind || sourceVisible || interactiveHalted;
         if (!needed && syntaxBinding != null) { syntaxBinding.close(); syntaxBinding = null; }
         if (needed && syntaxBinding == null && ui.syntax != null && !plainLanguage(syntaxLanguage) && !source.isEmpty())
-            syntaxBinding = ui.syntax.bindCode(code, syntaxLanguage, source, ui.dark);
+            syntaxBinding = ui.syntax.bindCode(code, syntaxLanguage, source, syntaxDark);
     }
 
     private void startInteractive() {

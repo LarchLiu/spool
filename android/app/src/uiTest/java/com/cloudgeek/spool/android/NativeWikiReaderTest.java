@@ -178,6 +178,89 @@ public class NativeWikiReaderTest {
         }
     }
 
+    private void readingFrames(NativeWikiReader reader) {
+        for (int i = 0; i < 6; i++) {
+            layoutViewport(reader, 390, 850);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+    private NativeDocumentAnchor readAt(NativeWikiReader reader, String paragraph, int line) {
+        TextView view = text(reader.body, paragraph); assertNotNull(view);
+        int top = 0;
+        for (View node = view; node != reader.scroll; node = (View) node.getParent()) top += node.getTop();
+        ((NativeDocumentScroll) reader.scroll).userMoved.run();
+        reader.scroll.scrollTo(0, top + view.getPaddingTop() + view.getLayout().getLineTop(line) - 9);
+        readingFrames(reader);
+        LinearLayout markdown = org.robolectric.util.ReflectionHelpers.getField(reader, "documentMarkdown");
+        NativeDocumentAnchor anchor = NativeDocumentAnchor.captureReadingPosition(reader.scroll, markdown);
+        assertNotNull(anchor); assertTrue(reader.scroll.getScrollY() > 0); return anchor;
+    }
+    private void assertReadingAt(NativeWikiReader reader, String paragraph, NativeDocumentAnchor anchor) {
+        readingFrames(reader);
+        TextView view = text(reader.body, paragraph); assertNotNull(view);
+        int top = 0;
+        for (View node = view; node != reader.scroll; node = (View) node.getParent()) top += node.getTop();
+        int line = view.getLayout().getLineForOffset(anchor.character);
+        java.util.Map<String, NativeDocumentAnchor> positions = org.robolectric.util.ReflectionHelpers.getField(reader, "positions");
+        NativeDocumentAnchor saved = positions.get("index.md");
+        assertEquals("scroll=" + reader.scroll.getScrollY() + ", restoring=" + org.robolectric.util.ReflectionHelpers.getField(reader, "restoringReadingPosition")
+                + ", expected=" + anchor.character + "/" + anchor.offset + ", saved=" + (saved == null ? "null" : saved.character + "/" + saved.offset),
+                anchor.offset, top + view.getPaddingTop() + view.getLayout().getLineTop(line)
+                - view.getScrollY() - reader.scroll.getScrollY(), 2);
+    }
+    @Test @Config(qualifiers = "w390dp-h850dp-mdpi")
+    public void readingPositionsSurviveDocumentABRebuildsIndependently() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            String a = "Document A readable paragraph. ".repeat(160), b = "Document B different readable paragraph. ".repeat(160);
+            JSONObject value = bundle("latest", "# Document A\n\n" + a);
+            value.getJSONArray("documents").getJSONObject(0).put("title", "Document A");
+            value.getJSONArray("documents").getJSONObject(1).put("title", "Document B").put("content", "# Document B\n\n" + b);
+            NativeWikiReader reader = new NativeWikiReader(new NativeUi(controller.get(), false, "en"),
+                    "project-123", "account-123", "Example", "Server", (path, done) -> done.done(value, null), link -> fail());
+            try {
+                reader.show(); reader.getWindow().setLayout(390, 850); readingFrames(reader);
+                TextView firstA = text(reader.body, a.trim());
+                NativeDocumentAnchor anchorA = readAt(reader, a.trim(), 10);
+                control(reader.header, "Documents").performClick(); text(reader.navigation.sheet, "Document B").performClick(); readingFrames(reader);
+                assertEquals(0, reader.scroll.getScrollY());
+                NativeDocumentAnchor anchorB = readAt(reader, b.trim(), 20);
+                control(reader.header, "Documents").performClick(); text(reader.navigation.sheet, "Document A").performClick();
+                assertReadingAt(reader, a.trim(), anchorA); assertNotSame(firstA, text(reader.body, a.trim()));
+                control(reader.header, "Documents").performClick(); text(reader.navigation.sheet, "Document B").performClick();
+                assertReadingAt(reader, b.trim(), anchorB);
+            } finally { reader.dismiss(); }
+        }
+    }
+    @Test @Config(qualifiers = "w390dp-h850dp-mdpi")
+    public void readingPositionSurvivesSourceAndEvidenceRebuildsButRejectsChangedText() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            String paragraph = "Readable article with stable logical characters. ".repeat(160);
+            JSONObject value = bundle("latest", "# Article\n\n" + paragraph + "\n\n[ref: src/main.go:2]");
+            JSONObject evidence = new JSONObject().put("kind", "text").put("content", "before\nevidence\n".repeat(60));
+            NativeWikiReader reader = new NativeWikiReader(new NativeUi(controller.get(), false, "en"),
+                    "project-123", "account-123", "Example", "Server", (path, done) -> done.done(path.contains("/source?")
+                            ? evidence : value, null), link -> fail());
+            try {
+                reader.show(); reader.getWindow().setLayout(390, 850); readingFrames(reader);
+                NativeDocumentAnchor anchor = readAt(reader, paragraph.trim(), 12);
+                control(reader.toolbar, "Source").performClick(); readingFrames(reader);
+                java.util.Map<String, NativeDocumentAnchor> positions = org.robolectric.util.ReflectionHelpers.getField(reader, "positions");
+                assertEquals("进入 Source 必须保存阅读字符", anchor.character, positions.get("index.md").character);
+                assertEquals("进入 Source 必须保存阅读偏移", anchor.offset, positions.get("index.md").offset);
+                reader.scroll.scrollTo(0, 240);
+                control(reader.toolbar, "Read").performClick(); assertReadingAt(reader, paragraph.trim(), anchor);
+                TextView previous = text(reader.body, paragraph.trim());
+                clickLink(text(reader.body, "src/main.go:2")); readingFrames(reader);
+                assertNotNull(text(reader.body, "before\nevidence\n".repeat(60)));
+                control(reader.shell, "Back").performClick(); assertReadingAt(reader, paragraph.trim(), anchor);
+                assertNotSame(previous, text(reader.body, paragraph.trim()));
+                value.getJSONArray("documents").getJSONObject(0).put("content", "# Article\n\n" + "Changed article paragraph. ".repeat(160));
+                control(reader.header, "Refresh").performClick(); readingFrames(reader);
+                assertEquals("修改正文后不能用旧字符锚点覆盖新文档", 0, reader.scroll.getScrollY());
+            } finally { reader.dismiss(); }
+        }
+    }
+
     @Test public void closingReaderDisposesItsQuestionWindowWithoutStoppingTheAnswer() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             JSONObject latest = bundle("version-1", "# Overview");
@@ -262,8 +345,9 @@ public class NativeWikiReaderTest {
             View decor = reader.getWindow().getDecorView();
             decor.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY));
             decor.layout(0, 0, 390, 900);
-            reader.questions.scope.performClick(); assertNotNull(ui.activePopover);
-            back.onBackInvoked(); assertNull(ui.activePopover); assertTrue(reader.questions.isShown());
+            NativeUi wikiUi = org.robolectric.util.ReflectionHelpers.getField(reader, "ui");
+            reader.questions.scope.performClick(); assertNotNull(wikiUi.activePopover); assertNull(ui.activePopover);
+            back.onBackInvoked(); assertNull(wikiUi.activePopover); assertTrue(reader.questions.isShown());
             back.onBackInvoked(); assertEquals(View.GONE, reader.questions.getVisibility());
             assertNotNull(text(reader.body, "Version history")); assertTrue(reader.isShowing());
             back.onBackInvoked(); assertNull(text(reader.body, "Version history")); assertTrue(reader.isShowing());
@@ -386,7 +470,9 @@ public class NativeWikiReaderTest {
                 assertTrue(sourceReads.isEmpty());
                 clickLink(text(reader.body, "src/main.go:2"));
                 assertEquals(List.of("src/main.go"), sourceReads);
-                assertNotNull(text(reader.body, "1  source evidence\n"));
+                TextView evidence = text(reader.body, "source evidence");
+                assertNotNull(evidence); assertTrue(evidence.isTextSelectable());
+                assertTrue(evidence instanceof NativeFileSource);
                 control(reader.shell, "返回").performClick();
                 control(reader.toolbar, "源码").performClick();
                 TextView original = text(reader.body, markdown);
@@ -534,6 +620,17 @@ public class NativeWikiReaderTest {
         reader.shell.layout(0, 0, 390, 500);
         reader.shell.getViewTreeObserver().dispatchOnPreDraw();
     }
+    private void assertEvidenceSource(NativeWikiReader reader, String content, int line) {
+        NativeFileSource source = (NativeFileSource) text(reader.body, content);
+        assertTrue(visible(source)); layout(reader);
+        assertEquals(2, source.getLineCount()); assertEquals(line, source.targetLine);
+        assertEquals(source.getPaddingTop() + source.getLayout().getLineTop(line - 1), source.targetTop());
+        assertEquals(source.getLayout().getLineBottom(line - 1) - source.getLayout().getLineTop(line - 1), source.targetHeight());
+        android.text.Selection.setSelection((android.text.Spannable) source.getText(), 0, content.length());
+        assertTrue(source.onTextContextMenuItem(android.R.id.copy));
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) source.getContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+        assertEquals(content, clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+    }
     @Test public void pollingPreservesEvidenceAndManualRefreshRereadsTheSameSource() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             JSONObject latest = bundle("latest", "# Initial Wiki\n\n[ref: src/main.go:2]");
@@ -564,13 +661,15 @@ public class NativeWikiReaderTest {
                 assertNull(text(reader.body, "Changed Wiki"));
                 assertTrue(visible(text(reader.shell, "Wiki is updating. Showing the last published version.")));
                 assertEquals(1, source.size());
-                source.get(0).done(new JSONObject().put("kind", "text").put("content", "before"), null);
-                assertTrue(visible(text(reader.body, "1  before\n")));
+                String before = "before\nbefore target";
+                source.get(0).done(new JSONObject().put("kind", "text").put("content", before), null);
+                assertEvidenceSource(reader, before, 2);
                 control(reader.shell, "Refresh").performClick();
                 assertEquals(2, source.size());
                 assertTrue(visible(text(reader.body, "src/main.go:2")));
-                source.get(1).done(new JSONObject().put("kind", "text").put("content", "after"), null);
-                assertTrue(visible(text(reader.body, "1  after\n")));
+                String after = "after\nafter target";
+                source.get(1).done(new JSONObject().put("kind", "text").put("content", after), null);
+                assertEvidenceSource(reader, after, 2);
                 control(reader.shell, "Back").performClick();
                 assertTrue(control(reader.toolbar, "Read").isSelected());
                 assertTrue(visible(text(reader.body, "Changed Wiki")));
@@ -593,9 +692,10 @@ public class NativeWikiReaderTest {
                             done.done(current[0], current[0] == null ? new IOException("Access removed") : null);
                         } else { versions.add(revision); responses.add(done); }
                     }, link -> fail("Unexpected external link"));
+            NativeUi readerUi = org.robolectric.util.ReflectionHelpers.getField(reader, "ui");
             try {
                 var looper = Shadows.shadowOf(Looper.getMainLooper());
-                reader.show(); looper.idle();
+                reader.show(); reader.getWindow().setLayout(390, 500); looper.idle();
                 control(reader.toolbar, "History").performClick();
                 looper.idle();
                 View compare = text(reader.body, "Compare");
@@ -604,17 +704,20 @@ public class NativeWikiReaderTest {
                 assertTrue("Compare should be narrower than the version selectors", compare.getWidth() > 0 && compare.getWidth() < reader.body.getWidth() / 2);
                 View from = control(reader.body, "From"), to = control(reader.body, "To");
                 from.performClick(); looper.idle();
-                assertNotNull(ui.activePopover);
-                View latestOption = control(ui.activePopover.content, "latest");
-                assertTrue(control(ui.activePopover.content, "old").isSelected());
+                assertNotNull(readerUi.activePopover); assertTrue(readerUi.activePopover.isShowing()); assertNull(ui.activePopover);
+                NativePopover fromMenu = readerUi.activePopover;
+                View latestOption = control(fromMenu.content, "latest");
+                assertTrue(control(fromMenu.content, "old").isSelected());
                 latestOption.performClick();
-                assertNull(ui.activePopover);
+                assertNull(readerUi.activePopover); assertFalse(fromMenu.isShowing());
                 assertFalse("Identical revisions cannot be compared", compare.isEnabled());
                 assertTrue(versions.isEmpty());
                 to.performClick(); looper.idle();
-                assertNotNull(ui.activePopover);
-                assertTrue(control(ui.activePopover.content, "latest").isSelected());
-                control(ui.activePopover.content, "old").performClick();
+                assertNotNull(readerUi.activePopover); assertTrue(readerUi.activePopover.isShowing());
+                NativePopover toMenu = readerUi.activePopover;
+                assertTrue(control(toMenu.content, "latest").isSelected());
+                control(toMenu.content, "old").performClick();
+                assertNull(readerUi.activePopover); assertFalse(toMenu.isShowing());
                 assertTrue(compare.isEnabled());
                 compare.performClick();
                 responses.get(0).done(saved, null); responses.get(1).done(old, null);
@@ -644,6 +747,13 @@ public class NativeWikiReaderTest {
                 control(reader.shell, "Back").performClick();
                 assertTrue(control(reader.toolbar, "Read").isSelected());
                 assertTrue(visible(text(reader.body, "Saved")));
+                control(reader.toolbar, "History").performClick(); looper.idle(); layout(reader);
+                reader.scroll.scrollTo(0, reader.body.getHeight());
+                control(reader.body, "From").performClick(); looper.idle();
+                NativePopover openMenu = readerUi.activePopover;
+                assertNotNull(openMenu); assertTrue(openMenu.isShowing());
+                reader.dismiss();
+                assertNull(readerUi.activePopover); assertFalse(openMenu.isShowing()); assertNull(ui.activePopover);
             } finally { reader.dismiss(); }
         }
     }

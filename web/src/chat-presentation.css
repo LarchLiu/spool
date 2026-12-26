@@ -1,4 +1,4 @@
-/* P3 聊天与阅读绑定，不改根字号、Wiki 或外部内容。 */
+/* P3 正式聊天、Wiki 与 Markdown 文件阅读绑定，不改根字号或外部内容。 */
 :root {
   --chat-density-spacing: var(--presentation-density-spacing-normal, 1);
   --chat-corner-scale: var(--presentation-corner-scale-normal, 1);
@@ -40,8 +40,16 @@
   --chat-corner-scale: var(--presentation-corner-scale-rounded);
 }
 
-/* 只绑定正式聊天 Markdown；不把阅读字体、行距传播给 IUI 或表格内容。 */
-:is(.assistant-text, .user-bubble-content)
+/* 只绑定正式阅读 Markdown；不把阅读字体、行距传播给 IUI 或表格内容。 */
+:is(.wiki-article, .file-preview-scroll) > .markdown {
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  font-weight: var(--text-body-font-weight);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
+  color: var(--text-body-color);
+}
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
   :is(p, ul, ol, blockquote):not(.markdown-code-block *, .markdown-table *) {
   font-family: var(--chat-reading-font);
@@ -49,7 +57,7 @@
   line-height: var(--chat-reading-line-height);
   letter-spacing: var(--text-body-letter-spacing);
 }
-:is(.assistant-text, .user-bubble-content)
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
   :is(p, ul, ol, blockquote):not(.markdown-code-block *, .markdown-table *):not(
     :has(.markdown-code-block, .markdown-table)
@@ -58,7 +66,7 @@
   max-width: min(100%, var(--chat-reading-width));
   box-sizing: border-box;
 }
-:is(.assistant-text, .user-bubble-content)
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
   :is(.markdown-code-block, .markdown-table) {
   /* 引用/列表可能包含宽内容；在边界恢复系统正文度量，内部代码/UI 沿用自身规则。 */
@@ -71,17 +79,17 @@
   /* 八行折叠与真实阅读行框使用同一值，展开状态由原组件保留。 */
   line-height: var(--chat-reading-line-height);
 }
-:is(.assistant-text, .user-bubble-content)
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
   p:not(li > p, .markdown-code-block *, .markdown-table *) {
   margin-bottom: var(--typography-spacing-paragraph);
 }
-:is(.assistant-text, .user-bubble-content)
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
   li:not(.markdown-code-block *, .markdown-table *) {
   margin-block: var(--typography-spacing-list-item);
 }
-:is(.assistant-text, .user-bubble-content)
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
   :is(h1, h2, h3, h4, h5, h6):not(.markdown-code-block *) {
   margin-block: var(--typography-spacing-heading-before)
@@ -93,7 +101,9 @@
   letter-spacing: var(--chat-heading-letter-spacing);
   color: var(--chat-heading-color);
 }
-:is(.assistant-text, .user-bubble-content) > .markdown h1 {
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
+  > .markdown
+  h1 {
   --chat-heading-font-family: var(--markdown-h1-font-family);
   --chat-heading-font-size: var(--markdown-h1-font-size);
   --chat-heading-font-weight: var(--markdown-h1-font-weight);
@@ -101,7 +111,9 @@
   --chat-heading-letter-spacing: var(--markdown-h1-letter-spacing);
   --chat-heading-color: var(--markdown-h1-color);
 }
-:is(.assistant-text, .user-bubble-content) > .markdown h2 {
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
+  > .markdown
+  h2 {
   --chat-heading-font-family: var(--markdown-h2-font-family);
   --chat-heading-font-size: var(--markdown-h2-font-size);
   --chat-heading-font-weight: var(--markdown-h2-font-weight);
@@ -109,7 +121,9 @@
   --chat-heading-letter-spacing: var(--markdown-h2-letter-spacing);
   --chat-heading-color: var(--markdown-h2-color);
 }
-:is(.assistant-text, .user-bubble-content) > .markdown h3 {
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
+  > .markdown
+  h3 {
   --chat-heading-font-family: var(--markdown-h3-font-family);
   --chat-heading-font-size: var(--markdown-h3-font-size);
   --chat-heading-font-weight: var(--markdown-h3-font-weight);
@@ -117,7 +131,9 @@
   --chat-heading-letter-spacing: var(--markdown-h3-letter-spacing);
   --chat-heading-color: var(--markdown-h3-color);
 }
-:is(.assistant-text, .user-bubble-content) > .markdown h4 {
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
+  > .markdown
+  h4 {
   --chat-heading-font-family: var(--markdown-h4-font-family);
   --chat-heading-font-size: var(--markdown-h4-font-size);
   --chat-heading-font-weight: var(--markdown-h4-font-weight);
@@ -125,7 +141,9 @@
   --chat-heading-letter-spacing: var(--markdown-h4-letter-spacing);
   --chat-heading-color: var(--markdown-h4-color);
 }
-:is(.assistant-text, .user-bubble-content) > .markdown h5 {
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
+  > .markdown
+  h5 {
   --chat-heading-font-family: var(--markdown-h5-font-family);
   --chat-heading-font-size: var(--markdown-h5-font-size);
   --chat-heading-font-weight: var(--markdown-h5-font-weight);
@@ -133,7 +151,9 @@
   --chat-heading-letter-spacing: var(--markdown-h5-letter-spacing);
   --chat-heading-color: var(--markdown-h5-color);
 }
-:is(.assistant-text, .user-bubble-content) > .markdown h6 {
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
+  > .markdown
+  h6 {
   --chat-heading-font-family: var(--markdown-h6-font-family);
   --chat-heading-font-size: var(--markdown-h6-font-size);
   --chat-heading-font-weight: var(--markdown-h6-font-weight);
@@ -141,11 +161,15 @@
   --chat-heading-letter-spacing: var(--markdown-h6-letter-spacing);
   --chat-heading-color: var(--markdown-h6-color);
 }
-:is(.assistant-text, .user-bubble-content) > .markdown > :first-child {
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
+  > .markdown
+  > :first-child {
   margin-top: 0;
 }
-:is(.assistant-text, .user-bubble-content) > .markdown > :last-child,
-:is(.assistant-text, .user-bubble-content)
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
+  > .markdown
+  > :last-child,
+:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
   blockquote
   > :last-child {

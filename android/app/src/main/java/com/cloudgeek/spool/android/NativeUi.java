@@ -29,6 +29,7 @@ final class NativeUi extends WebPalette {
     final String locale;
     NativePopover activePopover;
     NativeChatPresentation chatPresentation;
+    NativeDocumentPresentation documentPresentation;
     NativeAvatars avatars;
     java.util.concurrent.Executor codeWorker;
     NativeSyntax syntax;

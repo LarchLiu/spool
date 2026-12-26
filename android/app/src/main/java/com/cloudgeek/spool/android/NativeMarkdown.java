@@ -51,7 +51,7 @@ final class NativeMarkdown {
     private boolean preserveRawHtml;
     private boolean normalWhitespace;
     private boolean wikiQuestion;
-    private boolean chatMessage, chatPlaintext;
+    private boolean chatMessage, chatPlaintext, documentReading;
     private String source;
     private String inputSource;
     private int sourceOffset;
@@ -192,6 +192,16 @@ final class NativeMarkdown {
         NativeMarkdown renderer = new NativeMarkdown(ui, open, 13, 1.2f); renderer.intelligentUI = context;
         Root root = render(renderer, source); root.inset(ui.dp(18), ui.dp(8), ui.dp(18), ui.dp(28)); return root;
     }
+    /** 仅正式 Wiki／文件文档启用阅读角色；普通 view／interactive 入口保持隔离。 */
+    static LinearLayout document(NativeUi ui, String source, NativeIUIContext context, Consumer<String> open) {
+        NativeMarkdown renderer = new NativeMarkdown(ui, false, open);
+        renderer.documentReading = ui.documentPresentation != null; renderer.intelligentUI = context;
+        return render(renderer, source);
+    }
+    static LinearLayout readingFilePreview(NativeUi ui, String source, NativeIUIContext context, Consumer<String> open) {
+        Root root = (Root) document(ui, source, context, open);
+        root.inset(ui.dp(18), ui.dp(8), ui.dp(18), ui.dp(28)); return root;
+    }
     static void bind(View root, String source, NativeIUIContext context) {
         if (!(root instanceof Root)) throw new IllegalArgumentException("Not a native Markdown root");
         NativeMarkdown renderer = ((Root) root).renderer;
@@ -289,6 +299,10 @@ final class NativeMarkdown {
             View block = bound.view;
             if (chatMessage && ui.chatPresentation != null && (node instanceof Paragraph || node instanceof HtmlBlock && preserveRawHtml)) {
                 if (bound.readingBox == null) bound.readingBox = new NativeChatPresentation.ReadingBox(ui.chatPresentation, (TextView) block, true);
+                block = bound.readingBox;
+            }
+            if (documentReading && ui.documentPresentation != null && node instanceof Paragraph) {
+                if (bound.readingBox == null) bound.readingBox = new NativeChatPresentation.ReadingBox(ui.documentPresentation, (TextView) block, true);
                 block = bound.readingBox;
             }
             if (node instanceof Paragraph && !tight || node instanceof HtmlBlock) element(block, "p");
@@ -499,6 +513,10 @@ final class NativeMarkdown {
                         ui.chatPresentation.text(bullet, "text.body", true);
                         ui.chatPresentation.textColor(bullet, color == ui.muted ? "muted" : "text");
                     }
+                    if (documentReading && ui.documentPresentation != null) {
+                        ui.documentPresentation.text(bullet, "text.body", true);
+                        ui.documentPresentation.textColor(bullet, color == ui.muted ? "muted" : "text");
+                    }
                     row.marker(bullet);
                 } else {
                     NativeMarkdownBullet bullet = new NativeMarkdownBullet(ui, px(fontSize), px(fontSize * lineHeight), style, color);
@@ -507,6 +525,13 @@ final class NativeMarkdown {
                                 NativeTypography.resolve("text.body", snapshot.textSize).fontSizeSp, ui.context.getResources().getDisplayMetrics());
                         bullet.update(size, size * NativeTypography.readingSpacing(snapshot.preferences.value("reading", "reading_spacing")),
                                 ui.chatPresentation.color(color == ui.muted ? "muted" : "text"));
+                    });
+                    if (documentReading && ui.documentPresentation != null) ui.documentPresentation.paint(bullet, snapshot -> {
+                        float size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                                NativeTypography.resolve("text.body", snapshot.textSize).fontSizeSp, ui.context.getResources().getDisplayMetrics());
+                        WebPalette palette = new WebPalette(snapshot.dark);
+                        bullet.update(size, size * NativeTypography.readingSpacing(snapshot.preferences.value("reading", "reading_spacing")),
+                                color == ui.muted && !snapshot.moreContrast ? palette.muted : palette.text);
                     });
                     row.marker(bullet);
                 }
@@ -626,15 +651,21 @@ final class NativeMarkdown {
             ui.chatPresentation.text(text, role, reading, null, null);
             if (reading) ui.chatPresentation.textColor(text, color == ui.muted ? "muted" : "text");
         }
+        if (documentReading && ui.documentPresentation != null && !(parent instanceof TableCell)) {
+            String role = parent instanceof Heading ? NativeTypography.headingRole(((Heading) parent).getLevel()) : "text.body";
+            ui.documentPresentation.text(text, role, parent instanceof Paragraph);
+            ui.documentPresentation.textColor(text, color == ui.muted ? "muted" : "text");
+            if (parent instanceof Heading) androidx.core.view.ViewCompat.setAccessibilityHeading(text, true);
+        }
         return text;
     }
 
     static float inlineLineHeight(TextView view, Spanned text, float requested) {
         float density = view.getResources().getDisplayMetrics().density;
         android.text.TextPaint base = new android.text.TextPaint(view.getPaint());
-        base.setTextSize(base.getTextSize() / density);
+        // Span 的绝对字号是 px；先按实际 Paint 应用 span，再统一换算为 CSS dp。
         Paint.FontMetrics strut = base.getFontMetrics();
-        float ascent = Math.round(-strut.ascent), descent = Math.round(strut.descent), leading = 0;
+        float ascent = Math.round(-strut.ascent / density), descent = Math.round(strut.descent / density), leading = 0;
         for (Object span : text.getSpans(0, text.length(), Object.class)) {
             if (!(span instanceof InlineCode) && !(span instanceof NativeInlineCodeBackground)) continue;
             int start = text.getSpanStart(span), end = text.getSpanEnd(span);
@@ -645,8 +676,8 @@ final class NativeMarkdown {
             if (span instanceof InlineCode) {
                 float sourceSize = run.getTextSize();
                 run.set(((InlineCode) span).paint(run));
-                padding = sourceSize * .15f + .5f; // 使用最终文字范围的 padding，并包含 1dp 边框。
-            } else padding = run.getTextSize() * .15f;
+                padding = sourceSize / density * .15f + .5f; // 使用最终文字范围的 padding，并包含 1dp 边框。
+            } else padding = run.getTextSize() / density * .15f;
             Paint.FontMetrics font = run.getFontMetrics();
             android.graphics.Rect ink = new android.graphics.Rect();
             String literal = text.subSequence(start, end).toString();
@@ -654,11 +685,11 @@ final class NativeMarkdown {
             // Compact progress/detail paragraphs use a 1.2em strut. Reserve enough
             // leading on both sides of its baseline for code, including fallback ink,
             // padding and border; TextView clips drawing to the first/last line box.
-            leading = Math.max(leading, Math.max(-Math.min(font.ascent, ink.top) + padding - ascent,
-                    Math.max(font.descent, ink.bottom) + padding - descent));
+            leading = Math.max(leading, Math.max(-Math.min(font.ascent, ink.top) / density + padding - ascent,
+                    Math.max(font.descent, ink.bottom) / density + padding - descent));
         }
         if (leading <= 0) return requested;
-        float usedSize = (float) Math.floor(base.getTextSize() * 64) / 64;
+        float usedSize = (float) Math.floor(base.getTextSize() / density * 64) / 64;
         // Keep the minimum after CSS line-height quantization to 1/64px.
         return Math.max(requested, (ascent + descent + 2 * (float) Math.ceil(leading) + 1f / 64) / usedSize);
     }
@@ -685,10 +716,13 @@ final class NativeMarkdown {
             String literal = ((Code) node).getLiteral();
             out.append(literal);
             // A ReplacementSpan is atomic; long code must remain line-breakable like CSS break-spaces.
-            if (out.length() - start <= 18) span(out, new InlineCode(ui, literal), start, out.length());
+            if (out.length() - start <= 18) span(out, new InlineCode(ui, literal,
+                    chatMessage || documentReading ? NativeCodePresentation.sizePx(inlineView, NativeCodePresentation.snapshot(ui)) : null), start, out.length());
             else {
                 span(out, new android.text.style.TypefaceSpan("monospace"), start, out.length());
-                span(out, new android.text.style.RelativeSizeSpan(.88f), start, out.length());
+                span(out, chatMessage || documentReading ? new NativeCodePresentation.InlineMetrics(
+                        NativeCodePresentation.sizePx(inlineView, NativeCodePresentation.snapshot(ui)))
+                        : new android.text.style.RelativeSizeSpan(.88f), start, out.length());
                 span(out, new NativeInlineCodeBackground(ui), start, out.length());
             }
         } else if (preview && (node instanceof FencedCodeBlock || node instanceof IndentedCodeBlock)) {
@@ -750,14 +784,17 @@ final class NativeMarkdown {
         if (end > start) text.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
-    private static final class InlineCode extends ReplacementSpan {
+    static final class InlineCode extends ReplacementSpan {
         private final NativeUi ui;
         private final String literal;
-        InlineCode(NativeUi ui, String literal) { this.ui = ui; this.literal = literal; }
-        private Paint paint(Paint original) {
+        final Float size;
+        InlineCode(NativeUi ui, String literal, Float size) { this.ui = ui; this.literal = literal; this.size = size; }
+        InlineCode withSize(float size) { return new InlineCode(ui, literal, size); }
+        Paint paint(Paint original) {
             Paint paint = new Paint(original);
-            paint.setTypeface(Typeface.MONOSPACE);
-            paint.setTextSize(original.getTextSize() * .88f);
+            paint.setTypeface(size == null ? Typeface.MONOSPACE : Typeface.create(Typeface.MONOSPACE,
+                    original.getTypeface() == null ? Typeface.NORMAL : original.getTypeface().getStyle()));
+            paint.setTextSize(size == null ? original.getTextSize() * .88f : size);
             return paint;
         }
         @Override public int getSize(Paint original, CharSequence text, int start, int end, Paint.FontMetricsInt metrics) {

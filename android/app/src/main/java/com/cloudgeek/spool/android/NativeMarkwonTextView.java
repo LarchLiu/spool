@@ -25,7 +25,8 @@ public final class NativeMarkwonTextView extends TextView {
     private void prepareSelection() {
         interacted = true;
         if (onInteraction != null) onInteraction.run();
-        if (Build.VERSION.SDK_INT < 28 || !(getText() instanceof PrecomputedText)) return;
+        if (!(getText() instanceof androidx.core.text.PrecomputedTextCompat)
+                && (Build.VERSION.SDK_INT < 28 || !(getText() instanceof PrecomputedText))) return;
         // Some platform TextLine paths measure a partial PrecomputedText run as the
         // whole run. Selection handles/highlights then disagree with copied offsets.
         // Keep precomputation for scrolling; only the interacted document needs a

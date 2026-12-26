@@ -588,7 +588,7 @@ final class NativeMarkwonHistory extends RecyclerView {
                             // Keep the current widget's metrics and synchronously lay out a copy.
                             precomputeFallbacks++; view.setText(new android.text.SpannableStringBuilder(text), bufferType);
                         }
-                    } else view.setText(text, bufferType);
+                    } else if (presentation == null || !NativeCodePresentation.bindSpans(view, text)) view.setText(text, bufferType);
                     complete.run();
                 })
                 .usePlugin(TablePlugin.create(ui.context))

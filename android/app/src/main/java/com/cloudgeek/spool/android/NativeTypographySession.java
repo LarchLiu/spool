@@ -35,7 +35,7 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
     private final Map<String, Binding> bindings = new LinkedHashMap<>();
     private final Map<String, TextView> readingRows = new LinkedHashMap<>();
     private final Map<View, Runnable> reflowProtections = new java.util.IdentityHashMap<>();
-    private final ViewTreeObserver observer;
+    private ViewTreeObserver observer;
     private NativeTypographyPreferences.Snapshot snapshot;
     private NativeTypographyProtection.Reading reading;
     private NativeTypographyProtection.Reading.Anchor pendingAnchor;
@@ -48,7 +48,23 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
 
     NativeTypographySession(View root, NativeUi ui, NativeTypographyRuntime runtime) {
         this.root = root; this.ui = ui; this.runtime = runtime;
-        observer = root.getViewTreeObserver(); observer.addOnPreDrawListener(this);
+        attach();
+    }
+
+    /** 临时离开窗口时停止共享 observer 的回调，重新挂载后复用原绑定。 */
+    void attach() {
+        if (closed) return;
+        ViewTreeObserver attached = root.getViewTreeObserver();
+        if (observer == attached && observer.isAlive()) return;
+        detach(); observer = attached; observer.addOnPreDrawListener(this);
+    }
+
+    void detach() {
+        pendingAnchor = null;
+        if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(this);
+        ViewTreeObserver attached = root.getViewTreeObserver();
+        if (attached != observer && attached.isAlive()) attached.removeOnPreDrawListener(this);
+        observer = null;
     }
 
     void bind(String id, TextView view, String role, boolean readingRow) {
@@ -183,7 +199,7 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
     }
 
     @Override public boolean onPreDraw() {
-        if (closed || snapshot == null) return true;
+        if (closed || observer == null || snapshot == null) return true;
         refresh(snapshot);
         // 等待尺寸变化完成布局，不应用旧版本或用户手势之前的校正。
         if (pendingAnchor != null && !root.isLayoutRequested()) {
@@ -200,9 +216,7 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
     @Override public void close() {
         closed = true; pendingAnchor = null;
         if (reading != null) reading.close();
-        if (observer.isAlive()) observer.removeOnPreDrawListener(this);
-        ViewTreeObserver attached = root.getViewTreeObserver();
-        if (attached != observer && attached.isAlive()) attached.removeOnPreDrawListener(this);
+        detach();
         bindings.clear(); readingRows.clear(); reflowProtections.clear();
     }
 }

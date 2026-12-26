@@ -1,0 +1,17 @@
+/* 合成外壳只提供视口，不覆盖正式文字、颜色或阅读角色。 */
+.dp-preview {
+  height: 100dvh;
+  min-width: 0;
+  overflow: hidden;
+}
+.dp-preview > .file-preview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+}
+.dp-preview > .tool-detail {
+  height: 100%;
+  overflow: auto;
+}

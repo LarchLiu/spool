@@ -75,8 +75,9 @@ public class NativeChatRichTextTest {
         int width = 1000;
         String size = "normal", theme = "light";
         Scene() { this("en"); }
-        Scene(String locale) {
-            RuntimeEnvironment.setQualifiers("w1000dp-h800dp-mdpi");
+        Scene(String locale) { this(locale, "mdpi"); }
+        Scene(String locale, String density) {
+            RuntimeEnvironment.setQualifiers("w1000dp-h800dp-" + density);
             controller = Robolectric.buildActivity(Activity.class).setup();
             ui = new NativeUi(controller.get(), false, locale);
             root = new LinearLayout(controller.get()); root.setOrientation(LinearLayout.VERTICAL);
@@ -370,17 +371,39 @@ public class NativeChatRichTextTest {
             for (String size : new String[] {"small", "normal", "large"}) {
                 scene.size = size; scene.refresh(); scene.ready();
                 TextView view = scene.containing("command"); Spanned text = (Spanned) view.getText();
-                int offset = text.toString().indexOf("command"); TextPaint expected = run(view, 0);
-                for (io.noties.markwon.core.spans.CodeSpan span : text.getSpans(offset, offset + 1, io.noties.markwon.core.spans.CodeSpan.class))
-                    span.updateMeasureState(expected);
+                int offset = text.toString().indexOf("command");
+                float expected = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                        NativeTypography.resolve("text.code", size).fontSizeSp, view.getResources().getDisplayMetrics());
                 TextPaint actual = run(view, offset);
-                assertEquals(Typeface.MONOSPACE, actual.getTypeface()); assertEquals(expected.getTextSize(), actual.getTextSize(), .01f);
+                assertEquals(Typeface.MONOSPACE, actual.getTypeface()); assertEquals(expected, actual.getTextSize(), .01f);
                 assertTrue(actual.getTextSize() < run(view, 0).getTextSize());
                 TextPaint bold = run(view, text.toString().indexOf("bold"));
                 TextPaint italic = run(view, text.toString().indexOf("italic"));
                 assertTrue(bold.getTypeface().isBold() || bold.isFakeBoldText());
                 assertTrue(italic.getTypeface().isItalic() || italic.getTextSkewX() != 0);
             }
+        }
+    }
+    @Test public void densityThreeUserInlineCodeKeepsNormalBodyLineSpacing() throws Exception {
+        try (Scene scene = new Scene("en", "xxhdpi")) {
+            NativeMessage message = new NativeMessage(scene.ui,
+                    "Body with `short` and `a_very_long_inline_code_identifier` outside. " + "Reading words. ".repeat(30),
+                    true, "User", 0, false, ignored -> {});
+            scene.history.begin(); scene.history.chrome("user/density", true,
+                    children -> children.use("message", "user", () -> message)); scene.history.end(); scene.ready();
+            TextView view = scene.containing("Body");
+            assertEquals(3, view.getResources().getDisplayMetrics().density, .01);
+            assertEquals(45, view.getTextSize(), .01);
+            Spanned text = (Spanned) view.getText();
+            NativeMarkdown.InlineCode shortCode = text.getSpans(0, text.length(), NativeMarkdown.InlineCode.class)[0];
+            assertEquals(39, shortCode.paint(view.getPaint()).getTextSize(), .01);
+            assertEquals(39, run(view, text.toString().indexOf("a_very_long")).getTextSize(), .01);
+            assertTrue(view.getLineCount() > 1);
+            float lineBox = NativeUi.cssLineBox(45, NativeTypography.readingSpacing("normal"), 3);
+            assertEquals(lineBox, ((NativeTextView) view).lineBox, .01);
+            assertEquals(Math.round(lineBox), view.getLayout().getLineTop(1) - view.getLayout().getLineTop(0), 1);
+            scene.reading("serif", "normal", "narrow"); scene.ready();
+            assertEquals(lineBox, ((NativeTextView) view).lineBox, .01);
         }
     }
     @Test public void compactUserReadingReservesInlineCodeInkAndPaddingAfterFinalMetrics() throws Exception {

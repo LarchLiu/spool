@@ -33,6 +33,7 @@ import { webLinkURL } from "./web-panel-url.js";
 import { copyMessageText } from "./copy-text.js";
 import { remarkCodexFileCitations } from "./codex-file-citations.js";
 import { applyCodeHighlight, highlightCode } from "./code-highlight.js";
+import { useCodeTheme } from "./appearance.js";
 import {
   MermaidDiagram,
   MermaidPreview,
@@ -75,6 +76,7 @@ function MarkdownSource({
   language: string;
   sourceLabel?: string;
 }) {
+  useCodeTheme();
   const pre = useRef<HTMLPreElement>(null);
   useEffect(() => {
     const element = pre.current?.querySelector("code");

@@ -1,11 +1,12 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { protectTypographyScroll } from "./typography-layout";
 import type { Translator } from "./i18n";
 import type { Locale } from "./preferences";
 import type { ProjectFile } from "./types";
 import { LocalFileContext } from "./local-file-context";
 import { projectFileURL, type LocalFileTarget } from "./local-file-links";
 import { MarkdownMessage } from "./markdown-message";
-import { FileSource } from "./file-source";
+import { FileSource, sourceScrollAnchors } from "./file-source";
 import { filePreviewKind, HtmlFilePreview } from "./file-preview";
 import { api } from "./api";
 import { apiPath } from "./app-path";
@@ -46,6 +47,17 @@ function FileContentView({
   file, project, chatID, workspacePath, target, active, locale, t, theme, onOpen,
 }: Props) {
   const [renderPreview, setRenderPreview] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!active || file.kind !== "text" || !element) return;
+    const markdown = element.querySelector<HTMLElement>(":scope > .markdown");
+    if (markdown) markdown.dataset.anchorId = file.path;
+    // HTML/PDF/Office 原文保持自己的规则，不登记为宿主排版参与者。
+    if (renderPreview && !markdown) return;
+    return protectTypographyScroll(element, () => false, () => active,
+      renderPreview ? undefined : sourceScrollAnchors(element));
+  }, [active, file.kind, file.path, renderPreview]);
   const [scopeId] = useState(() => JSON.stringify(["file-preview", createInstanceId()]));
   const previewKind = filePreviewKind(file);
   const markdown = previewKind === "markdown";
@@ -86,7 +98,7 @@ function FileContentView({
           </button>
         </div>
       )}
-      <div className={`file-preview-scroll${office ? " office-preview-container" : ""}`}>
+      <div ref={scroll} className={`file-preview-scroll${office ? " office-preview-container" : ""}`}>
         {office && <OfficePreview key={file.path} path={projectFileURL(project, file.path, undefined, chatID, workspacePath)} read={readOffice} t={t} />}
         {previewKind === "pdf" && (
           <iframe

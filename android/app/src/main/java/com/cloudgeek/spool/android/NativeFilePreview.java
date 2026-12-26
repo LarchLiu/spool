@@ -19,6 +19,7 @@ final class NativeFilePreview extends LinearLayout {
     final TextView name, size, externalFile;
     final LinearLayout notices;
     private final NativeUi ui;
+    private final NativeDocumentPresentation presentation;
     private final NativeImages images;
     private final NativePdfPreview.Factory pdfFactory;
     NativePdfPreview pdf;
@@ -70,9 +71,10 @@ final class NativeFilePreview extends LinearLayout {
         close = ui.icon("close", 15, ui.t("Close file preview"), () -> { releaseDocuments(); clear.run(); });
         header.addView(download); header.addView(refresh); header.addView(close); addView(header);
         mode = ui.row(); mode.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); addView(mode);
-        scroll = new ScrollView(ui.context); scroll.setFillViewport(false); scroll.setVerticalScrollBarEnabled(false);
+        scroll = new NativeDocumentScroll(ui.context); scroll.setFillViewport(false); scroll.setVerticalScrollBarEnabled(false);
         addView(scroll, new LayoutParams(-1, 0, 1));
         notices = ui.column(); addView(notices);
+        presentation = new NativeDocumentPresentation(ui, this, scroll);
     }
 
     void identity(String identity) {
@@ -140,6 +142,7 @@ final class NativeFilePreview extends LinearLayout {
                         .put(markdownPreview && (windowSuspended || ancestorSuspended)).toString()
                 : null;
         if (textIdentity != null && textIdentity.equals(renderedTextIdentity)) return;
+        presentation.userMoved();
         renderedTextIdentity = textIdentity;
         mode.removeAllViews(); scroll.removeAllViews();
         mode.setVisibility(GONE);
@@ -186,21 +189,21 @@ final class NativeFilePreview extends LinearLayout {
         if (file.optString("kind").equals("text")) {
             if (rendered && preview.equals("markdown")) {
                 NativeIUIContext context = file.optBoolean("truncated") || windowSuspended || ancestorSuspended ? null : documentContext();
-                View markdown = NativeMarkdown.filePreview(ui, file.optString("content"), context, address -> {
+                View markdown = NativeMarkdown.readingFilePreview(presentation.ui, file.optString("content"), context, address -> {
                     NativeFileTarget link = NativeFileTarget.parse(address, file.optString("path"));
                     if (link != null) open.accept(link);
                     else if (NativeExternalLink.allowed(address)) external.accept(address);
                 });
                 scroll.addView(markdown, new ScrollView.LayoutParams(-1, -2));
             } else {
-                NativeFileSource source = new NativeFileSource(ui, file.optString("path"), file.optString("content"), target == null ? 0 : target.line);
+                NativeFileSource source = new NativeFileSource(presentation.ui, file.optString("path"), file.optString("content"), target == null ? 0 : target.line);
                 HorizontalScrollView horizontal = new HorizontalScrollView(ui.context) {
                     @Override protected void onScrollChanged(int x, int y, int previousX, int previousY) { super.onScrollChanged(x, y, previousX, previousY); source.invalidate(); }
                 };
                 horizontal.setFillViewport(true); horizontal.setHorizontalScrollBarEnabled(false);
                 horizontal.addView(source, new HorizontalScrollView.LayoutParams(-2, -2));
                 scroll.addView(horizontal, new ScrollView.LayoutParams(-1, -2));
-                source.post(() -> { int top = source.targetTop(); if (top >= 0) scroll.scrollTo(0, Math.max(0, top - (scroll.getHeight() - ui.dp(20)) / 2)); });
+                source.post(() -> { int top = source.targetTop(); if (top >= 0) scroll.scrollTo(0, Math.max(0, top - (scroll.getHeight() - source.targetHeight()) / 2)); });
             }
         } else if (file.optString("kind").equals("image")) {
             LinearLayout wrapper = ui.column(); wrapper.setGravity(Gravity.CENTER_HORIZONTAL); wrapper.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14));

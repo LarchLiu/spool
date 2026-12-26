@@ -22,6 +22,7 @@ final class NativeWikiReader extends Dialog {
     private final NativeUi.IconButton navigationButton, inspectorButton, askButton;
     private final LinearLayout detailToolbar;
     private final NativeUi ui;
+    private final NativeDocumentPresentation presentation;
     private final NativeUi disclosureUi;
     private final NativeFileBrowser.Read read;
     private final NativeFileBrowser.Write write;
@@ -39,7 +40,7 @@ final class NativeWikiReader extends Dialog {
     private JSONObject bundle;
     private LinkedHashMap<String, JSONObject> documents = new LinkedHashMap<>();
     private String path = "index.md", revision = "", mode = "Read", query = "", headingPath = "", headingContent = "";
-    private final Map<String, Integer> positions = new HashMap<>();
+    private final Map<String, NativeDocumentAnchor> positions = new HashMap<>();
     private final Set<String> collapsedDocumentGroups = new HashSet<>(), collapsedSearchGroups = new HashSet<>();
     private final List<View> headings = new ArrayList<>();
     private View clampedHeading;
@@ -47,7 +48,7 @@ final class NativeWikiReader extends Dialog {
     private NativeWikiInspector contentsView;
     private final TextView notice;
     private int epoch, viewEpoch;
-    private boolean closed, loadingBundle, windowSuspended;
+    private boolean closed, loadingBundle, windowSuspended, restoringReadingPosition;
     private final NativeWikiInspector.State inspectorState = new NativeWikiInspector.State();
     private String loadError;
     private Runnable refreshDetail, refreshNavigation;
@@ -58,9 +59,11 @@ final class NativeWikiReader extends Dialog {
                      NativeFileBrowser.Read read, Consumer<String> external) {
         this(ui,project,account,name,server,read,null,external);
     }
-    NativeWikiReader(NativeUi ui, String project, String account, String name, String server,
+    NativeWikiReader(NativeUi parent, String project, String account, String name, String server,
                      NativeFileBrowser.Read read, NativeFileBrowser.Write write, Consumer<String> external) {
-        super(ui.context); this.ui = ui; this.project = project; this.account = account; this.read = read; this.write = write; this.external = external; this.server = server;
+        super(parent.context); this.ui = new NativeUi(parent.context, parent.dark, parent.locale);
+        NativeUi ui = this.ui;
+        this.project = project; this.account = account; this.read = read; this.write = write; this.external = external; this.server = server;
         projectName = name;
         intelligentUI = new NativeIUIContext.Owner(ui.context);
         // Plugin disclosures must not invoke the host chat's scroll hooks.
@@ -99,15 +102,16 @@ final class NativeWikiReader extends Dialog {
         shell.addView(header,new LinearLayout.LayoutParams(-1,ui.dp(56))); shell.addView(ui.divider());
         detailToolbar = ui.row(); detailToolbar.addView(ui.icon("back", 18, ui.t("Back"), this::back)); shell.addView(detailToolbar);
         notice = ui.text("", 11, ui.muted); notice.setPadding(ui.dp(18), ui.dp(9), ui.dp(18), ui.dp(9)); notice.setBackgroundColor(ui.sidebar); notice.setVisibility(View.GONE); notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); shell.addView(notice);
-        scroll = new ScrollView(ui.context); scroll.setFillViewport(true);
+        scroll = new NativeDocumentScroll(ui.context); scroll.setFillViewport(true);
         body = ui.column(); scroll.addView(body, new ScrollView.LayoutParams(-1, -2)); shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
-            if (mode.equals("Read") && documents.containsKey(path)) positions.put(path, y);
+            rememberReadingPosition();
             updateContentsSelection();
         });
         View.OnLayoutChangeListener updateContents = (view, l, t, r, b, oldL, oldT, oldR, oldB) -> updateContentsSelection();
         scroll.addOnLayoutChangeListener(updateContents);
         body.addOnLayoutChangeListener(updateContents);
+        presentation = new NativeDocumentPresentation(parent, viewport, scroll);
         viewport.addView(shell,new FrameLayout.LayoutParams(-1,-1));setContentView(viewport); setCanceledOnTouchOutside(false);
         Window window = getWindow();
         if (window != null) { window.setBackgroundDrawableResource(android.R.color.transparent); window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false); window.setStatusBarColor(ui.surface); window.setNavigationBarColor(ui.surface); window.getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR); }
@@ -121,12 +125,19 @@ final class NativeWikiReader extends Dialog {
     void identity(String identity) {
         String next = identity == null ? "" : identity;
         if (hostIdentity.equals(next)) return;
-        hostIdentity = next; clearDocument(); epoch++;
+        hostIdentity = next; clearDocument(); positions.clear(); epoch++;
         bundle = null; documents.clear(); headings.clear(); headingContent = "";
         if (questions != null) { questions.identity(next); questions.unbindContext(); }
         if (!closed) render();
     }
+    private void rememberReadingPosition() {
+        if (restoringReadingPosition || !mode.equals("Read") || !headingPath.equals(path)
+                || documentMarkdown == null || documentMarkdown.getParent() != body) return;
+        NativeDocumentAnchor position = NativeDocumentAnchor.captureReadingPosition(scroll, documentMarkdown);
+        if (position != null) positions.put(path, position);
+    }
     private void clearDocument() {
+        rememberReadingPosition();
         intelligentUI.reset(); documentContext = null; documentMarkdown = null;
     }
     private void bindDocumentContext() {
@@ -165,8 +176,8 @@ final class NativeWikiReader extends Dialog {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); backCallback = null;
         }
         ui.dismissMenus(); main.removeCallbacksAndMessages(null); closeNavigation(); closeInspector();
-        clearQuestions(); clearDocument();
-        refreshDetail = null; bundle = null; documents.clear(); headings.clear(); headingContent = ""; body.removeAllViews();
+        clearQuestions(); clearDocument(); presentation.close();
+        refreshDetail = null; bundle = null; documents.clear(); positions.clear(); headings.clear(); headingContent = ""; body.removeAllViews();
         super.dismiss();
     }
     @android.annotation.SuppressLint("GestureBackNavigation")
@@ -257,12 +268,13 @@ final class NativeWikiReader extends Dialog {
         questions.close(); viewport.removeView(questions); questions = null;
     }
     private void openRevision(String id) {
+        presentation.userMoved();
         if (!revision.equals(id)) {
             clearDocument(); bundle = null; documents.clear(); closeNavigation(); closeInspector(); refreshDetail = null; bindQuestions();
         }
         revision = id; mode = "Read"; load(true);
     }
-    private void selectTab(String tab) { closeNavigation(); closeInspector(); if (!tab.equals("Read") && !tab.equals("Source")) clearDocument(); refreshDetail = null; mode = tab; render(); }
+    private void selectTab(String tab) { rememberReadingPosition(); presentation.userMoved(); closeNavigation(); closeInspector(); if (!tab.equals("Read") && !tab.equals("Source")) clearDocument(); refreshDetail = null; mode = tab; render(); }
     private String url(String suffix) { return endpoint + suffix + (suffix.contains("?") ? "&" : "?") + "account=" + android.net.Uri.encode(account); }
     private String readError(Exception error) {
         return ui.t(error == null || error.getMessage() == null ? "Project plugin is unavailable" : error.getMessage());
@@ -332,6 +344,8 @@ final class NativeWikiReader extends Dialog {
     }
     private void render() { render(""); }
     private void render(String anchor) {
+        rememberReadingPosition();
+        restoringReadingPosition = mode.equals("Read");
         int renderedView = ++viewEpoch;
         clampedHeading = null;
         renderToolbar(); updateNotice();
@@ -416,7 +430,7 @@ final class NativeWikiReader extends Dialog {
         JSONObject document = documents.get(path); if (document == null) return;
         TextView meta = ui.text(path, 10, ui.muted); body.addView(meta, 0); body.addView(ui.space(18), 1);
         String source = NativeWikiModel.evidence(document.optString("content"));
-        if (documentMarkdown == null) documentMarkdown = NativeMarkdown.interactive(ui, source, documentContext, false, this::openLink);
+        if (documentMarkdown == null) documentMarkdown = NativeMarkdown.document(presentation.ui, source, documentContext, this::openLink);
         else NativeMarkdown.bind(documentMarkdown, source, documentContext);
         LinearLayout markdown = documentMarkdown;
         if (markdown.getParent() != body) body.addView(markdown);
@@ -428,14 +442,21 @@ final class NativeWikiReader extends Dialog {
         restoreReadingPosition(markdown, target, renderedView);
     }
     private void restoreReadingPosition(View layoutTarget, View heading, int renderedView) {
-        int y = positions.getOrDefault(path, 0);
+        NativeDocumentAnchor position = positions.get(path);
         androidx.core.view.OneShotPreDrawListener.add(layoutTarget, () -> {
             if (closed || renderedView != viewEpoch) return;
+            if (heading == null && layoutTarget.isLayoutRequested()) {
+                restoreReadingPosition(layoutTarget, null, renderedView); return;
+            }
+            // 导航恢复优先于新子树首次排版捕获的临时锚点；后续原地重排仍正常保护。
+            presentation.userMoved();
             if (heading != null) jump(heading);
             else {
-                scroll.scrollTo(0, y);
+                if (position == null || !position.restoreReadingPosition(scroll, layoutTarget)) scroll.scrollTo(0, 0);
                 updateContentsSelection();
             }
+            restoringReadingPosition = false;
+            rememberReadingPosition();
         });
     }
     private void documentList(LinearLayout parent) {
@@ -476,7 +497,7 @@ final class NativeWikiReader extends Dialog {
         search.addTextChangedListener(new android.text.TextWatcher() { public void beforeTextChanged(CharSequence s,int start,int count,int after){} public void onTextChanged(CharSequence s,int start,int before,int count){query = s.toString();clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);collapsedSearchGroups.clear();filter.run();} public void afterTextChanged(android.text.Editable text){} }); filter.run();
     }
     private void open(String next) { open(next, ""); }
-    private void open(String next, String anchor) { if(!documents.containsKey(next))return;closeNavigation();closeInspector();path = next; refreshDetail = null; mode = "Read"; bindQuestions(); render(anchor); }
+    private void open(String next, String anchor) { if(!documents.containsKey(next))return;rememberReadingPosition();presentation.userMoved();closeNavigation();closeInspector();path = next; refreshDetail = null; mode = "Read"; bindQuestions(); render(anchor); }
     private void openLink(String href) {
         openLinkFrom(path,href);
     }
@@ -514,6 +535,7 @@ final class NativeWikiReader extends Dialog {
     private int headingInset() { return ui.dp(20); }
     private int scrollEnd() { return Math.max(0, body.getHeight() - scroll.getHeight()); }
     private void jump(View heading) {
+        presentation.userMoved();
         scroll.scrollTo(0, Math.max(0, headingTop(heading) - headingInset()));
         // 页尾多个标题可能共用同一滚动位置，保留主动选中的标题直到再次滚动。
         clampedOffset = scroll.getScrollY();
@@ -576,6 +598,7 @@ final class NativeWikiReader extends Dialog {
         if(expanded)populate.accept(content);
     }
     private void showDetail(String detail, Runnable refresh) {
+        presentation.userMoved();
         closeNavigation(); closeInspector(); clearDocument();
         mode = detail;
         refreshDetail = refresh;
@@ -600,11 +623,14 @@ final class NativeWikiReader extends Dialog {
             if (error != null) { paragraph(readError(error)); return; }
             if (file == null || !file.optString("kind").equals("text")) { paragraph(ui.t("Text preview unavailable")); return; }
             if (file.optBoolean("truncated")) paragraph(ui.t("File preview is truncated"));
-            String[] lines = file.optString("content").split("\n", -1);
-            StringBuilder numbered = new StringBuilder();
-            for (int i = 0; i < lines.length; i++) numbered.append(i + 1).append("  ").append(lines[i]).append('\n');
-            code(numbered.toString());
-            scroll.post(() -> { if (!closed && request == viewEpoch) scroll.scrollTo(0, Math.max(0, ui.dp((ref.line - 5) * 20))); });
+            NativeFileSource source = sourceCode(file.optString("path", ref.path), file.optString("content"), ref.line);
+            androidx.core.view.OneShotPreDrawListener.add(source, () -> {
+                if (!closed && request == viewEpoch) {
+                    int top = source.targetTop();
+                    if (top >= 0) scroll.scrollTo(0, Math.max(0, source.getParent() instanceof View
+                            ? ((View) source.getParent()).getTop() + top - source.targetHeight() * 4 : top));
+                }
+            });
         });
     }
     private void history() {
@@ -717,7 +743,7 @@ final class NativeWikiReader extends Dialog {
             count++;
             heading((!a.containsKey(p) ? ui.t("Added") : !b.containsKey(p) ? ui.t("Removed") : ui.t("Modified")) + " · " + p);
             HorizontalScrollView horizontal = new HorizontalScrollView(ui.context);
-            horizontal.addView(new NativeUnifiedDiff(ui, NativeWikiModel.patch(before, after)));
+            horizontal.addView(new NativeUnifiedDiff(presentation.ui, NativeWikiModel.patch(before, after)));
             body.addView(horizontal, new LinearLayout.LayoutParams(-1, -2));
         }
         paragraph(ui.t("{count} changed documents", "count", count));
@@ -731,5 +757,15 @@ final class NativeWikiReader extends Dialog {
     private void heading(String text) {TextView view=ui.bold(text,18);view.setPadding(0,ui.dp(12),0,ui.dp(10));body.addView(view);}
     private void paragraph(String text) {TextView view=ui.text(text==null?"":text,12,ui.muted);view.setPadding(0,ui.dp(4),0,ui.dp(9));view.setTextIsSelectable(true);body.addView(view);}
     private void action(String text,Runnable action) {body.addView(ui.quietButton(text,action),new LinearLayout.LayoutParams(-1,-2));}
-    private void code(String text) {TextView view=ui.text(text,12,ui.text);view.setTypeface(Typeface.MONOSPACE);view.setTextIsSelectable(true);view.setPadding(ui.dp(12),ui.dp(12),ui.dp(12),ui.dp(12));view.setBackgroundColor(ui.sidebar);view.setLineSpacing(ui.dp(3),1);HorizontalScrollView horizontal=new HorizontalScrollView(ui.context);horizontal.addView(view);body.addView(horizontal,new LinearLayout.LayoutParams(-1,-2));}
+    private void code(String text) { sourceCode(path, text, 0); }
+    private NativeFileSource sourceCode(String path, String text, int line) {
+        NativeFileSource source = new NativeFileSource(presentation.ui, path, text, line);
+        HorizontalScrollView horizontal = new HorizontalScrollView(ui.context) {
+            @Override protected void onScrollChanged(int x, int y, int oldX, int oldY) {
+                super.onScrollChanged(x, y, oldX, oldY); source.invalidate();
+            }
+        };
+        horizontal.setFillViewport(true); horizontal.addView(source);
+        body.addView(horizontal, new LinearLayout.LayoutParams(-1, -2)); return source;
+    }
 }

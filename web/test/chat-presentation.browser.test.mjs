@@ -244,6 +244,13 @@ test(
       .locator(".user-message-toggle")
       .first()
       .evaluate((el) => el.click());
+    // 展开是异步 React 更新；先完成其布局，再捕获字号更新前的阅读位置。
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".user-bubble-content")?.dataset.expanded ===
+        "true",
+    );
+    await frames(page);
     const anchor = await page.evaluate(async () => {
       const { captureTypographyAnchor } =
         await import("/src/typography-layout.ts");
@@ -650,10 +657,13 @@ test(
             assert.equal(result.heading.font.includes("ui-serif"), false);
             assert.equal(
               result.code.size,
-              12,
-              "代码完整角色留到后续批次，不随阅读行距改变",
+              mode === "small" ? 12 : mode === "normal" ? 13 : 15,
+              "第四批代码已迁移共享角色，不随阅读行距改变",
             );
             assert.match(result.code.font, /monospace/);
+            assert.ok(
+              Math.abs(result.code.line - result.code.size * 1.65) < 0.001,
+            );
             for (const table of result.tables) {
               assert.equal(
                 table.font.includes("ui-serif"),
@@ -719,6 +729,12 @@ test(
       .locator(".user-message-toggle")
       .first()
       .evaluate((el) => el.click());
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".user-bubble-content")?.dataset.expanded ===
+        "true",
+    );
+    await frames(page);
     const before = await page.evaluate(async () => {
       const { captureTypographyAnchor, typographyRevision, layoutRevision } =
         await import("/src/typography-layout.ts");
@@ -785,7 +801,10 @@ test(
     assert.equal(after.layout, width.layout);
     assert.equal(after.anchor.id, before.anchor.id);
     assert.equal(after.anchor.block, before.anchor.block);
-    assert.ok(Math.abs(after.anchor.offset - before.anchor.offset) < 2);
+    assert.ok(
+      Math.abs(after.anchor.offset - before.anchor.offset) < 2,
+      `阅读锚点偏移：${JSON.stringify({ before: before.anchor, after: after.anchor })}`,
+    );
     assert.equal(after.sameMessage, true);
     assert.equal(after.sameCode, true);
     assert.equal(after.sameInput, true);

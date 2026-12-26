@@ -355,6 +355,7 @@ test(
     // 只拦截原生对话框以验证按钮调用；真正导出仍使用Chromium PDF引擎。
     await page.evaluate(() => {
       document.documentElement.dataset.theme = "dark";
+      document.documentElement.dataset.appearanceCodeTheme = "dark";
       window.print = () => {
         window.wikiPrinted = true;
       };

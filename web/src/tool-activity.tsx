@@ -20,6 +20,7 @@ import {
   Bot,
 } from "lucide-react";
 import { FileDiff } from "@pierre/diffs/react";
+import { useCodeThemeOptions } from "./appearance";
 import type { Backend, TaskStep, TranscriptPart } from "./types";
 import type { Translator } from "./i18n";
 import { MarkdownMessage, MarkdownPreview } from "./markdown-message.js";
@@ -548,6 +549,8 @@ function patchHeaderStats(file: ReturnType<typeof toolResultDiffs>[number]) {
 }
 
 function ToolPatch({ text, t, input = false }: { text: string; t: Translator; input?: boolean }) {
+  const options = useCodeThemeOptions(patchOptions);
+  const contextOptions = useCodeThemeOptions(contextPatchOptions);
   const files = useMemo(() => toolResultDiffs(text), [text]);
   if (!files.length) return <pre>{text}</pre>;
   return (
@@ -556,7 +559,7 @@ function ToolPatch({ text, t, input = false }: { text: string; t: Translator; in
         <div className="tool-diff" key={`${index}:${file.name}`}>
           <FileDiff
             fileDiff={file}
-            options={file.lineNumbersUnavailable ? contextPatchOptions : patchOptions}
+            options={file.lineNumbersUnavailable ? contextOptions : options}
             renderHeaderMetadata={patchHeaderStats}
             disableWorkerPool
           />

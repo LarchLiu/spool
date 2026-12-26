@@ -9,6 +9,14 @@ import { createDocumentAppearance } from "../.test-build/appearance.js";
 import { createAppearancePreferences } from "../.test-build/appearance-preferences.js";
 import { createTypographyPreferences } from "../.test-build/typography-preferences.js";
 
+function documentStyle() {
+  const values = new Map();
+  return {
+    setProperty: (name, value) => values.set(name, value),
+    getPropertyValue: (name) => values.get(name) ?? "",
+  };
+}
+
 test("组合只读快照区分颜色、文字、布局、形状和动效，同提交只产生一次最终变化", () => {
   const runtime = new AppearanceRuntime();
   let input = defaultAppearanceInput();
@@ -56,7 +64,7 @@ test("系统媒体订阅真实变化和前台复核，销毁后不再通知", ()
 });
 test("文档环境区分宽高、字体和语言，销毁取消 resize/font/media 订阅", t => {
   const surface = new EventTarget(), document = new EventTarget(), fonts = new EventTarget();
-  const root = { dataset: { theme: "light" }, lang: "zh-CN" };
+  const root = { dataset: { theme: "light" }, lang: "zh-CN", style: documentStyle() };
   const style = { fontFamily: "system", fontSize: "16px", fontWeight: "400", lineHeight: "normal", letterSpacing: "normal" };
   Object.assign(document, { documentElement: root, fonts });
   Object.assign(surface, { document, innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, getComputedStyle: () => style, matchMedia: () => Object.assign(new EventTarget(), { matches: false }) });
@@ -83,7 +91,7 @@ test("独立窗口使用自己的字号、布局通知和帧队列，不修改�
   });
   function surface() {
     const window = new EventTarget(), document = new EventTarget(), frames = new Map(); let frame = 0;
-    const root = { dataset: { theme: "light" }, lang: "zh-CN" };
+    const root = { dataset: { theme: "light" }, lang: "zh-CN", style: documentStyle() };
     Object.assign(document, { documentElement: root });
     Object.assign(window, { document, innerWidth: 800, innerHeight: 600, devicePixelRatio: 1,
       getComputedStyle: () => ({ fontFamily: "system", fontSize: "16px" }),
@@ -131,7 +139,7 @@ test("独立窗口使用自己的字号、布局通知和帧队列，不修改�
 test("同窗口传入独立字号 store 时使用该实例而非 singleton", t => {
   const previous = { window: globalThis.window, document: globalThis.document, getComputedStyle: globalThis.getComputedStyle };
   t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } });
-  const surface = new EventTarget(), document = new EventTarget(), root = { dataset: {}, lang: "en" };
+  const surface = new EventTarget(), document = new EventTarget(), root = { dataset: {}, lang: "en", style: documentStyle() };
   Object.assign(document, { documentElement: root });
   Object.assign(surface, { document, innerWidth: 800, innerHeight: 600, getComputedStyle: () => ({}), matchMedia: () => Object.assign(new EventTarget(), { matches: false }) });
   Object.assign(globalThis, { window: surface, document, getComputedStyle: surface.getComputedStyle });

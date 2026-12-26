@@ -153,7 +153,8 @@ public class NativeFilesTest {
         }
         assertEquals(ui.dp(8), document.getChildAt(0).getTop());
         View last = document.getChildAt(document.getChildCount() - 1);
-        assertEquals("Bottom padding must be included in the scrollable content", last.getBottom() + ui.dp(28), document.getHeight());
+        // 块位置和行框分别落到像素；累计 CSS 高度取整后，底部留白最多相差一个物理像素。
+        assertEquals("Bottom padding must be included in the scrollable content", last.getBottom() + ui.dp(28), document.getHeight(), 1d);
     }
 
     private void clickLinks(View root) {
@@ -280,7 +281,7 @@ public class NativeFilesTest {
             NativeFileSource source = child(preview.scroll, NativeFileSource.class);
             assertEquals(contents, source.getText().toString()); assertTrue(source.isTextSelectable());
             assertEquals(2001, source.getLineCount());
-            int centered = Math.max(0, source.targetTop() - (preview.scroll.getHeight() - ui.dp(20)) / 2);
+            int centered = Math.max(0, source.targetTop() - (preview.scroll.getHeight() - source.targetHeight()) / 2);
             assertEquals(centered, preview.scroll.getScrollY());
             assertTrue(source.targetTop() > 19000);
             assertEquals(-1, new NativeFileSource(ui, "one line", 10).targetTop());
@@ -305,7 +306,7 @@ public class NativeFilesTest {
             Bitmap bitmap = Bitmap.createBitmap(331, 505, Bitmap.Config.ARGB_8888); preview.draw(new Canvas(bitmap));
             int selectedY = preview.scroll.getTop() + source.targetTop() + 2;
             assertEquals(new NativeSourcePalette(dark).gutterSelection, bitmap.getPixel(4, selectedY));
-            assertEquals(ui.elevated, bitmap.getPixel(4, selectedY - 20));
+            assertEquals(new NativeDiffPalette(dark).bg, bitmap.getPixel(4, selectedY - source.targetHeight()));
             assertEquals(contents, source.getText().toString()); bitmap.recycle();
             snapshot(preview, "files-source-scroll-" + (dark ? "dark" : "light"));
         }

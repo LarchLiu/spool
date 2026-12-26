@@ -241,6 +241,10 @@ export function protectTypographyScroll(
   scroller: HTMLElement,
   following: () => boolean,
   active: () => boolean = () => true,
+  anchors?: {
+    capture(): TypographyAnchor | null;
+    restore(anchor: TypographyAnchor | null, following: boolean): void;
+  },
 ) {
   let interaction = 0;
   let subscribed = true;
@@ -252,12 +256,20 @@ export function protectTypographyScroll(
   scrollInteractions.set(scroller, interactions);
   interactions.add(interacted);
   const events = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+  // 先于 Shadow DOM/表单控件处理事件，子控件停止冒泡也必须取消旧恢复。
   for (const event of events)
-    scroller.addEventListener(event, interacted, { passive: true });
+    scroller.addEventListener(event, interacted, {
+      passive: true,
+      capture: true,
+    });
   const prepare = () => {
     const generation = interaction;
     const latest = following();
-    const anchor = latest ? null : captureTypographyAnchor(scroller);
+    const anchor = latest
+      ? null
+      : anchors
+        ? anchors.capture()
+        : captureTypographyAnchor(scroller);
     return () => {
       if (
         subscribed &&
@@ -265,8 +277,10 @@ export function protectTypographyScroll(
         scroller.isConnected &&
         generation === interaction &&
         latest === following()
-      )
-        restoreTypographyAnchor(scroller, anchor, latest);
+      ) {
+        if (anchors) anchors.restore(anchor, latest);
+        else restoreTypographyAnchor(scroller, anchor, latest);
+      }
     };
   };
   const { participants } = presentationLayout(
@@ -278,6 +292,7 @@ export function protectTypographyScroll(
     interactions.delete(interacted);
     if (!interactions.size) scrollInteractions.delete(scroller);
     participants.delete(prepare);
-    for (const event of events) scroller.removeEventListener(event, interacted);
+    for (const event of events)
+      scroller.removeEventListener(event, interacted, true);
   };
 }

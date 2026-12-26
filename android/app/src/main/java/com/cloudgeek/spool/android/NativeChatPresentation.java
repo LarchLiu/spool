@@ -14,6 +14,7 @@ final class NativeChatPresentation implements AutoCloseable {
     private final View root;
     private final NativeTypographyRuntime runtime;
     private final NativeAppearancePreferences.Subscription subscription;
+    private final NativeAppearanceRuntime appearance;
     private final Map<TextView, String> textIds = new WeakHashMap<>();
     private final Map<TextView, View.OnAttachStateChangeListener> textListeners = new WeakHashMap<>();
     private final Map<TextView, Runnable> textPainters = new WeakHashMap<>();
@@ -25,7 +26,7 @@ final class NativeChatPresentation implements AutoCloseable {
     private boolean closed;
 
     NativeChatPresentation(View root, NativeUi ui, NativeTypographyRuntime runtime, NativeAppearanceRuntime appearance) {
-        this.root = root; this.ui = ui; this.runtime = runtime;
+        this.root = root; this.ui = ui; this.runtime = runtime; this.appearance = appearance;
         typography = new NativeTypographySession(root, ui, runtime);
         ui.chatPresentation = this;
         subscription = appearance.subscribe(this::refresh);
@@ -55,6 +56,7 @@ final class NativeChatPresentation implements AutoCloseable {
 
     void text(TextView view, String role, boolean readingRow, Consumer<TextView> metrics, Consumer<TextView> laidOut) {
         if (closed) return;
+        if (view instanceof NativeTextView) ((NativeTextView) view).preservePresentationBuffer = true;
         unbindText(view);
         String id = "chat-" + nextId++;
         textIds.put(view, id);
@@ -79,6 +81,7 @@ final class NativeChatPresentation implements AutoCloseable {
     }
 
     private void paintText(TextView view, String role) {
+        if (snapshot != null) NativeCodePresentation.inlineText(view, snapshot);
         String foregroundRole = textColors.get(view);
         int foreground = color(foregroundRole == null ? NativeTypography.resolve(role, runtime.textSize()).colorName : foregroundRole);
         view.setTextColor(foreground); view.setLinkTextColor(color("primary"));
@@ -132,6 +135,8 @@ final class NativeChatPresentation implements AutoCloseable {
     }
 
     NativeTypographyRuntime runtime() { return runtime; }
+    NativeAppearanceRuntime appearanceRuntime() { return appearance; }
+    NativeAppearanceSnapshot snapshot() { return snapshot; }
     String readingChoice(String name) {
         return snapshot == null ? (name.equals("reading_font") ? "system" : "normal") : snapshot.preferences.value("reading", name);
     }
@@ -147,16 +152,22 @@ final class NativeChatPresentation implements AutoCloseable {
     /** 只限制正文叶子的宽度；含原生宽内容的列表/引用保持可用宽度。 */
     static final class ReadingBox extends android.widget.FrameLayout implements NativeMarkdownFlowBox {
         final TextView text;
-        final NativeChatPresentation presentation;
+        final java.util.function.Function<String, String> choice;
         boolean reading;
         ReadingBox(NativeChatPresentation presentation, TextView text, boolean reading) {
-            super(text.getContext()); this.presentation = presentation; this.text = text; this.reading = reading;
+            this(presentation::readingChoice, text, reading);
+        }
+        ReadingBox(NativeDocumentPresentation presentation, TextView text, boolean reading) {
+            this(presentation::readingChoice, text, reading);
+        }
+        private ReadingBox(java.util.function.Function<String, String> choice, TextView text, boolean reading) {
+            super(text.getContext()); this.choice = choice; this.text = text; this.reading = reading;
             addView(text, new LayoutParams(-1, -2));
         }
         @Override protected void onMeasure(int width, int height) {
             int available = MeasureSpec.getSize(width);
             int cap = reading ? Math.round(text.getPaint().getTextSize()
-                    * NativeTypography.readingWidth(presentation.readingChoice("reading_width"))) : available;
+                    * NativeTypography.readingWidth(choice.apply("reading_width"))) : available;
             int used = Math.min(available, cap);
             text.measure(MeasureSpec.makeMeasureSpec(used, MeasureSpec.getMode(width)),
                     MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
@@ -226,8 +237,11 @@ final class NativeChatPresentation implements AutoCloseable {
             int start = text.getSpanStart(span), end = text.getSpanEnd(span);
             java.util.Arrays.fill(special, start, end, true); java.util.Arrays.fill(code, start, end, true);
         }
-        for (io.noties.markwon.core.spans.CodeSpan span : text.getSpans(0, length, io.noties.markwon.core.spans.CodeSpan.class))
-            java.util.Arrays.fill(code, text.getSpanStart(span), text.getSpanEnd(span), true);
+        for (io.noties.markwon.core.spans.CodeSpan span : text.getSpans(0, length, io.noties.markwon.core.spans.CodeSpan.class)) {
+            int start = text.getSpanStart(span), end = text.getSpanEnd(span), flags = text.getSpanFlags(span);
+            java.util.Arrays.fill(code, start, end, true); text.removeSpan(span);
+            text.setSpan(new NativeCodePresentation.InlineMetrics(NativeCodePresentation.sizePx(view, snapshot)), start, end, flags);
+        }
         String family = NativeTypography.fontFamily(readingChoice("reading_font"));
         int height = Math.round(view.getPaint().getTextSize() * NativeTypography.readingSpacing(readingChoice("reading_spacing")));
         for (int start = 0; start < length;) {

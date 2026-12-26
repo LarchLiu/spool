@@ -29,6 +29,27 @@ export async function highlightCode(
   }
 }
 
+let palette: Promise<Readonly<Record<string, string>>> | undefined;
+/** 复用已安装的 Pierre 主题，不复制一套语法/代码色值。 */
+export function codeThemePalette() {
+  return (palette ??= (async () => {
+    const { getSharedHighlighter } = await import("@pierre/diffs");
+    const highlighter = await getSharedHighlighter({
+      themes: ["pierre-light", "pierre-dark"],
+      langs: [],
+    });
+    const values: Record<string, string> = {};
+    for (const mode of ["light", "dark"] as const) {
+      const theme = highlighter.getTheme(`pierre-${mode}`);
+      values[`--code-block-${mode}-bg`] = theme.bg;
+      values[`--code-block-${mode}-fg`] = theme.fg;
+      const selected = theme.colors?.["editor.selectionBackground"];
+      if (selected) values[`--code-block-${mode}-selection`] = selected;
+    }
+    return Object.freeze(values);
+  })());
+}
+
 /** Decorate the text without changing its bytes, scroll container, or selection. */
 export function applyCodeHighlight(
   code: HTMLElement,
