@@ -33,7 +33,7 @@ func TestPWABusinessBackgroundBrowser(t *testing.T) {
 	runPWABusinessBrowser(t, false, true)
 }
 
-// 单独验收测试构建中的 P5 与完整业务 App，不冒充正式入口已开放。
+// 单独验收完整业务 App 内的正式 P5 流程，与普通业务生命周期分开。
 func TestPWAPersonalizationBusinessBrowser(t *testing.T) {
 	runPWABusinessBrowser(t, true, false)
 }

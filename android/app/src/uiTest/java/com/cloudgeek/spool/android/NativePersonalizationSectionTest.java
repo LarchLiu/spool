@@ -134,16 +134,30 @@ public class NativePersonalizationSectionTest {
         }
     }
 
-    @Test public void officialEntryKeepsP5ClosedAndRetainsDisplayModeAndLanguage() {
+    @Test public void officialEntryOpensP5AndRetainsDisplayModeAndLanguage() {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeSettings.Content content = new NativeSettings.Content(new NativeUi(controller.get(), false),
                     "system", "ja", "test", (theme, language) -> {}, () -> {});
             controller.get().setContentView(content); layout(content);
-            assertFalse(NativeSettings.P5_ENABLED);
-            assertNull(content.personalization);
+            assertTrue(NativeSettings.P5_ENABLED);
+            assertNotNull(content.personalization);
+            assertNotNull(content.personalization.textSize);
+            assertNotNull(content.personalization.themes);
+            assertEquals(NativeAppearancePreferences.GROUPS, new ArrayList<>(content.personalization.groups.keySet()));
             assertNotNull(content.appearance);
             assertEquals(3, content.appearance.themes.getChildCount());
             assertEquals("ja", content.appearance.language.value());
+            content.closePresentation();
+        }
+    }
+
+    @Test public void serverConnectionSettingsDoNotOfferDevicePersonalization() {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeSettings.Content content = new NativeSettings.Content(new NativeUi(controller.get(), false),
+                    "system", "ja", "test", (theme, language) -> {}, () -> {}, false);
+            controller.get().setContentView(content); layout(content);
+            assertNull(content.appearance);
+            assertNull(content.personalization);
             content.closePresentation();
         }
     }

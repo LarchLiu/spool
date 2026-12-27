@@ -33,7 +33,8 @@ export function checkEditorSnapshot(data, { ime } = {}) {
     !data.error && data.ready && data.showing,
     data.error || "正式编辑器尚未就绪",
   );
-  expect(data.formalGate === false, "验证不能开放正式 P5 门控");
+  // 正式入口可以开放，探针只报告其状态；隔离仍由独立无联网权限的包保证。
+  expect(typeof data.formalGate === "boolean", "验证必须报告正式 P5 门控状态");
   if (ime !== undefined)
     expect(data.imeVisible === ime, `IME 未达到预期状态：${ime}`);
   for (const name of ["save", "apply", "cancel"]) {

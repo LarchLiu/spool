@@ -410,7 +410,7 @@ test("无效或过大的系统缩放在接管前拒绝", () => {
     ).toThrow("1.0–2.0");
 });
 
-test("真实窗口报告验证操作区、六行上限和关闭门控", () => {
+test("真实窗口报告验证操作区、六行上限和正式门控状态", () => {
   const data = snapshot();
   expect(checkEditorSnapshot(data, { ime: true })).toBe(data);
   const clipped = snapshot();
@@ -432,7 +432,12 @@ test("真实窗口报告验证操作区、六行上限和关闭门控", () => {
   expect(() => checkEditorSnapshot(oversized)).toThrow("超过六行");
   const open = snapshot();
   open.formalGate = true;
-  expect(() => checkEditorSnapshot(open)).toThrow("正式 P5 门控");
+  expect(checkEditorSnapshot(open)).toBe(open);
+  for (const value of [undefined, "true", null]) {
+    const invalid = snapshot();
+    invalid.formalGate = value;
+    expect(() => checkEditorSnapshot(invalid)).toThrow("正式 P5 门控状态");
+  }
 });
 test("手动报告不保留输入原文，颜色检查仍能发现 composing 或内容摘要变化", () => {
   const before = snapshot();

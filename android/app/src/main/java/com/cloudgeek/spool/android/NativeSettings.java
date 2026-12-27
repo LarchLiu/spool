@@ -11,8 +11,8 @@ import java.util.function.BiConsumer;
 
 /** Native app settings shell, also used for the separate server connection settings. */
 final class NativeSettings extends Dialog {
-    // P5 尚未达到发布门槛，正式入口继续只开放原有显示模式和语言。
-    static final boolean P5_ENABLED = false;
+    // 与 Desktop、Web/PWA 同步开放统一设置、配色编辑器和本地主题库。
+    static final boolean P5_ENABLED = true;
     Content content;
     private NativeUi ui;
     NativeModalFrame modal;

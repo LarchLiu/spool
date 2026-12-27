@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 import { resolveThemePalette } from "../src/theme-palette.ts";
+import { personalizationSettingsEnabled } from "../src/personalization-settings.ts";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
 import { createPWASmokeLifecycle } from "./pwa-business-lifecycle.mjs";
 
@@ -70,11 +71,11 @@ const clean = (error) =>
 const report = {
   version: 1,
   scope: personalization
-    ? "正式 NewApp、完整业务入口的 test-only Vite 构建、正式 P5 组件与真实登录/导航/WS/SW；仅测试模块 gate=true，生产 gate=false，未篡改 API 或注入全局"
+    ? `正式 NewApp、完整业务入口的正式 Vite 构建、P5 组件与真实登录/导航/WS/SW；生产 gate=${personalizationSettingsEnabled}，未篡改 API 或注入全局`
     : backgroundMode
       ? "显式 opt-in 的独立真实 hidden 探测；正式 NewApp 与内嵌前端，不代替业务生命周期验收"
-      : "正式 NewApp、内嵌生产前端、真实登录/导航/WS/SW；P5 gate=false，不操作新增 P5 面板，不运行 hidden 探测",
-  productionGateEnabled: false,
+      : `正式 NewApp、内嵌生产前端、真实登录/导航/WS/SW；P5 gate=${personalizationSettingsEnabled}，不操作新增 P5 面板，不运行 hidden 探测`,
+  productionGateEnabled: personalizationSettingsEnabled,
   testBuildGateEnabled: personalization,
   origin,
   manifestId,
@@ -623,8 +624,8 @@ const exercisePersonalization = async () => {
     report.personalization = {
       verified: true,
       fullBusinessApp: true,
-      testOnlyGate: true,
-      productionGate: false,
+      testOnlyGate: !personalizationSettingsEnabled,
+      productionGate: personalizationSettingsEnabled,
       savedThemeID,
       state: await personalizationState(),
       expectedRenderedAccent: expectedAccent,
@@ -718,10 +719,15 @@ const run = async () => {
     const dialog = await appearanceDialog();
     assert.equal(
       await dialog.locator(".personalization-settings").count(),
-      0,
-      "正式 P5 门控仍关闭",
+      personalizationSettingsEnabled ? 1 : 0,
+      "正式 P5 面板必须与生产门控一致",
     );
-    report.productionGateObservedClosed = true;
+    assert.equal(
+      await dialog.locator(".theme-library-panel").count(),
+      personalizationSettingsEnabled ? 1 : 0,
+      "正式主题库必须与生产门控一致",
+    );
+    report.productionGateObservedEnabled = personalizationSettingsEnabled;
     await closeAppearance(dialog);
     await screenshot("installed.png");
   }

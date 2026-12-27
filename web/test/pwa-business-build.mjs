@@ -4,10 +4,16 @@ import { basename, dirname, isAbsolute, relative, sep, join } from "node:path";
 import { realpath } from "node:fs/promises";
 import { build } from "vite";
 import production from "../vite.config.ts";
+import { personalizationSettingsEnabled } from "../src/personalization-settings.ts";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
 
-// 仅显式安装测试使用：完整业务入口与正式组件，仅测试模块的门控导出为 true。
+// 显式安装测试在自有目录构建完整业务入口，沿用正式门控，不再用虚拟模块开启。
 assert.equal(process.env.SPOOL_PWA_INSTALL, "1");
+assert.equal(
+  personalizationSettingsEnabled,
+  true,
+  "P5 联验必须使用已开放的正式入口",
+);
 const temp = requireRunTemp();
 const outDir = process.argv[2];
 assert.ok(outDir && isAbsolute(outDir));
@@ -24,41 +30,11 @@ assert.ok(
   "测试构建必须位于本轮临时目录，相对路径=" + JSON.stringify(owned),
 );
 const root = fileURLToPath(new URL("../", import.meta.url));
-const original = join(root, "src", "personalization-settings.ts");
-const virtual = "\0spool-pwa-business-personalization-test";
-let replacements = 0;
 await build({
   ...production,
   configFile: false,
   root,
   logLevel: "warn",
-  plugins: [
-    ...production.plugins,
-    {
-      name: "spool-pwa-business-test-only-gate",
-      enforce: "pre",
-      async resolveId(source, importer) {
-        // 虚拟模块转出真实实现时跳过自己，不复制业务或存储逻辑。
-        if (
-          importer === virtual ||
-          !source.includes("personalization-settings")
-        )
-          return;
-        const resolved = await this.resolve(source, importer, {
-          skipSelf: true,
-        });
-        if (resolved?.id === original) {
-          replacements++;
-          return virtual;
-        }
-      },
-      load(id) {
-        if (id === virtual)
-          return `export * from ${JSON.stringify(original)};
-export const personalizationSettingsEnabled = true;`;
-      },
-    },
-  ],
   build: {
     ...production.build,
     outDir,
@@ -66,5 +42,4 @@ export const personalizationSettingsEnabled = true;`;
     rollupOptions: { input: join(root, "index.html") },
   },
 });
-assert.ok(replacements > 0, "测试构建必须实际解析门控模块");
-console.log("P5 测试构建完成，生产源码及 frontend/ 未改写。");
+console.log("P5 正式入口构建完成，产物仅位于自有临时目录，未覆盖 frontend/。");

@@ -278,7 +278,7 @@ test("仅本页有效的恢复不标为持久保存成功", async (t) => {
   assert.deepEqual(result.restored, []);
 });
 
-test("正式外观弹窗仍保留原模式语言入口，不提前开放 P5", () => {
+test("正式外观弹窗保留模式语言入口并默认开放 P5", () => {
   const html = renderToStaticMarkup(
     createElement(AppearanceDialog, {
       preferences: { theme: "dark", language: "ja" },
@@ -291,8 +291,7 @@ test("正式外观弹窗仍保留原模式语言入口，不提前开放 P5", ()
   );
   assert.match(html, /aria-pressed="true"[^>]*>/);
   assert.match(html, /aria-label="Language"/);
-  assert.doesNotMatch(
-    html,
-    /aria-label="Text size"|data-personalization-field=/,
-  );
+  assert.match(html, /aria-label="Text size"/);
+  assert.match(html, /data-personalization-field="theme_style"/);
+  assert.ok(html.includes('class="theme-library-panel"'));
 });

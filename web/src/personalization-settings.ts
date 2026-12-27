@@ -6,8 +6,8 @@ import {
 } from "./appearance-preferences";
 import type { createTypographyPreferences } from "./typography-preferences";
 
-// P5 的完整关键流程和真实平台发布验收结束前，正式入口保持关闭。
-export const personalizationSettingsEnabled = false;
+// Desktop 与 Web/PWA 正式开放统一设置、配色编辑器和本地主题库。
+export const personalizationSettingsEnabled = true;
 export const personalizationSchema = schema;
 export type PersonalizationStores = {
   appearance: ReturnType<typeof createAppearancePreferences>;

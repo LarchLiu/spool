@@ -36,14 +36,13 @@ async function start(t, nested = false) {
         import React, {useState} from "react";
         import {createRoot} from "react-dom/client";
         import {AppearanceDialog} from "/src/appearance-dialog.tsx";
-        import {PersonalizationSettingsPanel} from "/src/personalization-settings-panel.tsx";
-        import {createAppearancePreferences, browserAppearanceChannel} from "/src/appearance-preferences.ts";
-        import {createTypographyPreferences, browserTypographyChannel} from "/src/typography-preferences.ts";
+        import {appearancePreferences} from "/src/appearance.ts";
+        import {typographyPreferences} from "/src/typography.ts";
         import {translator} from "/src/i18n.ts";
         import "/src/style.css";
         const stores = {
-          appearance: createAppearancePreferences(browserAppearanceChannel(window)),
-          typography: createTypographyPreferences(browserTypographyChannel(window)),
+          appearance: appearancePreferences(),
+          typography: typographyPreferences(),
         };
         window.spoolPersonalization = {...stores, setUI() {}};
         window.outerSettingsClosed = 0;
@@ -53,7 +52,7 @@ async function start(t, nested = false) {
             preferences={{theme: "light", language: "en"}} saving={false}
             version="synthetic" t={translator("en")} onChange={() => {}}
             onClose={() => {window.outerSettingsClosed++; setOpen(false);}}
-          ><PersonalizationSettingsPanel stores={stores} t={translator("en")} /></AppearanceDialog> : null;
+          /> : null;
         }
         createRoot(document.getElementById("root")).render(<Fixture />);
       `

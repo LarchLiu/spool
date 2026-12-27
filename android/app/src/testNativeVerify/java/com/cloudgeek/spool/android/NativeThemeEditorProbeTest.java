@@ -52,7 +52,7 @@ public class NativeThemeEditorProbeTest {
             var state = controller.get().snapshot();
             assertEquals(palette, state.getJSONObject("palette").toString());
             assertEquals(themeId, state.getJSONArray("themeIds").getString(0));
-            assertTrue(state.getBoolean("showing")); assertFalse(state.getBoolean("formalGate"));
+            assertTrue(state.getBoolean("showing")); assertTrue(state.getBoolean("formalGate"));
         }
     }
     @Test public void missingOrUnsupportedLocaleFallsBackWithoutCrashing() throws Exception {
@@ -70,12 +70,12 @@ public class NativeThemeEditorProbeTest {
                 assertTrue(snapshot.getJSONObject("footer").getJSONObject(action).has("visibleWidth"));
         }
     }
-    @Test public void threeLocalesUseProductionEditorWithMemoryStorageAndClosedFormalGate() throws Exception {
+    @Test public void threeLocalesUseProductionEditorWithMemoryStorageAndOpenFormalGate() throws Exception {
         for (String locale : new String[] {"en", "zh-CN", "ja"}) try (var controller = scene(locale, "large")) {
             JSONObject snapshot = controller.get().snapshot();
             assertEquals(locale, snapshot.getString("locale")); assertEquals("large", snapshot.getString("textSize"));
             assertTrue(snapshot.getBoolean("showing")); assertFalse(snapshot.has("error"));
-            assertFalse(snapshot.getBoolean("formalGate")); assertEquals(0, snapshot.getInt("writes"));
+            assertTrue(snapshot.getBoolean("formalGate")); assertEquals(0, snapshot.getInt("writes"));
             assertEquals(0, snapshot.getInt("libraryWrites")); assertEquals(0, snapshot.getInt("themes"));
         }
     }
