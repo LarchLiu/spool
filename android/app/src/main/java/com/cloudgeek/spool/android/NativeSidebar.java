@@ -26,6 +26,7 @@ final class NativeSidebar extends LinearLayout {
     final List<View> headings = new ArrayList<>(), moreButtons = new ArrayList<>();
     final NativeSidebarState state;
     private final NativeUi ui;
+    private final NativeNavigationPresentation presentation;
     private final Consumer<String> select, create;
     private NativeKanbanNavigation kanban;
     private BiConsumer<String,JSONObject> newThreadChat = (project,item) -> {};
@@ -128,7 +129,11 @@ final class NativeSidebar extends LinearLayout {
     private void prepareTypography(long revision, long layoutRevision) {
         if (!active || !typographyLaidOut || typographyReading == null) return;
         typographyRows.clear();
-        for (NativeChatLink row : chatRows) typographyRows.put(row.open.getTag().toString(), row);
+        for (int i = 0; i < navigation.getChildCount(); i++) {
+            View row = navigation.getChildAt(i);
+            Object id = row instanceof NativeChatLink ? ((NativeChatLink) row).open.getTag() : row.getTag();
+            typographyRows.put(id == null ? "navigation:" + i : id.toString(), row);
+        }
         if (typographyAnchor == null) typographyAnchor = typographyReading.capture(revision, layoutRevision);
         else typographyAnchor = new NativeTypographyProtection.Reading.Anchor(revision, layoutRevision,
                 typographyAnchor.movement, typographyAnchor.id, typographyAnchor.offset, typographyAnchor.following);
@@ -165,6 +170,7 @@ final class NativeSidebar extends LinearLayout {
     }
     NativeSidebar(NativeUi ui, NativeSidebarState state, Function<String, JSONObject> person, Runnable close, Consumer<String> select, Consumer<String> create, Runnable avatar, Runnable settings, Runnable logout, Runnable login, Runnable appearance) {
         super(ui.context); this.ui = ui; this.state = state; this.person = person; this.select = select; this.create = create; this.avatar = avatar; this.settings = settings; this.logout = logout; this.login = login;
+        presentation = new NativeNavigationPresentation(ui);
         setOrientation(VERTICAL); setPadding(0, 0, ui.dp(1), 0); setBackgroundColor(ui.sidebar); setWillNotDraw(false);
         brand = ui.row(); brand.setPadding(ui.dp(18), 0, ui.dp(18), 0); brand.addView(ui.logo(32));
         TextView name = ui.text("Spool", 17, ui.text); ui.typography(name, 17, ui.text, 750); ui.fixedLineHeight(name, 20f / 17); name.setLetterSpacing(-.5f / 17);
@@ -205,10 +211,10 @@ final class NativeSidebar extends LinearLayout {
             }
         };
         scroll.setVerticalScrollBarEnabled(false); scroll.setContentDescription(ui.t("Workspace"));
-        navigation = ui.column(); navigation.setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(24)); scroll.addView(navigation, new ScrollView.LayoutParams(-1, -2)); addView(scroll, new LayoutParams(-1, 0, 1));
+        navigation = ui.column(); navigation.setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(24)); presentation.padding(navigation, 0, 24); scroll.addView(navigation, new ScrollView.LayoutParams(-1, -2)); addView(scroll, new LayoutParams(-1, 0, 1));
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> { if (active) state.scrollY = y; });
         if (ui.chatPresentation != null) ui.chatPresentation.paint(scroll, this::prepareTypography);
-        addView(ui.divider()); footer = ui.row(); footer.setPadding(ui.dp(10), ui.dp(14), ui.dp(10), ui.dp(14)); addView(footer, new LayoutParams(-1, ui.dp(63)));
+        addView(ui.divider()); footer = ui.row(); footer.setPadding(ui.dp(10), ui.dp(14), ui.dp(10), ui.dp(14)); footer.setMinimumHeight(ui.dp(63)); presentation.padding(footer, 14, 14); addView(footer, new LayoutParams(-1, -2));
     }
 
     void bind(JSONObject user, JSONArray projects, JSONArray chats, String project, String chat, String backend, boolean posting) {
@@ -260,7 +266,7 @@ final class NativeSidebar extends LinearLayout {
         boolean open = !state.collapsed.contains(section);
         LinearLayout row = ui.row(); row.setPadding(ui.dp(8), 0, ui.dp(8), 0); row.setFocusable(true); row.setContentDescription(ui.t(title)); row.setTag("section:" + section);
         row.setBackground(ui.states(0, 6, 0, ui.hover, 0));
-        TextView text = ui.text(ui.t(title), 13, ui.muted); ui.typography(text, 13, ui.muted, 500); ui.fixedLineHeight(text, 22f / 13);
+        TextView text = ui.text(ui.t(title), 13, ui.muted); presentation.text(text, "text.label");
         row.addView(text, new LayoutParams(0, -2, 1));
         row.addView(ui.decorativeIcon(open ? "chevron-down" : "chevron-right", 14), new LayoutParams(ui.dp(14), ui.dp(14)));
         row.setOnClickListener(view -> { if (active) { state.toggleSection(section); render(); } });
@@ -275,17 +281,17 @@ final class NativeSidebar extends LinearLayout {
                 return super.performAccessibilityAction(view, action, args);
             }
         });
-        LayoutParams at = new LayoutParams(-1, ui.dp(31)); at.bottomMargin = ui.dp(9); navigation.addView(row, at); headings.add(row); if (android.os.Build.VERSION.SDK_INT >= 28) row.setAccessibilityHeading(true);
+        row.setMinimumHeight(ui.dp(31)); presentation.padding(row, 4, 4);
+        LayoutParams at = new LayoutParams(-1, -2); at.bottomMargin = ui.dp(9); navigation.addView(row, at); presentation.margins(row, 0, 9); headings.add(row); if (android.os.Build.VERSION.SDK_INT >= 28) row.setAccessibilityHeading(true);
         return open;
     }
     private void more(String title, boolean nested, String tag, Runnable action) {
-        Button button = ui.quietButton(ui.t(title), () -> { if (active) action.run(); }); ui.typography(button, 13, ui.muted, 400); ui.preciseText(button); button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL); button.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6)); button.setBackground(ui.states(0, 7, 0, ui.hover, 0)); button.setTag(tag);
-        LayoutParams at = new LayoutParams(-2, ui.dp(27)); if (nested) at.setMarginStart(ui.dp(24)); navigation.addView(button, at); moreButtons.add(button);
+        Button button = ui.quietButton(ui.t(title), () -> { if (active) action.run(); }); presentation.text(button, "text.ui"); ui.preciseText(button); button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL); button.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6)); presentation.padding(button, 6, 6); button.setMinimumHeight(ui.dp(27)); button.setBackground(ui.states(0, 7, 0, ui.hover, 0)); button.setTag(tag);
+        LayoutParams at = new LayoutParams(-2, -2); if (nested) at.setMarginStart(ui.dp(24)); navigation.addView(button, at); moreButtons.add(button);
     }
     private void empty(String key, boolean nested) {
-        TextView text = ui.text(ui.t(key), 11, ui.subtle); ui.fixedLineHeight(text, 1.8f); ui.preciseText(text); text.setPadding(ui.dp(nested ? 32 : 8), ui.dp(2), ui.dp(8), ui.dp(2));
-        // The paragraph's 11px margin collapses with the heading's 9px and next section's 25px.
-        LayoutParams at = new LayoutParams(-1, -2); at.topMargin = ui.dp(nested ? 11 : 2); at.bottomMargin = ui.dp(nested ? 11 : 0); navigation.addView(text, at);
+        TextView text = ui.text(ui.t(key), 11, ui.muted); presentation.text(text, "text.secondary"); ui.preciseText(text); text.setPadding(ui.dp(nested ? 32 : 8), ui.dp(2), ui.dp(8), ui.dp(2)); presentation.padding(text, 2, 2);
+        LayoutParams at = new LayoutParams(-1, -2); at.topMargin = ui.dp(nested ? 11 : 2); at.bottomMargin = ui.dp(nested ? 11 : 0); navigation.addView(text, at); presentation.margins(text, nested ? 11 : 2, nested ? 11 : 0);
     }
     private void list(String project, boolean nested) {
         List<JSONObject> ordered = NativeSidebarState.sorted(chats, project); int limit = project == null ? state.recentLimit : state.limit(project);
@@ -427,13 +433,14 @@ final class NativeSidebar extends LinearLayout {
         if (localRecordingsAvailable && !cached) {
             Button recordings = ui.quietButton(ui.t("meetings.localRecordings"), () -> { if (active) openLocalRecordings.run(); });
             recordings.setTag("local-recordings");
-            ui.typography(recordings, 13, ui.muted, 500);
+            presentation.text(recordings, "text.ui");
             ui.setButtonIcon(recordings, "audio_lines", 14, false);
             recordings.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             recordings.setPadding(ui.dp(8), 0, ui.dp(8), 0);
-            LayoutParams recordingsParams = new LayoutParams(-1, ui.dp(40));
+            recordings.setMinimumHeight(ui.dp(40));
+            LayoutParams recordingsParams = new LayoutParams(-1, -2);
             recordingsParams.bottomMargin = ui.dp(9);
-            navigation.addView(recordings, recordingsParams);
+            navigation.addView(recordings, recordingsParams); presentation.margins(recordings, 0, 9);
         }
         if (heading("Pinned", "pinned")) {
             List<JSONObject> pinned = state.pinnedChats(chats);
@@ -441,7 +448,7 @@ final class NativeSidebar extends LinearLayout {
             for (JSONObject value : pinned) chatRow(value, false, "pinned:");
             if (pinned.isEmpty()) empty("No pinned chats", false);
         }
-        navigation.addView(ui.space(25));
+        navigationSpace(25);
         if (heading("Projects", "projects")) {
             for (int i = 0; i < Math.min(projects.length(), state.projectLimit); i++) {
                 JSONObject value = projects.optJSONObject(i); String id = value.optString("id"); boolean open = state.expanded.contains(id);
@@ -466,35 +473,40 @@ final class NativeSidebar extends LinearLayout {
                 row.actions.addView(mode, 0, new LayoutParams(actionSize, actionSize));
                 row.actions.addView(kanban, new LayoutParams(actionSize, actionSize));
                 row.actions.addView(meetings, new LayoutParams(actionSize, actionSize));
-                navigation.addView(row, new LayoutParams(-1, ui.dp(31))); projectRows.add(row); if (open) {if(state.threadProjects.contains(id))threadList(id,value.optBoolean("can_create",true));else list(id,true);} navigation.addView(ui.space(5));
+                presentation.text(row.title, "text.ui"); row.setMinimumHeight(ui.dp(31)); row.setTag("project-row:" + id);
+                row.toggle.setMinimumHeight(ui.dp(25)); row.toggle.getLayoutParams().height = -2; presentation.padding(row.toggle, 5, 5);
+                navigation.addView(row, new LayoutParams(-1, -2)); projectRows.add(row); if (open) {if(state.threadProjects.contains(id))threadList(id,value.optBoolean("can_create",true));else list(id,true);} navigationSpace(5);
             }
             if (projects.length() == 0) empty("No authorized projects", false);
             if (projects.length() > state.projectLimit) more("Show more", false, "more:projects", () -> { state.moreProjects(); render(); });
         }
-        navigation.addView(ui.space(25));
-        if (heading("Recents", "recents")) { list(null, false); if (chats.length() == 0) navigation.addView(ui.space(11)); }
+        navigationSpace(25);
+        if (heading("Recents", "recents")) { list(null, false); if (chats.length() == 0) navigationSpace(11); }
         footer();
         View restore = focus.isEmpty() ? null : findViewWithTag(focus);
         restoreScroll = () -> { restoreScroll = null; if (!active || renderEpoch != epoch) return; if (restore != null) restore.requestFocus(); scroll.scrollTo(0, y); };
         scroll.post(restoreScroll);
+    }
+    private void navigationSpace(int normal) {
+        View space = ui.space(normal); navigation.addView(space); presentation.gap(space, normal);
     }
     private void footer() {
         footer.removeAllViews();
         remote = null; adb = null; connection = null;
         JSONObject identity = account == null ? user : account;
         if (identity.optString("id").isEmpty()) {
-            TextView name = ui.text(serverLabel, 12, ui.text); name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView name = ui.text(serverLabel, 12, ui.text); presentation.text(name, "text.ui"); name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             footer.addView(name, new LayoutParams(0, -2, 1));
             if (!hasServer) return;
             footer.addView(ui.icon("settings", 16, ui.t("Server settings"), () -> { if (active) settings.run(); }));
             Button action = ui.quietButton(ui.t(connectionAction.isEmpty() ? "Sign in" : connectionAction), () -> { if (active && !connectionPending) login.run(); });
-            action.setEnabled(!connectionPending); connection = action; footer.addView(action);
+            presentation.text(action, "text.ui"); action.setEnabled(!connectionPending); connection = action; footer.addView(action);
             return;
         }
         boolean authenticated = connectionAction.isEmpty() && !user.optString("id").isEmpty();
         FrameLayout photo = new FrameLayout(ui.context); photo.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1)); photo.setBackground(ui.shape(ui.soft, 99, ui.borderStrong)); photo.addView(ui.avatar(identity, 32), new FrameLayout.LayoutParams(ui.dp(32), ui.dp(32), Gravity.CENTER)); photo.setFocusable(authenticated); photo.setContentDescription(ui.t("Change avatar")); photo.setEnabled(authenticated); photo.setOnClickListener(view -> { if (active && authenticated) avatar.run(); }); footer.addView(photo, new LayoutParams(ui.dp(34), ui.dp(34)));
-        LinearLayout copy = ui.column(); TextView name = ui.text(NativeAvatars.name(identity), 12, ui.text); ui.fixedLineHeight(name, 14f / 12); ui.preciseText(name); name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END); copy.addView(name, new LayoutParams(-1, -2));
-        TextView hint = ui.text(serverName, 9, ui.muted); ui.fixedLineHeight(hint, 10f / 9); hint.setSingleLine(true); hint.setEllipsize(android.text.TextUtils.TruncateAt.END); LayoutParams detail = new LayoutParams(-1, -2); detail.topMargin = ui.dp(4); copy.addView(hint, detail);
+        LinearLayout copy = ui.column(); TextView name = ui.text(NativeAvatars.name(identity), 12, ui.text); presentation.text(name, "text.ui"); ui.preciseText(name); name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END); copy.addView(name, new LayoutParams(-1, -2));
+        TextView hint = ui.text(serverName, 9, ui.muted); presentation.text(hint, "text.meta"); hint.setSingleLine(true); hint.setEllipsize(android.text.TextUtils.TruncateAt.END); LayoutParams detail = new LayoutParams(-1, -2); detail.topMargin = ui.dp(4); copy.addView(hint, detail); presentation.margins(hint, 4, 0);
         LayoutParams identityParams = new LayoutParams(0, -2, 1); identityParams.setMarginStart(ui.dp(10)); footer.addView(copy, identityParams);
         if (!connectionAction.isEmpty()) {
             NativeUi.IconButton action = ui.icon(connectionPending ? "spinner" : connectionAction.equals("Retry") ? "refresh" : "plug", 16, ui.t(connectionAction), () -> { if (active && !connectionPending) login.run(); });

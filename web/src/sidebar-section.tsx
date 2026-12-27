@@ -20,6 +20,7 @@ export function SidebarSection({
         <button
           type="button"
           className="nav-section-toggle"
+          data-anchor-id={`section:${id}`}
           aria-expanded={!collapsed}
           aria-controls={id + "-content"}
           onClick={onToggle}

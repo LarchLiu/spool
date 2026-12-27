@@ -493,6 +493,7 @@ function ProjectFiles({
                 </p>
               )}
               <FileTree
+                className="file-navigation-tree"
                 model={model}
                 aria-label={t("Project file tree")}
                 style={

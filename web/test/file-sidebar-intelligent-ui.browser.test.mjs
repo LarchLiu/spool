@@ -187,3 +187,37 @@ test("侧栏普通与截断Markdown不启动Worker；恶意与错误围栏安全
   assert.deepEqual(leaked, []);
   assert.deepEqual(errors, []);
 });
+
+test("P3 文件树：Shadow DOM 真实界面字号更新保留虚拟行、展开、选择和搜索输入", { skip: !chrome, timeout: 90000 }, async t => {
+  const { page, errors } = await fixture(t, "docs/plain.md");
+  const tree = page.locator('.file-navigation-tree');
+  try {
+    await tree.locator('[data-item-path="docs/plain.md"][aria-selected="true"]').waitFor();
+  } catch (error) {
+    console.error(await page.evaluate(() => { const host = document.querySelector('.file-navigation-tree'); return { requests: window.fileFixture.requests, bounds: host?.getBoundingClientRect().toJSON(), rows: [...(host?.shadowRoot?.querySelectorAll('[data-item-path]') || [])].map(row => ({ path: row.dataset.itemPath, selected: row.getAttribute('aria-selected'), rect: row.getBoundingClientRect().toJSON() })) }; }));
+    throw error;
+  }
+  await page.getByRole('button', { name: 'Search files', exact: true }).click();
+  const search = page.getByRole('searchbox', { name: 'Search files' });
+  await search.fill('plain');
+  await page.evaluate(() => {
+    const input = document.querySelector('.file-sidebar-search input'); input.setSelectionRange(1, 4);
+    window.fileNavigationBefore = { input, host: document.querySelector('.file-navigation-tree'), reads: window.fileFixture.requests.length };
+  });
+  for (const [mode, ui, label] of [["small", 13, 12], ["normal", 14, 13], ["large", 16, 15]]) {
+    await page.evaluate(async mode => { window.fileFixture.typography.update(mode); await window.fileFixture.appearance.update('layout', { density: 'comfortable' }); await window.fileFixture.appearance.update('reading', { reading_font: 'serif' }); }, mode);
+    await settle(page);
+    const m = await page.evaluate(() => {
+      const b = window.fileNavigationBefore, host = document.querySelector('.file-navigation-tree'), input = document.querySelector('.file-sidebar-search input');
+      const row = host.shadowRoot.querySelector('[data-item-path="docs/plain.md"][role="treeitem"]'), style = getComputedStyle(row);
+      const title = document.querySelector('.file-sidebar-title strong');
+      return { host: b.host === host, input: b.input === input, value: input.value, start: input.selectionStart, end: input.selectionEnd, focused: document.activeElement === input, size: parseFloat(style.fontSize), family: style.fontFamily, height: row.getBoundingClientRect().height, selected: row.getAttribute('aria-selected'), expanded: host.shadowRoot.querySelector('[data-item-path="docs/"][role="treeitem"]').getAttribute('aria-expanded'), title: title ? parseFloat(getComputedStyle(title).fontSize) : null, search: parseFloat(getComputedStyle(input).fontSize), tab: parseFloat(getComputedStyle(document.querySelector('.file-panel-tabs [role="tab"]')).fontSize), reads: window.fileFixture.requests.length - b.reads };
+    });
+    assert.equal(m.host, true); assert.equal(m.input, true); assert.equal(m.value, 'plain'); assert.equal(m.start, 1); assert.equal(m.end, 4); assert.equal(m.focused, true);
+    assert.equal(m.size, ui); assert.equal(m.search, ui); assert.equal(m.tab, ui); assert.equal(m.family.includes('ui-serif'), false); assert.equal(m.height, 30);
+    assert.equal(m.selected, 'true'); assert.equal(m.expanded, 'true'); assert.equal(m.reads, 0);
+  }
+  await page.getByRole('button', { name: 'Close file search', exact: true }).click();
+  assert.equal(await page.locator('.file-sidebar-title strong').evaluate(node => parseFloat(getComputedStyle(node).fontSize)), 15);
+  assert.deepEqual(errors, []);
+});

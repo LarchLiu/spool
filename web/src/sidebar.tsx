@@ -3,7 +3,12 @@ import type { LocalMeetingState } from "./meetings-model";
 import { DesktopRecordingQueue } from "./desktop-recording-queue";
 import { userName } from "./user-name";
 import { appURL } from "./app-path";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  captureTypographyAnchor,
+  protectTypographyScroll,
+  restoreTypographyAnchor,
+} from "./typography-layout";
 import { minuteClock } from "./ui-clock.js";
 import {
   Archive,
@@ -125,6 +130,19 @@ export function Sidebar(props: Props) {
   const [projectLimit, setProjectLimit] = useState(5);
   const [recentLimit, setRecentLimit] = useState(INITIAL_CHAT_LIMIT);
   const [chatLimits, setChatLimits] = useState<Record<string, number>>({});
+  const scroll = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const node = scroll.current;
+    if (!node || !props.active) return;
+    return protectTypographyScroll(node, () => false, () => props.active, {
+      capture: () =>
+        node.scrollHeight - node.clientHeight - node.scrollTop < 24
+          ? { id: "sidebar:bottom", offset: 0 }
+          : captureTypographyAnchor(node),
+      restore: (anchor) =>
+        restoreTypographyAnchor(node, anchor, anchor?.id === "sidebar:bottom"),
+    });
+  }, [props.active, props.serverIdentity, userID, project, chatID]);
   useLayoutEffect(() => {
     if (props.active) minuteClock.refresh();
   }, [props.active]);
@@ -157,13 +175,16 @@ export function Sidebar(props: Props) {
     }));
     // Metadata refreshes must not reopen a project the user just collapsed.
   }, [project, chatID]);
-  function chatButton(chat: Chat, nested: boolean) {
+  function chatButton(chat: Chat, nested: boolean, scope: string) {
     const title = chat.title === "New chat" ? t("New chat") : chat.title;
     const canManage = canEditChat(chat, props.user?.id || "");
-    const sourceStatus = chat.native_history && nativeHistoryStatusKey(chat.native_history);
-    const sourceLabel = chat.native_history ? `${title} · ${t(chat.local_session && !canManage ? "Native history · Read only" : "Native history")}${sourceStatus ? ` · ${t(sourceStatus)}` : ""}` : undefined;
+    const sourceStatus =
+      chat.native_history && nativeHistoryStatusKey(chat.native_history);
+    const sourceLabel = chat.native_history
+      ? `${title} · ${t(chat.local_session && !canManage ? "Native history · Read only" : "Native history")}${sourceStatus ? ` · ${t(sourceStatus)}` : ""}`
+      : undefined;
     const pinned = hasSidebarPin(props, chat.id);
-    const agent = props.agents?.find(agent => agent.backend === chat.backend);
+    const agent = props.agents?.find((agent) => agent.backend === chat.backend);
     const canRename = canManage && chatAgentControl(chat, "rename", agent);
     const canArchive = canManage && chatAgentControl(chat, "archive", agent);
     const notification = props.notifications[chat.id];
@@ -180,7 +201,9 @@ export function Sidebar(props: Props) {
           backend,
           updatedAt: chat.updated_at,
           locale: props.locale,
-          projectName: projects.find((item) => item.id === chat.project_id)?.name || t("Local agent workspace"),
+          projectName:
+            projects.find((item) => item.id === chat.project_id)?.name ||
+            t("Local agent workspace"),
           serverName: props.serverName,
         }}
         t={t}
@@ -192,13 +215,25 @@ export function Sidebar(props: Props) {
         onTogglePin={() => props.onTogglePin(chat.id)}
         onRename={(title) => props.onRename(chat, title)}
         onArchive={() => props.onArchive(chat)}
-        onFork={canManage && chatAgentControl(chat, "fork", agent) && props.onFork && projects.find(p => p.id === chat.project_id)?.can_create !== false ? () => props.onFork!(chat) : undefined}
-        agentActionDisabled={props.posting || chat.status === "running" || !!chat.queued_messages?.length}
+        onFork={
+          canManage &&
+          chatAgentControl(chat, "fork", agent) &&
+          props.onFork &&
+          projects.find((p) => p.id === chat.project_id)?.can_create !== false
+            ? () => props.onFork!(chat)
+            : undefined
+        }
+        agentActionDisabled={
+          props.posting ||
+          chat.status === "running" ||
+          !!chat.queued_messages?.length
+        }
         onDelete={() => props.onDelete(chat)}
         onError={props.onError}
       >
         {({ trigger, id, open, archiving, show, archive, tooltipProps }) => (
           <div
+            data-anchor-id={`${scope}:chat:${chat.id}:${id}`}
             className={
               "nav-chat " +
               (nested ? "nested " : "") +
@@ -322,7 +357,7 @@ export function Sidebar(props: Props) {
         account={props.user?.id}
         targets={props.federationTargets}
       />
-      <nav className="sidebar-scroll" aria-label={t("Workspace")}>
+      <nav ref={scroll} className="sidebar-scroll" aria-label={t("Workspace")}>
         {authenticated && props.user && props.localMeeting?.local_id && (
           <DesktopRecordingQueue
             key={`${props.user.id}:${props.localMeeting.local_id}`}
@@ -348,7 +383,7 @@ export function Sidebar(props: Props) {
               collapsed={props.collapsed.pinned}
               onToggle={() => props.onToggleSection("pinned")}
             >
-              {pinned.map((chat) => chatButton(chat, false))}
+              {pinned.map((chat) => chatButton(chat, false, "pinned"))}
               {!pinned.length && (
                 <p className="nav-empty">{t("No pinned chats")}</p>
               )}
@@ -366,6 +401,7 @@ export function Sidebar(props: Props) {
                 return (
                   <div className="project-group" key={p.id}>
                     <div
+                      data-anchor-id={`project:${p.id}`}
                       className={
                         "project-row " + (p.id === project ? "current" : "")
                       }
@@ -476,7 +512,9 @@ export function Sidebar(props: Props) {
                             canCreate={p.can_create !== false}
                             t={t}
                             onNew={(item) => props.onThreadChat(p.id, item)}
-                            renderChat={(chat) => chatButton(chat, true)}
+                            renderChat={(chat) =>
+                              chatButton(chat, true, `project:${p.id}`)
+                            }
                           />
                         ) : (
                           <SidebarChatList
@@ -484,7 +522,9 @@ export function Sidebar(props: Props) {
                             limit={limit}
                             nested
                             t={t}
-                            renderChat={(chat) => chatButton(chat, true)}
+                            renderChat={(chat) =>
+                              chatButton(chat, true, `project:${p.id}`)
+                            }
                             onLimit={(nextLimit) =>
                               setChatLimits((old) => ({
                                 ...old,
@@ -520,7 +560,7 @@ export function Sidebar(props: Props) {
                 chats={recents}
                 limit={recentLimit}
                 t={t}
-                renderChat={(chat) => chatButton(chat, false)}
+                renderChat={(chat) => chatButton(chat, false, "recents")}
                 onLimit={setRecentLimit}
               />
             </SidebarSection>

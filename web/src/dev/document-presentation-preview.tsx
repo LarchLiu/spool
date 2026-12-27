@@ -8,6 +8,8 @@ import { WikiReader } from "../wiki/reader";
 import type { WikiHost } from "../wiki/host";
 import type { WikiBundle } from "../wiki/model";
 import { FileContent } from "../file-content";
+import { Sidebar } from "../sidebar";
+import type { Chat } from "../types";
 import { ActivityDetail } from "../tool-activity";
 import type { UIPreferences } from "../preferences";
 import fixtures from "../../../ui/typography-fixtures.json";
@@ -24,6 +26,12 @@ function DocumentPresentationPreview() {
   });
   const { t, locale, theme } = usePresentation(ui);
   const [surface, setSurface] = useState("wiki");
+  const [selectedChat, setSelectedChat] = useState("chat-0");
+  const [collapsed, setCollapsed] = useState({
+    pinned: false,
+    projects: false,
+    recents: false,
+  });
   const requests = useRef<string[]>([]);
   const sample = fixtures.samples[locale];
   const markdown = useMemo(
@@ -54,6 +62,22 @@ function DocumentPresentationPreview() {
           ].join("\n\n"),
     [sample],
   );
+  const projects = Array.from({ length: 6 }, (_, index) => ({
+    id: `project-${index}`,
+    name: `${sample.navigation} ${index}`,
+    archived: false,
+    shared_chats: false,
+  }));
+  const chats: Chat[] = Array.from({ length: 24 }, (_, index) => ({
+    id: `chat-${index}`,
+    project_id: projects[index % 6].id,
+    title: `${sample.title} ${index}`,
+    backend: "codex",
+    status: "idle",
+    transcript: { parts: [] },
+    turns: [],
+    updated_at: Date.parse(fixtures.timestamp) - index * 60000,
+  }));
   const source =
     Array.from(
       { length: 90 },
@@ -142,7 +166,55 @@ function DocumentPresentationPreview() {
   }, []);
   return (
     <main className="dp-preview">
-      {surface === "wiki" ? (
+      {surface === "sidebar" ? (
+        <Sidebar
+          serverIdentity="synthetic"
+          serverSelection="synthetic"
+          serverName="Preview server"
+          user={{
+            id: "synthetic",
+            username: "reader",
+            nickname: sample.speaker,
+          }}
+          projects={projects}
+          chats={chats}
+          notifications={{}}
+          pinned={chats.slice(0, 10).map((chat) => chat.id)}
+          collapsed={collapsed}
+          onToggleSection={(section) =>
+            setCollapsed((previous) => ({
+              ...previous,
+              [section]: !previous[section],
+            }))
+          }
+          project={chats.find((chat) => chat.id === selectedChat)!.project_id}
+          chatID={selectedChat}
+          active
+          open={false}
+          posting={false}
+          width={360}
+          t={t}
+          locale={locale}
+          resolveProfile={(id) => ({ id, username: id, nickname: id })}
+          onChat={(chat) => setSelectedChat(chat.id)}
+          onThreadChat={() => {}}
+          onClose={() => {}}
+          onResize={() => {}}
+          onTogglePin={() => {}}
+          onRename={async () => {}}
+          onArchive={async () => {}}
+          onDelete={async () => {}}
+          onError={() => {}}
+          onNew={() => {}}
+          onSettings={() => {}}
+          onServerSettings={() => {}}
+          onRemoteConnect={() => {}}
+          remoteConnected={false}
+          onAvatar={() => {}}
+          onLogout={() => {}}
+          onDiscardLocalMeeting={() => {}}
+        />
+      ) : surface === "wiki" ? (
         <WikiReader host={host} />
       ) : surface === "tool" ? (
         <ActivityDetail

@@ -53,6 +53,7 @@ final class NativeFileBrowser extends LinearLayout {
     private String uploadMessage = "";
     private boolean uploadFailed;
     private final NativeUi ui;
+    private final NativeNavigationPresentation presentation;
     private final Read read;
     private final LinearLayout title;
     private final FrameLayout treeSection;
@@ -81,7 +82,7 @@ final class NativeFileBrowser extends LinearLayout {
     NativeFileBrowser(NativeUi ui, String name, NativeFileModel state, NativeImages images, NativePdfPreview.Factory pdfFactory, Read read,
             Consumer<JSONObject> download, Consumer<String> external, Runnable close, java.util.function.DoubleConsumer resize) {
         super(ui.context);
-        this.ui = ui; this.state = state; this.read = read;
+        this.ui = ui; this.state = state; this.read = read; presentation = new NativeNavigationPresentation(ui);
         setOrientation(VERTICAL); setBackgroundColor(ui.elevated); setWillNotDraw(false);
         setPadding(ui.dp(1), 0, 0, 0);
         setContentDescription(ui.t("Project files"));
@@ -89,13 +90,13 @@ final class NativeFileBrowser extends LinearLayout {
         header.selectWorkspace = this::selectWorkspace;
         header.openWeb = this::showWeb;
         title = header.title; searchField = header.searchField; search = header.search; searchToggle = header.searchToggle;
-        addView(header, new LayoutParams(-1, ui.dp(49)));
+        addView(header, new LayoutParams(-1, -2));
         headerBorder = ui.divider(); addView(headerBorder, new LayoutParams(-1, ui.dp(50) - ui.dp(49)));
         panelTabs = new NativePanelTabs(ui, ui.t("Project panels"));
         panelTabs.add("project", ui.t("Project panel"), "file-list", () -> selectPanel(false));
         panelTabs.add("git", ui.t("Git panel"), "git-branch", () -> selectPanel(true));
         addView(panelTabs);
-        treePane = ui.column(); treePane.setPadding(0, ui.dp(58) - ui.dp(50), 0, 0);
+        treePane = ui.column(); treePane.setPadding(0, ui.dp(58) - ui.dp(50), 0, 0); presentation.padding(treePane, state.project.isEmpty() ? 0 : 8, 0);
         treeSection = new FrameLayout(ui.context);
         list = new ListView(ui.context); list.setDivider(null); list.setDividerHeight(0); list.setVerticalScrollBarEnabled(false);
         list.setSelector(new android.graphics.drawable.ColorDrawable(0)); list.setCacheColorHint(0); list.setPadding(ui.dp(14), 0, ui.dp(14), 0); list.setClipToPadding(false);
@@ -134,7 +135,7 @@ final class NativeFileBrowser extends LinearLayout {
         list.setOnKeyListener((view, code, event) -> key(code, event));
         list.setOnFocusChangeListener((view, focused) -> adapter.notifyDataSetChanged());
         treeSection.addView(list, new FrameLayout.LayoutParams(-1, -1));
-        empty = NativeFilePreview.empty(ui, ui.t("This directory is empty.")); treeSection.addView(empty, new FrameLayout.LayoutParams(-1, -2));
+        empty = NativeFilePreview.empty(ui, ui.t("This directory is empty.")); presentation.text(empty, "text.secondary"); treeSection.addView(empty, new FrameLayout.LayoutParams(-1, -2));
         empty.setOnLongClickListener(view -> showUploadMenu(view, "."));
         loading = new NativeSpinner(ui, 14, ui.t("Loading files…"));
         FrameLayout.LayoutParams progress = new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.BOTTOM | Gravity.END); progress.setMarginEnd(ui.dp(12)); progress.bottomMargin = ui.dp(10);
@@ -452,16 +453,14 @@ final class NativeFileBrowser extends LinearLayout {
     private final class Row extends NativeTreeRow {
         NativeFileModel.Row data;
         Drawable icon;
-        Row() { super(ui); setSingleLine(true); setGravity(Gravity.CENTER_VERTICAL); setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, ui.dp(30))); }
+        Row() { super(ui); setSingleLine(true); setGravity(Gravity.CENTER_VERTICAL); setMinimumHeight(ui.dp(30)); setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, -2)); presentation.text(this, "text.ui"); }
         void bind(NativeFileModel.Row data, int position) {
             this.data = data;
             float height = 30 * getResources().getDisplayMetrics().density;
-            ViewGroup.LayoutParams params = getLayoutParams();
-            // Recycled rows retain their cumulative CSS edge, not 79px for every 78.75px row.
+            // 保留 30dp 累积边缘和点击目标；角色行框需要更多空间时自然增高，不做树行密度缩放。
             int pixels = Math.round((position + 1) * height) - Math.round(position * height);
-            if (params.height != pixels) { params.height = pixels; setLayoutParams(params); }
-            // Pierre's rendered filenames stay regular even while filtering search results.
-            ui.typography(this, 13, ui.text, 400); ui.cssLineHeight(this, 30f / 13); setText(data.entry.name);
+            setMinimumHeight(pixels);
+            setText(data.entry.name);
             setPadding(ui.dp(32 + data.depth * 24), 0, ui.dp(10), 0);
             boolean selected = state.selected.equals(data.entry.path);
             setTreeState(selected);

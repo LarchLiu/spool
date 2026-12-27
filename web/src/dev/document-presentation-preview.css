@@ -4,6 +4,10 @@
   min-width: 0;
   overflow: hidden;
 }
+.dp-preview > .sidebar {
+  height: 100%;
+  width: min(360px, 100%);
+}
 .dp-preview > .file-preview {
   display: flex;
   flex-direction: column;

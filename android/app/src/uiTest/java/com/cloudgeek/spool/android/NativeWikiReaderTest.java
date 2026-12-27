@@ -93,7 +93,7 @@ public class NativeWikiReaderTest {
                 assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, reader.shell.getImportantForAccessibility());
                 assertNull(text(reader.inspector.sheet, "Project Wiki"));
                 TextView overview = text(reader.inspector.sheet, "Overview"), details = text(reader.inspector.sheet, "Details");
-                assertEquals(11, overview.getTextSize(), .01); assertEquals(10, overview.getPaddingLeft()); assertEquals(20, details.getPaddingLeft());
+                assertEquals(NativeTypography.resolve("text.ui", "normal").fontSizeSp, overview.getTextSize(), .01); assertEquals(10, overview.getPaddingLeft()); assertEquals(20, details.getPaddingLeft());
                 assertNotNull(text(reader.inspector.sheet, "version-1")); assertNotNull(text(reader.inspector.sheet, "Source baseline · 12345678 · Working changes included"));
                 View related = reader.inspector.sheet.findViewWithTag("wiki:Related content"), evidence = reader.inspector.sheet.findViewWithTag("wiki:Source evidence");
                 assertFalse(related.isSelected()); assertFalse(evidence.isSelected());

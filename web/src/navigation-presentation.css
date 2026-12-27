@@ -1,0 +1,185 @@
+/* P3 导航外壳只消费界面角色，不传播阅读字体或改变业务组件身份。 */
+.sidebar :is(.project-toggle, .show-more, .project-plugin-menu-link),
+.sidebar .side-foot > div,
+.file-sidebar
+  :is(
+    .file-sidebar-search input,
+    .file-panel-tabs button,
+    .file-preview-header > span
+  ),
+.wiki-shell
+  :is(
+    .wiki-mode button,
+    .wiki-ask-button,
+    .wiki-search input,
+    .wiki-document-list button,
+    .wiki-toc a,
+    .wiki-relations button > span
+  ) {
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
+}
+.sidebar .nav-section h2,
+.file-sidebar .file-sidebar-title strong,
+.wiki-shell :is(.wiki-document-list h2, .wiki-inspector h2) {
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
+  color: var(--text-label-color);
+}
+.sidebar .nav-empty,
+.file-sidebar :is(.file-panel-empty, .file-panel-notice),
+.wiki-shell
+  :is(.wiki-navigation .wiki-muted, .wiki-inspector .wiki-muted, .wiki-notice) {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+.sidebar .nav-empty,
+.file-sidebar .file-panel-empty,
+.wiki-shell :is(.wiki-navigation .wiki-muted, .wiki-inspector .wiki-muted) {
+  color: var(--text-secondary-color);
+}
+.sidebar .side-foot small,
+.file-sidebar .file-preview-header small,
+.wiki-shell
+  :is(
+    .wiki-context-server,
+    .wiki-context-separator,
+    .wiki-navigation-footer,
+    .wiki-breadcrumb,
+    .wiki-document-meta,
+    .wiki-document-footer,
+    .wiki-version-note,
+    .wiki-version-note small,
+    .wiki-relations button small,
+    .wiki-reference-list button,
+    .wiki-document-list h2 span,
+    .wiki-inspector h2 span
+  ) {
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
+  color: var(--text-meta-color);
+}
+.wiki-shell .wiki-context h1 {
+  font: var(--text-heading-md-font-weight) var(--text-heading-md-font-size) /
+    var(--text-heading-md-line-height) var(--text-heading-md-font-family);
+  letter-spacing: var(--text-heading-md-letter-spacing);
+}
+.wiki-shell .wiki-document-list button.selected {
+  font-weight: var(--text-label-font-weight);
+}
+/* Pierre 公开变量进入 Shadow DOM；固定 30px 虚拟行仍由既有 model 管理。 */
+.file-sidebar .file-navigation-tree {
+  --trees-font-family-override: var(--text-ui-font-family);
+  --trees-font-size-override: var(--text-ui-font-size);
+  --trees-font-weight-regular-override: var(--text-ui-font-weight);
+  --trees-font-weight-semibold-override: var(--text-heading-sm-font-weight);
+}
+/* 密度仅改变纵向空隙，保留结构缩进、原有按钮目标与虚拟行几何。 */
+.sidebar .project-row {
+  height: auto;
+  min-height: 31px;
+}
+.sidebar .project-toggle {
+  min-height: 31px;
+  padding-block: calc(5px * var(--chat-density-spacing));
+}
+.sidebar .nav-section-toggle {
+  padding-block: calc(4px * var(--chat-density-spacing));
+}
+.sidebar .nav-section + .nav-section {
+  margin-top: calc(25px * var(--chat-density-spacing));
+}
+.sidebar .show-more {
+  min-height: 31px;
+  padding-block: calc(6px * var(--chat-density-spacing));
+}
+.sidebar .nav-empty {
+  padding-block: calc(2px * var(--chat-density-spacing));
+}
+.sidebar .side-foot {
+  height: auto;
+  padding-block: calc(14px * var(--chat-density-spacing));
+}
+.file-sidebar .file-sidebar-header {
+  height: auto;
+  min-height: var(--workspace-header-height);
+}
+.file-sidebar .file-sidebar-search {
+  height: auto;
+  min-height: 32px;
+}
+.file-sidebar .file-sidebar-search input {
+  min-height: 30px;
+  padding-block: calc(3px * var(--chat-density-spacing));
+}
+.file-sidebar .file-panel-empty {
+  padding-block: calc(16px * var(--chat-density-spacing));
+}
+.file-sidebar .file-panel-notice {
+  padding-block: calc(9px * var(--chat-density-spacing));
+}
+.wiki-shell .wiki-document-list button {
+  padding-block: calc(8px * var(--chat-density-spacing));
+}
+.wiki-shell :is(.wiki-document-list h2, .wiki-inspector summary h2) {
+  padding-top: calc(10px * var(--chat-density-spacing));
+  padding-bottom: calc(7px * var(--chat-density-spacing));
+}
+.wiki-shell .wiki-search input {
+  padding-block: calc(8px * var(--chat-density-spacing));
+}
+.wiki-shell .wiki-toc a {
+  padding-block: calc(5px * var(--chat-density-spacing));
+}
+.wiki-shell .wiki-navigation-footer {
+  padding-block: calc(15px * var(--chat-density-spacing));
+}
+:root[data-appearance-contrast="more"]
+  :is(
+    .sidebar .project-row,
+    .file-sidebar-header,
+    .wiki-search,
+    .wiki-toolbar,
+    .wiki-toc
+  ) {
+  border-color: var(--text);
+}
+:root[data-appearance-transparency="reduce"] .wiki-toolbar {
+  background: var(--surface);
+  backdrop-filter: none;
+}
+:root[data-appearance-motion="reduce"]
+  :is(
+    .sidebar,
+    .file-sidebar,
+    .wiki-toolbar,
+    .wiki-navigation,
+    .wiki-inspector
+  ),
+:root[data-appearance-motion="reduce"]
+  :is(.sidebar, .file-sidebar, .wiki-toolbar, .wiki-navigation, .wiki-inspector)
+  *,
+:root[data-appearance-motion="reduce"] .sidebar .meeting-indicator::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .sidebar,
+    .file-sidebar,
+    .wiki-toolbar,
+    .wiki-navigation,
+    .wiki-inspector
+  ),
+  :is(.sidebar, .file-sidebar, .wiki-toolbar, .wiki-navigation, .wiki-inspector)
+    * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto;
+  }
+}

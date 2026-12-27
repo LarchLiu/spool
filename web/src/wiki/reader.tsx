@@ -158,6 +158,12 @@ export function WikiReader({
   const readingPage = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
   const inspector = useRef<HTMLElement>(null);
+  const navigation = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    let active = true;
+    const stops = [navigation.current, inspector.current].filter((node): node is HTMLElement => !!node).map(node => protectTypographyScroll(node, () => false, () => active && node.isConnected));
+    return () => { active = false; for (const stop of stops) stop(); };
+  }, [path, revision, mode, search, drawer]);
   const sections = useRef<HTMLElement[]>([]);
   const clampedAnchor = useRef<{ id: string; offset: number } | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -899,7 +905,7 @@ export function WikiReader({
               </button>
             )}
           </label>
-          <nav className="wiki-document-list">
+          <nav ref={navigation} className="wiki-document-list">
             {groups.map(
               (group) =>
                 group.docs.length > 0 && (
@@ -912,6 +918,7 @@ export function WikiReader({
                     }
                   >
                     <summary
+                      data-anchor-id={`group:${group.title}`}
                       onClick={(event) => {
                         // Keep native activation and React's open state in sync;
                         // delayed toggle events can otherwise race with search.
@@ -937,6 +944,7 @@ export function WikiReader({
                     {group.docs.map((d) => (
                       <button
                         key={d.path}
+                        data-anchor-id={`document:${d.path}`}
                         className={d.path === current?.path ? "selected" : ""}
                         aria-current={
                           d.path === current?.path ? "page" : undefined
@@ -1114,6 +1122,7 @@ export function WikiReader({
                 {headings.map((h) => (
                   <a
                     key={h.id}
+                    data-anchor-id={`section:${h.id}`}
                     aria-current={
                       h.id === activeHeading ? "location" : undefined
                     }

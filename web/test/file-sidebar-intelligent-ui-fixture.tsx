@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { FileSidebar, type FileSelection } from "../src/file-sidebar";
 import { MarkdownMessage } from "../src/markdown-message";
 import { translator } from "../src/i18n";
+import { typographyPreferences } from "../src/typography";
+import { appearancePreferences, documentAppearance } from "../src/appearance";
 import type { ProjectFile, SessionWorkspace } from "../src/types";
 import "../src/style.css";
 
@@ -47,7 +49,8 @@ window.fetch = async (input, init) => {
     init?.signal?.throwIfAborted();
     data = structuredClone(value);
   } else if (url.pathname.endsWith("/files")) {
-    data = { path: ".", entries: [], truncated: false };
+    const directory = url.searchParams.get("path") || ".";
+    data = { path: directory, entries: directory === "." ? [{ path: "docs", name: "docs", kind: "directory" }] : Object.keys(documents).map(path => ({ path, name: path.split("/").at(-1), kind: "file" })), truncated: false };
   } else if (url.pathname.includes("/git")) {
     data = { available: false, files: [], commits: [], branches: [] };
   } else {
@@ -89,6 +92,7 @@ function show() {
 }
 Object.assign(window, { fileFixture: {
   original, button, requests,
+  typography: typographyPreferences(), appearance: appearancePreferences(),
   open,
   update(patch: Partial<typeof state>) { state = { ...state, ...patch }; show(); },
   content(path: string, content: string) { documents[path] = file(path, content); },
@@ -101,4 +105,5 @@ Object.assign(window, { fileFixture: {
   },
   release() { pendingFile?.resolve(); pendingFile = undefined; },
 } });
+documentAppearance().setTheme("light");
 open(new URLSearchParams(location.search).get("file") || "docs/first.md");

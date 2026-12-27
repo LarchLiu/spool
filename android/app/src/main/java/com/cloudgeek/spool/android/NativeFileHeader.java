@@ -26,6 +26,8 @@ final class NativeFileHeader extends LinearLayout {
         super(ui.context);
         this.ui = ui;
         this.name = name;
+        NativeNavigationPresentation presentation = new NativeNavigationPresentation(ui);
+        setMinimumHeight(ui.dp(49));
         setOrientation(HORIZONTAL); setGravity(Gravity.CENTER_VERTICAL);
         // The browser owns the 1px left border; accumulate it with the 14px inset.
         setPadding(ui.dp(1 + 14) - ui.dp(1), 0, ui.dp(14), 0);
@@ -39,7 +41,7 @@ final class NativeFileHeader extends LinearLayout {
         title.setOrientation(HORIZONTAL); title.setGravity(Gravity.CENTER_VERTICAL);
         title.addView(ui.decorativeIcon("folder-open", 16));
         project = ui.bold(name.isEmpty() ? ui.t("Files") : name, 12);
-        ui.typography(project, 12, ui.text, 700); project.setSingleLine(true); project.setEllipsize(TextUtils.TruncateAt.END);
+        presentation.text(project, "text.ui"); project.setSingleLine(true); project.setEllipsize(TextUtils.TruncateAt.END);
         LayoutParams projectParams = new LayoutParams(-2, -2); projectParams.setMarginStart(ui.dp(8)); title.addView(project, projectParams);
         workspaceToggle = ui.icon("chevron-down", 18, ui.t("Switch directory"), this::showWorkspaces);
         workspaceToggle.setVisibility(GONE); workspaceToggle.setMinimumWidth(0); workspaceToggle.setMinimumHeight(0);
@@ -53,7 +55,15 @@ final class NativeFileHeader extends LinearLayout {
         LayoutParams infoParams = new LayoutParams(ui.dp(22), ui.dp(24)); infoParams.setMarginStart(ui.dp(8)); title.addView(info, infoParams);
         LayoutParams titleParams = new LayoutParams(0, -2, 1); titleParams.setMarginEnd(ui.dp(8)); addView(title, titleParams);
         searchField = new NativeSearchField(ui, ui.t("Search files"), ui.t("Clear file search")); search = searchField.input;
+        presentation.text(search, "text.ui");
         LayoutParams searchParams = new LayoutParams(0, ui.dp(32)); searchParams.setMarginEnd(ui.dp(8)); addView(searchField, searchParams);
+        presentation.paint(searchField, next -> {
+            NativeTypography.TextStyle style = NativeTypography.resolve("text.ui", next.textSize);
+            float size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp, getResources().getDisplayMetrics());
+            int height = Math.max(ui.dp(32), (int) Math.ceil(size * style.lineHeight) + ui.dp(2));
+            if (searchParams.height != height) { searchParams.height = height; searchField.setLayoutParams(searchParams); }
+        });
+        presentation.padding(this, 8, 8);
         web = ui.icon("globe", 18, ui.t("Web panel"), () -> openWeb.run());
         LayoutParams webParams = new LayoutParams(ui.dp(32), ui.dp(32)); webParams.setMarginEnd(ui.dp(2)); addView(web, webParams);
         searchToggle = ui.icon("search", 18, ui.t("Search files"), toggle); addView(searchToggle);

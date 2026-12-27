@@ -23,6 +23,7 @@ final class NativeWikiReader extends Dialog {
     private final LinearLayout detailToolbar;
     private final NativeUi ui;
     private final NativeDocumentPresentation presentation;
+    private final NativeNavigationPresentation shellPresentation;
     private final NativeUi disclosureUi;
     private final NativeFileBrowser.Read read;
     private final NativeFileBrowser.Write write;
@@ -99,7 +100,7 @@ final class NativeWikiReader extends Dialog {
         header.addView(headerButton("refresh", 17, ui.t("Refresh"), () -> load(true)));
         inspectorButton = headerButton("list", 17, ui.t("Contents"), this::toggleInspector); header.addView(inspectorButton);
         header.addView(headerButton("close",17,ui.t("Close"),this::dismiss));
-        shell.addView(header,new LinearLayout.LayoutParams(-1,ui.dp(56))); shell.addView(ui.divider());
+        header.setMinimumHeight(ui.dp(56)); shell.addView(header,new LinearLayout.LayoutParams(-1,-2)); shell.addView(ui.divider());
         detailToolbar = ui.row(); detailToolbar.addView(ui.icon("back", 18, ui.t("Back"), this::back)); shell.addView(detailToolbar);
         notice = ui.text("", 11, ui.muted); notice.setPadding(ui.dp(18), ui.dp(9), ui.dp(18), ui.dp(9)); notice.setBackgroundColor(ui.sidebar); notice.setVisibility(View.GONE); notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); shell.addView(notice);
         scroll = new NativeDocumentScroll(ui.context); scroll.setFillViewport(true);
@@ -112,6 +113,20 @@ final class NativeWikiReader extends Dialog {
         scroll.addOnLayoutChangeListener(updateContents);
         body.addOnLayoutChangeListener(updateContents);
         presentation = new NativeDocumentPresentation(parent, viewport, scroll);
+        shellPresentation = new NativeNavigationPresentation(presentation);
+        LinearLayout titles = (LinearLayout) header.getChildAt(2);
+        shellPresentation.text((TextView) titles.getChildAt(0), "text.label");
+        TextView headerProject = (TextView) titles.getChildAt(2);
+        shellPresentation.text(headerProject, "text.ui");
+        header.onCompactChanged = compact -> presentation.text(headerProject, "text.ui", false);
+        shellPresentation.padding(header, 8, 8); shellPresentation.padding(toolbar, 2, 2);
+        header.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+            if (inspector == null) return;
+            FrameLayout.LayoutParams at = (FrameLayout.LayoutParams) inspector.getLayoutParams();
+            int top = b + ui.dp(1);
+            if (at.topMargin != top) { at.topMargin = top; inspector.setLayoutParams(at); }
+        });
+        shellPresentation.text(notice, "text.meta"); shellPresentation.padding(notice, 9, 9);
         viewport.addView(shell,new FrameLayout.LayoutParams(-1,-1));setContentView(viewport); setCanceledOnTouchOutside(false);
         Window window = getWindow();
         if (window != null) { window.setBackgroundDrawableResource(android.R.color.transparent); window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false); window.setStatusBarColor(ui.surface); window.setNavigationBarColor(ui.surface); window.getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR); }
@@ -198,16 +213,67 @@ final class NativeWikiReader extends Dialog {
         LinearLayout context = ui.row(); context.setPadding(ui.dp(16), ui.dp(12), ui.dp(12), ui.dp(12));
         LinearLayout names = ui.row();
         TextView name = ui.bold(bundle == null ? ui.t("Project Wiki") : bundle.optString("project_name"), 15);
+        shellPresentation.text(name, "text.heading.md"); shellPresentation.padding(context, 12, 12);
         name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END); names.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView serverName = ui.text(server, 11, ui.muted); serverName.setSingleLine(true); serverName.setEllipsize(android.text.TextUtils.TruncateAt.END); serverName.setMaxWidth(ui.dp(120)); serverName.setPadding(ui.dp(8), 0, ui.dp(8), 0); names.addView(serverName);
+        TextView serverName = ui.text(server, 11, ui.muted); shellPresentation.text(serverName, "text.meta"); serverName.setSingleLine(true); serverName.setEllipsize(android.text.TextUtils.TruncateAt.END); serverName.setMaxWidth(ui.dp(120)); serverName.setPadding(ui.dp(8), 0, ui.dp(8), 0); names.addView(serverName);
         context.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         context.addView(ui.icon("close", 18, ui.t("Close"), this::closeNavigation));
         navigation.sheet.addView(context); navigation.sheet.addView(ui.divider());
-        ScrollView list = new ScrollView(ui.context); list.setFillViewport(true);
-        LinearLayout content = ui.column(); content.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(24));
-        documentList(content); list.addView(content); navigation.sheet.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        NativeDocumentScroll list = new NativeDocumentScroll(ui.context); list.setFillViewport(true);
+        LinearLayout content = ui.column(); content.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(24)); shellPresentation.padding(content, 12, 24);
+        documentList(content); list.addView(content); protectNavigationScroll(list); navigation.sheet.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         viewport.addView(navigation, new FrameLayout.LayoutParams(-1, -1)); navigation.show(); navigationButton.setSelected(true);
         shell.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    }
+    private void navigationAnchors(View view, String id, Map<String, View> anchors) {
+        if (!view.isShown()) return;
+        if (view instanceof TextView || view instanceof NativeDisclosureRow) { anchors.put(id, view); return; }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) navigationAnchors(group.getChildAt(i), id + ":" + i, anchors);
+        }
+    }
+    /** 导航抽屉的排版只保护自己的逻辑行，不校正被遮住的正文。 */
+    private void protectNavigationScroll(NativeDocumentScroll list) {
+        class Protection implements View.OnAttachStateChangeListener, android.view.ViewTreeObserver.OnPreDrawListener {
+            final Map<String, View> anchors = new LinkedHashMap<>();
+            NativeTypographyProtection.Reading reading;
+            NativeTypographyProtection.Reading.Anchor pending;
+            android.view.ViewTreeObserver observer;
+            boolean laidOut;
+            void prepare() {
+                if (!laidOut || reading == null) return;
+                NativeTypographyRuntime runtime = presentation.runtime;
+                if (pending == null) {
+                    anchors.clear(); navigationAnchors(list, "navigation", anchors);
+                    pending = reading.capture(runtime.revision(), runtime.layoutRevision());
+                } else pending = new NativeTypographyProtection.Reading.Anchor(runtime.revision(), runtime.layoutRevision(),
+                        pending.movement, pending.id, pending.offset, pending.following);
+            }
+            public void onViewAttachedToWindow(View view) {
+                reading = new NativeTypographyProtection.Reading(list, anchors, 0);
+                list.userMoved = () -> { pending = null; reading.userMoved(); };
+                presentation.typography.protectReflow(list, this::prepare);
+                observer = list.getViewTreeObserver(); observer.addOnPreDrawListener(this);
+            }
+            public void onViewDetachedFromWindow(View view) {
+                presentation.typography.unprotectReflow(list); list.userMoved = () -> {};
+                if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(this);
+                if (reading != null) reading.close(); reading = null; pending = null; laidOut = false; anchors.clear();
+            }
+            public boolean onPreDraw() {
+                if (!list.isLayoutRequested() && !viewport.isLayoutRequested()) {
+                    laidOut = true;
+                    if (pending != null) {
+                        reading.restore(pending, presentation.runtime.revision(), presentation.runtime.layoutRevision()); pending = null;
+                    }
+                }
+                return true;
+            }
+        }
+        Protection protection = new Protection(); list.addOnAttachStateChangeListener(protection);
+        if (list.isAttachedToWindow()) protection.onViewAttachedToWindow(list);
+        shellPresentation.paint(list, next -> { if (next.typographyChanged || next.layoutChanged) protection.prepare(); });
     }
     private void closeNavigation() {
         if (navigation == null) return;
@@ -223,7 +289,7 @@ final class NativeWikiReader extends Dialog {
         inspector = new NativeDrawer(ui, true, this::closeInspector);
         inspector.limitSheetWidth(ui.dp(260));inspector.setBackgroundColor(0x33000000);inspector.setOnClickListener(view->closeInspector());
         inspector.sheet.setBackgroundColor(ui.surface);
-        ScrollView list = new ScrollView(ui.context); list.setFillViewport(true);
+        NativeDocumentScroll list = new NativeDocumentScroll(ui.context); list.setFillViewport(true);
         list.setForeground(new android.graphics.drawable.Drawable() {
             final android.graphics.Paint paint=new android.graphics.Paint();
             @Override public void draw(android.graphics.Canvas canvas){paint.setColor(ui.line);canvas.drawRect(0,0,ui.dp(1),getBounds().height(),paint);}
@@ -231,7 +297,7 @@ final class NativeWikiReader extends Dialog {
             @Override public void setColorFilter(android.graphics.ColorFilter filter){paint.setColorFilter(filter);}
             @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
         });
-        LinearLayout content = ui.column(); contents(content); list.addView(content); inspector.sheet.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout content = ui.column(); contents(content); list.addView(content); protectNavigationScroll(list); inspector.sheet.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         FrameLayout.LayoutParams at=new FrameLayout.LayoutParams(-1,-1);at.topMargin=header.getBottom()+ui.dp(1);
         viewport.addView(inspector, at); inspector.show(); inspectorButton.setSelected(true);
         scroll.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -428,7 +494,7 @@ final class NativeWikiReader extends Dialog {
     }
     private void renderDocument(String anchor, int renderedView) {
         JSONObject document = documents.get(path); if (document == null) return;
-        TextView meta = ui.text(path, 10, ui.muted); body.addView(meta, 0); body.addView(ui.space(18), 1);
+        TextView meta = ui.text(path, 10, ui.muted); shellPresentation.text(meta, "text.meta"); body.addView(meta, 0); body.addView(ui.space(18), 1);
         String source = NativeWikiModel.evidence(document.optString("content"));
         if (documentMarkdown == null) documentMarkdown = NativeMarkdown.document(presentation.ui, source, documentContext, this::openLink);
         else NativeMarkdown.bind(documentMarkdown, source, documentContext);
@@ -437,7 +503,7 @@ final class NativeWikiReader extends Dialog {
         headings.clear(); collectHeadings(markdown); headingPath=path; headingContent=document.optString("content");
         body.addView(ui.space(24)); body.addView(ui.divider());
         JSONObject state = bundle.optJSONObject("state");
-        if (state != null) paragraph(ui.t("Source baseline") + " · " + state.optString("source_sha") + (state.optBoolean("source_dirty") ? " · " + ui.t("Working changes included") : ""));
+        if (state != null) navigationMeta(ui.t("Source baseline") + " · " + state.optString("source_sha") + (state.optBoolean("source_dirty") ? " · " + ui.t("Working changes included") : ""));
         View target = anchor.isEmpty() ? null : findHeading(anchor);
         restoreReadingPosition(markdown, target, renderedView);
     }
@@ -462,7 +528,7 @@ final class NativeWikiReader extends Dialog {
     private void documentList(LinearLayout parent) {
         LinearLayout searchRow = ui.row(); searchRow.setPadding(ui.dp(10), 0, ui.dp(4), 0); searchRow.setBackground(ui.shape(ui.surface, 7, ui.line)); parent.addView(searchRow, new LinearLayout.LayoutParams(-1, -2));
         searchRow.addView(ui.decorativeIcon("search", 14));
-        EditText search = new EditText(ui.context); search.setSingleLine(true); search.setTextSize(13); search.setBackground(null); search.setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(10)); search.setTextColor(ui.text); search.setHintTextColor(ui.muted); search.setHint(ui.t("Search documents")); search.setContentDescription(ui.t("Search documents")); search.setText(query); searchRow.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
+        EditText search = new EditText(ui.context); search.setSingleLine(true); search.setTextSize(13); search.setBackground(null); search.setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(10)); search.setTextColor(ui.text); search.setHintTextColor(ui.muted); search.setHint(ui.t("Search documents")); search.setContentDescription(ui.t("Search documents")); search.setText(query); shellPresentation.target(search); shellPresentation.text(search, "text.ui"); shellPresentation.padding(search, 10, 10); searchRow.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
         NativeUi.IconButton clear = ui.icon("close", 12, ui.t("Clear search"), () -> search.setText("")); clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE); searchRow.addView(clear);
         LinearLayout list = ui.column(); parent.addView(list);
         Runnable filter = () -> {
@@ -485,13 +551,15 @@ final class NativeWikiReader extends Dialog {
                     for (JSONObject d : group.getValue()) {
                         boolean selected = d.optString("path").equals(path);
                         Button entry = ui.quietButton(d.optString("title"), () -> open(d.optString("path")));
-                        entry.setGravity(Gravity.CENTER_VERTICAL | Gravity.START); ui.setButtonIcon(entry, "file-text", 14, false); entry.setSelected(selected); entry.setTextColor(selected ? ui.primary : ui.text);
+                        entry.setGravity(Gravity.CENTER_VERTICAL | Gravity.START); ui.setButtonIcon(entry, "file-text", 14, false); entry.setSelected(selected); shellPresentation.target(entry); shellPresentation.selectedText(entry, "text.ui", false);
                         entry.setBackground(ui.states(selected ? ui.selected : 0x00000000, 7, 0, ui.controlActive, 0x00000000));
-                        content.addView(entry, new LinearLayout.LayoutParams(-1,-2));
+                        content.addView(entry, new LinearLayout.LayoutParams(-1,-2)); shellPresentation.padding(entry, 8, 8);
                     }
                 });
             }
-            if (!query.isEmpty() && list.getChildCount() == 0) list.addView(ui.text(ui.t("No matching documents"), 12, ui.muted));
+            if (!query.isEmpty() && list.getChildCount() == 0) {
+                TextView empty = ui.text(ui.t("No matching documents"), 12, ui.muted); shellPresentation.text(empty, "text.secondary"); list.addView(empty);
+            }
         };
         refreshNavigation = filter;
         search.addTextChangedListener(new android.text.TextWatcher() { public void beforeTextChanged(CharSequence s,int start,int count,int after){} public void onTextChanged(CharSequence s,int start,int before,int count){query = s.toString();clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);collapsedSearchGroups.clear();filter.run();} public void afterTextChanged(android.text.Editable text){} }); filter.run();
@@ -576,7 +644,73 @@ final class NativeWikiReader extends Dialog {
         // Headings come from actual rendered Markdown views, including setext.
         if (!headingPath.equals(path) || !headingContent.equals(d.optString("content"))) { LinearLayout markdown=NativeMarkdown.view(ui, NativeWikiModel.evidence(d.optString("content")), false, this::openLink); headings.clear(); collectHeadings(markdown); headingPath=path; headingContent=d.optString("content"); }
         contentsView = new NativeWikiInspector(ui, d, bundle, headings, inspectorState, this::openContentsHeading, this::open, this::source);
+        bindInspector(contentsView);
         parent.addView(contentsView, new LinearLayout.LayoutParams(-1, -2));
+    }
+    /** Inspector 的固定外壳结构显式绑定；只观察已由原组件展开的辅助内容，不提前 populate。 */
+    private void bindInspector(NativeWikiInspector inspector) {
+        shellPresentation.padding(inspector, 27, 20);
+        LinearLayout heading = (LinearLayout) inspector.getChildAt(0);
+        shellPresentation.text((TextView) heading.getChildAt(1), "text.label"); shellPresentation.padding(heading, 0, 12);
+        LinearLayout toc = (LinearLayout) inspector.getChildAt(1);
+        for (int i = 0; i < toc.getChildCount(); i++) {
+            TextView entry = (TextView) toc.getChildAt(i);
+            if (entry.isClickable()) shellPresentation.selectedText(entry, "text.ui", true);
+            else shellPresentation.text(entry, "text.secondary");
+            entry.setMinimumHeight(ui.dp(27)); shellPresentation.padding(entry, 5, 5);
+        }
+        shellPresentation.margins(toc, 0, 27);
+        for (int i = 2; i < inspector.getChildCount(); i++) {
+            View child = inspector.getChildAt(i);
+            if (child instanceof TextView) {
+                shellPresentation.text((TextView) child, "text.meta"); shellPresentation.padding(child, 5, 0);
+            } else if (child instanceof LinearLayout) {
+                LinearLayout row = (LinearLayout) child;
+                if (row.getChildAt(0) instanceof LinearLayout && row.getChildAt(0).getTag() != null) {
+                    LinearLayout toggle = (LinearLayout) row.getChildAt(0), content = (LinearLayout) row.getChildAt(1);
+                    shellPresentation.text((TextView) toggle.getChildAt(1), "text.label");
+                    shellPresentation.text((TextView) toggle.getChildAt(2), "text.meta"); shellPresentation.padding(toggle, 4, 4);
+                    shellPresentation.margins(content, 10, 0);
+                    Consumer<NativeAppearanceSnapshot> gap = next -> {
+                        LinearLayout.LayoutParams at = (LinearLayout.LayoutParams) row.getLayoutParams();
+                        int bottom = shellPresentation.spacing(next, toggle.isSelected() ? 27 : 12);
+                        if (at.bottomMargin != bottom) { at.bottomMargin = bottom; row.setLayoutParams(at); }
+                    };
+                    shellPresentation.paint(row, gap);
+                    boolean evidence = "wiki:Source evidence".equals(toggle.getTag());
+                    content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> bindInspectorContent(content, evidence));
+                    row.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> gap.accept(presentation.snapshot()));
+                    bindInspectorContent(content, evidence);
+                } else if (row.getChildCount() > 1 && row.getChildAt(1) instanceof TextView) {
+                    shellPresentation.text((TextView) row.getChildAt(1), "text.meta"); shellPresentation.padding(row, 16, 0);
+                }
+            }
+        }
+    }
+    private void bindInspectorContent(LinearLayout content, boolean evidence) {
+        if (evidence) {
+            if (content.getChildCount() == 0) return;
+            LinearLayout entries = (LinearLayout) ((ScrollView) content.getChildAt(0)).getChildAt(0);
+            for (int i = 0; i < entries.getChildCount(); i++) {
+                LinearLayout entry = (LinearLayout) entries.getChildAt(i);
+                shellPresentation.text((TextView) entry.getChildAt(0), "text.meta"); shellPresentation.padding(entry, 4, 4);
+            }
+        } else for (int i = 0; i < content.getChildCount(); i++) {
+            View child = content.getChildAt(i);
+            if (child instanceof TextView) shellPresentation.text((TextView) child, "text.secondary");
+            else if (child instanceof LinearLayout) {
+                LinearLayout item = (LinearLayout) child;
+                LinearLayout link = (LinearLayout) item.getChildAt(0);
+                shellPresentation.text((TextView) link.getChildAt(0), "text.ui");
+                shellPresentation.text((TextView) item.getChildAt(1), "text.secondary");
+                shellPresentation.padding(item, i == 0 ? 0 : 10, 10);
+            }
+        }
+    }
+    private void navigationMeta(String value) {
+        TextView view = ui.text(value, 12, ui.muted); shellPresentation.text(view, "text.meta");
+        view.setPadding(0, ui.dp(4), 0, ui.dp(9)); shellPresentation.padding(view, 4, 9);
+        view.setTextIsSelectable(true); body.addView(view);
     }
     private void disclosure(String label, String symbol, int count, boolean expanded, Consumer<Boolean> remember, Consumer<LinearLayout> populate) {
         disclosure(body, label, symbol, count, expanded, remember, populate);
@@ -593,7 +727,16 @@ final class NativeWikiReader extends Dialog {
             if(next&&content.getChildCount()==0)populate.accept(content);
             content.setVisibility(next?View.VISIBLE:View.GONE);
         });
-        parent.addView(toggle,new LinearLayout.LayoutParams(-1,ui.dp(44)));
+        boolean directory = parent != body;
+        if (directory) {
+            shellPresentation.disclosureLabel(toggle.label); toggle.label.setMinimumHeight(ui.dp(36));
+            for (int i = 0; i < toggle.getChildCount(); i++) {
+                View child = toggle.getChildAt(i);
+                if (child instanceof TextView && child != toggle.label) shellPresentation.text((TextView) child, "text.meta");
+            }
+            shellPresentation.padding(content, 6, 14);
+        }
+        parent.addView(toggle,new LinearLayout.LayoutParams(-1,directory ? -2 : ui.dp(44)));
         parent.addView(content,new LinearLayout.LayoutParams(-1,-2));
         if(expanded)populate.accept(content);
     }

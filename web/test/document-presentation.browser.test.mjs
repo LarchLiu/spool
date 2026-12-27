@@ -720,3 +720,198 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+test(
+  "P3 导航：正式侧栏角色、密度与阅读锚点局部更新保留折叠和选择",
+  { skip: !chrome, timeout: 90000 },
+  async (t) => {
+    const { page, errors } = await start(t);
+    await surface(page, "sidebar");
+    const project = page.locator(
+      '[data-anchor-id="project:project-0"] .project-toggle',
+    );
+    await project.click();
+    assert.equal(await project.getAttribute("aria-expanded"), "false");
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 600 });
+      for (const [mode, ui, label, meta] of [
+        ["small", 13, 12, 11],
+        ["normal", 14, 13, 12],
+        ["large", 16, 15, 13],
+      ]) {
+        await update(page, mode, "reading", {
+          reading_font: "serif",
+          reading_spacing: "relaxed",
+        });
+        const m = await page.evaluate(() => {
+          const read = (selector) => {
+            const element = document.querySelector(selector),
+              style = getComputedStyle(element);
+            return {
+              size: parseFloat(style.fontSize),
+              line: parseFloat(style.lineHeight),
+              weight: style.fontWeight,
+              family: style.fontFamily,
+              height: element.getBoundingClientRect().height,
+            };
+          };
+          const ids = [
+            ...document.querySelectorAll(".sidebar [data-anchor-id]"),
+          ].map((node) => node.dataset.anchorId);
+          return {
+            root: getComputedStyle(document.documentElement).fontSize,
+            project: read(".sidebar .project-toggle"),
+            section: read(".sidebar .nav-section h2"),
+            name: read(".sidebar .side-foot > div"),
+            meta: read(".sidebar .side-foot small"),
+            unique: new Set(ids).size === ids.length,
+            overflow: document.documentElement.scrollWidth > innerWidth + 1,
+          };
+        });
+        assert.equal(m.root, "16px");
+        for (const field of [m.project, m.name]) {
+          assert.equal(field.size, ui);
+          assert.equal(field.line, ui * 1.5);
+          assert.equal(field.family.includes("ui-serif"), false);
+        }
+        assert.equal(m.section.size, label);
+        assert.equal(m.section.weight, "500");
+        assert.equal(m.meta.size, meta);
+        assert.ok(m.project.height >= 31);
+        assert.equal(m.unique, true);
+        assert.equal(m.overflow, false);
+        assert.equal(await project.getAttribute("aria-expanded"), "false");
+        assert.equal(
+          await page
+            .locator('.sidebar .nav-chat-open[aria-current="page"]')
+            .count(),
+          2,
+        );
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 400 });
+    await update(page, "normal", "layout", { density: "normal" });
+    await page.evaluate(() => {
+      const scroller = document.querySelector(".sidebar-scroll"),
+        row = document.querySelector('[data-anchor-id="project:project-0"]');
+      scroller.scrollTop +=
+        row.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top +
+        8;
+      window.navigationBefore = {
+        scroller,
+        row,
+        offset:
+          row.getBoundingClientRect().top -
+          scroller.getBoundingClientRect().top,
+        root: document.querySelector(".sidebar"),
+      };
+    });
+    await update(page, "large", "layout", { density: "comfortable" });
+    const retained = await page.evaluate(() => {
+      const b = window.navigationBefore;
+      return {
+        root: b.root === document.querySelector(".sidebar"),
+        row:
+          b.row ===
+          document.querySelector('[data-anchor-id="project:project-0"]'),
+        delta:
+          b.row.getBoundingClientRect().top -
+          b.scroller.getBoundingClientRect().top -
+          b.offset,
+      };
+    });
+    assert.equal(retained.root, true);
+    assert.equal(retained.row, true);
+    assert.ok(Math.abs(retained.delta) < 2, JSON.stringify(retained));
+    await update(page, "small", "layout", { density: "compact" });
+    await page.evaluate(() => {
+      const scroller = document.querySelector(".sidebar-scroll");
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    await update(page, "large", "layout", { density: "comfortable" });
+    const bottom = await page.locator(".sidebar-scroll").evaluate((node) =>
+      node.scrollHeight - node.clientHeight - node.scrollTop,
+    );
+    assert.ok(bottom < 2, `Sidebar lost bottom following by ${bottom}px`);
+    await page.evaluate(async () => {
+      const f = window.spoolDocumentPresentation;
+      await f.appearance.update("accessibility", { motion: "reduce" });
+      f.setUI({ theme: "dark", language: "ja" });
+    });
+    await frames(page);
+    assert.equal(
+      await page
+        .locator('[data-anchor-id="project:project-0"] .project-toggle')
+        .getAttribute("aria-expanded"),
+      "false",
+    );
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "P3 导航：Wiki 搜索和目录外壳消费界面角色，原输入及折叠状态不重置",
+  { skip: !chrome, timeout: 90000 },
+  async (t) => {
+    const { page, errors } = await start(t);
+    const search = page.getByRole("textbox", { name: "Search documents" });
+    await search.fill("index");
+    await page.locator(".wiki-document-list summary").first().click();
+    await search.focus();
+    await page.evaluate(() => {
+      const input = document.querySelector(".wiki-search input");
+      input.setSelectionRange(1, 4);
+      window.navigationBefore = {
+        input,
+        root: document.querySelector(".wiki-shell"),
+        reads: window.spoolDocumentPresentation.requests.length,
+      };
+    });
+    for (const [mode, ui, label, meta, heading] of [
+      ["small", 13, 12, 11, 16],
+      ["normal", 14, 13, 12, 18],
+      ["large", 16, 15, 13, 21],
+    ]) {
+      await update(page, mode, "layout", { density: "comfortable" });
+      const m = await page.evaluate(() => {
+        const size = (selector) =>
+            parseFloat(
+              getComputedStyle(document.querySelector(selector)).fontSize,
+            ),
+          b = window.navigationBefore,
+          input = document.querySelector(".wiki-search input");
+        return {
+          input: input === b.input,
+          root: b.root === document.querySelector(".wiki-shell"),
+          focused: document.activeElement === input,
+          value: input.value,
+          start: input.selectionStart,
+          end: input.selectionEnd,
+          search: size(".wiki-search input"),
+          mode: size(".wiki-mode button"),
+          section: size(".wiki-document-list h2"),
+          meta: size(".wiki-navigation-footer"),
+          heading: size(".wiki-context h1"),
+          collapsed: !document.querySelector(".wiki-document-list details")
+            .open,
+          reads: window.spoolDocumentPresentation.requests.length - b.reads,
+        };
+      });
+      assert.equal(m.input, true);
+      assert.equal(m.root, true);
+      assert.equal(m.focused, true);
+      assert.equal(m.value, "index");
+      assert.equal(m.start, 1);
+      assert.equal(m.end, 4);
+      assert.equal(m.search, ui);
+      assert.equal(m.mode, ui);
+      assert.equal(m.section, label);
+      assert.equal(m.meta, meta);
+      assert.equal(m.heading, heading);
+      assert.equal(m.collapsed, true);
+      assert.equal(m.reads, 0);
+    }
+    assert.deepEqual(errors, []);
+  },
+);
