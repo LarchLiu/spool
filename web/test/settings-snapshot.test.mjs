@@ -164,6 +164,7 @@ test("page dependencies distinguish presence, membership, settings and appearanc
       ["Service", "Network"],
     ],
     [(next) => (next.preferences.theme = "dark"), ["Appearance"]],
+    [(next) => (next.personalization_smoke = true), ["Appearance"]],
     [(next) => (next.open_at_login = true), ["Appearance"]],
     [(next) => (next.open_at_login_loading = true), ["Appearance"]],
     [(next) => (next.notifications_enabled = false), ["Appearance"]],

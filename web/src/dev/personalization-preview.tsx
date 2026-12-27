@@ -6,7 +6,11 @@ import { themeLibrary } from "../theme-library-runtime";
 import { usePresentation } from "../use-presentation";
 import { PersonalizationSettingsPanel } from "../personalization-settings-panel";
 import { CustomSelect } from "../custom-select";
-import { languages, type UIPreferences } from "../preferences";
+import {
+  languages,
+  parsePreferences,
+  type UIPreferences,
+} from "../preferences";
 import {
   ChatComposer,
   ChatComposerControls,
@@ -21,11 +25,18 @@ import "./personalization-preview.css";
 
 if (!import.meta.env.DEV) throw new Error("个性化预览不能在生产环境运行。");
 
-function PersonalizationPreview() {
-  const [ui, setUI] = useState<UIPreferences>({
-    theme: "light",
-    language: "zh-CN",
+const verifyUIKey = "spool.p5-verify.ui";
+function PersonalizationPreview({ persistUI }: { persistUI: boolean }) {
+  const [ui, setUI] = useState<UIPreferences>(() => {
+    const saved = persistUI ? localStorage.getItem(verifyUIKey) : null;
+    return saved
+      ? parsePreferences(saved)
+      : { theme: "light", language: "zh-CN" };
   });
+  useEffect(() => {
+    // 仅安装态测试入口启用；调用者必须使用自有临时浏览器 profile。
+    if (persistUI) localStorage.setItem(verifyUIKey, JSON.stringify(ui));
+  }, [persistUI, ui]);
   const { t, locale } = usePresentation(ui);
   const [draft, setDraft] = useState("");
   const sample = fixtures.samples[locale];
@@ -52,9 +63,11 @@ function PersonalizationPreview() {
       <header>
         <h1>{t("Personalization preview")}</h1>
         <p>
-          {t(
-            "This isolated preview does not read or write your saved preferences.",
-          )}
+          {persistUI
+            ? "PWA verification — synthetic data in a disposable browser profile only."
+            : t(
+                "This isolated preview does not read or write your saved preferences.",
+              )}
         </p>
       </header>
       <section className="personalization-preview-settings">
@@ -140,4 +153,7 @@ function PersonalizationPreview() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<PersonalizationPreview />);
+const persistUI = document.documentElement.dataset.p5Pwa === "true";
+createRoot(document.getElementById("root")!).render(
+  <PersonalizationPreview persistUI={persistUI} />,
+);

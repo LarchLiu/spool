@@ -13,9 +13,16 @@ import (
 )
 
 func (p *panel) desktopServerSession(server desktopServer) *mygo.Session {
+	// smoke 必须先于本地账号和旧系统的默认会话分支，避免读取真实 WebKit 数据。
+	if p.sessionsEphemeral && server.ID == localDesktopServer {
+		if p.smokeSession == nil {
+			p.smokeSession = mygo.NewEphemeralSession()
+		}
+		return p.smokeSession
+	}
 	// Keep the local account and its notifications in the existing store. Before
 	// macOS 14 named stores do not persist, so retain the gateway isolation there.
-	if server.ID == localDesktopServer || !persistentDesktopSessions() {
+	if !p.sessionsEphemeral && (server.ID == localDesktopServer || !persistentDesktopSessions()) {
 		return mygo.DefaultSession()
 	}
 	// Scope native data to the profile directory too: smoke runs and alternate
@@ -113,6 +120,11 @@ func migrateDesktopSession(ctx context.Context, legacy, destination desktopCooki
 }
 
 func (p *panel) prepareDesktopChatSession(id string, chat *desktopServerChat) {
+	if p.sessionsEphemeral {
+		// 临时会话没有旧账号可迁移，任何调用路径都不得读取全局 cookie。
+		chat.sessionReady = true
+		return
+	}
 	if chat.sessionPreparing {
 		return
 	}

@@ -6,6 +6,7 @@ import { chromium } from "playwright";
 import { createTestViteServer } from "./vite-fixture.mjs";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
 import { readDesktopPreload } from "./desktop-preload-fixture.mjs";
+import { resolveTypography } from "../src/generated/typography.ts";
 
 const chrome = process.env.CHROME_BIN;
 const frames = (page) =>
@@ -378,21 +379,19 @@ test(
     );
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 1800 });
-      for (const [mode, size] of [
-        ["small", 14],
-        ["normal", 15],
-        ["large", 18],
-      ]) {
+      for (const mode of ["small", "normal", "large"]) {
         await page.getByLabel("实验字号", { exact: true }).selectOption(mode);
         await frames(page);
-        const expected = `${width === 320 ? Math.max(16, size) : size}px`;
+        // 正式 Desktop 设置控件使用 text.ui；IUI 编辑框独立使用 text.input 与窄屏下限。
+        const settingsExpected = `${resolveTypography("text.ui", mode).fontSize}px`;
+        const inputExpected = `${resolveTypography("text.input", mode, { narrowEditor: width <= 720 }).fontSize}px`;
         assert.equal(
           await page
             .locator('[data-typography="settings"] .settings-row-control input')
             .first()
             .evaluate((el) => getComputedStyle(el).fontSize),
-          expected,
-          `设置编辑框 ${width}/${mode} 使用 text.input`,
+          settingsExpected,
+          `设置编辑框 ${width}/${mode} 使用 text.ui`,
         );
         await page.locator('[data-typography="iui"]').scrollIntoViewIfNeeded();
         const iuiInput = page
@@ -401,8 +400,8 @@ test(
         await iuiInput.waitFor();
         assert.equal(
           await iuiInput.evaluate((el) => getComputedStyle(el).fontSize),
-          expected,
-          `IUI 编辑框 ${width}/${mode} 使用相同角色和窄屏输入下限`,
+          inputExpected,
+          `IUI 编辑框 ${width}/${mode} 使用 text.input 和窄屏输入下限`,
         );
       }
     }

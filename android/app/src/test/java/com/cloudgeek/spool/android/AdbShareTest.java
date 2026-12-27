@@ -73,6 +73,43 @@ public class AdbShareTest {
         assertEquals("127.0.0.1:20000", h.share.serial);
     }
 
+    @Test public void stoppingAnOnlineShareDoesNotScheduleAutomaticReconnection() {
+        Host h = new Host();
+        h.share.start(10000);
+        Wire wire = h.shares.get(0);
+        wire.event("ready", "127.0.0.1:20000");
+        wire.event("state", "online");
+        h.share.stop();
+        assertTrue(wire.closed);
+        assertEquals(IDLE, h.share.phase);
+        assertEquals("", h.share.serial);
+        assertNull(h.retry);
+        wire.event("closed", "network");
+        wire.event("state", "online");
+        assertEquals(IDLE, h.share.phase);
+        assertNull(h.retry);
+        assertEquals(1, h.shares.size());
+    }
+
+    @Test public void stoppingWhileAvailabilityIsPendingPreventsTheLateResultFromReconnecting() {
+        Host h = new Host();
+        h.share.start(10000);
+        Wire wire = h.shares.get(0);
+        wire.event("state", "online");
+        wire.event("closed", "network");
+        assertEquals(WAITING, h.share.phase);
+        h.retry.run();
+        Consumer<String> pending = h.availability;
+        assertNotNull(pending);
+        h.share.stop();
+        pending.accept("");
+        assertTrue(wire.closed);
+        assertEquals(IDLE, h.share.phase);
+        assertNull(h.retry);
+        assertNull(h.discovery);
+        assertEquals(1, h.shares.size());
+    }
+
     @Test public void initialDiscoveryCanWaitForQrScanningWithoutEndingTheShare() {
         Host h = new Host(); h.share.start(0); h.share.qrPending(true); h.found(0);
         assertEquals(UNPAIRED, h.share.phase); assertTrue(h.share.active()); assertTrue(h.share.canPair());

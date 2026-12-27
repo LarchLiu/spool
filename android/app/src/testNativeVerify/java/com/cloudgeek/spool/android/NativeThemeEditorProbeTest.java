@@ -22,10 +22,11 @@ import org.robolectric.annotation.LooperMode;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class NativeThemeEditorProbeTest {
     private ActivityController<NativeThemeEditorProbeActivity> scene(String locale, String size) { return scene(locale, size, false); }
-    private ActivityController<NativeThemeEditorProbeActivity> scene(String locale, String size, boolean manual) {
+    private ActivityController<NativeThemeEditorProbeActivity> scene(String locale, String size, boolean manual) { return scene(locale, size, manual, false); }
+    private ActivityController<NativeThemeEditorProbeActivity> scene(String locale, String size, boolean manual, boolean persistent) {
         RuntimeEnvironment.setQualifiers("w411dp-h900dp-mdpi");
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), NativeThemeEditorProbeActivity.class)
-                .putExtra("locale", locale).putExtra("text_size", size).putExtra("manual", manual);
+                .putExtra("locale", locale).putExtra("text_size", size).putExtra("manual", manual).putExtra("persistent", persistent);
         var controller = Robolectric.buildActivity(NativeThemeEditorProbeActivity.class, intent).setup();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         return controller;
@@ -35,6 +36,24 @@ public class NativeThemeEditorProbeTest {
         String line = output.toString().trim();
         assertTrue(line.startsWith(NativeThemeEditorProbeActivity.MARKER));
         return new JSONObject(line.substring(NativeThemeEditorProbeActivity.MARKER.length()));
+    }
+    @Test public void explicitPersistentSceneRestoresSavedColorsAndLibraryAcrossActivityInstances() throws Exception {
+        String palette, themeId;
+        try (var controller = scene("en", "normal", false, true)) {
+            var activity = controller.get();
+            assertEquals("package-private", activity.snapshot().getString("storageMode"));
+            activity.command("color"); activity.command("save"); activity.command("apply");
+            var state = activity.snapshot();
+            assertTrue(state.isNull("writes")); assertTrue(state.isNull("libraryWrites"));
+            assertEquals("custom", state.getString("themeStyle")); assertEquals(1, state.getInt("themes"));
+            palette = state.getJSONObject("palette").toString(); themeId = state.getJSONArray("themeIds").getString(0);
+        }
+        try (var controller = scene("en", "normal", false, true)) {
+            var state = controller.get().snapshot();
+            assertEquals(palette, state.getJSONObject("palette").toString());
+            assertEquals(themeId, state.getJSONArray("themeIds").getString(0));
+            assertTrue(state.getBoolean("showing")); assertFalse(state.getBoolean("formalGate"));
+        }
     }
     @Test public void missingOrUnsupportedLocaleFallsBackWithoutCrashing() throws Exception {
         for (String locale : new String[] {null, "fr"}) try (var controller = scene(locale, "normal")) {

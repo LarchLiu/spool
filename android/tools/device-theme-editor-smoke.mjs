@@ -104,6 +104,111 @@ export function checkContinuousColor(before, after) {
   );
 }
 
+const disconnected = (error) =>
+  /(?:error:\s*closed|device offline|device ['"][^'"\r\n]+['"] not found|no devices\/emulators found)/i.test(
+    error.message,
+  );
+
+// 系统配置变化期间 ADB 可能短暂离线；只等待原设备，不重启 server 或重新连接其他设备。
+export function fontScaleDeviceIO({ read, write, waitForDevice }) {
+  const readStable = () => {
+    try {
+      return read();
+    } catch (error) {
+      if (!disconnected(error)) throw error;
+      waitForDevice();
+      return read();
+    }
+  };
+  return {
+    read: readStable,
+    write(value) {
+      try {
+        write(value);
+      } catch (error) {
+        if (!disconnected(error)) throw error;
+        waitForDevice();
+        const actual = readStable().trim();
+        // 写入可能已经生效；只核实结果，不因响应丢失重复写系统配置。
+        if (
+          actual !== value &&
+          (actual === "null" ||
+            value === "null" ||
+            Number(actual) !== Number(value))
+        )
+          throw error;
+      }
+    },
+  };
+}
+
+// 仅在已确认本轮安装后调用；断连只等待一次，再核实包是否仍在，避免重复卸载。
+export function removeOwnedDevicePackage({
+  present,
+  stop,
+  remove,
+  waitForDevice,
+}) {
+  let waited = false;
+  for (;;) {
+    try {
+      if (!present()) return true;
+      stop();
+      remove();
+      expect(!present(), "本轮自有验证包未确认清理，请检查");
+      return true;
+    } catch (error) {
+      if (waited || !disconnected(error)) throw error;
+      waited = true;
+      waitForDevice();
+    }
+  }
+}
+
+// 系统缩放仅在显式授权的测试中临时调整；外部变更不能被清理逻辑覆盖。
+export function fontScaleLease(read, write, requested) {
+  expect(
+    /^(?:1(?:\.\d+)?|2(?:\.0+)?)$/.test(requested),
+    "测试字体缩放必须在 1.0–2.0 之间",
+  );
+  const original = read().trim();
+  expect(
+    original === "null" ||
+      (Number.isFinite(Number(original)) && Number(original) > 0),
+    "无法读取原系统字体缩放",
+  );
+  const same = (a, b) =>
+    a === b || (a !== "null" && b !== "null" && Number(a) === Number(b));
+  const state = { original, requested, restored: false };
+  let attempted = false;
+  return {
+    state,
+    apply() {
+      expect(!attempted, "系统字体缩放不能重复接管");
+      expect(same(read().trim(), original), "系统字体缩放已被外部修改，未接管");
+      attempted = true;
+      write(requested);
+      expect(same(read().trim(), requested), "系统字体缩放未达到请求值");
+    },
+    restore() {
+      if (!attempted) {
+        state.restored = true;
+        return;
+      }
+      const current = read().trim();
+      if (!same(current, original)) {
+        expect(
+          same(current, requested),
+          "系统字体缩放在测试期间被外部修改，未覆盖；请人工核对",
+        );
+        write(original);
+      }
+      expect(same(read().trim(), original), "原系统字体缩放尚未恢复");
+      state.restored = true;
+    },
+  };
+}
+
 export function stableEditorLayout(predicate = (data) => data.ready) {
   let previous,
     frames = 0;
@@ -189,7 +294,12 @@ export async function waitForEditor(
 
 async function runDevice() {
   const { values: args } = cli(
-    { serial: { type: "string" }, manual: { type: "boolean", default: false } },
+    {
+      serial: { type: "string" },
+      manual: { type: "boolean", default: false },
+      lifecycle: { type: "boolean", default: false },
+      "font-scale": { type: "string" },
+    },
     { required: ["serial"] },
   );
   expect(/^[A-Za-z0-9_.:-]+$/.test(args.serial), "ADB serial 无效");
@@ -208,7 +318,20 @@ async function runDeviceOwned(args, release) {
   const pkg = "com.cloudgeek.spool.android.nativeverify";
   const activity =
     pkg + "/com.cloudgeek.spool.android.NativeThemeEditorProbeActivity";
-  const output = join(ROOT, "build/artifacts/p5-device-preview");
+  const requestedFontScale = args["font-scale"];
+  expect(
+    !args.lifecycle || (!args.manual && !requestedFontScale),
+    "生命周期测试不与手动输入或系统缩放组合",
+  );
+  const output = join(
+    ROOT,
+    "build/artifacts",
+    args.lifecycle
+      ? "p5-device-lifecycle"
+      : requestedFontScale
+        ? "p5-device-system-font"
+        : "p5-device-preview",
+  );
   const summaryPath = join(
     output,
     args.manual ? "manual-summary.json" : "summary.json",
@@ -262,12 +385,56 @@ async function runDeviceOwned(args, release) {
     lastStep = "install",
     ownedPid = "",
     lastData;
+  const scaleIO = requestedFontScale
+    ? fontScaleDeviceIO({
+        read: () => shell("settings", "get", "system", "font_scale"),
+        write: (value) =>
+          value === "null"
+            ? shell("settings", "delete", "system", "font_scale")
+            : shell("settings", "put", "system", "font_scale", value),
+        waitForDevice: () => {
+          console.log(
+            "字体配置期间 ADB 暂时断开；最多等待原设备 45 秒，不重启 ADB server。",
+          );
+          adb(["wait-for-device"], { timeout: 45000 });
+        },
+      })
+    : undefined;
+  const scale = scaleIO
+    ? fontScaleLease(scaleIO.read, scaleIO.write, requestedFontScale)
+    : undefined;
+  if (scale) summary.fontScale = scale.state;
   function cleanup() {
-    if (!installed) return;
-    adb(["shell", "am", "force-stop", pkg], { check: false });
-    const result = adb(["uninstall", pkg], { check: false });
-    summary.removed = result.status === 0 && result.stdout.includes("Success");
-    installed = !summary.removed;
+    try {
+      scale?.restore();
+    } catch (error) {
+      summary.restoreError = error.message;
+      failure ||= error;
+    } finally {
+      if (installed) {
+        try {
+          summary.removed = removeOwnedDevicePackage({
+            present: () =>
+              shell("pm", "list", "packages", pkg)
+                .split(/\s+/)
+                .includes("package:" + pkg),
+            stop: () => adb(["shell", "am", "force-stop", pkg]),
+            remove: () => adb(["uninstall", pkg]),
+            waitForDevice: () => {
+              console.log(
+                "清理期间 ADB 暂时断开；最多等待原设备 45 秒后核实本轮独立包。",
+              );
+              adb(["wait-for-device"], { timeout: 45000 });
+            },
+          });
+        } catch (error) {
+          summary.cleanupError = error.message;
+          failure ||= error;
+        } finally {
+          installed = !summary.removed;
+        }
+      }
+    }
   }
   for (const [signal, code] of [
     ["SIGINT", 130],
@@ -300,6 +467,11 @@ async function runDeviceOwned(args, release) {
       line.slice(line.indexOf("SPOOL_P5_PROBE:") + "SPOOL_P5_PROBE:".length),
     );
     if (data.error) throw new Error(data.error);
+    if (requestedFontScale)
+      expect(
+        Math.abs(data.fontScale - Number(requestedFontScale)) < 0.01,
+        "独立 Activity 尚未收到真实系统字体缩放",
+      );
     lastData = data;
     return data;
   }
@@ -340,11 +512,70 @@ async function runDeviceOwned(args, release) {
   }
   try {
     expect(
-      adb(["install", "--no-incremental", apk]).stdout.includes("Success"),
+      adb(["install", "--no-incremental", apk], {
+        timeout: 120000,
+      }).stdout.includes("Success"),
       "独立验证包安装未确认",
     );
     installed = true;
-    if (args.manual) {
+    lastStep = "system-font-scale";
+    scale?.apply();
+    if (args.lifecycle) {
+      const launchPersistent = async () => {
+        shell(
+          "am",
+          "start",
+          "-W",
+          "-n",
+          activity,
+          "--es",
+          "locale",
+          "zh-CN",
+          "--ez",
+          "persistent",
+          "true",
+        );
+        ownedPid = shell("pidof", pkg).split(/\s+/)[0];
+        expect(/^\d+$/.test(ownedPid), "未确认生命周期验证进程");
+        return step(
+          "snapshot",
+          undefined,
+          (data) => data.showing && data.storageMode === "package-private",
+        );
+      };
+      const initial = await launchPersistent();
+      expect(
+        initial.themeStyle === "spool" && initial.themes === 0,
+        "独立安装的私有存储不是空状态",
+      );
+      await step("color", initial.token);
+      await step("save", initial.token, (data) => data.themes === 1);
+      const applied = await step(
+        "apply",
+        initial.token,
+        (data) => !data.showing,
+      );
+      expect(applied.themeStyle === "custom", "正式私有配色未提交");
+      shell("am", "force-stop", pkg);
+      ownedPid = "";
+      const restarted = await launchPersistent();
+      expect(restarted.token !== initial.token, "没有真正重启验证进程");
+      expect(
+        JSON.stringify(restarted.palette) === JSON.stringify(applied.palette),
+        "进程重启后配色未恢复",
+      );
+      expect(
+        JSON.stringify(restarted.themeIds) ===
+          JSON.stringify(applied.themeIds) && restarted.themes === 1,
+        "进程重启后主题库身份未恢复",
+      );
+      capture("restarted", restarted);
+      writeJson(join(output, "restart.json"), { initial, applied, restarted });
+      summary.scenes.push("package-private-saved-state-process-restart");
+      console.log(
+        "真机 P5 通过：正式私有配色与主题库在独立进程重启后恢复；不包含未提交草稿恢复。",
+      );
+    } else if (args.manual) {
       summary.manual = true;
       shell(
         "am",

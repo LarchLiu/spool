@@ -1539,7 +1539,10 @@ export function AppearancePage({ data, run, t }: PageProps) {
           />
         </Row>
       </Card>
-      {personalizationSettingsEnabled && <PersonalizationSettings t={t} />}
+      {(personalizationSettingsEnabled ||
+        data.personalization_smoke === true) && (
+        <PersonalizationSettings t={t} />
+      )}
       {typeof data.open_at_login === "boolean" && (
         <Card title={t("Startup")}>
           <Row

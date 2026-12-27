@@ -89,7 +89,7 @@ func (p *panel) prepareServerDialog() {
 		return
 	}
 	snapshot, _ := json.Marshal(p.serverDialogSnapshot())
-	options := chatWebViewOptions()
+	options := p.privateWebViewOptions()
 	options.Page.PreloadScript += "\nwindow.spoolServerDialog = " + string(snapshot) + `;
 window.mygo.on("spool:server-dialog", value => {
   window.spoolServerDialog = value;

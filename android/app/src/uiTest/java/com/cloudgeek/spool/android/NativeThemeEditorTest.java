@@ -470,6 +470,116 @@ public class NativeThemeEditorTest {
                     editor.getWindow().getAttributes().softInputMode & android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST);
         }
     }
+    private static void syntheticDoubleSystemFont(Harness h, String locale) {
+        // 这是 Robolectric 合成配置，不代表真机系统大字或真实 IME 验收。
+        var resources = h.controller.get().getResources();
+        Configuration config = new Configuration(resources.getConfiguration()); config.fontScale = 2.0f;
+        resources.updateConfiguration(config, resources.getDisplayMetrics());
+        h.runtime.refresh("light", new NativeTypographyPreferences.Snapshot("large", 1), h.preferences.snapshot(), h.signals,
+                config, resources.getDisplayMetrics(), 320, locale);
+        h.ui.refreshPresentation(h.runtime.snapshot(), locale);
+        assertEquals(2.0f, resources.getConfiguration().fontScale, 0.001f);
+    }
+    private static void layoutWindow(android.view.View window, int width, int height) {
+        // 排队的原窗口 traversal 必须先执行，再施加本次合成窄屏或键盘剩余尺寸。
+        for (int frame = 0; frame < 3; frame++) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            window.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.EXACTLY));
+            window.layout(0, 0, width, height); window.getViewTreeObserver().dispatchOnPreDraw();
+        }
+        assertEquals(width, window.getWidth()); assertEquals(height, window.getHeight());
+    }
+    private static void assertCompleteText(android.widget.TextView text, String label) {
+        android.text.Layout lines = text.getLayout(); assertNotNull(label, lines);
+        assertTrue(label, text.length() > 0); assertTrue(label, lines.getLineCount() > 0);
+        assertEquals(label + "：末尾字符不能因最大行数丢失", text.length(), lines.getLineEnd(lines.getLineCount() - 1));
+        int width = text.getWidth() - text.getCompoundPaddingLeft() - text.getCompoundPaddingRight();
+        int height = text.getHeight() - text.getCompoundPaddingTop() - text.getCompoundPaddingBottom();
+        assertTrue(label + "：末行必须完整容纳，实际=" + height + "，文字=" + lines.getHeight(), height + 1 >= lines.getHeight());
+        for (int line = 0; line < lines.getLineCount(); line++) {
+            assertEquals(label + "：不能靠省略号隐藏文本", 0, lines.getEllipsisCount(line));
+            assertTrue(label + "：第 " + line + " 行左侧不能裁字", lines.getLineLeft(line) >= -1);
+            assertTrue(label + "：第 " + line + " 行右侧不能裁字，实际=" + width + "，文字=" + lines.getLineRight(line),
+                    lines.getLineRight(line) <= width + 1);
+        }
+    }
+    private static void assertFullyVisible(android.view.View view, String label) {
+        android.graphics.Rect visible = new android.graphics.Rect(); assertTrue(label, view.getGlobalVisibleRect(visible));
+        assertEquals(label + "：纵向不能被父容器裁切", view.getHeight(), visible.height());
+        assertEquals(label + "：横向不能被父容器裁切", view.getWidth(), visible.width());
+    }
+    @Test public void syntheticDoubleSystemFontKeepsActualThreeLanguagePreviewTextAndHintsUnclippedAtEditorWidth() {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w320dp-h900dp-mdpi");
+        for (String locale : List.of("zh-CN", "en", "ja")) try (Harness h = new Harness()) {
+            syntheticDoubleSystemFont(h, locale); var editor = h.open(); h.render();
+            var window = editor.getWindow().getDecorView(); layoutWindow(window, h.ui.dp(320), h.ui.dp(900));
+            for (var preview : List.of(editor.lightPreview, editor.darkPreview)) {
+                var body = texts(preview.user.content).get(0);
+                var prose = texts(preview.assistant).stream().filter(text -> text.getText().toString().contains(
+                        h.ui.t("A readable interface keeps your choices independent."))).findFirst().orElseThrow();
+                assertEquals(h.ui.t("Example message"), body.getText().toString());
+                assertCompleteText(body, locale + "/用户正文"); assertCompleteText(prose, locale + "/助手正文");
+                var input = preview.composer.input;
+                float sp = NativeTypography.resolve("text.input", "large").fontSizeSp;
+                float expected = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, sp,
+                        input.getResources().getDisplayMetrics());
+                assertEquals(expected, input.getTextSize(), 0.1f);
+                assertTrue("必须实际应用系统字号，而非只设置配置字段", input.getTextSize() > sp * input.getResources().getDisplayMetrics().density + 1);
+                assertEquals(h.ui.t("Preview input"), input.getHint().toString()); assertEquals("", input.getText().toString());
+                android.text.Layout hint = org.robolectric.util.ReflectionHelpers.getField(input, "mHintLayout"); assertNotNull(hint);
+                int available = input.getHeight() - input.getCompoundPaddingTop() - input.getCompoundPaddingBottom();
+                assertTrue(locale + "/真实编辑器宽度内提示末行不能裁切", available + 1 >= hint.getHeight());
+                assertEquals(input.getHint().length(), hint.getLineEnd(hint.getLineCount() - 1));
+                for (int line = 0; line < hint.getLineCount(); line++) assertEquals(0, hint.getEllipsisCount(line));
+                input.setText(h.ui.t("Example message"));
+            }
+            layoutWindow(window, h.ui.dp(320), h.ui.dp(900));
+            for (var preview : List.of(editor.lightPreview, editor.darkPreview)) {
+                assertCompleteText(preview.composer.input, locale + "/真实输入文本");
+                assertTrue(preview.composer.input.getBottom() <= preview.composer.bottom.getTop());
+                assertTrue(preview.getWidth() < window.getWidth());
+            }
+            assertEquals(0, h.target.writes); assertTrue(h.library.snapshot().themes.isEmpty());
+        }
+    }
+    @Test public void syntheticDoubleSystemFontKeepsThreeLanguageFooterLabelsAndLastColorReachableInKeyboardSizedWindow() {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w320dp-h900dp-mdpi");
+        for (String locale : List.of("zh-CN", "en", "ja")) try (Harness h = new Harness()) {
+            syntheticDoubleSystemFont(h, locale); var editor = h.open(); h.render();
+            var window = editor.getWindow().getDecorView();
+            for (var text : texts(window)) if (text instanceof android.widget.Button && text.getText().toString().equals(h.ui.t("Advanced colors"))) text.performClick();
+            var last = editor.fields.get("dark.border"); assertTrue(last.isShown());
+            var scroll = (android.widget.ScrollView) org.robolectric.util.ReflectionHelpers.getField(editor, "scroll");
+            for (int height : new int[] {900, 360, 900}) {
+                layoutWindow(window, h.ui.dp(320), h.ui.dp(height));
+                for (var action : List.of(editor.apply, editor.save, button(window, h.ui.t("Cancel")))) {
+                    String label = locale + "/" + height + "/" + action.getText();
+                    assertCompleteText(action, label); assertFullyVisible(action, label);
+                    assertTrue(label, action.getWidth() >= h.ui.dp(48)); assertTrue(label, action.getHeight() >= h.ui.dp(48));
+                    var node = action.createAccessibilityNodeInfo();
+                    try {
+                        assertEquals(action.getText().toString(), node.getText().toString());
+                        assertTrue(label, node.isClickable()); assertTrue(label, node.isEnabled()); assertTrue(label, node.isVisibleToUser());
+                        assertTrue(label, (node.getActions() & android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) != 0);
+                    } finally { node.recycle(); }
+                }
+                assertTrue(locale + "/" + height + "：键盘剩余空间必须保留可滚动正文", scroll.getHeight() > 0);
+                assertTrue(last.requestFocus());
+                last.requestRectangleOnScreen(new android.graphics.Rect(0, 0, last.getWidth(), last.getHeight()), true);
+                assertTrue(locale + "/" + height + "：高级颜色最后一项必须可滚达", scroll.getScrollY() > 0);
+                assertFullyVisible(last, locale + "/" + height + "/最后一个颜色输入");
+                var node = last.createAccessibilityNodeInfo();
+                try {
+                    assertTrue(node.isEditable()); assertTrue(node.isFocused()); assertTrue(node.isVisibleToUser());
+                    assertEquals(h.ui.t("Dark variant") + ": " + h.ui.t("Control border"), node.getContentDescription().toString());
+                } finally { node.recycle(); }
+            }
+            assertEquals(0, h.target.writes); assertTrue(h.library.snapshot().themes.isEmpty());
+            assertEquals(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+                    editor.getWindow().getAttributes().softInputMode & android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST);
+        }
+    }
     @Test public void systemMoreContrastCannotBeBypassedByNormalPreferenceAndPreviewDoesNotRecolorEditorButtons() {
         try (Harness h = new Harness()) {
             h.signals = new NativeAppearanceSystem.Signals(true, true, true, true, true, true); h.refresh();

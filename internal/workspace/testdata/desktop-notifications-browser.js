@@ -30,7 +30,14 @@ async function runDesktopNotificationSmoke(owner, peer, group, chat, otherChat) 
   );
   const markers = () => rows().map((row) => row.querySelector(".session-notification-icon"));
   const colors = {};
-  document.documentElement.dataset.theme = "light";
+  const setNativeTheme = async (theme) => {
+    // 沿正式原生主题广播更新 React 与配色运行时，不能只改 DOM 标记。
+    window.spoolDesktopTheme = theme;
+    window.dispatchEvent(new Event("spool:appearance-changed"));
+    await wait(() => document.documentElement.dataset.theme === theme, theme + " native theme");
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  };
+  await setNativeTheme("light");
   for (const [kind, label] of [["completed", "Completed"], ["failed", "Failed"], ["approval", "Approval required"]]) {
     notify(kind);
     await wait(() => markers().length > 0 && markers().every((marker) => marker?.dataset.status === kind), kind + " session marker");
@@ -51,10 +58,10 @@ async function runDesktopNotificationSmoke(owner, peer, group, chat, otherChat) 
   await new Promise((resolve) => requestAnimationFrame(resolve));
   if (markers().some((marker) => marker?.dataset.status !== "approval"))
     throw new Error("A different account changed session status");
-  document.documentElement.dataset.theme = "dark";
+  await setNativeTheme("dark");
   const dark = getComputedStyle(markers()[0]).color;
   if (dark === colors.approval) throw new Error("Dark theme status color did not adapt");
-  document.documentElement.dataset.theme = "light";
+  await setNativeTheme("light");
   rows()[0].querySelector(".nav-chat-open").click();
   await wait(() => markers().every((marker) => !marker), "viewed session clears all copies");
   notify("completed");

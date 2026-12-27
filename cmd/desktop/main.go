@@ -60,6 +60,8 @@ type panel struct {
 	serverChats            map[string]*desktopServerChat
 	serverSessions         map[string]*mygo.Session
 	sessionsEphemeral      bool
+	smokeSession           *mygo.Session
+	personalizationSmoke   bool
 	serverTabTransition    *desktopTabTransition
 	chatGeneration         uint64
 	serverNetworks         *desktopServerNetworks
@@ -155,8 +157,12 @@ func runDesktop() (runErr error) {
 	development := mygo.IsDev()
 	root := flag.String("data-dir", workspace.DefaultDataDir(development), "Data directory (database in db/spool.sqlite)")
 	smoke := flag.String("release-smoke", "", "Probe the packaged desktop using fresh temporary data; write a JSON report")
+	personalizationSmoke := flag.Bool("personalization-smoke", false, "Run only the opt-in personalization probe; requires --release-smoke")
 	smokeHistoryPath := flag.String("smoke-release-history", "", "ReleaseHistory JSON fixture for --release-smoke screenshots only")
 	flag.Parse()
+	if err := validatePersonalizationSmoke(*smoke, *personalizationSmoke, *smokeHistoryPath); err != nil {
+		return err
+	}
 	var smokeHistory *appupdate.ReleaseHistory
 	if *smokeHistoryPath != "" {
 		if *smoke == "" {
@@ -242,6 +248,7 @@ func runDesktop() (runErr error) {
 	p := &panel{service: service, devFrontend: devFrontend, sessionsEphemeral: *smoke != "", tab: "Service", project: workspace.Project{AllowExternalFiles: true}, members: map[string]bool{}, agentPaths: map[chatmodel.Backend]string{}, agentEnabled: map[chatmodel.Backend]bool{}}
 	if *smoke != "" {
 		p.isolateSmokeStartup()
+		p.personalizationSmoke = *personalizationSmoke
 	}
 	if err = p.prepareDesktopServers(); err != nil {
 		return err
@@ -353,7 +360,7 @@ func runDesktop() (runErr error) {
 	mygo.App.WhenReady(func() {
 		p.applyPresentation()
 		mygo.App.OnLocaleChanged(func(string) { p.updateNativeLabels() })
-		opts := mygo.WindowOptions{Title: p.windowTitle(), Width: 1280, Height: 860, MinWidth: 480, MinHeight: 580, StateKey: "main", Content: ui.View(p.view)}
+		opts := mygo.WindowOptions{Title: p.windowTitle(), Width: 1280, Height: 860, MinWidth: 480, MinHeight: 580, StateKey: "main", Content: ui.View(p.view), Page: mygo.PageOptions{Session: p.smokeSession}}
 		configureWindowChrome(&opts, runtime.GOOS)
 		p.window = mygo.NewWindow(opts)
 		p.window.OnFileDrop(p.receiveAttachmentDrop)
@@ -438,7 +445,11 @@ func runDesktop() (runErr error) {
 			p.updates.Start()
 		} else {
 			p.window.Show()
-			go p.smoke(*smoke, smokeResult, smokeHistory)
+			if p.personalizationSmoke {
+				go p.smokePersonalization(*smoke, smokeResult)
+			} else {
+				go p.smoke(*smoke, smokeResult, smokeHistory)
+			}
 		}
 
 		go func() {

@@ -10,9 +10,10 @@ import (
 )
 
 type githubCLICheck struct {
-	ctx     context.Context
-	pending bool
-	status  issues.CLIStatus
+	ctx      context.Context
+	pending  bool
+	disabled bool
+	status   issues.CLIStatus
 }
 
 func (g *githubCLICheck) ready() bool {
@@ -20,7 +21,7 @@ func (g *githubCLICheck) ready() bool {
 }
 
 func (g *githubCLICheck) refresh(run issues.Command, update func(func())) {
-	if g.pending || g.ctx.Err() != nil {
+	if g.disabled || g.pending || g.ctx.Err() != nil {
 		return
 	}
 	g.pending = true
@@ -61,6 +62,9 @@ func (g *githubCLICheck) message() string {
 }
 
 func (p *panel) refreshGitHubCLI() {
+	if p.github.disabled {
+		return
+	}
 	p.github.refresh(p.service.Store.RunIssueCommand, p.window.Update)
 }
 

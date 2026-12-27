@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.json.JSONObject;
 
-/** 仅在无网络权限的独立验证包中挂载正式编辑器；全部偏好与主题库留在内存。 */
+/** 无网络权限的独立验证包：默认内存，仅显式生命周期场景使用本包私有存储。 */
 public final class NativeThemeEditorProbeActivity extends Activity {
     static final String MARKER = "SPOOL_P5_PROBE:";
     private final String token = UUID.randomUUID().toString();
@@ -33,12 +33,14 @@ public final class NativeThemeEditorProbeActivity extends Activity {
     private FrameLayout root;
     private String textSize, error;
     private int writes, libraryWrites;
-    private boolean destroyed, manual;
+    private boolean destroyed, manual, persistent;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         boolean dark = getIntent().getBooleanExtra("dark", false);
         manual = getIntent().getBooleanExtra("manual", false);
+        persistent = getIntent().getBooleanExtra("persistent", false);
+        if (manual && persistent) throw new IllegalArgumentException("Manual input must remain in memory");
         setTheme(dark ? R.style.SpoolDarkTheme : R.style.SpoolTheme);
         String locale = getIntent().getStringExtra("locale");
         if (locale == null || !java.util.List.of("en", "zh-CN", "ja").contains(locale)) locale = "en";
@@ -56,7 +58,13 @@ public final class NativeThemeEditorProbeActivity extends Activity {
             public String read() { return value; }
             public boolean save(String next) { libraryWrites++; value = next; return true; }
         });
+        // 仅显式生命周期场景使用验证包自身的正式私有存储，卸载时一并清理。
+        if (persistent) {
+            preferences = NativeAppearancePreferences.get(this);
+            library = NativeThemeLibrary.get(this);
+        }
         runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+        runtime.library(library.snapshot());
         ui.appearanceRuntime = runtime;
         subscription = preferences.subscribe(ignored -> refresh());
         system = new NativeAppearanceSystem(this, next -> { signals = next; refresh(); });
@@ -200,7 +208,10 @@ public final class NativeThemeEditorProbeActivity extends Activity {
         JSONObject result = new JSONObject().put("version", 1).put("token", token)
                 .put("locale", ui.locale).put("dark", ui.dark).put("textSize", textSize).put("api", Build.VERSION.SDK_INT)
                 .put("fontScale", getResources().getConfiguration().fontScale).put("density", getResources().getDisplayMetrics().density)
-                .put("writes", writes).put("libraryWrites", libraryWrites).put("themes", library.snapshot().themes.size())
+                .put("writes", persistent ? JSONObject.NULL : writes).put("libraryWrites", persistent ? JSONObject.NULL : libraryWrites)
+                .put("storageMode", persistent ? "package-private" : "memory").put("themes", library.snapshot().themes.size())
+                .put("palette", preferences.snapshot().group("palette"))
+                .put("themeIds", new org.json.JSONArray(library.snapshot().themes.stream().map(record -> record.id).toArray()))
                 .put("themeStyle", preferences.snapshot().value("palette", "theme_style"))
                 .put("showing", editor != null && editor.isShowing()).put("formalGate", NativeSettings.P5_ENABLED).put("manual", manual);
         if (error != null) result.put("error", error);

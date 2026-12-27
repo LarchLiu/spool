@@ -67,6 +67,22 @@ test("Desktop navigation labels Appearance as General without changing its secti
   assert.doesNotMatch(html, /<span>外观<\/span>/);
 });
 
+test("P5 stays gated except for the explicit private Desktop smoke snapshot", () => {
+  for (const enabled of [undefined, false, true, "true"]) {
+    const current = props(false);
+    if (enabled !== undefined) current.data.personalization_smoke = enabled;
+    const html = renderToStaticMarkup(createElement(AppearancePage, current));
+    assert.equal(
+      html.includes('class="personalization-settings"'),
+      enabled === true,
+    );
+    assert.equal(
+      html.includes('class="theme-library-panel"'),
+      enabled === true,
+    );
+  }
+});
+
 test("Desktop startup switch renders the actual system state", () => {
   for (const enabled of [false, true]) {
     const html = renderToStaticMarkup(

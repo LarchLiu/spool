@@ -44,9 +44,9 @@ public class NativeAppearanceProbeTest {
             NativeVisualProbeActivity activity = controller.get(); frames(activity);
             EditText input = (EditText) activity.typographyView("input"); input.requestFocus(); input.setSelection(2, 8); Editable editable = input.getText();
             JSONObject before = typography(activity); long p = appearance(activity).getLong("paletteRevision");
-            assertEquals(NativeAppearancePreferences.Update.SAVED, activity.updateAppearance("palette", new JSONObject("{\"theme_style\":\"custom\",\"custom_colors\":{\"base\":\"spool\",\"light\":{\"text\":\"#397257\"}}}")));
+            assertEquals(NativeAppearancePreferences.Update.SAVED, activity.updateAppearance("palette", new JSONObject("{\"theme_style\":\"custom\",\"custom_colors\":{\"base\":\"spool\",\"light\":{\"text\":\"#234C37\"}}}")));
             frames(activity); JSONObject color = typography(activity);
-            assertEquals(android.graphics.Color.parseColor("#397257"), ((TextView) activity.typographyView("paragraph")).getCurrentTextColor());
+            assertEquals(android.graphics.Color.parseColor("#234C37"), ((TextView) activity.typographyView("paragraph")).getCurrentTextColor());
             assertTrue(appearance(activity).getLong("paletteRevision") > p);
             assertEquals(before.getLong("typographyRevision"), color.getLong("typographyRevision")); assertEquals(before.getLong("layoutRevision"), color.getLong("layoutRevision"));
             assertEquals(before.getInt("measurements"), color.getInt("measurements")); assertEquals(before.getInt("applications"), color.getInt("applications"));
@@ -94,18 +94,20 @@ public class NativeAppearanceProbeTest {
     }
 
     @Test public void builtinsRetainCustomColorsButDoNotApplyThemToCandidateOrDraft() throws Exception {
-        JSONObject colors = new JSONObject("{\"base\":\"spool\",\"light\":{\"text\":\"#397257\",\"background\":\"#112233\"},"
-                + "\"dark\":{\"text\":\"#AABBCC\",\"background\":\"#223344\"}}");
+        JSONObject colors = new JSONObject("{\"base\":\"spool\",\"light\":{\"text\":\"#234C37\",\"background\":\"#F7FAF8\"},"
+                + "\"dark\":{\"text\":\"#D6EADD\",\"background\":\"#17211C\"}}");
+        // 探针测试重绑定与保稿；夹具必须先满足正式两变体校验，不能使用已被拒绝的旧色对。
+        assertTrue(NativeThemePalette.validate(colors, false));
         for (boolean dark : new boolean[] {false, true}) try (ActivityController<NativeVisualProbeActivity> controller = scene("components", dark)) {
             NativeVisualProbeActivity activity = controller.get(); frames(activity);
-            TextView paragraph = (TextView) activity.typographyView("paragraph"); int baselineText = paragraph.getCurrentTextColor();
-            int customText = android.graphics.Color.parseColor(dark ? "#AABBCC" : "#397257");
+            TextView paragraph = (TextView) activity.typographyView("paragraph");
+            int customText = android.graphics.Color.parseColor(dark ? "#D6EADD" : "#234C37");
             activity.updateAppearance("palette", new JSONObject().put("theme_style", "custom").put("custom_colors", colors)); frames(activity);
             assertEquals(customText, paragraph.getCurrentTextColor());
             String retainedColors = activity.appearanceSnapshot().preferences.group("palette").getJSONObject("custom_colors").toString();
             for (String style : new String[] {"spool", "paper"}) {
                 activity.updateAppearance("palette", new JSONObject().put("theme_style", style)); frames(activity);
-                assertEquals(baselineText, paragraph.getCurrentTextColor());
+                assertEquals(builtin(style, dark).color("--text"), paragraph.getCurrentTextColor());
                 assertEquals(retainedColors, activity.appearanceSnapshot().preferences.group("palette").getJSONObject("custom_colors").toString());
                 activity.updateAppearance("palette", new JSONObject().put("theme_style", "custom")); frames(activity);
                 assertEquals(customText, paragraph.getCurrentTextColor());
@@ -115,15 +117,16 @@ public class NativeAppearanceProbeTest {
             android.widget.LinearLayout preview = (android.widget.LinearLayout) activity.typographyView("appearance-preview");
             TextView previewText = (TextView) preview.getChildAt(0);
             EditText previewInput = (EditText) activity.typographyView("appearance-preview-input");
-            int baselineBackground = ((android.graphics.drawable.ColorDrawable) preview.getBackground()).getColor();
             for (String style : new String[] {"spool", "paper"}) {
                 activity.previewAppearance(new JSONObject().put("theme_style", "custom"));
                 assertEquals(customText, previewText.getCurrentTextColor()); assertEquals(customText, previewInput.getCurrentTextColor());
-                assertEquals(android.graphics.Color.parseColor(dark ? "#223344" : "#112233"),
+                assertEquals(android.graphics.Color.parseColor(dark ? "#17211C" : "#F7FAF8"),
                         ((android.graphics.drawable.ColorDrawable) preview.getBackground()).getColor());
                 activity.previewAppearance(new JSONObject().put("theme_style", style));
-                assertEquals(baselineText, previewText.getCurrentTextColor()); assertEquals(baselineText, previewInput.getCurrentTextColor());
-                assertEquals(baselineBackground, ((android.graphics.drawable.ColorDrawable) preview.getBackground()).getColor());
+                // 每套内置风格采用自己的正式解析结果，不再把暖纸当作经典的同色别名。
+                NativeThemePalette.Result expected = builtin(style, dark);
+                assertEquals(expected.color("--text"), previewText.getCurrentTextColor()); assertEquals(expected.color("--text"), previewInput.getCurrentTextColor());
+                assertEquals(expected.color("--surface"), ((android.graphics.drawable.ColorDrawable) preview.getBackground()).getColor());
                 assertEquals(retainedColors, activity.appearanceDraftSnapshot().group("palette").getJSONObject("custom_colors").toString());
             }
             assertEquals(writes, appearance(activity).getInt("writes")); assertEquals(events, appearance(activity).getInt("events"));
@@ -138,15 +141,15 @@ public class NativeAppearanceProbeTest {
             TextView last = (TextView) activity.typographyView("reading-11");
             ScrollView scroll = (ScrollView) activity.typographyView("scroll");
             activity.updateAppearance("palette", new JSONObject("{\"theme_style\":\"custom\",\"custom_colors\":{\"base\":\"spool\","
-                    + "\"light\":{\"text\":\"#397257\"},\"dark\":{\"text\":\"#AABBCC\"}}}")); frames(activity);
+                    + "\"light\":{\"text\":\"#234C37\"},\"dark\":{\"text\":\"#D6EADD\"}}}")); frames(activity);
             activity.selectTypography("large"); frames(activity);
-            assertEquals(android.graphics.Color.parseColor("#397257"), paragraph.getCurrentTextColor());
+            assertEquals(android.graphics.Color.parseColor("#234C37"), paragraph.getCurrentTextColor());
             activity.getIntent().putExtra("theme", "dark"); activity.appearanceSnapshot(); frames(activity);
             assertEquals(14f, last.getTextSize(), .01f);
             NativeAppearanceSnapshot before = activity.appearanceSnapshot(); int events = appearance(activity).getInt("events");
             int applications = typography(activity).getInt("applications");
             scroll.scrollTo(0, scroll.getChildAt(0).getHeight()); frames(activity);
-            assertEquals(18f, last.getTextSize(), .01f); assertEquals(android.graphics.Color.parseColor("#AABBCC"), last.getCurrentTextColor());
+            assertEquals(18f, last.getTextSize(), .01f); assertEquals(android.graphics.Color.parseColor("#D6EADD"), last.getCurrentTextColor());
             assertTrue(typography(activity).getInt("applications") > applications);
             assertSame(before, activity.appearanceSnapshot()); assertEquals(events, appearance(activity).getInt("events"));
         }
@@ -222,6 +225,9 @@ public class NativeAppearanceProbeTest {
             Settings.Global.putFloat(activity.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 0f); Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertEquals(events, appearance(activity).getInt("events"));
         }
+    }
+    private static NativeThemePalette.Result builtin(String style, boolean dark) {
+        return NativeThemePalette.resolve(style, dark, "spool", java.util.Map.of(), java.util.Map.of(), false, false);
     }
     private static int offset(View row, View viewport) { int[] a = new int[2], b = new int[2]; row.getLocationOnScreen(a); viewport.getLocationOnScreen(b); return a[1] - b[1]; }
     private static EditText firstInput(View view) {

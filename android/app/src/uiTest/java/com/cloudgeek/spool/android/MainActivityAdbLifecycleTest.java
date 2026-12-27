@@ -449,6 +449,28 @@ public class MainActivityAdbLifecycleTest {
         }
     }
 
+    @Test public void destroyingTheActivityClosesItsTunnelAndLateEventsCannotReconnectIt() throws Exception {
+        ShadowClient transport;
+        AdbShare share;
+        ShadowAdbStream stream;
+        // 执行正式 Activity 的销毁路径，不以仅进入后台的 stop 代替。
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            transport = start(h);
+            share = h.get("adbShare");
+            stream = org.robolectric.shadow.api.Shadow.extract(transport.stream);
+            assertEquals(AdbShare.Phase.ONLINE, share.phase);
+            assertFalse(stream.closed);
+        }
+        assertTrue(stream.closed);
+        assertEquals(AdbShare.Phase.IDLE, share.phase);
+        assertEquals("", share.serial);
+        transport.adb.onEvent("closed", "{code:'network'}");
+        transport.adb.onEvent("state", "{state:'online'}");
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(35, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals(AdbShare.Phase.IDLE, share.phase);
+        assertEquals(1, transport.attaches);
+    }
+
     @Test public void anActualNetworkChangeStillRetiresTheTunnelAndWaitsToReconnect() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
             ShadowClient transport = start(h);

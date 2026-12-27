@@ -178,6 +178,8 @@ export type ServiceChangeTarget = "web" | "relay" | "tsnet";
 export type SettingsSnapshot = {
   description_prompts?: Record<string, { default: string; value: string }>;
   section: string;
+  // 仅正式 Desktop 的隔离、显式 smoke 私有快照提供；普通客户端默认省略。
+  personalization_smoke?: boolean;
   message: string;
   settings: ServerSettings;
   preferences: UIPreferences;

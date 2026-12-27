@@ -145,6 +145,7 @@ type settingsPerson struct {
 
 type settingsSnapshot struct {
 	Section                string                                 `json:"section"`
+	PersonalizationSmoke   bool                                   `json:"personalization_smoke,omitempty"`
 	Message                string                                 `json:"message"`
 	Settings               workspace.Settings                     `json:"settings"`
 	Preferences            workspace.UIPreferences                `json:"preferences"`
@@ -307,7 +308,7 @@ func (p *panel) loadSettingsView() error {
 	if !mygo.WebViewAvailable() {
 		return fmt.Errorf("Desktop chat requires a system WebView. Install WebView2 (Windows) or WebKitGTK (Linux), or use Open in Browser.")
 	}
-	view, err := p.window.NewWebView(chatWebViewOptions())
+	view, err := p.window.NewWebView(p.privateWebViewOptions())
 	if err != nil {
 		return err
 	}
@@ -424,7 +425,7 @@ func (s *desktopSettings) Snapshot(ctx context.Context) (settingsSnapshot, error
 		if p.tab == "Appearance" && !p.startupLoaded() {
 			p.refreshStartupAsync()
 		}
-		v := settingsSnapshot{Section: p.tab, Message: p.message, Updates: p.updates.State(), Version: desktopVersion(), NotificationsSupported: p.notificationsSupported}
+		v := settingsSnapshot{Section: p.tab, PersonalizationSmoke: p.personalizationSmoke, Message: p.message, Updates: p.updates.State(), Version: desktopVersion(), NotificationsSupported: p.notificationsSupported}
 		v.GitHubState, v.GitHubLogin = string(p.github.status.State), p.github.status.Login
 		v.GitHubMessage = p.tr(p.github.message(), "user", p.github.status.Login)
 		if p.runtimeDiagnostics != nil {

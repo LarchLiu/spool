@@ -350,7 +350,7 @@ public final class NativeVisualProbeActivity extends Activity {
         LinearLayout choices = ui.row();
         choices.addView(ui.button("Color", false, () -> updateAppearance("palette", new JSONObject(java.util.Map.of(
                 "theme_style", "custom", "custom_colors", new JSONObject(java.util.Map.of("base", "spool", "light",
-                        new JSONObject(java.util.Map.of("text", "#397257")))))))));
+                        new JSONObject(java.util.Map.of("text", "#234C37")))))))));
         choices.addView(ui.button("Font", false, () -> updateAppearance("reading", new JSONObject(java.util.Map.of("reading_font", "serif")))));
         choices.addView(ui.button("Density", false, () -> updateAppearance("layout", new JSONObject(java.util.Map.of("density", "comfortable")))));
         choices.addView(ui.button("Draft", false, this::beginAppearanceDraft)); page.addView(choices);
@@ -361,7 +361,7 @@ public final class NativeVisualProbeActivity extends Activity {
         appearancePreviewComposer.input.setText("Preview only"); appearancePreview.addView(appearancePreviewComposer);
         LinearLayout actions = ui.row();
         actions.addView(ui.button("Preview", false, () -> previewAppearance(new JSONObject(java.util.Map.of("theme_style", "custom",
-                "custom_colors", new JSONObject(java.util.Map.of("base", "spool", "light", new JSONObject(java.util.Map.of("text", "#397257")))))))));
+                "custom_colors", new JSONObject(java.util.Map.of("base", "spool", "light", new JSONObject(java.util.Map.of("text", "#234C37")))))))));
         actions.addView(ui.button("Apply", false, () -> commitAppearanceDraft(false)));
         actions.addView(ui.button("Overwrite", false, () -> commitAppearanceDraft(true)));
         actions.addView(ui.button("Cancel", false, this::cancelAppearanceDraft)); appearancePreview.addView(actions);
@@ -396,10 +396,8 @@ public final class NativeVisualProbeActivity extends Activity {
 
     private void applyAppearanceText(TextView view, NativeAppearanceSnapshot snapshot) {
         if (snapshot == null) return;
-        JSONObject colors = snapshot.preferences.value("palette", "theme_style").equals("custom")
-                ? snapshot.preferences.group("palette").optJSONObject("custom_colors") : null;
-        JSONObject variant = colors == null ? null : colors.optJSONObject(snapshot.dark ? "dark" : "light");
-        view.setTextColor(variant != null && variant.has("text") ? android.graphics.Color.parseColor(variant.optString("text")) : ui.text);
+        // 探针同样消费正式已解析色板，不能把所有内置风格降回经典或绕过逐变体回退。
+        view.setTextColor(snapshot.palette.text);
     }
 
     private String appearanceStateText() {
@@ -426,12 +424,10 @@ public final class NativeVisualProbeActivity extends Activity {
         NativeAppearancePreferences.Update result = appearanceDraft.update(patch);
         if (result != NativeAppearancePreferences.Update.INVALID) {
             NativeAppearancePreferences.Snapshot preview = appearanceDraft.preview();
-            JSONObject colors = preview.value("palette", "theme_style").equals("custom")
-                    ? preview.group("palette").optJSONObject("custom_colors") : null;
-            JSONObject variant = colors == null ? null : colors.optJSONObject(ui.dark ? "dark" : "light");
-            int text = variant != null && variant.has("text") ? android.graphics.Color.parseColor(variant.optString("text")) : ui.text;
-            int background = variant != null && variant.has("background") ? android.graphics.Color.parseColor(variant.optString("background")) : ui.elevated;
-            appearancePreview.setBackgroundColor(background); appearancePreviewText.setTextColor(text); appearancePreviewComposer.input.setTextColor(text);
+            NativeAppearanceSnapshot current = appearanceRuntime.snapshot();
+            NativeThemePalette.Result palette = NativeThemePalette.resolve(preview, current.dark, current.moreContrast, current.reduceTransparency);
+            appearancePreview.setBackgroundColor(palette.color("--surface"));
+            appearancePreviewText.setTextColor(palette.palette.text); appearancePreviewComposer.input.setTextColor(palette.palette.text);
         }
         appearanceStatus.setText(result == NativeAppearancePreferences.Update.INVALID ? "INVALID" : "DRAFT"); return result;
     }

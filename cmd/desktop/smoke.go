@@ -21,6 +21,7 @@ import (
 
 	"spool/internal/appupdate"
 	"spool/internal/i18n"
+	"spool/internal/issues"
 	chatmodel "spool/internal/model"
 	"spool/internal/workspace"
 )
@@ -38,6 +39,19 @@ func (smokeDesktopLoginItem) SetOpenAtLogin(bool) error {
 
 func (p *panel) isolateSmokeStartup() {
 	p.startup = smokeDesktopLoginItem{}
+	// gh 可能从 Keychain 读取凭据，不能仅依赖临时配置目录隔离。
+	p.github.disabled = true
+	p.github.status = issues.CLIStatus{State: issues.CLIMissing}
+	p.sessionsEphemeral = true
+	p.smokeSession = mygo.NewEphemeralSession()
+	// Cookie 不按端口隔离，匿名探针也不能读取系统默认 WebKit cookie。
+	p.notificationCookies = func(string) ([]mygo.Cookie, error) { return nil, nil }
+}
+
+func (p *panel) privateWebViewOptions() mygo.WebViewOptions {
+	options := chatWebViewOptions()
+	options.Page.Session = p.smokeSession
+	return options
 }
 
 // The release probe never opens a caller-supplied database, probes an agent,
@@ -349,6 +363,15 @@ func (p *panel) probeLoginAppearance(ctx context.Context, view *mygo.WebView, re
 			const input = document.querySelector('.login-panel input');
 			const copyRect = copy.getBoundingClientRect(), storyRect = story.getBoundingClientRect();
 			const inputRect = input.getBoundingClientRect();
+			// 按正式角色计算期望值，不保留 P3 迁移前的 14px 和固定高度上限。
+			const sample = document.createElement('span');
+			sample.style.cssText = 'position:absolute;visibility:hidden;font-size:var(--text-input-editor-font-size);line-height:var(--text-input-line-height)';
+			document.body.append(sample);
+			const expectedStyle = getComputedStyle(sample);
+			const expectedFontSize = expectedStyle.fontSize;
+			// Desktop 登录输入保留上下 9px padding 和各 1px 边框。
+			const expectedInputHeight = Math.max(40, parseFloat(expectedStyle.lineHeight) + 20);
+			sample.remove();
 			const footerRect = document.querySelector('.login-foot').getBoundingClientRect();
 			const copyOffset = copyRect.left - storyRect.left - parseFloat(getComputedStyle(story).paddingLeft);
 			const centerOffset = copyRect.top + copyRect.height / 2 - storyRect.top - storyRect.height / 2;
@@ -359,14 +382,14 @@ func (p *panel) probeLoginAppearance(ctx context.Context, view *mygo.WebView, re
 				textAlign: getComputedStyle(copy).textAlign === 'start',
 				leftInset: Math.abs(copyOffset) <= 1,
 				verticalCenter: Math.abs(centerOffset) <= 35,
-				inputSize: inputRect.height >= 40 && inputRect.height <= 44 && getComputedStyle(input).fontSize === '14px',
+				inputSize: inputRect.height >= 40 && Math.abs(inputRect.height - expectedInputHeight) <= 1 && getComputedStyle(input).fontSize === expectedFontSize,
 				footerInset: Math.abs(footerOffset) <= 1,
 				noOverflow: document.documentElement.scrollWidth <= innerWidth
 			};
 			return {ready: Object.values(checks).every(Boolean), checks,
 				measurements: {theme: document.documentElement.dataset.theme, language: document.documentElement.lang,
 				textAlign: getComputedStyle(copy).textAlign, copyOffset, centerOffset, footerOffset,
-				inputHeight: inputRect.height, inputFontSize: getComputedStyle(input).fontSize,
+				inputHeight: inputRect.height, inputFontSize: getComputedStyle(input).fontSize, expectedInputHeight, expectedFontSize,
 				viewportWidth: innerWidth, scrollWidth: document.documentElement.scrollWidth}};
 		`, theme)); err != nil {
 			return fmt.Errorf("login appearance %s: %w", theme, err)

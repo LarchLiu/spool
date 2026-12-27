@@ -156,7 +156,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 		options := chatWebViewOptions()
 		server, _ := p.servers.find(id)
 		state.session = p.desktopServerSession(server)
-		state.sessionReady = state.session == mygo.DefaultSession()
+		state.sessionReady = p.sessionsEphemeral || state.session == mygo.DefaultSession()
 		options.Page.Session = state.session
 		tabs, _ := json.Marshal(p.desktopServerTabsFor(id))
 		options.Page.PreloadScript += "\nwindow.spoolServers = " + string(tabs) + ";"
