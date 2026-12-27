@@ -16,6 +16,7 @@ final class NativeSelect extends LinearLayout {
     private final TextView selected;
     private String value;
     private NativePopover menu;
+    private int minimumOptionHeight = 36;
 
     NativeSelect(NativeUi ui, String label, String value, String[] values, String[] labels,
             boolean languageChoice, Consumer<String> change) {
@@ -72,9 +73,12 @@ final class NativeSelect extends LinearLayout {
         });
     }
 
-    void bind(String value) {
+    void bind(String value) { bind(value, value); }
+
+    // 未列为可选项的既有自定义值仅展示名称，不额外开放编辑入口。
+    void bind(String value, String fallbackLabel) {
         this.value = value;
-        String label = value;
+        String label = fallbackLabel;
         for (int i = 0; i < values.length; i++) if (values[i].equals(value)) label = labels[i];
         selected.setText(label);
     }
@@ -90,6 +94,8 @@ final class NativeSelect extends LinearLayout {
 
     void onChange(Consumer<String> change) { this.change = change; }
 
+    void setMinimumOptionHeight(int heightDp) { minimumOptionHeight = Math.max(36, heightDp); }
+
     void bindLabel(String value, String label) {
         for (int i = 0; i < values.length; i++) if (values[i].equals(value)) labels[i] = label;
         bind(this.value);
@@ -103,13 +109,14 @@ final class NativeSelect extends LinearLayout {
             String option = values[i];
             boolean current = option.equals(value);
             if (current) initial = i;
-            menu.selectOption(labels[i], descriptions[i] == null ? "" : descriptions[i], current, () -> {
+            LinearLayout row = menu.selectOption(labels[i], descriptions[i] == null ? "" : descriptions[i], current, () -> {
                 menu.dismiss();
                 requestFocus();
                 if (!option.equals(value)) change.accept(option);
             });
+            row.setMinimumHeight(ui.dp(minimumOptionHeight));
         }
-        menu.showSelect(this, initial);
+        menu.showSelect(this, initial, 180, minimumOptionHeight);
     }
 
     @Override protected void onDetachedFromWindow() {

@@ -1,0 +1,189 @@
+{
+  "version": 1,
+  "textSize": {
+    "label": "Text size",
+    "options": [
+      { "value": "small", "label": "Small text" },
+      { "value": "normal", "label": "Normal" },
+      { "value": "large", "label": "Large text" }
+    ]
+  },
+  "groups": [
+    {
+      "id": "palette",
+      "label": "Theme style",
+      "icon": "palette",
+      "resetLabel": "Restore classic colors",
+      "help": "Colors do not change your text size, reading preferences, or display mode.",
+      "fields": [
+        {
+          "id": "theme_style",
+          "label": "Theme style",
+          "options": [
+            { "value": "spool", "label": "Classic" },
+            { "value": "paper", "label": "Warm paper" },
+            { "value": "mist", "label": "Mist blue" },
+            { "value": "forest", "label": "Forest" },
+            { "value": "graphite", "label": "Graphite" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reading",
+      "label": "Text and reading",
+      "icon": "book-open",
+      "resetLabel": "Restore this group",
+      "help": "Reading settings affect prose, not controls, input fields, code, or wide tables. Width is limited by the available screen space.",
+      "fields": [
+        {
+          "id": "reading_font",
+          "label": "Reading font",
+          "options": [
+            { "value": "system", "label": "System font" },
+            { "value": "serif", "label": "Serif" }
+          ]
+        },
+        {
+          "id": "reading_spacing",
+          "label": "Reading line spacing",
+          "options": [
+            { "value": "compact", "label": "Compact" },
+            { "value": "normal", "label": "Normal" },
+            { "value": "relaxed", "label": "Relaxed" }
+          ]
+        },
+        {
+          "id": "reading_width",
+          "label": "Reading width",
+          "options": [
+            { "value": "narrow", "label": "Narrow" },
+            { "value": "normal", "label": "Normal" },
+            { "value": "wide", "label": "Wide" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "code",
+      "label": "Code appearance",
+      "icon": "code",
+      "resetLabel": "Restore this group",
+      "help": "Code size and colors are independent of reading settings. Inline code keeps the surrounding line height.",
+      "fields": [
+        {
+          "id": "code_size",
+          "label": "Code text size",
+          "options": [
+            { "value": "smaller", "label": "One step smaller" },
+            { "value": "inherit", "label": "Follow text size" },
+            { "value": "larger", "label": "One step larger" }
+          ]
+        },
+        {
+          "id": "code_theme",
+          "label": "Code colors",
+          "options": [
+            { "value": "auto", "label": "Follow display mode" },
+            { "value": "light", "label": "Light" },
+            { "value": "dark", "label": "Dark" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "layout",
+      "label": "Interface details",
+      "icon": "panels-top-left",
+      "resetLabel": "Restore this group",
+      "help": "Density changes spacing without reducing text size or minimum touch targets.",
+      "fields": [
+        {
+          "id": "density",
+          "label": "Interface density",
+          "options": [
+            { "value": "compact", "label": "Compact" },
+            { "value": "normal", "label": "Normal" },
+            { "value": "comfortable", "label": "Comfortable" }
+          ]
+        },
+        {
+          "id": "bubble_style",
+          "label": "Message bubble style",
+          "options": [
+            { "value": "auto", "label": "Follow theme" },
+            { "value": "neutral", "label": "Neutral" },
+            { "value": "tinted", "label": "Theme tint" }
+          ]
+        },
+        {
+          "id": "corner_style",
+          "label": "Corner style",
+          "options": [
+            { "value": "subtle", "label": "Subtle corners" },
+            { "value": "normal", "label": "Normal" },
+            { "value": "rounded", "label": "Rounded" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "accessibility",
+      "label": "Accessibility display",
+      "icon": "accessibility",
+      "resetLabel": "Restore this group",
+      "help": "System accessibility requirements always take priority. Follow system uses platform defaults when no system signal is available.",
+      "fields": [
+        {
+          "id": "contrast",
+          "label": "Increased contrast",
+          "options": [
+            { "value": "system", "label": "Follow system" },
+            { "value": "more", "label": "More contrast" }
+          ]
+        },
+        {
+          "id": "motion",
+          "label": "Motion effects",
+          "options": [
+            { "value": "system", "label": "Follow system" },
+            { "value": "reduce", "label": "Reduce motion" }
+          ]
+        },
+        {
+          "id": "transparency",
+          "label": "Transparency effects",
+          "options": [
+            { "value": "system", "label": "Follow system" },
+            { "value": "reduce", "label": "Reduce transparency" }
+          ]
+        }
+      ]
+    }
+  ],
+  "messages": [
+    "Personalization",
+    "Personalization is saved only on this device, not to your account.",
+    "Custom colors",
+    "Restore text size",
+    "Restore all personalization",
+    "Restore text size and all personalization groups? Display mode, language, notifications, sidebar settings, and saved themes will not change.",
+    "Restore defaults",
+    "Saving personalization...",
+    "Personalization saved.",
+    "Personalization could not be saved. Your last saved settings have been restored. Try again.",
+    "These preferences are only available on this page and will not survive a reload.",
+    "These preferences were saved by a newer version and are read-only here.",
+    "These preferences are read-only in this window.",
+    "Some preferences could not be reset: {groups}. Retry those groups.",
+    "All personalization was restored.",
+    "Personalization preview",
+    "This isolated preview does not read or write your saved preferences.",
+    "Selected conversation",
+    "A readable interface keeps your choices independent.",
+    "Read more",
+    "Example message",
+    "Preview input",
+    "Preview action"
+  ]
+}

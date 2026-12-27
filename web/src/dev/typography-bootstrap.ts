@@ -32,7 +32,9 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
   });
 }
 
-if (location.pathname === "/dev/chat-presentation")
+if (location.pathname === "/dev/personalization")
+  void import("./personalization-preview");
+else if (location.pathname === "/dev/chat-presentation")
   void import("./chat-presentation-preview");
 else if (location.pathname === "/dev/document-presentation")
   void import("./document-presentation-preview");

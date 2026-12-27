@@ -1,0 +1,60 @@
+html,
+body,
+#root {
+  height: auto;
+  min-height: 100%;
+  overflow: auto;
+}
+.personalization-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
+  gap: 24px;
+  width: min(1280px, 100%);
+  padding: 24px;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+.personalization-preview > header {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.personalization-preview h1 {
+  font-family: var(--text-heading-lg-font-family);
+  font-size: var(--text-heading-lg-font-size);
+  font-weight: var(--text-heading-lg-font-weight);
+  line-height: var(--text-heading-lg-line-height);
+}
+.personalization-preview-original {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+.personalization-preview-original > * {
+  flex: 1;
+  min-width: 120px;
+}
+.personalization-preview-settings,
+.personalization-preview-sample {
+  min-width: 0;
+}
+.personalization-preview-sample {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  gap: 24px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px;
+  background: var(--surface);
+}
+.personalization-preview-sample .composer {
+  width: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 850px) {
+  .personalization-preview {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+  }
+}

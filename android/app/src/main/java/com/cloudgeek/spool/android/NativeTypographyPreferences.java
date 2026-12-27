@@ -30,7 +30,7 @@ final class NativeTypographyPreferences {
     private final SharedPreferences preferences;
     private final List<Consumer<Snapshot>> listeners = new ArrayList<>();
     private Snapshot snapshot;
-    private boolean writing;
+    private boolean writing, readFailed;
     private String failedValue;
     private final Handler main = new Handler(Looper.getMainLooper());
     // SharedPreferences 仅弱引用监听器，权威入口必须持有其强引用。
@@ -102,7 +102,8 @@ final class NativeTypographyPreferences {
         requireMain();
         if (value == null || !value.equals(NativeTypography.parseTextSize(value))) return Update.INVALID;
         refresh();
-        if (snapshot.textSize.equals(value)) return Update.UNCHANGED;
+        // 读取失败时仅保留显示快照，不能据此确认持久化值已是目标值。
+        if (!readFailed && snapshot.textSize.equals(value)) return Update.UNCHANGED;
         boolean saved;
         writing = true;
         try { saved = storage.save(value); }
@@ -119,11 +120,15 @@ final class NativeTypographyPreferences {
     private String readMode() {
         try {
             String value = storage.read();
+            readFailed = false;
             if (failedValue != null && failedValue.equals(value)) return snapshot.textSize;
             failedValue = null;
             return NativeTypography.parseTextSize(value);
         }
-        catch (RuntimeException unavailable) { return snapshot == null ? NativeTypography.DEFAULT_TEXT_SIZE : snapshot.textSize; }
+        catch (RuntimeException unavailable) {
+            readFailed = true;
+            return snapshot == null ? NativeTypography.DEFAULT_TEXT_SIZE : snapshot.textSize;
+        }
     }
 
     private void publish(String value) {

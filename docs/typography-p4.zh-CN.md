@@ -187,7 +187,7 @@ Android 首轮 182 项中有 14 项失败：四项暴露语言更新晚于子窗
 
 ### 2. 必要边界、交互状态与强制色
 
-- Web 删除全局清除键盘 outline 的规则。正式控件使用独立 `:focus-visible`；可滚动 tabs 的焦点向内绘制，避免被视口裁切。IUI 输入、选择和中性按钮的必要边界使用 `borderStrong`，装饰分隔线不机械加粗；placeholder 使用校准 muted，hover/pressed 使用有效状态角色，主按钮保持成套前景与 primaryHover。
+- Web 删除全局清除键盘 outline 的规则。正式控件使用独立 `:focus-visible`；可滚动 tabs 的焦点向内绘制，避免被视口裁切。IUI 输入、选择和中性按钮的必要边界使用 `borderStrong`，装饰分隔线不机械加粗；placeholder 按所在表面校准，composer 另按输入区实际背景派生低强调提示色；hover/pressed 使用有效状态角色，主按钮保持成套前景与 primaryHover。
 - 强制色保留系统调整，不设置全局 `forced-color-adjust: none`。开关滑块、单选点与选中标记使用配对系统色。选中分段和 tabs 使用 Canvas/CanvasText、Highlight 边界与字重；tabs 键盘焦点另用虚线表达，不以选中代替焦点。
 - 截图复核发现反色分段虽然 computed contrast 合格，真实字形却被系统背板遮成色块。改用系统正文墨色后，新增文字内区的前景/背景像素断言，同时检查正式 tabs 标签，不能只数颜色种类或比较 CSS 声明。
 - Android 补齐共享控件与 tabs 的 focused 分支；按下、hover 与焦点可以共存。主按钮外环对宿主背景可读，必要时以内侧黑/白环与按钮原填色分离；IUI 必要边框与主按钮 hover 同步修正。不重建输入或业务组件，不用配色版本触发布局重放。
@@ -212,6 +212,19 @@ Android 退出夹具在 API 26/35 的真实 Activity 视口中检查 320/768、�
 | 实际启动与交互 | 隔离开发应用已启动并操作，已查看代表截图；暗色/大字切换后原草稿和选区保留，无 page error。不访问真实账号、偏好或业务数据。 |
 
 完整 Web 最终执行耗时约 168 秒、退出码 0；前一轮被 120 秒限制中止、退出码 143，未计为通过。最终日志为 `exit-web/final-web.log`，Android 去重摘要为 `exit-android/final-exit-summary.json`；三语正文、原生缩放、强制色字形及 Native Canvas 代表截图分别保留在两目录中。未运行无关的全量 Go/race、Android 全量、打包安装或真实设备检查；已有各批结果不重复相加。
+
+## 后续界面回归修正（2026-12-27）
+
+退出矩阵之后，根据实际聊天界面反馈修正了以下局部问题，不改变主题存储、七档字号和全局可读性契约：
+
+- composer 共用原有圆角外框，内部 textarea 不再另画半截焦点框；其他控件的键盘焦点保留，强制色将焦点画在完整 composer 外框。
+- 模型与权限的外部摘要使用 `text.meta`（11/12/13），展开菜单仍使用 `text.ui`，图标、业务色与最小点击区域不变。
+- 提示语按 composer 实际 `elevated` 表面独立派生低强调色，普通至少 4.5:1、增强至少 7:1；不降低全局 muted 的可读性。普通内置主题的 composer 装饰边框恢复原始柔和色，必要控件边框、合法自定义边框、增强及强制色规则保留。
+- shared Markdown 的排除选择器不再抬高段距规则优先级，首标题与末段归零重新生效，消除用户单段气泡下方额外段距；段间距、列表项间距和原 padding 保留。Android 原有最后段落归零逻辑未改变，新增实际几何回归。
+
+本机 Chrome 已覆盖五主题亮暗、普通/增强、真实菜单、强制色和消息几何，Android 对应 hint、摘要、外框像素及单段气泡通过 scoped Robolectric 回归。代表截图位于 `build/artifacts/composer-style/`。这些是后续修正的证据，不改变上文历史退出批次的执行数量与源码快照，也不等同实机验收。
+
+P4 目前没有已知未修复的工程阻塞；P5 已进入[首批统一设置实现](typography-p5.zh-CN.md)，正式开放仍受下述门槛约束。
 
 ## 发布前仍需完成的实际平台验收
 

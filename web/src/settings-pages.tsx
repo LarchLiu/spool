@@ -33,6 +33,8 @@ import { SettingsBack, SettingsList } from "./settings-list";
 import { DescriptionEditor } from "./settings-descriptions";
 import { usePendingSettings, usePendingSettingsSave } from "./settings-pending";
 import { ThemePicker } from "./theme-picker";
+import { personalizationSettingsEnabled } from "./personalization-settings";
+import { PersonalizationSettings } from "./personalization-settings-entry";
 import { VoxlSettings } from "./voxl-settings";
 import { ASRSettings } from "./asr-settings";
 import { DesktopDelegationPreferences } from "./desktop-delegation-preferences";
@@ -1537,6 +1539,7 @@ export function AppearancePage({ data, run, t }: PageProps) {
           />
         </Row>
       </Card>
+      {personalizationSettingsEnabled && <PersonalizationSettings t={t} />}
       {typeof data.open_at_login === "boolean" && (
         <Card title={t("Startup")}>
           <Row

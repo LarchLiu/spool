@@ -125,6 +125,9 @@ final class NativeIcons {
             case "maximize_2": resource = R.drawable.web_icon_maximize_2; break;
             case "fullscreen": resource = R.drawable.web_icon_fullscreen; break;
             case "fullscreen_exit": resource = R.drawable.web_icon_fullscreen_exit; break;
+            case "code": resource = R.drawable.web_icon_code; break;
+            case "panels_top_left": resource = R.drawable.web_icon_panels_top_left; break;
+            case "accessibility": resource = R.drawable.web_icon_accessibility; break;
             case "escape": resource = R.drawable.web_icon_escape; break;
             case "tab": resource = R.drawable.web_icon_tab; break;
             case "alt": resource = R.drawable.web_icon_alt; break;

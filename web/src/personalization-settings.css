@@ -1,0 +1,158 @@
+.personalization-settings,
+.personalization-confirm {
+  min-width: 0;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  font-weight: var(--text-ui-font-weight);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
+  color: var(--text);
+}
+.personalization-settings {
+  display: grid;
+  gap: calc(14px * var(--chat-density-spacing, 1));
+}
+.personalization-settings h2,
+.personalization-confirm h3 {
+  margin: 0;
+  font-family: var(--text-heading-sm-font-family);
+  font-size: var(--text-heading-sm-font-size);
+  font-weight: var(--text-heading-sm-font-weight);
+  line-height: var(--text-heading-sm-line-height);
+  letter-spacing: var(--text-heading-sm-letter-spacing);
+}
+.personalization-help {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  overflow-wrap: anywhere;
+}
+.personalization-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.personalization-row > span {
+  overflow-wrap: anywhere;
+}
+.personalization-row > button {
+  justify-self: start;
+  grid-column: 1 / -1;
+}
+.personalization-settings details {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: calc(10px * var(--chat-corner-scale, 1));
+  padding: calc(12px * var(--chat-density-spacing, 1));
+}
+.personalization-settings summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.personalization-settings summary::before {
+  content: "▸";
+}
+.personalization-settings details[open] > summary::before {
+  content: "▾";
+}
+.personalization-settings summary > svg {
+  flex-shrink: 0;
+}
+.personalization-summary {
+  min-width: 0;
+  flex-basis: 100%;
+  color: var(--muted);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+}
+.personalization-settings details > .personalization-help {
+  margin: 10px 0;
+}
+.personalization-settings details fieldset {
+  display: grid;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: calc(12px * var(--chat-density-spacing, 1));
+}
+.personalization-settings button,
+.personalization-confirm button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(8px * var(--chat-corner-scale, 1));
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.personalization-settings button:hover:not(:disabled),
+.personalization-confirm button:hover:not(:disabled) {
+  background: var(--soft);
+}
+.personalization-settings button:disabled {
+  cursor: not-allowed;
+}
+.custom-select-menu.personalization-select-menu [role="option"] {
+  min-height: 44px;
+  min-width: 44px;
+}
+.personalization-settings .custom-select-trigger > span,
+.personalization-select-menu button > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.personalization-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.personalization-status:empty {
+  display: none;
+}
+.personalization-status p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.personalization-status [role="alert"] {
+  color: var(--danger);
+}
+.personalization-confirm {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(14px * var(--chat-corner-scale, 1));
+  padding: 24px;
+  background: var(--elevated);
+}
+.personalization-confirm::backdrop {
+  background: #0007;
+}
+@media (max-width: 420px) {
+  .personalization-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (forced-colors: active) {
+  .personalization-settings button,
+  .personalization-confirm,
+  .personalization-confirm button {
+    border-color: ButtonText;
+  }
+}

@@ -7,7 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { labMix } from './css-lab.mjs';
 import { generateDesignTokens, paletteHex, readPaletteModel } from '../../tools/generate-design-tokens.mjs';
-import { hasSharedTranslation } from './shared-ui-text.mjs';
+import { hasSharedTranslation, appearanceSettingsTextKeys } from './shared-ui-text.mjs';
+import { generateAppearanceSettings, readAppearanceSettings } from './appearance-settings.mjs';
 import { chartPaletteOutputs, readChartPalette } from '../../tools/chart-palette.mjs';
 import { VoiceMessageIcon } from '../../web/src/voice-message-icon.tsx';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -19,7 +20,10 @@ const check = process.argv.includes('--check');
 // Text-only tasks can avoid rewriting unrelated shared icon/style assets.
 const textOnly = process.argv.includes('--text-only');
 // 完整同步复用唯一排版/色板生成入口；纯文字任务仍保持原有 scoped 范围。
-if (!textOnly) generateDesignTokens({ root, check });
+if (!textOnly) {
+  generateDesignTokens({ root, check });
+  generateAppearanceSettings({ root, check });
+}
 // A text task may also add one shared icon without rewriting other assets.
 const textIcon = process.argv.find(arg => arg.startsWith('--icon='))?.slice('--icon='.length);
 const generated = [];
@@ -56,6 +60,7 @@ const icons = {
   book_open:'BookOpen', history:'History', file_pen:'FilePenLine', file_plus:'FilePlus2', file_x:'FileX2', crosshair:'Crosshair', arrow_up_right:'ArrowUpRight',
   goal:'Goal', lightbulb:'Lightbulb', minimize_2:'Minimize2', bug:'Bug', repeat_2:'Repeat2', scan_search:'ScanSearch', package:'Package', command_terminal:'Terminal',
   keyboard:'Keyboard', pan:'Move', minus:'Minus', fit:'Scan', maximize_2:'Maximize2', fullscreen:'Maximize', fullscreen_exit:'Minimize',
+  code:'Code', panels_top_left:'PanelsTopLeft', accessibility:'Accessibility',
   escape:'CornerUpLeft', tab:'ArrowRightToLine', alt:'Option', shift:'ArrowBigUp', arrow_right:'ArrowRight', external_link:'ExternalLink', github:'Github',
 };
 function attrs(source) {
@@ -211,7 +216,8 @@ const chinese=JSON.parse(fs.readFileSync(path.join(root,'locales/zh-CN.json'),'u
 const japanese=JSON.parse(fs.readFileSync(path.join(root,'locales/ja.json'),'utf8'));
 const catalogs=[english,chinese,japanese];
 const nativeSource=path.join(root,'android/app/src/main/java/com/cloudgeek/spool/android');
-const textKeys=new Set(['Default','Less','More','The next message creates a new chat with the selected agent and converted context.','Only sending with another agent creates a new chat. The original chat stays unchanged.']);
+const textKeys=new Set(['Default','Less','More','The next message creates a new chat with the selected agent and converted context.','Only sending with another agent creates a new chat. The original chat stays unchanged.',
+  ...appearanceSettingsTextKeys(readAppearanceSettings({ root }))]);
 // MCP approval status text comes from the server rather than native source literals.
 for (const key of [
  'This request uses a form that Spool cannot display yet.',

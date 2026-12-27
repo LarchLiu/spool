@@ -11,6 +11,8 @@ import java.util.function.BiConsumer;
 
 /** Native app settings shell, also used for the separate server connection settings. */
 final class NativeSettings extends Dialog {
+    // P5 尚未达到发布门槛，正式入口继续只开放原有显示模式和语言。
+    static final boolean P5_ENABLED = false;
     Content content;
     private NativeUi ui;
     NativeModalFrame modal;
@@ -48,7 +50,7 @@ final class NativeSettings extends Dialog {
 
     void bind(NativeUi ui, String theme, String language, java.util.function.Consumer<LinearLayout> additions) {
         if (this.ui != null) this.ui.dismissMenus();
-        if (content != null) content.presentation.close();
+        if (content != null) content.closePresentation();
         int top = scroll == null ? 0 : scrollPosition();
         content = new Content(ui, theme, language, version, change, close, appearanceOnly);
         ui = content.presentation.ui;
@@ -111,7 +113,7 @@ final class NativeSettings extends Dialog {
     @Override public void dismiss() {
         ui.dismissMenus();
         super.dismiss();
-        content.presentation.close();
+        content.closePresentation();
     }
 
     @Override public void cancel() { close.run(); }
@@ -119,6 +121,7 @@ final class NativeSettings extends Dialog {
     static final class Content extends LinearLayout {
         final LinearLayout heading, additions, versionInfo, versionRow, updates;
         final NativeAppearanceSection appearance;
+        final NativePersonalizationSection personalization;
         final NativeUi.IconButton close, repository;
         final TextView version, title;
         final NativeDomainPresentation presentation;
@@ -146,6 +149,11 @@ final class NativeSettings extends Dialog {
             addView(presentation.gap(24));
             appearance = appearanceOnly ? new NativeAppearanceSection(ui, theme, language, change) : null;
             if (appearance != null) addView(appearance, new LayoutParams(-1, -2));
+            personalization = appearanceOnly && P5_ENABLED ? new NativePersonalizationSection(ui) : null;
+            if (personalization != null) {
+                addView(presentation.gap(24));
+                addView(personalization, new LayoutParams(-1, -2));
+            }
             additions = ui.column();
             addView(additions, new LayoutParams(-1, -2));
             version = ui.text(ui.t("Current version: {version}", "version", currentVersion), 11, ui.muted);
@@ -185,6 +193,11 @@ final class NativeSettings extends Dialog {
             presentation.surface(this, "elevated", 18, true);
             updates = ui.column();
             if (appearanceOnly) addView(updates, new LayoutParams(-1, -2));
+        }
+
+        void closePresentation() {
+            if (personalization != null) personalization.close();
+            presentation.close();
         }
 
         void setUpdateView(NativeUpdateView view) {

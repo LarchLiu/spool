@@ -1,6 +1,8 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Check, Github, Monitor, Moon, Sun, X } from "lucide-react";
 import type { Translator } from "./i18n";
+import { personalizationSettingsEnabled } from "./personalization-settings";
+import { PersonalizationSettings } from "./personalization-settings-entry";
 import { CustomSelect } from "./custom-select.js";
 import {
   languages,
@@ -160,6 +162,7 @@ export function AppearanceDialog({
           ))}
         </div>
       </fieldset>
+      {personalizationSettingsEnabled && <PersonalizationSettings t={t} />}
       <div className="language-choice">
         <span>{t("Language")}</span>
         <CustomSelect

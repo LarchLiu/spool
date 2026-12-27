@@ -80,6 +80,7 @@ export default defineConfig({
             path !== "/" &&
             path !== "/dev/typography" &&
             path !== "/dev/chat-presentation" &&
+            path !== "/dev/personalization" &&
             path !== "/dev/document-presentation"
           )
             return next();
