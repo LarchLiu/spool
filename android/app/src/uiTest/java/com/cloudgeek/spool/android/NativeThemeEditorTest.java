@@ -48,6 +48,17 @@ public class NativeThemeEditorTest {
             if (editor != null) editor.dismiss(); appearanceSubscription.close(); librarySubscription.close(); NativeThemeDocuments.close(controller.get()); controller.close();
         }
     }
+    @Test public void latePreviewAfterApplyOrCancelNeverReadsClosedDraftOrWritesAgain() {
+        for (boolean apply : new boolean[] {true, false}) try (Harness h = new Harness()) {
+            var editor = h.open(); editor.fields.get("light.accent").setText("#123456");
+            if (apply) editor.commit(false); else editor.cancel();
+            assertFalse(editor.isShowing());
+            // 真机的帧回调可能先于异步 OnDismiss；迟到刷新必须是无操作。
+            editor.renderPreview(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(apply ? 1 : 0, h.target.writes); assertEquals(0, h.library.snapshot().themes.size());
+            assertEquals(apply ? "custom" : "spool", h.preferences.snapshot().value("palette", "theme_style"));
+        }
+    }
     @Test public void typingAndCancelEscapeAndBackNeverPersistOrBroadcast() {
         for (int exit = 0; exit < 3; exit++) try (Harness h = new Harness()) {
             NativeThemeEditor editor = h.open(); List<NativeAppearancePreferences.Snapshot> events = new ArrayList<>(); h.preferences.subscribe(events::add);

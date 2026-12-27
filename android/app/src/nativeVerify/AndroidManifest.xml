@@ -11,6 +11,7 @@
         <activity-alias android:name=".MainActivity" android:targetActivity=".NativeAdbNotificationProbeActivity" android:exported="false" />
         <receiver android:name=".NativeAdbNotificationProbeActivity$Reply" android:exported="false" />
         <activity android:name=".NativeDesktopProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
+        <activity android:name=".NativeThemeEditorProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
         <activity android:name=".MainActivity" tools:node="remove" />
         <activity android:name=".NativeVisualProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
             <intent-filter>

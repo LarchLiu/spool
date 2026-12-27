@@ -159,6 +159,11 @@ final class NativeThemeEditor extends Dialog {
         setOnDismissListener(ignored -> dispose());
         load(imported);
     }
+    @Override public void dismiss() {
+        // OnDismiss 通过消息异步通知；先停止订阅和帧回调，避免已提交的草稿再次预览。
+        dispose();
+        super.dismiss();
+    }
     @Override public void show() {
         super.show(); getWindow().setLayout(-1, -1);
         subscription = appearance.subscribe(ignored -> schedulePreview());
@@ -215,6 +220,7 @@ final class NativeThemeEditor extends Dialog {
         return result.conflicts;
     }
     void renderPreview() {
+        if (closed || !isShowing()) return;
         NativeAppearanceSnapshot current = effective();
         NativeAppearancePreferences.Snapshot preferences = draft.preview();
         lightPreview.preview(current, preferences);
