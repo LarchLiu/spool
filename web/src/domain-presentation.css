@@ -1,0 +1,434 @@
+/* P3：Web/PWA 与 Desktop 共用的整域呈现。复用共享字阶、外观因子与
+   业务生命周期，不引入私有色板或缩放；阅读偏好仅作用于自然文本。 */
+:is(
+  .tf-modal,
+  .meeting-editor,
+  .settings-address-qr-dialog,
+  .settings-relay-approval-dialog,
+  .settings-description-dialog
+) {
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
+}
+:is(
+    .tf-board,
+    .tf-modal,
+    .meeting-room,
+    .meeting-editor,
+    .desktop-settings-shell,
+    .settings-description-dialog,
+    .settings-relay-approval-dialog
+  )
+  :is(
+    input:not([type="checkbox"], [type="radio"], [type="range"]),
+    textarea,
+    select
+  ) {
+  font: var(--text-input-font-weight) var(--text-input-editor-font-size) /
+    var(--text-input-line-height) var(--text-input-font-family);
+  letter-spacing: var(--text-input-letter-spacing);
+}
+:is(
+    .tf-board,
+    .tf-modal,
+    .meeting-room,
+    .meeting-editor,
+    .desktop-settings-shell
+  )
+  :is(input, textarea)::placeholder {
+  color: var(--text-secondary-color);
+  opacity: 1;
+}
+:is(
+    .tf-board,
+    .tf-modal,
+    .meeting-room,
+    .meeting-editor,
+    .desktop-settings-shell
+  )
+  :is(button, a, input, textarea, select, summary):focus-visible {
+  outline: 2px solid var(--color-primary-focus);
+  outline-offset: 2px;
+}
+:is(
+    .tf-board,
+    .tf-modal,
+    .meeting-room,
+    .meeting-editor,
+    .desktop-settings-shell
+  )
+  :is(button, input, select, textarea) {
+  max-width: 100%;
+}
+:is(.tf-board, .tf-modal) .segmented-tab,
+.desktop-settings-shell .segmented-tab {
+  --tab-font-size: var(--text-ui-font-size);
+  height: auto;
+  min-height: var(--tab-height);
+  padding-block: calc(8px * var(--chat-density-spacing));
+  font-family: var(--text-ui-font-family);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
+}
+.tf-board .tf-view-tabs .segmented-tab {
+  padding-block: calc(3px * var(--chat-density-spacing));
+}
+:is(.tf-select-menu, #tf-board-actions-menu, .settings-select-menu) {
+  border-radius: calc(8px * var(--chat-corner-scale));
+}
+:is(.tf-select-menu, #tf-board-actions-menu, .settings-select-menu)
+  :is([role="option"], [role="menuitem"]) {
+  min-height: 32px;
+  padding-block: calc(8px * var(--chat-density-spacing));
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
+}
+:is(.tf-select-menu, .settings-select-menu) .custom-select-description {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+.tf-board .tf-card-open strong {
+  font-weight: var(--text-label-font-weight);
+}
+:is(
+  .tf-column-count,
+  .tf-card-meta,
+  .tf-card-priority,
+  .tf-status,
+  .settings-state,
+  .settings-list-status,
+  .settings-progress,
+  .settings-update-last-check,
+  .settings-relay-pairing-status
+) {
+  font-variant-numeric: tabular-nums;
+}
+.tf-board .tf-board-context h2 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tf-board .tf-card-open small,
+.tf-board .tf-column-count {
+  color: var(--text-meta-color);
+}
+.tf-error,
+.kanban-session-tree :is(p, button:not(.kanban-thread-toggle)),
+#kanban-thread-menu .slash-command-empty {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+#kanban-thread-menu [role="option"],
+#kanban-thread-menu .slash-command-content strong {
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
+}
+#kanban-thread-menu .slash-command-content small {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+.kanban-thread-row {
+  height: auto;
+}
+.kanban-thread-toggle {
+  min-height: 31px;
+}
+.meeting-room {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+.meeting-room :is(.meeting-detail, .meeting-archive) {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+:is(.meeting-room, .meeting-editor) label,
+.meeting-editor :is(legend, summary),
+.meeting-archive > button > strong,
+.meeting-suggestions > li > strong,
+.meeting-capture-progress > strong {
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
+}
+.meeting-archive > button > :is(span, small),
+.meeting-title-row p,
+.meeting-player small,
+.meeting-suggestions small,
+.meeting-transcript .meeting-timestamp {
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
+  font-variant-numeric: tabular-nums;
+}
+:is(.meeting-muted, .meeting-notice, .meeting-empty p, .meeting-access p),
+.meeting-editor :is(p, [role="status"], [role="alert"]) {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+:is(.meeting-empty, .meeting-access) h1 {
+  font: var(--text-heading-lg-font-weight) var(--text-heading-lg-font-size) /
+    var(--text-heading-lg-line-height) var(--text-heading-lg-font-family);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
+}
+/* 发言者、时间、播放器、表单与状态反馈不继承衬线阅读字体。 */
+.meeting-room
+  :is(.meeting-transcript p, .meeting-generated-notes, .meeting-suggestions p),
+.desktop-settings-shell .settings-release-markdown :is(p, li, blockquote) {
+  font: var(--text-body-font-weight) var(--text-body-font-size) /
+    var(--chat-reading-line-height) var(--chat-reading-font);
+  letter-spacing: var(--text-body-letter-spacing);
+  max-width: min(100%, var(--chat-reading-width));
+}
+.meeting-editor
+  .meeting-notes-agents
+  :is(
+    .agent-rail-item,
+    .agent-model-option,
+    .agent-config-option,
+    button,
+    input
+  ) {
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
+  height: auto;
+}
+.meeting-editor
+  .meeting-notes-agents
+  :is(.agent-model-description, .agent-config-description, small) {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+:is(
+    .desktop-settings-shell,
+    .settings-description-dialog,
+    .settings-relay-approval-dialog
+  )
+  code,
+.desktop-settings-shell
+  :is(.settings-mcp-json textarea, .settings-pairing-code textarea) {
+  font: var(--text-code-font-weight) var(--presentation-code-font-size) /
+    var(--text-code-line-height) var(--text-code-font-family);
+  letter-spacing: var(--text-code-letter-spacing);
+}
+.desktop-settings-shell .settings-release-markdown h1 {
+  font: var(--markdown-h1-font-weight) var(--markdown-h1-font-size) /
+    var(--markdown-h1-line-height) var(--markdown-h1-font-family);
+}
+.desktop-settings-shell .settings-release-markdown h2 {
+  font: var(--markdown-h2-font-weight) var(--markdown-h2-font-size) /
+    var(--markdown-h2-line-height) var(--markdown-h2-font-family);
+}
+.desktop-settings-shell .settings-release-markdown :is(h3, h4, h5, h6) {
+  font: var(--markdown-h3-font-weight) var(--markdown-h3-font-size) /
+    var(--markdown-h3-line-height) var(--markdown-h3-font-family);
+}
+.desktop-settings-shell .settings-release-markdown pre {
+  max-width: 100%;
+  overflow: auto;
+}
+.desktop-settings-shell .settings-release-markdown table {
+  display: block;
+  overflow: auto;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+}
+.desktop-settings-shell .settings-remote-count {
+  height: auto;
+  min-height: 25px;
+}
+.desktop-settings-shell .settings-pairing-code > summary {
+  line-height: var(--text-ui-line-height);
+  padding-block: calc(6px * var(--chat-density-spacing));
+}
+:root[data-appearance-contrast="more"]
+  :is(
+    .tf-board,
+    .tf-modal,
+    .tf-select-menu,
+    #tf-board-actions-menu,
+    .settings-select-menu,
+    .meeting-room,
+    .meeting-editor,
+    .desktop-settings-shell,
+    .settings-description-dialog,
+    .settings-relay-approval-dialog
+  ) {
+  --muted: var(--text);
+  --meeting-muted: var(--text);
+  --line: var(--text);
+  --border-strong: var(--text);
+}
+:root[data-appearance-contrast="more"] .tf-status {
+  color: var(--text);
+  background: var(--soft);
+  outline: 1px solid currentColor;
+}
+:root[data-appearance-contrast="more"]
+  .desktop-settings-shell
+  .settings-state.online {
+  color: var(--text);
+}
+:root[data-appearance-transparency="reduce"] .settings-main-area {
+  background: var(--surface);
+}
+:root[data-appearance-transparency="reduce"]
+  :is(
+    .tf-select-menu,
+    #tf-board-actions-menu,
+    .settings-select-menu,
+    .meeting-editor,
+    .settings-address-qr-dialog,
+    .settings-relay-approval-dialog,
+    .settings-description-dialog
+  ) {
+  background: var(--elevated);
+  backdrop-filter: none;
+}
+:root[data-appearance-motion="reduce"]
+  :is(
+    .tf-board,
+    .tf-modal,
+    .tf-select-menu,
+    #tf-board-actions-menu,
+    .settings-select-menu,
+    #kanban-thread-menu,
+    .kanban-session-tree,
+    .meeting-room,
+    .meeting-editor,
+    .desktop-settings-shell,
+    .settings-description-dialog,
+    .settings-address-qr-dialog,
+    .settings-relay-approval-dialog
+  ),
+:root[data-appearance-motion="reduce"]
+  :is(
+    .tf-board,
+    .tf-modal,
+    .meeting-room,
+    .meeting-editor,
+    .desktop-settings-shell,
+    #kanban-thread-menu,
+    .kanban-session-tree
+  )
+  :is(*, *::before, *::after) {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .tf-board,
+    .tf-modal,
+    .tf-select-menu,
+    #tf-board-actions-menu,
+    .settings-select-menu,
+    #kanban-thread-menu,
+    .kanban-session-tree,
+    .meeting-room,
+    .meeting-editor,
+    .desktop-settings-shell,
+    .settings-description-dialog,
+    .settings-address-qr-dialog,
+    .settings-relay-approval-dialog
+  ),
+  :is(
+      .tf-board,
+      .tf-modal,
+      .meeting-room,
+      .meeting-editor,
+      .desktop-settings-shell,
+      #kanban-thread-menu,
+      .kanban-session-tree
+    )
+    :is(*, *::before, *::after) {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+.meeting-editor
+  .meeting-notes-agents
+  :is(h3, h4, .agent-group-name, .effort-heading) {
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
+}
+.meeting-editor .meeting-notes-agents :is(.effort-caption, h3 small) {
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
+}
+.meeting-editor
+  .meeting-notes-agents
+  :is(.agent-config-status, .model-popover p) {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+.meeting-editor .meeting-notes-agents .agent-model-option {
+  min-height: 40px;
+  padding-block: calc(6px * var(--chat-density-spacing));
+}
+/* 窄屏设置保留完整导航，不让侧栏占掉一半表单宽度。 */
+@media (max-width: 600px) {
+  .desktop-settings-shell {
+    flex-direction: column;
+  }
+  .desktop-settings-shell .settings-sidebar {
+    width: 100%;
+    flex: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--settings-divider);
+  }
+  .desktop-settings-shell .settings-sidebar-content {
+    padding: calc(12px * var(--chat-density-spacing)) 12px;
+  }
+  :root[data-desktop-platform="darwin"] .settings-sidebar-content {
+    padding-top: 62px;
+  }
+  .desktop-settings-shell .settings-sidebar h1 {
+    margin: 0 0 calc(8px * var(--chat-density-spacing));
+  }
+  .desktop-settings-shell .settings-sidebar nav {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+  }
+  .desktop-settings-shell .settings-nav-group {
+    display: flex;
+    align-items: center;
+    flex: none;
+    margin: 0;
+  }
+  .desktop-settings-shell .settings-nav-group > p {
+    margin: 0 8px 0 0;
+  }
+  .desktop-settings-shell .settings-nav-group button {
+    width: auto;
+    flex: none;
+  }
+  .desktop-settings-shell .settings-sidebar-bottom {
+    padding-block: calc(6px * var(--chat-density-spacing));
+    min-height: 38px;
+  }
+  .desktop-settings-shell .settings-row-control,
+  .desktop-settings-shell .settings-path {
+    flex-wrap: wrap;
+  }
+  .desktop-settings-shell .settings-path input {
+    flex-basis: 100%;
+  }
+  .desktop-settings-shell .settings-page {
+    padding-inline: 12px;
+  }
+}

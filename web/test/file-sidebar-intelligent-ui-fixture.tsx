@@ -35,6 +35,9 @@ const documents: Record<string, ProjectFile> = {
   "docs/unsafe.html": file("docs/unsafe.html", '<h1>HTML remains sandboxed</h1><script>parent.filePwned=true</script><img src="/api/private-image"><iframe src="https://example.invalid/frame"></iframe>', "text/html"),
 };
 const requests: string[] = [];
+const workspaceChoices: string[] = [];
+let directoryError = "";
+let directoryTruncated = false;
 let pendingFile: { resolve(): void; promise: Promise<void> } | undefined;
 const fetchOriginal = window.fetch.bind(window);
 window.fetch = async (input, init) => {
@@ -49,8 +52,11 @@ window.fetch = async (input, init) => {
     init?.signal?.throwIfAborted();
     data = structuredClone(value);
   } else if (url.pathname.endsWith("/files")) {
+    if (directoryError) return new Response(JSON.stringify({ error: directoryError }), { status: 503, headers: { "Content-Type": "application/json" } });
     const directory = url.searchParams.get("path") || ".";
-    data = { path: directory, entries: directory === "." ? [{ path: "docs", name: "docs", kind: "directory" }] : Object.keys(documents).map(path => ({ path, name: path.split("/").at(-1), kind: "file" })), truncated: false };
+    data = { path: directory, entries: directory === "." ? [{ path: "docs", name: "docs", kind: "directory" }] : Object.keys(documents).map(path => ({ path, name: path.split("/").at(-1), kind: "file" })), truncated: directoryTruncated };
+  } else if (url.pathname.endsWith("/upload")) {
+    return new Response(JSON.stringify({ error: "Fixture upload rejected" }), { status: 403, headers: { "Content-Type": "application/json" } });
   } else if (url.pathname.includes("/git")) {
     data = { available: false, files: [], commits: [], branches: [] };
   } else {
@@ -66,6 +72,8 @@ let state = {
   project: { id: "fixture-project", name: "Fixture files", archived: false, shared_chats: false },
   chatID: "fixture-chat" as string | undefined,
   workspace: { path: "/fixture/workspace", kind: "main", available: true } as SessionWorkspace | undefined,
+  workspaces: undefined as SessionWorkspace[] | undefined,
+  workspaceError: undefined as string | undefined,
   active: true,
 };
 let selection: FileSelection | null = null;
@@ -85,13 +93,14 @@ function show() {
     </section>}
     {mounted && <FileSidebar {...state} width={800} mobileOpen={false} selection={selection}
       locale="en" t={translator("en")} theme="light"
-      onSelectWorkspace={() => {}} onRefreshWorkspace={() => {}}
+      onSelectWorkspace={path => { workspaceChoices.push(path); state.workspace = state.workspaces?.find(item => item.path === path); show(); }} onRefreshWorkspace={() => {}}
       onOpen={({ path }) => open(path)} onClose={() => { state.active = false; show(); }}
       onResize={() => {}} onClear={() => { selection = null; show(); }} />}
   </div>));
 }
 Object.assign(window, { fileFixture: {
-  original, button, requests,
+  original, button, requests, workspaceChoices,
+  directory(error = "", truncated = false) { directoryError = error; directoryTruncated = truncated; },
   typography: typographyPreferences(), appearance: appearancePreferences(),
   open,
   update(patch: Partial<typeof state>) { state = { ...state, ...patch }; show(); },

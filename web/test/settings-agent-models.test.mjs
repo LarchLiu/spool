@@ -83,11 +83,14 @@ test("缓存模型浏览器展示一份去重列表并随 Agent 快照更新", {
     import { createElement as h, useState } from "react";
     import { createRoot } from "react-dom/client";
     import { CachedAgentModels } from "/src/settings-pages.tsx";
+    import { ApplicationBoundary } from "/src/application-boundary.tsx";
+    import { appearancePreferences } from "/src/appearance.ts";
+    appearancePreferences();
     function App() {
       const [models, setModels] = useState(); window.setModels = setModels;
       return h("div", { className: "desktop-settings-shell" }, h(CachedAgentModels, { agent: { backend: "acp:antigravity", cached_models: models }, t: (key, values) => key.replace("{count}", String(values?.count)) }));
     }
-    createRoot(document.getElementById("root")).render(h(App));`;
+    createRoot(document.getElementById("root")).render(h(ApplicationBoundary, null, h(App)));`;
   const server = await createTestViteServer(context, {
     root: new URL("..", import.meta.url).pathname, configFile: false, logLevel: "error", appType: "custom",
     server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" },
@@ -110,7 +113,7 @@ test("缓存模型浏览器展示一份去重列表并随 Agent 快照更新", {
       gap: element.getBoundingClientRect().top - summary.getBoundingClientRect().bottom,
       bottom: style.marginBottom };
   });
-  assert.equal(emptyStyle.font, "11px");
+  assert.equal(emptyStyle.font, "13px", "正常字阶空态使用共享 secondary 角色");
   assert.equal(emptyStyle.color, emptyStyle.muted);
   assert.ok(emptyStyle.gap >= 8 && emptyStyle.gap <= 12, "空态间距与模型行一致，不继承段落默认边距");
   assert.equal(emptyStyle.bottom, "0px");

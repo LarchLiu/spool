@@ -1,6 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
+import {
+  layoutRevision,
+  typographyRevision,
+  presentationLayoutPending,
+  subscribeTypographyMeasurements,
+} from "./typography-layout";
 
 /** Shared sidebar and project-file menu surface, focus and dismissal behavior. */
 export function ActionMenu({
@@ -19,53 +25,93 @@ export function ActionMenu({
   children: ReactNode;
 }) {
   const generatedID = useId();
+  const close = useRef(onClose);
+  close.current = onClose;
   const menu = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number }>();
   useLayoutEffect(() => {
-    if (!menu.current) return;
-    const origin = anchor.current?.getBoundingClientRect();
-    const panel = menu.current.getBoundingClientRect();
-    setPosition({
-      left: Math.max(
-        8,
-        Math.min(
-          point?.left ?? origin?.left ?? 8,
-          innerWidth - panel.width - 8,
+    const panel = menu.current;
+    if (!panel) return;
+    const update = () => {
+      const origin = anchor.current?.getBoundingClientRect();
+      const bounds = panel.getBoundingClientRect();
+      const next = {
+        left: Math.max(
+          8,
+          Math.min(
+            point?.left ?? origin?.left ?? 8,
+            innerWidth - bounds.width - 8,
+          ),
         ),
-      ),
-      top: Math.max(
-        8,
-        Math.min(
-          point?.top ?? (origin ? origin.bottom + 6 : 8),
-          innerHeight - panel.height - 8,
+        top: Math.max(
+          8,
+          Math.min(
+            point?.top ?? (origin ? origin.bottom + 6 : 8),
+            innerHeight - bounds.height - 8,
+          ),
         ),
-      ),
-    });
+      };
+      setPosition((current) =>
+        current?.left === next.left && current.top === next.top
+          ? current
+          : next,
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(panel);
+    if (anchor.current) observer.observe(anchor.current);
+    const stop = subscribeTypographyMeasurements(update);
+    return () => {
+      observer.disconnect();
+      stop();
+    };
   }, [anchor, point]);
+  const initiallyFocused = useRef(false);
   useLayoutEffect(() => {
-    if (!position) return;
+    if (!position || initiallyFocused.current) return;
+    initiallyFocused.current = true;
     const first = menu.current?.querySelector<HTMLButtonElement>(
       "button:not(:disabled)",
     );
-    (first ?? menu.current)?.focus();
+    (first ?? menu.current)?.focus({ preventScroll: true });
   }, [position]);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.isComposing || event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
-      onClose(true);
+      close.current(true);
     };
-    const dismiss = () => onClose();
+    const dismiss = () => close.current();
+    const revision = () => `${typographyRevision()}:${layoutRevision()}`;
+    let interacted = "";
+    const input = () => {
+      interacted = revision();
+    };
+    const scroll = () => {
+      if (!presentationLayoutPending() || interacted === revision()) dismiss();
+    };
+    document.addEventListener("wheel", input, { passive: true, capture: true });
+    document.addEventListener("touchmove", input, {
+      passive: true,
+      capture: true,
+    });
+    document.addEventListener("pointerdown", input, true);
+    document.addEventListener("keydown", input, true);
     document.addEventListener("keydown", escape, true);
     window.addEventListener("resize", dismiss);
-    document.addEventListener("scroll", dismiss, true);
+    document.addEventListener("scroll", scroll, true);
     return () => {
+      document.removeEventListener("wheel", input, true);
+      document.removeEventListener("touchmove", input, true);
+      document.removeEventListener("pointerdown", input, true);
+      document.removeEventListener("keydown", input, true);
       document.removeEventListener("keydown", escape, true);
       window.removeEventListener("resize", dismiss);
-      document.removeEventListener("scroll", dismiss, true);
+      document.removeEventListener("scroll", scroll, true);
     };
-  }, [onClose]);
+  }, []);
   return createPortal(
     <>
       <div

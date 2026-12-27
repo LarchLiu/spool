@@ -48,15 +48,18 @@ final class NativeSettings extends Dialog {
 
     void bind(NativeUi ui, String theme, String language, java.util.function.Consumer<LinearLayout> additions) {
         if (this.ui != null) this.ui.dismissMenus();
-        this.ui = ui;
+        if (content != null) content.presentation.close();
         int top = scroll == null ? 0 : scrollPosition();
         content = new Content(ui, theme, language, version, change, close, appearanceOnly);
+        ui = content.presentation.ui;
+        this.ui = ui;
         content.setBackgroundColor(Color.TRANSPARENT);
         additions.accept(content.additions);
-        scroll = new ScrollView(ui.context) {
+        NativeUi windowUi = ui;
+        scroll = new NativeDomainPresentation.Scroll(ui) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 int available = MeasureSpec.getSize(heightSpec);
-                int maximum = getResources().getDisplayMetrics().heightPixels - ui.dp(40);
+                int maximum = getResources().getDisplayMetrics().heightPixels - windowUi.dp(40);
                 super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(available > 0 ? Math.min(available, maximum) : maximum, MeasureSpec.AT_MOST));
             }
         };
@@ -67,6 +70,8 @@ final class NativeSettings extends Dialog {
         NativeModalFrame.prepare(this, ui, modal.profile);
         if (top > 0) restorePosition(top, null);
     }
+
+    NativeUi presentationUi() { return content.presentation.ui; }
 
     int scrollPosition() { return pendingScroll == null ? scroll.getScrollY() : pendingScroll; }
 
@@ -102,6 +107,7 @@ final class NativeSettings extends Dialog {
     @Override public void dismiss() {
         ui.dismissMenus();
         super.dismiss();
+        content.presentation.close();
     }
 
     @Override public void cancel() { close.run(); }
@@ -111,33 +117,37 @@ final class NativeSettings extends Dialog {
         final NativeAppearanceSection appearance;
         final NativeUi.IconButton close, repository;
         final TextView version, title;
+        final NativeDomainPresentation presentation;
         Content(NativeUi ui, String theme, String language, String currentVersion,
                 BiConsumer<String, String> change, Runnable dismiss) {
             this(ui, theme, language, currentVersion, change, dismiss, true);
         }
-        Content(NativeUi ui, String theme, String language, String currentVersion,
+        Content(NativeUi parent, String theme, String language, String currentVersion,
                 BiConsumer<String, String> change, Runnable dismiss, boolean appearanceOnly) {
-            super(ui.context);
+            super(parent.context);
+            presentation = new NativeDomainPresentation(parent, this);
+            NativeUi ui = presentation.ui;
             setOrientation(VERTICAL);
             setPadding(ui.dp(25), ui.dp(25), ui.dp(25), ui.dp(25));
             setBackground(ui.shape(ui.elevated, 18, ui.borderStrong));
             heading = ui.row();
             title = ui.bold(ui.t("Settings"), 18);
-            ui.fixedLineHeight(title, 7f / 6);
+            presentation.text(title, "text.heading.md");
             heading.addView(title, new LayoutParams(0, -2, 1));
             close = ui.icon("close", 19, ui.t("Close settings"), dismiss);
             LayoutParams icon = new LayoutParams(ui.dp(32), ui.dp(32));
             icon.setMarginStart(ui.dp(12));
             heading.addView(close, icon);
             addView(heading);
-            addView(ui.space(24));
+            addView(presentation.gap(24));
             appearance = appearanceOnly ? new NativeAppearanceSection(ui, theme, language, change) : null;
             if (appearance != null) addView(appearance, new LayoutParams(-1, -2));
             additions = ui.column();
             addView(additions, new LayoutParams(-1, -2));
             version = ui.text(ui.t("Current version: {version}", "version", currentVersion), 11, ui.muted);
             version.setMaxLines(1);
-            ui.fixedLineHeight(version, 1.8f);
+            presentation.text(version, "text.meta");
+            version.setFontFeatureSettings("kern, tnum");
             versionInfo = ui.row();
             repository = ui.icon("github", 16, ui.t("Open GitHub repository"), () -> {});
             LayoutParams repositoryParams = new LayoutParams(ui.dp(32), ui.dp(32));
@@ -166,6 +176,9 @@ final class NativeSettings extends Dialog {
             LayoutParams versionParams = new LayoutParams(-1, -2);
             versionParams.topMargin = ui.dp(22);
             if (appearanceOnly) addView(versionRow, versionParams);
+            presentation.margins(versionRow, 22, 0);
+            presentation.padding(this, 25, 25);
+            presentation.surface(this, "elevated", 18, true);
             updates = ui.column();
             if (appearanceOnly) addView(updates, new LayoutParams(-1, -2));
         }

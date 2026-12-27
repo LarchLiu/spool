@@ -88,11 +88,11 @@ public class NativeKanbanWorkspaceTest {
       button(root, "Delivery table").performClick();
       assertNotNull(description(root, "#12 Review the output"));
       description(root, "More").performClick();
-      assertNotNull(ui.activePopover);
-      assertNotNull(text(ui.activePopover.content, "Export Markdown"));
-      View action = text(ui.activePopover.content, "Extract as threads");
+      assertNotNull(window.presentationUi().activePopover);
+      assertNotNull(text(window.presentationUi().activePopover.content, "Export Markdown"));
+      View action = text(window.presentationUi().activePopover.content, "Extract as threads");
       ((View) action.getParent()).performClick();
-      assertNull(ui.activePopover);
+      assertNull(window.presentationUi().activePopover);
       assertNotNull(field(root, "Markdown checklist"));
       button(root, "Back").performClick();
       layout(root, 360, 800);
@@ -234,7 +234,7 @@ public class NativeKanbanWorkspaceTest {
           assertNotNull(notice);
           assertFalse("successful loads hide the empty notice", notice.isShown());
           description(root, "More").performClick();
-          ((View) text(ui.activePopover.content, "Import planning").getParent()).performClick();
+          ((View) text(window.presentationUi().activePopover.content, "Import planning").getParent()).performClick();
           if (unreadable) failures.get(0).accept(new java.io.IOException("Could not read selected file"));
           else files.get(0).accept(new JSONArray().put(new JSONObject().put("data",
               android.util.Base64.encodeToString("not JSON".getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP))));
@@ -261,7 +261,7 @@ public class NativeKanbanWorkspaceTest {
         layout(root, 360, 800);
         assertFalse(notice(root).isShown());
         description(root, "More").performClick();
-        ((View) text(ui.activePopover.content, "Export").getParent()).performClick();
+        ((View) text(window.presentationUi().activePopover.content, "Export").getParent()).performClick();
         layout(root, 360, 800);
         assertTrue(notice(root).isShown());
         assertEquals("Could not save exported file", notice(root).getText().toString());
@@ -420,7 +420,7 @@ public class NativeKanbanWorkspaceTest {
       assertEquals("ready", window.navigationState().optString("kanban_group"));
       ViewGroup column = (ViewGroup) ((ViewGroup) manager.findViewByPosition(1)).getChildAt(0);
       ScrollView cards = (ScrollView) column.getChildAt(1);
-      assertTrue("long columns scroll vertically", cards.canScrollVertically(1));
+      assertTrue("long columns scroll vertically: viewport=" + cards.getHeight() + ", content=" + cards.getChildAt(0).getHeight(), cards.canScrollVertically(1));
       int headingTop = column.getChildAt(0).getTop();
       drag(root, cards, 0.5f, 0.5f, 0.8f, 0.2f);
       assertTrue("vertical card swipes must not switch columns", cards.getScrollY() > 0);
@@ -510,11 +510,11 @@ public class NativeKanbanWorkspaceTest {
           assertEquals(state, status.value());
           status.requestRectangleOnScreen(new android.graphics.Rect(0, 0, status.getWidth(), status.getHeight()), true);
           status.open(false);
-          assertNotNull(text(ui.activePopover.content, "Draft"));
-          assertNotNull(text(ui.activePopover.content, "Ready"));
-          assertNull(text(ui.activePopover.content, "Completed"));
-          assertNull(text(ui.activePopover.content, "Working"));
-          assertNull(text(ui.activePopover.content, "Awaiting review"));
+          assertNotNull(text(window.presentationUi().activePopover.content, "Draft"));
+          assertNotNull(text(window.presentationUi().activePopover.content, "Ready"));
+          assertNull(text(window.presentationUi().activePopover.content, "Completed"));
+          assertNull(text(window.presentationUi().activePopover.content, "Working"));
+          assertNull(text(window.presentationUi().activePopover.content, "Awaiting review"));
           ui.dismissMenus();
           field(root, "Title").setText("Created from " + state);
           button(root, "Save").performClick();
@@ -570,9 +570,9 @@ public class NativeKanbanWorkspaceTest {
       assertEquals("Keep this draft", title.getText().toString());
       assertNotNull(text(assignee, "Owner"));
       assignee.open(false);
-      assertNotNull(text(ui.activePopover.content, "Unassigned"));
-      assertNotNull(text(ui.activePopover.content, "Reviewer · Office"));
-      ((View) text(ui.activePopover.content, "Reviewer · Office").getParent()).performClick();
+      assertNotNull(text(window.presentationUi().activePopover.content, "Unassigned"));
+      assertNotNull(text(window.presentationUi().activePopover.content, "Reviewer · Office"));
+      ((View) text(window.presentationUi().activePopover.content, "Reviewer · Office").getParent()).performClick();
       assertEquals("100000002", assignee.value());
       assertNotNull(text(assignee, "Reviewer · Office"));
       button(root, "Save").performClick();
@@ -585,7 +585,7 @@ public class NativeKanbanWorkspaceTest {
       description(root, "Add thread").performClick();
       assignee = (NativeSelect) description(root, "Assignee");
       assignee.open(false);
-      ((View) text(ui.activePopover.content, "Unassigned").getParent()).performClick();
+      ((View) text(window.presentationUi().activePopover.content, "Unassigned").getParent()).performClick();
       field(root, "Title").setText("Unassigned card");
       button(root, "Save").performClick();
       assertEquals("", writes.get(1).getString("assignee"));

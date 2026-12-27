@@ -30,6 +30,9 @@ final class NativeIUICharts extends LinearLayout {
     private static final int[] DARK = {0xff338ced, 0xffe76624, 0xff00a888, 0xffd28e05,
             0xffe24d8b, 0xff0aac23, 0xff9887ef, 0xffeb6263};
     private final NativeUi ui;
+    private final NativeIUIPresentation presentation;
+    private final NativeIUIPresentation.Binding presentationBinding;
+    private final boolean ownPresentation;
     private final String kind;
     private final TextView title, reading, status;
     private final LinearLayout values;
@@ -51,24 +54,28 @@ final class NativeIUICharts extends LinearLayout {
         }
     }
 
-    NativeIUICharts(NativeUi ui, String kind) {
+    NativeIUICharts(NativeUi ui, String kind) { this(ui, kind, null); }
+    NativeIUICharts(NativeUi ui, String kind, NativeIUIPresentation shared) {
         super(ui.context);
         this.ui = ui; this.kind = kind;
+        ownPresentation = shared == null;
+        presentation = ownPresentation ? new NativeIUIPresentation(ui, this) : shared;
         setOrientation(VERTICAL);
         setPadding(ui.dp(17), ui.dp(17), ui.dp(17), ui.dp(17));
         setBackground(ui.shape(ui.surface, 14, ui.line));
-        title = ui.bold("", 15); ui.cssLineHeight(title, 1.5f);
+        title = ui.text("", 0, ui.text); presentation.text(title, "text.heading.sm", presentation.snapshot());
         LayoutParams caption = new LayoutParams(-1, -2); caption.bottomMargin = ui.dp(6); addView(title, caption);
-        reading = ui.text("", 13, ui.text); ui.cssLineHeight(reading, 1.5f); addView(reading, new LayoutParams(-1, -2));
-        status = ui.text("", 13, ui.text); ui.cssLineHeight(status, 1.5f); status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        reading = ui.text("", 0, ui.text); presentation.text(reading, "text.secondary", presentation.snapshot()); addView(reading, new LayoutParams(-1, -2));
+        status = ui.text("", 0, ui.text); presentation.text(status, "text.secondary", presentation.snapshot()); status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         addView(status, new LayoutParams(-1, -2));
         plot = new Plot();
         scroll = new HorizontalScrollView(ui.context);
         scroll.setFillViewport(true); scroll.setHorizontalScrollBarEnabled(true);
-        scroll.addView(plot, new HorizontalScrollView.LayoutParams(-1, ui.dp(180)));
-        LayoutParams plotParams = new LayoutParams(-1, ui.dp(180)); plotParams.topMargin = ui.dp(12); plotParams.bottomMargin = ui.dp(4);
+        scroll.addView(plot, new HorizontalScrollView.LayoutParams(-1, -2));
+        LayoutParams plotParams = new LayoutParams(-1, -2); plotParams.topMargin = ui.dp(12); plotParams.bottomMargin = ui.dp(4);
         addView(scroll, plotParams);
         values = ui.column(); addView(values, new LayoutParams(-1, -2));
+        presentationBinding = presentation.bind(this, this::present);
     }
 
     void bind(JSONObject props) {
@@ -170,11 +177,38 @@ final class NativeIUICharts extends LinearLayout {
             if (reordered) for (Datum point : data) values.bringChildToFront(buttons.get(point.label));
             select(labels.indexOf(selected));
         }
+        present(presentation.snapshot());
         plot.requestLayout(); plot.invalidate();
+    }
+    private void present(NativeAppearanceSnapshot next) {
+        WebPalette palette = new WebPalette(next.dark);
+        setBackground(ui.shape(palette.surface, presentation.corner(14, next), next.moreContrast ? palette.text : palette.line));
+        presentation.padding(this, 17, 17, next);
+        presentation.text(title, "text.heading.sm", next); presentation.margin(title, 0, 6, next);
+        presentation.text(reading, "text.secondary", next); presentation.text(status, "text.secondary", next);
+        presentation.margin(scroll, 12, 4, next);
+        for (Button button : buttons.values()) {
+            presentation.text(button, "text.secondary", next);
+            presentation.padding(button, 6, 6, next); paintSelection(button, next);
+        }
+        if (kind.equals("PieChart")) for (Datum point : data) {
+            Button button = buttons.get(point.label);
+            if (button != null && button.getCompoundDrawablesRelative()[0] instanceof android.graphics.drawable.GradientDrawable)
+                ((android.graphics.drawable.GradientDrawable) button.getCompoundDrawablesRelative()[0]).setColor(color(point));
+        }
+        if (plot.updateMetrics(next)) plot.requestLayout();
+        plot.invalidate();
+    }
+    private void paintSelection(View button, NativeAppearanceSnapshot next) {
+        WebPalette palette = new WebPalette(next.dark);
+        int selectedFill = 0x14000000 | palette.primary & 0xffffff;
+        int focus = androidx.core.graphics.ColorUtils.blendARGB(palette.surface, palette.primary, .74f);
+        button.setBackground(ui.shape(button.isSelected() ? selectedFill : 0, presentation.corner(6, next),
+                button.hasFocus() ? next.moreContrast ? palette.text : focus : 0));
     }
 
     private static boolean textValid(String value, int max) { return value.length() <= max && !NativeIUIRenderer.trim(value).isEmpty(); }
-    private int color(Datum point) { return (ui.dark ? DARK : LIGHT)[point.slot]; }
+    private int color(Datum point) { return (presentation.snapshot().dark ? DARK : LIGHT)[point.slot]; }
     private int active() {
         for (int i = 0; i < data.size(); i++) if (data.get(i).label.equals(selected)) return i;
         return data.size() - 1;
@@ -184,13 +218,17 @@ final class NativeIUICharts extends LinearLayout {
         Datum point = data.get(index); selected = point.label; reading.setText(point.label + " · " + point.display);
         for (int i = 0; i < values.getChildCount(); i++) {
             View button = values.getChildAt(i); button.setSelected(i == index);
-            int selectedFill = 0x14000000 | ui.primary & 0xffffff;
-            int focus = androidx.core.graphics.ColorUtils.blendARGB(ui.surface, ui.primary, .74f);
-            button.setBackground(ui.shape(i == index ? selectedFill : 0, 6, button.hasFocus() ? focus : 0));
+            paintSelection(button, presentation.snapshot());
         }
         plot.invalidate();
     }
-    void close() { values.removeAllViews(); buttons.clear(); data.clear(); slots.clear(); }
+    void close() {
+        presentationBinding.close(); if (ownPresentation) presentation.close();
+        for (Button button : buttons.values()) {
+            button.setOnClickListener(null); button.setOnFocusChangeListener(null); button.setOnHoverListener(null); button.setOnKeyListener(null);
+        }
+        values.removeAllViews(); buttons.clear(); data.clear(); slots.clear();
+    }
 
     private String[] tickLabels(double hi, double lo) {
         Locale locale = Locale.forLanguageTag(ui.locale);
@@ -218,39 +256,61 @@ final class NativeIUICharts extends LinearLayout {
 
     private final class Plot extends View {
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float left, top, bottom, labelBaseline;
+        int plotHeight = ui.dp(180);
         Plot() { super(ui.context); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
+        boolean updateMetrics(NativeAppearanceSnapshot next) {
+            float oldSize = paint.getTextSize(), oldLeft = left; int oldHeight = plotHeight;
+            presentation.paint(paint, "text.secondary", next);
+            double hi = 0, lo = 0;
+            for (Datum point : data) { double ratio = scale == 0 ? 0 : point.value / scale; hi = Math.max(hi, ratio); lo = Math.min(lo, ratio); }
+            if (hi == lo) { hi = 1; lo = -1; }
+            float labelWidth = 0;
+            for (String label : tickLabels(hi, lo)) labelWidth = Math.max(labelWidth, paint.measureText(label));
+            left = Math.max(ui.dp(44), labelWidth + ui.dp(10));
+            Paint.FontMetrics metrics = paint.getFontMetrics();
+            float line = Math.max(metrics.descent - metrics.ascent, paint.getTextSize() * NativeTypography.resolve("text.secondary", next.textSize).lineHeight);
+            top = Math.max(ui.dp(10), line / 2); bottom = top + ui.dp(148);
+            labelBaseline = bottom + ui.dp(6) - metrics.ascent;
+            plotHeight = kind.equals("PieChart") ? ui.dp(180) : (int) Math.ceil(labelBaseline + metrics.descent + ui.dp(5));
+            return oldSize != paint.getTextSize() || oldLeft != left || oldHeight != plotHeight;
+        }
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            updateMetrics(presentation.snapshot());
             int width = MeasureSpec.getSize(widthSpec);
-            if (!kind.equals("PieChart")) width = Math.max(width, ui.dp(Math.max(1, data.size()) * 43 + 56));
-            setMeasuredDimension(width, ui.dp(180));
+            if (!kind.equals("PieChart")) width = Math.max(width, (int) Math.ceil(left) + ui.dp(Math.max(1, data.size()) * 43 + 8));
+            setMeasuredDimension(width, plotHeight);
         }
         @Override protected void onDraw(Canvas canvas) {
             if (!valid || data.isEmpty()) return;
             if (kind.equals("PieChart")) { drawPie(canvas); return; }
-            float left = ui.dp(44), right = getWidth() - ui.dp(8), top = ui.dp(10), bottom = ui.dp(158);
+            NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = new WebPalette(next.dark);
+            updateMetrics(next);
+            float right = getWidth() - ui.dp(8);
             double hi = 0, lo = 0;
             for (Datum point : data) { double ratio = scale == 0 ? 0 : point.value / scale; hi = Math.max(hi, ratio); lo = Math.min(lo, ratio); }
             double range = hi - lo;
             if (range == 0) { hi = 1; lo = -1; range = 2; }
-            paint.setStrokeWidth(ui.dp(1)); paint.setTextSize(ui.dp(10)); paint.setTypeface(NativeTypefaces.weight(400));
+            paint.setStrokeWidth(ui.dp(1));
+            Paint.FontMetrics font = paint.getFontMetrics();
             String[] labels = tickLabels(hi, lo);
             for (int tick = 0; tick <= 4; tick++) {
                 float y = top + (bottom - top) * tick / 4f;
-                paint.setColor(ui.line); canvas.drawLine(left, y, right, y, paint);
-                paint.setColor(ui.dark ? 0xffa6aaa2 : 0xff62665e);
-                paint.setTextAlign(Paint.Align.RIGHT); canvas.drawText(labels[tick], left - ui.dp(5), y + ui.dp(3), paint);
+                paint.setColor(next.moreContrast ? palette.text : palette.line); canvas.drawLine(left, y, right, y, paint);
+                paint.setColor(presentation.color("muted", next));
+                paint.setTextAlign(Paint.Align.RIGHT); canvas.drawText(labels[tick], left - ui.dp(5), y - (font.ascent + font.descent) / 2, paint);
             }
             float zero = (float) (top + hi / range * (bottom - top));
-            paint.setColor(ui.dark ? 0xffa6aaa2 : 0xff62665e); canvas.drawLine(left, zero, right, zero, paint);
+            paint.setColor(presentation.color("muted", next)); canvas.drawLine(left, zero, right, zero, paint);
             float step = (right - left) / data.size(), previousX = 0, previousY = 0;
             for (int i = 0; i < data.size(); i++) {
                 double ratio = scale == 0 ? 0 : data.get(i).value / scale;
                 float x = left + (i + .5f) * step, y = (float) (top + (hi - ratio) / range * (bottom - top));
-                paint.setColor(ui.primary); paint.setAlpha(i == active() ? 255 : 180);
+                paint.setColor(palette.primary); paint.setAlpha(i == active() ? 255 : 180);
                 if (kind.equals("LineChart")) {
                     if (i > 0) { paint.setStrokeWidth(ui.dp(2)); paint.setStrokeCap(Paint.Cap.ROUND); canvas.drawLine(previousX, previousY, x, y, paint); }
-                    paint.setAlpha(255); paint.setColor(ui.elevated); canvas.drawCircle(x, y, ui.dp(i == active() ? 8 : 6), paint);
-                    paint.setColor(ui.primary); canvas.drawCircle(x, y, ui.dp(i == active() ? 6 : 4), paint);
+                    paint.setAlpha(255); paint.setColor(palette.elevated); canvas.drawCircle(x, y, ui.dp(i == active() ? 8 : 6), paint);
+                    paint.setColor(palette.primary); canvas.drawCircle(x, y, ui.dp(i == active() ? 6 : 4), paint);
                 } else if (ratio == 0) {
                     canvas.drawCircle(x, zero, ui.dp(4), paint);
                 } else {
@@ -262,8 +322,8 @@ final class NativeIUICharts extends LinearLayout {
                             : new float[] {0,0,0,0,radius,radius,radius,radius}, Path.Direction.CW);
                     canvas.drawPath(bar, paint);
                 }
-                paint.setAlpha(255); paint.setColor(ui.text); paint.setTextAlign(Paint.Align.CENTER);
-                canvas.drawText(Integer.toString(i + 1), x, getHeight() - ui.dp(5), paint);
+                paint.setAlpha(255); paint.setColor(palette.text); paint.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(Integer.toString(i + 1), x, labelBaseline, paint);
                 previousX = x; previousY = y;
             }
         }
@@ -281,7 +341,7 @@ final class NativeIUICharts extends LinearLayout {
                     // 扇区交界留同宽的表面色间隔，不用数据色外框。
                     if (sweep < 360) {
                         double radians = Math.toRadians(angle);
-                        paint.setColor(ui.elevated); paint.setAlpha(255); paint.setStrokeWidth(ui.dp(2));
+                        paint.setColor(new WebPalette(presentation.snapshot().dark).elevated); paint.setAlpha(255); paint.setStrokeWidth(ui.dp(2));
                         canvas.drawLine(circle.centerX(), circle.centerY(), circle.centerX() + (float) Math.cos(radians) * diameter / 2,
                                 circle.centerY() + (float) Math.sin(radians) * diameter / 2, paint);
                     }
@@ -299,8 +359,8 @@ final class NativeIUICharts extends LinearLayout {
                 double sum = 0;
                 for (int i = 0; i < data.size(); i++) { sum += (data.get(i).value / scale) / total * 360; if (angle < sum) { select(i); break; } }
             } else {
-                float step = Math.max(1, (getWidth() - ui.dp(52)) / (float) data.size());
-                select(Math.max(0, Math.min(data.size() - 1, (int) ((event.getX() - ui.dp(44)) / step))));
+                float step = Math.max(1, (getWidth() - left - ui.dp(8)) / (float) data.size());
+                select(Math.max(0, Math.min(data.size() - 1, (int) ((event.getX() - left) / step))));
             }
             if (event.getActionMasked() == MotionEvent.ACTION_UP) performClick();
             return true;

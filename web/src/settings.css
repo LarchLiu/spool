@@ -1,3 +1,5 @@
+@import "./domain-presentation.css";
+
 .desktop-settings-shell {
   --settings-divider: var(--line);
   display: flex;
@@ -6,8 +8,9 @@
   min-height: 0;
   color: var(--text);
   background: var(--surface);
-  font-size: 13px;
-  line-height: 1.5;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
   overflow: hidden;
 }
 :root[data-theme="dark"] .desktop-settings-shell {
@@ -16,17 +19,21 @@
 .desktop-settings-shell button,
 .desktop-settings-shell input,
 .desktop-settings-shell select {
-  font-size: 12px;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .desktop-settings-shell button:where(:not(.icon)) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 7px 7px;
+  row-gap: calc(7px * var(--chat-density-spacing));
   min-height: 32px;
-  padding: 6px 11px;
+  padding: calc(6px * var(--chat-density-spacing)) 11px
+    calc(6px * var(--chat-density-spacing)) 11px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: calc(6px * var(--chat-corner-scale));
   background: var(--elevated);
   color: var(--text);
   white-space: normal;
@@ -49,8 +56,9 @@
   min-width: 0;
   min-height: 32px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  padding: 6px 10px;
+  border-radius: calc(6px * var(--chat-corner-scale));
+  padding: calc(6px * var(--chat-density-spacing)) 10px
+    calc(6px * var(--chat-density-spacing)) 10px;
   background: var(--input);
   color: var(--text);
 }
@@ -79,11 +87,12 @@
 .settings-sidebar-content {
   flex: 1;
   min-height: 0;
-  padding: 28px 18px 16px;
+  padding: calc(28px * var(--chat-density-spacing)) 18px
+    calc(16px * var(--chat-density-spacing)) 18px;
   overflow: auto;
 }
 :root[data-desktop-platform="darwin"] .settings-sidebar-content {
-  padding-top: 82px;
+  padding-top: calc(82px * var(--chat-density-spacing));
 }
 :root[data-desktop-platform="darwin"] .settings-sidebar::before {
   --app-region: drag;
@@ -95,33 +104,38 @@
   height: 54px;
 }
 .settings-sidebar h1 {
-  font-size: 21px;
-  line-height: 1.3;
-  font-weight: 600;
-  letter-spacing: -0.5px;
-  margin: 0 12px 19px;
+  font: var(--text-heading-lg-font-weight) var(--text-heading-lg-font-size) /
+    var(--text-heading-lg-line-height) var(--text-heading-lg-font-family);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
+  margin: 0 12px calc(19px * var(--chat-density-spacing)) 12px;
 }
 .settings-nav-group {
-  margin-bottom: 22px;
+  margin-bottom: calc(22px * var(--chat-density-spacing));
 }
 .settings-nav-group > p {
-  margin: 14px 12px 7px;
-  font-size: 10px;
-  font-weight: 600;
+  margin: calc(14px * var(--chat-density-spacing)) 12px
+    calc(7px * var(--chat-density-spacing)) 12px;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
   color: var(--muted);
-  letter-spacing: 0.06em;
 }
 .settings-nav-group button {
   display: flex;
   width: 100%;
   justify-content: flex-start;
-  gap: 12px;
+  gap: 12px 12px;
+  row-gap: calc(12px * var(--chat-density-spacing));
   min-height: 38px;
-  padding: 8px 12px;
-  margin: 2px 0;
+  padding: calc(8px * var(--chat-density-spacing)) 12px
+    calc(8px * var(--chat-density-spacing)) 12px;
+  margin: calc(2px * var(--chat-density-spacing)) 0
+    calc(2px * var(--chat-density-spacing)) 0;
   border: none;
   background: none;
-  font-size: 13px;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
   color: var(--muted);
   transition: none;
 }
@@ -139,15 +153,18 @@
 .settings-nav-group button.selected {
   background: var(--selected);
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--typography-weight-semibold);
 }
 .settings-sidebar-status {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 7px 7px;
+  row-gap: calc(7px * var(--chat-density-spacing));
   color: var(--muted);
   margin-left: auto;
-  font-size: 11px;
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
   white-space: nowrap;
 }
 .settings-sidebar-bottom {
@@ -194,17 +211,19 @@
   max-width: 826px;
   max-height: 45%;
   overflow-y: auto;
-  margin: 0 24px 20px;
+  margin: 0 24px calc(20px * var(--chat-density-spacing)) 24px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: calc(10px * var(--chat-corner-scale));
   background: var(--elevated);
   box-shadow: 0 5px 20px var(--shadow);
 }
 .settings-change-row {
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 14px 16px;
+  gap: 18px 18px;
+  row-gap: calc(18px * var(--chat-density-spacing));
+  padding: calc(14px * var(--chat-density-spacing)) 16px
+    calc(14px * var(--chat-density-spacing)) 16px;
 }
 .settings-change-row + .settings-change-row {
   border-top: 1px solid var(--settings-divider);
@@ -215,48 +234,53 @@
 }
 .settings-change-description strong {
   overflow-wrap: anywhere;
-  font-size: 12px;
-  font-weight: 600;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .settings-change-description p {
-  margin: 4px 0 0;
+  margin: calc(4px * var(--chat-density-spacing)) 0 0 0;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .settings-change-actions {
   display: flex;
   flex-shrink: 0;
-  gap: 8px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
 }
 .settings-main-area:has(.settings-restart-bar) .settings-save-status {
   display: none;
 }
 .settings-page {
   max-width: 930px;
-  margin: 0 auto;
-  padding: 32px 52px 76px;
+  margin: 0 auto 0 auto;
+  padding: calc(32px * var(--chat-density-spacing)) 52px
+    calc(76px * var(--chat-density-spacing)) 52px;
 }
 .settings-page-header {
-  margin-bottom: 30px;
+  margin-bottom: calc(30px * var(--chat-density-spacing));
 }
 .settings-page-header h1 {
-  font-size: 27px;
-  line-height: 1.3;
-  font-weight: 600;
-  letter-spacing: -0.7px;
-  margin: 0 0 8px;
+  font: var(--text-title-font-weight) var(--text-title-font-size) /
+    var(--text-title-line-height) var(--text-title-font-family);
+  letter-spacing: var(--text-title-letter-spacing);
+  margin: 0 0 calc(8px * var(--chat-density-spacing)) 0;
 }
 .settings-page-header > p {
   color: var(--muted);
-  font-size: 12px;
-  margin: 0;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+  margin: 0 0 0 0;
 }
 .settings-content,
 .settings-page-controls {
   border: 0;
-  padding: 0;
-  margin: 0;
+  padding: 0 0 0 0;
+  margin: 0 0 0 0;
   min-width: 0;
 }
 .settings-page-controls {
@@ -277,9 +301,10 @@
   width: min(360px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   overflow: auto;
-  padding: 20px;
+  padding: calc(20px * var(--chat-density-spacing)) 20px
+    calc(20px * var(--chat-density-spacing)) 20px;
   border: 1px solid var(--border-strong);
-  border-radius: 14px;
+  border-radius: calc(14px * var(--chat-corner-scale));
   background: var(--elevated);
   color: var(--text);
   box-shadow: 0 20px 100px #0004;
@@ -288,16 +313,19 @@
   background: #0007;
 }
 .settings-address-qr-dialog h2 {
-  margin: 0;
-  font-size: 15px;
+  margin: 0 0 0 0;
+  font: var(--text-heading-md-font-weight) var(--text-heading-md-font-size) /
+    var(--text-heading-md-line-height) var(--text-heading-md-font-family);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .settings-address-qr-image {
   display: grid;
   place-items: center;
   width: min(256px, 100%);
   aspect-ratio: 1;
-  margin: 18px auto;
-  border-radius: 8px;
+  margin: calc(18px * var(--chat-density-spacing)) auto
+    calc(18px * var(--chat-density-spacing)) auto;
+  border-radius: calc(8px * var(--chat-corner-scale));
   background: #fff;
   color: #222;
   overflow: hidden;
@@ -309,17 +337,21 @@
   image-rendering: pixelated;
 }
 .settings-address-qr-url {
-  margin: 0;
+  margin: 0 0 0 0;
   overflow-wrap: anywhere;
   text-align: center;
-  font-size: 12px;
+  font: var(--text-code-font-weight) var(--text-code-font-size) /
+    var(--text-code-line-height) var(--text-code-font-family);
+  letter-spacing: var(--text-code-letter-spacing);
   user-select: text;
 }
 .settings-address-qr-hint {
-  margin: 10px 0 0;
+  margin: calc(10px * var(--chat-density-spacing)) 0 0 0;
   color: var(--muted);
   text-align: center;
-  font-size: 12px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .settings-copy-labels {
   display: grid;
@@ -335,8 +367,9 @@
   position: absolute;
   width: 1px;
   height: 1px;
-  padding: 0;
-  margin: -1px;
+  padding: 0 0 0 0;
+  margin: calc(-1px * var(--chat-density-spacing)) -1px
+    calc(-1px * var(--chat-density-spacing)) -1px;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
@@ -347,18 +380,21 @@
 }
 .settings-service-tabs {
   display: flex;
-  gap: 4px;
-  margin-bottom: 22px;
+  gap: 4px 4px;
+  row-gap: calc(4px * var(--chat-density-spacing));
+  margin-bottom: calc(22px * var(--chat-density-spacing));
   overflow-x: auto;
   border-bottom: 1px solid var(--settings-divider);
 }
 .desktop-settings-shell .settings-service-tabs > button {
   flex-shrink: 0;
   min-height: 40px;
-  padding: 9px 14px;
+  padding: calc(9px * var(--chat-density-spacing)) 14px
+    calc(9px * var(--chat-density-spacing)) 14px;
   border: 0;
   border-bottom: 2px solid transparent;
-  border-radius: 6px 6px 0 0;
+  border-radius: calc(6px * var(--chat-corner-scale))
+    calc(6px * var(--chat-corner-scale)) 0 0;
   background: transparent;
   color: var(--muted);
   white-space: nowrap;
@@ -366,32 +402,35 @@
 .desktop-settings-shell .settings-service-tabs > button[aria-selected="true"] {
   border-bottom-color: var(--color-primary);
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--typography-weight-semibold);
 }
 .settings-service-panel[hidden] {
   display: none;
 }
 .settings-group {
-  margin: 0 0 22px;
+  margin: 0 0 calc(22px * var(--chat-density-spacing)) 0;
 }
 .settings-group > h2 {
-  font-size: 11px;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
   color: var(--muted);
-  font-weight: 600;
-  margin: 0 0 9px 1px;
+  margin: 0 0 calc(9px * var(--chat-density-spacing)) 1px;
 }
 .settings-card {
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: calc(9px * var(--chat-corner-scale));
   background: var(--elevated);
   overflow: hidden;
 }
 .settings-row {
   display: flex;
-  gap: 24px;
+  gap: 24px 24px;
+  row-gap: calc(24px * var(--chat-density-spacing));
   align-items: center;
   justify-content: space-between;
-  padding: 17px 19px;
+  padding: calc(17px * var(--chat-density-spacing)) 19px
+    calc(17px * var(--chat-density-spacing)) 19px;
   border-bottom: 1px solid var(--settings-divider);
   min-height: 66px;
 }
@@ -405,7 +444,8 @@
 .settings-row-heading {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 14px 14px;
+  row-gap: calc(14px * var(--chat-density-spacing));
   min-width: 0;
   flex: 1;
 }
@@ -418,13 +458,15 @@
   flex: 1;
 }
 .settings-row-label > span {
-  font-size: 12px;
-  font-weight: 500;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .settings-row-label p {
-  margin: 4px 0 0;
-  font-size: 11px;
-  line-height: 1.6;
+  margin: calc(4px * var(--chat-density-spacing)) 0 0 0;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -434,7 +476,8 @@
 .settings-row-control {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
   flex-shrink: 0;
   max-width: 48%;
 }
@@ -452,7 +495,8 @@
 }
 .settings-theme-picker {
   display: flex;
-  gap: 6px;
+  gap: 6px 6px;
+  row-gap: calc(6px * var(--chat-density-spacing));
 }
 .settings-theme-picker .icon {
   width: 36px;
@@ -469,22 +513,27 @@
 .settings-member-access {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 2px 2px;
+  row-gap: calc(2px * var(--chat-density-spacing));
   max-width: 100%;
-  padding: 3px;
-  border-radius: 8px;
+  padding: calc(3px * var(--chat-density-spacing)) 3px
+    calc(3px * var(--chat-density-spacing)) 3px;
+  border-radius: calc(8px * var(--chat-corner-scale));
   background: var(--soft);
 }
 .settings-check-interval button,
 .settings-member-access button {
   flex: 1 0 auto;
   min-height: 25px;
-  padding: 3px 10px;
+  padding: calc(3px * var(--chat-density-spacing)) 10px
+    calc(3px * var(--chat-density-spacing)) 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: calc(5px * var(--chat-corner-scale));
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
   white-space: nowrap;
 }
 .settings-check-interval button[aria-pressed="true"],
@@ -502,7 +551,7 @@
 .settings-row-control:has(> .settings-member-permissions) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
+  gap: calc(8px * var(--chat-density-spacing)) 8px;
 }
 .settings-row-control:has(> .settings-member-permissions) > .settings-toggle {
   grid-column: 2;
@@ -519,6 +568,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px 12px;
+  row-gap: calc(6px * var(--chat-density-spacing));
 }
 .settings-member-permission:has(> .settings-toggle) {
   grid-column: 1 / -1;
@@ -528,7 +578,9 @@
 }
 .settings-member-permission > span {
   color: var(--muted);
-  font-size: 11px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .settings-repository-link {
   color: var(--text);
@@ -541,8 +593,9 @@
 .desktop-settings-shell .custom-select .custom-select-trigger {
   justify-content: space-between;
   flex-wrap: nowrap;
-  padding: 6px 10px;
-  border-radius: 6px;
+  padding: calc(6px * var(--chat-density-spacing)) 10px
+    calc(6px * var(--chat-density-spacing)) 10px;
+  border-radius: calc(6px * var(--chat-corner-scale));
   background: var(--input);
 }
 .settings-row-control > input[type="number"] {
@@ -551,7 +604,7 @@
 .settings-row-wide {
   align-items: stretch;
   flex-direction: column;
-  gap: 10px;
+  gap: calc(10px * var(--chat-density-spacing)) 10px;
 }
 .settings-row-wide .settings-row-control {
   max-width: 100%;
@@ -562,14 +615,15 @@
 }
 .settings-mcp-list {
   display: grid;
-  gap: 10px;
+  gap: calc(10px * var(--chat-density-spacing)) 10px;
   min-width: 0;
 }
 .settings-mcp-row,
 .settings-mcp-inline {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
   align-items: center;
 }
 .settings-mcp-row input,
@@ -589,16 +643,18 @@
 .settings-mcp-json textarea {
   width: 100%;
   box-sizing: border-box;
-  margin: 10px 0;
+  margin: calc(10px * var(--chat-density-spacing)) 0
+    calc(10px * var(--chat-density-spacing)) 0;
 }
 .settings-actions {
   display: flex;
   justify-content: flex-end;
-  margin: 18px 0 28px;
+  margin: calc(18px * var(--chat-density-spacing)) 0
+    calc(28px * var(--chat-density-spacing)) 0;
 }
 .settings-library-tabs {
   --tab-max-width: 100%;
-  margin-bottom: 12px;
+  margin-bottom: calc(12px * var(--chat-density-spacing));
 }
 .desktop-settings-shell .settings-primary {
   color: var(--color-on-primary);
@@ -612,15 +668,18 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 13px 19px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
+  padding: calc(13px * var(--chat-density-spacing)) 19px
+    calc(13px * var(--chat-density-spacing)) 19px;
   border-top: 1px solid var(--settings-divider);
   background: var(--surface);
 }
 .settings-update-last-check {
   margin-left: auto;
-  font-size: 11px;
-  line-height: 1.75;
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
   color: var(--muted);
   text-align: right;
 }
@@ -637,15 +696,17 @@
   background: transparent;
 }
 .settings-relay-section > .settings-error {
-  margin: 0 19px 17px;
+  margin: 0 19px calc(17px * var(--chat-density-spacing)) 19px;
 }
 .desktop-settings-shell button.settings-relay-disclosure {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 12px 12px;
+  row-gap: calc(12px * var(--chat-density-spacing));
   width: 100%;
   min-height: 66px;
-  padding: 17px 19px;
+  padding: calc(17px * var(--chat-density-spacing)) 19px
+    calc(17px * var(--chat-density-spacing)) 19px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -658,18 +719,20 @@
   display: grid;
   flex: 1;
   min-width: 0;
-  gap: 4px;
+  gap: calc(4px * var(--chat-density-spacing)) 4px;
 }
 .settings-relay-disclosure-copy strong {
-  font-size: 12px;
-  font-weight: 500;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .settings-relay-disclosure-copy small,
 .settings-relay-device-count,
 .settings-relay-help {
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.6;
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .settings-relay-disclosure > svg {
   flex-shrink: 0;
@@ -679,17 +742,18 @@
   transform: rotate(90deg);
 }
 .settings-relay-help {
-  margin: 0 19px 12px;
+  margin: 0 19px calc(12px * var(--chat-density-spacing)) 19px;
 }
 .settings-relay-pairing-content {
-  padding: 8px 19px 20px;
+  padding: calc(8px * var(--chat-density-spacing)) 19px
+    calc(20px * var(--chat-density-spacing)) 19px;
   overflow-wrap: anywhere;
 }
 .settings-relay-pairing-qr {
   width: 320px;
   max-width: 100%;
   aspect-ratio: 1;
-  border-radius: 14px;
+  border-radius: calc(14px * var(--chat-corner-scale));
   overflow: hidden;
   background: #fff;
   box-shadow: 0 0 0 1px var(--line);
@@ -712,7 +776,8 @@
 .settings-relay-devices-title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 6px 6px;
+  row-gap: calc(6px * var(--chat-density-spacing));
 }
 .settings-group-help,
 .settings-relay-devices-help {
@@ -724,8 +789,10 @@
 .settings-relay-device {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 12px 19px;
+  gap: 16px 16px;
+  row-gap: calc(16px * var(--chat-density-spacing));
+  padding: calc(12px * var(--chat-density-spacing)) 19px
+    calc(12px * var(--chat-density-spacing)) 19px;
 }
 .settings-relay-device + .settings-relay-device {
   border-top: 1px solid var(--settings-divider);
@@ -736,8 +803,9 @@
 }
 .settings-relay-device-info > strong {
   display: block;
-  font-size: 12px;
-  font-weight: 500;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
   overflow-wrap: anywhere;
 }
 .settings-relay-device > button {
@@ -745,8 +813,10 @@
 }
 .settings-relay-fingerprint {
   display: block;
-  margin-top: 4px;
-  font-size: 11px;
+  margin-top: calc(4px * var(--chat-density-spacing));
+  font: var(--text-code-font-weight) var(--text-code-font-size) /
+    var(--text-code-line-height) var(--text-code-font-family);
+  letter-spacing: var(--text-code-letter-spacing);
   color: var(--muted);
   overflow-wrap: anywhere;
   user-select: text;
@@ -754,9 +824,10 @@
 .settings-relay-approval-dialog {
   width: min(440px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
-  padding: 24px;
+  padding: calc(24px * var(--chat-density-spacing)) 24px
+    calc(24px * var(--chat-density-spacing)) 24px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--chat-corner-scale));
   background: var(--elevated);
   color: var(--text);
   box-shadow: 0 18px 60px #0003;
@@ -765,9 +836,10 @@
   background: #0007;
 }
 .settings-relay-approval-dialog h2 {
-  margin: 0 0 20px;
-  font-size: 17px;
-  font-weight: 600;
+  margin: 0 0 calc(20px * var(--chat-density-spacing)) 0;
+  font: var(--text-heading-md-font-weight) var(--text-heading-md-font-size) /
+    var(--text-heading-md-line-height) var(--text-heading-md-font-family);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .settings-relay-approval-name {
   display: block;
@@ -775,30 +847,33 @@
 }
 .settings-relay-approval-dialog p {
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .settings-relay-approval-dialog .settings-relay-fingerprint {
-  padding: 12px;
-  border-radius: 6px;
+  padding: calc(12px * var(--chat-density-spacing)) 12px
+    calc(12px * var(--chat-density-spacing)) 12px;
+  border-radius: calc(6px * var(--chat-corner-scale));
   background: var(--surface);
 }
 .settings-relay-approval-actions {
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 24px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
+  margin-top: calc(24px * var(--chat-density-spacing));
 }
 .settings-pairing-code {
   width: 100%;
-  margin-top: 24px;
+  margin-top: calc(24px * var(--chat-density-spacing));
 }
 .settings-pairing-code > summary {
   position: relative;
   min-height: 32px;
   padding-right: 40px;
-  line-height: 32px;
+  line-height: var(--text-ui-line-height);
   cursor: pointer;
 }
 .settings-pairing-code > summary .settings-copy-address {
@@ -810,10 +885,11 @@
   display: block;
   width: 100%;
   min-height: 96px;
-  margin-top: 10px;
-  padding: 10px;
+  margin-top: calc(10px * var(--chat-density-spacing));
+  padding: calc(10px * var(--chat-density-spacing)) 10px
+    calc(10px * var(--chat-density-spacing)) 10px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: calc(6px * var(--chat-corner-scale));
   background: var(--input);
   color: var(--text);
   resize: vertical;
@@ -824,51 +900,61 @@
 .settings-state {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 7px 7px;
+  row-gap: calc(7px * var(--chat-density-spacing));
   color: var(--muted);
-  font-size: 11px;
-  padding: 4px 8px;
-  border-radius: 5px;
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
+  padding: calc(4px * var(--chat-density-spacing)) 8px
+    calc(4px * var(--chat-density-spacing)) 8px;
+  border-radius: calc(5px * var(--chat-corner-scale));
   background: var(--soft);
 }
 .settings-state.online {
   color: #419568;
 }
 .settings-hint {
-  font-size: 11px;
-  line-height: 1.75;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
   color: var(--muted);
-  margin: 12px 2px 20px;
+  margin: calc(12px * var(--chat-density-spacing)) 2px
+    calc(20px * var(--chat-density-spacing)) 2px;
   overflow-wrap: anywhere;
 }
 .settings-trust-revoked > summary,
 .settings-people-disabled > summary {
   width: fit-content;
   max-width: 100%;
-  margin: 0 0 9px 1px;
+  margin: 0 0 calc(9px * var(--chat-density-spacing)) 1px;
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
   cursor: pointer;
 }
 .settings-trust-directions {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: calc(12px * var(--chat-density-spacing)) 12px;
 }
 .settings-trust-controls {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 12px 12px;
+  row-gap: calc(12px * var(--chat-density-spacing));
 }
 .settings-trust-direction {
   flex: 0 0 9em;
-  padding-top: 8px;
-  font-size: 11px;
+  padding-top: calc(8px * var(--chat-density-spacing));
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
   white-space: nowrap;
 }
 .settings-trust-direction + .settings-trust-status {
-  padding-top: 8px;
+  padding-top: calc(8px * var(--chat-density-spacing));
 }
 .settings-trust-details {
   display: flex;
@@ -876,7 +962,8 @@
   flex-wrap: wrap;
   flex: 1;
   min-width: 0;
-  gap: 8px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
 }
 .settings-trust-revoke {
   flex-shrink: 0;
@@ -884,8 +971,9 @@
 }
 .settings-trust-status {
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.75;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
   overflow-wrap: anywhere;
 }
 .settings-trust-status > span + span::before {
@@ -894,14 +982,18 @@
 .settings-error {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 10px 10px;
+  row-gap: calc(10px * var(--chat-density-spacing));
   border: 1px solid var(--error-border);
   background: var(--error-bg);
   color: var(--error-text);
-  border-radius: 7px;
-  padding: 12px 15px;
-  font-size: 12px;
-  margin-bottom: 20px;
+  border-radius: calc(7px * var(--chat-corner-scale));
+  padding: calc(12px * var(--chat-density-spacing)) 15px
+    calc(12px * var(--chat-density-spacing)) 15px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+  margin-bottom: calc(20px * var(--chat-density-spacing));
   overflow-wrap: anywhere;
 }
 .settings-error button {
@@ -913,36 +1005,40 @@
 }
 .settings-error > .icon {
   flex: 0 0 32px;
-  margin: -6px -9px -6px 0;
+  margin: calc(-6px * var(--chat-density-spacing)) -9px
+    calc(-6px * var(--chat-density-spacing)) 0;
   color: inherit;
 }
 .settings-info,
 .settings-notice {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  border-radius: 8px;
+  gap: 12px 12px;
+  row-gap: calc(12px * var(--chat-density-spacing));
+  border-radius: calc(8px * var(--chat-corner-scale));
   background: var(--soft);
   color: var(--muted);
-  padding: 16px;
-  font-size: 11px;
-  line-height: 1.8;
-  margin-bottom: 22px;
+  padding: calc(16px * var(--chat-density-spacing)) 16px
+    calc(16px * var(--chat-density-spacing)) 16px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+  margin-bottom: calc(22px * var(--chat-density-spacing));
 }
 .settings-info svg,
 .settings-notice svg {
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: calc(2px * var(--chat-density-spacing));
 }
 .settings-info p,
 .settings-notice p {
-  margin: 0;
+  margin: 0 0 0 0;
 }
 .settings-notice button {
-  margin-top: 10px;
+  margin-top: calc(10px * var(--chat-density-spacing));
 }
 .settings-info p + p {
-  margin-top: 8px;
+  margin-top: calc(8px * var(--chat-density-spacing));
 }
 .settings-save-status {
   position: fixed;
@@ -950,13 +1046,17 @@
   bottom: 21px;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 7px 7px;
+  row-gap: calc(7px * var(--chat-density-spacing));
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 8px 12px;
+  border-radius: calc(6px * var(--chat-corner-scale));
+  padding: calc(8px * var(--chat-density-spacing)) 12px
+    calc(8px * var(--chat-density-spacing)) 12px;
   background: var(--elevated);
   box-shadow: 0 3px 15px var(--shadow);
-  font-size: 11px;
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms;
@@ -968,20 +1068,23 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 14px;
+  gap: 16px 16px;
+  row-gap: calc(16px * var(--chat-density-spacing));
+  margin-bottom: calc(14px * var(--chat-density-spacing));
 }
 .settings-list-toolbar > span {
   color: var(--muted);
-  font-size: 11px;
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .settings-items {
   --settings-list-inset: 20px;
   list-style: none;
-  margin: 0 0 22px;
-  padding: 0;
+  margin: 0 0 calc(22px * var(--chat-density-spacing)) 0;
+  padding: 0 0 0 0;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: calc(9px * var(--chat-corner-scale));
   overflow: hidden;
   background: var(--elevated);
 }
@@ -1010,7 +1113,8 @@
   width: 100%;
   min-height: 82px;
   padding: 18px var(--settings-list-inset);
-  gap: 15px;
+  gap: 15px 15px;
+  row-gap: calc(15px * var(--chat-density-spacing));
   border: 0;
   border-radius: 0;
   color: var(--text);
@@ -1025,7 +1129,7 @@
   place-items: center;
   flex: 0 0 34px;
   height: 34px;
-  border-radius: 7px;
+  border-radius: calc(7px * var(--chat-corner-scale));
   color: var(--muted);
   background: var(--soft);
 }
@@ -1037,18 +1141,21 @@
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  gap: 4px;
+  gap: calc(4px * var(--chat-density-spacing)) 4px;
 }
 .settings-list-copy > strong {
-  font-size: 12px;
-  font-weight: 600;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
   overflow-wrap: anywhere;
 }
 .settings-list-copy > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
   color: var(--muted);
 }
 .settings-list-action {
@@ -1058,18 +1165,19 @@
 .desktop-settings-shell .settings-list-chevron-button {
   flex-shrink: 0;
   width: 28px;
-  padding: 0;
+  padding: 0 0 0 0;
   margin-right: calc(var(--settings-list-inset) - 6px);
   border: 0;
   background: transparent;
 }
 .settings-list-chevron-button .settings-list-chevron {
-  margin: 0;
+  margin: 0 0 0 0;
 }
 .settings-person-remote {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 9px 9px;
+  row-gap: calc(9px * var(--chat-density-spacing));
 }
 .settings-person-delete-confirm {
   border-top: 1px solid var(--settings-divider);
@@ -1077,7 +1185,7 @@
   overflow-wrap: anywhere;
 }
 .settings-person-delete-confirm p {
-  margin: 0 0 10px;
+  margin: 0 0 calc(10px * var(--chat-density-spacing)) 0;
 }
 .settings-person-delete-confirm button + button {
   margin-left: 8px;
@@ -1091,12 +1199,14 @@
   place-items: center;
   min-width: 25px;
   height: 25px;
-  padding: 0 4px;
+  padding: 0 4px 0 4px;
   box-sizing: border-box;
   border: 1px solid var(--line);
   border-radius: 50%;
   color: var(--muted);
-  font-size: 11px;
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
   font-variant-numeric: tabular-nums;
 }
 .settings-remote-count.is-connected {
@@ -1106,9 +1216,12 @@
 .settings-list-status {
   flex-shrink: 0;
   max-width: 35%;
-  padding: 3px 8px;
-  border-radius: 5px;
-  font-size: 10px;
+  padding: calc(3px * var(--chat-density-spacing)) 8px
+    calc(3px * var(--chat-density-spacing)) 8px;
+  border-radius: calc(5px * var(--chat-corner-scale));
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
   color: var(--muted);
   background: var(--soft);
 }
@@ -1117,13 +1230,17 @@
   color: var(--subtle);
 }
 .settings-editor-toolbar {
-  margin: -6px 0 20px;
+  margin: calc(-6px * var(--chat-density-spacing)) 0
+    calc(20px * var(--chat-density-spacing)) 0;
 }
 .desktop-settings-shell .settings-back {
   border: 0;
-  padding: 5px 0;
+  padding: calc(5px * var(--chat-density-spacing)) 0
+    calc(5px * var(--chat-density-spacing)) 0;
   background: transparent;
-  font-size: 11px;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
   color: var(--muted);
 }
 .desktop-settings-shell .settings-back:hover:not(:disabled) {
@@ -1132,7 +1249,8 @@
 }
 .settings-path {
   display: flex;
-  gap: 8px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
 }
 .settings-path input {
   flex: 1;
@@ -1144,11 +1262,12 @@
 .settings-labels {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: calc(8px * var(--chat-density-spacing)) 8px;
 }
 .settings-labels > div {
   display: flex;
-  gap: 8px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
 }
 .settings-labels input {
   flex: 1;
@@ -1158,43 +1277,57 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px 20px;
+  row-gap: calc(8px * var(--chat-density-spacing));
 }
 .settings-check-list label {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12px;
+  gap: 7px 7px;
+  row-gap: calc(7px * var(--chat-density-spacing));
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .settings-check-list small {
   color: var(--muted);
-  font-size: 10px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .settings-advanced,
 .settings-models {
   border-top: 1px solid var(--settings-divider);
-  padding: 14px 19px;
+  padding: calc(14px * var(--chat-density-spacing)) 19px
+    calc(14px * var(--chat-density-spacing)) 19px;
 }
 .settings-advanced summary,
 .settings-models summary {
   color: var(--muted);
-  font-size: 11px;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
   cursor: pointer;
 }
 .settings-advanced > .settings-row {
-  padding: 16px 0 0;
+  padding: calc(16px * var(--chat-density-spacing)) 0 0 0;
   border: 0;
 }
 .settings-models > div {
   display: flex;
-  gap: 12px;
+  gap: 12px 12px;
+  row-gap: calc(12px * var(--chat-density-spacing));
   justify-content: space-between;
-  padding-top: 12px;
-  font-size: 11px;
+  padding-top: calc(12px * var(--chat-density-spacing));
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .settings-models > p {
-  margin: 12px 0 0;
+  margin: calc(12px * var(--chat-density-spacing)) 0 0 0;
   color: var(--muted);
-  font-size: 11px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .settings-models small {
   color: var(--muted);
@@ -1204,52 +1337,60 @@
   overflow-wrap: anywhere;
 }
 .settings-descriptions {
-  padding: 0 19px 18px;
+  padding: 0 19px calc(18px * var(--chat-density-spacing)) 19px;
 }
 .settings-descriptions label,
 .settings-description-prompt {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  margin-top: 16px;
-  font-size: 12px;
+  gap: calc(7px * var(--chat-density-spacing)) 7px;
+  margin-top: calc(16px * var(--chat-density-spacing));
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .settings-descriptions textarea,
 .settings-description-prompt textarea {
   width: 100%;
   min-height: 80px;
   resize: vertical;
-  padding: 10px;
+  padding: calc(10px * var(--chat-density-spacing)) 10px
+    calc(10px * var(--chat-density-spacing)) 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: calc(6px * var(--chat-corner-scale));
   background: var(--surface);
   color: var(--text);
-  font: inherit;
-  line-height: 1.6;
+  font: var(--text-input-font-weight) var(--text-input-editor-font-size) /
+    var(--text-input-line-height) var(--text-input-font-family);
 }
 .settings-descriptions small,
 .settings-descriptions p,
 .settings-description-dialog p {
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.6;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
   overflow-wrap: anywhere;
 }
 .settings-description-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 9px;
-  margin-top: 14px;
-  font-size: 12px;
+  gap: 9px 9px;
+  row-gap: calc(9px * var(--chat-density-spacing));
+  margin-top: calc(14px * var(--chat-density-spacing));
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .settings-description-dialog {
   width: min(620px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
   overflow-y: auto;
-  padding: 24px;
+  padding: calc(24px * var(--chat-density-spacing)) 24px
+    calc(24px * var(--chat-density-spacing)) 24px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--chat-corner-scale));
   background: var(--elevated);
   color: var(--text);
 }
@@ -1257,8 +1398,10 @@
   background: #0007;
 }
 .settings-description-dialog h2 {
-  margin: 0 0 12px;
-  font-size: 17px;
+  margin: 0 0 calc(12px * var(--chat-density-spacing)) 0;
+  font: var(--text-heading-md-font-weight) var(--text-heading-md-font-size) /
+    var(--text-heading-md-line-height) var(--text-heading-md-font-family);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .settings-description-dialog .settings-row {
   padding-left: 0;
@@ -1266,23 +1409,30 @@
 }
 .settings-description-dialog-actions {
   justify-content: flex-end;
-  margin-top: 24px;
+  margin-top: calc(24px * var(--chat-density-spacing));
 }
 .settings-empty {
-  padding: 52px 20px;
+  padding: calc(52px * var(--chat-density-spacing)) 20px
+    calc(52px * var(--chat-density-spacing)) 20px;
   text-align: center;
   color: var(--muted);
-  font-size: 12px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .settings-empty svg {
   opacity: 0.5;
 }
 .settings-progress {
-  padding: 15px 19px;
+  padding: calc(15px * var(--chat-density-spacing)) 19px
+    calc(15px * var(--chat-density-spacing)) 19px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 11px;
+  gap: 12px 12px;
+  row-gap: calc(12px * var(--chat-density-spacing));
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .settings-progress progress {
   flex: 1;
@@ -1294,25 +1444,30 @@
   display: flex;
   justify-content: space-between;
   width: 100%;
-  gap: 18px;
+  gap: 18px 18px;
+  row-gap: calc(18px * var(--chat-density-spacing));
   border: 0;
   border-radius: 0;
-  padding: 17px 19px;
+  padding: calc(17px * var(--chat-density-spacing)) 19px
+    calc(17px * var(--chat-density-spacing)) 19px;
   background: transparent;
   text-align: left;
 }
 .settings-release-toggle > span {
   display: grid;
-  gap: 4px;
+  gap: calc(4px * var(--chat-density-spacing)) 4px;
   min-width: 0;
 }
 .settings-release-toggle strong {
-  font-size: 12px;
-  font-weight: 500;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .settings-release-toggle small {
   color: var(--muted);
-  font-size: 11px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
   overflow-wrap: anywhere;
 }
 .settings-release-toggle > svg {
@@ -1323,7 +1478,8 @@
 }
 .settings-release-body {
   border-top: 1px solid var(--settings-divider);
-  padding: 12px 19px 20px;
+  padding: calc(12px * var(--chat-density-spacing)) 19px
+    calc(20px * var(--chat-density-spacing)) 19px;
 }
 .settings-release-source,
 .settings-release-version > header {
@@ -1331,43 +1487,54 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
+  row-gap: calc(8px * var(--chat-density-spacing));
 }
 .settings-release-source {
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: calc(8px * var(--chat-density-spacing));
   color: var(--muted);
-  font-size: 11px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .settings-release-source > span {
   flex: 1;
   min-width: 0;
 }
 .settings-release-version {
-  padding: 20px 0;
+  padding: calc(20px * var(--chat-density-spacing)) 0
+    calc(20px * var(--chat-density-spacing)) 0;
   border-top: 1px solid var(--settings-divider);
 }
 .settings-release-version:last-child {
   padding-bottom: 0;
 }
 .settings-release-version > header {
-  margin-bottom: 16px;
+  margin-bottom: calc(16px * var(--chat-density-spacing));
 }
 .settings-release-version h3 {
-  margin: 0;
-  font-size: 16px;
+  margin: 0 0 0 0;
+  font: var(--text-heading-sm-font-weight) var(--text-heading-sm-font-size) /
+    var(--text-heading-sm-line-height) var(--text-heading-sm-font-family);
+  letter-spacing: var(--text-heading-sm-letter-spacing);
   overflow-wrap: anywhere;
 }
 .settings-release-version :is(time, header > span) {
   color: var(--muted);
-  font-size: 10px;
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .settings-release-version header > a {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 4px 4px;
+  row-gap: calc(4px * var(--chat-density-spacing));
   margin-left: auto;
   color: var(--muted);
-  font-size: 11px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
   text-decoration: none;
 }
 .settings-release-version a:focus-visible {
@@ -1375,13 +1542,15 @@
   outline-offset: 3px;
 }
 .settings-release-name {
-  margin: -4px 0 16px;
-  font-weight: 500;
+  margin: calc(-4px * var(--chat-density-spacing)) 0
+    calc(16px * var(--chat-density-spacing)) 0;
+  font-weight: var(--typography-weight-medium);
   overflow-wrap: anywhere;
 }
 .settings-release-markdown {
-  font-size: 12px;
-  line-height: 1.8;
+  font: var(--text-body-font-weight) var(--text-body-font-size) /
+    var(--text-body-line-height) var(--text-body-font-family);
+  letter-spacing: var(--text-body-letter-spacing);
 }
 .settings-spinning {
   animation: settings-spin 1.3s linear infinite;
@@ -1401,10 +1570,12 @@
     padding-right: 12px;
   }
   .settings-page {
-    padding: 28px 30px 60px;
+    padding: calc(28px * var(--chat-density-spacing)) 30px
+      calc(60px * var(--chat-density-spacing)) 30px;
   }
   .settings-row {
-    gap: 16px;
+    gap: 16px 16px;
+    row-gap: calc(16px * var(--chat-density-spacing));
   }
 }
 @media (max-width: 700px) {
@@ -1424,11 +1595,12 @@
   .settings-list-toolbar {
     align-items: flex-start;
     flex-direction: column;
-    gap: 10px;
+    gap: calc(10px * var(--chat-density-spacing)) 10px;
   }
   .desktop-settings-shell .settings-list-item {
     padding: 14px var(--settings-list-inset);
-    gap: 10px;
+    gap: 10px 10px;
+    row-gap: calc(10px * var(--chat-density-spacing));
     flex-wrap: wrap;
   }
   .settings-list-status {
@@ -1447,34 +1619,45 @@
     flex-basis: 160px;
   }
   .settings-sidebar-content {
-    padding: 22px 8px 14px;
+    padding: calc(22px * var(--chat-density-spacing)) 8px
+      calc(14px * var(--chat-density-spacing)) 8px;
   }
   .settings-sidebar h1 {
     margin-left: 9px;
-    font-size: 18px;
+    font: var(--text-heading-lg-font-weight) var(--text-heading-lg-font-size) /
+      var(--text-heading-lg-line-height) var(--text-heading-lg-font-family);
+    letter-spacing: var(--text-heading-lg-letter-spacing);
   }
   .settings-nav-group button {
-    gap: 8px;
-    font-size: 12px;
+    gap: 8px 8px;
+    row-gap: calc(8px * var(--chat-density-spacing));
+    font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+      var(--text-ui-line-height) var(--text-ui-font-family);
+    letter-spacing: var(--text-ui-letter-spacing);
     padding-left: 9px;
   }
   .settings-nav-group button > svg:last-child:not(:first-child) {
     display: none;
   }
   .settings-page {
-    padding: 24px 18px 60px;
+    padding: calc(24px * var(--chat-density-spacing)) 18px
+      calc(60px * var(--chat-density-spacing)) 18px;
   }
   .settings-page-header h1 {
-    font-size: 23px;
+    font: var(--text-title-font-weight) var(--text-title-font-size) /
+      var(--text-title-line-height) var(--text-title-font-family);
+    letter-spacing: var(--text-title-letter-spacing);
   }
   .settings-restart-bar {
     width: calc(100% - 24px);
-    margin: 0 12px 12px;
+    margin: 0 12px calc(12px * var(--chat-density-spacing)) 12px;
   }
   .settings-change-row {
     flex-wrap: wrap;
-    gap: 10px;
-    padding: 12px;
+    gap: 10px 10px;
+    row-gap: calc(10px * var(--chat-density-spacing));
+    padding: calc(12px * var(--chat-density-spacing)) 12px
+      calc(12px * var(--chat-density-spacing)) 12px;
   }
   .settings-change-description {
     flex-basis: 100%;
@@ -1485,8 +1668,9 @@
   .settings-row {
     align-items: stretch;
     flex-direction: column;
-    gap: 12px;
-    padding: 15px;
+    gap: calc(12px * var(--chat-density-spacing)) 12px;
+    padding: calc(15px * var(--chat-density-spacing)) 15px
+      calc(15px * var(--chat-density-spacing)) 15px;
   }
   .settings-row-control {
     max-width: 100%;
@@ -1496,7 +1680,8 @@
     width: 100%;
   }
   .settings-card-actions {
-    padding: 12px 15px;
+    padding: calc(12px * var(--chat-density-spacing)) 15px
+      calc(12px * var(--chat-density-spacing)) 15px;
   }
   .settings-action-spacer {
     display: none;

@@ -34,6 +34,7 @@ final class NativePushSettings extends Dialog {
     }
 
     final NativeUi ui;
+    private final NativeDomainPresentation presentation;
     final LinearLayout page, content, permission, ownServers, trustedServers;
     final ScrollView scroll;
     final NativeSwitch enabled;
@@ -46,17 +47,20 @@ final class NativePushSettings extends Dialog {
     private List<String> identities = List.of();
     private android.window.OnBackInvokedCallback backCallback;
 
-    NativePushSettings(NativeUi ui, Consumer<Boolean> enable, BiConsumer<String, Boolean> serverEnable,
+    NativePushSettings(NativeUi parent, Consumer<Boolean> enable, BiConsumer<String, Boolean> serverEnable,
             Runnable permissionRequest, Runnable system, Consumer<String> channel) {
-        super(ui.context);
+        super(parent.context);
+        page = parent.column();
+        presentation = new NativeDomainPresentation(parent, page);
+        NativeUi ui = presentation.ui;
         this.ui = ui; this.enable = enable; this.serverEnable = serverEnable;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        page = ui.column(); page.setBackgroundColor(ui.sidebar);
+        page.setBackgroundColor(ui.sidebar);
         LinearLayout header = ui.toolbar(text(R.string.push_settings), this::dismiss);
         header.setMinimumHeight(ui.dp(60)); header.setBackgroundColor(ui.surface);
-        ui.typography((TextView) header.getChildAt(1), 17, ui.text, 600);
+        presentation.text((TextView) header.getChildAt(1), "text.heading.md");
         page.addView(header); page.addView(ui.divider());
-        content = ui.padded(20, 24);
+        content = ui.padded(20, 24); presentation.padding(content, 24, 24);
         // Keep long server names readable on phones and avoid stretched rows on tablets.
         FrameLayout centered = new FrameLayout(ui.context) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -66,10 +70,10 @@ final class NativePushSettings extends Dialog {
             }
         };
         centered.addView(content, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
-        scroll = new ScrollView(ui.context); scroll.setFillViewport(true); scroll.setVerticalScrollBarEnabled(false); scroll.addView(centered);
+        scroll = NativeDomainPresentation.scroll(ui); scroll.setFillViewport(true); scroll.setVerticalScrollBarEnabled(false); scroll.addView(centered);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        TextView intro = ui.text(text(R.string.push_intro), 13, ui.muted); ui.fixedLineHeight(intro, 1.6f);
+        TextView intro = presentation.label(text(R.string.push_intro), "text.secondary");
         content.addView(intro); gap(content, 20);
         LinearLayout master = card();
         LinearLayout masterRow = row(master);
@@ -82,28 +86,32 @@ final class NativePushSettings extends Dialog {
         masterRow.setFocusable(false);
         masterRow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         enabled.setOnCheckedChangeListener((button, value) -> { if (!binding) enable.accept(value); });
-        summary = ui.text("", 12, ui.muted); summary.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(16));
+        summary = presentation.label("", "text.secondary"); summary.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(16));
+        presentation.padding(summary, 0, 16);
         summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         master.addView(summary); content.addView(master);
 
-        permission = ui.padded(16, 16); permission.setBackground(ui.shape(ui.noticeBg, 12, 0));
-        TextView permissionTitle = ui.bold(text(R.string.push_permission_title), 13); permissionTitle.setTextColor(ui.noticeText);
+        permission = ui.padded(16, 16); presentation.padding(permission, 16, 16);
+        presentation.paint(permission, next -> permission.setBackground(ui.shape(new WebPalette(next.dark).noticeBg, presentation.corner(next, 12), 0)));
+        TextView permissionTitle = presentation.label(text(R.string.push_permission_title), "text.label"); presentation.textColor(permissionTitle, next -> new WebPalette(next.dark).noticeText);
         permission.addView(permissionTitle); gap(permission, 6);
-        TextView permissionHelp = ui.text(text(R.string.push_denied), 12, ui.noticeText); ui.fixedLineHeight(permissionHelp, 1.5f);
+        TextView permissionHelp = presentation.label(text(R.string.push_denied), "text.secondary");
+        presentation.textColor(permissionHelp, next -> new WebPalette(next.dark).noticeText);
         permission.addView(permissionHelp); gap(permission, 12);
-        permission.addView(ui.button(text(R.string.push_permission_action), false, permissionRequest));
+        permission.addView(presentation.button(text(R.string.push_permission_action), false, permissionRequest));
         LinearLayout.LayoutParams permissionParams = new LinearLayout.LayoutParams(-1, -2); permissionParams.topMargin = ui.dp(12);
         content.addView(permission, permissionParams);
 
         heading(R.string.push_servers);
-        TextView scope = ui.text(text(R.string.push_scope), 12, ui.muted); ui.fixedLineHeight(scope, 1.6f);
+        TextView scope = presentation.label(text(R.string.push_scope), "text.secondary");
         content.addView(scope); gap(content, 12);
         ownServers = card(); content.addView(ownServers);
-        empty = ui.text(text(R.string.push_no_servers), 13, ui.muted); empty.setPadding(ui.dp(16), ui.dp(20), ui.dp(16), ui.dp(20));
+        empty = presentation.label(text(R.string.push_no_servers), "text.secondary"); empty.setPadding(ui.dp(16), ui.dp(20), ui.dp(16), ui.dp(20));
+        presentation.padding(empty, 20, 20);
         ownServers.addView(empty);
 
         heading(R.string.push_trusted_servers);
-        TextView trustHelp = ui.text(text(R.string.push_trusted_scope), 12, ui.muted); ui.fixedLineHeight(trustHelp, 1.6f);
+        TextView trustHelp = presentation.label(text(R.string.push_trusted_scope), "text.secondary");
         content.addView(trustHelp); gap(content, 12);
         trustedServers = card(); content.addView(trustedServers);
 
@@ -115,9 +123,9 @@ final class NativePushSettings extends Dialog {
         types.addView(ui.divider());
         channelRow(types, NativePush.MESSAGES, "messages_square", R.string.push_messages, R.string.push_messages_help, channel);
         content.addView(types); gap(content, 10);
-        TextView channelHelp = ui.text(text(R.string.push_channels_help), 12, ui.muted); ui.fixedLineHeight(channelHelp, 1.6f);
+        TextView channelHelp = presentation.label(text(R.string.push_channels_help), "text.secondary");
         content.addView(channelHelp); gap(content, 14);
-        android.widget.Button systemButton = ui.quietButton(text(R.string.push_system_settings), system);
+        android.widget.Button systemButton = presentation.quiet(text(R.string.push_system_settings), system);
         ui.setButtonIcon(systemButton, "external_link"); content.addView(systemButton);
 
         setContentView(page); setCanceledOnTouchOutside(false);
@@ -144,15 +152,17 @@ final class NativePushSettings extends Dialog {
     }
 
     String text(int id) { return NativePush.text(ui.context, ui.locale, id); }
-    private void gap(LinearLayout parent, int height) { parent.addView(ui.space(height)); }
-    private LinearLayout card() { LinearLayout card = ui.column(); card.setBackground(ui.shape(ui.elevated, 12, ui.line)); return card; }
+    private void gap(LinearLayout parent, int height) { parent.addView(presentation.gap(height)); }
+    private LinearLayout card() { LinearLayout card = ui.column(); presentation.surface(card, "elevated", 12, true); return card; }
     private LinearLayout row(LinearLayout parent) {
         LinearLayout row = ui.row(); row.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
+        presentation.padding(row, 16, 16);
         row.setMinimumHeight(ui.dp(76)); parent.addView(row); return row;
     }
     private void heading(int label) {
-        gap(content, 26); TextView heading = ui.bold(text(label), 13);
-        heading.setPadding(ui.dp(2), 0, 0, ui.dp(10)); androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true); content.addView(heading);
+        gap(content, 26); TextView heading = presentation.label(text(label), "text.label");
+        heading.setPadding(ui.dp(2), 0, 0, ui.dp(10));
+        presentation.padding(heading, 0, 10); androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true); content.addView(heading);
     }
     private void icon(LinearLayout row, String kind, int tint) {
         ImageView image = new ImageView(ui.context); image.setImageDrawable(NativeIcons.drawable(ui.context, kind, tint, ui.dp(20)));
@@ -160,17 +170,19 @@ final class NativePushSettings extends Dialog {
         LinearLayout.LayoutParams box = new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)); box.setMarginEnd(ui.dp(12)); row.addView(image, box);
     }
     private LinearLayout labels(LinearLayout row, String title, String subtitle) {
-        LinearLayout column = ui.column(); TextView label = ui.bold(title, 14); column.addView(label);
+        LinearLayout column = ui.column(); TextView label = presentation.label(title, "text.label"); column.addView(label);
         if (!subtitle.isEmpty()) {
-            gap(column, 5); TextView help = ui.text(subtitle, 12, ui.muted); ui.fixedLineHeight(help, 1.5f); column.addView(help);
+            gap(column, 5); TextView help = presentation.label(subtitle, "text.secondary");  column.addView(help);
         }
         LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, -2, 1); fill.setMarginEnd(ui.dp(12)); row.addView(column, fill); return column;
     }
     private void channelRow(LinearLayout parent, String channel, String kind, int title, int subtitle, Consumer<String> open) {
         LinearLayout row = row(parent); icon(row, kind, ui.muted);
         LinearLayout copy = labels(row, text(title), text(subtitle));
-        TextView blocked = ui.text(text(R.string.push_channel_blocked), 12, ui.noticeText);
-        blocked.setPadding(0, ui.dp(5), 0, 0); blocked.setVisibility(View.GONE); copy.addView(blocked);
+        TextView blocked = presentation.label(text(R.string.push_channel_blocked), "text.secondary");
+        presentation.textColor(blocked, next -> new WebPalette(next.dark).noticeText);
+        blocked.setPadding(0, ui.dp(5), 0, 0);
+        presentation.padding(blocked, 5, 0); blocked.setVisibility(View.GONE); copy.addView(blocked);
         channelStatuses.put(channel, blocked);
         icon(row, "chevron_right", ui.muted);
         androidx.core.view.ViewCompat.setScreenReaderFocusable(row, true);
@@ -202,14 +214,18 @@ final class NativePushSettings extends Dialog {
         final String id;
         ServerRow(Server server) {
             super(ui.context); id = server.id(); setOrientation(VERTICAL); setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
+            presentation.padding(this, 16, 16);
             LinearLayout top = ui.row(), titles = ui.column();
-            name = ui.bold(server.name(), 14); titles.addView(name);
-            account = ui.text("", 12, ui.muted); account.setPadding(0, ui.dp(5), 0, 0); titles.addView(account);
+            name = presentation.label(server.name(), "text.label"); titles.addView(name);
+            account = presentation.label("", "text.secondary"); account.setPadding(0, ui.dp(5), 0, 0);
+        presentation.padding(account, 5, 0); titles.addView(account);
             LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, -2, 1); fill.setMarginEnd(ui.dp(12)); top.addView(titles, fill);
             toggle = new NativeSwitch(ui, server.name()); top.addView(toggle); addView(top);
             toggle.setOnCheckedChangeListener((button, value) -> { if (!binding) serverEnable.accept(id, value); });
-            state = ui.text("", 12, ui.muted); state.setPadding(0, ui.dp(12), 0, 0); addView(state);
-            detail = ui.text("", 12, ui.muted); ui.fixedLineHeight(detail, 1.5f); detail.setPadding(0, ui.dp(5), 0, 0); addView(detail);
+            state = presentation.label("", "text.secondary"); state.setPadding(0, ui.dp(12), 0, 0);
+        presentation.padding(state, 12, 0); addView(state);
+            detail = presentation.label("", "text.secondary");  detail.setPadding(0, ui.dp(5), 0, 0);
+        presentation.padding(detail, 5, 0); addView(detail);
         }
         void bind(Server server) {
             name.setText(server.name());
@@ -218,7 +234,7 @@ final class NativePushSettings extends Dialog {
             account.setText(identity); account.setVisibility(identity.isEmpty() ? View.GONE : View.VISIBLE);
             binding = true; toggle.setChecked(server.enabled()); binding = false;
             toggle.setContentDescription(String.format(java.util.Locale.forLanguageTag(ui.locale), text(R.string.push_server_toggle), server.name()));
-            state.setText(server.status()); state.setTextColor(server.ready() ? ui.notificationCompleted : server.problem() ? ui.error : ui.muted);
+            state.setText(server.status()); presentation.textColor(state, server.ready() ? "success" : server.problem() ? "error" : "muted");
             detail.setText(server.detail()); detail.setVisibility(server.detail().isEmpty() ? View.GONE : View.VISIBLE);
         }
     }
@@ -242,6 +258,6 @@ final class NativePushSettings extends Dialog {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
             backCallback = null;
         }
-        super.dismiss();
+        super.dismiss(); presentation.close();
     }
 }

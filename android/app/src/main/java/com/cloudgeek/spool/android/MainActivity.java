@@ -365,6 +365,7 @@ public final class MainActivity extends Activity {
     private final NativeDelegationPreferences delegationPreferences = new NativeDelegationPreferences();
     private LinearLayout serverSettingsTabsHost, serverConnectionPanel, delegationSettingsHost;
     private NativeTabs serverSettingsTabs;
+    private Runnable serverTitlePresentationCleanup;
     private String serverSettingsTab = "connection";
     private NativeUi delegationSettingsUi;
     private NativeDesktopDialog desktopDialog;
@@ -1468,7 +1469,7 @@ public final class MainActivity extends Activity {
         if (appUpdates == null) return;
         LinearLayout container = appearanceDialog.content.updates;
         if (updateView == null || updateView.getParent() != container) {
-            updateView = new NativeUpdateView(ui, appUpdates::check, appUpdates::download, () -> appUpdates.install(this), appUpdates::cancel);
+            updateView = new NativeUpdateView(appearanceDialog.presentationUi(), appUpdates::check, appUpdates::download, () -> appUpdates.install(this), appUpdates::cancel);
             appearanceDialog.content.setUpdateView(updateView);
         }
         updateView.bind(appUpdates);
@@ -1578,6 +1579,7 @@ public final class MainActivity extends Activity {
         serverVersionPlan = null;
         serverVersionState = "";
         serverVersionDone = false;
+        if (serverTitlePresentationCleanup != null) { serverTitlePresentationCleanup.run(); serverTitlePresentationCleanup = null; }
         if (settingsDialog == null) return;
         settingsDialog.dismiss();
         settingsDialog = null;
@@ -2567,6 +2569,8 @@ public final class MainActivity extends Activity {
         boolean dark = theme.equals("dark") || theme.equals("system")
                 && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         NativeUi settingsUi = new NativeUi(this, dark, locale());
+        // 临时样式对象只提供快照来源；设置窗口自身创建独立 session，不借聊天度量。
+        settingsUi.chatPresentation = ui.chatPresentation;
         ServerProfiles.Server server = settingsServer();
         if (server == null) return;
         if (settingsDialog != null && connectionSettings != null && settingsDialog.matchesAppearance(settingsUi)
@@ -2589,9 +2593,9 @@ public final class MainActivity extends Activity {
         boolean show = settingsDialog == null;
         if (show) settingsDialog = new NativeSettings(settingsUi, theme, language, appVersion(),
                 this::updatePreferences, this::closeSettings, false);
-        else settingsDialog.bind(settingsUi, theme, language, body -> settingsAdditions(settingsUi, body, plan));
+        else settingsDialog.bind(settingsUi, theme, language, body -> settingsAdditions(settingsDialog.presentationUi(), body, plan));
         if (show) {
-            settingsAdditions(settingsUi, settingsDialog.content.additions, plan);
+            settingsAdditions(settingsDialog.presentationUi(), settingsDialog.content.additions, plan);
             settingsDialog.show();
         }
         settingsDialog.content.setTag(server.id);
@@ -2614,6 +2618,7 @@ public final class MainActivity extends Activity {
     }
 
     private void updateServerSettingsTitle(NativeUi settingsUi, ServerProfiles.Server server) {
+        if (serverTitlePresentationCleanup != null) { serverTitlePresentationCleanup.run(); serverTitlePresentationCleanup = null; }
         boolean saved = serverProfiles.entries.contains(server);
         if (!saved) {
             settingsDialog.content.title.setText(settingsUi.t("Add server"));
@@ -2625,11 +2630,13 @@ public final class MainActivity extends Activity {
             settingsDialog.content.title.setText(title);
             return;
         }
-        SpannableString styledTitle = new SpannableString(title + suffix);
-        styledTitle.setSpan(new RelativeSizeSpan(0.75f), title.length(), styledTitle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        styledTitle.setSpan(new StyleSpan(android.graphics.Typeface.NORMAL), title.length(), styledTitle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        styledTitle.setSpan(new ForegroundColorSpan(settingsUi.muted), title.length(), styledTitle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        settingsDialog.content.title.setText(styledTitle);
+        TextView titleView = settingsDialog.content.title;
+        NativeDomainPresentation presentation = NativeDomainPresentation.find(settingsDialog.presentationUi());
+        serverTitlePresentationCleanup = presentation.paint(titleView, snapshot -> {
+            SpannableString styledTitle = new SpannableString(title + suffix);
+            styledTitle.setSpan(new NativeMetaTextSpan(titleView, snapshot), title.length(), styledTitle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            titleView.setText(styledTitle);
+        });
     }
 
     private void settingsAdditions(NativeUi settingsUi, LinearLayout body, ConnectionPlan initialPlan) {
@@ -9336,6 +9343,8 @@ public final class MainActivity extends Activity {
     }
 
     private void bindPushSettings(LinearLayout body) {
+        NativeUi ui = appearanceDialog.presentationUi();
+        NativeDomainPresentation presentation = NativeDomainPresentation.find(ui);
         LinearLayout row = ui.row();
         row.setPadding(ui.dp(14), ui.dp(16), ui.dp(14), ui.dp(16));
         row.setMinimumHeight(ui.dp(96));
@@ -9346,12 +9355,11 @@ public final class MainActivity extends Activity {
         bell.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34));
         icon.setMarginEnd(ui.dp(12)); row.addView(bell, icon);
-        LinearLayout labels = ui.column(); labels.addView(ui.bold(pushString(R.string.push_settings), 14));
-        TextView help = ui.text(pushString(R.string.push_entry_help), 12, ui.muted);
-        ui.fixedLineHeight(help, 1.5f);
+        LinearLayout labels = ui.column(); labels.addView(presentation.heading(pushString(R.string.push_settings)));
+        TextView help = presentation.secondary(pushString(R.string.push_entry_help));
         LinearLayout.LayoutParams helpParams = new LinearLayout.LayoutParams(-1, -2); helpParams.topMargin = ui.dp(5);
         labels.addView(help, helpParams);
-        pushSettingsEntryStatus = ui.text(pushSettingsSummary(), 11, ui.muted);
+        pushSettingsEntryStatus = presentation.meta(pushSettingsSummary());
         pushSettingsEntryStatus.setPadding(0, ui.dp(6), 0, 0); labels.addView(pushSettingsEntryStatus);
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1); labelParams.setMarginEnd(ui.dp(8));
         row.addView(labels, labelParams);
@@ -9362,6 +9370,14 @@ public final class MainActivity extends Activity {
         androidx.core.view.ViewCompat.setScreenReaderFocusable(row, true);
         LinearLayout.LayoutParams entryParams = new LinearLayout.LayoutParams(-1, -2); entryParams.topMargin = ui.dp(24);
         body.addView(row, entryParams);
+        presentation.padding(row, 16, 16); presentation.margins(row, 24, 0);
+        presentation.margins(help, 5, 0); presentation.padding(pushSettingsEntryStatus, 6, 0);
+        presentation.paint(row, snapshot -> {
+            WebPalette palette = new WebPalette(snapshot.dark);
+            row.setBackground(ui.states(palette.input, presentation.corner(snapshot, 12), NativeDomainPresentation.color(snapshot, "border"), palette.controlActive, palette.input));
+            bell.setImageTintList(android.content.res.ColorStateList.valueOf(palette.text));
+            arrow.setImageTintList(android.content.res.ColorStateList.valueOf(NativeDomainPresentation.color(snapshot, "muted")));
+        });
         pushSettingsEntry = row;
     }
 

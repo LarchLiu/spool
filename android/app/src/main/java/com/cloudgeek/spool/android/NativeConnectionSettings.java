@@ -38,22 +38,22 @@ final class NativeConnectionSettings extends LinearLayout {
         super(ui.context);
         this.ui = ui; this.selected = plan.selected; this.changed = changed;
         setOrientation(VERTICAL);
-        addView(ui.divider()); addView(ui.space(18));
-        TextView title = ui.text(ui.t("Server connection"), 12, ui.text);
-        ui.typography(title, 12, ui.text, 500);
-        addView(title); addView(ui.space(10));
+        addView(ui.divider()); addView(NativeDomainPresentation.gap(ui, 18));
+        TextView title = NativeDomainPresentation.label(ui, ui.t("Server connection"), "text.label", 12, ui.text);
+        if (NativeDomainPresentation.find(ui) == null) ui.typography(title, 12, ui.text, 500);
+        addView(title); addView(NativeDomainPresentation.gap(ui, 10));
         automatic = new NativeSwitch(ui, ui.t("Allow automatic connection switching"));
         automatic.setChecked(plan.autoSwitch);
         automatic.setOnCheckedChangeListener((button, checked) -> changed.accept(plan()));
         LinearLayout policy = ui.row(); policy.setGravity(Gravity.CENTER_VERTICAL);
-        TextView caption = ui.text(ui.t("Allow automatic connection switching"), 12, ui.text);
+        TextView caption = NativeDomainPresentation.label(ui, ui.t("Allow automatic connection switching"), "text.label", 12, ui.text);
         policy.addView(caption, new LayoutParams(0, -2, 1)); policy.addView(automatic);
-        addView(policy, new LayoutParams(-1, -2)); addView(ui.space(12));
+        addView(policy, new LayoutParams(-1, -2)); addView(NativeDomainPresentation.gap(ui, 12));
         login = ui.icon("key-round", 17, ui.t("Sign in to Tailscale"), () -> { if (loginAllowed()) signIn.run(); });
         login.setEnabled(false);
         scan = ui.icon("scan-qr-code", 18, ui.t("Scan pairing QR code"), () -> { if (scanAllowed()) scanPairing.run(); });
         tabs = new NativeTabs(ui, ui.t("Server connection"), NativeTabs.Size.COMPACT);
-        addView(tabs, new LayoutParams(-1, -2)); addView(ui.space(10));
+        addView(tabs, new LayoutParams(-1, -2)); addView(NativeDomainPresentation.gap(ui, 10));
         entries = ui.column(); addView(entries, new LayoutParams(-1, -2));
         for (ConnectionMode mode : ConnectionMode.values()) rows.put(mode, new Row(mode, plan.origin(mode), connect, stop));
         for (ConnectionMode mode : ConnectionMode.values()) {
@@ -67,9 +67,9 @@ final class NativeConnectionSettings extends LinearLayout {
             public void onTextChanged(CharSequence text, int start, int before, int count) { changed.accept(plan()); }
             public void afterTextChanged(Editable text) {}
         });
-        diagnostics = ui.text("", 12, ui.text); ui.fixedLineHeight(diagnostics, 1.6f);
+        diagnostics = NativeDomainPresentation.label(ui, "", "text.label", 12, ui.text); if (NativeDomainPresentation.find(ui) == null) ui.fixedLineHeight(diagnostics, 1.6f);
         diagnostics.setTextIsSelectable(true);
-        note = ui.text("", 11, ui.muted);
+        note = NativeDomainPresentation.label(ui, "", "text.secondary", 11, ui.muted);
     }
 
     private boolean loginAllowed() { return login != null && login.isEnabled(); }
@@ -151,11 +151,13 @@ final class NativeConnectionSettings extends LinearLayout {
                     () -> details.getOrDefault(mode, mode == ConnectionMode.RELAY
                             ? ui.t("Prefer the paired server on your LAN; use its relay when away. Both paths verify the same server identity.") : statusText()));
             server = ui.field(mode == ConnectionMode.DIRECT ? "https://spool.example.com" : mode == ConnectionMode.TAILSCALE ? "https://spool.example.ts.net" : "spool-pair:…", false);
+            NativeDomainPresentation.bindText(ui, server, "text.input");
+            NativeDomainPresentation.bindPadding(ui, server, 9, 9);
             server.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
             server.setText(origin); server.setContentDescription(ui.t(mode == ConnectionMode.DIRECT ? "Public HTTPS address" : mode == ConnectionMode.TAILSCALE ? "Tailscale HTTPS address" : "Pairing code"));
             server.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
-            addView(server, new LayoutParams(-1, -2)); addView(ui.space(8));
-            status = ui.text("", 11, ui.muted);
+            addView(server, new LayoutParams(-1, -2)); addView(NativeDomainPresentation.gap(ui, 8));
+            status = NativeDomainPresentation.label(ui, "", "text.secondary", 11, ui.muted);
             use = ui.button(ui.t("Connect"), false, () -> {
                 if (active && current == mode) { stop.run(); return; }
                 if (selecting) return;
@@ -165,6 +167,7 @@ final class NativeConnectionSettings extends LinearLayout {
             });
             use.setBackground(ui.states(ui.dark ? ui.controlHover : ui.soft, 6, ui.dark ? ui.subtle : 0,
                     ui.controlActive, ui.soft, ui.dark ? ui.controlActive : ui.controlHover));
+            NativeDomainPresentation.bindButton(ui, use, false);
             use.setMaxLines(1); use.setEllipsize(android.text.TextUtils.TruncateAt.END);
             tools = ui.row();
             if (information != null) tools.addView(information.button);

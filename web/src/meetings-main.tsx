@@ -71,6 +71,7 @@ import {
 } from "./runtime";
 import type { Backend, Project } from "./types";
 import { usePresentation } from "./use-presentation";
+import { useDomainPresentationScroll } from "./domain-presentation";
 import "./style.css";
 import "./meetings.css";
 
@@ -423,6 +424,10 @@ function Meetings({
     };
   }, [account, project.id, select]);
 
+  const surface = useRef<HTMLDivElement>(null);
+  useDomainPresentationScroll(surface, ".meeting-archive, .meeting-detail, .meeting-inspector-drawer",
+    JSON.stringify([archive, explicit, collection?.meetings.map(({ id }) => id), inspectorChoice]),
+  );
   const list = collection?.meetings ?? [];
   const id = meetingSelection(explicit, local, list);
   const capture = local && (!collection || (local.id ?? "") === id) ? local : undefined;
@@ -477,6 +482,7 @@ function Meetings({
 
   return (
     <div
+      ref={surface}
       className={`meeting-room${archive && collection ? " meeting-show-archive" : ""}`}
       onKeyDown={(event) => {
         if (floatingInspector && event.key === "Escape" && !event.defaultPrevented &&
@@ -571,6 +577,7 @@ function Meetings({
         {list.map((meeting) => (
           <button
             key={meeting.id}
+            data-anchor-id={`meeting:${meeting.id}`}
             type="button"
             aria-current={meeting.id === id ? "true" : undefined}
             onClick={() => select(meeting.id, true)}
@@ -721,6 +728,7 @@ function Capture({
   return (
     <section
       className="meeting-capture"
+      data-anchor-id="meeting-capture"
       aria-label={t(statusKeys[state.status])}
     >
       <div className="meeting-capture-progress">
@@ -1213,7 +1221,7 @@ function Detail({
   );
   return (
     <>
-      <div className="meeting-title-row" inert={floatingInspector || undefined}>
+      <div className="meeting-title-row" data-anchor-id={`meeting-title:${id}`} inert={floatingInspector || undefined}>
         <div>
           <h1>{detail.title || t("meetings.meeting")}</h1>
           <p>
@@ -1310,6 +1318,7 @@ function Detail({
                 {filtered.map((segment) => (
                   <li
                     key={segment.id}
+                    data-anchor-id={`segment:${segment.id}`}
                     aria-current={
                       active?.id === segment.id ? "true" : undefined
                     }
@@ -1357,7 +1366,7 @@ function Detail({
             />
           )}
           {tab === "notes" && (
-            <section aria-label={t("meetings.notes")} className="meeting-pane">
+            <section aria-label={t("meetings.notes")} className="meeting-pane" data-anchor-id={`notes:${id}`}>
               {notesStatus && <p role="status">{notesStatus}</p>}
               {notesText ? (
                 <p className="meeting-generated-notes">{notesText}</p>
@@ -1383,7 +1392,7 @@ function Detail({
                       suggestion.description ?? "",
                     ]);
                     return (
-                      <li key={i}>
+                      <li key={i} data-anchor-id={`suggestion:${chatID}:${i}`}>
                         <strong>{suggestion.title}</strong>
                         {suggestion.description && (
                           <p>{suggestion.description}</p>
@@ -1734,7 +1743,7 @@ function DialoguePane({
       {status === "complete" && (segments.length ? (
         <ol className="meeting-transcript">
           {segments.map((segment) => (
-            <li key={segment.id} aria-current={position >= segment.start_ms && position < segment.end_ms ? "true" : undefined}>
+            <li key={segment.id} data-anchor-id={`dialogue:${segment.id}`} aria-current={position >= segment.start_ms && position < segment.end_ms ? "true" : undefined}>
               <MeetingTimestamp at={segment.start_ms} seek={seek} />
               <div>
                 <strong>{segment.speaker === -1 ? t("meetings.dialogueOverlap")
@@ -1893,6 +1902,7 @@ function Editor({
   onClose(): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  useDomainPresentationScroll(dialog, ".meeting-editor", "meeting-editor");
   const [text, setText] = useState(value);
   const trimmed = text.trim();
   const tooLong = new TextEncoder().encode(trimmed).length > maxBytes;

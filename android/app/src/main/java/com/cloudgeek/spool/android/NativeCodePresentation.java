@@ -19,7 +19,9 @@ final class NativeCodePresentation {
                 NativeAppearanceSystem.Signals.defaults(), 0, 0, 0, 0, true, true, true, true, true);
     }
     static void bind(NativeUi ui, View view, Consumer<NativeAppearanceSnapshot> update) {
-        if (ui.documentPresentation != null) ui.documentPresentation.paint(view, update);
+        var domain = NativeDomainPresentation.find(ui);
+        if (domain != null) domain.paint(view, update);
+        else if (ui.documentPresentation != null) ui.documentPresentation.paint(view, update);
         else if (ui.chatPresentation != null) ui.chatPresentation.paint(view, update);
         else update.accept(defaults(ui));
     }
@@ -65,6 +67,8 @@ final class NativeCodePresentation {
         public void updateDrawState(android.text.TextPaint paint) { apply(paint); }
     }
     static NativeAppearanceSnapshot snapshot(NativeUi ui) {
+        var domain = NativeDomainPresentation.find(ui);
+        if (domain != null) return domain.snapshot();
         if (ui.documentPresentation != null) return ui.documentPresentation.snapshot();
         return ui.chatPresentation == null || ui.chatPresentation.snapshot() == null ? defaults(ui) : ui.chatPresentation.snapshot();
     }
@@ -95,7 +99,9 @@ final class NativeCodePresentation {
         view.requestLayout(); view.invalidate(); return true;
     }
     static void beforeReflow(NativeUi ui) {
-        if (ui.documentPresentation != null) ui.documentPresentation.beforeReflow();
+        var domain = NativeDomainPresentation.find(ui);
+        if (domain != null) domain.beforeReflow();
+        else if (ui.documentPresentation != null) ui.documentPresentation.beforeReflow();
         else if (ui.chatPresentation != null) ui.chatPresentation.beforeReflow.run();
     }
 }

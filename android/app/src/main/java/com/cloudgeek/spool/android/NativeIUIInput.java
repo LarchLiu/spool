@@ -17,14 +17,14 @@ final class NativeIUIInput extends EditText {
     private final Changes changes;
     private boolean binding, composing, closing;
     private int imeEditDepth;
+    private int maximumHeight = Integer.MAX_VALUE;
 
     NativeIUIInput(NativeUi ui, Changes changes) {
         super(ui.context);
         this.changes = changes;
         setDefaultFocusHighlightEnabled(false);
-        ui.typography(this, 13, ui.text, 400);
-        ui.lineHeight(this, 1.4f);
-        setHintTextColor(ui.dark ? 0xffa6aaa2 : 0xff62665e);
+        // 字体、行框和提示色由 renderer 的同一个 NativeIUIPresentation 绑定。
+        // 不在编辑器创建另一份 runtime，也不替换 Editable 或 input connection。
         setMinimumHeight(ui.dp(34));
         // CSS padding 6px / 10px 加上 1px 边框，保留原生 Editable 和 IME。
         setPadding(ui.dp(11), ui.dp(7), ui.dp(11), ui.dp(7));
@@ -37,6 +37,17 @@ final class NativeIUIInput extends EditText {
         });
     }
 
+    void boundHeight(int pixels) {
+        maximumHeight = pixels; setMaxHeight(pixels);
+    }
+    @Override protected void onMeasure(int width, int height) {
+        // TextView 的 setMaxLines 会切换掉像素上限；保留原 320dp 编辑区并由原生纵滚访问其余行。
+        if (maximumHeight != Integer.MAX_VALUE && MeasureSpec.getMode(height) != MeasureSpec.EXACTLY) {
+            int cap = MeasureSpec.getMode(height) == MeasureSpec.UNSPECIFIED ? maximumHeight : Math.min(maximumHeight, MeasureSpec.getSize(height));
+            height = MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST);
+        }
+        super.onMeasure(width, height);
+    }
     boolean composing() {
         return composing || BaseInputConnection.getComposingSpanStart(getText()) >= 0;
     }

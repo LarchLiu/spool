@@ -7,7 +7,7 @@ import android.widget.TextView;
 /** List markers sit outside the li content box, as CSS list-style-position: outside does. */
 final class NativeMarkdownListItem extends ViewGroup implements NativeMarkdownFlowBox {
     private final NativeMarkdownFlow content;
-    private final float markerWidth;
+    private float markerWidth;
     private View marker;
     private int taskSize, taskTop, taskInset;
     private float roundingY;
@@ -17,6 +17,11 @@ final class NativeMarkdownListItem extends ViewGroup implements NativeMarkdownFl
         super(ui.context);
         this.content = content; this.markerWidth = markerWidth;
         setClipChildren(false); addView(content);
+    }
+
+    void markerWidth(float width) {
+        if (markerWidth == width) return;
+        markerWidth = width; requestLayout();
     }
 
     void marker(View marker) {

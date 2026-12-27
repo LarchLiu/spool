@@ -483,7 +483,9 @@ public class NativeIUIBlockTest {
                 assertTrue(context.valid()); assertSame(editable, input.getText()); assertEquals("Local draft", editable.toString());
                 assertEquals(2, input.getSelectionStart()); assertEquals(6, input.getSelectionEnd()); assertTrue(input.hasFocus());
                 assertEquals(3, editable.getSpanStart(composition)); assertEquals(5, editable.getSpanEnd(composition));
-                assertEquals("本批不提前迁移 IUI 内部字号", inputSize, input.getTextSize(), .01f);
+                assertTrue("P3 IUI 输入消费共享大字而非缩放宿主", input.getTextSize() > inputSize);
+                assertEquals(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 18,
+                        input.getResources().getDisplayMetrics()), input.getTextSize(), .01f);
                 assertEquals("排版不能重挂载、重放表单或调用引擎", sent, transport.sent.size());
                 TextView paragraph = find(message.content, TextView.class); assertNotNull(paragraph);
                 assertEquals("Assistant paragraph.", paragraph.getText().toString()); assertEquals(18, paragraph.getTextSize(), .01f);

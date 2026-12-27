@@ -15,6 +15,8 @@ final class NativeMeetingWaveform extends View {
     NativeMeetingWaveform(NativeUi ui, String label) {
         super(ui.context);
         paint.setColor(ui.primary);
+        NativeDomainPresentation owner = NativeDomainPresentation.find(ui);
+        if (owner != null) owner.paint(this, next -> { paint.setColor(new WebPalette(next.dark).primary); invalidate(); });
         maxBarWidth = ui.dp(4);
         minBarHeight = ui.dp(2);
         setContentDescription(label);

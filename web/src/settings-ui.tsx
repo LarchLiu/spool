@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -99,8 +100,12 @@ export function Row({
   children?: ReactNode;
   wide?: boolean;
 }) {
+  const anchor = useId();
   return (
-    <div className={`settings-row${wide ? " settings-row-wide" : ""}`}>
+    <div
+      className={`settings-row${wide ? " settings-row-wide" : ""}`}
+      data-anchor-id={`setting:${anchor}`}
+    >
       <div className="settings-row-heading">
         {icon && (
           <span className="settings-row-icon" aria-hidden="true">
@@ -142,7 +147,9 @@ export function CopyAddressButton({
   disabled?: boolean;
   text?: string;
 }) {
-  const isCode = kind === "copy-relay-pairing-code" || kind === "copy-server-trust-relay-route";
+  const isCode =
+    kind === "copy-relay-pairing-code" ||
+    kind === "copy-server-trust-relay-route";
   const [state, setState] = useState<"idle" | "pending" | "copied" | "failed">(
     "idle",
   );

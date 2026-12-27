@@ -137,7 +137,12 @@ export function CustomSelect({
     );
     const observer = new ResizeObserver(update);
     observer.observe(button);
-    if (maxVisibleOptions) observer.observe(list);
+    if (maxVisibleOptions) {
+      observer.observe(list);
+      // 菜单已受 maxHeight 限制时，文字变高不一定改变外框，仍需重测完整选项。
+      for (const item of [...list.children].slice(0, maxVisibleOptions))
+        observer.observe(item);
+    }
     const disabledObserver = new MutationObserver(update);
     for (
       let parent = button.parentElement;
@@ -333,7 +338,8 @@ export function CustomSelect({
               </li>
             ))}
           </ul>,
-          trigger.current.closest("dialog, .tf-modal-backdrop") || document.body,
+          trigger.current.closest("dialog, .tf-modal-backdrop") ||
+            document.body,
         )}
     </div>
   );

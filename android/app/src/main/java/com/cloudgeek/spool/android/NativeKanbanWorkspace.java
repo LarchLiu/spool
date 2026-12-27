@@ -12,6 +12,7 @@ import org.json.*;
 /** Native project planning board. The host remains the only state writer. */
 final class NativeKanbanWorkspace extends Dialog {
   private final NativeUi ui;
+  private final NativeDomainPresentation presentation;
   private final NativeFileBrowser.Read read;
   private final NativeFileBrowser.Write write;
   private final String project, account, projectName;
@@ -57,13 +58,16 @@ final class NativeKanbanWorkspace extends Dialog {
       };
 
   NativeKanbanWorkspace(
-      NativeUi ui,
+      NativeUi parent,
       String project,
       String account,
       String name,
       NativeFileBrowser.Read read,
       NativeFileBrowser.Write write) {
-    super(ui.context);
+    super(parent.context);
+    viewport = new FrameLayout(parent.context);
+    presentation = new NativeDomainPresentation(parent, viewport);
+    NativeUi ui = presentation.ui;
     this.ui = ui;
     this.project = project;
     this.account = account;
@@ -72,8 +76,7 @@ final class NativeKanbanWorkspace extends Dialog {
     this.write = write;
     requestWindowFeature(Window.FEATURE_NO_TITLE);
     shell = ui.column();
-    shell.setBackgroundColor(ui.surface);
-    viewport = new FrameLayout(ui.context);
+    presentation.surface(shell, "surface", 0, false);
     viewport.setOnApplyWindowInsetsListener(
         (view, insets) -> {
           if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -93,23 +96,25 @@ final class NativeKanbanWorkspace extends Dialog {
         });
     header = ui.row();
     header.setPadding(ui.dp(8), ui.dp(12), ui.dp(8), ui.dp(12));
+        presentation.padding(header, 12, 12);
     headerMark = ui.decorativeIcon("columns", 19);
     headerMark.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
     LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19));
     markParams.setMargins(ui.dp(8), 0, ui.dp(12), 0);
     header.addView(headerMark, markParams);
-    TextView title = ui.bold(name, 14);
+    TextView title = presentation.label(name, "text.heading.sm");
     title.setSingleLine(true);
     title.setEllipsize(android.text.TextUtils.TruncateAt.END);
     header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-    header.addView(ui.icon("refresh", 18, ui.t("Refresh"), this::load));
-    header.addView(ui.icon("close", 18, ui.t("Close"), this::back));
+    header.addView(presentation.icon("refresh", 18, ui.t("Refresh"), this::load));
+    header.addView(presentation.icon("close", 18, ui.t("Close"), this::back));
     shell.addView(header);
     toolbar = ui.row();
     shell.addView(toolbar);
     shell.addView(ui.divider());
-    notice = ui.text("", 12, ui.muted);
+    notice = presentation.secondary("");
     notice.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8));
+        presentation.padding(notice, 8, 8);
     notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     shell.addView(notice);
     LinearLayout content = ui.row();
@@ -117,7 +122,7 @@ final class NativeKanbanWorkspace extends Dialog {
     shell.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout reading = ui.column();
     content.addView(reading, new LinearLayout.LayoutParams(0, -1, 1));
-    scroll = new ScrollView(ui.context);
+    scroll = NativeDomainPresentation.scroll(ui);
     scroll.setFillViewport(true);
     body = ui.padded(16, 16);
     body.setClipToPadding(false);
@@ -164,6 +169,8 @@ final class NativeKanbanWorkspace extends Dialog {
     });
     load();
   }
+
+  NativeUi presentationUi() { return ui; }
 
   JSONObject navigationState() {
     return object(
@@ -217,6 +224,7 @@ final class NativeKanbanWorkspace extends Dialog {
     board = null;
     clearBody();
     super.dismiss();
+    presentation.close();
   }
 
   @android.annotation.SuppressLint(
@@ -371,7 +379,7 @@ final class NativeKanbanWorkspace extends Dialog {
   private void morePages(LinearLayout parent) {
     String path = listPath;
     if (path.equals(loadPath()) && !nextPage.isEmpty()) {
-      parent.addView(ui.button(ui.t("Show more"), false, () -> {
+      parent.addView(presentation.button(ui.t("Show more"), false, () -> {
             if (!path.equals(loadPath()) || !path.equals(listPath) || nextPage.isEmpty()) return;
             int depth = pageCounts.getOrDefault(path, 1);
             if (path.equals(loadingPath) && depth > displayedDepth) return;
@@ -430,9 +438,10 @@ final class NativeKanbanWorkspace extends Dialog {
   }
 
   private void text(String value) {
-    TextView view = ui.text(value, 14, ui.text);
+    TextView view = presentation.label(value, "text.body");
     view.setTextIsSelectable(true);
     view.setPadding(0, ui.dp(6), 0, ui.dp(6));
+        presentation.padding(view, 6, 6);
     body.addView(view);
   }
 
@@ -458,9 +467,10 @@ final class NativeKanbanWorkspace extends Dialog {
       header.setVisibility(View.VISIBLE);
       toolbar.setVisibility(View.GONE);
       body.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
+        presentation.padding(body, 16, 16);
     }
-    body.addView(ui.bold(ui.t(value), 17));
-    body.addView(ui.space(8));
+    body.addView(presentation.label(ui.t(value), "text.heading.md"));
+    body.addView(presentation.gap(8));
   }
 
   private void button(String key, Runnable action) {
@@ -468,7 +478,7 @@ final class NativeKanbanWorkspace extends Dialog {
   }
 
   private void button(LinearLayout parent, String key, Runnable action) {
-    Button button = ui.button(ui.t(key), false, action);
+    Button button = presentation.button(ui.t(key), false, action);
     LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
     at.bottomMargin = ui.dp(8);
     parent.addView(button, at);
@@ -479,8 +489,8 @@ final class NativeKanbanWorkspace extends Dialog {
   }
 
   private EditText field(LinearLayout parent, String key, String value, boolean multiline) {
-    parent.addView(ui.text(ui.t(key), 12, ui.muted));
-    EditText input = ui.field(ui.t(key), false);
+    parent.addView(presentation.label(ui.t(key), "text.label"));
+    EditText input = presentation.field(ui.t(key), false);
     input.setText(value);
     if (multiline) {
       input.setSingleLine(false);
@@ -488,7 +498,7 @@ final class NativeKanbanWorkspace extends Dialog {
       input.setGravity(Gravity.TOP);
     }
     parent.addView(input, new LinearLayout.LayoutParams(-1, -2));
-    parent.addView(ui.space(10));
+    parent.addView(presentation.gap(10));
     return input;
   }
 
@@ -497,13 +507,13 @@ final class NativeKanbanWorkspace extends Dialog {
   }
 
   private NativeSelect choices(LinearLayout parent, String key, List<String> labels, List<String> values, String selected) {
-    parent.addView(ui.text(ui.t(key), 12, ui.muted));
+    parent.addView(presentation.label(ui.t(key), "text.label"));
     String value = values.contains(selected) ? selected : values.isEmpty() ? "" : values.get(0);
     NativeSelect[] ref = new NativeSelect[1];
     NativeSelect input = new NativeSelect(ui, ui.t(key), value, values.toArray(new String[0]), labels.toArray(new String[0]), false, next -> ref[0].bind(next));
     ref[0] = input;
     parent.addView(input, new LinearLayout.LayoutParams(-1, -2));
-    parent.addView(ui.space(10));
+    parent.addView(presentation.gap(10));
     return input;
   }
 
@@ -516,7 +526,8 @@ final class NativeKanbanWorkspace extends Dialog {
     toolbar.removeAllViews();
     toolbar.setVisibility(View.VISIBLE);
     toolbar.setPadding(0, 0, 0, 0);
-    planningToggle = ui.icon("menu", 17, ui.t("Collections"), this::planningNavigation);
+        presentation.padding(toolbar, 0, 0);
+    planningToggle = presentation.icon("menu", 17, ui.t("Collections"), this::planningNavigation);
     planningToggle.setSelected(planningDrawer != null);
     planningToggle.setEnabled(board != null);
     NativeProjectPluginToolbar bar = new NativeProjectPluginToolbar(ui,
@@ -537,6 +548,8 @@ final class NativeKanbanWorkspace extends Dialog {
         String icon = mode.equals("kanban") ? "columns" : "list";
         LinearLayout.LayoutParams bounds = (LinearLayout.LayoutParams) option.getLayoutParams();
         bounds.width = compact ? 0 : -2;
+        // 纯图标的紧凑选项无需扩展文字行，保留原有居中点击区域。
+        bounds.height = compact ? ui.dp(modes.tabHeight()) : -2;
         bounds.setMarginEnd(compact && mode.equals("table") ? 0 : ui.dp(4));
         option.setText(compact ? "" : option.getContentDescription());
         option.setMinimumWidth(ui.dp(compact ? 0 : 64));
@@ -547,15 +560,18 @@ final class NativeKanbanWorkspace extends Dialog {
               NativeIcons.drawable(ui.context, icon, option.getCurrentTextColor(), iconSize), null, null);
           option.setCompoundDrawablePadding(0);
           option.setPadding(0, (ui.dp(modes.tabHeight()) - iconSize) / 2, 0, 0);
+          presentation.padding(option, (modes.tabHeight() - 14) / 2f, 0);
         } else {
           ui.setButtonIcon(option, icon, 14, false);
           option.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
+        presentation.padding(option, 6, 6);
         }
       }
     };
-    bar.addView(ui.icon("refresh", 15, ui.t("Refresh"), this::load));
-    bar.addView(ui.icon("close", 16, ui.t("Close"), this::dismiss));
-    toolbar.addView(bar, new LinearLayout.LayoutParams(-1, ui.dp(56)));
+    bar.addView(presentation.icon("refresh", 15, ui.t("Refresh"), this::load));
+    bar.addView(presentation.icon("close", 16, ui.t("Close"), this::dismiss));
+    bar.setMinimumHeight(ui.dp(56));
+    toolbar.addView(bar, new LinearLayout.LayoutParams(-1, -2));
   }
 
   private void clearBody() {
@@ -569,6 +585,7 @@ final class NativeKanbanWorkspace extends Dialog {
     epoch++;
     clearBody();
     body.setPadding(ui.dp(16), 0, ui.dp(16), 0);
+        presentation.padding(body, 0, 0);
     notice.setVisibility(notice.getText().length() == 0 ? View.GONE : View.VISIBLE);
     if (restoreScroll >= 0 && listPath.equals(loadPath())) {
       int position = restoreScroll;
@@ -580,18 +597,15 @@ final class NativeKanbanWorkspace extends Dialog {
   }
 
   private TextView planningBadge(String state) {
-    int fill = ui.dark ? 0xff2c3542 : 0xffedf1f7;
-    int ink = ui.dark ? 0xff9eb9de : 0xff4f6e9b;
-    if (state.equals("review") || state.equals("blocked")) {
-      fill = ui.dark ? 0xff3d3527 : 0xfffaf2e4;
-      ink = ui.dark ? 0xffdfba7a : 0xff986727;
-    } else if (state.equals("done")) {
-      fill = ui.dark ? 0xff28392d : 0xffedf5ee;
-      ink = ui.dark ? 0xff91c99e : 0xff34704b;
-    }
-    TextView label = ui.text(ui.t(planningStatus(state)), 10, ink);
+    TextView label = presentation.label(ui.t(planningStatus(state)), "text.label");
+    presentation.textColor(label, next -> {
+      WebPalette palette = new WebPalette(next.dark);
+      return next.moreContrast ? palette.text : state.equals("done") ? palette.notificationCompleted
+          : state.equals("review") || state.equals("blocked") ? palette.notificationApproval : palette.primary;
+    });
     label.setPadding(ui.dp(6), ui.dp(3), ui.dp(6), ui.dp(3));
-    label.setBackground(ui.shape(fill, 5, 0));
+        presentation.padding(label, 3, 3);
+    presentation.paint(label, next -> label.setBackground(ui.shape(new WebPalette(next.dark).soft, presentation.corner(next, 5), 0)));
     return label;
   }
 
@@ -612,6 +626,7 @@ final class NativeKanbanWorkspace extends Dialog {
     List<JSONObject> ordered = planningItems();
     LinearLayout actions = ui.row();
     actions.setPadding(0, ui.dp(16), 0, ui.dp(12));
+        presentation.padding(actions, 16, 12);
     String name = savedView == null ? ui.t("All threads") : savedView.optString("name");
     JSONArray collections = board.optJSONArray("collections");
     if (savedView == null && collections != null)
@@ -621,26 +636,28 @@ final class NativeKanbanWorkspace extends Dialog {
       }
     FrameLayout contextSlot = new FrameLayout(ui.context);
     LinearLayout context = ui.row();
-    TextView contextName = ui.bold(name, 15);
+    TextView contextName = presentation.label(name, "text.heading.sm");
     contextName.setSingleLine(true);
     contextName.setEllipsize(android.text.TextUtils.TruncateAt.END);
     context.addView(contextName, new LinearLayout.LayoutParams(-2, -2, 1));
-    TextView count = ui.text(String.valueOf(ordered.size()), 11, ui.muted);
+    TextView count = presentation.label(String.valueOf(ordered.size()), "text.meta");
     count.setPadding(ui.dp(10), 0, ui.dp(8), 0);
+        presentation.padding(count, 0, 0);
     context.addView(count);
     if (!edit) {
-      TextView readOnly = ui.text(ui.t("Read-only"), 12, ui.muted);
+      TextView readOnly = presentation.label(ui.t("Read-only"), "text.meta");
       readOnly.setPadding(0, 0, ui.dp(8), 0);
+        presentation.padding(readOnly, 0, 0);
       context.addView(readOnly);
     }
     contextSlot.addView(context, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
     actions.addView(contextSlot, new LinearLayout.LayoutParams(0, -2, 1));
-    Button add = ui.button(ui.t("Add thread"), true, () -> threadForm(newPlanningThread("status", "draft")));
+    Button add = presentation.button(ui.t("Add thread"), true, () -> threadForm(newPlanningThread("status", "draft")));
     ui.setButtonIcon(add, "plus", 15, false);
     add.setContentDescription(ui.t("Add thread"));
     add.setEnabled(edit);
     actions.addView(add);
-    NativeUi.IconButton more = ui.icon("more", 17, ui.t("More"), () -> {});
+    NativeUi.IconButton more = presentation.icon("more", 17, ui.t("More"), () -> {});
     more.setOnClickListener(view -> planningActions(more));
     actions.addView(more);
     body.addView(actions);
@@ -649,7 +666,7 @@ final class NativeKanbanWorkspace extends Dialog {
       for (int i = 0; i < collections.length(); i++) {
         JSONObject value = collections.optJSONObject(i);
         if (value.optString("id").equals(collection) && !value.optString("description").isEmpty()) {
-          ScrollView description = new ScrollView(ui.context);
+          ScrollView description = NativeDomainPresentation.scroll(ui);
           description.addView(NativeMarkdown.view(ui, value.optString("description"), false, openExternal));
           body.addView(description, new LinearLayout.LayoutParams(-1, ui.dp(100)));
         }
@@ -674,27 +691,30 @@ final class NativeKanbanWorkspace extends Dialog {
     if (boardView.equals("kanban")) {
       NativeKanbanPager pager = new NativeKanbanPager(ui, groups, kanbanGroup, state -> {
         LinearLayout column = ui.padded(10, 10);
-        column.setBackground(ui.shape(ui.sidebar, 8, ui.line));
+        presentation.padding(column, 10, 10);
+        presentation.surface(column, "sidebar", 8, true);
+
         LinearLayout header = ui.row();
         String label = groupBy.equals("status") ? ui.t(planningStatus(state))
             : groupBy.equals("assignee") ? assigneeName(state) : state;
-        TextView heading = groupBy.equals("status") ? planningBadge(state) : ui.text(label, 12, ui.text);
+        TextView heading = groupBy.equals("status") ? planningBadge(state) : presentation.label(label, "text.ui");
         FrameLayout headingCell = new FrameLayout(ui.context);
         headingCell.addView(heading, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL));
         header.addView(headingCell, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams countBounds = new LinearLayout.LayoutParams(-2, -2);
         countBounds.setMarginStart(ui.dp(8));
-        header.addView(ui.text(String.valueOf(grouped.get(state).size()), 11, ui.muted), countBounds);
+        header.addView(presentation.label(String.valueOf(grouped.get(state).size()), "text.meta"), countBounds);
         header.setMinimumHeight(ui.dp(24));
         if (!groupBy.equals("status") || state.equals("draft") || state.equals("ready")) {
-          NativeUi.IconButton addItem = ui.icon("plus", 16, ui.t("Add thread"), () -> threadForm(newPlanningThread(groupBy, state)));
+          NativeUi.IconButton addItem = presentation.icon("plus", 16, ui.t("Add thread"), () -> threadForm(newPlanningThread(groupBy, state)));
           addItem.setEnabled(edit);
           header.addView(addItem);
         }
         LinearLayout.LayoutParams headerBounds = new LinearLayout.LayoutParams(-1, -2);
         headerBounds.setMargins(ui.dp(4), ui.dp(2), ui.dp(4), ui.dp(14));
         column.addView(header, headerBounds);
-        ScrollView cards = new ScrollView(ui.context);
+        presentation.margins(header, 2, 14);
+        ScrollView cards = NativeDomainPresentation.scroll(ui);
         LinearLayout content = ui.column();
         for (JSONObject thread : grouped.get(state)) planningCard(content, thread);
         cards.addView(content);
@@ -731,6 +751,7 @@ final class NativeKanbanWorkspace extends Dialog {
     NativeSelect select = new NativeSelect(ui, ui.t(label), selected, values.toArray(new String[0]),
         names.toArray(new String[0]), false, change);
     select.setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5));
+        presentation.padding(select, 5, 5);
     select.setMinimumHeight(ui.dp(30));
     return select;
   }
@@ -744,20 +765,20 @@ final class NativeKanbanWorkspace extends Dialog {
     filters.addView(planningSelect("Sort by", sortBy, List.of("manual", "title", "priority", "updated_at", "status"),
         List.of(ui.t("Manual order"), ui.t("Title"), ui.t("Priority"), ui.t("Updated"), ui.t("Status")), next -> { sortBy = next; render(); }),
         new LinearLayout.LayoutParams(0, -2, 1));
-    filters.addView(ui.icon("settings", 16, ui.t("Filters"), this::planningFilters));
+    filters.addView(presentation.icon("settings", 16, ui.t("Filters"), this::planningFilters));
     body.addView(filters);
-    body.addView(ui.space(8));
+    body.addView(presentation.gap(8));
     LinearLayout options = ui.row();
-    CheckBox descending = new NativeCheckbox(ui);
+    CheckBox descending = presentation.text(new NativeCheckbox(ui), "text.ui");
     descending.setText(ui.t("Descending"));
     descending.setChecked(sortDescending);
     descending.setOnCheckedChangeListener((view, checked) -> { sortDescending = checked; render(); });
     options.addView(descending, new LinearLayout.LayoutParams(0, -2, 1));
     options.addView(planningSelect("Priority", priority, List.of("", "P1", "P2", "P3"),
         List.of(ui.t("All priorities"), "P1", "P2", "P3"), next -> { priority = next; planningChanged(); }));
-    if (boardView.equals("table")) options.addView(ui.icon("columns", 16, ui.t("Visible columns"), this::planningFilters));
+    if (boardView.equals("table")) options.addView(presentation.icon("columns", 16, ui.t("Visible columns"), this::planningFilters));
     body.addView(options);
-    body.addView(ui.space(12));
+    body.addView(presentation.gap(12));
     LinearLayout.LayoutParams rule = new LinearLayout.LayoutParams(-1, ui.dp(1));
     rule.leftMargin = -body.getPaddingLeft();
     rule.rightMargin = -body.getPaddingRight();
@@ -802,10 +823,11 @@ final class NativeKanbanWorkspace extends Dialog {
     headings.setBackgroundColor(ui.surface);
     for (int i = 0; i < visibleColumns.length(); i++) {
       String key = visibleColumns.optString(i);
-      Button heading = ui.button(ui.t(planningColumn(key)), false, () -> {
+      Button heading = presentation.button(ui.t(planningColumn(key)), false, () -> {
         sortBy = List.of("labels", "assignee").contains(key) ? "title" : key;
         sortDescending = !sortDescending; render();
       });
+      heading.setMinimumHeight(ui.dp(44));
       heading.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
       heading.setBackgroundColor(ui.surface);
       if (sortBy.equals(key)) {
@@ -813,11 +835,11 @@ final class NativeKanbanWorkspace extends Dialog {
         androidx.core.view.ViewCompat.setStateDescription(heading,
             ui.t(sortDescending ? "Descending" : "Sort by") + ": " + ui.t(planningColumn(key)));
       }
-      headings.addView(heading, new LinearLayout.LayoutParams(planningColumnWidth(key), ui.dp(44)));
+      headings.addView(heading, new LinearLayout.LayoutParams(planningColumnWidth(key), -2));
     }
     table.addView(headings);
     table.addView(ui.divider());
-    ScrollView rows = new ScrollView(ui.context);
+    ScrollView rows = NativeDomainPresentation.scroll(ui);
     LinearLayout content = ui.column();
     for (JSONObject thread : items) {
       LinearLayout row = ui.row();
@@ -829,7 +851,8 @@ final class NativeKanbanWorkspace extends Dialog {
         String key = visibleColumns.optString(i);
         FrameLayout cell = new FrameLayout(ui.context);
         cell.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12));
-        TextView value = key.equals("status") ? planningBadge(thread.optString("status")) : ui.text(key.equals("title")?itemLabel(thread):planningValue(thread, key), 12, ui.text);
+        presentation.padding(cell, 12, 12);
+        TextView value = key.equals("status") ? planningBadge(thread.optString("status")) : presentation.label(key.equals("title")?itemLabel(thread):planningValue(thread, key), "text.ui");
         cell.addView(value, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL));
         row.addView(cell, new LinearLayout.LayoutParams(planningColumnWidth(key), -2));
       }
@@ -854,36 +877,39 @@ final class NativeKanbanWorkspace extends Dialog {
 
   private void planningCard(LinearLayout column, JSONObject thread) {
     LinearLayout card = ui.padded(13, 13);
-    card.setBackground(ui.shape(ui.surface, 7, ui.line));
-    TextView title = ui.text(itemLabel(thread), 13, ui.text);
-    ui.typography(title, 13, ui.text, 500);
-    ui.lineHeight(title, 1.6f);
+    presentation.padding(card, 13, 13); presentation.surface(card, "surface", 7, true);
+    TextView title = presentation.label(itemLabel(thread), "text.label");
+
     card.addView(title);
     String owner = thread.optString("assignee");
     LinearLayout metadata = ui.row();
     metadata.setPadding(0, ui.dp(10), 0, 0);
-    TextView priorityLabel = ui.text(thread.optString("priority"), 10, ui.muted);
+        presentation.padding(metadata, 10, 0);
+    TextView priorityLabel = presentation.label(thread.optString("priority"), "text.meta");
     priorityLabel.setPadding(ui.dp(5), 0, ui.dp(5), 0);
+        presentation.padding(priorityLabel, 0, 0);
     priorityLabel.setBackground(ui.shape(ui.surface, 4, ui.line));
     metadata.addView(priorityLabel);
-    TextView ownerLabel = ui.text(owner.equals(account) ? ui.t("Assigned to me") : assigneeName(owner), 11, ui.muted);
+    TextView ownerLabel = presentation.label(owner.equals(account) ? ui.t("Assigned to me") : assigneeName(owner), "text.meta");
     ownerLabel.setPadding(ui.dp(8), 0, 0, 0);
+        presentation.padding(ownerLabel, 0, 0);
     ownerLabel.setSingleLine(true);
     ownerLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
     metadata.addView(ownerLabel, new LinearLayout.LayoutParams(0, -2, 1));
     card.addView(metadata);
     String labels = join(thread.optJSONArray("labels"));
     if (!labels.isEmpty()) {
-      TextView tags = ui.text(labels, 10, ui.muted);
+      TextView tags = presentation.label(labels, "text.meta");
       tags.setPadding(0, ui.dp(8), 0, 0);
+        presentation.padding(tags, 8, 0);
       card.addView(tags);
     }
 
     if (board.optBoolean("can_edit")) {
       LinearLayout order = ui.row();
       order.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-      order.addView(ui.icon("arrow_up", 13, ui.t("Move up"), () -> moveItem(thread, -1)));
-      order.addView(ui.icon("arrow_down", 13, ui.t("Move down"), () -> moveItem(thread, 1)));
+      order.addView(presentation.icon("arrow_up", 13, ui.t("Move up"), () -> moveItem(thread, -1)));
+      order.addView(presentation.icon("arrow_down", 13, ui.t("Move down"), () -> moveItem(thread, 1)));
       card.addView(order);
     }
     card.setContentDescription(itemSummary(thread));
@@ -893,6 +919,7 @@ final class NativeKanbanWorkspace extends Dialog {
     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
     params.bottomMargin = ui.dp(10);
     column.addView(card, params);
+    presentation.margins(card, 0, 10);
   }
 
   private void planningActions(View anchor) {
@@ -912,7 +939,7 @@ final class NativeKanbanWorkspace extends Dialog {
     ui.dismissMenus();
     planningDrawer = new NativeDrawer(ui, false, this::closePlanningNavigation);
     planningDrawer.addHeading(ui, projectName, "Close sidebar", this::closePlanningNavigation);
-    ScrollView list = new ScrollView(ui.context);
+    ScrollView list = NativeDomainPresentation.scroll(ui);
     list.setFillViewport(true);
     LinearLayout content = ui.padded(16, 12);
     list.addView(content);
@@ -935,8 +962,8 @@ final class NativeKanbanWorkspace extends Dialog {
       planningChanged();
     });
     JSONArray saved = board.optJSONArray("views");
-    content.addView(ui.bold(ui.t("Saved views"), 15));
-    content.addView(ui.space(8));
+    content.addView(presentation.label(ui.t("Saved views"), "text.heading.sm"));
+    content.addView(presentation.gap(8));
     if (saved != null)
       for (int i = 0; i < saved.length(); i++) {
         JSONObject view = saved.optJSONObject(i);
@@ -1206,14 +1233,14 @@ final class NativeKanbanWorkspace extends Dialog {
                 List.of(ui.t("All priorities"), "P1", "P2", "P3"),
                 List.of("", "P1", "P2", "P3"),
                 priority);
-    CheckBox descending = new NativeCheckbox(ui);
+    CheckBox descending = presentation.text(new NativeCheckbox(ui), "text.ui");
     descending.setText(ui.t("Descending"));
     descending.setChecked(sortDescending);
     body.addView(descending);
     List<CheckBox> fields = new ArrayList<>();
     if (boardView.equals("table")) heading("Visible columns");
     for (String name : boardView.equals("table") ? List.of("title", "status", "priority", "assignee", "labels") : List.<String>of()) {
-      CheckBox field = new NativeCheckbox(ui);
+      CheckBox field = presentation.text(new NativeCheckbox(ui), "text.ui");
       field.setText(ui.t(planningColumn(name)));
       field.setTag(name);
       field.setChecked(contains(visibleColumns, name));
@@ -1314,15 +1341,15 @@ final class NativeKanbanWorkspace extends Dialog {
     clearBody();
     heading("Thread details");
     if (!thread.optString("id").isEmpty()) {
-      body.addView(ui.bold(itemLabel(thread),14));
+      body.addView(presentation.label(itemLabel(thread), "text.heading.sm"));
       int details = detailsGeneration;
-      Button newChat=ui.button(ui.t("New chat for {thread}","thread","#"+thread.optInt("number")),true,()->{});
+      Button newChat=presentation.button(ui.t("New chat for {thread}","thread","#"+thread.optInt("number")), true, ()->{});
       newChat.setOnClickListener(view -> {
         if (closed || !editing || busy || details != detailsGeneration || !newChat.isEnabled()) return;
         newThreadChat.accept(thread);
       });
       newChat.setEnabled(board.optBoolean("can_create",board.optBoolean("can_edit")));body.addView(newChat);
-      LinearLayout related=ui.column();body.addView(related);related.addView(ui.bold(ui.t("Related chats"),13));
+      LinearLayout related=ui.column();body.addView(related);related.addView(presentation.label(ui.t("Related chats"), "text.label"));
       loadRelatedChats(thread.optString("id"),related,"");
     }
     if (board.optBoolean("can_edit") && !thread.optString("id").isEmpty()) {
@@ -1387,7 +1414,7 @@ final class NativeKanbanWorkspace extends Dialog {
     if (collections != null)
       for (int i = 0; i < collections.length(); i++) {
         JSONObject c = collections.optJSONObject(i);
-        CheckBox box = new NativeCheckbox(ui);
+        CheckBox box = presentation.text(new NativeCheckbox(ui), "text.ui");
         box.setText(c.optString("name"));
         box.setTag(c.optString("id"));
         box.setChecked(contains(thread.optJSONArray("collections"), c.optString("id")));
@@ -1433,11 +1460,11 @@ final class NativeKanbanWorkspace extends Dialog {
   private void loadRelatedChats(String thread,LinearLayout target,String cursor) {
     read.read("/api/project-plugins/"+project+"/kanban/items/"+thread+"/chats"+(cursor.isEmpty()?"":"?after="+android.net.Uri.encode(cursor)),(page,error)->{
       if(closed||!target.isAttachedToWindow())return;
-      if(error!=null){target.addView(ui.text(error.getMessage(),12,ui.error));return;}
+      if(error!=null){target.addView(presentation.error(error.getMessage()));return;}
       JSONArray chats=page==null?null:page.optJSONArray("items");
-      if(chats==null||chats.length()==0)target.addView(ui.text(ui.t("No related chats"),12,ui.muted));
-      if(chats!=null)for(int i=0;i<chats.length();i++){JSONObject chat=chats.optJSONObject(i);target.addView(ui.quietButton(chat.optString("title",ui.t("New chat")),()->openSession.accept(chat.optString("id"))));}
-      String next=page==null?"":page.optString("next_cursor");if(!next.isEmpty()){Button more=ui.quietButton(ui.t("Show more"),()->{});more.setOnClickListener(view->{target.removeView(more);loadRelatedChats(thread,target,next);});target.addView(more);}
+      if(chats==null||chats.length()==0)target.addView(presentation.label(ui.t("No related chats"), "text.meta"));
+      if(chats!=null)for(int i=0;i<chats.length();i++){JSONObject chat=chats.optJSONObject(i);target.addView(presentation.quiet(chat.optString("title",ui.t("New chat")), ()->openSession.accept(chat.optString("id"))));}
+      String next=page==null?"":page.optString("next_cursor");if(!next.isEmpty()){Button more=presentation.quiet(ui.t("Show more"), ()->{});more.setOnClickListener(view->{target.removeView(more);loadRelatedChats(thread,target,next);});target.addView(more);}
     });
   }
   private void moveItem(JSONObject thread, int delta) {

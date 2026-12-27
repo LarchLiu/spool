@@ -36,6 +36,8 @@ class NativeTabs extends FrameLayout {
     private ValueAnimator animation;
     private String selection;
     private boolean revealSelection = true, animateSelection;
+    private NativeDomainPresentation presentation;
+    private boolean reduceMotion;
     private int initialScroll = -1;
 
     void startAtScroll(int offset) { initialScroll = offset; }
@@ -46,6 +48,7 @@ class NativeTabs extends FrameLayout {
 
     NativeTabs(NativeUi ui, String label, Size size) {
         super(ui.context); this.ui = ui; this.size = size;
+        presentation = NativeDomainPresentation.find(ui);
         setDefaultFocusHighlightEnabled(false);
         indicator = ui.shape(ui.dark ? ui.sidebar : ui.elevated, 4, ui.dark ? ui.borderStrong : 0);
         track = new NativeSurface(ui, ui.soft, ui.line, 8, 0, 0, 0);
@@ -78,6 +81,7 @@ class NativeTabs extends FrameLayout {
         tabs.setOrientation(LinearLayout.HORIZONTAL); tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
         scroll.addView(tabs, new HorizontalScrollView.LayoutParams(-2, -2));
+        if (presentation != null) presentation(presentation);
     }
 
     Button addTab(String key, String label, Runnable choose) {
@@ -101,8 +105,28 @@ class NativeTabs extends FrameLayout {
         buttons.put(key, tab);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, ui.dp(tabHeight()), 1);
         params.setMarginEnd(ui.dp(4));
+        if (presentation != null) {
+            params.height = -2; tab.setMinimumHeight(ui.dp(tabHeight()));
+            presentation.tab(tab); presentation.padding(tab, size == Size.COMPACT ? 6 : 8, size == Size.COMPACT ? 6 : 8);
+        }
         tabs.addView(tab, params);
         return tab;
+    }
+
+    /** 由所属窗口显式启用；普通选项卡继续保留原有契约。 */
+    void presentation(NativeDomainPresentation owner) {
+        presentation = owner;
+        owner.paint(this, next -> {
+            WebPalette palette = new WebPalette(next.dark);
+            track.updateAppearance(palette.soft, NativeDomainPresentation.color(next, "border"), owner.corner(next, 8), palette.shadow);
+            indicator.setColor(next.dark ? palette.sidebar : palette.elevated);
+            reduceMotion = next.reduceMotion;
+            if (reduceMotion) { stopAnimation(); animateSelection = false; indicatorBounds.set(indicatorTarget); finishTextColors(); tabs.invalidate(); }
+        });
+        owner.padding(tabs, 4, 4);
+        for (Button tab : buttons.values()) {
+            tab.getLayoutParams().height = -2; tab.setMinimumHeight(ui.dp(tabHeight())); owner.tab(tab);
+        }
     }
 
     NativeUi.IconButton addAction(String icon, String label, Runnable click) {
@@ -118,7 +142,7 @@ class NativeTabs extends FrameLayout {
     void select(String key) {
         if (key.equals(selection)) return;
         stopAnimation();
-        animateSelection = !indicatorBounds.isEmpty() && isAttachedToWindow() && isShown() && ValueAnimator.areAnimatorsEnabled();
+        animateSelection = !reduceMotion && !indicatorBounds.isEmpty() && isAttachedToWindow() && isShown() && ValueAnimator.areAnimatorsEnabled();
         selection = key;
         for (Map.Entry<String, Button> entry : buttons.entrySet()) {
             Button tab = entry.getValue(); int color = tab.getCurrentTextColor();
@@ -130,7 +154,8 @@ class NativeTabs extends FrameLayout {
 
     private void style(Button tab, boolean selected) {
         tab.setSelected(selected); tab.setBackground(buttonBackground((String) tab.getTag(), selected));
-        ui.typography(tab, size == Size.COMPACT ? 11 : 12, textColor(selected), selected ? 600 : 400);
+        if (presentation == null) ui.typography(tab, size == Size.COMPACT ? 11 : 12, textColor(selected), selected ? 600 : 400);
+        else presentation.tab(tab);
     }
 
     Drawable buttonBackground(String key, boolean selected) {
@@ -162,7 +187,7 @@ class NativeTabs extends FrameLayout {
 
     private void animateIndicator(RectF target) {
         stopAnimation();
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        if (reduceMotion || !ValueAnimator.areAnimatorsEnabled()) {
             indicatorBounds.set(target); indicatorTarget.set(target); finishTextColors(); tabs.invalidate(); return;
         }
         RectF from = new RectF(indicatorBounds); indicatorTarget.set(target);
@@ -188,7 +213,11 @@ class NativeTabs extends FrameLayout {
         next.start();
     }
 
-    private void finishTextColors() { for (Button tab : buttons.values()) tab.setTextColor(textColor(tab.isSelected())); }
+    private void finishTextColors() {
+        for (Button tab : buttons.values()) {
+            if (presentation == null) tab.setTextColor(textColor(tab.isSelected())); else presentation.tab(tab);
+        }
+    }
 
     private void stopAnimation() {
         if (animation == null) return;

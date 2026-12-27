@@ -6,6 +6,7 @@ import { eligibleMeetingNotesAgents, meetingConfigCatalog, meetingConfigMatches,
 import type { ModelSelection } from "./model-selection";
 import type { AgentConfigSelection, Backend } from "./types";
 import { useAgentConfig, type AgentConfigRequest } from "./use-agent-config";
+import { useDomainPresentationScroll } from "./domain-presentation";
 
 export function MeetingAgentDialog({
   label,
@@ -189,6 +190,7 @@ export function ReviewDialog({
   submit(form: FormData, element: HTMLFormElement): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  useDomainPresentationScroll(dialog, ".meeting-editor", "meeting-review");
   useEffect(() => {
     dialog.current?.showModal();
   }, []);

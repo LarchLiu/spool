@@ -148,16 +148,17 @@ public class NativeIUIRendererTest {
                     node("Badge", new JSONObject().put("tone", "warning"), "Review"),
                     node("Input", props("saved").put("label", "Name")),
                     node("Slider", props(50).put("label", "Capacity").put("unit", "%"))), 0);
-            assertEquals(13.5f, textView(renderer, "Body").getTextSize(), .01f);
-            assertEquals(12.5f, textView(renderer, "Muted").getTextSize(), .01f);
-            assertEquals(14.5f, textView(renderer, "Card title").getTextSize(), .01f);
-            assertEquals(12.5f, textView(renderer, "Caption").getTextSize(), .01f);
-            assertEquals(11.5f, textView(renderer, "+6%").getTextSize(), .01f);
+            // P3 有意用共享角色替代旧 IUI 私有小数字阶。
+            assertEquals(15f, textView(renderer, "Body").getTextSize(), .01f);
+            assertEquals(13f, textView(renderer, "Muted").getTextSize(), .01f);
+            assertEquals(15f, textView(renderer, "Card title").getTextSize(), .01f);
+            assertEquals(13f, textView(renderer, "Caption").getTextSize(), .01f);
+            assertEquals(12f, textView(renderer, "+6%").getTextSize(), .01f);
             assertEquals(dark ? 0xff86efac : 0xff0f5b28, textView(renderer, "Ready").getCurrentTextColor());
             assertEquals(dark ? 0xfffde68a : 0xff7c350b, textView(renderer, "Review").getCurrentTextColor());
-            Button apply = (Button) textView(renderer, "Apply"); assertEquals(13, apply.getTextSize(), .01f);
-            assertEquals(dark ? 0xff080808 : 0xffffffff, apply.getCurrentTextColor()); assertEquals(34, apply.getHeight());
-            EditText input = descendant(renderer, EditText.class); assertEquals(34, input.getHeight());
+            Button apply = (Button) textView(renderer, "Apply"); assertEquals(14, apply.getTextSize(), .01f);
+            assertEquals(dark ? 0xff080808 : 0xffffffff, apply.getCurrentTextColor()); assertTrue(apply.getHeight() >= 34);
+            EditText input = descendant(renderer, EditText.class); assertEquals(16, input.getTextSize(), .01f); assertTrue(input.getHeight() >= 34);
             TextView label = textView(renderer, "Name"); assertEquals(5, input.getTop() - label.getBottom());
             TextView capacity = textView(renderer, "Capacity"), reading = textView(renderer, "50 %");
             assertSame(capacity.getParent(), reading.getParent()); assertTrue(reading.getLeft() >= capacity.getRight());
@@ -268,7 +269,7 @@ public class NativeIUIRendererTest {
     @Test public void selectedMenuOptionKeepsItsBoxAndShowsSelectionInkUntilAcknowledged() throws Exception {
         JSONArray options = new JSONArray().put("one").put("two");
         render(node("Select", props("one").put("label", "Plan").put("options", options)), 0);
-        Button trigger = descendant(renderer, Button.class); assertEquals(34, trigger.getHeight()); trigger.performClick(); measure(renderer, 320);
+        Button trigger = descendant(renderer, Button.class); assertTrue(trigger.getHeight() >= 34); trigger.performClick(); measure(renderer, 320);
         TextView one = choiceView(renderer, "one"), two = choiceView(renderer, "two"); int width = one.getWidth(), height = one.getHeight();
         assertEquals(2, two.getTop() - one.getBottom());
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);

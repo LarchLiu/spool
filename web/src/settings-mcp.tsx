@@ -561,6 +561,7 @@ export function MCPForm({
     <>
       <Row title={t("MCP transport")}>
         <CustomSelect
+          menuClassName="settings-select-menu"
           label={t("MCP transport")}
           value={draft.transport}
           options={[

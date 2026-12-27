@@ -93,6 +93,46 @@ public class NativeDocumentPresentationTest {
     private static JSONObject reading() throws Exception { return new JSONObject("{reading_font:serif,reading_spacing:relaxed,reading_width:narrow}"); }
     private static JSONObject code(String size, String theme) throws Exception { return new JSONObject().put("code_size", size).put("code_theme", theme); }
 
+    @Test public void fallbackGeometryUsesCurrentRolePixelsWithoutReplacingBlocksOrSelections() throws Exception {
+        for (float scale : new float[] {1f, 1.3f}) try (Environment env = new Environment()) {
+            android.content.res.Resources resources = env.root.getResources();
+            android.content.res.Configuration original = new android.content.res.Configuration(resources.getConfiguration());
+            android.content.res.Configuration scaled = new android.content.res.Configuration(original); scaled.fontScale = scale;
+            resources.updateConfiguration(scaled, resources.getDisplayMetrics());
+            try {
+                LinearLayout markdown = NativeMarkdown.chatAssistantMessage(env.ui, "# Heading\n\nParagraph.\n\n> Quote.\n\n1. Ordered first.\n2. Ordered second.\n\n- Bullet.\n", ignored -> fail("排版不能打开链接"));
+                env.root.addView(markdown, new FrameLayout.LayoutParams(-1, -2)); frames(env.root, 600, 800);
+                TextView paragraph = text(markdown, "Paragraph."), heading = text(markdown, "Heading");
+                Spannable buffer = (Spannable) paragraph.getText(); Selection.setSelection(buffer, 1, 5);
+                View quote = markdown.findViewWithTag("markdown:blockquote"), ordered = markdown.findViewWithTag("markdown:ol");
+                View first = ((ViewGroup) ordered).getChildAt(0), second = ((ViewGroup) ordered).getChildAt(1);
+                env.update("reading", reading());
+                for (String mode : NativeTypography.modes()) {
+                    env.mode = mode; env.publish(); frames(env.root, 600, 800);
+                    assertSame(paragraph, text(markdown, "Paragraph.")); assertSame(buffer, paragraph.getText());
+                    assertSame(quote, markdown.findViewWithTag("markdown:blockquote")); assertSame(ordered, markdown.findViewWithTag("markdown:ol"));
+                    assertSame(first, ((ViewGroup) ordered).getChildAt(0)); assertSame(second, ((ViewGroup) ordered).getChildAt(1));
+                    assertEquals(1, paragraph.getSelectionStart()); assertEquals(5, paragraph.getSelectionEnd());
+                    float body = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                            NativeTypography.resolve("text.body", mode).fontSizeSp, resources.getDisplayMetrics());
+                    assertEquals(body, paragraph.getTextSize(), .01);
+                    assertEquals(body * 1.7f, first.getLeft(), 1);
+                    assertEquals(body * NativeTypography.spacing("listItem"), second.getTop() - first.getBottom(), 1);
+                    int quoteLeft = 0; View quoteText = text(quote, "Quote.");
+                    while (quoteText != quote) { quoteLeft += quoteText.getLeft(); quoteText = (View) quoteText.getParent(); }
+                    assertEquals(env.ui.dp(3) + body, quoteLeft, 1);
+                    float expected = heading.getTextSize() * NativeTypography.spacing("headingAfter");
+                    assertEquals(expected, top(paragraph, markdown) - top(heading, markdown) - NativeMarkdownFlow.contentHeight(heading), 1);
+                    assertSame(env.chat, env.ui.chatPresentation);
+                }
+                NativeMarkdown.bind(markdown, "# Heading\n\nParagraph.\n\n> Quote.\n\n1. Ordered first.\n2. Ordered second.\n\n- Bullet.\n\nTail.");
+                env.mode = "small"; env.publish(); frames(env.root, 600, 800);
+                assertSame(paragraph, text(markdown, "Paragraph.")); assertSame(buffer, paragraph.getText());
+                assertEquals(1, paragraph.getSelectionStart()); assertEquals(5, paragraph.getSelectionEnd());
+            } finally { resources.updateConfiguration(original, resources.getDisplayMetrics()); }
+        }
+    }
+
     @Test public void wikiReadingKeepsParagraphBufferSelectionLogicalLineAndMainRuntimeWithoutRequests() throws Exception {
         try (Environment env = new Environment()) {
             String source = "# Wiki\n\n" + "First paragraph with 中文 and long mixed language words. ".repeat(50)

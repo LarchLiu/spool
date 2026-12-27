@@ -50,10 +50,33 @@ final class NativeNavigationPresentation {
         text(view, "text.label");
         keepColors(view, next -> ColorStateList.valueOf(new WebPalette(next.dark).text));
     }
+    void panelTab(NativePanelAction view) {
+        text(view, "text.ui");
+        keepColors(view, next -> {
+            WebPalette palette = new WebPalette(next.dark);
+            return new ColorStateList(new int[][]{{android.R.attr.state_selected}, {}},
+                    new int[]{palette.text, next.moreContrast ? palette.text : palette.muted});
+        });
+        beforeDraw(view, () -> panelSelection(view));
+    }
+    void panelSelection(NativePanelAction view) {
+        int weight = NativeTypography.resolve(view.isSelected() ? "text.heading.sm" : "text.ui", "normal").fontWeight;
+        if (view.fontWeight != weight) {
+            view.fontWeight = weight; view.setTypeface(NativeTypefaces.weight(weight));
+            if (NativeCjkFallback.containsCjk(view.getText())) view.refreshFallback();
+        }
+        if (view.getCompoundDrawableTintList() != view.getTextColors()) view.setCompoundDrawableTintList(view.getTextColors());
+    }
+    void textColor(TextView view, java.util.function.ToIntFunction<NativeAppearanceSnapshot> color) {
+        keepColors(view, next -> ColorStateList.valueOf(color.applyAsInt(next)));
+    }
     private void keepColors(TextView view, java.util.function.Function<NativeAppearanceSnapshot, ColorStateList> colors) {
         ColorStateList[] states = new ColorStateList[1];
         Runnable restore = () -> { if (view.getTextColors() != states[0]) view.setTextColor(states[0]); };
         paint(view, next -> { states[0] = colors.apply(next); restore.run(); });
+        beforeDraw(view, restore);
+    }
+    private void beforeDraw(View view, Runnable restore) {
         // 度量更新可能不改变外框；在提交帧恢复原语义，不依赖 onLayout 的 bounds 改变。
         android.view.ViewTreeObserver.OnPreDrawListener draw = () -> { restore.run(); return true; };
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {

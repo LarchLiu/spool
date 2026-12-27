@@ -113,6 +113,7 @@ export function FileSidebarHeader({
               <div className="file-workspace-select">
                 <CustomSelect
                   iconOnly
+                  menuClassName="file-workspace-menu"
                   maxVisibleOptions={5}
                   label={t("Switch directory")}
                   value={workspace.path}

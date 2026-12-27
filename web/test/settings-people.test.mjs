@@ -119,7 +119,7 @@ test("administrator markers are accessible icons on active and disabled member r
         t,
       }),
     );
-    const rows = html.match(/<li>.*?<\/li>/g);
+    const rows = html.match(/<li\b[^>]*>.*?<\/li>/g);
     assert.equal(rows.length, 4);
     const label = t("Administrator");
     const icon = `role="img" aria-label="${label}" title="${label}"`;

@@ -36,7 +36,7 @@ test("management lists render full-row buttons in a semantic list, not inline ed
   );
   assert.match(html, /section[^>]*aria-label="People"/);
   assert.match(html, /<ul class="settings-items">/);
-  assert.equal((html.match(/<li>/g) ?? []).length, 2);
+  assert.equal((html.match(/<li\b[^>]*>/g) ?? []).length, 2);
   assert.equal((html.match(/class="settings-list-item"/g) ?? []).length, 2);
   assert.match(html, /type="button"[^>]*data-entity-id="one"/);
   for (const value of [

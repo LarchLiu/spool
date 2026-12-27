@@ -78,8 +78,8 @@ final class NativeDelegationPreferences {
                 setting(ui, state, "auto_delegate", "Automatically confirm delegated tasks", "Skip confirmation when delegating tasks within the selected scope. This does not grant additional permissions.", change);
                 setting(ui, state, "auto_send", "Automatically confirm messages to subagents", "Skip confirmation when sending messages to subagents within the selected scope. This does not grant additional permissions.", change);
                 setting(ui, state, "parent_review", "Have the parent agent review native subagent actions", "Only reviewable categories of native subagent actions go to the parent agent. Uncertain actions require human review; this is not blanket automatic approval.", change);
-                addView(ui.space(8));
-                addView(ui.bold(ui.t("Automation scope"), 12));
+                addView(NativeDomainPresentation.gap(ui, 8));
+                addView(NativeDomainPresentation.label(ui, ui.t("Automation scope"), "text.heading.sm", 12, ui.text));
             }
             scope = new RadioGroup(ui.context);
             scope.setOrientation(VERTICAL);
@@ -93,16 +93,20 @@ final class NativeDelegationPreferences {
                 addView(help(ui, "All three settings use this scope. Remote servers are included only when you explicitly select them; existing trust and permissions still apply."));
             }
             if (busy) addView(help(ui, state.saving ? "Saving…" : "Loading…"));
-            error = ui.text(state.error, 12, ui.error);
+            error = NativeDomainPresentation.label(ui, state.error, "text.secondary", 12, ui.error);
+            NativeDomainPresentation owner = NativeDomainPresentation.find(ui);
+            if (owner != null) owner.textColor(error, "error");
             error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
             error.setVisibility(state.error.isEmpty() ? GONE : VISIBLE);
             addView(error);
-            if (state.values == null && !busy) addView(ui.button(ui.t("Retry"), false, retry));
+            if (state.values == null && !busy) {
+                var button = ui.button(ui.t("Retry"), false, retry); NativeDomainPresentation.bindButton(ui, button, false); addView(button);
+            }
         }
 
         private void setting(NativeUi ui, NativeDelegationPreferences state, String field, String label, String explanation, BiConsumer<String, Boolean> change) {
-            LinearLayout row = ui.row(); row.setPadding(0, ui.dp(12), 0, ui.dp(12));
-            LinearLayout labels = ui.column(); labels.addView(ui.text(ui.t(label), 12, ui.text)); labels.addView(help(ui, explanation));
+            LinearLayout row = ui.row(); row.setPadding(0, ui.dp(12), 0, ui.dp(12)); NativeDomainPresentation.bindPadding(ui, row, 12, 12);
+            LinearLayout labels = ui.column(); labels.addView(NativeDomainPresentation.label(ui, ui.t(label), "text.label", 12, ui.text)); labels.addView(help(ui, explanation));
             LayoutParams labelsParams = new LayoutParams(0, -2, 1); labelsParams.setMarginEnd(ui.dp(14)); row.addView(labels, labelsParams);
             NativeSwitch toggle = new NativeSwitch(ui, ui.t(label) + ". " + ui.t(explanation));
             toggle.setChecked(state.values.get(field)); toggle.setEnabled(!state.loading && !state.saving);
@@ -115,14 +119,15 @@ final class NativeDelegationPreferences {
         }
 
         private static TextView help(NativeUi ui, String key) {
-            TextView view = ui.text(ui.t(key), 12, ui.muted); ui.fixedLineHeight(view, 1.6f);
-            view.setPadding(0, ui.dp(8), 0, ui.dp(8)); return view;
+            TextView view = NativeDomainPresentation.label(ui, ui.t(key), "text.secondary", 12, ui.muted); if (NativeDomainPresentation.find(ui) == null) ui.fixedLineHeight(view, 1.6f);
+            view.setPadding(0, ui.dp(8), 0, ui.dp(8)); NativeDomainPresentation.bindPadding(ui, view, 8, 8); return view;
         }
         private static RadioButton choice(NativeUi ui, String key, boolean busy) {
             RadioButton view = new RadioButton(ui.context); view.setId(View.generateViewId());
             view.setText(ui.t(key)); view.setTextSize(12); view.setTextColor(ui.text);
+            NativeDomainPresentation.bindText(ui, view, "text.ui");
             view.setButtonTintList(ColorStateList.valueOf(ui.primary)); view.setEnabled(!busy);
-            view.setPadding(0, ui.dp(4), 0, ui.dp(4)); return view;
+            view.setPadding(0, ui.dp(4), 0, ui.dp(4)); NativeDomainPresentation.bindPadding(ui, view, 4, 4); return view;
         }
     }
 }

@@ -27,10 +27,18 @@ import type { Project } from "../types";
 import type { Translator } from "../i18n";
 import { RelatedChats } from "./related-chats";
 import { boardPath } from "./client";
-import type { Board, BoardThread, Collection, Thread, SavedView } from "./types";
+import type {
+  Board,
+  BoardThread,
+  Collection,
+  Thread,
+  SavedView,
+} from "./types";
 import { MarkdownMessage } from "../markdown-message";
 import { useBoardData } from "./data";
 import { ProjectPluginTitle } from "../project-plugin-title";
+import { useDomainPresentationScroll } from "../domain-presentation";
+import "./common.css";
 import "./board.css";
 
 const statusStages = [
@@ -98,6 +106,7 @@ export function KanbanBoard({
         : current,
     );
   };
+  const surface = useRef<HTMLElement>(null);
   const navigation = useRef<HTMLElement>(null);
   const columnViewport = useRef<HTMLDivElement>(null);
   const navigationButton = useRef<HTMLButtonElement>(null);
@@ -196,7 +205,9 @@ export function KanbanBoard({
     !!initialThread && sourceOpened !== initialThread,
   );
   useEffect(() => {
-    const thread = sourceThread.data?.items.find((thread) => thread.id === initialThread);
+    const thread = sourceThread.data?.items.find(
+      (thread) => thread.id === initialThread,
+    );
     if (thread) {
       openThread(normalizeThread(thread));
       setSourceOpened(thread.id);
@@ -223,6 +234,22 @@ export function KanbanBoard({
         assignee,
       }),
     account,
+  );
+  useDomainPresentationScroll(
+    surface,
+    ".tf-collection-list, .tf-column-items, .tf-table-scroll, .tf-item-detail",
+    JSON.stringify([
+      project.id,
+      view,
+      group,
+      collection,
+      search,
+      priority,
+      assignee,
+      board.data?.items.map(({ id, status }) => [id, status]),
+      board.data?.collections.map(({ id }) => id),
+      threadEditor ? draft?.id : null,
+    ]),
   );
   const editScope = `${account}\n${project.id}`;
   const [lastPermission, setLastPermission] = useState<{
@@ -486,13 +513,17 @@ export function KanbanBoard({
   const row = (thread: Thread) => (
     <article
       className="tf-board-card"
+      data-anchor-id={`thread:${thread.id}`}
       key={thread.id}
       draggable={canEdit}
       onDragStart={(e) =>
         e.dataTransfer.setData("application/spool-item", thread.id)
       }
     >
-      <button className="tf-card-open" onClick={() => openThread({ ...thread })}>
+      <button
+        className="tf-card-open"
+        onClick={() => openThread({ ...thread })}
+      >
         <strong>
           #{thread.number} {thread.title}
         </strong>
@@ -537,7 +568,7 @@ export function KanbanBoard({
     </article>
   );
   return (
-    <main className="tf-board">
+    <main className="tf-board" ref={surface}>
       <header className="tf-board-toolbar" inert={compact && navigationOpen}>
         <div className="tf-board-brand">
           <button
@@ -666,7 +697,11 @@ export function KanbanBoard({
               <span>{t("All threads")}</span>
             </button>
             {board.data?.collections.map((c) => (
-              <div key={c.id} className="tf-collection-row">
+              <div
+                key={c.id}
+                className="tf-collection-row"
+                data-anchor-id={`collection:${c.id}`}
+              >
                 <button
                   className="tf-collection-link"
                   aria-pressed={collection === c.id && !selectedView}
@@ -810,7 +845,9 @@ export function KanbanBoard({
         <section className="tf-board-main" inert={compact && navigationOpen}>
           <div className="tf-board-content-header">
             <div className="tf-board-context">
-              <h2>{selectedView?.name || collectionName || t("All threads")}</h2>
+              <h2>
+                {selectedView?.name || collectionName || t("All threads")}
+              </h2>
               <span>{items.length}</span>
               {editPermission === false && (
                 <span role="status">{t("Read-only")}</span>
@@ -1047,7 +1084,11 @@ export function KanbanBoard({
                 </thead>
                 <tbody>
                   {items.map((thread) => (
-                    <tr key={thread.id} onClick={() => openThread({ ...thread })}>
+                    <tr
+                      key={thread.id}
+                      data-anchor-id={`thread:${thread.id}`}
+                      onClick={() => openThread({ ...thread })}
+                    >
                       {columns.map((column) => (
                         <td key={column}>
                           {column === "title" ? (
@@ -1250,7 +1291,9 @@ export function KanbanBoard({
                   {draft.id && (
                     <button
                       type="button"
-                      onClick={() => void saveThread({ ...draft, deleted: true })}
+                      onClick={() =>
+                        void saveThread({ ...draft, deleted: true })
+                      }
                     >
                       {t("Delete")}
                     </button>
@@ -1285,8 +1328,8 @@ export function KanbanBoard({
               });
             }}
           >
-            <h2>{t("Collection")}</h2>
-            <label>
+            <h2 data-anchor-id="collection-modal:heading">{t("Collection")}</h2>
+            <label data-anchor-id="collection-modal:name">
               {t("Name")}
               <input
                 required
@@ -1299,7 +1342,7 @@ export function KanbanBoard({
                 }
               />
             </label>
-            <label>
+            <label data-anchor-id="collection-modal:description">
               {t("Description")}
               <textarea
                 value={collectionDraft.description}
@@ -1311,7 +1354,10 @@ export function KanbanBoard({
                 }
               />
             </label>
-            <div className="tf-toolbar">
+            <div
+              className="tf-toolbar"
+              data-anchor-id="collection-modal:actions"
+            >
               <button type="button" onClick={() => setCollectionDraft(null)}>
                 {t("Cancel")}
               </button>
@@ -1378,6 +1424,7 @@ export function KanbanBoard({
       />
       {actionsOpen && (
         <ActionMenu
+          id="tf-board-actions-menu"
           label={t("More")}
           anchor={actionsButton}
           onClose={(restore) => {
@@ -1437,8 +1484,10 @@ export function KanbanBoard({
               });
             }}
           >
-            <h2>{t("Extract as threads")}</h2>
-            <label>
+            <h2 data-anchor-id="extraction-modal:heading">
+              {t("Extract as threads")}
+            </h2>
+            <label data-anchor-id="extraction-modal:markdown">
               {t("Markdown checklist")}
               <textarea
                 autoFocus
@@ -1450,18 +1499,32 @@ export function KanbanBoard({
                 }
               />
             </label>
-            <p>{t("Checklist extraction creates threads.")}</p>
+            <p data-anchor-id="extraction-modal:guidance">
+              {t("Checklist extraction creates threads.")}
+            </p>
             <ul>
               {[
                 ...extraction.markdown.matchAll(
                   /^\s*[-*+]\s+\[[ xX]\]\s+(.+)$/gm,
                 ),
-              ].map((match, index) => (
-                <li key={index}>{match[1]}</li>
+              ].map((match) => (
+                <li
+                  key={match.index}
+                  data-anchor-id={`extraction-modal:preview:${match.index}`}
+                >
+                  {match[1]}
+                </li>
               ))}
             </ul>
-            {error && <p role="alert">{error}</p>}
-            <div className="tf-toolbar">
+            {error && (
+              <p role="alert" data-anchor-id="extraction-modal:error">
+                {error}
+              </p>
+            )}
+            <div
+              className="tf-toolbar"
+              data-anchor-id="extraction-modal:actions"
+            >
               <button type="button" onClick={() => setExtraction(null)}>
                 {t("Cancel")}
               </button>

@@ -122,7 +122,7 @@ public class NativeNavigationPresentationTest {
             model.requested.addAll(List.of(".", "src")); model.expanded.add("src"); model.selected = "src/Main.java";
             NativeFileBrowser browser = new NativeFileBrowser(ui, "Project files", model, null, (path, done) -> reads.add(path), file -> {}, link -> {}, () -> {}, value -> {});
             host(activity).addView(browser, new ViewGroup.LayoutParams(-1, -1)); frames(host(activity), 600);
-            TextView title = text(browser.header, "Project files"); role(title, "text.ui", "normal");
+            TextView title = text(browser.header, "Project files"); role(title, "text.label", "normal"); assertEquals(13f, title.getTextSize(), .01f);
             browser.toggleSearch(true); browser.search.setText("Main"); browser.search.setSelection(1, 3); assertTrue(browser.search.requestFocus());
             Editable editable = browser.search.getText(); Object composing = new Object(); editable.setSpan(composing, 1, 3, Spanned.SPAN_COMPOSING | Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             frames(host(activity), 600); TextView row = text(browser.list, "Main.java"); assertNotNull("The filtered real ListView must contain Main.java", row);

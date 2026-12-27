@@ -1,4 +1,72 @@
 /* P3 导航外壳只消费界面角色，不传播阅读字体或改变业务组件身份。 */
+/* 文件工作区弹窗使用 portal，不能依赖 .file-sidebar 的祖先继承。 */
+.file-workspace-menu [role="option"] {
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
+  padding-block: calc(8px * var(--chat-density-spacing));
+}
+.file-workspace-menu .custom-select-description,
+.session-workspace-popover .session-workspace {
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
+}
+.file-workspace-menu .custom-select-description,
+.session-workspace-popover
+  :is(.session-workspace-kind, .session-workspace-path) {
+  color: var(--text-meta-color);
+}
+.file-workspace-menu .custom-select-description {
+  margin-top: calc(4px * var(--chat-density-spacing));
+}
+.session-workspace-popover[role="tooltip"] {
+  padding-block: calc(12px * var(--chat-density-spacing));
+}
+.session-workspace-popover .session-workspace-branch {
+  margin-top: calc(6px * var(--chat-density-spacing));
+}
+.session-workspace-popover > :is(p[role="status"], p[role="alert"]),
+.session-workspace-popover .file-panel-notice,
+.file-sidebar .file-upload-status {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+.session-workspace-popover > :is(p[role="status"], p[role="alert"]) {
+  color: var(--text-secondary-color);
+}
+.session-workspace-popover .file-panel-notice {
+  padding-block: calc(9px * var(--chat-density-spacing));
+}
+.file-sidebar .file-upload-status {
+  padding-block: calc(8px * var(--chat-density-spacing));
+}
+.file-sidebar .file-panel-tabs button {
+  height: auto;
+  min-height: 40px;
+  padding-block: calc(8px * var(--chat-density-spacing));
+}
+.file-sidebar .file-panel-tabs [aria-selected="true"] {
+  font-weight: var(--text-heading-sm-font-weight);
+}
+:root[data-appearance-contrast="more"]
+  :is(.file-workspace-menu, .session-workspace-popover) {
+  border-color: var(--text);
+}
+:root[data-appearance-motion="reduce"]
+  :is(.file-workspace-menu, .session-workspace-popover) {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.file-workspace-menu, .session-workspace-popover) {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto;
+  }
+}
 .sidebar :is(.project-toggle, .show-more, .project-plugin-menu-link),
 .sidebar .side-foot > div,
 .file-sidebar

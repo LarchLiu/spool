@@ -1524,6 +1524,7 @@ export function AppearancePage({ data, run, t }: PageProps) {
         </Row>
         <Row title={t("Language")}>
           <CustomSelect
+            menuClassName="settings-select-menu"
             label={t("Language")}
             value={data.preferences.language}
             onChange={(value) =>

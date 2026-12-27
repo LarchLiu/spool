@@ -11,6 +11,7 @@ import java.util.Map;
 final class NativePanelTabs extends LinearLayout {
     private final NativeUi ui;
     private final Paint line = new Paint();
+    private final NativeNavigationPresentation presentation;
     private final Map<String, NativePanelAction> actions = new LinkedHashMap<>();
     private final boolean underline;
     NativePanelTabs(NativeUi ui, String label) {
@@ -18,11 +19,18 @@ final class NativePanelTabs extends LinearLayout {
     }
     NativePanelTabs(NativeUi ui, String label, boolean underline) {
         super(ui.context); this.ui = ui; setOrientation(HORIZONTAL); setWillNotDraw(false);
-        this.underline = underline;
+        this.underline = underline; presentation = new NativeNavigationPresentation(ui);
         setPadding(ui.dp(10), ui.dp(underline ? 0 : 6), ui.dp(10), ui.dp(underline ? 0 : 6)); setContentDescription(label);
+        presentation.padding(this, underline ? 0 : 6, underline ? 0 : 6);
     }
     void add(String key, String label, String icon, Runnable choose) {
-        NativePanelAction action = new NativePanelAction(ui, label, choose); action.tab = true; action.underline = underline;
+        NativePanelAction action = new NativePanelAction(ui, label, choose) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                super.onMeasure(widthSpec, heightSpec);
+                // NativeTextView 的完整行框测量不包含 minimumHeight；仅 tabs 保留原独立目标。
+                setMeasuredDimension(getMeasuredWidth(), resolveSize(Math.max(getMeasuredHeight(), getMinimumHeight()), heightSpec));
+            }
+        }; action.tab = true; action.underline = underline;
         if (!underline) {
             action.setGravity(android.view.Gravity.CENTER);
             android.graphics.drawable.StateListDrawable background = new android.graphics.drawable.StateListDrawable();
@@ -45,13 +53,13 @@ final class NativePanelTabs extends LinearLayout {
             if (next < 0) { if (code == KeyEvent.KEYCODE_SPACE) { action.performClick(); return true; } return false; }
             buttons.get(next).requestFocus(); buttons.get(next).performClick(); return true;
         });
-        actions.put(key, action); LayoutParams params = new LayoutParams(underline ? -2 : 0, ui.dp(underline ? 40 : 30), underline ? 0 : 1); params.setMarginEnd(ui.dp(underline ? 6 : 4)); addView(action, params);
+        action.setMinimumHeight(ui.dp(underline ? 40 : 30)); presentation.panelTab(action);
+        actions.put(key, action); LayoutParams params = new LayoutParams(underline ? -2 : 0, -2, underline ? 0 : 1); params.setMarginEnd(ui.dp(underline ? 6 : 4)); addView(action, params);
     }
     void select(String key) {
         for (Map.Entry<String, NativePanelAction> entry : actions.entrySet()) {
             boolean selected = key.equals(entry.getKey()); NativePanelAction action = entry.getValue();
-            action.setSelected(selected); ui.typography(action, 12, selected ? ui.text : ui.muted, selected ? 600 : 400);
-            action.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(selected ? ui.text : ui.muted));
+            action.setSelected(selected); presentation.panelSelection(action);
         }
     }
     NativePanelAction action(String key) { return actions.get(key); }

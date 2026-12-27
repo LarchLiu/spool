@@ -1,7 +1,7 @@
 # P3：正式组件分批迁移
 
 本阶段联合实施[排版方案](typography-design.zh-CN.md)和[外观方案](appearance-design.zh-CN.md)。
-**第一批聊天、输入和基础界面、第二批默认聊天富文本与阅读链、第三批聊天旧链/完整文档折叠/原生会话列表、第四批 Wiki 阅读/文件源码/Diff，以及第五批侧栏/文件树/Wiki 导航外壳已接入并通过相关自动检查；不代表 P3 全部完成，也不开放 P5 正式设置。**
+**第一至六批的聊天/阅读链、侧栏/Wiki 导航与文件外壳，以及第七批 IUI/看板/会议/设置与正式原生 Markdown 几何已接入并通过相关自动检查；不代表 P3 全部完成，也不开放 P5 正式设置。**
 保留 P2 的独立字号/外观存储、宿主权限与事件、失败保护及分类版本，不修改账户或远端 API。
 
 ## 第一批范围
@@ -229,6 +229,84 @@ Web 新增的正式侧栏、Wiki 外壳和真实文件树 **3 个行为方法最
 
 本批没有新增 API 字段、偏好通道或账户/权限修改；没有运行全仓库、Go/race、全量 Android、ADB/安装、真实 Desktop 或安装态 PWA 检查。跨端剩余范围见下文；自动浏览器与 Robolectric 结果不替代真实窗口、字体渲染或 IME 验收。
 
+## 第六批：文件面板 tabs、工作区弹窗与提示文字
+
+本批补齐第五批保留的文件外壳子范围，Web/PWA 与 Desktop 使用同一正式组件，Android 使用显式局部绑定；不合并其他文件动作菜单/下载状态、Git 内容、WebPanel 地址栏/外部页面、IUI 内部或 P4/P5。两端已接入并通过以下相关自动检查，不代表文件外壳的所有独立控件或全部 P3 已完成。
+
+- **共享角色与几何**：文件面板 tabs 使用 `text.ui`，选中项保留共享 semibold 强调和原下划线/前景语义；正常模式从旧 12px/12sp 调整为 14px/14sp。纵向密度只改变内边距，原 40px/40dp 最小目标保留，文字需要时自然增高。原生文件标题对齐 Web 的 `text.label`，不是继续使用 `text.ui`。
+- **工作区选择**：菜单 label 使用 `text.ui`，完整路径 description 使用 `text.meta`。通过公开 `menuClassName` 为 Web portal 建立明确作用域，不改变其他通用菜单的角色；原生同样只绑定此工作区菜单，不改通用 `NativePopover` 默认值。选中、禁用、键盘导航、焦点恢复和既有选择回调保持。
+- **目录信息**：kind/path/branch 使用 `text.meta`，保留原路径与选区；错误/不可用提示使用 `text.secondary`。字号和密度改变时重新测量原弹窗，沿用现有窗口可达约束，不通过关闭/重新打开或替换正文实现更新。Web 五项菜单同时观察实际选项高度，避免受限外框不变时漏掉重测，保留五个完整选项的可见预算。
+- **文件提示**：目录错误/Retry、截断提示和上传状态使用 `text.secondary`，保留原语义色、静态反馈、live region 和交互；不触发新的上传、读取或工作区选择。没有新增账户偏好、权限或 API 字段。
+
+### 第六批 Web 检查
+
+`file-sidebar-intelligent-ui.browser.test.mjs`、`custom-select.test.mjs` 与 `file-navigation.test.mjs` 三个文件共 **31 项通过，失败为 0**，每次先重新编译夹具。包括新增的三个正式外壳行为方法，以及原文件 Source/Preview、IUI 隔离、关闭/切换、共享选择器和工作区 scope 回归；不累计最小迭代轮次。
+
+新增方法覆盖 320/1280px、三档字号、三种菜单密度、原路径节点/选区和打开状态、五个完整菜单选项、禁用项跳过/当前选择/焦点、tabs 选中强调与键盘切换、真实目录错误重试/截断与合成上传失败。偏好更新前后严格核对原节点与请求次数；主动选择工作区后仍使用原 scope。
+
+首轮三项实际 2 项通过、1 项失败：目录弹窗夹具在视口调整后立即聚焦，沿用的 resize/scroll 关闭规则使弹窗消失。等待真实布局帧并以 `preventScroll` 聚焦后，严格原节点/选区/视口边界断言通过，随后完整三文件组合通过；没有放宽阈值或将未证实的时序问题当作生产修复。
+
+前端类型检查、正式生产构建与 174 个 Web/native 同步资产检查通过。构建尾部的 shell 隔离检查因 `rg` 不在子 shell PATH 中未实际执行，已改用独立 Bun 文件扫描补查 473 个正式 JS/CSS/HTML 资源，无开发夹具泄漏；没有为此重跑已通过的生产构建。
+
+### 第六批 Android 检查
+
+最终新增范围 8 项与相关回归 22 项，共 **30 个独立用例通过，失败、错误、跳过均为 0**。已独立核对 `build/artifacts/android-p3-file-shell/` 的 6 份原始 XML，按用例身份取最后结果，不累计重复执行。
+
+| 检查范围                                                             | 项数 |
+| -------------------------------------------------------------------- | ---: |
+| `NativeFileShellPresentationTest` 完整类，API 26/35                  |    8 |
+| `NativeFilesTest` 完整类                                             |    8 |
+| `NativeNavigationPresentationTest` 文件行/搜索与选择方法，API 26/35  |    2 |
+| `NativeSessionFilesTest` 目录菜单、选择/权限、未可用及信息弹窗四方法 |    8 |
+| `NativeProjectUploadTest` long-press 与 picker 两方法                |    4 |
+
+新增四方法在真实 Activity/Window 中检查三档字号与三种密度、实际 bounds/TextPaint/SP、原 tabs/工作区菜单/路径 buffer/选区、禁用与当前选择、scope、lazy attach、通知与 Retry；偏好更新不新增 reads。旧入口继续验证目录/文件迟到请求、权限与上传交互，不将 API 26/35 模拟结果当作完整 SDK 或实机矩阵。
+
+首轮新类实际 8 项中有 4 项失败。tabs 的 `NativeTextView` 固定行框测量忽略 minimumHeight，在 tabs 私有 action 中局部保证原 40dp 目标，不修改全局 TextView；通知焦点探测使用与现有测试一致的显式键盘夹具，避免 touch mode 下无法 requestFocus。修正后同一新类 8 项全部通过，相关旧入口 22 项也全部通过；原失败 XML 保留，不合成全通过 XML 或累计成 38 项。首轮编译发现工作区信息方法的局部变量与 lambda 参数重名，已修正后再执行上述范围。
+
+本批保留并行第五批审查修复及原 index，只增加第六批局部 hunks，不执行暂存、提交或分支操作；Gradle 串行执行并在退出后立即保留自有证据，最终窗口已释放。没有执行全仓库、Go/race、全量 Android、ADB/安装、真实 Desktop、安装态 PWA 或真实 IME 检查。其他平台边界见下文。
+
+## 第七批：IUI、看板、会议、设置与原生 Markdown 几何整域迁移
+
+本批按完整功能域集中迁移，不再以几个控件拆成独立批次。Web/PWA 与 Desktop 继续共享生产组件；Android 对每个 renderer 或窗口显式绑定同一外观来源、独立的度量 session，不注册主窗口的原始 `NativeUi`，不借用聊天阅读宽度。
+
+- **IUI 全部已发布原语**：Stack/Row/Card、Text 的现有 variant、Stat/Badge/Button、Slider、Input/Textarea/NumberInput、Select、Checkbox/Switch/CheckboxGroup/RadioGroup/Segmented、Table，以及三类图表的真实文字与几何接入共享角色。默认 Text 使用 `text.body` 的 system/1.75 基础度量，不消费长文的 serif、reading_spacing 或 reading_width；代码 Text 使用共享 code_size，但不套独立块代码主题。没有新增 size/variant 协议。
+- **角色差异**：正常模式 IUI 正文为 15px/15sp、UI 为 14px/14sp、label/secondary 为 13px/13sp、meta/badge 为 12px/12sp；heading 为 18px/18sp、Card/subheading 为 15px/15sp、Stat value 为 26px/26sp。输入使用 `text.input`，窄屏下限沿用共享 16px/16sp，大字保留 18px/18sp。这是与原 13.5px 根、19px Stat、私有控件字号的有意变化，不维护第二套字号表。
+- **真实状态保护**：不因外观更新重挂 Host、重发 handler、重新解析 guest、改变 scope/epoch/eventSeq/pending/ack、quota 或准入。保留原表单节点、Editable/选区与合成状态、菜单打开状态、表格 cell、图表数据和选择。图表更新 TextPaint/Canvas 的实际度量，不缩放位图；保持既有数据、水平 mark 结构、系列槽与色板，本批不做 P4 配色校准。
+- **看板整域**：看板卡片/列/表格、集合、过滤器、侧栏与线程引用、菜单和编辑模态的 UI/heading/meta/正文接入共享角色；保留原过滤与选择、滚动锚点和编辑草稿。纵向密度不乘列宽、结构缩进或水平 mark。
+- **会议整域**：列表/标签、时间与元信息、转录/对话正文、笔记/任务、播放器、录音状态与编辑窗口接入角色和局部几何；不通过重建 audio、录音 take、上传状态或业务轮询实现更新。
+- **设置整域**：现有组、列表、详情、表单、主题/语言选择、服务器/连接/委派、更新与通知窗口接入角色。通用原生 controls 只在明确登记的域 ui 中 opt-in，旧默认调用不整体迁移；每个子窗口独立持有 session。服务器版本后缀使用不可变绝对 `text.meta` span，不再按标题字号乘 0.75。没有提前开放 P5 的新设置或新增远端偏好 API。
+- **Markdown 原生旧几何**：正式聊天/文档及明确 opt-in 的域正文，按当前角色真实 SP 转换结果更新原 Flow item 段距、标题间距、列表外缩进/marker 宽度、引用内缩进和边界。复用同一 Flow、子 View 与正文 buffer；更新业务 source 时撤销旧几何监听，不在样式更新中调用 blocks/parse/guest。普通独立 legacy renderer 保留旧契约。
+- **共享动作菜单**：观察真实菜单与锚点尺寸，参与现有两帧测量/恢复；动态重测不再次聚焦第一个选项。排版批次中的程序性滚动校正保留菜单，用户交互后真实 scroll、resize、Escape/outside 仍沿用原关闭契约；没有产生 scroll 的 wheel 不额外关闭菜单。
+
+### 第七批检查
+
+**Web 最新独立范围共 138 项通过，无剩余失败或跳过**：父侧 IUI/共享布局/聊天/文件外壳 8 文件共 28 项；三个主要域的真实入口 6 项；相关 13 文件业务回归 104 项。按同一用例最后结果核对，不累计最小迭代次数。部分整组曾失败，修复后只重跑受影响文件或方法，未重复其余已过范围。
+
+- IUI 使用真实 Markdown/module Worker/QuickJS，在 320/1280px、真实亮暗主题、三档字号、三种密度和既有 `smaller/inherit/larger` 代码字号中检查原节点、草稿/选区、开放菜单、图表选择、system/1.75 阅读隔离及无额外 guest 消息。代码正常模式三选项为 12/13/14px，不把 `text.ui` 的下一档误写成正文档。已查看真实亮暗图表截图，标签/数值和 legend 没有溢出；既有键盘、4.5:1 对比度、表单和选择控件回归继续通过。
+- 看板/会议/设置使用真实三个 entrypoint，不另写一套假 UI。覆盖卡片/段落/列表锚点、详情/模态、原输入焦点和选区、过滤/编辑草稿、菜单动态边界及真实 scroll/resize 关闭、WAV 播放与静态录音状态，以及 Desktop 实际 preload 的首次/live/迟到消息。读取与写入均为合成内存数据，不触碰真实账号、数据库或录音。
+- 扩大回归发现 IUI subtitle 使用共享 muted 后在 tone 渐变上仅约 3.15:1；已恢复现有审定 IUI 次要墨色，增强对比度使用正文色，不新增 P4 色板，未放宽 4.5:1 断言。视觉截图还发现夹具只更新 appearance 的 theme 而未同步 DOM theme，已修正夹具并严格核对真实主题，重新完成亮暗矩阵；错误的代码字号枚举/下一档期望也仅修正夹具，不修改生产解析器。
+- 三域旧测试两处写死无属性 `<li>`，加入稳定 anchor 后修正为真实带属性 list-item；旧模型列表夹具补齐正式 TypographyReady/appearance 初值并按共享 secondary 13px 验证，业务、图标与几何断言保留。共享菜单保持稳定关闭订阅与原节点，修复后真实 resize 检查通过。
+
+最终前端类型检查/正式多入口构建通过，174 个 Web/native 同步资产通过；扫描 474 个正式 JS/CSS/HTML 资源，开发预览与合成夹具泄漏为 0。构建保留既有大 chunk 提示，不将其记作失败。
+
+**Android 最新范围共 175 个唯一用例通过，失败、错误、跳过均为 0**。已独立核对三个诊断根目录中的 18 份原始 XML，按 `classname:name` 取最后结果，不合成全通过 XML，不累计迭代轮次：
+
+| 检查范围                                                                     | 唯一项数 |
+| ---------------------------------------------------------------------------- | -------: |
+| 看板/会议/设置：新域 14 项与版本后缀、旧入口回归                             |       31 |
+| IUI：新 Presentation 14、Renderer 54、Charts 8、Block 22                     |       98 |
+| Markdown：DocumentPresentation 26、Update 8、Initialization 2、InlineCode 10 |       46 |
+
+- 看板/会议/设置第一组取得的 33 项包含两个 fallback 用例；完整 Markdown 类已覆盖这两项，最终总数只计一次。原始证据位于 `build/artifacts/android-p3-domains/xml/aggregate`、`regression` 和 `pager-fixed`，IUI 最终四类位于 `build/artifacts/android-p3-iui/xml/final`，Markdown 最终四类位于 `build/artifacts/android-p3-markdown/xml/full`。Gradle 全程串行，退出后在同一命令内立即保留新 XML；最终已释放所有自有检查进程。
+- 新域与正式 fallback 在 API 26/35 验证原窗口、控件、文本 buffer/选区、草稿、逻辑锚点和业务状态；fallback 还覆盖系统 fontScale 1.0/1.3 下三档字号的真实段距、标题、列表与引用几何。完整 Markdown 调用回归保留原文/增量节点、选区、链接、复制反馈、行内代码绘制、Source/Diff 和文档 detach/reattach 契约，未修改其旧独立入口预期。
+- IUI 新类覆盖 API 26/35、三档字号/密度、真实 TextPaint/Canvas、可见输入/表格/图表、纯 IUI 消息父高度的旧锚点捕获，以及 park/恢复/解绑。严格保留原 Editable、InputConnection 合成状态、pending/ack、scope/epoch/eventSeq 与无额外 transport 消息；不将隔离 transport 当作真实 QuickJS/设备输入法验收。
+- 实际修复包括 tab 每次布局重复设置 Typeface 引起的重布局循环，以及横向看板 pager 被离屏长列撑到 2300px 后无法在卡片区域滚动；分别限制无变化字体设置、禁用横向 pager 的子内容 autoMeasure，保留原视口/240dp 最小高度、adapter、选择与业务状态。原挂起日志、线程栈及失败 XML 保留，修正后最小检查与上述最新范围通过。
+- IUI 首轮 17 项中 10 项失败；完整四类回归随后暴露一个真实 Textarea 约束问题：`setMaxLines(12)` 覆盖像素 maxHeight，迁移后的字号/行框加 padding 超过原 320dp 上限。原编辑器通过自身 onMeasure 保留像素 cap，补齐三种密度下 12 行 Textarea 的严格断言，保留 Editable、纵向滚动及 rows/maxLength 协议；深色主按钮恢复原有前景墨色。其他失败只修正夹具的真实持久化回读、可见控件查找、已关闭菜单目标和 InputConnection 合成边界，没有放宽节点、选区或消息序号断言。首轮与 Textarea 原始失败 XML 分别保留在 IUI 的 `xml/first`、`xml/regression-failure`。
+- 重复提交相同阅读偏好得到 UNCHANGED，以及辅助查找未处理空 contentDescription，只修正对应夹具。编译阶段返回类型/私有 icon API 问题已修复，不计作测试失败。
+
+本批没有执行全仓库、Go/race、全量 Android、APK/安装或 ADB，也没有执行真实 Desktop 窗口、安装态 PWA、200% 浏览器缩放和 Android/OEM/真实 IME 验收。三个主要域与 IUI 已通过上述相关自动检查，但不宣称全部 P3 或真实平台验收完成；P4/P5 未实施，未执行暂存、提交或分支操作。
+
 ## 开发预览与验证（第一批）
 
 新增独立 `/dev/chat-presentation`，复用 P0 的 loopback-only Vite 配置、整页内存存储隔离及生产组件，
@@ -287,17 +365,16 @@ sh tools/run.sh android-p3-final sh android/tools/gradle.sh --offline \
 Android 使用现有 SDK/JBR、默认共享 Gradle 用户缓存和本 checkout 的项目缓存；未执行 ADB/install 或全量 Android 套件。
 合成测量和截图保存在 `build/artifacts/typography-p3/`；不保留真实数据、数据库或浏览器 profile。
 
-## 下一批与剩余平台边界
+## 剩余 P3 与平台边界
 
-原生会话列表、旧助手链和复杂富文本文档折叠已在第三批接入；Wiki/Markdown 文件正文及代码、Source、Diff/Pierre 的迁移与检查范围见第四批；侧栏项目/分组/空状态/账户、文件树与 Wiki 导航外壳见第五批。不再将这些已迁移入口整体列为待办，品牌展示保留平台例外。
+原生会话列表、旧助手链和复杂富文本文档折叠已在第三批接入；Wiki/Markdown 文件正文及代码、Source、Diff/Pierre 的迁移与检查范围见第四批；侧栏项目/分组/空状态/账户、文件树与 Wiki 导航外壳见第五批；文件面板 tabs、工作区弹窗与提示文字见第六批；IUI 全部已发布原语/图表、看板/会议/设置主域，以及正式 NativeMarkdown fallback 段距/标题/列表/引用几何见第七批。不再将这些已迁移入口整体列为待办，品牌展示保留平台例外。
 
-后续 P3 仍需分批处理：
+后续 P3 集中处理剩余独立入口与 legacy 控件：
 
-- NativeMarkdown fallback 的段距、列表/引用缩进及其他旧几何。
-- 侧栏服务器 tabs、独立看板线程行，以及未迁移的菜单/弹窗界面文字。
-- Android 文件面板 tabs、workspace 弹窗与通知；Web 文件面板 tabs 已在第五批接入，原生尚未对齐，不能宣称两端全部文件外壳完成。
+- 侧栏服务器 tabs、原主 ui 下的独立看板线程行，以及未迁移的菜单/弹窗界面文字。已登记看板域内的线程行不属于该遗留范围。
+- 其他文件动作菜单、下载状态，以及 Git/WebPanel 的剩余内部控件。文件 tabs、工作区菜单/信息和目录/上传提示已在第六批对齐，不再将第五批的这一跨端差异整体列为待办，也不宣称全部文件/Git/Web 外壳完成。
 - Wiki 问答、历史、空正文与剩余旧正文几何；第五批导航外壳不代表这些入口的完整迁移。
-- IUI 真表单/Canvas、看板、会议、设置和其他独立窗口。
+- 连接设置调用的独立 `NativeInfo` 信息弹窗，以及其他尚未显式绑定的独立窗口。第七批主要设置窗及相关子窗口的迁移，不改变这些旧默认控件的契约。
 
 代码配色、密度与动效必须使用对应生产接口，不能只染宿主或缩放位图。Pierre 文件树保留固定 30px 虚拟行的公开 API 边界；不通过重建 model 改变密度。
 

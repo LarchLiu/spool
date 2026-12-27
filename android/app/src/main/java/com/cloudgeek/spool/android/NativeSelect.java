@@ -39,6 +39,8 @@ final class NativeSelect extends LinearLayout {
         selected = ui.text("", 12, ui.text);
         ui.typography(selected, 12, ui.text, 500);
         ui.fixedLineHeight(selected, 1.2f);
+        NativeDomainPresentation.bindText(ui, selected, "text.ui");
+        NativeDomainPresentation.bindPadding(ui, this, vertical, vertical);
         selected.setSingleLine(true);
         selected.setEllipsize(android.text.TextUtils.TruncateAt.END);
         addView(selected, new LayoutParams(0, -2, 1));

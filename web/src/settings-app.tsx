@@ -19,6 +19,7 @@ import {
 import type { MessageKey } from "./i18n";
 import { defaultPreferences } from "./preferences";
 import { usePresentation } from "./use-presentation";
+import { useDomainPresentationScroll } from "./domain-presentation";
 import {
   createSettingsPoller,
   hasSettingsBridge,
@@ -129,6 +130,12 @@ export function SettingsApp() {
   const operation = useRef(false);
   const revision = useRef(0);
   const content = useRef<HTMLElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  useDomainPresentationScroll(
+    surface,
+    ".settings-main, .settings-sidebar-content",
+    section,
+  );
   const available = hasSettingsBridge();
   const startupUpdate = useRef({ revision: 0, enabled: false });
   const acceptSnapshot = useCallback(
@@ -317,7 +324,7 @@ export function SettingsApp() {
   );
   const props = data ? { data, run, t } : undefined;
   const shell = (
-    <div className="desktop-settings-shell">
+    <div className="desktop-settings-shell" ref={surface}>
       <aside className="settings-sidebar">
         <div className="settings-sidebar-content">
           <h1>{t("Settings")}</h1>
@@ -335,6 +342,7 @@ export function SettingsApp() {
                       aria-current={section === key ? "page" : undefined}
                       onClick={() => navigate(key)}
                       data-section={key}
+                      data-anchor-id={`settings-section:${key}`}
                     >
                       <Icon size={17} />
                       <span>{t(settingsSectionLabel(key))}</span>

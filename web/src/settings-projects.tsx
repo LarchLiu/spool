@@ -580,6 +580,7 @@ export function ProjectsPage({ data, run, t }: PageProps) {
               </Row>
               <Row title={t("Automation agent")}>
                 <CustomSelect
+                  menuClassName="settings-select-menu"
                   label={t("Automation agent")}
                   value={issue.backend}
                   onChange={(value) =>
@@ -643,6 +644,7 @@ export function ProjectsPage({ data, run, t }: PageProps) {
                 }
               >
                 <CustomSelect
+                  menuClassName="settings-select-menu"
                   label={t("Automation model")}
                   value={issue.model || ""}
                   onChange={(model) =>
@@ -688,6 +690,7 @@ export function ProjectsPage({ data, run, t }: PageProps) {
                 }
               >
                 <CustomSelect
+                  menuClassName="settings-select-menu"
                   label={t("Automation reasoning level")}
                   value={issue.effort || ""}
                   onChange={(effort) => update({ effort })}
@@ -715,6 +718,7 @@ export function ProjectsPage({ data, run, t }: PageProps) {
               </Row>
               <Row title={t("Automation permissions")}>
                 <CustomSelect
+                  menuClassName="settings-select-menu"
                   label={t("Automation permissions")}
                   value={issue.permission || ""}
                   onChange={(value) => update({ permission: value })}

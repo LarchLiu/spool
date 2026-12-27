@@ -48,6 +48,7 @@ export function BoardSelect({
   return (
     <div className="tf-select" ref={root}>
       <CustomSelect
+        menuClassName="tf-select-menu"
         label={label || ""}
         value={value}
         options={options}

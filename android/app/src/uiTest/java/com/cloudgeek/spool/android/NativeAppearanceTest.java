@@ -65,6 +65,7 @@ public class NativeAppearanceTest {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false);
             NativeSettings.Content content = new NativeSettings.Content(ui, "light", "system", "0.2", (theme, language) -> { chosen.set(language); changes.incrementAndGet(); }, closed::incrementAndGet);
+            ui = content.presentation.ui;
             controller.get().setContentView(content);
             layout(content, 322);
             NativeSelect select = content.appearance.language;

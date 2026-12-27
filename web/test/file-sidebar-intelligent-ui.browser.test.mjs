@@ -221,3 +221,138 @@ test("P3 文件树：Shadow DOM 真实界面字号更新保留虚拟行、展开
   assert.equal(await page.locator('.file-sidebar-title strong').evaluate(node => parseFloat(getComputedStyle(node).fontSize)), 15);
   assert.deepEqual(errors, []);
 });
+
+const shellModes = [["small", 13, 11, 12], ["normal", 14, 12, 13], ["large", 16, 13, 15]];
+async function shellAppearance(page, mode, density = "normal") {
+  await page.evaluate(async ({ mode, density }) => {
+    window.fileFixture.typography.update(mode);
+    await window.fileFixture.appearance.update("layout", { density });
+    await window.fileFixture.appearance.update("reading", { reading_font: "serif" });
+  }, { mode, density });
+  await settle(page);
+}
+
+test("P3 文件外壳：目录信息弹窗更新真实角色与几何，保留原路径选区和打开状态", { skip: !chrome, timeout: 90000 }, async t => {
+  const { page, errors } = await fixture(t, "docs/plain.md");
+  const workspace = { path: "/fixture/workspace with long selectable directory name", kind: "worktree", branch: "feature/file-shell", available: true };
+  await change(page, { workspace });
+  await mode(page, "Source").waitFor();
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await settle(page);
+    await page.getByRole("button", { name: "Session directory", exact: true }).evaluate(node => node.focus({ preventScroll: true }));
+    const popup = page.getByRole("tooltip");
+    await popup.waitFor();
+    await settle(page);
+    await page.evaluate(() => {
+      const popup = document.querySelector(".session-workspace-popover"), path = popup.querySelector(".session-workspace-path");
+      const range = document.createRange(); range.setStart(path.firstChild, 2); range.setEnd(path.firstChild, 18);
+      const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      window.fileInfoBefore = { popup, path, text: selection.toString(), reads: window.fileFixture.requests.length };
+    });
+    for (const [mode, , meta] of shellModes) {
+      await shellAppearance(page, mode, "comfortable");
+      const m = await page.evaluate(() => {
+        const before = window.fileInfoBefore, popup = document.querySelector(".session-workspace-popover"), path = popup.querySelector(".session-workspace-path"), style = getComputedStyle(path), bounds = popup.getBoundingClientRect();
+        return { popup: popup === before.popup, path: path === before.path, text: getSelection().toString(), expected: before.text, size: parseFloat(style.fontSize), line: parseFloat(style.lineHeight), family: style.fontFamily, branch: parseFloat(getComputedStyle(popup.querySelector(".session-workspace-branch")).fontSize), left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom, width: innerWidth, height: innerHeight, reads: window.fileFixture.requests.length - before.reads };
+      });
+      assert.equal(m.popup, true); assert.equal(m.path, true); assert.equal(m.text, m.expected);
+      assert.equal(m.size, meta); assert.equal(m.branch, meta); assert.equal(m.line, meta * 1.5);
+      assert.equal(m.family.includes("ui-serif"), false); assert.equal(m.reads, 0);
+      assert.ok(m.left >= 8 && m.right <= m.width - 8 + 1, JSON.stringify(m));
+      assert.ok(m.top >= 8 && m.bottom <= m.height - 8 + 1, JSON.stringify(m));
+    }
+    await page.keyboard.press("Escape");
+    await popup.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Session directory", exact: true }).evaluate(node => node.blur());
+  }
+  await change(page, { workspace: { ...workspace, available: false } });
+  await page.getByRole("button", { name: "Session directory", exact: true }).focus();
+  const missing = page.getByRole("tooltip").getByRole("status");
+  await missing.waitFor();
+  assert.equal(await missing.evaluate(node => parseFloat(getComputedStyle(node).fontSize)), 15);
+  assert.match(await missing.textContent(), /Session directory is unavailable/);
+  assert.deepEqual(errors, []);
+});
+
+test("P3 文件外壳：工作区菜单三档字号与密度保留五个完整选项、焦点和禁用选择", { skip: !chrome, timeout: 90000 }, async t => {
+  const { page, errors } = await fixture(t, "docs/plain.md");
+  const workspaces = Array.from({ length: 7 }, (_, index) => ({ path: index === 0 ? "/fixture/workspace" : `/fixture/workspace-${index}-with-long-directory-description`, kind: index === 0 ? "main" : "worktree", branch: `feature/shell-${index}`, available: index !== 1 }));
+  await change(page, { workspaces });
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 1000 });
+    const trigger = page.getByRole("button", { name: "Switch directory", exact: true });
+    await trigger.click();
+    const menu = page.getByRole("listbox", { name: "Switch directory", exact: true });
+    await menu.waitFor();
+    await page.keyboard.press("ArrowDown");
+    await page.evaluate(() => { window.fileMenuBefore = { menu: document.querySelector(".file-workspace-menu"), focused: document.activeElement, reads: window.fileFixture.requests.length }; });
+    for (const [mode, ui, meta] of shellModes) for (const density of ["compact", "normal", "comfortable"]) {
+      await shellAppearance(page, mode, density);
+      const m = await page.evaluate(() => {
+        const before = window.fileMenuBefore, menu = document.querySelector(".file-workspace-menu"), button = menu.querySelector('[role="option"]'), description = button.querySelector("small"), style = getComputedStyle(menu), bounds = menu.getBoundingClientRect();
+        const firstFive = [...menu.children].slice(0, 5).reduce((height, row) => height + row.getBoundingClientRect().height, 0) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+        const tab = document.querySelector('.file-panel-tabs [aria-selected="true"]');
+        return { menu: menu === before.menu, focus: document.activeElement === before.focused, focused: document.activeElement.dataset.value, selected: menu.querySelector('[aria-selected="true"]').dataset.value, disabled: menu.querySelectorAll(":disabled").length, choices: window.fileFixture.workspaceChoices.length, reads: window.fileFixture.requests.length - before.reads, ui: parseFloat(getComputedStyle(button).fontSize), meta: parseFloat(getComputedStyle(description).fontSize), family: getComputedStyle(button).fontFamily, firstFive, height: bounds.height, left: bounds.left, right: bounds.right, viewport: innerWidth, tab: parseFloat(getComputedStyle(tab).fontSize), weight: getComputedStyle(tab).fontWeight, tabHeight: tab.getBoundingClientRect().height };
+      });
+      assert.equal(m.menu, true); assert.equal(m.focus, true); assert.equal(m.focused, workspaces[2].path);
+      assert.equal(m.selected, workspaces[0].path); assert.equal(m.disabled, 1); assert.equal(m.choices, 0); assert.equal(m.reads, 0);
+      assert.equal(m.ui, ui); assert.equal(m.meta, meta); assert.equal(m.family.includes("ui-serif"), false);
+      assert.ok(Math.abs(m.height - m.firstFive) < 2, JSON.stringify(m));
+      assert.ok(m.left >= 8 && m.right <= m.viewport - 8 + 1, JSON.stringify(m));
+      assert.equal(m.tab, ui); assert.equal(m.weight, "600"); assert.ok(m.tabHeight >= 40);
+    }
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached" });
+    assert.equal(await trigger.evaluate(node => document.activeElement === node), true);
+  }
+  await page.getByRole("button", { name: "Switch directory", exact: true }).click();
+  await page.getByRole("option").filter({ hasText: "workspace-2-with-long-directory-description" }).click();
+  await page.waitForFunction(path => window.fileFixture.requests.some(request => new URL(request, location.origin).searchParams.get("workspace") === path), workspaces[2].path);
+  assert.deepEqual(await page.evaluate(() => window.fileFixture.workspaceChoices), [workspaces[2].path]);
+  const project = page.getByRole("tab", { name: "Project panel", exact: true });
+  await project.focus(); await page.keyboard.press("ArrowRight");
+  assert.equal(await page.getByRole("tab", { name: "Git panel", exact: true }).getAttribute("aria-selected"), "true");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await project.getAttribute("aria-selected"), "true");
+  assert.deepEqual(errors, []);
+});
+
+test("P3 文件外壳：错误重试、截断与上传通知消费辅助角色且偏好更新不重放请求", { skip: !chrome, timeout: 90000 }, async t => {
+  const { page, errors } = await fixture(t, "docs/plain.md");
+  await page.evaluate(() => window.fileFixture.directory("Fixture directory unavailable"));
+  await page.getByRole("button", { name: "Refresh files", exact: true }).click();
+  const notice = page.locator(".file-tree-pane > .file-panel-notice").filter({ hasText: "Fixture directory unavailable" });
+  await notice.waitFor();
+  await notice.getByRole("button", { name: "Retry", exact: true }).focus();
+  await page.evaluate(() => { window.fileNoticeBefore = { notice: document.querySelector('.file-tree-pane > .file-panel-notice'), focus: document.activeElement, reads: window.fileFixture.requests.length }; });
+  for (const [mode, , , secondary] of shellModes) {
+    await shellAppearance(page, mode, "comfortable");
+    const m = await page.evaluate(() => {
+      const before = window.fileNoticeBefore, notice = document.querySelector('.file-tree-pane > .file-panel-notice'), style = getComputedStyle(notice);
+      return { node: notice === before.notice, focus: document.activeElement === before.focus, reads: window.fileFixture.requests.length - before.reads, size: parseFloat(style.fontSize), line: parseFloat(style.lineHeight), text: notice.textContent };
+    });
+    assert.equal(m.node, true); assert.equal(m.focus, true); assert.equal(m.reads, 0);
+    assert.equal(m.size, secondary); assert.equal(m.line, secondary * 1.5); assert.match(m.text, /Fixture directory unavailable/);
+  }
+  await page.evaluate(() => window.fileFixture.directory("", true));
+  await notice.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByText("Large directories show up to 2,000 entries.", { exact: true }).waitFor();
+  await change(page, { project: { id: "fixture-project", name: "Fixture files", archived: false, shared_chats: false, can_upload: true } });
+  await page.getByLabel("Upload files", { exact: true }).setInputFiles({ name: "fixture.txt", mimeType: "text/plain", buffer: Buffer.from("synthetic file") });
+  const upload = page.locator(".file-upload-status").getByRole("alert");
+  await upload.waitFor();
+  await page.evaluate(() => { window.fileUploadBefore = { notice: document.querySelector('.file-upload-status'), requests: window.fileFixture.requests.length }; });
+  for (const [mode, , , secondary] of shellModes) {
+    await shellAppearance(page, mode);
+    const m = await page.evaluate(() => {
+      const before = window.fileUploadBefore, notice = document.querySelector('.file-upload-status');
+      return { node: notice === before.notice, size: parseFloat(getComputedStyle(notice.querySelector('[role="alert"]')).fontSize), requests: window.fileFixture.requests.length - before.requests };
+    });
+    assert.equal(m.node, true); assert.equal(m.size, secondary); assert.equal(m.requests, 0);
+  }
+  assert.match(await upload.textContent(), /Fixture upload rejected/);
+  await page.locator(".file-upload-status").getByRole("button", { name: "Dismiss", exact: true }).click();
+  assert.equal(await page.locator(".file-upload-status").count(), 0);
+  assert.deepEqual(errors, []);
+});

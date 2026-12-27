@@ -1,22 +1,30 @@
+@import "../domain-presentation.css";
+
 .kanban-reference-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 12px 12px 6px;
+  gap: 6px 6px;
+  row-gap: calc(6px * var(--chat-density-spacing));
+  padding: calc(12px * var(--chat-density-spacing)) 12px
+    calc(6px * var(--chat-density-spacing)) 12px;
 }
 .kanban-reference-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 5px 5px;
+  row-gap: calc(5px * var(--chat-density-spacing));
   max-width: 100%;
   min-width: 0;
   flex: 0 0 auto;
-  padding: 3px 7px;
+  padding: calc(3px * var(--chat-density-spacing)) 7px
+    calc(3px * var(--chat-density-spacing)) 7px;
   border: 1px solid var(--border-strong);
   border-radius: 12px;
   background: transparent;
-  font-size: 12px;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
   color: var(--muted);
 }
 .kanban-reference-chip > span {
@@ -32,7 +40,8 @@
   display: flex;
   flex-shrink: 0;
   border: 0;
-  padding: 2px;
+  padding: calc(2px * var(--chat-density-spacing)) 2px
+    calc(2px * var(--chat-density-spacing)) 2px;
   background: transparent;
   color: inherit;
 }

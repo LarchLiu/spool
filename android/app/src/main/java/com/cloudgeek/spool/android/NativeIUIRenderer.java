@@ -44,6 +44,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             "NumberInput", "Textarea", "Input", "Table", "BarChart", "LineChart", "PieChart"));
     private final NativeUi ui;
     private final Events events;
+    private final NativeIUIPresentation presentation;
     private final LinkedHashMap<String, Node> nodes = new LinkedHashMap<>();
     private final java.util.IdentityHashMap<View, Integer> flexBases = new java.util.IdentityHashMap<>();
     private final Set<Long> rejected = new HashSet<>(), dropped = new HashSet<>();
@@ -55,6 +56,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
     NativeIUIRenderer(NativeUi ui, Events events) {
         super(ui.context); this.ui = ui; this.events = events;
         setOrientation(VERTICAL); setClipToPadding(true); setClipChildren(true);
+        presentation = new NativeIUIPresentation(ui, this);
     }
 
     /** 只有新树通过校验并完成绑定才返回 true，通知与错误由 CodeBlock 单独处理。 */
@@ -78,6 +80,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             Object tree = response.opt("tree");
             validate(tree);
             parked = false;
+            presentation.resume();
             stateVersion = version;
             HashSet<String> live = new HashSet<>();
             View root = update(tree, "root", live);
@@ -116,6 +119,8 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
     boolean park() {
         if (closed || parked || !isEnabled() || hasFocus() || remainingViews(this, MAX_PARKED_VIEWS) < 0) return false;
         parked = true;
+        presentation.suspend();
+        for (Node node : nodes.values()) node.presentationBinding.suspend();
         cancelPendingInputEvents(); setPressed(false);
         epoch = ackSeq = 0; stateVersion = -1; rejected.clear(); dropped.clear();
         for (Iterator<Node> it = nodes.values().iterator(); it.hasNext();) {
@@ -154,6 +159,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
     @Override public void close() {
         if (closed) return; closed = true;
         for (Node node : nodes.values()) node.close();
+        presentation.close();
         nodes.clear(); rejected.clear(); dropped.clear(); removeAllViews();
     }
 
@@ -180,6 +186,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             }
             attach(node.body, views, gap(node.props));
         }
+        node.presentationBinding.resume();
         return node.view;
     }
 
@@ -187,7 +194,14 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         return Arrays.asList("Button", "Slider", "Select", "RadioGroup", "Checkbox", "Switch", "CheckboxGroup",
                 "Segmented", "NumberInput", "Textarea", "Input").contains(type);
     }
-    private int gap(JSONObject props) { return ui.dp(props.optString("gap").equals("sm") ? 8 : props.optString("gap").equals("lg") ? 18 : 12); }
+    private float gapDp(JSONObject props) { return props.optString("gap").equals("sm") ? 8 : props.optString("gap").equals("lg") ? 18 : 12; }
+    private int gap(JSONObject props) { return ui.dp(gapDp(props)); }
+    private static String textRole(String variant) {
+        switch (variant) {
+            case "heading": return "text.heading.md"; case "subheading": return "text.heading.sm";
+            case "muted": return "text.secondary"; case "code": return "text.code"; default: return "text.body";
+        }
+    }
     private void attach(ViewGroup parent, List<View> children, int gap) {
         for (int i = parent.getChildCount() - 1; i >= 0; i--) if (!children.contains(parent.getChildAt(i))) parent.removeViewAt(i);
         for (int i = 0; i < children.size(); i++) {
@@ -210,16 +224,10 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         if (!android.text.TextUtils.equals(view.getText(), text)) view.setText(text);
     }
 
-    /** IUI 的小数字号和完整行框独立于普通聊天控件。 */
-    private TextView styledText(float size, int color, int weight, float lineHeight) {
-        TextView view = ui.text("", (int) size, color);
-        typography(view, size, color, weight, lineHeight);
+    private TextView styledText(String role) {
+        TextView view = ui.text("", 0, ui.text);
+        presentation.text(view, role, presentation.snapshot());
         return view;
-    }
-    private void typography(TextView view, float size, int color, int weight, float lineHeight) {
-        ui.typography(view, (int) size, color, weight);
-        view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, size);
-        ui.cssLineHeight(view, lineHeight);
     }
     private void keyboardFocus(View view) {
         // 非编辑控件沿用 Android 按钮语义：触摸不抢焦点，键盘导航仍可聚焦。
@@ -240,6 +248,11 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         TextView heading, subtitle, value, delta;
         LinearLayout cardHeader;
         android.widget.ImageView toneIcon;
+        final NativeIUIPresentation.Binding presentationBinding;
+        final ArrayList<TextView> cells = new ArrayList<>();
+        final Set<TextView> tableHeaders = new HashSet<>();
+        final Set<TextView> tableEmpty = new HashSet<>();
+        final ArrayList<View> tableDividers = new ArrayList<>();
         Node(String key, String type) {
             this.key = key; this.type = type;
             if (type.equals("Row")) { body = new Flow(); view = body; }
@@ -255,14 +268,14 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 LayoutParams iconParams = new LayoutParams(ui.dp(26), ui.dp(26)); iconParams.topMargin = ui.dp(1); iconParams.setMarginEnd(ui.dp(10));
                 cardHeader.addView(toneIcon, iconParams);
                 LinearLayout titles = ui.column();
-                heading = styledText(14.5f, ui.text, 600, 1.35f); subtitle = styledText(12.5f, muted(), 400, 1.5f);
+                heading = styledText("text.heading.sm"); subtitle = styledText("text.secondary");
                 titles.addView(heading); LayoutParams caption = new LayoutParams(-1, -2); caption.topMargin = ui.dp(2); titles.addView(subtitle, caption);
                 cardHeader.addView(titles, new LayoutParams(0, -2, 1)); card.addView(cardHeader);
                 body = ui.column(); card.addView(body, new LayoutParams(-1, -2));
             } else if (type.equals("Stat")) {
                 LinearLayout stat = ui.column(); view = stat; stat.setPadding(ui.dp(15), ui.dp(11), ui.dp(15), ui.dp(11));
                 stat.setMinimumWidth(ui.dp(112)); stat.setBackground(ui.shape(translucent(ui.surface, .75f), 10, ui.line));
-                heading = styledText(12, muted(), 400, 1.5f); value = styledText(19, ui.text, 650, 1.25f); delta = styledText(11.5f, muted(), 400, 1.5f);
+                heading = styledText("text.secondary"); value = styledText("text.title"); delta = styledText("text.meta");
                 stat.addView(heading); LayoutParams number = new LayoutParams(-1, -2); number.topMargin = ui.dp(2); stat.addView(value, number);
                 LayoutParams change = new LayoutParams(-1, -2); change.topMargin = ui.dp(2); stat.addView(delta, change);
                 for (TextView text : new TextView[] {heading, value, delta}) text.setFontFeatureSettings("tnum");
@@ -270,12 +283,13 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 HorizontalScrollView table = new HorizontalScrollView(ui.context); table.setFillViewport(true); view = table;
                 table.setBackground(ui.shape(ui.surface, 10, ui.line)); table.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
                 table.setClipToOutline(true); table.setFocusable(true); table.setContentDescription(ui.t("Table"));
-            } else if (type.endsWith("Chart")) { view = new NativeIUICharts(ui, type); }
+            } else if (type.endsWith("Chart")) { view = new NativeIUICharts(ui, type, presentation); }
             else if (isControl(type)) { view = ui.column(); }
-            else { view = styledText(13.5f, ui.text, 400, 1.5f); }
+            else { view = styledText("text.body"); }
             view.setTag(key);
             if (type.equals("Card") || type.equals("Stat") || isControl(type) && !type.equals("Button"))
                 flexBases.put(view, ui.dp(type.equals("Card") ? 200 : type.equals("Stat") ? 130 : 160));
+            presentationBinding = presentation.bind(view, this::present);
         }
         void bind(String childText) {
             switch (type) {
@@ -298,7 +312,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                     if (props.optString("tone").equals(style)) break;
                     style = props.optString("tone");
                     int tone = tone(style);
-                    view.setBackground(new CardBackground(tone == ui.text ? 0 : tone));
+                    view.setBackground(new CardBackground(tone == ui.text ? 0 : tone, presentation.snapshot()));
                     heading.setTextColor(tone == ui.text ? ui.text : blend(tone, ui.text, .72f));
                     String icon = style.equals("info") ? "info" : style.equals("success") ? "circle-check"
                             : style.equals("warning") ? "triangle-alert" : style.equals("danger") ? "circle-alert" : null;
@@ -317,9 +331,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                     String variant = props.optString("variant");
                     if (variant.equals(style)) break;
                     style = variant;
-                    typography(copy, variant.equals("heading") ? 16 : variant.equals("subheading") ? 14
-                                    : variant.equals("muted") || variant.equals("code") ? 12.5f : 13.5f,
-                            variant.equals("muted") ? muted() : ui.text, variant.equals("heading") || variant.equals("subheading") ? 600 : 400, 1.5f);
+                    presentation.text(copy, textRole(variant), presentation.snapshot());
                     if (variant.equals("code")) { copy.setTypeface(Typeface.MONOSPACE); copy.setBackground(ui.shape(translucent(ui.line, .45f), 5, 0)); copy.setPadding(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2)); }
                     else { copy.setBackground(null); copy.setPadding(0, 0, 0, 0); }
                     copy.setTextIsSelectable(true); ViewCompat.setAccessibilityHeading(copy, variant.equals("heading") || variant.equals("subheading")); break;
@@ -329,18 +341,84 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                     style = props.optString("tone");
                     int ink = style.equals("success") ? ui.dark ? 0xff86efac : 0xff0f5b28
                             : style.equals("warning") ? ui.dark ? 0xfffde68a : 0xff7c350b : tone(style);
-                    typography(badge, 11.5f, ink, 500, 1.4f);
+                    presentation.text(badge, "text.meta", presentation.snapshot(), -1, ink);
                     boolean colored = style.equals("info") || style.equals("success") || style.equals("warning") || style.equals("danger");
                     int badgeTone = tone(style);
                     badge.setPadding(ui.dp(9), ui.dp(3), ui.dp(9), ui.dp(3));
                     badge.setBackground(ui.shape(translucent(colored ? badgeTone : ui.line, style.equals("warning") ? .14f : colored ? .12f : .30f),
                             99, colored ? translucent(badgeTone, style.equals("warning") || style.equals("danger") ? .40f : .35f) : ui.line)); break;
-                case "Table": bindTable((HorizontalScrollView) view, props); break;
+                case "Table": cells.clear(); tableHeaders.clear(); tableEmpty.clear(); tableDividers.clear(); bindTable(this, (HorizontalScrollView) view, props); break;
                 case "BarChart": case "LineChart": case "PieChart": ((NativeIUICharts) view).bind(props); break;
                 default: break;
             }
         }
-        void close() { flexBases.remove(view); if (view instanceof NativeIUICharts) ((NativeIUICharts) view).close(); }
+        void present(NativeAppearanceSnapshot next) {
+            if (props == null) return;
+            WebPalette palette = new WebPalette(next.dark);
+            if (body != null && !(this instanceof Control)) {
+                int horizontal = gap(props), vertical = presentation.spacing(gapDp(props), next);
+                if (body instanceof Flow) {
+                    Flow flow = (Flow) body;
+                    if (flow.gap != horizontal || flow.verticalGap != vertical) { flow.gap = horizontal; flow.verticalGap = vertical; flow.requestLayout(); }
+                } else for (int i = 0; i < body.getChildCount(); i++)
+                    presentation.margin(body.getChildAt(i), i == 0 ? 0 : gapDp(props), 0, next);
+            }
+            switch (type) {
+                case "Card":
+                    presentation.padding(view, 15, 15, next);
+                    presentation.text(heading, "text.heading.sm", next, -1,
+                            tone(props.optString("tone"), next) == palette.text ? palette.text : blend(tone(props.optString("tone"), next), palette.text, .72f));
+                    presentation.text(subtitle, "text.secondary", next);
+                    presentation.margin(subtitle, 2, 0, next);
+                    presentation.margin(body, cardHeader.getVisibility() == GONE ? 0 : 10, 0, next);
+                    int accent = tone(props.optString("tone"), next);
+                    view.setBackground(new CardBackground(accent == palette.text ? 0 : accent, next));
+                    toneIcon.setImageTintList(ColorStateList.valueOf(accent));
+                    toneIcon.setBackground(ui.shape(translucent(accent, .13f), presentation.corner(8, next), 0));
+                    if (Build.VERSION.SDK_INT >= 28) { view.setOutlineAmbientShadowColor(palette.shadow); view.setOutlineSpotShadowColor(palette.shadow); }
+                    break;
+                case "Stat":
+                    presentation.padding(view, 11, 11, next);
+                    view.setBackground(ui.shape(translucent(palette.surface, .75f), presentation.corner(10, next), next.moreContrast ? palette.text : palette.line));
+                    presentation.text(heading, "text.secondary", next);
+                    presentation.text(value, "text.title", next, -1, tone(props.optString("tone"), next));
+                    presentation.text(delta, "text.meta", next);
+                    presentation.margin(value, 2, 0, next); presentation.margin(delta, 2, 0, next); break;
+                case "Text": case "#text":
+                    String variant = props.optString("variant");
+                    presentation.text((TextView) view, textRole(variant), next);
+                    if (variant.equals("code")) {
+                        view.setBackground(ui.shape(translucent(palette.line, .45f), presentation.corner(5, next), 0));
+                        presentation.padding(view, 2, 2, next);
+                    }
+                    break;
+                case "Badge":
+                    String badgeStyle = props.optString("tone");
+                    int ink = badgeStyle.equals("success") ? next.dark ? 0xff86efac : 0xff0f5b28
+                            : badgeStyle.equals("warning") ? next.dark ? 0xfffde68a : 0xff7c350b : tone(badgeStyle, next);
+                    presentation.text((TextView) view, "text.meta", next, -1, ink);
+                    presentation.padding(view, 3, 3, next);
+                    boolean colored = Arrays.asList("info", "success", "warning", "danger").contains(badgeStyle);
+                    int badgeTone = tone(badgeStyle, next);
+                    view.setBackground(ui.shape(translucent(colored ? badgeTone : palette.line, badgeStyle.equals("warning") ? .14f : colored ? .12f : .30f),
+                            99, next.moreContrast ? ink : colored ? translucent(badgeTone, badgeStyle.equals("warning") || badgeStyle.equals("danger") ? .40f : .35f) : palette.line)); break;
+                case "Table":
+                    view.setBackground(ui.shape(palette.surface, presentation.corner(10, next), next.moreContrast ? palette.text : palette.line));
+                    for (View divider : tableDividers) divider.setBackgroundColor(next.moreContrast ? palette.text : palette.line);
+                    for (TextView cell : cells) {
+                        boolean header = tableHeaders.contains(cell), empty = tableEmpty.contains(cell);
+                        presentation.text(cell, header ? "text.label" : empty ? "text.secondary" : "text.ui", next);
+                        presentation.padding(cell, empty ? 16 : 8, empty ? 16 : 8, next);
+                        cell.setBackgroundColor(header ? blend(palette.line, palette.surface, .22f) : palette.surface);
+                    }
+                    break;
+                default: break;
+            }
+        }
+        void close() {
+            presentationBinding.close(); flexBases.remove(view); cells.clear(); tableHeaders.clear(); tableEmpty.clear(); tableDividers.clear();
+            if (view instanceof NativeIUICharts) ((NativeIUICharts) view).close();
+        }
     }
 
     /** tone 卡片保留 Web 的顶部色条与 72dp 渐变，而不是整卡纯色染色。 */
@@ -349,17 +427,21 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Path clip = new android.graphics.Path();
         private android.graphics.LinearGradient gradient;
-        CardBackground(int accent) {
-            this.accent = accent; setColor(ui.elevated); setCornerRadius(ui.dp(12));
-            setStroke(ui.dp(1), accent == 0 ? ui.line : blend(accent, ui.line, ui.dark ? .40f : .34f));
+        private final WebPalette palette;
+        private final float radius;
+        private final boolean dark;
+        CardBackground(int accent, NativeAppearanceSnapshot next) {
+            this.accent = accent; dark = next.dark; palette = new WebPalette(next.dark); radius = ui.dp(presentation.corner(12, next));
+            setColor(palette.elevated); setCornerRadius(radius);
+            setStroke(ui.dp(1), next.moreContrast ? palette.text : accent == 0 ? palette.line : blend(accent, palette.line, next.dark ? .40f : .34f));
         }
         @Override protected void onBoundsChange(android.graphics.Rect bounds) {
             super.onBoundsChange(bounds); clip.reset();
             float inset = ui.dp(1);
             clip.addRoundRect(new RectF(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset),
-                    ui.dp(11), ui.dp(11), android.graphics.Path.Direction.CW);
+                    Math.max(0, radius - inset), Math.max(0, radius - inset), android.graphics.Path.Direction.CW);
             gradient = new android.graphics.LinearGradient(0, bounds.top, 0, bounds.top + ui.dp(72),
-                    blend(accent, ui.elevated, ui.dark ? .12f : .08f), ui.elevated, android.graphics.Shader.TileMode.CLAMP);
+                    blend(accent, palette.elevated, dark ? .12f : .08f), palette.elevated, android.graphics.Shader.TileMode.CLAMP);
         }
         @Override public void draw(Canvas canvas) {
             super.draw(canvas); if (accent == 0) return;
@@ -395,15 +477,15 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
 
         Control(String key, String type) {
             super(key, type); field = (LinearLayout) view;
-            label = styledText(12.5f, muted(), 500, 1.5f); label.setId(View.generateViewId()); field.addView(label);
-            feedback = styledText(12, tone("danger"), 400, 1.5f); feedback.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+            label = styledText("text.label"); label.setId(View.generateViewId()); field.addView(label);
+            feedback = styledText("text.secondary"); feedback.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
             feedback.setId(View.generateViewId()); feedback.setVisibility(GONE);
             if (type.equals("Button") || type.equals("Select")) {
                 action = ui.button("", false, () -> {
                     if (!allowed() || pendingSeq != 0) return;
                     if (type.equals("Select")) toggleMenu(false); else choose(JSONObject.NULL, new JSONArray());
                 });
-                typography(action, 13, ui.text, type.equals("Select") ? 400 : 500, type.equals("Select") ? 1.4f : 1.5f);
+                presentation.text(action, "text.ui", presentation.snapshot());
                 action.setPadding(ui.dp(type.equals("Select") ? 11 : 13), ui.dp(7), ui.dp(type.equals("Select") ? 11 : 13), ui.dp(7));
                 action.setMinimumHeight(ui.dp(34));
                 if (type.equals("Select")) action.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
@@ -471,7 +553,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 input.setSingleLine(!multiline);
                 input.setImeOptions(multiline ? EditorInfo.IME_FLAG_NO_ENTER_ACTION : EditorInfo.IME_ACTION_DONE);
                 input.setBackground(focusBackground(ui.input, 9, ui.line));
-                if (multiline) { input.setMinimumHeight(ui.dp(64)); input.setGravity(Gravity.TOP | Gravity.START); input.setMaxHeight(ui.dp(320)); input.setVerticalScrollBarEnabled(true); }
+                if (multiline) { input.setMinimumHeight(ui.dp(64)); input.setGravity(Gravity.TOP | Gravity.START); input.boundHeight(ui.dp(320)); input.setVerticalScrollBarEnabled(true); }
                 LayoutParams inputParams = new LayoutParams(-1, -2); inputParams.topMargin = ui.dp(5); field.addView(input, inputParams);
                 if (type.equals("NumberInput")) {
                     input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -492,7 +574,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                     });
                 }
             } else if (type.equals("Slider")) {
-                reading = styledText(13, ui.text, 600, 1.5f); reading.setFontFeatureSettings("tnum");
+                reading = styledText("text.ui"); reading.setFontFeatureSettings("tnum");
                 field.removeView(label); LinearLayout sliderHeader = ui.row(); sliderHeader.setBaselineAligned(true);
                 sliderHeader.addView(label, new LayoutParams(0, -2, 1));
                 LayoutParams readingParams = new LayoutParams(-2, -2); readingParams.setMarginStart(ui.dp(8)); sliderHeader.addView(reading, readingParams);
@@ -684,7 +766,13 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             ViewGroup group = type.equals("Select") ? menu : choices; group.removeAllViews();
             if (type.equals("Select")) {
                 // 来源由外层 CodeBlock 标题提供；菜单只包含选项，仍留在可信外框的文档流内。
-                optionScroll = new ScrollView(ui.context); optionScroll.setFillViewport(false);
+                optionScroll = new ScrollView(ui.context) {
+                    @Override protected void onMeasure(int width, int height) {
+                        int cap = ui.dp(256);
+                        if (MeasureSpec.getMode(height) != MeasureSpec.UNSPECIFIED) cap = Math.min(cap, MeasureSpec.getSize(height));
+                        super.onMeasure(width, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
+                    }
+                }; optionScroll.setFillViewport(false);
                 LinearLayout list = ui.column(); list.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
                 optionScroll.addView(list); menu.addView(optionScroll, new LayoutParams(-1, -2));
                 group = list;
@@ -762,7 +850,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                         String shown = text(display()); for (Option option : options) if (option.value.equals(shown)) { shown = option.label; break; }
                         updateText(action, shown); action.setContentDescription(controlLabel + (shown.isEmpty() ? "" : " · " + shown));
                         if (!enabled || pendingSeq != 0) { open = false; menu.setVisibility(GONE); }
-                        if (optionScroll != null) optionScroll.getLayoutParams().height = Math.min(ui.dp(256), Math.max(ui.dp(36), options.size() * ui.dp(40)));
+                        // 菜单用真实选项行框测量，只有既有 256dp 可达上限固定。
                     }
                 }
                 if (slider != null) {
@@ -785,7 +873,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                     if ((type.equals("Segmented") || type.equals("Select")) && checked != choice.checked) {
                         choice.setBackground(focusBackground(checked ? type.equals("Select") ? ui.controlHover : blend(ui.primary, ui.surface, .12f) : 0,
                                 type.equals("Select") ? 6 : 4, 0));
-                        if (type.equals("Select")) typography(choice, 13, ui.text, checked ? 500 : 400, 1.4f);
+                        if (type.equals("Select")) presentation.text(choice, "text.ui", presentation.snapshot(), checked ? 500 : 400, null);
                     }
                     choice.checked = checked; choice.busy = pendingSeq != 0; choice.failure = failed ? feedback.getText().toString() : "";
                     if (type.equals("Checkbox") || type.equals("Switch")) updateText(choice, controlLabel);
@@ -796,6 +884,57 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                     choice.invalidate();
                 }
             } finally { localBinding = false; }
+            present(presentation.snapshot());
+        }
+        @Override void present(NativeAppearanceSnapshot next) {
+            if (field == null || label == null || feedback == null || props == null) return;
+            WebPalette palette = new WebPalette(next.dark);
+            presentation.text(label, "text.label", next);
+            presentation.text(feedback, "text.secondary", next, -1, tone("danger", next));
+            presentation.margin(feedback, 5, 0, next);
+            if (input != null) {
+                presentation.text(input, "text.input", next);
+                input.setHintTextColor(presentation.color("muted", next));
+                presentation.padding(input, 7, 7, next); presentation.margin(input, 5, 0, next);
+                input.setBackground(focusBackground(palette.input, 9, next.moreContrast ? palette.text : palette.line));
+            }
+            if (action != null) {
+                boolean primary = type.equals("Button") && props.optString("variant").equals("primary");
+                boolean ghost = type.equals("Button") && props.optString("variant").equals("ghost");
+                presentation.text(action, "text.ui", next, -1, primary ? next.dark ? 0xff080808 : 0xffffffff : palette.text);
+                presentation.padding(action, 7, 7, next); presentation.margin(action, type.equals("Select") ? 5 : 0, 0, next);
+                action.setBackground(focusBackground(primary ? palette.primary : ghost ? 0 : type.equals("Select") ? palette.input : palette.surface,
+                        type.equals("Select") ? 9 : 8, primary ? palette.primary : next.moreContrast ? palette.text : ghost ? 0 : palette.line));
+                if (type.equals("Select")) action.setCompoundDrawableTintList(ColorStateList.valueOf(palette.text));
+            }
+            if (menu != null) {
+                presentation.margin(menu, 7, 0, next);
+                menu.setBackground(ui.shape(palette.elevated, presentation.corner(10, next), next.moreContrast ? palette.text : palette.borderStrong));
+                if (optionScroll != null && optionScroll.getChildCount() > 0) presentation.padding(optionScroll.getChildAt(0), 4, 4, next);
+            }
+            if (slider != null) {
+                presentation.text(reading, "text.ui", next);
+                presentation.margin(slider, 5, 0, next);
+                slider.setProgressTintList(ColorStateList.valueOf(palette.primary)); slider.setThumbTintList(ColorStateList.valueOf(palette.primary));
+                slider.setBackground(focusBackground(0, 6, 0));
+                // SeekBar 进度是静态状态；减少动效不清零、不重发 onChange。
+            }
+            if (choices != null) {
+                presentation.padding(choices, 5, 5, next); presentation.margin(choices, 5, 0, next);
+                choices.setBackground(ui.shape(0, presentation.corner(8, next), next.moreContrast ? palette.text : palette.line));
+                if (choices instanceof Flow) ((Flow) choices).verticalGap = presentation.spacing(4, next);
+            }
+            for (int i = 0; i < optionsViews.size(); i++) {
+                Choice choice = optionsViews.get(i);
+                presentation.text(choice, "text.ui", next, type.equals("Select") && choice.checked ? 500 : 400, palette.text);
+                presentation.padding(choice, 7, 7, next);
+                presentation.margin(choice, i == 0 || type.equals("Segmented") || type.equals("Checkbox") || type.equals("Switch") ? 0 : type.equals("Select") ? 2 : 5, 0, next);
+                choice.setBackground(focusBackground(choice.checked && type.equals("Select") ? palette.controlHover
+                        : choice.checked && type.equals("Segmented") ? blend(palette.primary, palette.surface, .12f) : 0,
+                        type.equals("Select") ? 6 : 4, 0));
+                if (choice.selectionIcon != null) choice.selectionIcon.setTint(palette.text);
+                choice.invalidate();
+            }
         }
         @Override void close() {
             field.removeCallbacks(flush); resetDraft();
@@ -817,7 +956,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         Choice(String kind) {
             super(ui.context); this.kind = kind;
             selectionIcon = kind.equals("Select") ? NativeIcons.drawable(ui.context, "check", ui.text, ui.dp(14)) : null;
-            typography(this, kind.equals("Select") ? 13 : 13.5f, ui.text, 400, kind.equals("Select") ? 1.4f : 1.5f);
+            presentation.text(this, "text.ui", presentation.snapshot());
             setGravity(Gravity.CENTER_VERTICAL | (kind.equals("Segmented") ? Gravity.CENTER_HORIZONTAL : Gravity.START));
             boolean mark = !kind.equals("Segmented") && !kind.equals("Select");
             setPadding(ui.dp(mark ? kind.equals("Switch") ? 46 : 32 : kind.equals("Select") ? 10 : 9), ui.dp(7),
@@ -841,6 +980,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = new WebPalette(next.dark);
             if (kind.equals("Segmented")) return;
             if (kind.equals("Select")) {
                 if (checked) {
@@ -854,10 +994,10 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             float size = ui.dp(toggle ? 19 : 18), stroke = ui.dp(1.5f);
             float width = toggle ? ui.dp(32) : size, radius = radio ? size / 2 : toggle ? ui.dp(10) : ui.dp(4);
             RectF box = new RectF(left + stroke / 2, centerY - size / 2 + stroke / 2, left + width - stroke / 2, centerY + size / 2 - stroke / 2);
-            paint.setColor(checked ? ui.primary : toggle ? blend(muted(), ui.surface, .15f) : ui.surface); paint.setStyle(Paint.Style.FILL);
+            paint.setColor(checked ? palette.primary : toggle ? blend(presentation.color("muted", next), palette.surface, .15f) : palette.surface); paint.setStyle(Paint.Style.FILL);
             canvas.drawRoundRect(box, radius, radius, paint);
-            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(ui.dp(1.5f)); paint.setColor(checked ? ui.primary : muted()); canvas.drawRoundRect(box, radius, radius, paint);
-            paint.setStyle(Paint.Style.FILL); paint.setColor(checked ? ui.dark ? 0xff080808 : 0xffffffff : muted());
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(ui.dp(1.5f)); paint.setColor(checked ? palette.primary : presentation.color("muted", next)); canvas.drawRoundRect(box, radius, radius, paint);
+            paint.setStyle(Paint.Style.FILL); paint.setColor(checked ? next.dark ? 0xff080808 : 0xffffffff : presentation.color("muted", next));
             if (toggle) canvas.drawCircle(checked ? box.right - stroke / 2 - ui.dp(8) : box.left + stroke / 2 + ui.dp(8), centerY, ui.dp(6), paint);
             else if (checked && radio) canvas.drawCircle(box.centerX(), centerY, ui.dp(3), paint);
             else if (checked) {
@@ -870,7 +1010,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
 
     /** Row 和 Segmented 的有界折行，长标签不会把根视图撑出窄屏。 */
     private final class Flow extends ViewGroup {
-        int gap = ui.dp(4); boolean wrap = true; String align = "center";
+        int gap = ui.dp(4), verticalGap = ui.dp(4); boolean wrap = true; String align = "center";
         final ArrayList<RectF> boxes = new ArrayList<>();
         Flow() { super(ui.context); }
         private int basis(View child) {
@@ -884,7 +1024,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 child.measure(MeasureSpec.makeMeasureSpec(basis == 0 ? available : Math.min(available, basis), basis == 0 ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
                 int width = Math.min(available, child.getMeasuredWidth()), height = child.getMeasuredHeight();
-                if (wrap && x > 0 && x + width > available) { y += lineHeight + gap; x = 0; lineHeight = 0; }
+                if (wrap && x > 0 && x + width > available) { y += lineHeight + verticalGap; x = 0; lineHeight = 0; }
                 boxes.add(new RectF(x, y, x + width, y + height)); x += width + gap; lineHeight = Math.max(lineHeight, height);
             }
             if (!wrap && x - gap > available && !boxes.isEmpty()) {
@@ -929,7 +1069,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                         box.bottom = bottom;
                     }
                 }
-                start = end; if (start < boxes.size()) bottom += gap;
+                start = end; if (start < boxes.size()) bottom += verticalGap;
             }
             setMeasuredDimension(resolveSize(MeasureSpec.getSize(widthSpec), widthSpec), resolveSize(bottom + getPaddingTop() + getPaddingBottom(), heightSpec));
         }
@@ -943,7 +1083,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         @Override protected LayoutParams generateDefaultLayoutParams() { return new LayoutParams(-2, -2); }
     }
 
-    private void bindTable(HorizontalScrollView scroll, JSONObject props) {
+    private void bindTable(Node owner, HorizontalScrollView scroll, JSONObject props) {
         JSONArray rawColumns = props.optJSONArray("columns"), rawRows = props.optJSONArray("rows");
         ArrayList<Option> columns = new ArrayList<>(); ArrayList<Boolean> right = new ArrayList<>();
         if (rawColumns != null) for (int i = 0; i < rawColumns.length() && columns.size() < 12; i++) {
@@ -953,25 +1093,25 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         }
         android.widget.TableLayout table = new android.widget.TableLayout(ui.context);
         android.widget.TableRow header = new android.widget.TableRow(ui.context);
-        for (int i = 0; i < columns.size(); i++) { TextView text = tableCell(columns.get(i).label, true, right.get(i)); ViewCompat.setAccessibilityHeading(text, true); header.addView(text); }
-        table.addView(header); table.addView(ui.divider());
+        for (int i = 0; i < columns.size(); i++) { TextView text = tableCell(owner, columns.get(i).label, true, right.get(i)); ViewCompat.setAccessibilityHeading(text, true); header.addView(text); }
+        table.addView(header); View headerRule = ui.divider(); owner.tableDividers.add(headerRule); table.addView(headerRule);
         int rows = rawRows == null ? 0 : Math.min(200, rawRows.length());
         if (rows == 0) {
-            TextView empty = tableCell(props.has("emptyText") ? text(props.opt("emptyText")) : "—", false, false);
-            empty.setGravity(Gravity.CENTER); empty.setTextColor(muted()); empty.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16)); table.addView(empty);
+            TextView empty = tableCell(owner, props.has("emptyText") ? text(props.opt("emptyText")) : "—", false, false);
+            owner.tableEmpty.add(empty); empty.setGravity(Gravity.CENTER); empty.setTextColor(muted()); empty.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16)); table.addView(empty);
         }
         for (int row = 0; row < rows; row++) {
             JSONObject record = rawRows.optJSONObject(row); android.widget.TableRow line = new android.widget.TableRow(ui.context);
             for (int i = 0; i < columns.size(); i++) {
-                TextView cell = tableCell(record == null ? "" : text(record.opt(columns.get(i).value)), false, right.get(i));
+                TextView cell = tableCell(owner, record == null ? "" : text(record.opt(columns.get(i).value)), false, right.get(i));
                 cell.setContentDescription(columns.get(i).label + " · " + cell.getText()); line.addView(cell);
             }
-            table.addView(line); if (row + 1 < rows) table.addView(ui.divider());
+            table.addView(line); if (row + 1 < rows) { View rule = ui.divider(); owner.tableDividers.add(rule); table.addView(rule); }
         }
         scroll.removeAllViews(); scroll.addView(table, new HorizontalScrollView.LayoutParams(-2, -2));
     }
-    private TextView tableCell(String value, boolean header, boolean right) {
-        TextView cell = styledText(header ? 12 : 13, header ? muted() : ui.text, header ? 600 : 400, 1.5f);
+    private TextView tableCell(Node owner, String value, boolean header, boolean right) {
+        TextView cell = styledText(header ? "text.label" : "text.ui"); owner.cells.add(cell); if (header) owner.tableHeaders.add(cell);
         updateText(cell, value);
         cell.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); cell.setMaxLines(1); cell.setHorizontallyScrolling(false);
         cell.setGravity((right ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL);
@@ -1069,18 +1209,21 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             case "NumberInput": return "Interactive number input"; case "Textarea": return "Interactive text area"; default: return "Interactive input";
         }
     }
-    private int muted() { return ui.dark ? 0xffa6aaa2 : 0xff62665e; }
-    private int tone(String tone) {
+    private int muted() { return presentation.color("muted", presentation.snapshot()); }
+    private int tone(String tone) { return tone(tone, presentation.snapshot()); }
+    private int tone(String tone, NativeAppearanceSnapshot next) {
         switch (tone) {
-            case "info": return ui.dark ? 0xff60a5fa : 0xff1d4ed8; case "success": return ui.dark ? 0xff4ade80 : 0xff11652d;
-            case "warning": return ui.dark ? 0xfffbbf24 : 0xff92400e; case "danger": return ui.dark ? 0xfffda4af : 0xffb91c1c; default: return ui.text;
+            case "info": return next.dark ? 0xff60a5fa : 0xff1d4ed8; case "success": return next.dark ? 0xff4ade80 : 0xff11652d;
+            case "warning": return next.dark ? 0xfffbbf24 : 0xff92400e; case "danger": return next.dark ? 0xfffda4af : 0xffb91c1c; default: return new WebPalette(next.dark).text;
         }
     }
-    private StateListDrawable focusBackground(int fill, int radius, int border) {
+    private StateListDrawable focusBackground(int fill, float normalRadius, int border) {
+        NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = new WebPalette(next.dark);
+        float radius = presentation.corner(normalRadius, next);
         StateListDrawable drawable = new StateListDrawable();
-        drawable.addState(new int[] {android.R.attr.state_focused}, ui.shape(fill, radius, ui.primary));
-        drawable.addState(new int[] {android.R.attr.state_pressed}, ui.shape(blend(ui.primary, fill == 0 ? ui.surface : fill, .08f), radius, border));
-        drawable.addState(new int[] {android.R.attr.state_hovered}, ui.shape(blend(ui.primary, fill == 0 ? ui.surface : fill, .06f), radius, border));
+        drawable.addState(new int[] {android.R.attr.state_focused}, ui.shape(fill, radius, palette.primary));
+        drawable.addState(new int[] {android.R.attr.state_pressed}, ui.shape(blend(palette.primary, fill == 0 ? palette.surface : fill, .08f), radius, border));
+        drawable.addState(new int[] {android.R.attr.state_hovered}, ui.shape(blend(palette.primary, fill == 0 ? palette.surface : fill, .06f), radius, border));
         drawable.addState(new int[0], ui.shape(fill, radius, border)); return drawable;
     }
     private static int blend(int foreground, int background, float proportion) {

@@ -1,16 +1,21 @@
+@import "../domain-presentation.css";
+
 .tf-modal :where(button:not(.custom-select-trigger):not(.segmented-tab)),
 .tf-board :where(button:not(.custom-select-trigger):not(.segmented-tab)) {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 6px 6px;
+  row-gap: calc(6px * var(--chat-density-spacing));
   min-height: 32px;
-  padding: 6px 11px;
+  padding: calc(6px * var(--chat-density-spacing)) 11px
+    calc(6px * var(--chat-density-spacing)) 11px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: calc(6px * var(--chat-corner-scale));
   background: var(--elevated);
   color: inherit;
-  font: inherit;
-  font-size: 12px;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
   cursor: pointer;
 }
 .tf-modal button:hover:not(:disabled):where(:not(.segmented-tab)),
@@ -34,7 +39,8 @@
 .tf-toolbar {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 9px 9px;
+  row-gap: calc(9px * var(--chat-density-spacing));
   flex-wrap: wrap;
 }
 .tf-toolbar h2,
@@ -42,7 +48,8 @@
   margin-right: auto;
 }
 .tf-toolbar .icon {
-  padding: 6px;
+  padding: calc(6px * var(--chat-density-spacing)) 6px
+    calc(6px * var(--chat-density-spacing)) 6px;
   border-color: transparent;
 }
 :is(.tf-modal, .tf-board)
@@ -51,8 +58,9 @@
   color: inherit;
   background: var(--input);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 6px 10px;
+  border-radius: calc(6px * var(--chat-corner-scale));
+  padding: calc(6px * var(--chat-density-spacing)) 10px
+    calc(6px * var(--chat-density-spacing)) 10px;
   min-height: 32px;
   min-width: 0;
   max-width: 100%;
@@ -61,18 +69,23 @@
 .tf-board label {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  font-size: 12px;
-  margin-bottom: 14px;
+  gap: calc(7px * var(--chat-density-spacing)) 7px;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
+  margin-bottom: calc(14px * var(--chat-density-spacing));
 }
 .tf-modal label:has(input[type="checkbox"]) {
   flex-direction: row;
   align-items: center;
 }
 .tf-status {
-  font-size: 10px;
-  padding: 3px 6px;
-  border-radius: 5px;
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
+  padding: calc(3px * var(--chat-density-spacing)) 6px
+    calc(3px * var(--chat-density-spacing)) 6px;
+  border-radius: calc(5px * var(--chat-corner-scale));
   background: light-dark(#edf1f7, #2c3542);
   color: light-dark(#4f6e9b, #9eb9de);
 }
@@ -87,7 +100,8 @@
 }
 .tf-error {
   color: var(--error-text);
-  padding: 10px 15px;
+  padding: calc(10px * var(--chat-density-spacing)) 15px
+    calc(10px * var(--chat-density-spacing)) 15px;
   white-space: pre-wrap;
 }
 .tf-modal-backdrop {
@@ -98,14 +112,16 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 20px;
+  padding: calc(20px * var(--chat-density-spacing)) 20px
+    calc(20px * var(--chat-density-spacing)) 20px;
 }
 .tf-modal {
   background: var(--surface);
   color: var(--text);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--chat-corner-scale));
   border: 1px solid var(--line);
-  padding: 24px;
+  padding: calc(24px * var(--chat-density-spacing)) 24px
+    calc(24px * var(--chat-density-spacing)) 24px;
   max-width: 660px;
   width: 100%;
   max-height: 90dvh;
@@ -117,24 +133,28 @@
   resize: vertical;
 }
 .tf-modal > .tf-toolbar {
-  margin-bottom: 20px;
+  margin-bottom: calc(20px * var(--chat-density-spacing));
 }
 .tf-modal > .tf-toolbar:first-child {
-  margin-bottom: 16px;
+  margin-bottom: calc(16px * var(--chat-density-spacing));
 }
 .tf-modal > .tf-toolbar > h2 {
   margin-block: 0;
 }
 .tf-modal h2 {
-  font-size: 18px;
+  font: var(--text-heading-md-font-weight) var(--text-heading-md-font-size) /
+    var(--text-heading-md-line-height) var(--text-heading-md-font-family);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 
 @media (max-width: 900px) {
   .tf-modal-backdrop {
-    padding: 8px;
+    padding: calc(8px * var(--chat-density-spacing)) 8px
+      calc(8px * var(--chat-density-spacing)) 8px;
   }
   .tf-modal {
     max-height: 96dvh;
-    padding: 17px;
+    padding: calc(17px * var(--chat-density-spacing)) 17px
+      calc(17px * var(--chat-density-spacing)) 17px;
   }
 }

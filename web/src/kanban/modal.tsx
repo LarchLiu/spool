@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { useDomainPresentationScroll } from "../domain-presentation";
 export function BoardModal({
   children,
   onClose,
@@ -9,6 +10,7 @@ export function BoardModal({
   const root = useRef<HTMLDivElement>(null),
     close = useRef(onClose);
   close.current = onClose;
+  useDomainPresentationScroll(root, ".tf-modal", "board-modal");
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const focusable = () =>

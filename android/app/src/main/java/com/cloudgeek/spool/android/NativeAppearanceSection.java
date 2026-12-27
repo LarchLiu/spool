@@ -14,7 +14,7 @@ final class NativeAppearanceSection extends LinearLayout {
         super(ui.context);
         setOrientation(VERTICAL);
         addView(legend(ui, ui.t("Theme")));
-        addView(ui.space(10));
+        addView(NativeDomainPresentation.gap(ui, 10));
         themes = ui.row();
         themes.setBaselineAligned(false);
         String[] values = {"light", "dark", "system"};
@@ -28,9 +28,9 @@ final class NativeAppearanceSection extends LinearLayout {
                     () -> change.accept(value, selectedLanguage)), params);
         }
         addView(themes);
-        addView(ui.space(22));
+        addView(NativeDomainPresentation.gap(ui, 22));
         addView(legend(ui, ui.t("Language")));
-        addView(ui.space(10));
+        addView(NativeDomainPresentation.gap(ui, 10));
         language = new NativeSelect(ui, ui.t("Language"), selectedLanguage,
                 new String[] {"system", "zh-CN", "en", "ja"},
                 new String[] {ui.t("Follow system"), "简体中文", "English", "日本語"},
@@ -39,9 +39,10 @@ final class NativeAppearanceSection extends LinearLayout {
     }
 
     private TextView legend(NativeUi ui, String title) {
-        TextView text = ui.text(title, 12, ui.text);
-        ui.typography(text, 12, ui.text, 500);
-        ui.fixedLineHeight(text, 1.2f);
+        TextView text = NativeDomainPresentation.label(ui, title, "text.label", 12, ui.text);
+        if (NativeDomainPresentation.find(ui) == null) {
+            ui.typography(text, 12, ui.text, 500); ui.fixedLineHeight(text, 1.2f);
+        }
         return text;
     }
 

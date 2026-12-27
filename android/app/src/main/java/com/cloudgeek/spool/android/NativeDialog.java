@@ -18,11 +18,14 @@ class NativeDialog extends Dialog {
     final NativeModalFrame modal;
     private final NativeUi.IconButton close;
     private boolean locked;
+    final NativeDomainPresentation presentation;
 
-    NativeDialog(NativeUi ui, String title, String closeLabel) {
-        super(ui.context);
-        this.ui = ui;
+    NativeDialog(NativeUi parent, String title, String closeLabel) {
+        super(parent.context);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        presentation = NativeDomainPresentation.find(parent) == null ? null : new NativeDomainPresentation(parent, getWindow().getDecorView());
+        NativeUi ui = presentation == null ? parent : presentation.ui;
+        this.ui = ui;
         int width = ui.context.getResources().getDisplayMetrics().widthPixels;
         padding = width <= ui.dp(400) ? 20 : 24;
         LinearLayout shell = new LinearLayout(ui.context) {
@@ -37,18 +40,22 @@ class NativeDialog extends Dialog {
         shell.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
         LinearLayout heading = ui.row();
         heading.setPadding(ui.dp(padding), ui.dp(padding), ui.dp(padding), ui.dp(padding));
-        heading.addView(ui.bold(title, 18), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView headingTitle = ui.bold(title, 18); NativeDomainPresentation.bindText(ui, headingTitle, "text.heading.md");
+        heading.addView(headingTitle, new LinearLayout.LayoutParams(0, -2, 1));
         close = ui.icon("close", 19, closeLabel, this::dismiss);
+        NativeDomainPresentation.bindIcon(ui, close);
         LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32));
         closeParams.setMarginStart(ui.dp(12));
         heading.addView(close, closeParams);
         shell.addView(heading);
         body = ui.padded(padding, 0);
-        scroll = new ScrollView(ui.context);
+        scroll = NativeDomainPresentation.scroll(ui);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(body);
         shell.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
         error = ui.text("", 12, ui.error);
+        NativeDomainPresentation.bindText(ui, error, "text.secondary");
+        if (presentation != null) presentation.textColor(error, "error");
         error.setVisibility(View.GONE);
         error.setPadding(ui.dp(padding), ui.dp(12), ui.dp(padding), ui.dp(12));
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -58,6 +65,9 @@ class NativeDialog extends Dialog {
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         actions.setPadding(ui.dp(padding), ui.dp(16), ui.dp(padding), ui.dp(16));
         shell.addView(actions);
+        NativeDomainPresentation.bindPadding(ui, heading, padding, padding);
+        NativeDomainPresentation.bindPadding(ui, actions, 16, 16);
+        NativeDomainPresentation.bindPadding(ui, error, 12, 12);
         modal = new NativeModalFrame(ui, NativeModalFrame.Profile.AVATAR, shell, () -> { if (!locked) cancel(); });
         setContentView(modal);
         NativeModalFrame.prepare(this, ui, modal.profile);
@@ -72,6 +82,10 @@ class NativeDialog extends Dialog {
         ui.dismissMenus();
         super.show();
         NativeModalFrame.shown(this, close);
+    }
+
+    @Override public void dismiss() {
+        super.dismiss(); if (presentation != null) presentation.close();
     }
 
     void lock(boolean locked) {

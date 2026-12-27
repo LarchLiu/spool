@@ -51,7 +51,12 @@
 }
 :is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
-  :is(p, ul, ol, blockquote):not(.markdown-code-block *, .markdown-table *) {
+  :is(p, ul, ol, blockquote):not(
+    .markdown-code-block *,
+    .markdown-table *,
+    .iui-root *,
+    .iui-block-panel *
+  ) {
   font-family: var(--chat-reading-font);
   font-size: var(--text-body-font-size);
   line-height: var(--chat-reading-line-height);
@@ -59,9 +64,12 @@
 }
 :is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
-  :is(p, ul, ol, blockquote):not(.markdown-code-block *, .markdown-table *):not(
-    :has(.markdown-code-block, .markdown-table)
-  ) {
+  :is(p, ul, ol, blockquote):not(
+    .markdown-code-block *,
+    .markdown-table *,
+    .iui-root *,
+    .iui-block-panel *
+  ):not(:has(.markdown-code-block, .markdown-table)) {
   /* 上限按正文字号而非嵌套 em 累乘；含宽内容的祖先不能将其收窄。 */
   max-width: min(100%, var(--chat-reading-width));
   box-sizing: border-box;
@@ -81,17 +89,32 @@
 }
 :is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
-  p:not(li > p, .markdown-code-block *, .markdown-table *) {
+  p:not(
+    li > p,
+    .markdown-code-block *,
+    .markdown-table *,
+    .iui-root *,
+    .iui-block-panel *
+  ) {
   margin-bottom: var(--typography-spacing-paragraph);
 }
 :is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
-  li:not(.markdown-code-block *, .markdown-table *) {
+  li:not(
+    .markdown-code-block *,
+    .markdown-table *,
+    .iui-root *,
+    .iui-block-panel *
+  ) {
   margin-block: var(--typography-spacing-list-item);
 }
 :is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll)
   > .markdown
-  :is(h1, h2, h3, h4, h5, h6):not(.markdown-code-block *) {
+  :is(h1, h2, h3, h4, h5, h6):not(
+    .markdown-code-block *,
+    .iui-root *,
+    .iui-block-panel *
+  ) {
   margin-block: var(--typography-spacing-heading-before)
     var(--typography-spacing-heading-after);
   font-family: var(--chat-heading-font-family);

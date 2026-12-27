@@ -45,6 +45,7 @@ import org.json.JSONObject;
 final class NativeMeetingWindow extends Dialog {
     interface Record { void start(String title, Consumer<Exception> failed); }
     private final NativeUi ui;
+    private final NativeDomainPresentation presentation;
     private final String projectName;
     private final NativeMeetingSpool.Scope scope;
     private final NativeMeetingCapture capture;
@@ -90,6 +91,7 @@ final class NativeMeetingWindow extends Dialog {
     private record DraftSuggestion(String chat, int index, String title, String description) {}
     private final Set<DraftSuggestion> savedDrafts = new HashSet<>();
     private Dialog child;
+    private NativeDomainPresentation childPresentation;
     private NativeDialog titleEditor, dialogueNamesEditor;
     private boolean inBackground, loadedArchive, openInitialArchive = true;
     private String selected = "", localToken = "", tab = "transcript", filter = "", speaker = "";
@@ -121,15 +123,17 @@ final class NativeMeetingWindow extends Dialog {
                         Supplier<NativeMeetingNetwork.Login> login, Executor io, Record record, Consumer<String> openChat, String initialID) {
         this(ui, scope, capture, name, login, io, record, openChat, initialID, NativeMeetingNetwork::new);
     }
-    NativeMeetingWindow(NativeUi ui, NativeMeetingSpool.Scope scope, NativeMeetingCapture capture, String name,
+    NativeMeetingWindow(NativeUi parent, NativeMeetingSpool.Scope scope, NativeMeetingCapture capture, String name,
                         Supplier<NativeMeetingNetwork.Login> login, Executor io, Record record, Consumer<String> openChat,
                         String initialID, NativeMeetingApi.Open openAPI) {
-        super(ui.context);
+        super(parent.context);
+        viewport = new FrameLayout(parent.context);
+        presentation = new NativeDomainPresentation(parent, viewport);
+        NativeUi ui = presentation.ui;
         this.ui = ui; this.projectName = name; this.scope = scope; this.capture = capture;
         this.login = login; this.io = io; this.record = record; this.openChat = openChat; this.openAPI = openAPI;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout root = ui.column(); root.setBackgroundColor(ui.surface);
-        viewport = new FrameLayout(ui.context);
+        LinearLayout root = ui.column(); presentation.surface(root, "surface", 0, false);
         viewport.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
@@ -137,35 +141,40 @@ final class NativeMeetingWindow extends Dialog {
             } else view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        archiveButton = ui.icon("menu", 17, ui.t("meetings.archive"), this::toggleArchive);
+        archiveButton = presentation.icon("menu", 17, ui.t("meetings.archive"), this::toggleArchive);
         archiveButton.setTooltipText(ui.t("meetings.archive"));
         NativeProjectPluginToolbar header = new NativeProjectPluginToolbar(ui,
                 archiveButton, "audio_lines", ui.t("meetings.title"), name);
         String recordLabel = ui.t("meetings.record");
-        start = ui.button(recordLabel, false, this::promptRecording);
+        start = presentation.button(recordLabel, false, this::promptRecording);
         start.setContentDescription(recordLabel);
         start.setTooltipText(recordLabel);
         start.setTextColor(ui.notificationFailed);
         start.setBackground(ui.states(ui.elevated, 8, ui.borderStrong, ui.controlActive, ui.elevated));
         ui.setButtonIcon(start, "mic", 15, false);
-        LinearLayout.LayoutParams recordBounds = new LinearLayout.LayoutParams(-2, ui.dp(34));
+        LinearLayout.LayoutParams recordBounds = new LinearLayout.LayoutParams(-2, -2);
         recordBounds.setMarginEnd(ui.dp(4));
-        start.setPadding(ui.dp(10), 0, ui.dp(10), 0);
+        start.setMinimumHeight(ui.dp(34));
+        start.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        presentation.padding(start, 4, 4);
+        presentation.padding(start, 4, 4);
+        presentation.textColor(start, "error");
         header.addView(start, recordBounds);
-        inspectorButton = ui.icon("files", 17, ui.t("meetings.details"), this::toggleInspector);
+        inspectorButton = presentation.icon("files", 17, ui.t("meetings.details"), this::toggleInspector);
         inspectorButton.setTooltipText(ui.t("meetings.details"));
         header.addView(inspectorButton);
-        header.addView(ui.icon("close", 17, ui.t("Close"), this::dismiss));
-        root.addView(header, new LinearLayout.LayoutParams(-1, ui.dp(56))); root.addView(ui.divider());
+        header.addView(presentation.icon("close", 17, ui.t("Close"), this::dismiss));
+        header.setMinimumHeight(ui.dp(56));
+        root.addView(header, new LinearLayout.LayoutParams(-1, -2)); root.addView(ui.divider());
         content = new FrameLayout(ui.context);
         detailLayout = ui.row();
         mainContent = ui.column();
         detailLayout.addView(mainContent, new LinearLayout.LayoutParams(0, -1, 1));
         content.addView(detailLayout, new FrameLayout.LayoutParams(-1, -1));
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
-        inspectorScroll = new ScrollView(ui.context);
+        inspectorScroll = NativeDomainPresentation.scroll(ui);
         inspectorScroll.setFillViewport(true);
-        inspectorBody = ui.padded(16, 12);
+        inspectorBody = ui.padded(16, 12); presentation.padding(inspectorBody, 12, 12);
         inspectorScroll.addView(inspectorBody);
         content.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (right - left == oldRight - oldLeft) return;
@@ -174,14 +183,16 @@ final class NativeMeetingWindow extends Dialog {
             positionRecordingControls();
         });
         remoteNotice = new LoadNotice(mainContent); notice = addNotice(mainContent);
-        scroll = new ScrollView(ui.context); scroll.setFillViewport(true);
+        scroll = NativeDomainPresentation.scroll(ui); scroll.setFillViewport(true);
         body = ui.column(); body.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(20));
+        presentation.padding(body, 8, 20);
         body.setFocusableInTouchMode(true);
         body.setDescendantFocusability(LinearLayout.FOCUS_BEFORE_DESCENDANTS);
         scroll.addView(body); mainContent.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         controlDivider = ui.divider(); mainContent.addView(controlDivider);
         controls = ui.row(); controls.setGravity(Gravity.CENTER);
-        controls.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); mainContent.addView(controls);
+        controls.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
+        presentation.padding(controls, 8, 8); mainContent.addView(controls);
         viewport.addView(root, new FrameLayout.LayoutParams(-1, -1));
         setContentView(viewport); setCanceledOnTouchOutside(false);
         Window window = getWindow();
@@ -194,16 +205,18 @@ final class NativeMeetingWindow extends Dialog {
         if (live != null) { localToken = live.token(); selected = live.id(); } else selected = initialID;
     }
     private TextView addNotice(LinearLayout parent) {
-        TextView view = ui.text("", 13, ui.muted); view.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8));
+        TextView view = presentation.label("", "text.secondary"); view.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8));
+        presentation.padding(view, 8, 8);
         view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); parent.addView(view);
         return view;
     }
     private final class LoadNotice {
         private final LinearLayout row = ui.row();
-        private final TextView message = ui.text("", 13, ui.muted);
+        private final TextView message = presentation.label("", "text.secondary");
         private final Button retry = button(ui.t("Retry"), "", NativeMeetingWindow.this::load);
         LoadNotice(LinearLayout parent) {
             row.setPadding(ui.dp(16), ui.dp(8), ui.dp(12), ui.dp(8));
+        presentation.padding(row, 8, 8);
             message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             row.addView(message, new LinearLayout.LayoutParams(0, -2, 1));
             row.addView(retry);
@@ -269,7 +282,7 @@ final class NativeMeetingWindow extends Dialog {
         archiveDrawer = new NativeDrawer(ui, false, this::closeArchive);
         archiveDrawer.addHeading(ui, ui.t("meetings.archive"), "Close sidebar", this::closeArchive);
         archiveNotice = new LoadNotice(archiveDrawer.sheet);
-        ScrollView list = new ScrollView(ui.context);
+        ScrollView list = NativeDomainPresentation.scroll(ui);
         list.setFillViewport(true);
         archiveBody = ui.padded(6, 12);
         list.addView(archiveBody);
@@ -345,7 +358,9 @@ final class NativeMeetingWindow extends Dialog {
         }
         if (child != null) { child.dismiss(); child = null; }
         super.dismiss();
+        presentation.close();
     }
+    NativeUi presentationUi() { return ui; }
     NativeMeetingSpool.Scope scope() { return scope; }
     private NativeMeetingCapture.Snapshot local() {
         NativeMeetingCapture.Snapshot live = capture.snapshot();
@@ -729,6 +744,7 @@ final class NativeMeetingWindow extends Dialog {
         LinearLayout overview = ui.column();
         overview.setGravity(Gravity.CENTER);
         overview.setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(20));
+        presentation.padding(overview, 20, 20);
         sizeMeetingOverview(overview, viewport.getHeight());
         overview.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             private final View.OnLayoutChangeListener resize = (view, l, t, r, b, oldL, oldT, oldR, oldB) ->
@@ -739,13 +755,13 @@ final class NativeMeetingWindow extends Dialog {
         ImageView icon = ui.decorativeIcon("audio_lines", 30);
         icon.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
         overview.addView(icon);
-        overview.addView(ui.space(8));
-        TextView title = ui.bold(ui.t("meetings.title"), 28);
+        overview.addView(presentation.gap(8));
+        TextView title = presentation.label(ui.t("meetings.title"), "text.title");
         title.setGravity(Gravity.CENTER);
         androidx.core.view.ViewCompat.setAccessibilityHeading(title, true);
         overview.addView(title);
-        overview.addView(ui.space(8));
-        TextView message = ui.text(ui.t(meetings.length() == 0 ? "meetings.empty" : "meetings.selectMeeting"), 14, ui.text);
+        overview.addView(presentation.gap(8));
+        TextView message = presentation.label(ui.t(meetings.length() == 0 ? "meetings.empty" : "meetings.selectMeeting"), "text.body");
         message.setGravity(Gravity.CENTER);
         overview.addView(message);
         body.addView(overview, new LinearLayout.LayoutParams(-1, -2));
@@ -778,8 +794,9 @@ final class NativeMeetingWindow extends Dialog {
             addArchiveEntry(currentTake() != null && !live.id().isEmpty() ? detail : null, live);
         }
         if (loadedArchive && archiveBody.getChildCount() == 0) {
-            TextView empty = ui.text(ui.t("meetings.empty"), 15, ui.muted);
+            TextView empty = presentation.label(ui.t("meetings.empty"), "text.secondary");
             empty.setPadding(ui.dp(10), 0, ui.dp(10), 0);
+        presentation.padding(empty, 0, 0);
             archiveBody.addView(empty);
         }
     }
@@ -814,7 +831,12 @@ final class NativeMeetingWindow extends Dialog {
             background.addState(new int[]{android.R.attr.state_hovered}, ui.shape(ui.hover, 8, 0));
             background.addState(new int[0], ui.shape(0, 8, 0));
             setBackground(background);
-            setPadding(ui.dp(10), ui.dp(9), ui.dp(10), ui.dp(9));
+            setPadding(ui.dp(10), ui.dp(9), ui.dp(10), ui.dp(9)); presentation.padding(this, 9, 9);
+            presentation.paint(this, next -> {
+                WebPalette palette = new WebPalette(next.dark);
+                setBackground(ui.states(isSelected() ? palette.selected : 0, presentation.corner(next, 8),
+                        isSelected() ? NativeDomainPresentation.color(next, "border") : 0, palette.controlActive, isSelected() ? palette.selected : 0, palette.hover));
+            });
             setBaselineAligned(false);
             ImageView icon = ui.decorativeIcon("audio_lines", 14);
             icon.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
@@ -823,9 +845,9 @@ final class NativeMeetingWindow extends Dialog {
             iconBounds.setMarginEnd(ui.dp(6));
             addView(icon, iconBounds);
             LinearLayout labels = ui.column();
-            labels.addView(ui.bold(title, 15));
-            metadata = ui.text("", 12, ui.muted);
-            status = ui.text("", 12, ui.muted);
+            labels.addView(presentation.label(title, "text.heading.sm"));
+            metadata = presentation.label("", "text.meta");
+            status = presentation.label("", "text.meta");
             labels.addView(metadata);
             labels.addView(status);
             addView(labels, new LayoutParams(0, -2, 1));
@@ -840,13 +862,13 @@ final class NativeMeetingWindow extends Dialog {
         }
     }
     private void renderRejected(LinearLayout target, NativeMeetingCapture.RejectedRecording rejected) {
-        TextView title = ui.bold(rejected.title(), 15);
+        TextView title = presentation.label(rejected.title(), "text.heading.sm");
         if (target == archiveBody) {
             title.setPaddingRelative(ui.dp(10), 0, ui.dp(10), 0);
             ui.setButtonIcon(title, "audio_lines", 14, false);
         }
         target.addView(title);
-        target.addView(ui.text(ui.t(rejected.error()), 13, ui.muted));
+        target.addView(presentation.label(ui.t(rejected.error()), "text.secondary"));
         if (rejected.canRetry()) target.addView(button(ui.t("Retry"), "refresh", () -> resolveRejected(rejected, false)));
         String discard = ui.t("meetings.discardLocalRecording");
         Button discardButton = button(discard, "", () -> showChild(new AlertDialog.Builder(ui.context).setTitle(discard)
@@ -869,11 +891,11 @@ final class NativeMeetingWindow extends Dialog {
         boolean recording = hasRecordingControls(live);
         if (recording) { renderCaptureCard(); gap(12); }
         String title = detail != null ? title(detail) : live != null && !live.title().isEmpty() ? live.title() : ui.t("meetings.meeting");
-        LinearLayout top = ui.row(); top.addView(ui.bold(title, 24), new LinearLayout.LayoutParams(0, -2, 1));
-        if (manage()) top.addView(ui.icon("pencil", 18, ui.t("meetings.editTitle"), () -> editTitle(title)));
+        LinearLayout top = ui.row(); top.addView(presentation.label(title, "text.title"), new LinearLayout.LayoutParams(0, -2, 1));
+        if (manage()) top.addView(presentation.icon("pencil", 18, ui.t("meetings.editTitle"), () -> editTitle(title)));
         body.addView(top);
         long created = detail == null ? 0 : detail.optLong("created_at");
-        if (created > 0) body.addView(ui.text(DateFormat.getDateTimeInstance().format(new Date(created)), 13, ui.muted));
+        if (created > 0) body.addView(presentation.label(DateFormat.getDateTimeInstance().format(new Date(created)), "text.secondary"));
         gap(10);
         for (NativeMeetingCapture.RejectedRecording rejected : renderedRejected) renderRejected(body, rejected);
         if (recording) {
@@ -881,19 +903,19 @@ final class NativeMeetingWindow extends Dialog {
             playing = false; playPosition = 0;
             LinearLayout microphone = detailCard(body);
             String label = ui.t("meetings.microphoneLevel");
-            TextView meterLabel = ui.bold(label, 13);
+            TextView meterLabel = presentation.label(label, "text.label");
             meterLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // The meter owns this label.
             microphone.addView(meterLabel);
-            microphone.addView(ui.space(6));
+            microphone.addView(presentation.gap(6));
             waveform = new NativeMeetingWaveform(ui, label);
             microphone.addView(waveform, new LinearLayout.LayoutParams(-1, ui.dp(44)));
         } else {
-            timer = ui.bold("", 16); body.addView(timer);
-            uploaded = ui.text("", 13, ui.muted); body.addView(uploaded); gap(8);
+            timer = presentation.label("", "text.heading.sm"); body.addView(timer);
+            uploaded = presentation.label("", "text.secondary"); body.addView(uploaded); gap(8);
             if (detail != null) {
                 JSONArray chunks = array(detail, "chunks");
                 if (chunks.length() > 0) renderPlayer();
-                else body.addView(ui.text(ui.t(detailState != null && detailState.moreChunks() ? "Loading…" : "meetings.noAudio"), 13, ui.muted));
+                else body.addView(presentation.label(ui.t(detailState != null && detailState.moreChunks() ? "Loading…" : "meetings.noAudio"), "text.secondary"));
             }
         }
         gap(12);
@@ -922,19 +944,20 @@ final class NativeMeetingWindow extends Dialog {
     }
     private void renderCaptureCard() {
         captureCard = detailCard(body);
-        captureStatus = ui.bold("", 14);
-        captureStatus.setTextColor(ui.notificationFailed);
+        captureStatus = presentation.label("", "text.heading.sm");
+        presentation.textColor(captureStatus, "error");
         ui.setButtonIcon(captureStatus, "mic", 15, false);
         captureCard.addView(captureStatus);
-        captureCard.addView(ui.space(6));
+        captureCard.addView(presentation.gap(6));
         LinearLayout clock = ui.row();
         clock.setBaselineAligned(true);
-        TextView elapsed = ui.text(ui.t("meetings.recordedTime"), 13, ui.muted);
+        TextView elapsed = presentation.label(ui.t("meetings.recordedTime"), "text.secondary");
         elapsed.setPadding(0, 0, ui.dp(8), 0);
+        presentation.padding(elapsed, 0, 0);
         clock.addView(elapsed);
-        timer = ui.bold("", 23); clock.addView(timer);
+        timer = presentation.label("", "text.heading.md"); clock.addView(timer);
         captureCard.addView(clock);
-        uploaded = ui.text("", 13, ui.muted); captureCard.addView(uploaded);
+        uploaded = presentation.label("", "text.secondary"); captureCard.addView(uploaded);
     }
     private void positionRecordingControls() {
         boolean inline = captureCard != null && content.getWidth() > ui.dp(620);
@@ -945,17 +968,18 @@ final class NativeMeetingWindow extends Dialog {
         }
         controls.setGravity(inline ? Gravity.END | Gravity.CENTER_VERTICAL : Gravity.CENTER);
         controls.setPadding(inline ? 0 : ui.dp(12), ui.dp(8), inline ? 0 : ui.dp(12), inline ? 0 : ui.dp(8));
+        presentation.padding(controls, 8, inline ? 0 : 8);
         controlDivider.setVisibility(!inline && controls.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE);
     }
     private LinearLayout detailCard(LinearLayout parent) {
         LinearLayout card = ui.padded(13, 12);
-        card.setBackground(ui.shape(ui.surface, 12, ui.line));
+        presentation.padding(card, 12, 12); presentation.surface(card, "surface", 12, true);
         parent.addView(card, new LinearLayout.LayoutParams(-1, -2));
         return card;
     }
     private Button outlineButton(String label, String icon, int color, Runnable click) {
-        Button button = ui.button(label, false, click);
-        button.setTextColor(color);
+        Button button = presentation.button(label, false, click);
+        presentation.textColor(button, color == ui.notificationFailed ? "error" : "text");
         button.setBackground(ui.states(ui.elevated, 8, ui.borderStrong, ui.controlActive, ui.elevated));
         if (!icon.isEmpty()) ui.setButtonIcon(button, icon, 15, false);
         return button;
@@ -970,24 +994,24 @@ final class NativeMeetingWindow extends Dialog {
         inspectorContents = signature;
         inspectorBody.removeAllViews();
         LinearLayout people = detailCard(inspectorBody);
-        TextView peopleTitle = ui.bold(ui.t("meetings.speakers"), 14);
+        TextView peopleTitle = presentation.label(ui.t("meetings.speakers"), "text.heading.sm");
         ui.setButtonIcon(peopleTitle, "people", 15, false);
         people.addView(peopleTitle);
         if (known.length() == 0) {
-            people.addView(ui.space(6));
-            people.addView(ui.text(ui.t("meetings.noSpeakers"), 13, ui.muted));
+            people.addView(presentation.gap(6));
+            people.addView(presentation.label(ui.t("meetings.noSpeakers"), "text.secondary"));
         }
         for (String id : speakerIds()) {
             String name = speakerName(id);
             LinearLayout row = ui.row();
             row.setMinimumHeight(ui.dp(32));
-            row.addView(ui.text(name, 13, ui.text), new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(presentation.label(name, "text.ui"), new LinearLayout.LayoutParams(0, -2, 1));
             people.addView(row, new LinearLayout.LayoutParams(-1, -2));
         }
-        inspectorBody.addView(ui.space(12));
+        inspectorBody.addView(presentation.gap(12));
         LinearLayout sync = detailCard(inspectorBody);
-        sync.addView(ui.bold(ui.t("meetings.sync"), 14));
-        sync.addView(ui.space(8));
+        sync.addView(presentation.label(ui.t("meetings.sync"), "text.heading.sm"));
+        sync.addView(presentation.gap(8));
         inspectorDuration = inspectorValue(sync, local ? "meetings.recordedTime" : "meetings.duration", "");
         inspectorUploaded = inspectorValue(sync, "meetings.uploaded", "");
         inspectorValue(sync, "meetings.device", device.isEmpty() ? "—" : device);
@@ -996,8 +1020,9 @@ final class NativeMeetingWindow extends Dialog {
     private TextView inspectorValue(LinearLayout card, String key, String text) {
         LinearLayout row = ui.row();
         row.setPadding(0, ui.dp(3), 0, ui.dp(3));
-        row.addView(ui.text(ui.t(key), 12, ui.muted), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView value = ui.text(text, 12, ui.text);
+        presentation.padding(row, 3, 3);
+        row.addView(presentation.label(ui.t(key), "text.meta"), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView value = presentation.label(text, "text.ui");
         value.setGravity(Gravity.END);
         value.setMaxWidth(ui.dp(112));
         row.addView(value, new LinearLayout.LayoutParams(-2, -2));
@@ -1038,14 +1063,14 @@ final class NativeMeetingWindow extends Dialog {
             default -> startingNotes || output == null && !chat.isEmpty() ? ui.t("meetings.notesRunning") : "";
         } : notesError;
         if (!state.isEmpty()) {
-            TextView message = ui.text(state, 14, ui.muted);
+            TextView message = presentation.label(state, "text.secondary");
             message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             section.addView(message);
         }
         if (tab.equals("notes")) {
             String saved = textValue(output, "notes");
-            if (!saved.isEmpty()) section.addView(ui.text(saved, 14, ui.text));
-            else if (state.isEmpty()) section.addView(ui.text(ui.t("meetings.noNotes"), 14, ui.muted));
+            if (!saved.isEmpty()) section.addView(presentation.label(saved, "text.body"));
+            else if (state.isEmpty()) section.addView(presentation.label(ui.t("meetings.noNotes"), "text.secondary"));
         } else {
             JSONArray suggestions = array(output, "task_suggestions");
             boolean any = false;
@@ -1055,10 +1080,10 @@ final class NativeMeetingWindow extends Dialog {
                 if (any) section.addView(ui.divider());
                 any = true;
                 LinearLayout item = ui.padded(0, 8);
-                item.addView(ui.bold(suggestion.title(), 15));
-                if (!suggestion.description().isEmpty()) item.addView(ui.text(suggestion.description(), 14, ui.text));
+                item.addView(presentation.label(suggestion.title(), "text.heading.sm"));
+                if (!suggestion.description().isEmpty()) item.addView(presentation.label(suggestion.description(), "text.body"));
                 if (isDraftSaved(suggestion)) {
-                    TextView saved = ui.text(ui.t("Saved"), 12, ui.muted);
+                    TextView saved = presentation.label(ui.t("Saved"), "text.meta");
                     saved.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                     item.addView(saved);
                 } else if (output.optBoolean("can_edit")) {
@@ -1070,7 +1095,7 @@ final class NativeMeetingWindow extends Dialog {
                 }
                 section.addView(item);
             }
-            if (!any && state.isEmpty()) section.addView(ui.text(ui.t("meetings.noTasks"), 14, ui.muted));
+            if (!any && state.isEmpty()) section.addView(presentation.label(ui.t("meetings.noTasks"), "text.secondary"));
         }
         String inputLabel = switch (textValue(output, "input_source")) {
             case "dialogue" -> ui.t("meetings.notesInputDialogue");
@@ -1078,14 +1103,14 @@ final class NativeMeetingWindow extends Dialog {
             case "transcript_fallback" -> ui.t("meetings.notesInputTranscriptFallback");
             default -> "";
         };
-        if (!inputLabel.isEmpty()) section.addView(ui.text(inputLabel, 12, ui.muted));
+        if (!inputLabel.isEmpty()) section.addView(presentation.label(inputLabel, "text.meta"));
         String agent = agentLabel(textValue(output, "backend"));
         if (notesStatus.equals("completed") && !agent.isEmpty()) {
             List<String> selection = new ArrayList<>(List.of(agent));
             String model = textValue(output, "model"), effort = textValue(output, "reasoning_effort");
             if (!model.isEmpty()) selection.add(model);
             if (!effort.isEmpty()) selection.add(NativeAgentModelMenu.effortLabel(ui, effort));
-            section.addView(ui.text(ui.t("meetings.notesGeneratedBy", "agent", String.join(" · ", selection)), 12, ui.muted));
+            section.addView(presentation.label(ui.t("meetings.notesGeneratedBy", "agent", String.join(" · ", selection)), "text.meta"));
         }
         boolean generate = canGenerateNotes();
         if (link.isEmpty() && !generate) return;
@@ -1100,7 +1125,7 @@ final class NativeMeetingWindow extends Dialog {
             if (!link.isEmpty()) bounds.setMarginStart(ui.dp(8));
             actions.addView(outlineButton(ui.t(notesAction()), "", ui.text, this::chooseNotesAgent), bounds);
         }
-        section.addView(ui.space(8));
+        section.addView(presentation.gap(8));
         section.addView(actions);
     }
     private String dialogueAction() {
@@ -1112,7 +1137,7 @@ final class NativeMeetingWindow extends Dialog {
                 && (dialogue.status().equals("idle") || dialogue.status().equals("failed"));
     }
     private void dialogueNotice(String label) {
-        TextView message = ui.text(label, 14, ui.muted);
+        TextView message = presentation.label(label, "text.secondary");
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         section.addView(message);
     }
@@ -1173,7 +1198,8 @@ final class NativeMeetingWindow extends Dialog {
                 default -> dialogueSpeakerName(line.speaker());
             };
             copy.setPadding(ui.dp(8), ui.dp(9), ui.dp(8), ui.dp(9));
-            copy.addView(ui.bold(name, 12)); copy.addView(ui.text(line.text(), 15, ui.text));
+        presentation.padding(copy, 9, 9);
+            copy.addView(presentation.label(name, "text.label")); copy.addView(presentation.label(line.text(), "text.body"));
             row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
             section.addView(row); section.addView(ui.divider());
         }
@@ -1223,7 +1249,7 @@ final class NativeMeetingWindow extends Dialog {
         return switch (backend) { case "codex" -> "Codex"; case "claude" -> "Claude Code"; case "deepseek-harness" -> "DeepSeek Harness"; default -> ""; };
     }
     private void transcript() {
-        search = new EditText(ui.context); search.setSingleLine(); search.setTextSize(14);
+        search = presentation.field(ui.t("meetings.search"), false); search.setSingleLine();
         search.setHint(ui.t("meetings.search")); search.setText(filter); section.addView(search);
         search.setOnFocusChangeListener((view, focused) -> {
             if (!focused && queuedRender && view == search) main.post(() -> { if (!closed && queuedRender) renderPreservingPosition(); });
@@ -1264,8 +1290,9 @@ final class NativeMeetingWindow extends Dialog {
             LinearLayout row = ui.row(), copy = ui.column();
             addTimestamp(row, at, segment.optLong("end_ms"), staticTimestamps, hasChunks);
             copy.setPadding(ui.dp(8), ui.dp(9), ui.dp(8), ui.dp(9));
-            copy.addView(ui.bold(speakerName(id), 12));
-            copy.addView(ui.text(text, 15, ui.text));
+        presentation.padding(copy, 9, 9);
+            copy.addView(presentation.label(speakerName(id), "text.label"));
+            copy.addView(presentation.label(text, "text.body"));
             row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
             list.addView(row); list.addView(ui.divider());
         }
@@ -1278,7 +1305,7 @@ final class NativeMeetingWindow extends Dialog {
         }
         if (incomplete || matches.isEmpty()) {
             String label = incomplete ? "Loading…" : segments.length() == 0 ? "meetings.noTranscript" : "meetings.noMatches";
-            list.addView(ui.text(ui.t(label), 14, ui.muted));
+            list.addView(presentation.label(ui.t(label), "text.secondary"));
         }
         updateTimers();
     }
@@ -1288,8 +1315,9 @@ final class NativeMeetingWindow extends Dialog {
     }
     private void addTimestamp(LinearLayout row, long start, long end, boolean live, boolean hasChunks) {
         if (live) {
-            TextView stamp = ui.text(time(start), 12, ui.text);
+            TextView stamp = presentation.label(time(start), "text.ui");
             stamp.setPadding(ui.dp(13), 0, ui.dp(13), 0);
+        presentation.padding(stamp, 0, 0);
             row.addView(stamp);
         } else {
             Button stamp = button(time(start), "", () -> seekTo(start, playing));
@@ -1302,23 +1330,27 @@ final class NativeMeetingWindow extends Dialog {
         showChild(new AlertDialog.Builder(ui.context).setTitle(title).setItems(labels, (dialog, which) -> choose.accept(ids.get(which))));
     }
     private AlertDialog prompt(String title, String value, Consumer<String> done) {
-        EditText input = new EditText(ui.context); input.setSingleLine(); input.setText(value); input.setSelectAllOnFocus(true);
-        return showChild(new AlertDialog.Builder(ui.context).setTitle(title).setView(input).setNegativeButton(ui.t("Cancel"), null)
-                .setPositiveButton(ui.t("Save"), (dialog, which) -> done.accept(input.getText().toString().trim())));
+        EditText input = presentation.field("", false); input.setSingleLine(); input.setText(value); input.setSelectAllOnFocus(true);
+        AlertDialog dialog = showChild(new AlertDialog.Builder(ui.context).setTitle(title).setView(input).setNegativeButton(ui.t("Cancel"), null)
+                .setPositiveButton(ui.t("Save"), (result, which) -> done.accept(input.getText().toString().trim())));
+        childPresentation.text(input, "text.input");
+        return dialog;
     }
     private static final int MAX_TITLE_BYTES = 512;
 
     private void editTitle(String title) {
         if (!manage() || inBackground || closed || child != null) return;
         String id = selected;
-        NativeDialog dialog = new NativeDialog(ui, ui.t("meetings.editTitle"), ui.t("Close"));
-        EditText input = ui.field(ui.t("Title"), false);
+        NativeDialog dialog = new NativeDialog(this.ui, this.ui.t("meetings.editTitle"), this.ui.t("Close"));
+        NativeUi ui = dialog.ui;
+        NativeDomainPresentation presentation = dialog.presentation;
+        EditText input = presentation.field(ui.t("Title"), false);
         input.setText(title);
         input.setSelectAllOnFocus(true);
         dialog.body.addView(input, new LinearLayout.LayoutParams(-1, -2));
-        dialog.body.addView(ui.space(12));
-        Button cancel = ui.quietButton(ui.t("Cancel"), dialog::dismiss);
-        Button save = ui.button(ui.t("Save"), true, () -> {});
+        dialog.body.addView(presentation.gap(12));
+        Button cancel = presentation.quiet(ui.t("Cancel"), dialog::dismiss);
+        Button save = presentation.button(ui.t("Save"), true, () -> {});
         dialog.actions.addView(cancel);
         dialog.actions.addView(save);
         Runnable validate = () -> {
@@ -1404,7 +1436,7 @@ final class NativeMeetingWindow extends Dialog {
                     if (NativeMeetingConfig.DSH.equals(backend) && values != null) configValues = NativeChatState.copy(values);
                 }
             }
-            privacy = ui.text(disclosure(), 14, ui.text);
+            privacy = NativeDomainPresentation.find(ui).label(disclosure(), "text.body");
             privacy.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             body.addView(privacy);
             if (forDialogue) {
@@ -1413,9 +1445,9 @@ final class NativeMeetingWindow extends Dialog {
                 String[] counts = new String[max];
                 for (int i = 0; i < max; i++) counts[i] = String.valueOf(i + 1);
                 String countLabel = ui.t("meetings.dialogueSpeakerCount");
-                body.addView(ui.space(12));
-                body.addView(ui.bold(countLabel, 13));
-                speakerNames = new SpeakerNamesFields(dialogue.names(), false);
+                body.addView(NativeDomainPresentation.find(ui).gap(12));
+                body.addView(NativeDomainPresentation.find(ui).label(countLabel, "text.label"));
+                speakerNames = new SpeakerNamesFields(ui, dialogue.names(), false);
                 speakerNames.changed = this::updateConfirm;
                 countPicker = new NativeSelect(ui, countLabel, Integer.toString(count), counts, counts, false, this::selectCount);
                 body.addView(countPicker);
@@ -1432,14 +1464,15 @@ final class NativeMeetingWindow extends Dialog {
                 speakerNames.root.setVisibility(View.GONE);
                 speakerNames.showCount(count);
             } else { speakerNames = null; countPicker = null; }
-            status = ui.text("", 14, ui.muted);
+            status = NativeDomainPresentation.find(ui).label("", "text.secondary");
             status.setPadding(0, ui.dp(12), 0, 0);
+        presentation.padding(status, 12, 0);
             status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             body.addView(status);
-            retry = ui.button(ui.t("Retry"), false, this::loadAgents);
+            retry = NativeDomainPresentation.find(ui).button(ui.t("Retry"), false, this::loadAgents);
             body.addView(retry, new LinearLayout.LayoutParams(-2, -2));
-            confirm = ui.button(title, true, this::submit);
-            actions.addView(ui.quietButton(ui.t("Cancel"), this::dismiss));
+            confirm = NativeDomainPresentation.find(ui).button(title, true, this::submit);
+            actions.addView(NativeDomainPresentation.find(ui).quiet(ui.t("Cancel"), this::dismiss));
             actions.addView(confirm);
         }
 
@@ -1631,27 +1664,31 @@ final class NativeMeetingWindow extends Dialog {
         return offered;
     }
     private final class SpeakerNamesFields {
-        final LinearLayout root = ui.column();
+        final LinearLayout root;
         private record Field(LinearLayout row, EditText input, TextView error) {}
-        private final LinearLayout rows = ui.column();
+        private final LinearLayout rows;
         private final List<Field> fields = new ArrayList<>();
         private final List<String> initial;
         private Runnable changed = () -> {};
         private int count;
 
-        SpeakerNamesFields(List<String> initial, boolean showHeading) {
+        private final NativeUi ui;
+        private final NativeDomainPresentation presentation;
+        SpeakerNamesFields(NativeUi owner, List<String> initial, boolean showHeading) {
+            ui = owner; presentation = NativeDomainPresentation.find(ui);
+            root = ui.column(); rows = ui.column();
             this.initial = initial;
-            root.addView(ui.space(10));
-            if (showHeading) root.addView(ui.bold(ui.t("meetings.dialogueSpeakerNames"), 13));
-            root.addView(ui.text(ui.t("meetings.dialogueSpeakerNameHint"), 13, ui.muted));
+            root.addView(presentation.gap(10));
+            if (showHeading) root.addView(presentation.label(ui.t("meetings.dialogueSpeakerNames"), "text.label"));
+            root.addView(presentation.label(ui.t("meetings.dialogueSpeakerNameHint"), "text.secondary"));
             root.addView(rows);
         }
         void showCount(int count) {
             this.count = count;
             for (int i = fields.size(); i < count; i++) {
                 String label = ui.t("meetings.dialogueSpeaker", "speaker", i + 1);
-                TextView heading = ui.text(label, 13, ui.text);
-                EditText input = ui.field("", false);
+                TextView heading = presentation.label(label, "text.ui");
+                EditText input = presentation.field("", false);
                 input.setId(View.generateViewId());
                 heading.setLabelFor(input.getId());
                 if (i < initial.size()) input.setText(initial.get(i));
@@ -1660,11 +1697,11 @@ final class NativeMeetingWindow extends Dialog {
                     @Override public void onTextChanged(CharSequence value, int start, int before, int count) { changed.run(); }
                     @Override public void afterTextChanged(Editable value) {}
                 });
-                TextView error = ui.text("", 12, ui.error);
+                TextView error = presentation.error("");
                 error.setVisibility(View.GONE);
                 error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 LinearLayout row = ui.column();
-                row.addView(ui.space(6)); row.addView(heading); row.addView(input); row.addView(error);
+                row.addView(presentation.gap(6)); row.addView(heading); row.addView(input); row.addView(error);
                 rows.addView(row);
                 fields.add(new Field(row, input, error));
             }
@@ -1704,11 +1741,13 @@ final class NativeMeetingWindow extends Dialog {
     private void editDialogueNames() {
         if (closed || inBackground || child != null || dialogueNamesEditor != null || !canEditDialogueNames()) return;
         String id = selected;
-        NativeDialog dialog = new NativeDialog(ui, ui.t("meetings.dialogueEditSpeakerNames"), ui.t("Close"));
-        Button cancel = ui.quietButton(ui.t("Cancel"), dialog::dismiss);
-        Button save = ui.button(ui.t("Save"), true, () -> {});
+        NativeDialog dialog = new NativeDialog(this.ui, this.ui.t("meetings.dialogueEditSpeakerNames"), this.ui.t("Close"));
+        NativeUi ui = dialog.ui;
+        NativeDomainPresentation presentation = dialog.presentation;
+        Button cancel = presentation.quiet(ui.t("Cancel"), dialog::dismiss);
+        Button save = presentation.button(ui.t("Save"), true, () -> {});
         dialog.actions.addView(cancel); dialog.actions.addView(save);
-        var fields = new SpeakerNamesFields(dialogue.names(), true);
+        var fields = new SpeakerNamesFields(dialog.ui, dialogue.names(), true);
         fields.showCount(dialogue.speakerCount());
         dialog.body.addView(fields.root);
         Runnable validate = () -> save.setEnabled(fields.validate().isEmpty());
@@ -1784,8 +1823,9 @@ final class NativeMeetingWindow extends Dialog {
     private void reviewDraft(DraftSuggestion suggestion) {
         if (draftEditor != null || !canSaveDraft(suggestion)) return;
         LinearLayout fields = ui.column(); fields.setPadding(ui.dp(20), 0, ui.dp(20), 0);
-        EditText title = new EditText(ui.context); title.setHint(ui.t("Title")); title.setSingleLine(); title.setText(suggestion.title()); fields.addView(title);
-        EditText description = new EditText(ui.context); description.setHint(ui.t("Description"));
+        presentation.padding(fields, 0, 0);
+        EditText title = presentation.field(ui.t("Title"), false); title.setHint(ui.t("Title")); title.setSingleLine(); title.setText(suggestion.title()); fields.addView(title);
+        EditText description = presentation.field(ui.t("Description"), false); description.setHint(ui.t("Description"));
         description.setText(suggestion.description()); description.setMaxLines(8); fields.addView(description);
         editingDraft = suggestion;
         draftEditor = showChild(new AlertDialog.Builder(ui.context).setTitle(ui.t("meetings.reviewDraft")).setView(fields).setNegativeButton(ui.t("Cancel"), null)
@@ -1795,6 +1835,7 @@ final class NativeMeetingWindow extends Dialog {
                     draftEditor = null; editingDraft = null;
                     saveDraft(suggestion, label, description.getText().toString().trim());
                 }));
+        childPresentation.text(title, "text.input"); childPresentation.text(description, "text.input");
     }
     private static DraftSuggestion suggestionAt(String chat, JSONArray suggestions, int index) {
         Object value = suggestions.opt(index);
@@ -1834,7 +1875,10 @@ final class NativeMeetingWindow extends Dialog {
     }
     private void showChild(Dialog dialog) {
         child = dialog;
+        NativeDomainPresentation[] owned = new NativeDomainPresentation[1];
         dialog.setOnDismissListener(view -> {
+            if (owned[0] != null) owned[0].close();
+            if (childPresentation == owned[0]) childPresentation = null;
             if (child == dialog) child = null;
             if (titleEditor == dialog) titleEditor = null;
             if (dialogueNamesEditor == dialog) dialogueNamesEditor = null;
@@ -1846,12 +1890,14 @@ final class NativeMeetingWindow extends Dialog {
             }
         });
         dialog.show();
+        owned[0] = dialog instanceof NativeDialog ? ((NativeDialog) dialog).presentation : NativeDomainPresentation.alert(ui, (AlertDialog) dialog);
+        childPresentation = owned[0];
     }
     private void renderPlayer() {
         LinearLayout row = ui.row();
         playButton = button(playing ? ui.t("meetings.pausePlayback") : ui.t("meetings.play"), playing ? "voice_pause" : "voice_play", this::togglePlay);
         row.addView(playButton);
-        playbackTime = ui.text("", 12, ui.muted); row.addView(playbackTime); body.addView(row);
+        playbackTime = presentation.label("", "text.meta"); row.addView(playbackTime); body.addView(row);
         seek = new SeekBar(ui.context); seek.setContentDescription(ui.t("meetings.seek"));
         seek.setMax((int) Math.min(Integer.MAX_VALUE, playbackDuration()));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -1863,9 +1909,9 @@ final class NativeMeetingWindow extends Dialog {
             public void onProgressChanged(SeekBar bar, int value, boolean user) { if (user && !dragging) seekTo(value, playing); }
         });
         body.addView(seek);
-        if (detailState != null && detailState.moreChunks()) body.addView(ui.text(ui.t("Loading…"), 12, ui.muted));
-        else if (missingAudio()) body.addView(ui.text(ui.t("meetings.missingAudio"), 12, ui.muted));
-        unavailableAudioNotice = ui.text(ui.t("meetings.unavailableAudio"), 12, ui.muted);
+        if (detailState != null && detailState.moreChunks()) body.addView(presentation.label(ui.t("Loading…"), "text.meta"));
+        else if (missingAudio()) body.addView(presentation.label(ui.t("meetings.missingAudio"), "text.meta"));
+        unavailableAudioNotice = presentation.label(ui.t("meetings.unavailableAudio"), "text.meta");
         unavailableAudioNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         unavailableAudioNotice.setVisibility(unavailableAudio ? View.VISIBLE : View.GONE);
         body.addView(unavailableAudioNotice);
@@ -2089,7 +2135,7 @@ final class NativeMeetingWindow extends Dialog {
         long sec = Math.max(0, ms) / 1000, hours = sec / 3600;
         return hours > 0 ? String.format(Locale.ROOT, "%d:%02d:%02d", hours, sec / 60 % 60, sec % 60) : String.format(Locale.ROOT, "%02d:%02d", sec / 60, sec % 60);
     }
-    private Button button(String label, String icon, Runnable click) { Button b = ui.quietButton(label, click); if (!icon.isEmpty()) ui.setButtonIcon(b, icon, 15, false); return b; }
+    private Button button(String label, String icon, Runnable click) { Button b = presentation.quiet(label, click); if (!icon.isEmpty()) ui.setButtonIcon(b, icon, 15, false); return b; }
     private void place(LinearLayout row, Button b) { row.addView(b, new LinearLayout.LayoutParams(0, -2, 1)); }
-    private void gap(int dp) { body.addView(ui.space(dp)); }
+    private void gap(int dp) { body.addView(presentation.gap(dp)); }
 }

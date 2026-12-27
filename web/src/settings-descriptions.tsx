@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { RefreshCw, Sparkles } from "lucide-react";
 import { CustomSelect } from "./custom-select";
+import { useDomainPresentationScroll } from "./domain-presentation";
 import {
   chooseModel,
   effortChoices,
@@ -309,6 +310,11 @@ function DescriptionGenerator({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleID = useId();
+  useDomainPresentationScroll(
+    dialog,
+    ".settings-description-dialog",
+    `${target.kind}:${target.target}`,
+  );
   const agents = data.agents.filter(
     (agent) => nativeAgent(agent.backend) && agent.enabled && agent.installed,
   );
@@ -352,6 +358,7 @@ function DescriptionGenerator({
       </h2>
       <Row title={t("Agent")}>
         <CustomSelect
+          menuClassName="settings-select-menu"
           label={t("Agent")}
           disabled={generating}
           value={selection.backend}
@@ -375,6 +382,7 @@ function DescriptionGenerator({
       </Row>
       <Row title={t("Model")}>
         <CustomSelect
+          menuClassName="settings-select-menu"
           label={t("Model")}
           disabled={generating}
           value={selection.model}
@@ -392,6 +400,7 @@ function DescriptionGenerator({
       </Row>
       <Row title={t("Reasoning level")}>
         <CustomSelect
+          menuClassName="settings-select-menu"
           label={t("Reasoning level")}
           disabled={generating || levels.length === 0}
           value={selection.effort}
@@ -407,7 +416,10 @@ function DescriptionGenerator({
           onChange={(effort) => setSelection({ ...selection, effort })}
         />
       </Row>
-      <label className="settings-description-prompt">
+      <label
+        className="settings-description-prompt"
+        data-anchor-id="settings-description-prompt"
+      >
         <span>{t("System prompt")}</span>
         <textarea
           rows={8}

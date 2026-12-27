@@ -169,9 +169,16 @@ final class NativePopover {
         LinearLayout row = selectOption(title, "", false, click);
         android.widget.ImageView symbol = ui.decorativeIcon(icon, iconSize);
         if (color != 0) {
-            ((TextView) row.getChildAt(0)).setTextColor(color);
+            TextView label = (TextView) row.getChildAt(0);
+            label.setTextColor(color);
+            NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+            if (domain != null) domain.textColor(label, color == ui.error ? "error" : "text");
             symbol.setImageTintList(android.content.res.ColorStateList.valueOf(color));
         }
+        NativeDomainPresentation iconOwner = NativeDomainPresentation.find(ui);
+        boolean danger = color != 0 && color == ui.error;
+        if (iconOwner != null) iconOwner.paint(symbol, next -> symbol.setImageTintList(android.content.res.ColorStateList.valueOf(
+                danger ? NativeDomainPresentation.color(next, "error") : new WebPalette(next.dark).text)));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ui.dp(iconSize), ui.dp(iconSize));
         params.setMarginEnd(ui.dp(iconGap));
         row.addView(symbol, 0, params);
@@ -193,18 +200,28 @@ final class NativePopover {
                 selected ? ui.controlHover : (ui.controlHover & 0x00ffffff) | 0x80000000));
         TextView label = ui.text(title, 12, ui.text);
         ui.fixedLineHeight(label, 1.2f);
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        if (domain != null) {
+            domain.text(label, "text.ui"); domain.padding(row, 8, 8);
+            domain.paint(row, next -> {
+                int hover = new WebPalette(next.dark).controlHover;
+                row.setBackground(ui.states(selected ? hover : 0x00000000, domain.corner(next, 6), 0, hover, 0x00000000,
+                        selected ? hover : (hover & 0x00ffffff) | 0x80000000));
+            });
+        }
         if (description.isEmpty()) {
             label.setSingleLine(true);
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         } else {
             LinearLayout copy = ui.column(); copy.addView(label);
-            copy.addView(ui.text(description, 11, ui.muted));
+            copy.addView(NativeDomainPresentation.label(ui, description, "text.secondary", 11, ui.muted));
             row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
         }
         if (selected) {
             android.widget.ImageView check = ui.decorativeIcon("check", 14);
             check.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
+            if (domain != null) domain.paint(check, next -> check.setImageTintList(android.content.res.ColorStateList.valueOf(new WebPalette(next.dark).text)));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14));
             params.setMarginStart(ui.dp(8));
             row.addView(check, params);

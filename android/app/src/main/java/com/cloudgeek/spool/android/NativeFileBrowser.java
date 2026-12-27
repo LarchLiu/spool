@@ -135,7 +135,7 @@ final class NativeFileBrowser extends LinearLayout {
         list.setOnKeyListener((view, code, event) -> key(code, event));
         list.setOnFocusChangeListener((view, focused) -> adapter.notifyDataSetChanged());
         treeSection.addView(list, new FrameLayout.LayoutParams(-1, -1));
-        empty = NativeFilePreview.empty(ui, ui.t("This directory is empty.")); presentation.text(empty, "text.secondary"); treeSection.addView(empty, new FrameLayout.LayoutParams(-1, -2));
+        empty = NativeFilePreview.empty(ui, ui.t("This directory is empty.")); presentation.text(empty, "text.secondary"); presentation.padding(empty, 16, 16); treeSection.addView(empty, new FrameLayout.LayoutParams(-1, -2));
         empty.setOnLongClickListener(view -> showUploadMenu(view, "."));
         loading = new NativeSpinner(ui, 14, ui.t("Loading files…"));
         FrameLayout.LayoutParams progress = new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.BOTTOM | Gravity.END); progress.setMarginEnd(ui.dp(12)); progress.bottomMargin = ui.dp(10);
@@ -429,20 +429,31 @@ final class NativeFileBrowser extends LinearLayout {
         empty.setVisibility(state.ready() && pending.isEmpty() && state.directories.values().stream().allMatch(List::isEmpty) && state.error.isEmpty() ? VISIBLE : GONE);
         notices.removeAllViews();
         if (!uploadMessage.isEmpty()) {
-            TextView status = NativeFilePreview.notice(ui, uploadMessage);
-            status.setTextColor(uploadFailed ? ui.error : ui.muted);
+            boolean failed = uploadFailed;
+            TextView status = notice(uploadMessage, next -> {
+                WebPalette palette = new WebPalette(next.dark);
+                return failed ? palette.error : next.moreContrast ? palette.text : palette.muted;
+            });
             status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); notices.addView(status);
         }
         if (!state.ready()) {
             String message = !state.workspaceError.isEmpty() ? state.workspaceError : state.workspace == null ? ui.t("Loading session directory…") : ui.t("Session directory is unavailable");
-            TextView notice = NativeFilePreview.notice(ui, message + (state.workspaceError.isEmpty() ? "" : "  " + ui.t("Retry")));
+            TextView notice = notice(message + (state.workspaceError.isEmpty() ? "" : "  " + ui.t("Retry")));
             if (!state.workspaceError.isEmpty()) { notice.setFocusable(true); notice.setOnClickListener(view -> reload()); }
             notices.addView(notice);
         }
         if (!state.error.isEmpty()) {
-            TextView notice = NativeFilePreview.notice(ui, state.error + "  " + ui.t("Retry")); notice.setFocusable(true); notice.setOnClickListener(view -> reload()); notices.addView(notice);
+            TextView notice = notice(state.error + "  " + ui.t("Retry")); notice.setFocusable(true); notice.setOnClickListener(view -> reload()); notices.addView(notice);
         }
-        if (state.truncated) notices.addView(NativeFilePreview.notice(ui, ui.t("Large directories show up to 2,000 entries.")));
+        if (state.truncated) notices.addView(notice(ui.t("Large directories show up to 2,000 entries.")));
+    }
+
+    private TextView notice(String message) { return notice(message, next -> new WebPalette(next.dark).noticeText); }
+    private TextView notice(String message, java.util.function.ToIntFunction<NativeAppearanceSnapshot> foreground) {
+        TextView notice = NativeFilePreview.notice(ui, message);
+        presentation.text(notice, "text.secondary"); presentation.textColor(notice, foreground);
+        presentation.padding(notice, 9, 9);
+        return notice;
     }
 
     private boolean containsRow(String path) {

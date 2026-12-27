@@ -70,6 +70,7 @@ final class NativeMarkdown {
         final NativeMarkdownFlow view;
         Map<String, Bound> children = new HashMap<>();
         Map<String, Integer> positions = new HashMap<>();
+        Runnable geometryCleanup;
         Flow(NativeMarkdownFlow view) { this.view = view; }
     }
     private static final class Bound {
@@ -77,6 +78,7 @@ final class NativeMarkdown {
         String signature = "", marker = "";
         boolean checked;
         Flow flow;
+        Runnable geometryCleanup;
         Map<String, Bound> children = new HashMap<>();
     }
 
@@ -283,6 +285,7 @@ final class NativeMarkdown {
         Map<String, Integer> counts = new HashMap<>();
         Map<String, Bound> next = new HashMap<>();
         List<NativeMarkdownFlow.Item> items = new ArrayList<>();
+        List<Node> geometryNodes = new ArrayList<>();
         List<String> keys = new ArrayList<>();
         for (Node node = single ? parent : parent.getFirstChild(); node != null; node = single ? null : node.getNext()) {
             String kind = kind(node, tight);
@@ -310,11 +313,21 @@ final class NativeMarkdown {
             float before = before(node), after = after(node);
             if (node instanceof Paragraph && listItem(parent)) after = tight ? 0 : fontSize * .35f;
             items.add(new NativeMarkdownFlow.Item(block, px(before), px(after)));
+            geometryNodes.add(node);
             next.put(key, bound);
             keys.add(key);
         }
         reconcileSelection(state, next, keys, !single && (parent instanceof BlockQuote || listItem(parent) && !tight));
         column.replace(items); state.children = next;
+        if (state.geometryCleanup != null) state.geometryCleanup.run();
+        state.geometryCleanup = geometry(column, snapshot -> {
+            for (int i = 0; i < items.size(); i++) {
+                Node node = geometryNodes.get(i);
+                float after = formalAfter(node, snapshot);
+                if (node instanceof Paragraph && listItem(parent)) after = tight ? 0 : rolePixels("text.body", snapshot) * .35f;
+                column.margins(items.get(i), formalBefore(node, snapshot), after);
+            }
+        });
         return state;
     }
 
@@ -393,6 +406,39 @@ final class NativeMarkdown {
         return view;
     }
 
+    /** 样式刷新只改原有 Flow；普通独立 renderer 保持旧入口的度量。 */
+    private Runnable geometry(View view, Consumer<NativeAppearanceSnapshot> painter) {
+        if (chatMessage && ui.chatPresentation != null) return ui.chatPresentation.paint(view, painter);
+        if (documentReading && ui.documentPresentation != null) return ui.documentPresentation.paint(view, painter);
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        return domain == null ? null : domain.paint(view, painter);
+    }
+
+    private float rolePixels(String role, NativeAppearanceSnapshot snapshot) {
+        return android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                NativeTypography.resolve(role, snapshot.textSize).fontSizeSp, ui.context.getResources().getDisplayMetrics());
+    }
+
+    private float formalBefore(Node node, NativeAppearanceSnapshot snapshot) {
+        float body = rolePixels("text.body", snapshot);
+        if (node instanceof Heading) return rolePixels(NativeTypography.headingRole(((Heading) node).getLevel()), snapshot) * NativeTypography.spacing("headingBefore");
+        if (node instanceof ListBlock) return body * (listItem(node.getParent()) ? .3f : .6f);
+        if (node instanceof BlockQuote || node instanceof FencedCodeBlock || node instanceof IndentedCodeBlock) return body * NativeTypography.spacing("paragraph");
+        if (node instanceof TableBlock) return body;
+        if (node instanceof ThematicBreak) return body * 1.4f;
+        return 0;
+    }
+
+    private float formalAfter(Node node, NativeAppearanceSnapshot snapshot) {
+        float body = rolePixels("text.body", snapshot);
+        if (node instanceof Heading) return rolePixels(NativeTypography.headingRole(((Heading) node).getLevel()), snapshot) * NativeTypography.spacing("headingAfter");
+        if (node instanceof ListBlock) return body * (listItem(node.getParent()) ? .3f : 1);
+        if (node instanceof TableBlock) return body;
+        if (node instanceof FencedCodeBlock || node instanceof IndentedCodeBlock) return body * 1.1f;
+        if (node instanceof ThematicBreak) return body * 1.4f;
+        return body * NativeTypography.spacing("paragraph");
+    }
+
     private float before(Node node) {
         if (node instanceof Heading) return fontSize * headingScale((Heading) node) * 1.2f;
         if (node instanceof ListBlock) return fontSize * (listItem(node.getParent()) ? .3f : .6f);
@@ -439,6 +485,13 @@ final class NativeMarkdown {
             contents.collapseTop = contents.collapseBottom = false;
             contents.inset(px(3 + fontSize), px(fontSize * .25f), 0, px(fontSize * .25f));
             contents.leftBorder(px(3), ui.borderStrong);
+            if (bound.geometryCleanup != null) bound.geometryCleanup.run();
+            bound.geometryCleanup = geometry(contents, snapshot -> {
+                float body = rolePixels("text.body", snapshot);
+                contents.inset(px(3) + body, body * .25f, 0, body * .25f);
+                WebPalette palette = new WebPalette(snapshot.dark);
+                contents.leftBorder(px(3), snapshot.moreContrast ? palette.text : palette.borderStrong);
+            });
             return element(contents, "blockquote");
         }
         if (node instanceof ListBlock) return list((ListBlock) node, color, bound);
@@ -517,6 +570,8 @@ final class NativeMarkdown {
                         ui.documentPresentation.text(bullet, "text.body", true);
                         ui.documentPresentation.textColor(bullet, color == ui.muted ? "muted" : "text");
                     }
+                    NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+                    if (domain != null) { domain.text(bullet, "text.body"); domain.textColor(bullet, color == ui.muted ? "muted" : "text"); }
                     row.marker(bullet);
                 } else {
                     NativeMarkdownBullet bullet = new NativeMarkdownBullet(ui, px(fontSize), px(fontSize * lineHeight), style, color);
@@ -533,6 +588,12 @@ final class NativeMarkdown {
                         bullet.update(size, size * NativeTypography.readingSpacing(snapshot.preferences.value("reading", "reading_spacing")),
                                 color == ui.muted && !snapshot.moreContrast ? palette.muted : palette.text);
                     });
+                    NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+                    if (domain != null) domain.paint(bullet, snapshot -> {
+                        float size = rolePixels("text.body", snapshot);
+                        bullet.update(size, size * NativeTypography.readingSpacing(snapshot.preferences.value("reading", "reading_spacing")),
+                                NativeDomainPresentation.color(snapshot, color == ui.muted ? "muted" : "text"));
+                    });
                     row.marker(bullet);
                 }
             } else if (!marker.equals(rowState.marker)) row.marker(null);
@@ -542,6 +603,16 @@ final class NativeMarkdown {
             if (ordered) number++;
         }
         column.replace(rows); bound.children = next;
+        if (bound.geometryCleanup != null) bound.geometryCleanup.run();
+        boolean taskList = tasks;
+        bound.geometryCleanup = geometry(column, snapshot -> {
+            float body = rolePixels("text.body", snapshot);
+            column.inset(taskList ? 0 : body * 1.7f, 0, 0, 0);
+            for (NativeMarkdownFlow.Item item : rows) {
+                column.margins(item, body * NativeTypography.spacing("listItem"), body * NativeTypography.spacing("listItem"));
+                ((NativeMarkdownListItem) item.view).markerWidth(body * 1.7f);
+            }
+        });
         return element(column, list instanceof OrderedList ? "ol" : "ul");
     }
 
@@ -656,6 +727,11 @@ final class NativeMarkdown {
             ui.documentPresentation.text(text, role, parent instanceof Paragraph);
             ui.documentPresentation.textColor(text, color == ui.muted ? "muted" : "text");
             if (parent instanceof Heading) androidx.core.view.ViewCompat.setAccessibilityHeading(text, true);
+        }
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        if (domain != null && !(parent instanceof TableCell)) {
+            domain.text(text, parent instanceof Heading ? NativeTypography.headingRole(((Heading) parent).getLevel()) : "text.body");
+            domain.textColor(text, color == ui.muted ? "muted" : "text");
         }
         return text;
     }

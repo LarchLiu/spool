@@ -119,6 +119,7 @@ type PresentationLayout = {
   measurements: Set<() => void>;
   restores?: (() => void)[];
   frame?: number;
+  correctionFrame?: number;
 };
 const fallbackSurface = {};
 const presentationLayouts = new WeakMap<object, PresentationLayout>();
@@ -152,6 +153,11 @@ export function subscribeTypographyMeasurements(
 }
 export function layoutRevision(surface?: Window) {
   return presentationLayout(surface).layout.revision;
+}
+/** 滚动事件在恢复后的下一帧送达；菜单只在这个短批次内保护程序性校正。 */
+export function presentationLayoutPending(surface?: Window) {
+  const state = presentationLayout(surface);
+  return state.restores !== undefined || state.correctionFrame !== undefined;
 }
 export function typographyMeasurement(
   content: string,
@@ -229,6 +235,11 @@ export function updatePresentationLayout(
       const current = state.restores ?? [];
       state.restores = undefined;
       for (const restore of current) restore();
+      if (state.correctionFrame !== undefined)
+        cancelFrame?.(state.correctionFrame);
+      state.correctionFrame = requestFrame(() => {
+        state.correctionFrame = undefined;
+      });
     });
   });
 }

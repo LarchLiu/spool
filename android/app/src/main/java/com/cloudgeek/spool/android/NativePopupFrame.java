@@ -13,20 +13,36 @@ final class NativePopupFrame extends FrameLayout {
     private final NativeUi ui;
     private final View body;
     private float radius;
+    private int normalRadius, fixedShadow;
+    private boolean bordered, lineBorder, themedShadow;
 
     NativePopupFrame(NativeUi ui, View body, int radius, int border, float shadowY, float blur, int shadowColor) {
         super(ui.context);
         this.ui = ui; this.body = body;
         setClipChildren(false); setClipToPadding(false);
         restyle(radius, border, shadowY, blur, shadowColor);
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        if (domain != null) domain.paint(this, this::updatePresentation);
     }
 
     void restyle(int radius, int border, float shadowY, float blur, int shadowColor) {
         if (surface != null) { surface.removeView(body); removeView(surface); }
+        normalRadius = radius; bordered = border != 0; lineBorder = border == ui.line;
+        themedShadow = shadowColor == ui.shadow; fixedShadow = shadowColor;
         this.radius = radius * getResources().getDisplayMetrics().density;
         surface = new NativeSurface(ui, ui.elevated, border, radius, 0, shadowY, blur, shadowColor);
         surface.addView(body, new LinearLayout.LayoutParams(-1, -1));
         addView(surface);
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        if (domain != null) updatePresentation(domain.snapshot());
+    }
+
+    private void updatePresentation(NativeAppearanceSnapshot next) {
+        WebPalette palette = new WebPalette(next.dark);
+        float corner = normalRadius * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style"));
+        radius = corner * getResources().getDisplayMetrics().density;
+        int border = !bordered ? 0 : next.moreContrast ? palette.text : lineBorder ? palette.line : palette.borderStrong;
+        surface.updateAppearance(palette.elevated, border, corner, themedShadow ? palette.shadow : fixedShadow);
     }
 
     Rect place(Rect viewport, int x, int y, int width, int height) {

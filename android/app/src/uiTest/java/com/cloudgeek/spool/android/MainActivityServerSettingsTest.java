@@ -126,10 +126,22 @@ public class MainActivityServerSettingsTest {
             CharSequence title = f.dialog().content.title.getText();
             assertEquals("Spool · Settings\u2002v0.1.52", title.toString());
             android.text.Spanned styled = (android.text.Spanned) title;
-            android.text.style.RelativeSizeSpan[] sizes = styled.getSpans("Spool · Settings".length(), title.length(), android.text.style.RelativeSizeSpan.class);
-            assertEquals(1, sizes.length); assertEquals(0.75f, sizes[0].getSizeChange(), 0.001f);
-            android.text.style.StyleSpan[] weights = styled.getSpans("Spool · Settings".length(), title.length(), android.text.style.StyleSpan.class);
-            assertEquals(1, weights.length); assertEquals(android.graphics.Typeface.NORMAL, weights[0].getStyle());
+            assertEquals(0, styled.getSpans(0, title.length(), android.text.style.RelativeSizeSpan.class).length);
+            NativeSettings original = f.dialog();
+            java.util.List<java.util.List<String>> calls = new java.util.ArrayList<>(MainActivityGoalTest.ShadowClient.calls);
+            int reads = MainActivityGoalTest.ShadowClient.reads.size();
+            for (String mode : NativeTypography.modes()) {
+                f.h.<NativeTypographyPreferences>get("typographyPreferences").update(mode);
+                org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertSame(original, f.dialog()); assertEquals(calls, MainActivityGoalTest.ShadowClient.calls); assertEquals(reads, MainActivityGoalTest.ShadowClient.reads.size());
+                android.text.Spanned current = (android.text.Spanned) original.content.title.getText();
+                NativeMetaTextSpan[] spans = current.getSpans("Spool · Settings".length(), current.length(), NativeMetaTextSpan.class);
+                assertEquals(1, spans.length);
+                android.text.TextPaint paint = new android.text.TextPaint(original.content.title.getPaint()); spans[0].updateMeasureState(paint);
+                float expected = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                        NativeTypography.resolve("text.meta", mode).fontSizeSp, original.content.title.getResources().getDisplayMetrics());
+                assertEquals(expected, paint.getTextSize(), .01f); assertEquals(NativeTypefaces.weight(400), paint.getTypeface());
+            }
             assertEquals(java.util.Arrays.asList("GET", "/api/version", "", "", "en"), MainActivityGoalTest.ShadowClient.calls.get(0));
         }
     }

@@ -6,6 +6,7 @@
 @import "./history-search.css";
 @import "./intelligent-ui/components.css";
 @import "./intelligent-ui/UIBlock.css";
+@import "./intelligent-ui/presentation.css";
 
 .application-error {
   min-height: 100dvh;

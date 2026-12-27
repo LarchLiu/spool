@@ -1,3 +1,5 @@
+@import "./domain-presentation.css";
+
 .meeting-room {
   --meeting-muted: color-mix(in srgb, var(--text) 73%, var(--surface));
   --meeting-record-accent: var(--notification-failed);
@@ -5,7 +7,9 @@
   display: grid;
   grid-template: auto 1fr / minmax(175px, 24%) minmax(0, 1fr);
   background: var(--atmosphere);
-  font-size: 14px;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .meeting-room button,
 .meeting-actions button,
@@ -14,15 +18,19 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 6px 6px;
+  row-gap: calc(6px * var(--chat-density-spacing));
   min-height: 34px;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  padding: 6px 11px;
+  border-radius: calc(8px * var(--chat-corner-scale));
+  padding: calc(6px * var(--chat-density-spacing)) 11px
+    calc(6px * var(--chat-density-spacing)) 11px;
   background: var(--elevated);
   color: var(--text);
   text-decoration: none;
-  font-size: 13px;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .meeting-room button:not(:disabled):hover,
 .meeting-actions button:not(:disabled):hover,
@@ -36,7 +44,8 @@
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 16px 16px;
+  row-gap: calc(16px * var(--chat-density-spacing));
   height: 60px;
   padding: 0 max(22px, env(safe-area-inset-right)) 0
     max(22px, env(safe-area-inset-left));
@@ -60,7 +69,8 @@
 .meeting-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 12px 12px;
+  row-gap: calc(12px * var(--chat-density-spacing));
   min-width: 0;
   flex: 1;
 }
@@ -76,7 +86,7 @@
 }
 .meeting-room .meeting-toolbar .meeting-inspector-toggle {
   width: 34px;
-  padding: 0;
+  padding: 0 0 0 0;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -86,14 +96,17 @@
   color: var(--text);
 }
 .meeting-archive {
-  padding: 18px 12px;
+  padding: calc(18px * var(--chat-density-spacing)) 12px
+    calc(18px * var(--chat-density-spacing)) 12px;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
 }
 .meeting-archive h2,
 .meeting-inspector h2 {
-  margin: 0 0 12px;
-  font-size: 13px;
+  margin: 0 0 calc(12px * var(--chat-density-spacing)) 0;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .meeting-archive h2 {
   padding-inline: 8px;
@@ -108,8 +121,9 @@
   justify-items: start;
   column-gap: 6px;
   width: 100%;
-  margin-block: 4px;
-  padding: 10px 7px;
+  margin-block: calc(4px * var(--chat-density-spacing));
+  padding: calc(10px * var(--chat-density-spacing)) 7px
+    calc(10px * var(--chat-density-spacing)) 7px;
   background: transparent;
   border-color: transparent;
   text-align: left;
@@ -119,7 +133,7 @@
   border-color: var(--border-strong);
 }
 .meeting-archive > button > svg {
-  margin-top: 1px;
+  margin-top: calc(1px * var(--chat-density-spacing));
 }
 .meeting-archive > button > :not(svg) {
   grid-column: 2;
@@ -146,21 +160,23 @@
 .meeting-title-row {
   display: flex;
   align-items: start;
-  gap: 8px;
-  margin-bottom: 16px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
+  margin-bottom: calc(16px * var(--chat-density-spacing));
 }
 .meeting-title-row > div {
   flex: 1;
   min-width: 0;
 }
 .meeting-title-row h1 {
-  margin: 0;
-  font-size: clamp(22px, 3vw, 31px);
-  line-height: 1.2;
+  margin: 0 0 0 0;
+  font: var(--text-heading-lg-font-weight) var(--text-heading-lg-font-size) /
+    var(--text-heading-lg-line-height) var(--text-heading-lg-font-family);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
   overflow-wrap: anywhere;
 }
 .meeting-title-row p {
-  margin: 6px 0 0;
+  margin: calc(6px * var(--chat-density-spacing)) 0 0 0;
   color: var(--meeting-muted);
 }
 .meeting-player,
@@ -170,24 +186,26 @@
 .meeting-filters,
 .meeting-transcript,
 .meeting-inspector section {
-  padding: 13px;
+  padding: calc(13px * var(--chat-density-spacing)) 13px
+    calc(13px * var(--chat-density-spacing)) 13px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--chat-corner-scale));
 }
 .meeting-microphone-level {
-  margin: 0;
+  margin: 0 0 0 0;
 }
 .meeting-microphone-level figcaption {
-  font-size: 13px;
-  font-weight: 600;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .meeting-microphone-bars {
   display: grid;
   grid-template: 1fr / repeat(40, minmax(0, 1fr));
   align-items: center;
   height: 44px;
-  margin-top: 6px;
+  margin-top: calc(6px * var(--chat-density-spacing));
 }
 .meeting-microphone-bars i {
   justify-self: center;
@@ -207,14 +225,15 @@
 .meeting-player-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 12px 12px;
+  row-gap: calc(12px * var(--chat-density-spacing));
 }
 .meeting-player .meeting-play {
   display: grid;
   place-items: center;
   min-width: 39px;
   height: 39px;
-  padding: 0;
+  padding: 0 0 0 0;
   border-radius: 50%;
 }
 .meeting-scrubber {
@@ -224,43 +243,48 @@
 .meeting-scrubber input {
   width: 100%;
   accent-color: var(--color-primary);
-  margin: 0;
+  margin: 0 0 0 0;
 }
 .meeting-scrubber div {
   display: flex;
   justify-content: space-between;
   font-variant-numeric: tabular-nums;
   color: var(--meeting-muted);
-  font-size: 12px;
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .meeting-player small {
   display: block;
-  margin-top: 8px;
+  margin-top: calc(8px * var(--chat-density-spacing));
   color: var(--meeting-muted);
 }
 .meeting-capture {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 10px 10px;
+  row-gap: calc(10px * var(--chat-density-spacing));
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: calc(16px * var(--chat-density-spacing));
 }
 .meeting-capture-progress {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 13px;
+  row-gap: calc(8px * var(--chat-density-spacing));
 }
 .meeting-capture-progress p {
   flex-basis: 100%;
-  margin: 0;
+  margin: 0 0 0 0;
   color: var(--meeting-muted);
 }
 .meeting-capture-progress strong,
 .meeting-inspector h2 {
   display: flex;
-  gap: 7px;
+  gap: 7px 7px;
+  row-gap: calc(7px * var(--chat-density-spacing));
   align-items: center;
 }
 .meeting-capture-progress strong {
@@ -269,29 +293,36 @@
 .meeting-capture-clock {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 6px 6px;
+  row-gap: calc(6px * var(--chat-density-spacing));
 }
 .meeting-capture-clock > time {
-  font-size: 23px;
-  font-weight: 600;
+  font: var(--text-heading-lg-font-weight) var(--text-heading-lg-font-size) /
+    var(--text-heading-lg-line-height) var(--text-heading-lg-font-family);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
   font-variant-numeric: tabular-nums;
 }
 .meeting-capture-clock > span,
 .meeting-capture-progress > span {
   color: var(--meeting-muted);
-  font-size: 13px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .meeting-capture-controls,
 .meeting-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
 }
 .meeting-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: 13px 0;
+  gap: 6px 6px;
+  row-gap: calc(6px * var(--chat-density-spacing));
+  margin: calc(13px * var(--chat-density-spacing)) 0
+    calc(13px * var(--chat-density-spacing)) 0;
 }
 .meeting-tabs button {
   background: transparent;
@@ -300,22 +331,24 @@
 .meeting-tabs button[aria-pressed="true"] {
   background: var(--soft);
   border-color: var(--border-strong);
-  font-weight: 600;
+  font-weight: var(--typography-weight-semibold);
 }
 .meeting-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
+  margin-bottom: calc(8px * var(--chat-density-spacing));
 }
 .meeting-room :is(input[type="search"], select),
 .meeting-editor :is(input, textarea) {
   color: var(--text);
   border: 1px solid var(--border-strong);
-  border-radius: 7px;
+  border-radius: calc(7px * var(--chat-corner-scale));
   background: var(--input);
   min-height: 32px;
-  padding: 4px 7px;
+  padding: calc(4px * var(--chat-density-spacing)) 7px
+    calc(4px * var(--chat-density-spacing)) 7px;
   max-width: 100%;
 }
 .meeting-filters input {
@@ -324,8 +357,8 @@
 }
 .meeting-transcript {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: 0 0 0 0;
+  padding: 0 0 0 0;
 }
 .meeting-transcript:empty {
   display: none;
@@ -333,14 +366,15 @@
 .meeting-dialogue .meeting-transcript {
   background: none;
   border: 0;
-  padding: 0;
+  padding: 0 0 0 0;
 }
 .meeting-transcript li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
-  gap: 12px;
-  padding: 10px;
+  gap: calc(12px * var(--chat-density-spacing)) 12px;
+  padding: calc(10px * var(--chat-density-spacing)) 10px
+    calc(10px * var(--chat-density-spacing)) 10px;
 }
 .meeting-transcript li + li {
   border-top: 1px solid var(--line);
@@ -349,11 +383,12 @@
   background: var(--soft);
 }
 .meeting-transcript :is(select, strong) {
-  font-size: 12px;
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .meeting-transcript p {
-  margin: 5px 0 0;
-  line-height: 1.48;
+  margin: calc(5px * var(--chat-density-spacing)) 0 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -385,7 +420,8 @@
   z-index: 3;
   box-sizing: border-box;
   width: min(340px, 100%);
-  padding: 12px 16px;
+  padding: calc(12px * var(--chat-density-spacing)) 16px
+    calc(12px * var(--chat-density-spacing)) 16px;
   border-left: 1px solid var(--line);
   background: var(--elevated);
   overflow: auto;
@@ -394,46 +430,50 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 8px 8px;
+  row-gap: calc(8px * var(--chat-density-spacing));
+  margin-bottom: calc(12px * var(--chat-density-spacing));
 }
 .meeting-inspector-heading h2 {
-  margin: 0;
+  margin: 0 0 0 0;
 }
 .meeting-inspector-heading button {
   width: 34px;
-  padding: 0;
+  padding: 0 0 0 0;
 }
 .meeting-inspector section + section {
-  margin-top: 12px;
+  margin-top: calc(12px * var(--chat-density-spacing));
 }
 .meeting-inspector ul {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: 0 0 0 0;
+  padding: 0 0 0 0;
 }
 .meeting-inspector li {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 5px;
+  gap: 5px 5px;
+  row-gap: calc(5px * var(--chat-density-spacing));
   overflow-wrap: anywhere;
 }
 .meeting-inspector li + li {
-  margin-top: 4px;
+  margin-top: calc(4px * var(--chat-density-spacing));
 }
 .meeting-inspector dl {
-  margin: 0;
+  margin: 0 0 0 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  font-size: 12px;
+  gap: calc(8px * var(--chat-density-spacing)) 8px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .meeting-inspector dt {
   color: var(--meeting-muted);
 }
 .meeting-inspector dd {
-  margin: 0;
+  margin: 0 0 0 0;
   max-width: 92px;
   overflow-wrap: anywhere;
   text-align: right;
@@ -446,10 +486,11 @@
   color: var(--meeting-muted);
 }
 .meeting-notice {
-  padding: 10px;
+  padding: calc(10px * var(--chat-density-spacing)) 10px
+    calc(10px * var(--chat-density-spacing)) 10px;
   background: var(--notice-bg);
   color: var(--notice-text);
-  border-radius: 8px;
+  border-radius: calc(8px * var(--chat-corner-scale));
 }
 .meeting-notice.error {
   background: var(--error-bg);
@@ -460,9 +501,10 @@
   display: grid;
   justify-items: center;
   align-content: center;
-  gap: 8px;
+  gap: calc(8px * var(--chat-density-spacing)) 8px;
   text-align: center;
-  padding: 20px;
+  padding: calc(20px * var(--chat-density-spacing)) 20px
+    calc(20px * var(--chat-density-spacing)) 20px;
   min-height: min(60vh, 420px);
 }
 .meeting-access {
@@ -472,7 +514,7 @@
 .meeting-access h1,
 .meeting-empty p,
 .meeting-access p {
-  margin: 0;
+  margin: 0 0 0 0;
 }
 .meeting-empty svg,
 .meeting-access svg {
@@ -481,8 +523,9 @@
 .meeting-editor {
   width: min(420px, calc(100% - 24px));
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  padding: 18px;
+  border-radius: calc(12px * var(--chat-corner-scale));
+  padding: calc(18px * var(--chat-density-spacing)) 18px
+    calc(18px * var(--chat-density-spacing)) 18px;
   color: var(--text);
   background: var(--elevated);
 }
@@ -490,16 +533,18 @@
   background: #0006;
 }
 .meeting-editor h2 {
-  margin: 0 0 12px;
-  font-size: 17px;
+  margin: 0 0 calc(12px * var(--chat-density-spacing)) 0;
+  font: var(--text-heading-md-font-weight) var(--text-heading-md-font-size) /
+    var(--text-heading-md-line-height) var(--text-heading-md-font-family);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .meeting-editor label {
   display: grid;
-  gap: 8px;
-  margin-top: 10px;
+  gap: calc(8px * var(--chat-density-spacing)) 8px;
+  margin-top: calc(10px * var(--chat-density-spacing));
 }
 .meeting-dialogue-name-options {
-  margin-block: 12px;
+  margin-block: calc(12px * var(--chat-density-spacing));
 }
 .meeting-dialogue-name-options summary {
   cursor: pointer;
@@ -515,20 +560,22 @@
   border-color: var(--error-border);
 }
 .meeting-dialogue-name-error {
-  margin: 4px 0 0;
+  margin: calc(4px * var(--chat-density-spacing)) 0 0 0;
   color: var(--error-text);
-  font-size: 13px;
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .meeting-dialogue-names,
 .meeting-notes-agents {
   min-inline-size: 0;
-  margin: 0;
-  padding: 0;
+  margin: 0 0 0 0;
+  padding: 0 0 0 0;
   border: 0;
 }
 .meeting-notes-agents legend {
-  margin-bottom: 6px;
-  font-weight: 600;
+  margin-bottom: calc(6px * var(--chat-density-spacing));
+  font-weight: var(--typography-weight-semibold);
 }
 .meeting-notes-agents .model-menu-inline {
   position: static;
@@ -540,7 +587,7 @@
 .meeting-room .meeting-notes-agents .agent-rail-item {
   min-height: 36px;
   border: 0;
-  padding: 0;
+  padding: 0 0 0 0;
   background: transparent;
   color: var(--muted);
 }
@@ -565,41 +612,43 @@
 }
 .meeting-suggestions {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: 0 0 0 0;
+  padding: 0 0 0 0;
 }
 .meeting-suggestions li {
   display: grid;
   justify-items: start;
-  gap: 6px;
+  gap: calc(6px * var(--chat-density-spacing)) 6px;
   overflow-wrap: anywhere;
 }
 .meeting-suggestions li + li {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: calc(12px * var(--chat-density-spacing));
+  padding-top: calc(12px * var(--chat-density-spacing));
   border-top: 1px solid var(--line);
 }
 .meeting-suggestions p {
-  margin: 0;
+  margin: 0 0 0 0;
   white-space: pre-wrap;
 }
 .meeting-editor .meeting-actions {
   justify-content: end;
-  margin-top: 14px;
+  margin-top: calc(14px * var(--chat-density-spacing));
 }
 @media (max-width: 720px) {
   .meeting-toolbar {
     height: 56px;
     padding-inline: max(12px, env(safe-area-inset-left))
       max(12px, env(safe-area-inset-right));
-    gap: 8px;
+    gap: 8px 8px;
+    row-gap: calc(8px * var(--chat-density-spacing));
   }
   .meeting-brand {
-    gap: 6px;
+    gap: 6px 6px;
+    row-gap: calc(6px * var(--chat-density-spacing));
   }
   .meeting-room .meeting-toolbar button:not(.meeting-record) {
     width: 34px;
-    padding: 0;
+    padding: 0 0 0 0;
   }
   .meeting-toolbar button:not(.meeting-record) > span {
     display: none;

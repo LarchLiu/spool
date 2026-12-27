@@ -25,7 +25,10 @@ final class NativeKanbanPager extends RecyclerView {
     setOverScrollMode(OVER_SCROLL_NEVER);
     setNestedScrollingEnabled(false);
     setMinimumHeight(ui.dp(240));
-    LinearLayoutManager layout = new LinearLayoutManager(ui.context, HORIZONTAL, false);
+    // 页高由外层视口和既有最小高度决定，离屏列重排不能把整块看板撑高。
+    LinearLayoutManager layout = new LinearLayoutManager(ui.context, HORIZONTAL, false) {
+      @Override public boolean isAutoMeasureEnabled() { return false; }
+    };
     setLayoutManager(layout);
     PagerSnapHelper snap = new PagerSnapHelper();
     snap.attachToRecyclerView(this);
@@ -44,7 +47,10 @@ final class NativeKanbanPager extends RecyclerView {
         FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(-1, -1);
         int sideGutter = ui.dp(16), topBottomGutter = ui.dp(24);
         bounds.setMargins(sideGutter, topBottomGutter, sideGutter, topBottomGutter);
-        page.addView(column.apply(groups.get(position)), bounds);
+        View content = column.apply(groups.get(position));
+        page.addView(content, bounds);
+        NativeDomainPresentation owner = NativeDomainPresentation.find(ui);
+        if (owner != null) owner.margins(content, 24, 24);
       }
 
       @Override

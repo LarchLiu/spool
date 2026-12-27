@@ -57,18 +57,33 @@ export function SessionWorkspacePopover({
   useEffect(() => () => clearTimeout(closeTimer.current), []);
   useLayoutEffect(() => {
     if (!open || !trigger.current || !popup.current) return;
-    const anchor = trigger.current.getBoundingClientRect();
-    const panel = popup.current.getBoundingClientRect();
-    setPosition({
-      left: Math.max(
-        8,
-        Math.min(anchor.left, window.innerWidth - panel.width - 8),
-      ),
-      top: Math.max(
-        8,
-        Math.min(anchor.bottom + 8, window.innerHeight - panel.height - 8),
-      ),
-    });
+    const button = trigger.current;
+    const panel = popup.current;
+    const update = () => {
+      const anchor = button.getBoundingClientRect();
+      const bounds = panel.getBoundingClientRect();
+      const next = {
+        left: Math.max(
+          8,
+          Math.min(anchor.left, window.innerWidth - bounds.width - 8),
+        ),
+        top: Math.max(
+          8,
+          Math.min(anchor.bottom + 8, window.innerHeight - bounds.height - 8),
+        ),
+      };
+      setPosition((current) =>
+        current?.left === next.left && current.top === next.top
+          ? current
+          : next,
+      );
+    };
+    // 字号和密度改变后重测原弹窗，不关闭或替换可选择的路径文本。
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(button);
+    observer.observe(panel);
+    return () => observer.disconnect();
   }, [open, workspace, error]);
   useEffect(() => {
     if (!open) return;

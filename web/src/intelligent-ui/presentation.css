@@ -1,0 +1,259 @@
+/* P3：发布的 IUI 原语消费共享角色；不改变 guest、状态或长文阅读契约。 */
+.iui-root {
+  font: var(--text-body-font-weight) var(--text-body-font-size) /
+    var(--text-body-line-height) var(--text-body-font-family);
+  letter-spacing: var(--text-body-letter-spacing);
+}
+.markdown .iui-root .iui-text {
+  font: var(--text-body-font-weight) var(--text-body-font-size) /
+    var(--text-body-line-height) var(--text-body-font-family);
+  letter-spacing: var(--text-body-letter-spacing);
+  max-width: none;
+  margin: 0;
+}
+.markdown .iui-root .iui-text-muted,
+.iui-root :is(.iui-card-subtitle, .iui-stat-label, .iui-field-feedback),
+.ui-chart,
+.ui-chart button,
+:is(.iui-block-loading, .iui-block-streaming, .iui-block-notice) {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+/* tone 卡片沿用已校验的 IUI 次要墨色；共享 muted 在其渐变上不足 4.5:1。 */
+.markdown .iui-root .iui-text-muted,
+.iui-root :is(.iui-card-subtitle, .iui-stat-label) {
+  color: var(--iui-muted);
+}
+:root[data-appearance-contrast="more"] .iui-root {
+  --iui-muted: var(--text);
+}
+:is(.iui-block-loading, .iui-block-streaming),
+.iui-block-notice:not(.iui-block-notice-error) {
+  color: var(--text-secondary-color);
+}
+.markdown .iui-root .iui-text-heading {
+  font: var(--text-heading-md-font-weight) var(--text-heading-md-font-size) /
+    var(--text-heading-md-line-height) var(--text-heading-md-font-family);
+  letter-spacing: var(--text-heading-md-letter-spacing);
+}
+.markdown .iui-root .iui-text-subheading,
+.iui-root .iui-card-title,
+.ui-chart figcaption {
+  font: var(--text-heading-sm-font-weight) var(--text-heading-sm-font-size) /
+    var(--text-heading-sm-line-height) var(--text-heading-sm-font-family);
+  letter-spacing: var(--text-heading-sm-letter-spacing);
+}
+.markdown .iui-root .iui-text-code {
+  font: var(--text-code-font-weight) var(--presentation-code-font-size) /
+    var(--text-code-line-height) var(--text-code-font-family);
+  letter-spacing: var(--text-code-letter-spacing);
+  border-radius: calc(5px * var(--chat-corner-scale));
+  padding-block: calc(2px * var(--chat-density-spacing));
+}
+.iui-root .iui-stat-value {
+  font: var(--text-title-font-weight) var(--text-title-font-size) /
+    var(--text-title-line-height) var(--text-title-font-family);
+  letter-spacing: var(--text-title-letter-spacing);
+}
+.iui-root :is(.iui-stat-delta, .iui-badge) {
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
+}
+.iui-root .iui-stat-delta {
+  color: var(--text-meta-color);
+}
+.iui-root :is(.iui-button, .iui-choice, .iui-select-trigger, .iui-table),
+.iui-root .iui-select-options [role="option"],
+.iui-block-retry {
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
+}
+.iui-root :is(.iui-label, .iui-slider-value),
+.iui-root .iui-table th {
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
+  color: var(--text-label-color);
+}
+.iui-root .iui-input {
+  font: var(--text-input-font-weight) var(--text-input-font-size) /
+    var(--text-input-line-height) var(--text-input-font-family);
+  letter-spacing: var(--text-input-letter-spacing);
+}
+@media (max-width: 720px) {
+  .iui-root .iui-input {
+    font-size: var(--text-input-editor-font-size);
+  }
+}
+/* 密度只改纵向间距，Row 横向间隔与图表 178px 绘图区保持结构尺寸。 */
+.iui-stack.iui-gap-sm {
+  row-gap: calc(8px * var(--chat-density-spacing));
+}
+.iui-stack.iui-gap-md {
+  row-gap: calc(12px * var(--chat-density-spacing));
+}
+.iui-stack.iui-gap-lg {
+  row-gap: calc(18px * var(--chat-density-spacing));
+}
+.iui-row.iui-wrap.iui-gap-sm {
+  row-gap: calc(8px * var(--chat-density-spacing));
+}
+.iui-row.iui-wrap.iui-gap-md {
+  row-gap: calc(12px * var(--chat-density-spacing));
+}
+.iui-row.iui-wrap.iui-gap-lg {
+  row-gap: calc(18px * var(--chat-density-spacing));
+}
+.iui-card {
+  padding-block: calc(14px * var(--chat-density-spacing));
+  border-radius: calc(12px * var(--chat-corner-scale));
+}
+.iui-card-header {
+  margin-bottom: calc(10px * var(--chat-density-spacing));
+}
+.iui-card-subtitle {
+  margin-top: calc(2px * var(--chat-density-spacing));
+}
+.iui-stat {
+  row-gap: calc(2px * var(--chat-density-spacing));
+  padding-block: calc(10px * var(--chat-density-spacing));
+  border-radius: calc(10px * var(--chat-corner-scale));
+}
+.iui-badge {
+  padding-block: calc(2px * var(--chat-density-spacing));
+}
+.iui-button {
+  padding-block: calc(6px * var(--chat-density-spacing));
+  border-radius: calc(8px * var(--chat-corner-scale));
+  min-height: 34px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.iui-field {
+  row-gap: calc(5px * var(--chat-density-spacing));
+}
+.iui-input,
+.iui-select-trigger {
+  padding-block: calc(6px * var(--chat-density-spacing));
+  border-radius: calc(9px * var(--chat-corner-scale));
+}
+.iui-select-menu {
+  margin-top: calc(2px * var(--chat-density-spacing));
+  border-radius: calc(10px * var(--chat-corner-scale));
+}
+.iui-root .iui-select-menu .iui-select-options {
+  row-gap: calc(2px * var(--chat-density-spacing));
+  padding-block: calc(4px * var(--chat-density-spacing));
+  max-width: none;
+}
+.iui-root .iui-select-menu .iui-select-options > li {
+  margin: 0;
+}
+.iui-select-options [role="option"],
+.iui-choice {
+  padding-block: calc(7px * var(--chat-density-spacing));
+}
+.iui-select-options [role="option"] {
+  border-radius: calc(6px * var(--chat-corner-scale));
+}
+.iui-radio-group {
+  row-gap: calc(5px * var(--chat-density-spacing));
+  padding-block: calc(4px * var(--chat-density-spacing));
+  border-radius: calc(8px * var(--chat-corner-scale));
+}
+.iui-radio-group.iui-segmented {
+  row-gap: calc(4px * var(--chat-density-spacing));
+}
+.iui-choice {
+  border-radius: calc(4px * var(--chat-corner-scale));
+}
+.iui-table-wrap {
+  border-radius: calc(10px * var(--chat-corner-scale));
+}
+.iui-table :is(th, td) {
+  padding-block: calc(8px * var(--chat-density-spacing));
+}
+.iui-table .iui-table-empty {
+  padding-block: calc(16px * var(--chat-density-spacing)) !important;
+}
+.ui-chart {
+  padding-block: calc(16px * var(--chat-density-spacing));
+  border-radius: calc(14px * var(--chat-corner-scale));
+}
+.ui-chart figcaption {
+  margin-bottom: calc(6px * var(--chat-density-spacing));
+}
+.ui-chart-reading strong {
+  color: var(--text);
+}
+.ui-chart-plot {
+  margin-block: calc(12px * var(--chat-density-spacing))
+    calc(4px * var(--chat-density-spacing));
+}
+.ui-chart-plot button {
+  padding-bottom: calc(6px * var(--chat-density-spacing));
+}
+.ui-chart-pie {
+  margin-top: calc(12px * var(--chat-density-spacing));
+  row-gap: calc(12px * var(--chat-density-spacing));
+}
+.ui-chart-legend button {
+  padding-block: calc(6px * var(--chat-density-spacing));
+}
+.ui-chart button {
+  color: var(--text-secondary-color);
+  border-radius: calc(6px * var(--chat-corner-scale));
+}
+.iui-block-panel {
+  padding-block: calc(14px * var(--chat-density-spacing));
+}
+.iui-block-notice {
+  padding-block: calc(8px * var(--chat-density-spacing));
+}
+.iui-block-retry {
+  padding-block: calc(2px * var(--chat-density-spacing));
+  border-radius: calc(6px * var(--chat-corner-scale));
+}
+:root[data-appearance-contrast="more"]
+  :is(
+    .iui-card,
+    .iui-stat,
+    .iui-input,
+    .iui-select-trigger,
+    .iui-select-menu,
+    .iui-radio-group,
+    .iui-table-wrap,
+    .ui-chart
+  ) {
+  border-color: var(--text);
+}
+:root[data-appearance-motion="reduce"]
+  :is(
+    .iui-root,
+    .iui-root *,
+    .ui-chart,
+    .ui-chart *,
+    .iui-block-panel,
+    .iui-block-panel *
+  ) {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .iui-root,
+    .iui-root *,
+    .ui-chart,
+    .ui-chart *,
+    .iui-block-panel,
+    .iui-block-panel *
+  ) {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto;
+  }
+}

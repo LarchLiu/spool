@@ -10,9 +10,13 @@ import android.view.View;
 final class NativeMeetingPulse extends View {
     private final NativeUi ui;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private boolean paused;
+    private boolean paused, reduceMotion;
+    private int ink;
     NativeMeetingPulse(NativeUi ui) {
-        super(ui.context); this.ui = ui;
+        super(ui.context); this.ui = ui; ink = ui.notificationFailed;
+        new NativeNavigationPresentation(ui).paint(this, next -> {
+            ink = new WebPalette(next.dark).notificationFailed; reduceMotion = next.reduceMotion; invalidate();
+        });
         setFocusable(true); setVisibility(GONE);
         setAccessibilityDelegate(new AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
@@ -32,13 +36,13 @@ final class NativeMeetingPulse extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         float x = getWidth() * .5f, y = getHeight() * .5f;
-        paint.setColor(ui.dark ? 0xffff8278 : 0xffb2382b);
+        paint.setColor(ink);
         float dot = ui.dp(3);
         if (paused) {
             for (int i : new int[] {-1, 1}) canvas.drawRoundRect(x + i * dot - 1, y - dot, x + i * dot + 1, y + dot, 1, 1, paint);
         } else {
             canvas.drawCircle(x, y, dot, paint);
-            if (ValueAnimator.areAnimatorsEnabled() && isShown() && getWindowVisibility() == VISIBLE) {
+            if (!reduceMotion && ValueAnimator.areAnimatorsEnabled() && isShown() && getWindowVisibility() == VISIBLE) {
                 float progress = (SystemClock.uptimeMillis() % 1800) / 1800f;
                 paint.setAlpha((int) (78 * (1 - progress)));
                 canvas.drawCircle(x, y, dot + ui.dp(5) * progress, paint);

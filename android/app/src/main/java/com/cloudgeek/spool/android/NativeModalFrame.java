@@ -45,6 +45,11 @@ final class NativeModalFrame extends FrameLayout {
         if (surface != body) surface.addView(body, new LinearLayout.LayoutParams(-1, -2));
         setClipChildren(false); setClipToPadding(false);
         addView(surface, new FrameLayout.LayoutParams(-2, -2));
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        if (domain != null) domain.paint(surface, next -> {
+            WebPalette palette = new WebPalette(next.dark);
+            surface.updateAppearance(palette.elevated, NativeDomainPresentation.color(next, "border"), domain.corner(next, profile.radius), profile.shadow);
+        });
     }
 
     static void prepare(Dialog dialog, NativeUi ui, Profile profile) {

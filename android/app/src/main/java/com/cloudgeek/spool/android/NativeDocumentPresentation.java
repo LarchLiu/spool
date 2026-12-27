@@ -104,9 +104,9 @@ final class NativeDocumentPresentation implements AutoCloseable {
             view.setLinkTextColor(palette.primary);
         });
     }
-    void paint(View view, Consumer<NativeAppearanceSnapshot> painter) {
+    Runnable paint(View view, Consumer<NativeAppearanceSnapshot> painter) {
         painter.accept(snapshot);
-        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View attached) {
                 if (!closed) { painters.computeIfAbsent(view, key -> new ArrayList<>()).add(painter); painter.accept(snapshot); }
             }
@@ -114,8 +114,16 @@ final class NativeDocumentPresentation implements AutoCloseable {
                 java.util.List<Consumer<NativeAppearanceSnapshot>> bindings = painters.get(view);
                 if (bindings != null) { bindings.remove(painter); if (bindings.isEmpty()) painters.remove(view); }
             }
-        });
+        };
+        view.addOnAttachStateChangeListener(listener);
         if (view.isAttachedToWindow()) painters.computeIfAbsent(view, key -> new ArrayList<>()).add(painter);
+        java.lang.ref.WeakReference<View> owner = new java.lang.ref.WeakReference<>(view);
+        return () -> {
+            View target = owner.get(); if (target == null) return;
+            target.removeOnAttachStateChangeListener(listener);
+            java.util.List<Consumer<NativeAppearanceSnapshot>> bindings = painters.get(target);
+            if (bindings != null) { bindings.remove(painter); if (bindings.isEmpty()) painters.remove(target); }
+        };
     }
     void textColor(TextView view, String role) {
         colors.put(view, role); WebPalette palette = new WebPalette(snapshot.dark);

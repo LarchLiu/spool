@@ -38,7 +38,7 @@ export function SettingsList({
       {items.length ? (
         <ul className="settings-items">
           {items.map((item) => (
-            <li key={item.id}>
+            <li key={item.id} data-anchor-id={`entity:${item.id}`}>
               <button
                 type="button"
                 className="settings-list-item"

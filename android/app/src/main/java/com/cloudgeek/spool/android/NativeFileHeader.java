@@ -15,6 +15,7 @@ final class NativeFileHeader extends LinearLayout {
     final NativeUi.IconButton web;
     final NativeSessionWorkspace workspaceInfo;
     private final NativeUi ui;
+    private final NativeNavigationPresentation presentation;
     private final TextView project;
     private final String name;
     NativePopover workspaceMenu;
@@ -26,7 +27,7 @@ final class NativeFileHeader extends LinearLayout {
         super(ui.context);
         this.ui = ui;
         this.name = name;
-        NativeNavigationPresentation presentation = new NativeNavigationPresentation(ui);
+        presentation = new NativeNavigationPresentation(ui);
         setMinimumHeight(ui.dp(49));
         setOrientation(HORIZONTAL); setGravity(Gravity.CENTER_VERTICAL);
         // The browser owns the 1px left border; accumulate it with the 14px inset.
@@ -41,7 +42,7 @@ final class NativeFileHeader extends LinearLayout {
         title.setOrientation(HORIZONTAL); title.setGravity(Gravity.CENTER_VERTICAL);
         title.addView(ui.decorativeIcon("folder-open", 16));
         project = ui.bold(name.isEmpty() ? ui.t("Files") : name, 12);
-        presentation.text(project, "text.ui"); project.setSingleLine(true); project.setEllipsize(TextUtils.TruncateAt.END);
+        presentation.text(project, "text.label"); project.setSingleLine(true); project.setEllipsize(TextUtils.TruncateAt.END);
         LayoutParams projectParams = new LayoutParams(-2, -2); projectParams.setMarginStart(ui.dp(8)); title.addView(project, projectParams);
         workspaceToggle = ui.icon("chevron-down", 18, ui.t("Switch directory"), this::showWorkspaces);
         workspaceToggle.setVisibility(GONE); workspaceToggle.setMinimumWidth(0); workspaceToggle.setMinimumHeight(0);
@@ -79,6 +80,7 @@ final class NativeFileHeader extends LinearLayout {
         if (state == null || state.workspaces.length() < 2) return;
         if (workspaceMenu != null && workspaceMenu.isShowing()) { workspaceMenu.dismiss(); return; }
         workspaceMenu = new NativePopover(ui, 300, 10, 5);
+        presentation.padding(workspaceMenu.content, 5, 5);
         int selected = 0;
         for (int i = 0; i < state.workspaces.length(); i++) {
             org.json.JSONObject option = state.workspaces.optJSONObject(i);
@@ -89,14 +91,15 @@ final class NativeFileHeader extends LinearLayout {
             String label = NativeFileModel.directoryName(path) + " · " + (kind.equals("main") ? ui.t("Main checkout") : kind.equals("worktree") ? ui.t("Worktree") : ui.t("Directory"));
             String branch = option.optString("branch", option.optString("commit"));
             if (!branch.isEmpty()) label += " · " + branch;
-            workspaceMenu.selectOption(label, path, current, () -> {
+            LinearLayout row = workspaceMenu.selectOption(label, path, current, () -> {
                 workspaceMenu.dismiss();
                 if (option.optBoolean("available") && selectWorkspace != null) selectWorkspace.accept(path);
             });
-            if (!option.optBoolean("available")) {
-                android.view.View row = workspaceMenu.content.getChildAt(workspaceMenu.content.getChildCount() - 1);
-                row.setEnabled(false); row.setAlpha(.45f);
-            }
+            LinearLayout copy = (LinearLayout) row.getChildAt(0);
+            presentation.text((TextView) copy.getChildAt(0), "text.ui");
+            presentation.text((TextView) copy.getChildAt(1), "text.meta");
+            presentation.padding(row, 8, 8);
+            if (!option.optBoolean("available")) { row.setEnabled(false); row.setAlpha(.45f); }
         }
         workspaceMenu.showSelect(workspaceToggle, selected, 300, 36, 5);
     }

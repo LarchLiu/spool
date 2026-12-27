@@ -42,6 +42,8 @@ final class NativeProjectPluginToolbar extends LinearLayout {
         project.setEllipsize(TextUtils.TruncateAt.END);
         title.addView(project, new LayoutParams(0, -2, 1));
         addView(title, new LayoutParams(0, -2, 1));
+        NativeDomainPresentation.bindText(ui, feature, "text.heading.sm");
+        NativeDomainPresentation.bindText(ui, project, "text.ui");
     }
 
     void setProjectName(String name) {
@@ -54,7 +56,9 @@ final class NativeProjectPluginToolbar extends LinearLayout {
             compact = narrow;
             feature.setVisibility(narrow ? GONE : VISIBLE);
             divider.setVisibility(narrow ? GONE : VISIBLE);
-            ui.typography(project, 14, narrow ? ui.text : ui.muted, narrow ? 650 : 400);
+            NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+            if (domain == null) ui.typography(project, 14, narrow ? ui.text : ui.muted, narrow ? 650 : 400);
+            else domain.textColor(project, narrow ? "text" : "muted");
             onCompactChanged.accept(narrow);
         }
         super.onMeasure(widthSpec, heightSpec);

@@ -12,7 +12,7 @@ import java.util.List;
 class NativeMarkdownFlow extends LinearLayout implements NativeMarkdownFlowBox {
     static final class Item {
         final View view;
-        final float before, after;
+        float before, after;
         float y;
         Item(View view, float before, float after) { this.view = view; this.before = before; this.after = after; }
     }
@@ -48,6 +48,12 @@ class NativeMarkdownFlow extends LinearLayout implements NativeMarkdownFlowBox {
         items.clear(); items.addAll(next); requestLayout();
     }
 
+    /** 正式排版只更新现有项的几何，不重新同步子节点或解析 Markdown。 */
+    void margins(Item item, float before, float after) {
+        if (item.before == before && item.after == after) return;
+        item.before = before; item.after = after; requestLayout();
+    }
+
     void inset(float left, float top, float right, float bottom) {
         if (this.left == left && this.top == top && this.right == right && this.bottom == bottom) return;
         this.left = left; this.top = top; this.right = right; this.bottom = bottom;
@@ -55,7 +61,8 @@ class NativeMarkdownFlow extends LinearLayout implements NativeMarkdownFlowBox {
     }
 
     void leftBorder(float width, int color) {
-        borderWidth = width; border.setColor(color); setWillNotDraw(false);
+        if (borderWidth == width && border.getColor() == color) return;
+        borderWidth = width; border.setColor(color); setWillNotDraw(false); invalidate();
     }
 
     @Override protected void onDraw(Canvas canvas) {

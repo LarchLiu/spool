@@ -14,16 +14,18 @@ final class NativeUpdateView extends LinearLayout {
     private final NativeUi ui;
     NativeUpdateView(NativeUi ui, Runnable check, Runnable download, Runnable install, Runnable cancelUpdate) {
         super(ui.context); this.ui = ui; setOrientation(VERTICAL);
-        status = ui.text("", 11, ui.muted); status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE); addView(status);
+        status = NativeDomainPresentation.label(ui, "", "text.secondary", 11, ui.muted); status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE); addView(status);
         progress = new ProgressBar(ui.context, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100); LayoutParams bar = new LayoutParams(-1, ui.dp(4)); bar.topMargin = ui.dp(8); addView(progress, bar);
         buttons = ui.row();
         action = ui.quietButton(ui.t("Check for updates"), check); buttons.addView(action);
         cancel = ui.quietButton(ui.t("Cancel"), cancelUpdate); buttons.addView(cancel);
         for (Button button : new Button[]{action, cancel}) {
-            ui.typography(button, 11, ui.muted, 400);
+            if (NativeDomainPresentation.find(ui) == null) ui.typography(button, 11, ui.muted, 400);
+            else NativeDomainPresentation.bindButton(ui, button, false);
             button.setMaxLines(1);
-            button.setPadding(0, ui.dp(7), 0, ui.dp(7));
+            button.setPadding(0, ui.dp(7), 0, ui.dp(7)); NativeDomainPresentation.bindPadding(ui, button, 7, 7);
+            NativeDomainPresentation.bindPadding(ui, button, 7, 7);
         }
         this.check = check; this.download = download; this.install = install;
     }

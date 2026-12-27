@@ -16,6 +16,8 @@ final class NativeDrawer extends NativeSwipeLayout {
     final LinearLayout sheet;
     private final boolean right;
     private ValueAnimator animation;
+    private boolean reduceMotion;
+    private Runnable animationComplete;
     private float hidden = 1;
     private float dragOrigin, dragDistance;
     private boolean dismissing, dragging, opening;
@@ -28,6 +30,14 @@ final class NativeDrawer extends NativeSwipeLayout {
     NativeDrawer(NativeUi ui, boolean right, Runnable close) {
         super(ui);
         this.right = right;
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        if (domain != null) domain.paint(this, next -> {
+            reduceMotion = next.reduceMotion;
+            if (reduceMotion && animation != null) {
+                Runnable complete = animationComplete; stopAnimation(); hidden = dismissing ? 1 : 0; positionSheet();
+                if (complete != null) complete.run();
+            }
+        });
         swipes(direction -> !dismissing && direction == (right ? 1 : -1),
                 new SwipeListener() {
                     @Override public void drag(int direction, float distance) { NativeDrawer.this.drag(distance, false); }
@@ -45,6 +55,7 @@ final class NativeDrawer extends NativeSwipeLayout {
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setBackgroundColor(right ? ui.elevated : ui.sidebar);
         sheet.setClickable(true);
+        if (domain != null) domain.paint(sheet, next -> sheet.setBackgroundColor(right ? new WebPalette(next.dark).elevated : new WebPalette(next.dark).sidebar));
         sheet.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(sheet, new FrameLayout.LayoutParams(ui.dp(right ? 360 : 298), -1, right ? Gravity.END : Gravity.START));
     }
@@ -57,7 +68,9 @@ final class NativeDrawer extends NativeSwipeLayout {
         title.setEllipsize(TextUtils.TruncateAt.END);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(ui.icon("close", 18, ui.t(closeLabel), close));
-        sheet.addView(header, new LinearLayout.LayoutParams(-1, ui.dp(56)));
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        if (domain != null) { domain.text(title, "text.heading.sm"); header.setMinimumHeight(ui.dp(56)); }
+        sheet.addView(header, new LinearLayout.LayoutParams(-1, domain == null ? ui.dp(56) : -2));
         sheet.addView(ui.divider());
     }
 
@@ -101,20 +114,20 @@ final class NativeDrawer extends NativeSwipeLayout {
 
     private void animateTo(float target, Runnable complete) {
         stopAnimation();
-        if (!ValueAnimator.areAnimatorsEnabled() || hidden == target) {
+        if (reduceMotion || !ValueAnimator.areAnimatorsEnabled() || hidden == target) {
             hidden = target; positionSheet();
             if (complete != null) complete.run();
             return;
         }
         ValueAnimator next = ValueAnimator.ofFloat(hidden, target);
-        animation = next;
+        animation = next; animationComplete = complete;
         next.setDuration(200);
         next.setInterpolator(new PathInterpolator(.25f, .1f, .25f, 1));
         next.addUpdateListener(value -> { hidden = (float) value.getAnimatedValue(); positionSheet(); });
         next.addListener(new AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(Animator animator) {
                 if (animation != animator) return;
-                animation = null;
+                animation = null; animationComplete = null;
                 if (complete != null) complete.run();
             }
         });
@@ -142,7 +155,7 @@ final class NativeDrawer extends NativeSwipeLayout {
 
     private void stopAnimation() {
         if (animation == null) return;
-        ValueAnimator previous = animation; animation = null;
+        ValueAnimator previous = animation; animation = null; animationComplete = null;
         previous.removeAllUpdateListeners(); previous.removeAllListeners(); previous.cancel();
     }
 

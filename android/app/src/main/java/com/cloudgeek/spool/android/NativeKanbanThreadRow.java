@@ -25,6 +25,10 @@ final class NativeKanbanThreadRow extends LinearLayout {
         toggle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         toggle.setSingleLine(true);
         toggle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        NativeNavigationPresentation navigation = new NativeNavigationPresentation(ui);
+        navigation.text(toggle, "text.ui");
+        navigation.padding(toggle, toggle.getPaddingTop() / getResources().getDisplayMetrics().density,
+                toggle.getPaddingBottom() / getResources().getDisplayMetrics().density);
         toggle.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         ui.setButtonIcon(toggle, expanded ? "chevron-down" : "chevron-right", 12, false);
         if (android.os.Build.VERSION.SDK_INT >= 30)

@@ -239,7 +239,9 @@ test(
         assert.equal(glyphBox.height, 13);
         assert.equal(await preview.getAttribute("aria-pressed"), "true");
         assert.equal(
-          await page.locator(".iui-block-header > svg.lucide-mouse-pointer-click").count(),
+          await page
+            .locator(".iui-block-header > svg.lucide-mouse-pointer-click")
+            .count(),
           1,
         );
         await page.locator(".markdown-code-block pre code").waitFor();
@@ -426,6 +428,284 @@ test(
       await page.getByRole("alert").waitFor();
       await page.getByRole("button", { name: "Retry", exact: true }).waitFor();
     }
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "P3: every published IUI primitive reflows in place without guest messages or reading overrides",
+  { skip: !chrome, timeout: 120000 },
+  async (t) => {
+    requireRunTemp();
+    const server = await createTestViteServer(t, {
+      configFile: false,
+      root: fileURLToPath(new URL("..", import.meta.url)),
+      plugins: [
+        {
+          name: "iui-presentation-page",
+          configureServer(server) {
+            server.middlewares.use((req, res, next) => {
+              if (!req.url?.startsWith("/iui-presentation")) return next();
+              res.setHeader("Content-Type", "text/html");
+              res.end(
+                '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script type="module" src="/test/intelligent-ui-appearance-fixture.tsx"></script></body></html>',
+              );
+            });
+          },
+        },
+      ],
+      esbuild: { jsx: "automatic" },
+      optimizeDeps: {
+        include: [
+          "react",
+          "react-dom/client",
+          "react-dom",
+          "react/jsx-runtime",
+          "quickjs-emscripten-core",
+          "@jitl/quickjs-wasmfile-release-sync",
+          "sucrase",
+          "sucrase/dist/esm/parser/index.js",
+          "sucrase/dist/esm/parser/tokenizer/types.js",
+          "@lezer/javascript",
+        ],
+      },
+      server: {
+        host: "127.0.0.1",
+        port: 0,
+        fs: { allow: [fileURLToPath(new URL("../..", import.meta.url))] },
+      },
+    });
+    await server.listen();
+    const browser = await chromium.launch({
+      executablePath: chrome,
+      headless: true,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const settle = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+          ),
+      );
+    const modes = [
+      ["small", 13, 14, 12, 11, 16, 24],
+      ["normal", 14, 15, 13, 12, 18, 26],
+      ["large", 16, 18, 15, 13, 21, 29],
+    ];
+    for (const theme of ["light", "dark"])
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(
+          `${server.resolvedUrls.local[0]}iui-presentation?p3&theme=${theme}`,
+        );
+        await page.waitForFunction(
+          (theme) => document.documentElement.dataset.theme === theme,
+          theme,
+        );
+        await page
+          .getByRole("button", { name: "Run locally · 0", exact: true })
+          .waitFor();
+        await page
+          .getByRole("button", { name: "Run locally · 0", exact: true })
+          .click();
+        await page
+          .getByRole("button", { name: "Run locally · 1", exact: true })
+          .waitFor();
+        const note = page.getByRole("textbox", {
+          name: "Local note",
+          exact: true,
+        });
+        await note.fill("Keep this local draft");
+        await page
+          .getByText(
+            "Selection: starter · Users: 10 · Note: Keep this local draft",
+            { exact: true },
+          )
+          .waitFor();
+        const chart = page.locator(".ui-chart").first();
+        await chart.getByRole("button").last().click();
+        const select = page.getByRole("button", { name: "Plan", exact: true });
+        await select.click();
+        await page
+          .getByRole("option", { name: "Starter", exact: true })
+          .waitFor();
+        await page.evaluate(() => {
+          const selectors = [
+            ".iui-root",
+            ".iui-input",
+            ".iui-select-menu",
+            ".ui-chart",
+            ".iui-table-wrap",
+          ];
+          window.iuiOriginalNodes = selectors.map((selector) =>
+            document.querySelector(selector),
+          );
+          window.iuiOriginalMessages = JSON.stringify(
+            window.iuiPresentation.messages,
+          );
+          window.iuiOriginalChart = [
+            ...document.querySelectorAll(
+              '.ui-chart button[aria-pressed="true"]',
+            ),
+          ];
+        });
+        for (const [mode, ui, body, secondary, meta, heading, title] of modes)
+          for (const density of ["compact", "normal", "comfortable"]) {
+            await page.evaluate(
+              async ({ mode, density }) => {
+                await window.iuiPresentation.typography.update(mode);
+                await window.iuiPresentation.appearance.update("reading", {
+                  reading_font: "serif",
+                  reading_spacing: "relaxed",
+                  reading_width: "narrow",
+                });
+                await window.iuiPresentation.appearance.update("code", {
+                  code_size:
+                    density === "compact"
+                      ? "smaller"
+                      : density === "comfortable"
+                        ? "larger"
+                        : "inherit",
+                });
+                await window.iuiPresentation.appearance.update("layout", {
+                  density,
+                  corner_style: "rounded",
+                });
+                await window.iuiPresentation.appearance.update(
+                  "accessibility",
+                  { motion: "reduce", contrast: "more" },
+                );
+              },
+              { mode, density },
+            );
+            await settle();
+            const result = await page.evaluate(() => {
+              const style = (selector) => {
+                const css = getComputedStyle(document.querySelector(selector));
+                return [
+                  parseFloat(css.fontSize),
+                  parseFloat(css.lineHeight),
+                  css.fontWeight,
+                  css.fontFamily,
+                ];
+              };
+              return {
+                nodes: [
+                  ".iui-root",
+                  ".iui-input",
+                  ".iui-select-menu",
+                  ".ui-chart",
+                  ".iui-table-wrap",
+                ].every(
+                  (selector, i) =>
+                    document.querySelector(selector) ===
+                    window.iuiOriginalNodes[i],
+                ),
+                messages:
+                  JSON.stringify(window.iuiPresentation.messages) ===
+                  window.iuiOriginalMessages,
+                charts: window.iuiOriginalChart.every(
+                  (node) =>
+                    node.isConnected &&
+                    node.getAttribute("aria-pressed") === "true",
+                ),
+                body: style(
+                  ".iui-text:not(.iui-text-muted, .iui-text-heading, .iui-text-subheading, .iui-text-code)",
+                ),
+                code: style(".iui-text-code"),
+                secondary: style(".iui-text-muted"),
+                heading: style(".iui-text-heading"),
+                subheading: style(".iui-text-subheading"),
+                title: style(".iui-stat-value"),
+                meta: style(".iui-badge"),
+                label: style(".iui-label"),
+                ui: style(".iui-select-trigger"),
+                option: style('.iui-select-options [role="option"]'),
+                input: style(".iui-input"),
+                table: style(".iui-table"),
+                chart: style(".ui-chart figcaption"),
+                legend: style(".ui-chart button"),
+                menu: document
+                  .querySelector(".iui-select-trigger")
+                  .getAttribute("aria-expanded"),
+              };
+            });
+            assert.equal(result.nodes, true);
+            assert.equal(result.messages, true);
+            assert.equal(result.charts, true);
+            assert.equal(result.menu, "true");
+            for (const key of ["ui", "option", "table"])
+              assert.equal(result[key][0], ui, `${key}/${mode}`);
+            assert.equal(result.body[0], body);
+            assert.equal(result.body[1], body * 1.75);
+            assert.ok(result.body[3].includes("system-ui"));
+            const codeSize = {
+              small: [11, 12, 13],
+              normal: [12, 13, 14],
+              large: [13, 15, 16],
+            }[mode][["compact", "normal", "comfortable"].indexOf(density)];
+            assert.equal(result.code[0], codeSize);
+            assert.ok(Math.abs(result.code[1] - codeSize * 1.65) < 0.01);
+            assert.equal(result.secondary[0], secondary);
+            assert.equal(result.meta[0], meta);
+            assert.equal(result.label[0], secondary);
+            assert.equal(result.heading[0], heading);
+            assert.equal(result.heading[2], "600");
+            assert.equal(result.subheading[0], body);
+            assert.equal(result.chart[0], body);
+            assert.equal(result.legend[0], secondary);
+            assert.equal(result.title[0], title);
+            assert.equal(result.title[2], "600");
+            assert.equal(
+              result.input[0],
+              width <= 720 ? Math.max(body, 16) : body,
+            );
+            assert.equal(await note.inputValue(), "Keep this local draft");
+            await contained(page);
+          }
+        await page.keyboard.press("Escape");
+        await note.evaluate((node) => {
+          node.focus({ preventScroll: true });
+          node.setSelectionRange(2, 9);
+        });
+        await page.evaluate(() =>
+          window.iuiPresentation.typography.update("normal"),
+        );
+        await settle();
+        assert.deepEqual(
+          await note.evaluate((node) => [
+            node.selectionStart,
+            node.selectionEnd,
+            node === document.activeElement,
+          ]),
+          [2, 9, true],
+        );
+        await page
+          .getByRole("button", { name: "Run locally · 1", exact: true })
+          .click();
+        await page
+          .getByRole("button", { name: "Run locally · 2", exact: true })
+          .waitFor();
+        if (
+          (theme === "dark" && width === 320) ||
+          (theme === "light" && width === 1280)
+        ) {
+          await mkdir(artifacts, { recursive: true });
+          for (let i = 0; i < 3; i++)
+            await page
+              .locator(".ui-chart")
+              .nth(i)
+              .screenshot({
+                path: `${artifacts}/p3-chart-${theme}-${width}-${i}.png`,
+              });
+        }
+      }
     assert.deepEqual(errors, []);
   },
 );
