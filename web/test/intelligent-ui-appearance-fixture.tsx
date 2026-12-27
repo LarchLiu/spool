@@ -1,10 +1,28 @@
 import { createRoot } from "react-dom/client";
 import { MarkdownMessage } from "../src/markdown-message";
+import { PieChart } from "../src/intelligent-ui/charts";
+
 import { translator } from "../src/i18n";
 import type { Locale } from "../src/preferences";
 import { typographyPreferences } from "../src/typography";
 import { appearancePreferences, documentAppearance } from "../src/appearance";
 import "../src/style.css";
+
+/** 复用正式图表验证业务数据过滤，不通过重新挂载来切配色。 */
+export function mountChartIdentity() {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const update = (labels: string[], value = 10) =>
+    root.render(
+      <PieChart
+        title="Stable identity"
+        data={labels.map((label) => ({ label, value }))}
+      />,
+    );
+  update(["A", "B", "C"]);
+  return update;
+}
 
 // 使用生产 Markdown 围栏渲染、应用 CSS、可见性观察器与 module Worker/QuickJS。
 // 不使用合成 composition 事件或真实应用数据。
@@ -78,6 +96,7 @@ const presentationSource = source.replace(
   <Text variant="subheading">Secondary heading</Text>
   <Text variant="code">const local = 1;</Text>
   <Stat label="Local total" value={42} delta="Stable locally" />
+  <Row><Stat label="Info total" value={11} tone="info" /><Stat label="Success total" value={22} tone="success" /><Stat label="Warning total" value={33} tone="warning" /><Stat label="Danger total" value={44} tone="danger" /></Row>
   <Textarea label="Long note" value={note} onChange={setNote} />
   <NumberInput label="Seats" value={users} min={0} max={100} onChange={setUsers} />
   <Checkbox label="Local checkbox" checked={false} onChange={() => {}} />
@@ -87,7 +106,7 @@ const presentationSource = source.replace(
   <Segmented label="Local segments" value="one" options={["one", "two"]} onChange={() => {}} />
   <BarChart title="Local bars" data={[{label:"One",value:10},{label:"Two",value:20}]} />
   <LineChart title="Local line" data={[{label:"One",value:10},{label:"Two",value:20}]} />
-  <PieChart title="Local pie" data={[{label:"One",value:10},{label:"Two",value:20}]} />
+  <PieChart title="Local pie" data={[{label:"One",value:10},{label:"Two",value:10},{label:"Three",value:10}]} />
 </Stack></Card><Row>`,
 );
 const locale: Locale =
@@ -122,7 +141,7 @@ createRoot(document.getElementById("root")!).render(
         locale,
       }}
     >
-      {`\`\`\`intelligent-ui\n${content}\n\`\`\`\n`}
+      {`\`\`\`intelligent-ui\n${content}\n\`\`\`\n${params.has("p4") ? "\n```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n  classDef fixed fill:#8a30a1,stroke:#2a1133,color:#fff\n  class A fixed\n```\n" : ""}`}
     </MarkdownMessage>
     <button type="button">After component</button>
   </main>,

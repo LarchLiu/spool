@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { labMix } from './css-lab.mjs';
 import { generateDesignTokens, paletteHex, readPaletteModel } from '../../tools/generate-design-tokens.mjs';
 import { hasSharedTranslation } from './shared-ui-text.mjs';
+import { chartPaletteOutputs, readChartPalette } from '../../tools/chart-palette.mjs';
 import { VoiceMessageIcon } from '../../web/src/voice-message-icon.tsx';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const require = createRequire(path.join(root, 'web/package.json'));
@@ -37,6 +38,7 @@ function write(relative, contents) {
       fs.writeFileSync(target, contents);
   }
 }
+if (!textOnly) for (const [relative, contents] of Object.entries(chartPaletteOutputs(readChartPalette({root})))) write(relative, contents);
 const icons = {
   menu:'Menu', close:'X', back:'ArrowLeft', send:'ArrowUp', stop:'Square', arrow_down:'ArrowDown', arrow_up:'ArrowUp',
   more:'Ellipsis', grip_vertical:'GripVertical', list_end:'ListEnd', corner_down_right:'CornerDownRight', pencil:'Pencil', archive:'Archive', trash:'Trash2', pin:'Pin', pin_off:'PinOff',
@@ -151,11 +153,39 @@ function argb(value) {
   if(s.length===3||s.length===4)s=[...s].map(c=>c+c).join('');
   return `0x${s.length===8?s.slice(6)+s.slice(0,6):'ff'+s}`;
 }
-const expandHex=color=>color.length===4?'#'+[...color.slice(1)].map(c=>c+c).join(''):color;
-const srgbMix=(first,second,weight)=>'#'+[0,1,2].map(i=>Math.round(parseInt(expandHex(first).slice(1+i*2,3+i*2),16)*weight+parseInt(expandHex(second).slice(1+i*2,3+i*2),16)*(1-weight)).toString(16).padStart(2,'0')).join('');
-const peoplePalette=palette=>({selection:srgbMix(palette['--color-primary'],palette['--elevated'],.09),own:srgbMix(palette['--color-primary'],palette['--elevated'],.11),border:palette['--color-primary']+'2e'});
-const peopleLight=peoplePalette(light),peopleDark=peoplePalette(dark);
-write('android/app/src/main/java/com/cloudgeek/spool/android/NativePeoplePalette.java',`package com.cloudgeek.spool.android;\n\n/** Generated from Web people-chat sRGB color mixes. */\nfinal class NativePeoplePalette {\n${Object.keys(peopleLight).map(key=>`    final int ${key};`).join('\n')}\n    NativePeoplePalette(boolean dark) {\n${Object.keys(peopleLight).map(key=>`        ${key} = dark ? ${argb(peopleDark[key])} : ${argb(peopleLight[key])};`).join('\n')}\n    }\n}\n`);
+const peopleMixes={selection:.09,own:.11};
+write('android/app/src/main/java/com/cloudgeek/spool/android/NativePeoplePalette.java',`package com.cloudgeek.spool.android;
+
+/** 从 Web people-chat sRGB 混色生成；运行时使用有效色板，不缓存经典亮暗值。 */
+final class NativePeoplePalette {
+${[...Object.keys(peopleMixes),'border'].map(key=>`    final int ${key};`).join('\n')}
+    NativePeoplePalette(boolean dark) {
+        this(new WebPalette(dark));
+    }
+    NativePeoplePalette(WebPalette palette) {
+        this(palette, false);
+    }
+    NativePeoplePalette(NativeAppearanceSnapshot snapshot) {
+        this(snapshot.palette, snapshot.moreContrast);
+    }
+    private NativePeoplePalette(WebPalette palette, boolean moreContrast) {
+        double target = moreContrast ? NativePaletteRules.enhancedTextContrast : NativePaletteRules.minimumTextContrast;
+${Object.entries(peopleMixes).map(([key,amount])=>`        ${key} = mix(palette, ${amount}, palette.${key === 'selection' ? 'primary' : 'text'}, target);`).join('\n')}
+        border = (palette.primary & 0x00ffffff) | 0x2e000000;
+    }
+    private static String hex(int color) {
+        return String.format(java.util.Locale.ROOT, "#%06X", color & 0xffffff);
+    }
+    private static int mix(WebPalette palette, double amount, int ink, double target) {
+        for (double factor : new double[] {1, 0.5}) {
+            String background = NativePaletteColor.mixColor(hex(palette.elevated), hex(palette.primary), amount * factor);
+            if (NativePaletteColor.contrastRatio(hex(ink), background) >= target)
+                return 0xff000000 | (int) Long.parseLong(background.substring(1), 16);
+        }
+        return palette.elevated;
+    }
+}
+`);
 function diffPalette(dark) {
  const theme=JSON.parse(fs.readFileSync(path.join(root,`web/node_modules/@pierre/theme/themes/pierre-${dark?'dark':'light'}.json`),'utf8')).colors;
  const bg=theme['editor.background'],fg=theme['editor.foreground'],added=theme['gitDecoration.addedResourceForeground'],deleted=theme['gitDecoration.deletedResourceForeground'];

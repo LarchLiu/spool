@@ -213,7 +213,10 @@ function MarkdownCodeBlock({
   const Icon =
     state === "copied" ? Check : state === "failed" ? CircleAlert : Copy;
   return (
-    <div className="markdown-code-block">
+    <div
+      className="markdown-code-block"
+      data-content-kind={isIntelligentUI ? "intelligent-ui" : undefined}
+    >
       <div
         className={`markdown-code-header${isIntelligentUI ? " iui-block-header" : ""}`}
       >

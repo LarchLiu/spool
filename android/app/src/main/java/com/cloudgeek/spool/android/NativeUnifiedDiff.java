@@ -32,7 +32,12 @@ final class NativeUnifiedDiff extends View implements NativeDocumentAnchor.Lines
             Matcher match = pattern.matcher(value); char kind = 'm'; String body = value; int before = 0, after = 0;
             if (match.find()) {
                 if (!rows.isEmpty()) rows.add(new Row("⋯", 'm', 0, 0));
-                old = Integer.parseInt(match.group(1)); next = Integer.parseInt(match.group(2)); hunk = true;
+                try {
+                    old = Integer.parseInt(match.group(1)); next = Integer.parseInt(match.group(2)); hunk = true;
+                } catch (NumberFormatException invalid) {
+                    // 无效或超出表示范围的 hunk 地址不能导致原生阅读器崩溃。
+                    hunk = false;
+                }
             }
             else if (value.startsWith("diff --git ")) hunk = false;
             else if (hunk && !value.isEmpty()) {
@@ -62,7 +67,8 @@ final class NativeUnifiedDiff extends View implements NativeDocumentAnchor.Lines
                 for (Row row : rows) widest = Math.max(widest, NativeCodeTabs.width(text, row.text, row.text.length()));
                 contentWidth = Math.round(widest) + gutter + ui.dp(12); requestLayout();
             }
-            palette = new NativeDiffPalette(NativeCodePresentation.dark(snapshot)); invalidate();
+            palette = new NativeDiffPalette(NativeCodePresentation.dark(snapshot));
+            setBackgroundColor(palette.bg); invalidate();
         });
     }
     @Override public int lineAt(int y) { return Math.max(0, Math.min(rows.size() - 1, (y - ui.dp(8)) / lineHeight)); }

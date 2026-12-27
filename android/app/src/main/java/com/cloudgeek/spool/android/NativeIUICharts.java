@@ -24,11 +24,6 @@ import org.json.JSONObject;
 
 /** 图形仅作增强；完整标签、原值和占比始终能用键盘及读屏访问。 */
 final class NativeIUICharts extends LinearLayout {
-    // 按 dataviz 的相邻色/CVD/亮暗门禁验证；亮色低对比项由常驻文字表补足。
-    private static final int[] LIGHT = {0xff257de0, 0xfff47230, 0xff00b894, 0xfff2a600,
-            0xffee7fac, 0xff008a17, 0xff6a4ce2, 0xffec4647};
-    private static final int[] DARK = {0xff338ced, 0xffe76624, 0xff00a888, 0xffd28e05,
-            0xffe24d8b, 0xff0aac23, 0xff9887ef, 0xffeb6263};
     private final NativeUi ui;
     private final NativeIUIPresentation presentation;
     private final NativeIUIPresentation.Binding presentationBinding;
@@ -87,7 +82,7 @@ final class NativeIUICharts extends LinearLayout {
         String unit = rawUnit instanceof String ? (String) rawUnit : "";
         JSONArray rows = props.optJSONArray("data");
         valid = textValid(caption, 160) && (unit.isEmpty() || textValid(unit, 16))
-                && rows != null && rows.length() <= (kind.equals("PieChart") ? 8 : 48);
+                && rows != null && rows.length() <= (kind.equals("PieChart") ? NativeIUIChartPalette.COUNT : 48);
         ArrayList<String> labels = new ArrayList<>();
         HashSet<String> seen = new HashSet<>();
         scale = 0; total = 0; data.clear();
@@ -106,7 +101,7 @@ final class NativeIUICharts extends LinearLayout {
         }
         // 已展示分类不会因过滤重排换色，新分类只使用当前空闲的固定槽。
         slots.keySet().retainAll(labels);
-        boolean[] used = new boolean[8];
+        boolean[] used = new boolean[NativeIUIChartPalette.COUNT];
         for (int slot : slots.values()) used[slot] = true;
         if (valid) {
             NumberFormat format = NumberFormat.getNumberInstance(Locale.forLanguageTag(ui.locale));
@@ -115,7 +110,7 @@ final class NativeIUICharts extends LinearLayout {
                 String label = labels.get(i);
                 int slot = slots.containsKey(label) ? slots.get(label) : 0;
                 if (!slots.containsKey(label) && kind.equals("PieChart")) {
-                    while (slot < 7 && used[slot]) slot++;
+                    while (slot < NativeIUIChartPalette.COUNT - 1 && used[slot]) slot++;
                     slots.put(label, slot); used[slot] = true;
                 }
                 double value = rows.optJSONObject(i).optDouble("value");
@@ -193,22 +188,26 @@ final class NativeIUICharts extends LinearLayout {
         }
         if (kind.equals("PieChart")) for (Datum point : data) {
             Button button = buttons.get(point.label);
-            if (button != null && button.getCompoundDrawablesRelative()[0] instanceof android.graphics.drawable.GradientDrawable)
-                ((android.graphics.drawable.GradientDrawable) button.getCompoundDrawablesRelative()[0]).setColor(color(point));
+            if (button != null && button.getCompoundDrawablesRelative()[0] instanceof android.graphics.drawable.GradientDrawable) {
+                // 系列色不是文字图标；通用按钮墨色不能覆盖分类色块。
+                button.setCompoundDrawableTintList(null);
+                android.graphics.drawable.GradientDrawable swatch = (android.graphics.drawable.GradientDrawable) button.getCompoundDrawablesRelative()[0];
+                swatch.setColor(color(point)); swatch.setStroke(ui.dp(1), palette.text);
+            }
         }
         if (plot.updateMetrics(next)) plot.requestLayout();
         plot.invalidate();
     }
     private void paintSelection(View button, NativeAppearanceSnapshot next) {
         WebPalette palette = next.palette;
-        int selectedFill = 0x14000000 | palette.primary & 0xffffff;
-        int focus = androidx.core.graphics.ColorUtils.blendARGB(palette.surface, palette.primary, .74f);
+        int selectedFill = palette.selected;
+        int focus = next.themePalette.color("--focus-ring");
         button.setBackground(ui.shape(button.isSelected() ? selectedFill : 0, presentation.corner(6, next),
                 button.hasFocus() ? next.moreContrast ? palette.text : focus : 0));
     }
 
     private static boolean textValid(String value, int max) { return value.length() <= max && !NativeIUIRenderer.trim(value).isEmpty(); }
-    private int color(Datum point) { return (presentation.snapshot().dark ? DARK : LIGHT)[point.slot]; }
+    private int color(Datum point) { return NativeIUIChartPalette.color(presentation.snapshot().dark, point.slot); }
     private int active() {
         for (int i = 0; i < data.size(); i++) if (data.get(i).label.equals(selected)) return i;
         return data.size() - 1;
@@ -309,7 +308,7 @@ final class NativeIUICharts extends LinearLayout {
                 paint.setColor(palette.primary); paint.setAlpha(i == active() ? 255 : 180);
                 if (kind.equals("LineChart")) {
                     if (i > 0) { paint.setStrokeWidth(ui.dp(2)); paint.setStrokeCap(Paint.Cap.ROUND); canvas.drawLine(previousX, previousY, x, y, paint); }
-                    paint.setAlpha(255); paint.setColor(palette.elevated); canvas.drawCircle(x, y, ui.dp(i == active() ? 8 : 6), paint);
+                    paint.setAlpha(255); paint.setColor(palette.surface); canvas.drawCircle(x, y, ui.dp(i == active() ? 8 : 6), paint);
                     paint.setColor(palette.primary); canvas.drawCircle(x, y, ui.dp(i == active() ? 6 : 4), paint);
                 } else if (ratio == 0) {
                     canvas.drawCircle(x, zero, ui.dp(4), paint);
@@ -333,22 +332,29 @@ final class NativeIUICharts extends LinearLayout {
             RectF circle = new RectF((getWidth() - diameter) / 2, (getHeight() - diameter) / 2,
                     (getWidth() + diameter) / 2, (getHeight() + diameter) / 2);
             float angle = -90;
+            Path[] edges = new Path[data.size()];
             for (int i = 0; i < data.size(); i++) {
                 Datum point = data.get(i); float sweep = (float) ((point.value / scale) / total * 360);
                 if (sweep > 0) {
                     paint.setColor(color(point)); paint.setAlpha(i == active() ? 255 : 190); paint.setStyle(Paint.Style.FILL);
                     canvas.drawArc(circle, angle, sweep, true, paint);
-                    // 扇区交界留同宽的表面色间隔，不用数据色外框。
-                    if (sweep < 360) {
-                        double radians = Math.toRadians(angle);
-                        paint.setColor(presentation.snapshot().palette.elevated); paint.setAlpha(255); paint.setStrokeWidth(ui.dp(2));
-                        canvas.drawLine(circle.centerX(), circle.centerY(), circle.centerX() + (float) Math.cos(radians) * diameter / 2,
-                                circle.centerY() + (float) Math.sin(radians) * diameter / 2, paint);
-                    }
+                    Path edge = edges[i] = new Path();
+                    if (sweep < 360) { edge.addArc(circle, angle, sweep); edge.lineTo(circle.centerX(), circle.centerY()); edge.close(); }
+                    else edge.addOval(circle, Path.Direction.CW);
                 }
                 angle += sweep;
             }
-            paint.setAlpha(255);
+            // 分类填色不变；表面色间隔与可读轮廓让同色自定义底也保留扇区边界。
+            WebPalette palette = presentation.snapshot().palette;
+            paint.setAlpha(255); paint.setStyle(Paint.Style.STROKE); paint.setStrokeJoin(Paint.Join.ROUND);
+            for (int pass = 0; pass < 2; pass++) {
+                paint.setColor(pass == 0 ? palette.surface : palette.text);
+                for (int i = 0; i < edges.length; i++) if (edges[i] != null) {
+                    paint.setStrokeWidth(ui.dp(i == active() ? 2.5f : 1.25f) + (pass == 0 ? ui.dp(4) : 0));
+                    canvas.drawPath(edges[i], paint);
+                }
+            }
+            paint.setStyle(Paint.Style.FILL);
         }
         @Override public boolean onTouchEvent(MotionEvent event) {
             if (data.isEmpty() || !valid || event.getActionMasked() == MotionEvent.ACTION_CANCEL) return false;

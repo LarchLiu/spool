@@ -274,7 +274,7 @@ function ScreenshotSelection({ surface }: { surface: CaptureSurface }) {
         const inside = selection && containsPoint(selection, start);
         const annotation: ScreenshotAnnotation | undefined =
           inside && !handle && tool && tool !== "move"
-            ? { tool, start, end: start }
+            ? { tool, start, end: start, ink: color() }
             : undefined;
         drag.current = {
           start,

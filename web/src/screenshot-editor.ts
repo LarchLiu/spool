@@ -6,6 +6,8 @@ export type ScreenshotAnnotation = {
   tool: AnnotationTool;
   start: CapturePoint;
   end: CapturePoint;
+  /** 用户标注是内容，不随之后的 UI 配色改变。旧调用可使用渲染器的默认墨色。 */
+  ink?: string;
 };
 
 export function pointInSelection(
@@ -51,6 +53,7 @@ export function renderScreenshot(
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const annotation of annotations) {
+    ctx.strokeStyle = annotation.ink ?? color;
     const start = {
       x: annotation.start.x * sx - left,
       y: annotation.start.y * sy - top,

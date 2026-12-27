@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createTestViteServer } from "./vite-fixture.mjs";
 import { createScratch } from "../../tools/test-scratch.mjs";
+import { contrastRatio } from "../src/palette-color.ts";
 
 const chrome = process.env.CHROME_BIN;
 const options = { skip: !chrome, timeout: 120000 };
@@ -805,6 +806,45 @@ test(
     await preserved(draft);
     await anchorPreserved(page, ".direct-message-log");
     assert.equal((await text(page, ".direct-message p")).size, 18);
+    for (const background of ["#000000", "#FFFFFF"]) {
+      await change(page, "large", {
+        palette: {
+          theme_style: "custom",
+          custom_colors: {
+            base: "spool",
+            light: { background, accent: "#FFFF00" },
+          },
+        },
+      });
+      await preserved(draft);
+      await anchorPreserved(page, ".direct-message-log");
+      const colors = await page
+        .locator(".direct-message.own .direct-message-bubble")
+        .first()
+        .evaluate((bubble) => {
+          const ctx = document.createElement("canvas").getContext("2d");
+          const pixel = (color) => {
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 1, 1);
+            return (
+              "#" +
+              [...ctx.getImageData(0, 0, 1, 1).data]
+                .slice(0, 3)
+                .map((value) => value.toString(16).padStart(2, "0"))
+                .join("")
+            );
+          };
+          return {
+            foreground: pixel(
+              getComputedStyle(bubble.querySelector("p")).color,
+            ),
+            background: pixel(getComputedStyle(bubble).backgroundColor),
+          };
+        });
+      assert.ok(contrastRatio(colors.foreground, colors.background) >= 4.5);
+      assert.deepEqual(await counts(page), before);
+    }
     assert.deepEqual(await counts(page), before);
     await domain(page, "voice");
     await page.locator(".voice-play-btn").click();
@@ -965,6 +1005,94 @@ test(
           (fontSize === 32 ? "native-text-200.png" : "native-page-200.png"),
       });
     }
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "P4：Git 行号/正负号属于代码色域，同 mode 反色 UI 不丢 diff 选区或重发业务请求",
+  options,
+  async (t) => {
+    const { page, errors } = await start(t, "git");
+    await page.locator(".git-file-row").first().click();
+    await page.locator(".git-diff-line code").first().waitFor();
+    const originalCounts = await counts(page);
+    await page.locator(".git-diff-source").evaluate((node) => {
+      const text = node.querySelector("code").firstChild;
+      getSelection().setBaseAndExtent(text, 9, text, 1);
+      window.p4Diff = { node, text, selected: getSelection().toString() };
+    });
+    for (const code_theme of ["light", "dark"])
+      for (const background of ["#000000", "#FFFFFF"]) {
+        await change(page, "normal", {
+          code: { code_theme },
+          palette: {
+            theme_style: "custom",
+            custom_colors: {
+              base: "spool",
+              light: {
+                background,
+                muted: background === "#000000" ? "#FFFFFF" : "#000000",
+              },
+            },
+          },
+        });
+        const result = await page
+          .locator(".git-diff-source")
+          .evaluate((source) => {
+            const before = window.p4Diff,
+              selection = getSelection();
+            const canvas = document.createElement("canvas"),
+              ctx = canvas.getContext("2d");
+            const hex = () =>
+              "#" +
+              [...ctx.getImageData(0, 0, 1, 1).data]
+                .slice(0, 3)
+                .map((value) => value.toString(16).padStart(2, "0"))
+                .join("");
+            const pairs = [
+              ...source.querySelectorAll(".git-line-number,.git-line-sign"),
+            ]
+              .filter((node) => node.textContent.trim())
+              .map((node) => {
+                ctx.clearRect(0, 0, 1, 1);
+                ctx.fillStyle = getComputedStyle(source).backgroundColor;
+                ctx.fillRect(0, 0, 1, 1);
+                ctx.fillStyle = getComputedStyle(
+                  node.parentElement,
+                ).backgroundColor;
+                ctx.fillRect(0, 0, 1, 1);
+                const bg = hex();
+                ctx.fillStyle = getComputedStyle(node).color;
+                ctx.fillRect(0, 0, 1, 1);
+                return { fg: hex(), bg, marker: node.textContent };
+              });
+            return {
+              pairs,
+              same: source === before.node && before.text.isConnected,
+              selection: selection.toString(),
+              expected: before.selected,
+              backwards:
+                selection.anchorNode === before.text &&
+                selection.anchorOffset === 9 &&
+                selection.focusOffset === 1,
+            };
+          });
+        assert.ok(result.pairs.length > 5);
+        assert.ok(result.pairs.some((pair) => pair.marker === "+"));
+        assert.ok(
+          result.pairs.some((pair) => ["-", "−"].includes(pair.marker)),
+        );
+        for (const pair of result.pairs)
+          assert.ok(
+            contrastRatio(pair.fg, pair.bg) >= 4.5,
+            JSON.stringify(pair),
+          );
+        assert.equal(result.same, true);
+        assert.equal(result.selection, result.expected);
+        assert.equal(result.backwards, true);
+        assert.deepEqual(await counts(page), originalCounts);
+      }
     assert.deepEqual(errors, []);
   },
 );

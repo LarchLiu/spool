@@ -96,6 +96,18 @@
 .approval-card pre::selection {
   background: var(--code-block-selection);
 }
+/* 标题与交互面板属于 UI；独立 code_theme 仅绘制真正的源码。 */
+.markdown-code-block > .markdown-code-header {
+  background: var(--surface);
+  color: var(--muted);
+}
+.markdown-code-block[data-content-kind="intelligent-ui"],
+:root[data-appearance-code-theme]
+  .markdown-code-block[data-content-kind="intelligent-ui"] {
+  background: var(--surface);
+  color: var(--text);
+  color-scheme: inherit;
+}
 @media print {
   /* Wiki 打印正文保持原来的独立 pt 规则，不携带设备代码字号/主题。 */
   .wiki-print-document .markdown pre {

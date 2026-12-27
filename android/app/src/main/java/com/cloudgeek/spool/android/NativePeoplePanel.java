@@ -71,11 +71,16 @@ final class NativePeoplePanel extends NativeFloatingWindow {
         ui.preciseText(editor); editor.setHorizontallyScrolling(false);
         editor.setPadding(ui.dp(11), ui.dp(9), ui.dp(11), ui.dp(9)); NativeDomainPresentation.find(ui).padding(editor, 9, 9); editor.setBackground(ui.shape(ui.input, 9, ui.line)); NativeDomainPresentation.find(ui).paint(editor, next -> editor.setBackground(ui.shape(next.palette.input, NativeDomainPresentation.find(ui).corner(next, 9), next.palette.line)));
         editor.setHintTextColor(ui.muted); editor.setImeOptions(EditorInfo.IME_ACTION_SEND); editor.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
+        presentation.paint(editor, next -> editor.setHintTextColor(NativeDomainPresentation.color(next, "muted")));
         presentation.text(editor, "text.input");
         composer.addView(editor, new LinearLayout.LayoutParams(0, -2, 1));
         send = new FrameLayout(ui.context); send.setBackground(ui.states(ui.primary, 10, 0, ui.primaryHover, ui.primary)); NativeDomainPresentation.find(ui).paint(send, next -> send.setBackground(ui.states(next.palette.primary, NativeDomainPresentation.find(ui).corner(next, 10), 0, next.palette.primaryHover, next.palette.primary))); send.setFocusable(true); send.setOnClickListener(view -> send());
-        arrow = ui.decorativeIcon("send", 17); ((android.widget.ImageView) arrow).setColorFilter(0xffffffff); send.addView(arrow, new FrameLayout.LayoutParams(ui.dp(17), ui.dp(17), Gravity.CENTER));
-        spinner = new NativeSpinner(ui, 17, ui.t("Working…")); spinner.setColorFilter(0xffffffff); send.addView(spinner, new FrameLayout.LayoutParams(ui.dp(17), ui.dp(17), Gravity.CENTER)); spinner.setVisibility(GONE);
+        arrow = ui.decorativeIcon("send", 17); send.addView(arrow, new FrameLayout.LayoutParams(ui.dp(17), ui.dp(17), Gravity.CENTER));
+        spinner = new NativeSpinner(ui, 17, ui.t("Working…")); send.addView(spinner, new FrameLayout.LayoutParams(ui.dp(17), ui.dp(17), Gravity.CENTER)); spinner.setVisibility(GONE);
+        presentation.paint(send, next -> {
+            ((android.widget.ImageView) arrow).setColorFilter(next.palette.onPrimary);
+            spinner.setColorFilter(next.palette.onPrimary);
+        });
         LinearLayout.LayoutParams button = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)); button.setMarginStart(ui.dp(6)); composer.addView(send, button); main.addView(composer);
         editor.addTextChangedListener(new TextWatcher() { public void beforeTextChanged(CharSequence s,int start,int count,int after) {} public void onTextChanged(CharSequence s,int start,int before,int count) {} public void afterTextChanged(Editable value) { if (!syncing) { draft.accept(value.toString()); controls(); } } });
         editor.setOnEditorActionListener((view, action, event) -> { if (action == EditorInfo.IME_ACTION_SEND) { send(); return true; } return false; });

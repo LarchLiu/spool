@@ -18,6 +18,7 @@ final class NativeIUIPresentation implements AutoCloseable {
     private final java.util.WeakHashMap<TextView, String> metrics = new java.util.WeakHashMap<>();
     private NativeAppearancePreferences.Subscription subscription;
     private NativeAppearanceSnapshot snapshot;
+    private NativeIUIPalette derived;
     private boolean closed, suspended;
     private final View.OnAttachStateChangeListener lifecycle = new View.OnAttachStateChangeListener() {
         public void onViewAttachedToWindow(View view) { attach(); }
@@ -37,6 +38,11 @@ final class NativeIUIPresentation implements AutoCloseable {
         return appearance == null || appearance.snapshot() == null ? NativeCodePresentation.defaults(ui) : appearance.snapshot();
     }
     NativeAppearanceSnapshot snapshot() { return snapshot; }
+    NativeIUIPalette palette(NativeAppearanceSnapshot next) {
+        if (derived == null || derived.source != next.palette || derived.dark != next.dark || derived.moreContrast != next.moreContrast)
+            derived = new NativeIUIPalette(next);
+        return derived;
+    }
     private void attach() {
         if (closed || suspended) return;
         if (appearance != null && subscription == null) subscription = appearance.subscribe(this::refresh);

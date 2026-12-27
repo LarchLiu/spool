@@ -1,7 +1,6 @@
 package com.cloudgeek.spool.android;
 
 import android.app.Dialog;
-import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
@@ -136,11 +135,12 @@ final class NativePushSettings extends Dialog {
         });
         Window window = getWindow();
         if (window != null) {
-            window.setBackgroundDrawable(new ColorDrawable(ui.sidebar));
             window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            window.setStatusBarColor(ui.surface); window.setNavigationBarColor(ui.sidebar);
-            window.getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
             if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
+            presentation.paint(page, next -> {
+                header.setBackgroundColor(next.palette.surface);
+                NativeWindow.palette(window, next.palette, next.palette.sidebar, page);
+            });
         }
         page.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {

@@ -152,15 +152,27 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
         }
         NativeDiffPalette palette = new NativeDiffPalette(dark);
         NativeSourcePalette sourcePalette = new NativeSourcePalette(dark);
-        WebPalette chrome = codeChrome = new WebPalette(dark);
-        setBackground(ui.shape(palette.bg, 10, chrome.borderStrong));
+        WebPalette chrome = codeChrome = snapshot.palette;
+        setBackground(ui.shape(chrome.input, 10, chrome.borderStrong));
+        // 宿主外壳跟随主题；正文的背景、前景与选区仍整套服从 code_theme。
+        scroll.setBackgroundColor(palette.bg);
         code.setTextColor(sourcePalette.foreground); code.setHighlightColor(sourcePalette.selection);
+        if (interactive != null) interactive.setBackgroundColor(chrome.surface);
+        if (interactiveNotice != null) interactiveNotice.setTextColor(chrome.muted);
+        if (interactiveError != null) {
+            interactiveError.setTextColor(chrome.error);
+            interactiveError.setBackgroundColor(chrome.errorBg);
+        }
         language.setTextColor(chrome.muted);
         sourceIcon.setImageTintList(android.content.res.ColorStateList.valueOf(chrome.muted));
         for (NativeUi.IconButton control : new NativeUi.IconButton[] {copy, sourceToggle, enlarge}) {
             control.setImageTintList(android.content.res.ColorStateList.valueOf(chrome.muted));
             control.setBackground(ui.states(0, 6, 0, chrome.soft, 0));
         }
+        android.graphics.drawable.StateListDrawable toggle = new android.graphics.drawable.StateListDrawable();
+        toggle.addState(new int[] {android.R.attr.state_selected}, ui.shape(chrome.selected, 6, 0));
+        toggle.addState(new int[0], ui.states(0, 6, 0, chrome.soft, 0));
+        sourceToggle.setBackground(toggle);
         sourceToggle.setImageTintList(new android.content.res.ColorStateList(new int[][] {new int[] {android.R.attr.state_selected}, new int[0]},
                 new int[] {chrome.text, chrome.muted}));
         if (syntaxDark != dark) {
@@ -251,7 +263,7 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
         if (interactive == null) {
             interactive = new NativeIUIRenderer(ui, (handler, args) -> subscription == null ? -1 : subscription.dispatch(handler, args));
             interactive.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14));
-            interactive.setBackgroundColor(0x99000000 | ui.surface & 0xffffff);
+            interactive.setBackgroundColor(codeChrome.surface);
             addView(interactive, new LayoutParams(-1, -2));
         }
         if (subscription == null) {
@@ -324,7 +336,9 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
     private void showInteractiveError(String message) {
         interactiveFailure = message;
         if (interactiveError == null && !message.isEmpty()) {
-            interactiveError = ui.text("", 12, ui.error); interactiveError.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
+            interactiveError = ui.text("", 12, codeChrome.error);
+            interactiveError.setBackgroundColor(codeChrome.errorBg);
+            interactiveError.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
             interactiveError.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE); addView(interactiveError);
         }
         if (interactiveError != null) {

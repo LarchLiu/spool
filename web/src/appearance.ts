@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { PostRenderPhase } from "@pierre/diffs";
 import { codeFontSize } from "./code-presentation";
 import { codeThemePalette } from "./code-highlight";
+import { derivedIUIColors, derivedPeopleColors } from "./derived-iui-palette";
 import {
   browserAppearanceChannel,
   createAppearancePreferences,
@@ -127,7 +128,16 @@ export function createDocumentAppearance(
         // Desktop 门控之前的 resolver 更新不代表色板已写入 DOM。
         if (appliedPaletteRevision !== next.paletteRevision) {
           appliedPaletteRevision = next.paletteRevision;
-          for (const [name, value] of Object.entries(next.palette.colors))
+          const drawingColors = {
+            ...next.palette.colors,
+            ...derivedPeopleColors(next.palette.colors, next.moreContrast),
+            ...derivedIUIColors(
+              next.palette.colors,
+              next.theme,
+              next.moreContrast,
+            ),
+          };
+          for (const [name, value] of Object.entries(drawingColors))
             root.style.setProperty(name, value);
           root.style.colorScheme = next.theme;
           root.dataset.appearanceThemeStyle = next.palette.base;

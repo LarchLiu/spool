@@ -197,9 +197,11 @@ final class NativeMeetingWindow extends Dialog {
         setContentView(viewport); setCanceledOnTouchOutside(false);
         Window window = getWindow();
         if (window != null) {
-            window.setBackgroundDrawableResource(android.R.color.transparent);
             if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
-            window.getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            presentation.paint(viewport, next -> {
+                viewport.setBackgroundColor(next.palette.surface);
+                NativeWindow.palette(window, next.palette);
+            });
         }
         NativeMeetingCapture.Snapshot live = local();
         if (live != null) { localToken = live.token(); selected = live.id(); } else selected = initialID;

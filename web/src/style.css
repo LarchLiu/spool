@@ -1696,7 +1696,10 @@ input[type="checkbox"]:disabled {
 }
 .direct-message-conversations button[aria-selected="true"] {
   border-color: color-mix(in srgb, var(--color-primary) 18%, transparent);
-  background: color-mix(in srgb, var(--color-primary) 9%, var(--elevated));
+  background: var(
+    --appearance-people-selection,
+    color-mix(in srgb, var(--color-primary) 9%, var(--elevated))
+  );
   color: var(--color-primary);
 }
 .direct-message-conversations button:focus-visible {
@@ -1770,7 +1773,10 @@ input[type="checkbox"]:disabled {
 }
 .direct-message.own .direct-message-bubble {
   border-radius: 12px 12px 3px 12px;
-  background: color-mix(in srgb, var(--color-primary) 11%, var(--elevated));
+  background: var(
+    --appearance-people-own,
+    color-mix(in srgb, var(--color-primary) 11%, var(--elevated))
+  );
 }
 .direct-message p {
   margin: 0;
@@ -2720,6 +2726,16 @@ a.attachment-open {
 .markdown-mermaid-viewport {
   padding: 12px 16px 16px;
   overflow: hidden;
+}
+/* Mermaid 是独立图内容域：透明矢量始终配对编译主题的底色，
+   不随 UI seed 重染 classDef、系列或触发重新编译。放大宿主控件仍用 UI 色板。 */
+.markdown-mermaid[data-diagram-theme="light"] > .markdown-mermaid-viewport {
+  background: #fff;
+  color-scheme: light;
+}
+.markdown-mermaid[data-diagram-theme="dark"] > .markdown-mermaid-viewport {
+  background: #333;
+  color-scheme: dark;
 }
 .markdown-mermaid-image {
   display: block;

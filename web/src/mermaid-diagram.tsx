@@ -87,7 +87,11 @@ export function MermaidDiagram({
   }, [source, dark]);
   const visible = value?.state === "ready" && !showSource;
   return (
-    <div className="markdown-mermaid" data-ready={visible}>
+    <div
+      className="markdown-mermaid"
+      data-ready={visible}
+      data-diagram-theme={dark ? "dark" : "light"}
+    >
       {value?.state === "ready" && (
         <MermaidImage
           vector={value}

@@ -42,7 +42,7 @@ final class NativePeopleConversations extends LinearLayout {
         String focused = "";
         for (int i = 0; i < items.getChildCount(); i++) if (items.getChildAt(i).hasFocus()) focused = String.valueOf(items.getChildAt(i).getTag());
         items.removeAllViews();
-        NativePeoplePalette palette = new NativePeoplePalette(ui.dark);
+        NativePeoplePalette palette = new NativePeoplePalette(chrome.snapshot());
         List<String> ids = model.conversations(user, online);
         for (String id : ids) {
             JSONObject identity = person.apply(id); boolean group = NativePeopleModel.group(id), selected = model.active.equals(id);
@@ -52,7 +52,7 @@ final class NativePeopleConversations extends LinearLayout {
             row.setClipToPadding(false);
             row.setTag(id); row.setFocusable(true); row.setSelected(selected); row.setContentDescription(NativeAvatars.name(identity) + (group ? "" : " (" + label + ")"));
             row.setBackground(ui.states(selected ? palette.selection : 0, 9, selected ? palette.border : 0, ui.controlHover, 0));
-            chrome.paint(row, next -> { NativePeoplePalette colors = new NativePeoplePalette(next.dark); WebPalette tokens = next.palette; row.setBackground(ui.states(row.isSelected() ? colors.selection : 0, chrome.corner(next, 9), row.isSelected() ? colors.border : 0, tokens.controlHover, 0)); });
+            chrome.paint(row, next -> { NativePeoplePalette colors = new NativePeoplePalette(next); WebPalette tokens = next.palette; row.setBackground(ui.states(row.isSelected() ? colors.selection : 0, chrome.corner(next, 9), row.isSelected() ? colors.border : 0, tokens.controlHover, 0)); });
             row.setPadding(ui.dp(4), ui.dp(9), ui.dp(4), ui.dp(9)); NativeDomainPresentation.find(ui).padding(row, 9, 9);
             LinearLayout content = ui.column(); content.setGravity(Gravity.CENTER_HORIZONTAL);
             if (group) {
@@ -63,7 +63,10 @@ final class NativePeopleConversations extends LinearLayout {
             } else {
                 FrameLayout avatar = new FrameLayout(ui.context); avatar.setClipChildren(false);
                 avatar.addView(ui.avatar(identity, 30), new FrameLayout.LayoutParams(ui.dp(30), ui.dp(30)));
-                View dot = new View(ui.context); dot.setBackground(ui.shape(state.equals("online") ? 0xff7a9b64 : state.equals("away") ? 0xffc1b487 : ui.subtle, 999, 0));
+                View dot = new View(ui.context);
+                int presence = state.equals("online") ? 0xff7a9b64 : state.equals("away") ? 0xffc1b487 : 0;
+                // 在线／离开保留状态色；离线标记只跟随中性前景。
+                chrome.paint(dot, next -> dot.setBackground(ui.shape(presence == 0 ? next.palette.subtle : presence, 999, 0)));
                 FrameLayout ring = new FrameLayout(ui.context); ring.setBackground(ui.shape(ui.sidebar, 999, 0)); NativeDomainPresentation.find(ui).paint(ring, next -> ring.setBackground(ui.shape(next.palette.sidebar, NativeDomainPresentation.find(ui).corner(next, 999), 0)));
                 ring.addView(dot, new FrameLayout.LayoutParams(ui.dp(6), ui.dp(6), Gravity.CENTER));
                 FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(ui.dp(10), ui.dp(10), Gravity.TOP | Gravity.END); position.topMargin = -ui.dp(1); position.rightMargin = -ui.dp(1); avatar.addView(ring, position);

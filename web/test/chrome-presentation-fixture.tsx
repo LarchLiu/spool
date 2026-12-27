@@ -469,8 +469,8 @@ function App() {
         status="online"
         messages={Array.from({ length: 30 }, (_, i) => ({
           id: `message-${i}`,
-          from: person.id,
-          to: "self",
+          from: i % 2 ? person.id : "self",
+          to: i % 2 ? "self" : person.id,
           text: prose,
           sent_at: 1000 + i,
         }))}

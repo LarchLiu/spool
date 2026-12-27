@@ -29,6 +29,8 @@ import {
 } from "../appearance";
 import type { AppearancePreferences } from "../appearance-preferences";
 import { resolveThemePalette } from "../theme-palette";
+import { derivedIUIColors, derivedPeopleColors } from "../derived-iui-palette";
+import { resolvePaletteColors } from "../palette-audit";
 import { classicPalette } from "../generated/palette";
 import {
   typographyPreferences,
@@ -248,8 +250,32 @@ function Preview() {
   Object.assign(
     variables,
     configuration === "candidate"
-      ? resolvedPalette.colors
-      : classicPalette[theme === "dark" ? "dark" : "light"],
+      ? {
+          ...resolvedPalette.colors,
+          ...derivedPeopleColors(
+            resolvedPalette.colors,
+            appearance.moreContrast,
+          ),
+          ...derivedIUIColors(
+            resolvedPalette.colors,
+            theme === "dark" ? "dark" : "light",
+            appearance.moreContrast,
+          ),
+        }
+      : {
+          ...classicPalette[theme === "dark" ? "dark" : "light"],
+          ...derivedPeopleColors(
+            resolvePaletteColors(
+              classicPalette[theme === "dark" ? "dark" : "light"],
+            ),
+          ),
+          ...derivedIUIColors(
+            resolvePaletteColors(
+              classicPalette[theme === "dark" ? "dark" : "light"],
+            ),
+            theme === "dark" ? "dark" : "light",
+          ),
+        },
   );
   const measure = () => ({
     fixture: { version: fixtures.version, timestamp: fixtures.timestamp },

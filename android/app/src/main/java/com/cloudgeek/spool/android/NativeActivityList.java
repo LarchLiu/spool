@@ -567,9 +567,14 @@ final class NativeActivityList extends LinearLayout {
 
     static ScrollView raw(NativeUi ui, String source) {
         TextView text = ui.text(source, 12, ui.text);
+        String[] metrics = {""};
         NativeCodePresentation.bind(ui, text, next -> {
-            NativeCodePresentation.text(ui, text, next);
-            text.setTextColor(new WebPalette(NativeCodePresentation.dark(next)).text);
+            String key = NativeCodePresentation.sizePx(text, next) + "|" + ui.locale;
+            if (!metrics[0].equals(key)) { metrics[0] = key; NativeCodePresentation.text(ui, text, next); }
+            boolean dark = NativeCodePresentation.dark(next);
+            text.setTextColor(new NativeSourcePalette(dark).foreground);
+            text.setHighlightColor(new NativeSourcePalette(dark).selection);
+            text.setBackgroundColor(new NativeDiffPalette(dark).bg);
         });
         text.setTextIsSelectable(true);
         return detailViewport(ui, text);

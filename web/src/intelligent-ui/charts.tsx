@@ -1,5 +1,8 @@
-import { useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { translator } from "../i18n.js";
+import { useAppearance } from "../appearance";
+import { chartPalette } from "../generated/chart-palette";
+import { contrastRatio } from "../palette-color";
 import type { Locale } from "../preferences.js";
 import "./charts.css";
 
@@ -13,16 +16,6 @@ export type ChartProps = {
 };
 
 type Kind = "bar" | "line" | "pie";
-const palette = [
-  "var(--color-primary)",
-  "#32877d",
-  "#7384c9",
-  "#c89536",
-  "#aa699a",
-  "#609751",
-  "#418cbc",
-  "#be626f",
-];
 
 function validText(text: unknown, max: number): text is string {
   return (
@@ -31,7 +24,7 @@ function validText(text: unknown, max: number): text is string {
 }
 
 function validData(kind: Kind, data: readonly Datum[]) {
-  const limit = kind === "pie" ? palette.length : 48;
+  const limit = kind === "pie" ? chartPalette.light.length : 48;
   if (!Array.isArray(data) || data.length > limit) return false;
   const labels = new Set<string>();
   for (const point of data) {
@@ -64,6 +57,8 @@ function Chart({
   locale = "en",
 }: ChartProps & { kind: Kind }) {
   const [selected, setSelected] = useState<string>();
+  // 空数据和暂时无效的数据渲染期间仍保留分类身份。
+  const committedSlots = useRef(new Map<string, number>());
   const t = translator(locale);
   if (
     !validText(title, 160) ||
@@ -96,6 +91,7 @@ function Chart({
           selected={match?.label}
           select={setSelected}
           locale={locale}
+          committedSlots={committedSlots}
         />
       ) : (
         <>
@@ -224,7 +220,35 @@ function Pie({
   selected,
   select,
   locale,
-}: PlotProps & { locale: Locale }) {
+  committedSlots,
+}: PlotProps & {
+  locale: Locale;
+  committedSlots: { current: Map<string, number> };
+}) {
+  const patternID = useId().replaceAll(":", "");
+  const snapshot = useAppearance();
+  const palette = chartPalette[snapshot.theme];
+  const textures =
+    snapshot.moreContrast ||
+    snapshot.system.forcedColors ||
+    palette.some(
+      (color) => contrastRatio(color, snapshot.palette.colors["--surface"]) < 3,
+    );
+  const labels = new Set(points.map((point) => point.label));
+  const slots = new Map(
+    [...committedSlots.current].filter(([label]) => labels.has(label)),
+  );
+  const used = new Set(slots.values());
+  for (const { label } of points) {
+    if (slots.has(label)) continue;
+    const slot = palette.findIndex((_, index) => !used.has(index));
+    slots.set(label, slot);
+    used.add(slot);
+  }
+  // 仅在已提交的渲染后记住分类槽；过滤/重排和 UI seed 更新不改变保留分类的身份。
+  useLayoutEffect(() => {
+    committedSlots.current = slots;
+  });
   const total = points.reduce((sum, point) => sum + point.ratio, 0);
   const percent = new Intl.NumberFormat(locale, {
     style: "percent",
@@ -240,6 +264,25 @@ function Pie({
   return (
     <div className="ui-chart-pie">
       <svg viewBox="0 0 104 104" aria-hidden="true">
+        <defs>
+          {slices.map(({ label }, i) => (
+            <pattern
+              key={label}
+              id={`${patternID}-${i}`}
+              width={4 + slots.get(label)!}
+              height={4 + slots.get(label)!}
+              patternUnits="userSpaceOnUse"
+              patternTransform={`rotate(${slots.get(label)! * 22.5})`}
+            >
+              <path
+                d={`M0 0V${4 + slots.get(label)!}`}
+                stroke="var(--text)"
+                strokeWidth="1"
+                opacity="0.28"
+              />
+            </pattern>
+          ))}
+        </defs>
         {/* A stroke twice the radius fills each arc to the center, including a full circle. */}
         {slices.map(
           ({ label, start, share }, i) =>
@@ -253,7 +296,7 @@ function Pie({
                 pathLength="1"
                 strokeDasharray={share + " 1"}
                 strokeDashoffset={-start}
-                stroke={palette[i]}
+                stroke={palette[slots.get(label)!]}
                 fill="none"
                 strokeWidth="50"
                 opacity={!selected || label === selected ? 1 : 0.55}
@@ -262,6 +305,30 @@ function Pie({
               />
             ),
         )}
+        {/* 系列填色是内容身份；同色背景不能让扇区消失，边界和纹理独立使用可读墨色。 */}
+        {slices.map(({ label, start, share }, i) => {
+          if (!share) return null;
+          const at = (fraction: number) => {
+            const angle = fraction * 2 * Math.PI - Math.PI / 2;
+            return `${52 + 50 * Math.cos(angle)},${52 + 50 * Math.sin(angle)}`;
+          };
+          const path =
+            share === 1
+              ? "M52,2A50,50 0 1 1 52,102A50,50 0 1 1 52,2Z"
+              : `M52,52L${at(start)}A50,50 0 ${share > 0.5 ? 1 : 0} 1 ${at(start + share)}Z`;
+          return (
+            <path
+              key={label}
+              className="ui-chart-pie-boundary"
+              d={path}
+              fill={textures ? `url(#${patternID}-${i})` : "none"}
+              stroke="var(--text)"
+              strokeWidth={label === selected ? 2.5 : 1.25}
+              vectorEffect="non-scaling-stroke"
+              pointerEvents="none"
+            />
+          );
+        })}
       </svg>
       <div className="ui-chart-legend">
         {slices.map(({ label, display, share }, i) => (
@@ -273,7 +340,15 @@ function Pie({
             onFocus={() => select(label)}
             onClick={() => select(label)}
           >
-            <span aria-hidden="true" style={{ backgroundColor: palette[i] }} />
+            <span
+              aria-hidden="true"
+              style={{
+                backgroundColor: palette[slots.get(label)!],
+                backgroundImage: textures
+                  ? `repeating-linear-gradient(${90 + slots.get(label)! * 22.5}deg, color-mix(in srgb, var(--text) 28%, transparent) 0 1px, transparent 1px ${4 + slots.get(label)!}px)`
+                  : "none",
+              }}
+            />
             <span>{label}</span>
             <strong>{display}</strong>
             <span>{percent.format(share)}</span>

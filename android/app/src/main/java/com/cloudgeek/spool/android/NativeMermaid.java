@@ -31,7 +31,7 @@ final class NativeMermaid extends FrameLayout {
     private NativeMermaidCache.Image vector;
     private String source = "";
     private int generation;
-    private boolean loaded, rendererFailed, decoding;
+    private boolean loaded, rendererFailed, decoding, renderDark;
     private final Runnable render = this::render;
 
     NativeMermaid(NativeUi ui, Result result) {
@@ -40,6 +40,7 @@ final class NativeMermaid extends FrameLayout {
 
     NativeMermaid(NativeUi ui, boolean expanded, Result result) {
         super(ui.context); this.ui = ui; this.result = result; this.expanded = expanded;
+        renderDark = ui.dark; diagramBackground();
         image = new NativeMermaidImage(ui, expanded);
         setAlpha(0);
     }
@@ -47,6 +48,7 @@ final class NativeMermaid extends FrameLayout {
     void bind(String value) {
         if (source.equals(value)) return;
         source = value; generation++; decoding = false;
+        renderDark = ui.dark; diagramBackground();
         vector = null; removeView(image); image.bind(null);
         if (restore()) return;
         result.rendered(rendererFailed ? State.ERROR : State.LOADING, 0); setAlpha(0);
@@ -55,7 +57,9 @@ final class NativeMermaid extends FrameLayout {
         else if (isAttachedToWindow() && !rendererFailed) start();
     }
 
-    private String key() { return ui.mermaidCache.key(source, ui.dark); }
+    // 透明矢量与原编译主题配对；宿主换色不重编译，也不改变 classDef 的语义。
+    private void diagramBackground() { setBackgroundColor(renderDark ? 0xff333333 : 0xffffffff); }
+    private String key() { return ui.mermaidCache.key(source, renderDark); }
 
     private boolean restore() {
         NativeMermaidCache.Image cached = ui.mermaidCache.get(key());
@@ -128,7 +132,7 @@ final class NativeMermaid extends FrameLayout {
 
     private void render() {
         if (!loaded || browser == null) return;
-        browser.evaluateJavascript("window.spoolRenderMermaid(" + JSONObject.quote(source) + "," + ui.dark + "," + generation + "," + expanded + ")", null);
+        browser.evaluateJavascript("window.spoolRenderMermaid(" + JSONObject.quote(source) + "," + renderDark + "," + generation + "," + expanded + ")", null);
     }
 
     void zoom(String action) {

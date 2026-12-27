@@ -626,6 +626,15 @@ test(
         await update(page, null, "code", { code_theme });
         await retainedShadowSource(page);
       }
+      // 同 mode 的 UI seed 不应污染独立代码域或重建 Shadow DOM 文本节点。
+      for (const background of ["#000000", "#FFFFFF"])
+        await update(page, null, "palette", {
+          theme_style: "custom",
+          custom_colors: {
+            base: "spool",
+            light: { background, accent: "#FFFF00" },
+          },
+        }).then(() => retainedShadowSource(page));
       // setThemeType 也修改 instance.options；下一次 adapter render 不能重建。
       await update(page, "small", "code", { code_size: "larger" });
       await retainedShadowSource(page);
@@ -830,9 +839,11 @@ test(
       scroller.scrollTop = scroller.scrollHeight;
     });
     await update(page, "large", "layout", { density: "comfortable" });
-    const bottom = await page.locator(".sidebar-scroll").evaluate((node) =>
-      node.scrollHeight - node.clientHeight - node.scrollTop,
-    );
+    const bottom = await page
+      .locator(".sidebar-scroll")
+      .evaluate(
+        (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
+      );
     assert.ok(bottom < 2, `Sidebar lost bottom following by ${bottom}px`);
     await page.evaluate(async () => {
       const f = window.spoolDocumentPresentation;

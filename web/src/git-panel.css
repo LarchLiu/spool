@@ -655,12 +655,14 @@
   flex: 0 0 4ch;
   padding-right: 1ch;
   text-align: right;
-  color: var(--muted);
+  /* 行号和正负号属于独立代码域，不能取反色 UI 的 muted。 */
+  color: inherit;
   user-select: none;
 }
 .git-line-sign {
   flex: 0 0 2ch;
-  color: var(--muted);
+  /* 行号和正负号属于独立代码域，不能取反色 UI 的 muted。 */
+  color: inherit;
   user-select: none;
 }
 .git-diff-line code {

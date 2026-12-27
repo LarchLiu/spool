@@ -205,7 +205,7 @@ final class NativePatchView extends LinearLayout {
         LinearLayout card = ui.column();
         card.setBackground(ui.shape(palette.bg, 7, ui.line));
         NativeCodePresentation.bind(ui, card, next -> card.setBackground(ui.shape(
-                new NativeDiffPalette(NativeCodePresentation.dark(next)).bg, 7, new WebPalette(NativeCodePresentation.dark(next)).borderStrong)));
+                new NativeDiffPalette(NativeCodePresentation.dark(next)).bg, 7, next.palette.borderStrong)));
         card.setClipToOutline(true);
         card.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
         LinearLayout header = ui.row();

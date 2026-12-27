@@ -1,11 +1,12 @@
 .iui-block-panel {
   padding: 14px;
-  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  background: var(--surface);
+  color: var(--text);
 }
 
 .iui-block-loading,
 .iui-block-streaming {
-  color: color-mix(in srgb, var(--text) 40%, var(--muted));
+  color: var(--muted);
   font-size: var(--text-secondary-font-size);
   display: flex;
   align-items: center;
@@ -33,7 +34,7 @@
 }
 
 .markdown-code-header.iui-block-header {
-  color: color-mix(in srgb, var(--text) 40%, var(--muted));
+  color: var(--muted);
 }
 
 .iui-block-fallback {
@@ -44,7 +45,7 @@
 .iui-block-notice {
   padding: 8px 12px;
   font-size: var(--text-secondary-font-size);
-  color: color-mix(in srgb, var(--text) 40%, var(--muted));
+  color: var(--muted);
   background: color-mix(in srgb, var(--line) 28%, transparent);
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;

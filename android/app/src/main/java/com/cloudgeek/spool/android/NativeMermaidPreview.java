@@ -20,7 +20,8 @@ final class NativeMermaidPreview extends Dialog {
     private final NativeUi sourceUi;
     final NativeDomainPresentation presentation;
     private NativeSyntax.Binding syntax;
-    private String current;
+    private Boolean syntaxDark;
+    private String metrics = "", current;
 
     NativeMermaidPreview(NativeUi parent) {
         super(parent.context); sourceUi = parent;
@@ -40,14 +41,27 @@ final class NativeMermaidPreview extends Dialog {
         LinearLayout toolbar = ui.row(); toolbar.setPadding(ui.dp(12), 0, ui.dp(12), 0); presentation.padding(toolbar, 9, 9);
         toolbar.addView(presentation.label("Mermaid", "text.ui"), new LinearLayout.LayoutParams(0, -2, 1));
         FrameLayout viewport = new FrameLayout(ui.context);
-        source = presentation.label("", "text.code");
+        // 源码度量只归 CodePresentation；领域文字绑定会在重挂时恢复基础字号。
+        source = ui.text("", 12, ui.text);
         NativeCodePresentation.bind(ui, source, next -> {
-            NativeCodePresentation.text(ui, source, next); source.setTextColor(new WebPalette(NativeCodePresentation.dark(next)).text);
+            String key = NativeCodePresentation.sizePx(source, next) + "|" + ui.locale;
+            if (!metrics.equals(key)) { metrics = key; NativeCodePresentation.text(ui, source, next); }
+            boolean dark = NativeCodePresentation.dark(next);
+            NativeSourcePalette palette = new NativeSourcePalette(dark);
+            source.setTextColor(palette.foreground); source.setHighlightColor(palette.selection);
+            source.setBackgroundColor(new NativeDiffPalette(dark).bg);
+            if (syntaxDark == null || syntaxDark != dark) {
+                syntaxDark = dark;
+                if (syntax != null) { syntax.close(); syntax = null; }
+                NativeSyntax.clearSpans(source.getText());
+                bindSyntax();
+            }
         });
         source.setTextIsSelectable(true); source.setPadding(ui.dp(16), 0, ui.dp(16), 0); presentation.padding(source, 12, 16);
         HorizontalScrollView horizontal = new HorizontalScrollView(ui.context);
         horizontal.addView(source, new FrameLayout.LayoutParams(-2, -2));
         fallback = new ScrollView(ui.context); fallback.addView(horizontal); fallback.setVisibility(View.GONE);
+        NativeCodePresentation.bind(ui, fallback, next -> fallback.setBackgroundColor(new NativeDiffPalette(NativeCodePresentation.dark(next)).bg));
         status = presentation.secondary(ui.t("Rendering diagram…")); status.setGravity(Gravity.CENTER);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         // Keep the original vector cache/compiler owner; appearance changes only repaint the host chrome.
@@ -86,10 +100,14 @@ final class NativeMermaidPreview extends Dialog {
     void bind(String text) {
         if (text.equals(current)) return;
         current = text;
-        if (syntax != null) syntax.close();
+        if (syntax != null) { syntax.close(); syntax = null; }
         NativeCodeTabs.setText(source, text, source.getTextSize());
-        if (ui.syntax != null) syntax = ui.syntax.bindCode(source, "mermaid", text, ui.dark);
+        bindSyntax();
         diagram.bind(text);
+    }
+    private void bindSyntax() {
+        if (ui.syntax != null && current != null && syntaxDark != null)
+            syntax = ui.syntax.bindCode(source, "mermaid", current, syntaxDark);
     }
 
     @Override public void dismiss() {

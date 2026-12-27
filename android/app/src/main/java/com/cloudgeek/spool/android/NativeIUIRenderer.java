@@ -274,7 +274,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 body = ui.column(); card.addView(body, new LayoutParams(-1, -2));
             } else if (type.equals("Stat")) {
                 LinearLayout stat = ui.column(); view = stat; stat.setPadding(ui.dp(15), ui.dp(11), ui.dp(15), ui.dp(11));
-                stat.setMinimumWidth(ui.dp(112)); stat.setBackground(ui.shape(translucent(ui.surface, .75f), 10, ui.line));
+                stat.setMinimumWidth(ui.dp(112)); stat.setBackground(ui.shape(ui.surface, 10, ui.line));
                 heading = styledText("text.secondary"); value = styledText("text.title"); delta = styledText("text.meta");
                 stat.addView(heading); LayoutParams number = new LayoutParams(-1, -2); number.topMargin = ui.dp(2); stat.addView(value, number);
                 LayoutParams change = new LayoutParams(-1, -2); change.topMargin = ui.dp(2); stat.addView(delta, change);
@@ -312,14 +312,14 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                     if (props.optString("tone").equals(style)) break;
                     style = props.optString("tone");
                     int tone = tone(style);
-                    view.setBackground(new CardBackground(tone == ui.text ? 0 : tone, presentation.snapshot()));
-                    heading.setTextColor(tone == ui.text ? ui.text : blend(tone, ui.text, .72f));
+                    view.setBackground(new CardBackground(style, presentation.snapshot()));
+                    heading.setTextColor(ui.text);
                     String icon = style.equals("info") ? "info" : style.equals("success") ? "circle-check"
                             : style.equals("warning") ? "triangle-alert" : style.equals("danger") ? "circle-alert" : null;
                     toneIcon.setVisibility(icon == null ? GONE : VISIBLE);
                     if (icon != null) {
                         toneIcon.setImageDrawable(NativeIcons.drawable(ui.context, icon, tone, ui.dp(15)));
-                        toneIcon.setBackground(ui.shape(translucent(tone, .13f), 8, 0));
+                        toneIcon.setBackground(ui.shape(presentation.palette(presentation.snapshot()).soft(style), 8, 0));
                     }
                     if (Build.VERSION.SDK_INT >= 28) { view.setOutlineAmbientShadowColor(ui.shadow); view.setOutlineSpotShadowColor(ui.shadow); }
                     view.setElevation(ui.dp(2)); break;
@@ -332,20 +332,19 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                     if (variant.equals(style)) break;
                     style = variant;
                     presentation.text(copy, textRole(variant), presentation.snapshot());
-                    if (variant.equals("code")) { copy.setTypeface(Typeface.MONOSPACE); copy.setBackground(ui.shape(translucent(ui.line, .45f), 5, 0)); copy.setPadding(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2)); }
+                    if (variant.equals("code")) { copy.setTypeface(Typeface.MONOSPACE); copy.setBackground(ui.shape(ui.input, 5, 0)); copy.setPadding(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2)); }
                     else { copy.setBackground(null); copy.setPadding(0, 0, 0, 0); }
                     copy.setTextIsSelectable(true); ViewCompat.setAccessibilityHeading(copy, variant.equals("heading") || variant.equals("subheading")); break;
                 case "Badge":
                     TextView badge = (TextView) view; updateText(badge, nonempty(text(props.opt("label")), childText));
                     if (props.optString("tone").equals(style)) break;
                     style = props.optString("tone");
-                    int ink = style.equals("success") ? ui.dark ? 0xff86efac : 0xff0f5b28
-                            : style.equals("warning") ? ui.dark ? 0xfffde68a : 0xff7c350b : tone(style);
+                    int ink = tone(style);
                     presentation.text(badge, "text.meta", presentation.snapshot(), -1, ink);
                     boolean colored = style.equals("info") || style.equals("success") || style.equals("warning") || style.equals("danger");
                     int badgeTone = tone(style);
                     badge.setPadding(ui.dp(9), ui.dp(3), ui.dp(9), ui.dp(3));
-                    badge.setBackground(ui.shape(translucent(colored ? badgeTone : ui.line, style.equals("warning") ? .14f : colored ? .12f : .30f),
+                    badge.setBackground(ui.shape(presentation.palette(presentation.snapshot()).soft(style),
                             99, colored ? translucent(badgeTone, style.equals("warning") || style.equals("danger") ? .40f : .35f) : ui.line)); break;
                 case "Table": cells.clear(); tableHeaders.clear(); tableEmpty.clear(); tableDividers.clear(); bindTable(this, (HorizontalScrollView) view, props); break;
                 case "BarChart": case "LineChart": case "PieChart": ((NativeIUICharts) view).bind(props); break;
@@ -366,20 +365,19 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             switch (type) {
                 case "Card":
                     presentation.padding(view, 15, 15, next);
-                    presentation.text(heading, "text.heading.sm", next, -1,
-                            tone(props.optString("tone"), next) == palette.text ? palette.text : blend(tone(props.optString("tone"), next), palette.text, .72f));
+                    presentation.text(heading, "text.heading.sm", next);
                     presentation.text(subtitle, "text.secondary", next);
                     presentation.margin(subtitle, 2, 0, next);
                     presentation.margin(body, cardHeader.getVisibility() == GONE ? 0 : 10, 0, next);
                     int accent = tone(props.optString("tone"), next);
-                    view.setBackground(new CardBackground(accent == palette.text ? 0 : accent, next));
+                    view.setBackground(new CardBackground(props.optString("tone"), next));
                     toneIcon.setImageTintList(ColorStateList.valueOf(accent));
-                    toneIcon.setBackground(ui.shape(translucent(accent, .13f), presentation.corner(8, next), 0));
+                    toneIcon.setBackground(ui.shape(presentation.palette(next).soft(props.optString("tone")), presentation.corner(8, next), 0));
                     if (Build.VERSION.SDK_INT >= 28) { view.setOutlineAmbientShadowColor(palette.shadow); view.setOutlineSpotShadowColor(palette.shadow); }
                     break;
                 case "Stat":
                     presentation.padding(view, 11, 11, next);
-                    view.setBackground(ui.shape(translucent(palette.surface, .75f), presentation.corner(10, next), next.moreContrast ? palette.text : palette.line));
+                    view.setBackground(ui.shape(palette.surface, presentation.corner(10, next), next.moreContrast ? palette.text : palette.line));
                     presentation.text(heading, "text.secondary", next);
                     presentation.text(value, "text.title", next, -1, tone(props.optString("tone"), next));
                     presentation.text(delta, "text.meta", next);
@@ -388,19 +386,18 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                     String variant = props.optString("variant");
                     presentation.text((TextView) view, textRole(variant), next);
                     if (variant.equals("code")) {
-                        view.setBackground(ui.shape(translucent(palette.line, .45f), presentation.corner(5, next), 0));
+                        view.setBackground(ui.shape(palette.input, presentation.corner(5, next), 0));
                         presentation.padding(view, 2, 2, next);
                     }
                     break;
                 case "Badge":
                     String badgeStyle = props.optString("tone");
-                    int ink = badgeStyle.equals("success") ? next.dark ? 0xff86efac : 0xff0f5b28
-                            : badgeStyle.equals("warning") ? next.dark ? 0xfffde68a : 0xff7c350b : tone(badgeStyle, next);
+                    int ink = tone(badgeStyle, next);
                     presentation.text((TextView) view, "text.meta", next, -1, ink);
                     presentation.padding(view, 3, 3, next);
                     boolean colored = Arrays.asList("info", "success", "warning", "danger").contains(badgeStyle);
                     int badgeTone = tone(badgeStyle, next);
-                    view.setBackground(ui.shape(translucent(colored ? badgeTone : palette.line, badgeStyle.equals("warning") ? .14f : colored ? .12f : .30f),
+                    view.setBackground(ui.shape(presentation.palette(next).soft(badgeStyle),
                             99, next.moreContrast ? ink : colored ? translucent(badgeTone, badgeStyle.equals("warning") || badgeStyle.equals("danger") ? .40f : .35f) : palette.line)); break;
                 case "Table":
                     view.setBackground(ui.shape(palette.surface, presentation.corner(10, next), next.moreContrast ? palette.text : palette.line));
@@ -429,9 +426,12 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         private android.graphics.LinearGradient gradient;
         private final WebPalette palette;
         private final float radius;
-        private final boolean dark;
-        CardBackground(int accent, NativeAppearanceSnapshot next) {
-            this.accent = accent; dark = next.dark; palette = next.palette; radius = ui.dp(presentation.corner(12, next));
+        private final int soft;
+        CardBackground(String tone, NativeAppearanceSnapshot next) {
+            boolean colored = Arrays.asList("info", "success", "warning", "danger").contains(tone);
+            NativeIUIPalette derived = presentation.palette(next);
+            accent = colored ? derived.foreground(tone) : 0; soft = derived.soft(tone);
+            palette = next.palette; radius = ui.dp(presentation.corner(12, next));
             setColor(palette.elevated); setCornerRadius(radius);
             setStroke(ui.dp(1), next.moreContrast ? palette.text : accent == 0 ? palette.line : blend(accent, palette.line, next.dark ? .40f : .34f));
         }
@@ -441,7 +441,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             clip.addRoundRect(new RectF(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset),
                     Math.max(0, radius - inset), Math.max(0, radius - inset), android.graphics.Path.Direction.CW);
             gradient = new android.graphics.LinearGradient(0, bounds.top, 0, bounds.top + ui.dp(72),
-                    blend(accent, palette.elevated, dark ? .12f : .08f), palette.elevated, android.graphics.Shader.TileMode.CLAMP);
+                    soft, palette.elevated, android.graphics.Shader.TileMode.CLAMP);
         }
         @Override public void draw(Canvas canvas) {
             super.draw(canvas); if (accent == 0) return;
@@ -904,7 +904,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 presentation.text(action, "text.ui", next, -1, primary ? palette.onPrimary : palette.text);
                 presentation.padding(action, 7, 7, next); presentation.margin(action, type.equals("Select") ? 5 : 0, 0, next);
                 action.setBackground(focusBackground(primary ? palette.primary : ghost ? 0 : type.equals("Select") ? palette.input : palette.surface,
-                        type.equals("Select") ? 9 : 8, primary ? palette.primary : next.moreContrast ? palette.text : ghost ? 0 : palette.line));
+                        type.equals("Select") ? 9 : 8, primary ? palette.primary : next.moreContrast ? palette.text : ghost ? 0 : palette.line, primary));
                 if (type.equals("Select")) action.setCompoundDrawableTintList(ColorStateList.valueOf(palette.text));
             }
             if (menu != null) {
@@ -930,7 +930,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 presentation.padding(choice, 7, 7, next);
                 presentation.margin(choice, i == 0 || type.equals("Segmented") || type.equals("Checkbox") || type.equals("Switch") ? 0 : type.equals("Select") ? 2 : 5, 0, next);
                 choice.setBackground(focusBackground(choice.checked && type.equals("Select") ? palette.controlHover
-                        : choice.checked && type.equals("Segmented") ? blend(palette.primary, palette.surface, .12f) : 0,
+                        : choice.checked && type.equals("Segmented") ? palette.selected : 0,
                         type.equals("Select") ? 6 : 4, 0));
                 if (choice.selectionIcon != null) choice.selectionIcon.setTint(palette.text);
                 choice.invalidate();
@@ -1211,19 +1211,17 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
     }
     private int muted() { return presentation.color("muted", presentation.snapshot()); }
     private int tone(String tone) { return tone(tone, presentation.snapshot()); }
-    private int tone(String tone, NativeAppearanceSnapshot next) {
-        switch (tone) {
-            case "info": return next.dark ? 0xff60a5fa : 0xff1d4ed8; case "success": return next.dark ? 0xff4ade80 : 0xff11652d;
-            case "warning": return next.dark ? 0xfffbbf24 : 0xff92400e; case "danger": return next.dark ? 0xfffda4af : 0xffb91c1c; default: return next.palette.text;
-        }
-    }
+    private int tone(String tone, NativeAppearanceSnapshot next) { return presentation.palette(next).foreground(tone); }
     private StateListDrawable focusBackground(int fill, float normalRadius, int border) {
+        return focusBackground(fill, normalRadius, border, false);
+    }
+    private StateListDrawable focusBackground(int fill, float normalRadius, int border, boolean primary) {
         NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = next.palette;
         float radius = presentation.corner(normalRadius, next);
         StateListDrawable drawable = new StateListDrawable();
         drawable.addState(new int[] {android.R.attr.state_focused}, ui.shape(fill, radius, next.themePalette.color("--focus-ring")));
-        drawable.addState(new int[] {android.R.attr.state_pressed}, ui.shape(blend(palette.primary, fill == 0 ? palette.surface : fill, .08f), radius, border));
-        drawable.addState(new int[] {android.R.attr.state_hovered}, ui.shape(blend(palette.primary, fill == 0 ? palette.surface : fill, .06f), radius, border));
+        drawable.addState(new int[] {android.R.attr.state_pressed}, ui.shape(primary ? palette.primaryHover : palette.controlActive, radius, border));
+        drawable.addState(new int[] {android.R.attr.state_hovered}, ui.shape(primary ? palette.primaryHover : palette.controlHover, radius, border));
         drawable.addState(new int[0], ui.shape(fill, radius, border)); return drawable;
     }
     private static int blend(int foreground, int background, float proportion) {

@@ -4,27 +4,23 @@
   line-height: 1.5;
   min-width: 0;
   max-width: 100%;
-  --iui-info: #1d4ed8;
-  --iui-success: #11652d;
-  --iui-warning: #92400e;
-  --iui-danger: #b91c1c;
-  --iui-success-text: #0f5b28;
-  --iui-warning-text: #7c350b;
-  --iui-muted: #62665e;
-  --iui-on-primary: #fff;
+  --iui-info: var(--appearance-iui-info, #1d4ed8);
+  --iui-success: var(--appearance-iui-success, #11652d);
+  --iui-warning: var(--appearance-iui-warning, #92400e);
+  --iui-danger: var(--appearance-iui-danger, #b91c1c);
+  --iui-success-text: var(--iui-success);
+  --iui-warning-text: var(--iui-warning);
+  --iui-muted: var(--muted);
+  --iui-on-primary: var(--color-on-primary);
   --iui-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
   --iui-card-shadow-hover: 0 2px 4px rgba(15, 23, 42, 0.07), 0 8px 18px -4px rgba(15, 23, 42, 0.12);
 }
 
 :root[data-theme="dark"] .iui-root {
-  --iui-info: #60a5fa;
-  --iui-success: #4ade80;
-  --iui-warning: #fbbf24;
-  --iui-danger: #fda4af;
-  --iui-success-text: #86efac;
-  --iui-warning-text: #fde68a;
-  --iui-muted: #a6aaa2;
-  --iui-on-primary: #080808;
+  --iui-info: var(--appearance-iui-info, #60a5fa);
+  --iui-success: var(--appearance-iui-success, #4ade80);
+  --iui-warning: var(--appearance-iui-warning, #fbbf24);
+  --iui-danger: var(--appearance-iui-danger, #fda4af);
   --iui-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 6px 16px -4px rgba(0, 0, 0, 0.42);
   --iui-card-shadow-hover: 0 2px 6px rgba(0, 0, 0, 0.36), 0 10px 22px -4px rgba(0, 0, 0, 0.5);
 }
@@ -101,7 +97,7 @@
   border-color: color-mix(in srgb, var(--iui-card-accent) 34%, var(--line));
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--iui-card-accent) 8%, var(--elevated, var(--surface))) 0%,
+    var(--iui-card-soft, var(--elevated, var(--surface))) 0%,
     var(--elevated, var(--surface)) 72px
   );
   box-shadow:
@@ -114,11 +110,6 @@
 :root[data-theme="dark"] .iui-card.iui-tone-warning,
 :root[data-theme="dark"] .iui-card.iui-tone-danger {
   border-color: color-mix(in srgb, var(--iui-card-accent) 40%, var(--line));
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--iui-card-accent) 12%, var(--elevated, var(--surface))) 0%,
-    var(--elevated, var(--surface)) 72px
-  );
 }
 
 .iui-card.iui-tone-info::before,
@@ -137,18 +128,22 @@
 
 .iui-card.iui-tone-info {
   --iui-card-accent: var(--iui-info);
+  --iui-card-soft: var(--appearance-iui-info-soft);
 }
 
 .iui-card.iui-tone-success {
   --iui-card-accent: var(--iui-success);
+  --iui-card-soft: var(--appearance-iui-success-soft);
 }
 
 .iui-card.iui-tone-warning {
   --iui-card-accent: var(--iui-warning);
+  --iui-card-soft: var(--appearance-iui-warning-soft);
 }
 
 .iui-card.iui-tone-danger {
   --iui-card-accent: var(--iui-danger);
+  --iui-card-soft: var(--appearance-iui-danger-soft);
 }
 
 .iui-card-header {
@@ -173,7 +168,7 @@
   flex-shrink: 0;
   margin-top: 1px;
   color: var(--iui-card-accent);
-  background: color-mix(in srgb, var(--iui-card-accent) 13%, transparent);
+  background: var(--iui-card-soft, var(--elevated));
 }
 
 .iui-card-title {
@@ -188,7 +183,7 @@
 .iui-card.iui-tone-success .iui-card-title,
 .iui-card.iui-tone-warning .iui-card-title,
 .iui-card.iui-tone-danger .iui-card-title {
-  color: color-mix(in srgb, var(--iui-card-accent) 72%, var(--text));
+  color: var(--iui-card-accent);
 }
 
 .iui-card-subtitle {
@@ -236,7 +231,7 @@
   padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  background: var(--surface);
   min-width: 112px;
   font-variant-numeric: tabular-nums;
 }
@@ -293,25 +288,25 @@
 
 .iui-badge.iui-tone-info {
   border-color: color-mix(in srgb, var(--iui-info) 35%, transparent);
-  background: color-mix(in srgb, var(--iui-info) 12%, transparent);
+  background: var(--appearance-iui-info-soft, var(--elevated));
   color: var(--iui-info);
 }
 
 .iui-badge.iui-tone-success {
   border-color: color-mix(in srgb, var(--iui-success) 35%, transparent);
-  background: color-mix(in srgb, var(--iui-success) 12%, transparent);
+  background: var(--appearance-iui-success-soft, var(--elevated));
   color: var(--iui-success-text);
 }
 
 .iui-badge.iui-tone-warning {
   border-color: color-mix(in srgb, var(--iui-warning) 40%, transparent);
-  background: color-mix(in srgb, var(--iui-warning) 14%, transparent);
+  background: var(--appearance-iui-warning-soft, var(--elevated));
   color: var(--iui-warning-text);
 }
 
 .iui-badge.iui-tone-danger {
   border-color: color-mix(in srgb, var(--iui-danger) 40%, transparent);
-  background: color-mix(in srgb, var(--iui-danger) 12%, transparent);
+  background: var(--appearance-iui-danger-soft, var(--elevated));
   color: var(--iui-danger);
 }
 
@@ -343,8 +338,8 @@
 }
 
 .iui-button-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-primary) 88%, #000);
-  border-color: color-mix(in srgb, var(--color-primary) 88%, #000);
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
 }
 
 .iui-button-ghost {
