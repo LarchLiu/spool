@@ -124,7 +124,8 @@ class NativeTabs extends FrameLayout {
         presentation = owner;
         owner.paint(this, next -> {
             WebPalette palette = new WebPalette(next.dark);
-            track.updateAppearance(palette.soft, NativeDomainPresentation.color(next, "border"), owner.corner(next, 8), palette.shadow);
+            // 普通模式保留轨道原有分隔线；增强对比度再提高边框，不让机制接入提前改变经典颜色。
+            track.updateAppearance(palette.soft, next.moreContrast ? palette.text : palette.line, owner.corner(next, 8), palette.shadow);
             indicator.setColor(next.dark ? palette.sidebar : palette.elevated);
             reduceMotion = next.reduceMotion;
             if (reduceMotion) { stopAnimation(); animateSelection = false; indicatorBounds.set(indicatorTarget); finishTextColors(); tabs.invalidate(); }

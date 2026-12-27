@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { readStyles } from "../../tools/read-styles.mjs";
 requireRunTemp();
 // Actual main.tsx status JSX/CSS and history-loading.ts in local Chrome; no real workspace.
 import assert from 'node:assert/strict';
@@ -37,7 +38,7 @@ const fixtures = [
 ];
 const server = http.createServer((request, response) => {
   const url = new URL(request.url, 'http://fixture.invalid');
-  if (url.pathname === '/style.css') { response.setHeader('Content-Type', 'text/css'); response.end(fs.readFileSync(path.join(root, 'web/src/style.css'))); return; }
+  if (url.pathname === '/style.css') { response.setHeader('Content-Type', 'text/css'); response.end(readStyles(path.join(root, 'web/src/style.css'))); return; }
   if (url.pathname.startsWith('/fonts/')) {
     const file = url.pathname.slice('/fonts/'.length);
     if (!fontFiles.has(file)) { response.writeHead(404); response.end(); return; }

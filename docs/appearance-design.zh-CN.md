@@ -1,6 +1,6 @@
 # Spool 外观与自定义主题实施方案
 
-**状态：P3 组件迁移已收口，尚未上线。** 本文与[统一排版方案](typography-design.zh-CN.md)共用 P2–P5，不另起主题重构。P2 的独立外观配置、组合快照、草稿与分类更新已接入，边界见 [P2 阶段说明](typography-p2.zh-CN.md)。P3 正式主域、剩余独立入口、legacy 控件及 Android 本地生命周期已完成迁移，Web/PWA 与 Desktop 共享组件及 Android 的相关回归已完成；Android 61 类共 1,370 项通过，失败、错误和跳过均为 0；Mermaid 的浏览器 SVG 到原生绘制检查已补验通过。范围、P0 差异、检查结果与平台例外见 [P3 阶段说明](typography-p3.zh-CN.md)。P4 色板与视觉校准、P5 主题库/统一设置及真实平台验收仍待完成，不代表下列设置已上线。
+**状态：P3 组件迁移已收口，P4 第一批已接入，尚未上线。** 本文与[统一排版方案](typography-design.zh-CN.md)共用 P2–P5，不另起主题重构。P2 的独立外观配置、组合快照、草稿与分类更新已接入，边界见 [P2 阶段说明](typography-p2.zh-CN.md)。P3 的正式主域、独立入口、legacy 控件及 Android 本地生命周期已完成迁移，相关自动回归包括 Android 61 类共 1,370 项通过，失败、错误和跳过均为 0，含 Mermaid 浏览器 SVG 到原生绘制；范围与平台边界见 [P3 阶段说明](typography-p3.zh-CN.md)。P4 已将经典色板无损迁入共享 JSON，并接入 Web/Android 颜色数学、可读性审计和隔离开发预览；经典基线 140 组检查中仍有 62 组待校准，详见 [P4 阶段说明](typography-p4.zh-CN.md)。完整 P4 的五套亮暗风格、主题派生与视觉校准、P5 主题库/统一设置及真实平台验收仍待完成，不代表下列设置已上线。
 
 ## 1. 用户体验和范围
 
@@ -87,8 +87,9 @@
 
 ### 4.1 共享源与平台输出
 
-- **P2–P3**：沿用 [P1 的颜色边界](typography-p1.zh-CN.md) 和 [WebPalette 字段映射](../android/tools/web-palette-bindings.mjs)。`web/src/style.css` 仍是共享亮暗色值的唯一编辑源。组件迁移时一并标注硬编码背景、前景、阴影和派生颜色。用开发态试验覆盖验证角色传播，不新增平行的生产色板。
-- **P4**：共享规则、角色映射、亮暗默认值和派生常数归 `ui/design-tokens.json`；`ui/themes/*.json` 只存其他内置风格相对经典的差异，不复制整份经典色板。同步扩展 schema 和 Bun 校验器。生成 Web CSS/TypeScript、Android 默认色板与主题数据，保留旧变量及字段的兼容映射。先对照旧输出迁移，再独立校准配色。生成器只负责内置数据，用户改色不运行构建工具。
+- **P2–P3 历史边界**：当时沿用 [P1 的颜色边界](typography-p1.zh-CN.md)，由 `web/src/style.css` 作为共享亮暗色值的唯一编辑源；组件迁移一并标注硬编码背景、前景、阴影和派生颜色，不新增平行生产色板。
+- **P4 第一批已完成**：经典亮暗值、[兼容字段映射](../android/tools/web-palette-bindings.mjs)、根主题规则与算法常量归 `ui/design-tokens.json`，同步扩展 schema 和 Bun 校验器。统一生成 Web `palette.css`/`palette.ts`、Android `WebPalette`/`NativePaletteRules`，原 CSS 字面量已移除，People/source 派生数据也读同一模型。独立旧值夹具和真实 CSS 检查验证无损迁移；颜色数学共享独立向量，审计明确保留 62 组待校准项，详见 [P4 阶段说明](typography-p4.zh-CN.md)。
+- **P4 后续**：独立校准配色，完成 `ui/themes/*.json` 的其他内置风格相对经典差异、五套亮暗主题、种子/高级覆盖派生、可读回退和主题文件校验，不复制整份经典色板。生成器只负责内置数据，用户改色不运行构建工具。
 - **运行时**：各端以只读默认值为输入，每次从基底解析有效配色，不能从上次染色结果继续叠加。使用同一套角色处理普通主题与自定义主题。覆盖 Web CSS、SVG、Shadow DOM、Canvas、原生 TextView、Drawable、图标 tint、弹窗和复用列表项；原生应用运行时不能只更新生成的固定 `WebPalette` 字段。
 - **派生色审计**：私聊/群聊背景、IUI 卡片和表单、代码和 Diff 选区、文件树、Mermaid 外壳等不能停留在构建时的旧主题。用各自公开的配色接口或独立调色板，保留语法及状态语义。不重新执行 IUI 业务逻辑。配色变化时同步 Web `color-scheme`、可用页面的 `theme-color` 和平台允许控制的窗口、状态栏前景；PWA 安装清单和启动图仍是静态默认值，不承诺修改系统壳或外部内容。
 

@@ -1,34 +1,4 @@
-// WebPalette 的唯一字段映射；色值仍只来自 web/src/style.css，P4 前不复制到 JSON。
-export const webPaletteBindings = Object.freeze({
-  text: "--text",
-  muted: "--muted",
-  subtle: "--subtle",
-  line: "--line",
-  green: "--green",
-  primary: "--color-primary",
-  primaryHover: "--color-primary-hover",
-  onPrimary: "--color-on-primary",
-  surface: "--surface",
-  sidebar: "--sidebar",
-  elevated: "--elevated",
-  soft: "--soft",
-  hover: "--hover",
-  controlHover: "--control-hover",
-  controlActive: "--control-active",
-  selected: "--selected",
-  input: "--input",
-  header: "--header",
-  atmosphere: "--atmosphere",
-  borderStrong: "--border-strong",
-  error: "--error-text",
-  errorBg: "--error-bg",
-  errorBorder: "--error-border",
-  noticeBg: "--notice-bg",
-  noticeText: "--notice-text",
-  notificationCompleted: "--notification-completed",
-  notificationFailed: "--notification-failed",
-  notificationApproval: "--notification-approval",
-  shadow: "--shadow",
-  track: "--track",
-  thumb: "--thumb",
-});
+// Compatibility entry point: the mapping and colors have one validated JSON source.
+import { readPaletteModel } from '../../tools/generate-design-tokens.mjs';
+
+export const webPaletteBindings = readPaletteModel().bindings;

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { readStyles } from "../../tools/read-styles.mjs";
 // Actual Web MarkdownMessage/CSS table lines and unclipped intrinsic inline widths.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -27,7 +28,7 @@ const labels=[
  ['japanese','ja','モバイルの表に表示する長いリンクです。日本語の折り返し、句読点、文字選択とリンクの位置を確認します。'],
 ];
 const fixtures=labels.map(([id,locale,label])=>({id,locale,source:`| Name | Value |\n| --- | ---: |\n| [${label}](https://example.com/table) | 1 |`}));
-const css=await fs.readFile(path.join(root,'web/src/style.css'),'utf8'),cases=[];
+const css=readStyles(path.join(root,'web/src/style.css')),cases=[];
 let browser;
 try {
  browser=await chromium.launch({channel:'chrome',headless:true});

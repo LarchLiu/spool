@@ -1,10 +1,8 @@
 #!/usr/bin/env bun
-// 共享排版定义的唯一生成入口；P1 只生成数据，不迁移生产组件或色板。
+// 共享排版与经典色板的唯一生成入口；颜色与兼容映射只来自 design-tokens.json。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import { webPaletteBindings } from "../android/tools/web-palette-bindings.mjs";
 
 const repository = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -122,24 +120,92 @@ function validateSchema(value, schema, document, location = "tokens") {
   }
 }
 
-function colorVariables(root) {
-  const require = createRequire(path.join(repository, "web/package.json"));
-  const postcss = require("postcss");
-  const css = postcss.parse(
-    fs.readFileSync(path.join(root, "web/src/style.css"), "utf8"),
-  );
-  const names = new Set();
-  css.walkRules((rule) => {
-    if (
-      rule.selector !== ":root" &&
-      rule.selector !== ':root[data-theme="dark"]'
-    )
-      return;
-    rule.walkDecls((declaration) => {
-      if (declaration.prop.startsWith("--")) names.add(declaration.prop);
-    });
+function freeze(value) {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+const javaReservedBindings = new Set([
+  "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class",
+  "const", "continue", "default", "do", "double", "else", "enum", "extends", "final",
+  "finally", "float", "for", "goto", "if", "implements", "import", "instanceof", "int",
+  "interface", "long", "native", "new", "package", "private", "protected", "public",
+  "return", "short", "static", "strictfp", "super", "switch", "synchronized", "this",
+  "throw", "throws", "transient", "try", "void", "volatile", "while", "true", "false",
+  "null", "dark", // 生成构造函数的参数名。
+]);
+const hexColor = /^#(?:[a-f\d]{3}|[a-f\d]{4}|[a-f\d]{6}|[a-f\d]{8})(?![\s\S])/i;
+const colorReference = /^var\((--[a-z][a-z0-9-]*)\)(?![\s\S])/;
+// Deliberately only the existing sRGB focus-mix grammar, never arbitrary CSS.
+const colorMix = /^color-mix\(in srgb, var\((--[a-z][a-z0-9-]*)\) (\d+(?:\.\d+)?)%, var\((--[a-z][a-z0-9-]*)\)\)(?![\s\S])/;
+function expressionReferences(value, location) {
+  if (hexColor.test(value)) return [];
+  const reference = value.match(colorReference);
+  if (reference) return [reference[1]];
+  const mix = value.match(colorMix);
+  if (mix && Number(mix[2]) <= 100) return [mix[1], mix[3]];
+  fail(location, "非法颜色表达式；仅允许十六进制、var 引用和现有 sRGB color-mix");
+}
+// 仅在 readPaletteModel/validateDesignTokens 已校验引用图后解析别名。
+export function paletteHex(variables, name) {
+  const value = variables[name];
+  if (hexColor.test(value)) return value;
+  const reference = value.match(colorReference);
+  if (reference) return paletteHex(variables, reference[1]);
+  fail(`palette.${name}`, "Android 兼容字段必须解析为十六进制颜色");
+}
+function validatePalette(palette, schema) {
+  for (const field of Object.keys(palette.bindings))
+    if (javaReservedBindings.has(field))
+      fail(`palette.bindings.${field}`, "Android 字段不能使用 Java 关键字或生成器保留名称");
+  const ordered = (value, required) => Object.fromEntries([
+    ...required.filter((name) => own(value, name)),
+    ...Object.keys(value).filter((name) => !required.includes(name)).sort(),
+  ].map((name) => [name, value[name]]));
+  const light = ordered(palette.light, schema.$defs.paletteLight.required);
+  for (const name of Object.keys(palette.dark))
+    if (!own(light, name)) fail(`palette.dark.${name}`, "暗色覆盖必须引用已有亮色变量");
+  const dark = { ...light, ...palette.dark };
+  for (const [mode, variables] of Object.entries({ light, dark })) {
+    const resolved = new Set(), visiting = new Set();
+    function visit(name) {
+      const location = `palette.${mode}.${name}`;
+      if (!own(variables, name)) fail(location, "未知颜色变量引用");
+      if (resolved.has(name)) return;
+      if (visiting.has(name)) fail(location, "循环颜色变量引用");
+      visiting.add(name);
+      for (const reference of expressionReferences(variables[name], location)) visit(reference);
+      visiting.delete(name);
+      resolved.add(name);
+    }
+    for (const name of Object.keys(variables)) visit(name);
+    for (const [field, name] of Object.entries(palette.bindings)) {
+      if (!own(variables, name)) fail(`palette.bindings.${field}`, "未知颜色变量引用");
+      paletteHex(variables, name);
+    }
+  }
+  for (const [mode, declarations] of Object.entries(palette.rootRules || {})) {
+    for (const [property, value] of Object.entries(declarations)) {
+      if (property === "color-scheme") continue;
+      for (const name of expressionReferences(value, `palette.rootRules.${mode}.${property}`))
+        if (!own(light, name)) fail(`palette.rootRules.${mode}.${property}`, "未知颜色变量引用");
+    }
+  }
+  return freeze({
+    version: palette.version,
+    bindings: ordered(palette.bindings, schema.$defs.paletteBindings.required),
+    light, dark,
+    rules: canonical(palette.rules),
+    rootRules: canonical(palette.rootRules || {}),
   });
-  return names;
+}
+
+// All build-time consumers share validation and the merged dark inheritance model.
+export function readPaletteModel({ root = repository } = {}) {
+  return validateDesignTokens(readJSON(path.join(root, sourcePath)), { root }).palette;
 }
 
 export function validateDesignTokens(
@@ -193,11 +259,11 @@ export function validateDesignTokens(
   const widths = tokens.presentation.readingWidth;
   if (widths.narrow > width || widths.wide < width)
     fail("presentation.readingWidth", "较窄、标准、较宽阅读宽度不能倒置");
-  const variables = colorVariables(root);
+  const palette = validatePalette(tokens.palette, schema);
   for (const [name, color] of Object.entries(tokens.colors)) {
-    if (!variables.has(color.web))
+    if (!own(palette.light, color.web))
       fail(`colors.${name}`, `未知 Web 色名 ${color.web}`);
-    if (webPaletteBindings[color.android] !== color.web)
+    if (palette.bindings[color.android] !== color.web)
       fail(`colors.${name}`, "Web/Android 颜色引用不一致");
     if (color.web === "--subtle")
       fail(`colors.${name}`, "未校准的 --subtle 不能承载必要信息");
@@ -240,6 +306,7 @@ export function validateDesignTokens(
   return {
     modes,
     tiers,
+    palette,
     roles: Object.fromEntries(names.map((name) => [name, roles[name]])),
   };
 }
@@ -328,6 +395,7 @@ function renderCSS(tokens, model) {
 function renderTypeScript(tokens, model) {
   const data = canonical({ ...tokens, roles: model.roles });
   delete data.$schema;
+  delete data.palette;
   return `// ${generatedNotice}
 export const textSizes = ${JSON.stringify(model.modes)} as const;
 export const fontSizeTiers = ${JSON.stringify(model.tiers)} as const;
@@ -535,6 +603,82 @@ ${indexSwitch("role", roleNames)}
 `;
 }
 
+function renderPaletteCSS(tokens, palette) {
+  const declarations = (values, indent = "  ") => Object.entries(values)
+    .map(([name, value]) => `${indent}${name}: ${value};`).join("\n");
+  const light = { ...palette.rootRules.light, ...palette.light };
+  const dark = { ...palette.rootRules.dark, ...Object.fromEntries(
+    Object.keys(palette.light).filter((name) => own(tokens.palette.dark, name))
+      .map((name) => [name, tokens.palette.dark[name]]),
+  ) };
+  const systemDark = palette.rootRules.systemDark;
+  return `/* ${generatedNotice} */
+/* Keep the classic :root specificity and the original system-theme fallback. */
+:root {
+${declarations(light)}
+}
+:root[data-theme="dark"] {
+${declarations(dark)}
+}
+${systemDark ? `@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+${declarations(systemDark, "    ")}
+  }
+}
+` : ""}`;
+}
+
+function renderPaletteTypeScript(palette) {
+  return `// ${generatedNotice}
+function freeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+// Values remain CSS expressions: inherited aliases/mixes resolve in their active theme.
+export const classicPalette = freeze(${JSON.stringify({ light: palette.light, dark: palette.dark }, null, 2)} as const);
+export const paletteBindings = freeze(${JSON.stringify(palette.bindings, null, 2)} as const);
+export const paletteRules = freeze(${JSON.stringify(palette.rules, null, 2)} as const);
+// System dark intentionally changes only these root properties, not all dark tokens.
+export const classicPaletteRules = freeze(${JSON.stringify(palette.rootRules, null, 2)} as const);
+export type PaletteVariable = keyof typeof classicPalette.light;
+export type PaletteMode = keyof typeof classicPalette;
+export type PaletteBinding = keyof typeof paletteBindings;
+export type ClassicPalette = Readonly<Record<PaletteMode, Readonly<Record<PaletteVariable, string>>>>;
+`;
+}
+
+function argb(value) {
+  let hex = value.slice(1);
+  if (hex.length === 3 || hex.length === 4) hex = [...hex].map((digit) => digit + digit).join("");
+  return `0x${hex.length === 8 ? hex.slice(6) + hex.slice(0, 6) : "ff" + hex}`;
+}
+function renderWebPalette(palette) {
+  return `package com.cloudgeek.spool.android;
+
+/** ${generatedNotice} */
+class WebPalette {
+${Object.keys(palette.bindings).map((name) => `    final int ${name};`).join("\n")}
+    WebPalette(boolean dark) {
+${Object.entries(palette.bindings).map(([field, name]) => `        ${field} = dark ? ${argb(paletteHex(palette.dark, name))} : ${argb(paletteHex(palette.light, name))};`).join("\n")}
+    }
+}
+`;
+}
+function renderPaletteRules(palette) {
+  const integers = new Set(["algorithmVersion", "gamutSearchIterations"]);
+  return `package com.cloudgeek.spool.android;
+
+/** ${generatedNotice} No Android runtime dependencies. */
+final class NativePaletteRules {
+${Object.entries(palette.rules).map(([name, value]) => `    static final ${integers.has(name) ? "int" : "double"} ${name} = ${integers.has(name) || !Number.isInteger(value) ? value : `${value}.0`};`).join("\n")}
+    private NativePaletteRules() {}
+}
+`;
+}
+
 export function renderDesignTokens(tokens, options = {}) {
   const model = validateDesignTokens(tokens, options);
   // 标准阅读值复用已有角色/宽度定义，人工源不保存第二份数字。
@@ -559,6 +703,16 @@ export function renderDesignTokens(tokens, options = {}) {
       "android/app/src/main/java/com/cloudgeek/spool/android/NativeTypography.java",
       renderJava(normalized, model),
     ],
+    ["web/src/generated/palette.css", renderPaletteCSS(tokens, model.palette)],
+    ["web/src/generated/palette.ts", renderPaletteTypeScript(model.palette)],
+    [
+      "android/app/src/main/java/com/cloudgeek/spool/android/WebPalette.java",
+      renderWebPalette(model.palette),
+    ],
+    [
+      "android/app/src/main/java/com/cloudgeek/spool/android/NativePaletteRules.java",
+      renderPaletteRules(model.palette),
+    ],
   ]);
 }
 
@@ -576,7 +730,7 @@ export function generateDesignTokens({
   );
   if (check && drift.length)
     throw new Error(
-      `排版生成产物漂移：${drift.map(([file]) => file).join("、")}。运行 bun tools/generate-design-tokens.mjs`,
+      `设计 token 生成产物漂移：${drift.map(([file]) => file).join("、")}。运行 bun tools/generate-design-tokens.mjs`,
     );
   if (!check)
     for (const [file, content] of drift) {
@@ -593,6 +747,6 @@ if (import.meta.main) {
     check: process.argv.includes("--check"),
   });
   console.log(
-    `排版生成${process.argv.includes("--check") ? "检查通过" : "完成"}：${files.length} 个产物`,
+    `设计 token 生成${process.argv.includes("--check") ? "检查通过" : "完成"}：${files.length} 个产物`,
   );
 }

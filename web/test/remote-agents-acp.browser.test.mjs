@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { readStyles } from "../../tools/read-styles.mjs";
 
 const chrome = process.env.CHROME_BIN;
 
@@ -51,7 +52,7 @@ test("remote Antigravity negotiates its own capability, directory and configurat
   });
   assert.equal(result.success, true, result.logs.map(String).join("\n"));
   const bundle = await result.outputs[0].text();
-  const styles = await Bun.file(new URL("../src/style.css", import.meta.url)).text();
+  const styles = readStyles(new URL("../src/style.css", import.meta.url));
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,

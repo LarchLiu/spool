@@ -7,6 +7,7 @@
 @import "./intelligent-ui/components.css";
 @import "./intelligent-ui/UIBlock.css";
 @import "./intelligent-ui/presentation.css";
+@import "./generated/palette.css";
 
 .application-error {
   min-height: 100dvh;
@@ -39,90 +40,8 @@
 :root {
   font-family:
     system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: var(--text);
-  background: var(--surface);
-  color-scheme: light;
   font-synthesis: none;
-  --text: #30332e;
-  --muted: #858981;
-  --subtle: #a0a599;
-  --line: #e5e6e0;
-  --green: #304e3b;
-  /* Shared action palette for chat and desktop settings. */
-  --color-primary: #b74e2d;
-  --color-primary-hover: #963e25;
-  --color-on-primary: #fff;
-  --color-primary-focus: color-mix(
-    in srgb,
-    var(--color-primary) 74%,
-    var(--surface)
-  );
-  --surface: #fff;
-  --sidebar: #f5f5f2;
-  --elevated: #fff;
-  --soft: #f0f1eb;
-  --hover: #e9eae5;
-  --control-hover: #dce0d5;
-  --control-active: #d0d7c8;
-  --focus-ring: var(--color-primary-focus);
-  --selected: #e2e3dd;
-  --input: #fafbf7;
-  --header: #ffffffd9;
-  --atmosphere: #f8f9f5;
-  --border-strong: #daddd3;
-  --shadow: #18241616;
-  --error-bg: #fff6ef;
-  --error-border: #ecd6cb;
-  --error-text: #a14f32;
-  --notice-bg: #f6f1df;
-  --notice-text: #8b7747;
-  --notification-completed: #21844a;
-  --notification-failed: #d13e3e;
-  --notification-approval: #bd650d;
-  --track: #e5e9e1;
-  --thumb: #fff;
   --sidebar-footer-height: 64px;
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --text: #d0d0ce;
-  --muted: #979795;
-  --subtle: #777874;
-  --line: #30302e;
-  --green: #46725a;
-  --color-primary: #ca7657;
-  --color-primary-hover: #d78869;
-  --surface: #242423;
-  --sidebar: #1e1e1e;
-  --elevated: #2b2b29;
-  --soft: #30312e;
-  --hover: #2a2a29;
-  --control-hover: #3c3e37;
-  --control-active: #494d41;
-  --focus-ring: var(--color-primary-focus);
-  --selected: #343433;
-  --input: #272725;
-  --header: #242423e6;
-  --atmosphere: #282925;
-  --border-strong: #41423d;
-  --shadow: #00000045;
-  --error-bg: #382b25;
-  --error-border: #614334;
-  --error-text: #edac90;
-  --notice-bg: #393427;
-  --notice-text: #d2bd8a;
-  --notification-completed: #6ccc8b;
-  --notification-failed: #ff8787;
-  --notification-approval: #ffb45c;
-  --track: #464a43;
-  --thumb: #e6e9e2;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    color-scheme: dark;
-    background: #242423;
-    color: #d0d0ce;
-  }
 }
 * {
   box-sizing: border-box;

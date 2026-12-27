@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { readStyles } from "../../tools/read-styles.mjs";
 // Observe the actual Web renderer's available font faces with font-synthesis:none.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -19,7 +20,7 @@ for(const face of [...manifest.faces.map(face=>({...face,family:'AndroidRoboto'}
  if(crypto.createHash('sha256').update(bytes).digest('hex')!==face.sha256)throw new Error('Reference font drift: '+face.file);
  fontCSS+=`@font-face{font-family:${face.family};src:url(data:font/ttf;base64,${bytes.toString('base64')});font-weight:${face.weight||400};font-style:${face.italic?'italic':'normal'}}`;
 }
-const css=await fs.readFile(path.join(root,'web/src/style.css'),'utf8'),cases=[];
+const css=readStyles(path.join(root,'web/src/style.css')),cases=[];
 let browser;
 try {
  browser=await chromium.launch({channel:'chrome',headless:true});

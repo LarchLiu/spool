@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { PaletteAuditPreview } from "./palette-audit-preview";
 import {
   appearancePreferences,
   useAppearance,
@@ -86,6 +87,7 @@ export function AppearancePreviewControls({
         {snapshot.layoutRevision}。
       </p>
       {preference.error && <p role="alert">{preference.error}</p>}
+      <PaletteAuditPreview />
       {editing && (
         <PaletteDraft
           onPreview={onPreview}

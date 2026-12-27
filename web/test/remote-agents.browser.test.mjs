@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { readStyles } from "../../tools/read-styles.mjs";
 
 const chrome = process.env.CHROME_BIN;
 
@@ -39,7 +40,7 @@ test("remote DSH negotiates dynamic options and fences defaults, errors and pare
   });
   assert.equal(result.success, true, result.logs.map(String).join("\n"));
   const bundle = await result.outputs[0].text();
-  const styles = await Bun.file(new URL("../src/style.css", import.meta.url)).text();
+  const styles = readStyles(new URL("../src/style.css", import.meta.url));
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === "/fixture.js") return new Response(bundle, { headers: { "content-type": "text/javascript" } });
@@ -233,9 +234,7 @@ test(
     });
     assert.equal(result.success, true, result.logs.map(String).join("\n"));
     const bundle = await result.outputs[0].text();
-    const styles = await Bun.file(
-      new URL("../src/style.css", import.meta.url),
-    ).text();
+    const styles = readStyles(new URL("../src/style.css", import.meta.url));
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { readStyles } from "../../tools/read-styles.mjs";
 // Diagnose borderline native/Web wraps from actual DOM styles and byte-matched fonts.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -14,7 +15,7 @@ const {chromium}=require('playwright'),fonts=path.join(root,'build/cache/android
 const manifest=JSON.parse(await fs.readFile(path.join(fonts,'manifest.json'),'utf8'));
 let fontCSS='';
 for(const face of manifest.faces)fontCSS+=`@font-face{font-family:AndroidRoboto;src:url(data:font/ttf;base64,${(await fs.readFile(path.join(fonts,face.file))).toString('base64')});font-weight:${face.weight};font-style:${face.italic?'italic':'normal'}}`;
-const css=await fs.readFile(path.join(root,'web/src/style.css'),'utf8'),cases=[];
+const css=readStyles(path.join(root,'web/src/style.css')),cases=[];
 let browser;
 try {
  browser=await chromium.launch({channel:'chrome',headless:true});

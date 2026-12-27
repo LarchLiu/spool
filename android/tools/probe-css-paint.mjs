@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { readStyles } from "../../tools/read-styles.mjs";
 // Inspect actual Blink paint operations for original CSS, not a Canvas recreation.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -17,7 +18,7 @@ if(!['composer','modal-image','modal-appearance'].includes(profile))throw new Er
 const width=Number(process.argv.find(value=>value.startsWith('--width='))?.slice('--width='.length)||360);
 if(![320,360,412].includes(width))throw new Error('Unsupported original CSS viewport width');
 const modal=profile!=='composer',widthTag=width===360?'':`width${width}-`,tag=(modal?profile+'-':'')+widthTag;
-const css=await fs.readFile(path.join(root,'web/src/style.css'),'utf8');
+const css=readStyles(path.join(root,'web/src/style.css'));
 await fs.mkdir(output,{recursive:true});
 let browser;
 try {

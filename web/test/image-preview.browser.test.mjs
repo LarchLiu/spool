@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
+import { readStyles } from "../../tools/read-styles.mjs";
 
 const chrome = process.env.CHROME_BIN;
 const root = new URL("../../", import.meta.url);
@@ -71,7 +72,7 @@ test(
     });
     assert.equal(result.success, true, result.logs.map(String).join("\n"));
     const bundle = await result.outputs[0].text();
-    const styles = await readFile(new URL("web/src/style.css", root), "utf8");
+    const styles = readStyles(new URL("web/src/style.css", root));
     let retries = 0;
     const progressive = await readFile(
       new URL("image-preview-progressive.jpg", import.meta.url),

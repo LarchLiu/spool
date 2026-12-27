@@ -1,0 +1,13 @@
+package com.cloudgeek.spool.android;
+
+/** 由 tools/generate-design-tokens.mjs 生成，请修改 ui/design-tokens.json，不要手工编辑。 No Android runtime dependencies. */
+final class NativePaletteRules {
+    static final int algorithmVersion = 1;
+    static final double enhancedTextContrast = 7.0;
+    static final int gamutSearchIterations = 20;
+    static final double minimumControlContrast = 3.0;
+    static final double minimumLargeTextContrast = 3.0;
+    static final double minimumTextContrast = 4.5;
+    static final double neutralChromaEpsilon = 1e-7;
+    private NativePaletteRules() {}
+}

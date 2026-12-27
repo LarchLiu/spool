@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { readStyles } from "../../tools/read-styles.mjs";
 // Distinguish CSS/compositing differences from native-only rendering differences.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -10,7 +11,7 @@ requireRunTemp();
 const require=createRequire(path.join(process.env.SPOOL_NODE_MODULES||path.join(root,'web/node_modules'),'__surface__.cjs'));
 const {chromium}=require('playwright'),{PNG}=require('pngjs');
 const output=path.join(root,'build/artifacts/android-native');
-const css=await fs.readFile(path.join(root,'web/src/style.css'),'utf8');
+const css=readStyles(path.join(root,'web/src/style.css'));
 await fs.mkdir(output,{recursive:true});
 let browser;
 try {

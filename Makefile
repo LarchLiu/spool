@@ -8,7 +8,7 @@ BROWSER_TESTS ?= Browser
 
 DESKTOP_BUILD = sh tools/desktop-build-env.sh native
 
-.PHONY: dev web desktop server test test-tools test-web test-go test-race test-browser test-mermaid vet-go package auto-format branding build apk release design-tokens check-design-tokens
+.PHONY: dev web desktop server test test-tools test-web test-go test-race test-browser test-mermaid vet-go package auto-format branding build apk release design-tokens check-design-tokens audit-palette
 
 web: branding
 	# Force dependency lifecycle scripts to use Bun as well.
@@ -20,6 +20,10 @@ design-tokens:
 
 check-design-tokens:
 	sh tools/run.sh design-tokens-check bun tools/generate-design-tokens.mjs --check
+
+# 基线审计保留待校准项；PALETTE_AUDIT_FLAGS=--strict 可将任意不合格项作为失败。
+audit-palette: check-design-tokens
+	sh tools/run.sh palette-audit bun tools/audit-palette.mjs $(PALETTE_AUDIT_FLAGS)
 
 dev: web
 	bun tools/build-asr-helper.mjs native

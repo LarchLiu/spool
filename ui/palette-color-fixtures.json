@@ -1,0 +1,188 @@
+{
+  "algorithmVersion": 1,
+  "references": {
+    "cssHex": "https://www.w3.org/TR/css-color-4/#hex-notation",
+    "sourceOver": "https://www.w3.org/TR/compositing-1/#simplealphacompositing",
+    "wcag": "https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html",
+    "oklab": "https://bottosson.github.io/posts/oklab/",
+    "mix": "https://www.w3.org/TR/css-color-5/#color-mix"
+  },
+  "semantics": {
+    "mixWeight": "weight 是第二种颜色的占比，0 取 first，1 取 second；有限的越界值钳制到 0..1。编码后的 sRGB 通道按预乘 alpha 插值。",
+    "contrast": "背景必须不透明；先以完整精度合成前景，不进行中间字节量化，也不隐式垫黑底。",
+    "oklch": "RGB 转 OKLCH 时忽略 alpha。色度非负，L 钳制到 0..1，角度色相对 360 取模；逆转换的色域映射只降低 C。"
+  },
+  "vectors": [
+    {
+      "id": "short-rgb",
+      "operation": "parseColor",
+      "args": ["#abc"],
+      "expected": [0.6666666666666666, 0.7333333333333333, 0.8, 1],
+      "tolerance": 1e-15,
+      "basis": "CSS 十六进制短格式逐位复制：AA/255、BB/255、CC/255。"
+    },
+    {
+      "id": "short-rgba",
+      "operation": "parseColor",
+      "args": ["#0f08"],
+      "expected": [0, 1, 0, 0.5333333333333333],
+      "tolerance": 1e-15,
+      "basis": "CSS #RGBA 的 alpha 是末位扩展后的 0x88/255，不是第一位。"
+    },
+    {
+      "id": "rgba-not-argb",
+      "operation": "parseColor",
+      "args": ["#FF000080"],
+      "expected": [1, 0, 0, 0.5019607843137255],
+      "tolerance": 1e-15,
+      "basis": "CSS 八位十六进制颜色的 alpha 字节位于末尾。"
+    },
+    {
+      "id": "clamp-and-round-half-up",
+      "operation": "formatColor",
+      "args": [[0.5, -0.25, 1.5, 0]],
+      "expected": "#8000FF00",
+      "basis": "floor(0.5*255+0.5)=128；其他通道先钳制，零 alpha 仍保留。"
+    },
+    {
+      "id": "transparent-background-is-not-black",
+      "operation": "compositeColor",
+      "args": ["#FF000080", "#0000FF00"],
+      "expected": "#FF000080",
+      "basis": "source-over 中全透明背景的预乘颜色与 alpha 贡献均为零。"
+    },
+    {
+      "id": "both-layers-translucent",
+      "operation": "compositeColor",
+      "args": ["#FF000080", "#0000FF80"],
+      "expected": "#AA0055C0",
+      "basis": "source-over 得到 alpha=48896/65025；反预乘后 R=255/382、B=127/382，量化字节为 AA、00、55、C0。"
+    },
+    {
+      "id": "both-layers-transparent",
+      "operation": "compositeColor",
+      "args": ["#F000", "#00F0"],
+      "expected": "#00000000",
+      "basis": "输出 alpha 为零时没有可见颜色，规范化为全透明黑色。"
+    },
+    {
+      "id": "black-white-contrast",
+      "operation": "contrastRatio",
+      "args": ["#000", "#fff"],
+      "expected": 21,
+      "tolerance": 1e-12,
+      "basis": "WCAG：(1+0.05)/(0+0.05)=21。"
+    },
+    {
+      "id": "wcag-lower-linear-branch",
+      "operation": "contrastRatio",
+      "args": ["#0A0A0A", "#FFFFFF"],
+      "expected": 19.79814571052481,
+      "tolerance": 1e-12,
+      "basis": "WCAG 使用 0.04045 阈值；10/255 走线性分支：1.05/(10/255/12.92+0.05)。"
+    },
+    {
+      "id": "wcag-upper-power-branch",
+      "operation": "contrastRatio",
+      "args": ["#0B0B0B", "#FFFFFF"],
+      "expected": 19.682627652657427,
+      "tolerance": 1e-12,
+      "basis": "11/255 大于 0.04045：1.05/(((11/255+0.055)/1.055)^2.4+0.05)。"
+    },
+    {
+      "id": "wcag-threshold-no-byte-roundtrip",
+      "operation": "contrastRatio",
+      "args": ["#0B0B0B20", "#0A0A0A"],
+      "expected": 1.000718194906876,
+      "tolerance": 1e-12,
+      "basis": "合成通道=2582/65025=0.039707804690503654，介于旧阈值 0.03928 与正确阈值 0.04045 之间。两种亮度均用 /12.92，不得在测量前量化。"
+    },
+    {
+      "id": "translucent-foreground-contrast",
+      "operation": "contrastRatio",
+      "args": ["#FF000080", "#FFFFFF"],
+      "expected": 2.4435055786147966,
+      "tolerance": 1e-12,
+      "basis": "source-over 得到 (1,127/255,127/255)；WCAG Y=0.2126+0.7874*((127/255+0.055)/1.055)^2.4。"
+    },
+    {
+      "id": "standard-red-oklch",
+      "operation": "srgbToOklch",
+      "args": ["#FF0000"],
+      "expected": [0.6279553606145516, 0.2576833077361567, 29.233885192342633],
+      "tolerance": 1e-7,
+      "basis": "Ottosson 2021 D65 OKLab 矩阵的红色 Lab=(0.6279553606,0.2248630611,0.1258462985)；C=hypot(a,b)，h=atan2(b,a)。"
+    },
+    {
+      "id": "neutral-gray-zero-hue",
+      "operation": "srgbToOklch",
+      "args": ["#808080"],
+      "expected": [0.5998708056221468, 0, 0],
+      "tolerance": 1e-7,
+      "basis": "D65 等通道中性色的 L=cbrt(sRGB-linear(128/255))、C=0；舍入矩阵造成的色度残差低于 1e-7 时色相为零。"
+    },
+    {
+      "id": "black-oklch",
+      "operation": "srgbToOklch",
+      "args": ["#000000"],
+      "expected": [0, 0, 0],
+      "tolerance": 1e-15,
+      "basis": "D65 矩阵将全零 RGB 精确映射为全零 Lab 与 LCH。"
+    },
+    {
+      "id": "standard-red-inverse",
+      "operation": "oklchToSrgb",
+      "args": [0.6279553606145516, 0.2576833077361567, 29.233885192342633],
+      "expected": "#FF0000",
+      "basis": "标准红色向量的逆转换；矩阵和色域搜索误差应保持在字节量化精度以内。"
+    },
+    {
+      "id": "neutral-lightness-half",
+      "operation": "oklchToSrgb",
+      "args": [0.5, 0, 0],
+      "expected": "#636363",
+      "basis": "中性色 L=0.5 对应线性 R=G=B=0.5^3=0.125；sRGB 编码为 0.3885728590，量化字节为 99。"
+    },
+    {
+      "id": "gamut-reduce-chroma-not-channel-clip",
+      "operation": "oklchToSrgb",
+      "args": [0.5, 0.4, 0],
+      "expected": "#B5005E",
+      "basis": "独立求解 L=.5、h=0 时逆 OKLab 绿色通道的三次方程：边界 C=0.2026956380591236，线性 RGB=(0.46002381021204414,0,0.1131192877413771)。sRGB=(.7083861139,0,.3704933094)，量化=(181,0,94)。边界使用 Newton 迭代求解，不来自生产二分实现。"
+    },
+    {
+      "id": "encoded-srgb-not-linear-light-mix",
+      "operation": "mixColor",
+      "args": ["#FF0000", "#0000FF", 0.5],
+      "expected": "#800080",
+      "basis": "CSS color-mix(in srgb) 的中点为编码后的 R=B=.5，即字节 128，而非线性光中点；weight 是第二种颜色的占比。"
+    },
+    {
+      "id": "mix-premultiplies-alpha",
+      "operation": "mixColor",
+      "args": ["#FF000000", "#0000FF", 0.5],
+      "expected": "#0000FF80",
+      "basis": "CSS 混合先预乘 alpha：透明红色不贡献颜色，不透明蓝色贡献一半 alpha。"
+    }
+  ],
+  "invalidColors": [
+    "",
+    "fff",
+    "red",
+    "transparent",
+    "rgb(1, 2, 3)",
+    "rgba(1,2,3,0.5)",
+    "var(--accent)",
+    "#12",
+    "#12345",
+    "#1234567",
+    "#123456789",
+    "#GGG",
+    "#１２３",
+    " #fff",
+    "#fff ",
+    "#fff\n",
+    "#NaN",
+    "#Infinity"
+  ]
+}

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { readStyles } from "../../tools/read-styles.mjs";
 // Read actual modal CSS geometry and distinguish CSS-grid snapping from device-grid snapping.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -10,7 +11,7 @@ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 requireRunTemp();
 const require=createRequire(path.join(process.env.SPOOL_NODE_MODULES||path.join(root,'web/node_modules'),'__fractional__.cjs'));
 const {chromium}=require('playwright'),{PNG}=require('pngjs');
-const css=await fs.readFile(path.join(root,'web/src/style.css'),'utf8');
+const css=readStyles(path.join(root,'web/src/style.css'));
 const output=path.join(root,'build/artifacts/android-native');
 const composition=process.argv.find(value=>value.startsWith('--composition='))?.slice('--composition='.length)||'css-snapped';
 if(!['css-snapped','css-ring','css-half-inset-ring','css-stroke'].includes(composition))throw new Error('Unknown border composition');

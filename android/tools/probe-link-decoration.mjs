@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { readStyles } from "../../tools/read-styles.mjs";
 // Original CSS + actual MarkdownMessage: record Blink decoration operations, not a painted imitation.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -22,7 +23,7 @@ for(const face of [...manifest.faces.map(face=>({...face,family:'AndroidRoboto'}
 }
 const mono=await fs.readFile(path.join(fonts,manifest.mono.file));
 fontCSS+=`@font-face{font-family:AndroidMono;src:url(data:font/ttf;base64,${mono.toString('base64')})}:root{font-family:AndroidRoboto,AndroidCjkSC,sans-serif}:lang(ja){font-family:AndroidRoboto,AndroidCjkJP,sans-serif}.markdown code{font-family:AndroidMono,monospace}`;
-const css=await fs.readFile(path.join(root,'web/src/style.css'),'utf8');
+const css=readStyles(path.join(root,'web/src/style.css'));
 const rows=linkDecorationCases.map(item=>`<div data-case="${item.id}" lang="${item.locale||'en'}" class="assistant-text" style="margin-bottom:14px">${renderMarkdown(item.text,{localFiles:true})}</div>`).join('');
 let browser;
 try {

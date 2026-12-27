@@ -6,8 +6,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { labMix } from './css-lab.mjs';
-import { webPaletteBindings } from './web-palette-bindings.mjs';
-import { generateDesignTokens } from '../../tools/generate-design-tokens.mjs';
+import { generateDesignTokens, paletteHex, readPaletteModel } from '../../tools/generate-design-tokens.mjs';
 import { hasSharedTranslation } from './shared-ui-text.mjs';
 import { VoiceMessageIcon } from '../../web/src/voice-message-icon.tsx';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -15,11 +14,10 @@ const require = createRequire(path.join(root, 'web/package.json'));
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const lucide = { ...require('lucide-react'), VoiceMessageIcon };
-const postcss = require('postcss');
 const check = process.argv.includes('--check');
 // Text-only tasks can avoid rewriting unrelated shared icon/style assets.
 const textOnly = process.argv.includes('--text-only');
-// 完整同步复用唯一排版生成入口；纯文字任务仍保持原有 scoped 范围。
+// 完整同步复用唯一排版/色板生成入口；纯文字任务仍保持原有 scoped 范围。
 if (!textOnly) generateDesignTokens({ root, check });
 // A text task may also add one shared icon without rewriting other assets.
 const textIcon = process.argv.find(arg => arg.startsWith('--icon='))?.slice('--icon='.length);
@@ -143,20 +141,16 @@ const treeMap=map=>Object.entries(map).filter(([,token])=>tree.STANDARD_TIER_TOK
 const javaCases=map=>treeMap(map).map(([key,token])=>`            case ${JSON.stringify(key.toLowerCase())}: return "tree-${token}";`).join('\n');
 write('android/app/src/main/java/com/cloudgeek/spool/android/NativeTreeIcons.java',`package com.cloudgeek.spool.android;\n\n/** Generated from Pierre Trees' standard icon resolver and exact SVG sprite. */\nfinal class NativeTreeIcons {\n    static String file(String path) {\n        String name = path.substring(path.lastIndexOf('/') + 1).toLowerCase(java.util.Locale.ROOT);\n        switch (name) {\n${javaCases(tree.BUILT_IN_FILE_NAME_TOKENS)}\n            default: break;\n        }\n        for (int dot = name.indexOf('.'); dot >= 0; dot = name.indexOf('.', dot + 1)) {\n            switch (name.substring(dot + 1)) {\n${javaCases(tree.BUILT_IN_FILE_EXTENSION_TOKENS)}\n                default: break;\n            }\n        }\n        return "tree-default";\n    }\n}\n`);
 write('android/app/src/main/java/com/cloudgeek/spool/android/NativeIcons.java', `package com.cloudgeek.spool.android;\n\nimport android.content.Context;\nimport android.graphics.drawable.Drawable;\n\n/** Generated from shared Web icons; see android/THIRD_PARTY_NOTICES. */\nfinal class NativeIcons {\n    static Drawable drawable(Context context, String name, int color, int size) {\n        int resource;\n        switch (name.replace('-', '_')) {\n${Object.keys(icons).map(key => `            case "${key}": resource = R.drawable.web_icon_${key}; break;`).join('\n')}\n            default: throw new IllegalArgumentException("Unknown Web icon: " + name);\n        }\n        Drawable icon = context.getDrawable(resource).mutate();\n        icon.setTint(color);\n        icon.setBounds(0, 0, size, size);\n        return icon;\n    }\n}\n`);
-const css=postcss.parse(fs.readFileSync(path.join(root,'web/src/style.css'),'utf8'));
-function palette(selector) {
-  const result={};
-  css.nodes.filter(n=>n.type==='rule'&&n.selector===selector).forEach(n=>n.nodes.filter(d=>d.type==='decl'&&/^#[a-f\d]{3,8}$/i.test(d.value)).forEach(d=>{result[d.prop]=d.value;}));
-  return result;
-}
-const light=palette(':root'), dark={...light,...palette(':root[data-theme="dark"]')};
-const colors=webPaletteBindings;
+// Same validated model as palette.css/palette.ts/WebPalette, including dark inheritance.
+const model=readPaletteModel({root});
+const derivationPalette=variables=>Object.fromEntries(['--color-primary','--elevated']
+  .map(name=>[name,paletteHex(variables,name)]));
+const light=derivationPalette(model.light),dark=derivationPalette(model.dark);
 function argb(value) {
   let s=value.slice(1);
   if(s.length===3||s.length===4)s=[...s].map(c=>c+c).join('');
   return `0x${s.length===8?s.slice(6)+s.slice(0,6):'ff'+s}`;
 }
-write('android/app/src/main/java/com/cloudgeek/spool/android/WebPalette.java',`package com.cloudgeek.spool.android;\n\n/** Generated from web/src/style.css. Regenerate with bun android/tools/sync-web-ui.mjs. */\nclass WebPalette {\n${Object.keys(colors).map(key=>`    final int ${key};`).join('\n')}\n    WebPalette(boolean dark) {\n${Object.entries(colors).map(([key,v])=>`        ${key} = dark ? ${argb(dark[v])} : ${argb(light[v])};`).join('\n')}\n    }\n}\n`);
 const expandHex=color=>color.length===4?'#'+[...color.slice(1)].map(c=>c+c).join(''):color;
 const srgbMix=(first,second,weight)=>'#'+[0,1,2].map(i=>Math.round(parseInt(expandHex(first).slice(1+i*2,3+i*2),16)*weight+parseInt(expandHex(second).slice(1+i*2,3+i*2),16)*(1-weight)).toString(16).padStart(2,'0')).join('');
 const peoplePalette=palette=>({selection:srgbMix(palette['--color-primary'],palette['--elevated'],.09),own:srgbMix(palette['--color-primary'],palette['--elevated'],.11),border:palette['--color-primary']+'2e'});
@@ -174,10 +168,10 @@ function diffPalette(dark) {
   buffer:labMix(bg,mixer,.92),separator:labMix(bg,mixer,dark?.85:.96)};
 }
 const diffLight=diffPalette(false),diffDark=diffPalette(true);
-const sourcePalette=dark=>{
- const css=dark?palette(':root[data-theme="dark"]'):palette(':root');
- const colors=diffPalette(dark),bg=css['--elevated'],primary=css['--color-primary'];
- return {foreground:colors.fg,selection:labMix(bg,primary,dark?.75:.82),gutterSelection:labMix(bg,primary,dark?.6:.75),selectedNumber:labMix(colors.modified,dark?'#ffffff':'#000000',dark?.75:.65)};
+const sourcePalette=isDark=>{
+ const css=isDark?dark:light;
+ const colors=diffPalette(isDark),bg=css['--elevated'],primary=css['--color-primary'];
+ return {foreground:colors.fg,selection:labMix(bg,primary,isDark?.75:.82),gutterSelection:labMix(bg,primary,isDark?.6:.75),selectedNumber:labMix(colors.modified,isDark?'#ffffff':'#000000',isDark?.75:.65)};
 };
 const sourceLight=sourcePalette(false),sourceDark=sourcePalette(true);
 write('android/app/src/main/java/com/cloudgeek/spool/android/NativeSourcePalette.java',`package com.cloudgeek.spool.android;\n\n/** Generated from Web FileSource overrides and Pierre CSS Lab selection mixes. */\nfinal class NativeSourcePalette {\n${Object.keys(sourceLight).map(key=>`    final int ${key};`).join('\n')}\n    NativeSourcePalette(boolean dark) {\n${Object.keys(sourceLight).map(key=>`        ${key} = dark ? ${argb(sourceDark[key])} : ${argb(sourceLight[key])};`).join('\n')}\n    }\n}\n`);

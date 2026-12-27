@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Spool 共享排版 token",
+  "title": "Spool 共享设计 token",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "version",
     "defaultTextSize",
+    "palette",
     "fontSizes",
     "fonts",
     "fontWeights",
@@ -23,6 +24,44 @@
     "$schema": { "const": "./design-tokens.schema.json" },
     "version": { "const": 1 },
     "defaultTextSize": { "enum": ["small", "normal", "large"] },
+    "palette": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "bindings", "light", "dark", "rules"],
+      "properties": {
+        "version": { "const": 1 },
+        "bindings": { "$ref": "#/$defs/paletteBindings" },
+        "light": { "$ref": "#/$defs/paletteLight" },
+        "dark": { "$ref": "#/$defs/paletteVariables" },
+        "rules": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "algorithmVersion", "minimumTextContrast", "minimumLargeTextContrast",
+            "minimumControlContrast", "enhancedTextContrast",
+            "neutralChromaEpsilon", "gamutSearchIterations"
+          ],
+          "properties": {
+            "algorithmVersion": { "const": 1 },
+            "minimumTextContrast": { "const": 4.5 },
+            "minimumLargeTextContrast": { "const": 3 },
+            "minimumControlContrast": { "const": 3 },
+            "enhancedTextContrast": { "const": 7 },
+            "neutralChromaEpsilon": { "const": 1e-7 },
+            "gamutSearchIterations": { "const": 20 }
+          }
+        },
+        "rootRules": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "light": { "$ref": "#/$defs/paletteRootRule" },
+            "dark": { "$ref": "#/$defs/paletteRootRule" },
+            "systemDark": { "$ref": "#/$defs/paletteRootRule" }
+          }
+        }
+      }
+    },
     "fontSizes": {
       "type": "object",
       "additionalProperties": false,
@@ -233,6 +272,60 @@
     }
   },
   "$defs": {
+    "paletteExpression": {
+      "type": "string",
+      "pattern": "^(?:#(?:[a-fA-F0-9]{3}|[a-fA-F0-9]{4}|[a-fA-F0-9]{6}|[a-fA-F0-9]{8})|var\\(--[a-z][a-z0-9-]*\\)|color-mix\\(in srgb, var\\(--[a-z][a-z0-9-]*\\) (?:[0-9]+(?:\\.[0-9]+)?)%, var\\(--[a-z][a-z0-9-]*\\)\\))(?![\\s\\S])"
+    },
+    "paletteVariables": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^--[a-z][a-z0-9-]*(?![\\s\\S])": { "$ref": "#/$defs/paletteExpression" }
+      }
+    },
+    "paletteLight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "--text", "--muted", "--subtle", "--line", "--green",
+        "--color-primary", "--color-primary-hover", "--color-on-primary",
+        "--color-primary-focus", "--surface", "--sidebar", "--elevated", "--soft",
+        "--hover", "--control-hover", "--control-active", "--focus-ring",
+        "--selected", "--input", "--header", "--atmosphere", "--border-strong",
+        "--shadow", "--error-bg", "--error-border", "--error-text", "--notice-bg",
+        "--notice-text", "--notification-completed", "--notification-failed",
+        "--notification-approval", "--track", "--thumb"
+      ],
+      "patternProperties": {
+        "^--[a-z][a-z0-9-]*(?![\\s\\S])": { "$ref": "#/$defs/paletteExpression" }
+      }
+    },
+    "paletteBindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text", "muted", "subtle", "line", "green", "primary", "primaryHover",
+        "onPrimary", "surface", "sidebar", "elevated", "soft", "hover",
+        "controlHover", "controlActive", "selected", "input", "header",
+        "atmosphere", "borderStrong", "error", "errorBg", "errorBorder",
+        "noticeBg", "noticeText", "notificationCompleted", "notificationFailed",
+        "notificationApproval", "shadow", "track", "thumb"
+      ],
+      "patternProperties": {
+        "^[a-z][a-zA-Z0-9]*(?![\\s\\S])": {
+          "type": "string", "pattern": "^--[a-z][a-z0-9-]*(?![\\s\\S])"
+        }
+      }
+    },
+    "paletteRootRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "color": { "$ref": "#/$defs/paletteExpression" },
+        "background": { "$ref": "#/$defs/paletteExpression" },
+        "color-scheme": { "enum": ["light", "dark"] }
+      }
+    },
     "size": { "type": "number", "exclusiveMinimum": 0, "maximum": 96 },
     "sizeModes": {
       "type": "object",
