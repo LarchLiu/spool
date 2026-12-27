@@ -1,4 +1,247 @@
-/* P3 导航外壳只消费界面角色，不传播阅读字体或改变业务组件身份。 */
+/* P3 导航外壳只消费界面角色，不传播阅读字体或改变业务组件身份。
+   品牌字标/登录营销标题、附件源码缩略图、Office/PDF/HTML/远程原文和
+   Wiki print 保留原有排版；Pierre 文件树保留公开 API 的 30px 虚拟行。 */
+:is(.app, .wiki-shell, .git-panel, .web-panel, .direct-message-panel)
+  :is(
+    input:not([type="checkbox"], [type="radio"], [type="range"]),
+    textarea
+  ):not(
+    .iui-root *,
+    .iui-block-panel *,
+    .wiki-search *,
+    .file-sidebar-search *
+  ),
+.login-panel input,
+.adb-pairing-device-picker select {
+  font: var(--text-input-font-weight) var(--text-input-editor-font-size) /
+    var(--text-input-line-height) var(--text-input-font-family);
+  letter-spacing: var(--text-input-letter-spacing);
+}
+:is(.app, .wiki-shell, .web-panel, .direct-message-panel, .login-panel)
+  :is(input, textarea)::placeholder {
+  color: var(--text-secondary-color);
+  opacity: 1;
+}
+/* Portal 菜单使用自己的角色，不能依赖触发器或阅读内容的继承。 */
+:is(
+    .custom-select-menu,
+    .chat-title-menu,
+    .project-plugin-menu,
+    .queued-message-menu
+  )
+  :is(button, [role="option"], [role="menuitem"]) {
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
+  min-height: 32px;
+  padding-block: calc(8px * var(--chat-density-spacing));
+}
+:is(
+  .approval-heading strong,
+  .approval-field > span,
+  .dsh-subagent-model label
+) {
+  font: var(--text-label-font-weight) var(--text-label-font-size) /
+    var(--text-label-line-height) var(--text-label-font-family);
+  letter-spacing: var(--text-label-letter-spacing);
+}
+:is(
+  .approval-card > small,
+  .approval-field small,
+  .dsh-subagents-content small
+) {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+.chat-title-tooltip-meta {
+  font: var(--text-meta-font-weight) var(--text-meta-font-size) /
+    var(--text-meta-line-height) var(--text-meta-font-family);
+  letter-spacing: var(--text-meta-letter-spacing);
+  font-variant-numeric: tabular-nums;
+}
+:is(
+  .direct-message-entry > time,
+  .voice-duration,
+  .voice-rec-timer,
+  .file-download-progress span,
+  .online-unread,
+  .direct-unread
+) {
+  font-variant-numeric: tabular-nums;
+}
+:is(
+  .direct-message p,
+  .voice-transcript,
+  .wiki-question-message.user > p,
+  .wiki-revision-requests blockquote,
+  .wiki-revision-requests-resolution,
+  .wiki-revision-requests-context p
+) {
+  font: var(--text-body-font-weight) var(--text-body-font-size) /
+    var(--chat-reading-line-height) var(--chat-reading-font);
+  letter-spacing: var(--text-body-letter-spacing);
+  max-width: min(100%, var(--chat-reading-width));
+}
+:is(.wiki-access-content p, .wiki-empty small, .adb-pairing-dialog p) {
+  font: var(--text-secondary-font-weight) var(--text-secondary-font-size) /
+    var(--text-secondary-line-height) var(--text-secondary-font-family);
+  letter-spacing: var(--text-secondary-letter-spacing);
+}
+.wiki-question-message > .markdown,
+.wiki-change-summary > .markdown {
+  font: var(--text-body-font-weight) var(--text-body-font-size) /
+    var(--text-body-line-height) var(--text-body-font-family);
+  letter-spacing: var(--text-body-letter-spacing);
+}
+.wiki-empty > code,
+.wiki-revision code,
+.wiki-graph-changes code,
+.git-file-status {
+  font-family: var(--text-code-font-family);
+}
+.wiki-empty > code {
+  font-size: var(--presentation-code-font-size);
+  line-height: var(--text-code-line-height);
+}
+/* 大字与浏览器文本缩放允许 chrome 自然增高；图标/波形不乘文字倍率。 */
+:is(
+  .sidebar > .brand,
+  .workspace > header,
+  .file-sidebar-header,
+  .wiki-toolbar
+) {
+  height: auto;
+  min-height: var(--workspace-header-height, 54px);
+  padding-block: calc(8px * var(--chat-density-spacing));
+}
+.web-panel-address input {
+  height: auto;
+  min-height: 32px;
+  padding-block: calc(5px * var(--chat-density-spacing));
+}
+:is(.rename-chat-dialog, .delete-chat-dialog) {
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+}
+:is(
+  .rename-chat-actions,
+  .git-discard-actions,
+  .git-remote-actions,
+  .git-commit-actions,
+  .people-group-actions
+) {
+  flex-wrap: wrap;
+}
+.git-remote-target {
+  min-width: min(100%, 8em);
+}
+.git-view-tabs .segmented-tab {
+  --tab-font-size: var(--text-ui-font-size);
+}
+.git-diff-source {
+  font: var(--text-code-font-weight) var(--presentation-code-font-size) /
+    var(--text-code-line-height) var(--text-code-font-family);
+  letter-spacing: var(--text-code-letter-spacing);
+  background: var(--code-block-light-bg, var(--input));
+  color: var(--code-block-light-fg, var(--text));
+  color-scheme: light;
+}
+:root[data-appearance-code-theme="dark"] .git-diff-source {
+  background: var(--code-block-dark-bg, var(--input));
+  color: var(--code-block-dark-fg, var(--text));
+  color-scheme: dark;
+}
+:root[data-appearance-transparency="reduce"] .wiki-login-dialog::backdrop {
+  backdrop-filter: none;
+}
+:root[data-appearance-contrast="more"]
+  :is(
+    .wiki-shell,
+    .git-panel,
+    .web-panel,
+    .connection-popover,
+    .direct-message-panel,
+    .people-group-picker,
+    .avatar-dialog,
+    .appearance-dialog,
+    .adb-pairing-dialog,
+    .custom-select-menu,
+    .chat-title-tooltip,
+    .chat-title-menu,
+    .approval-card
+  ) {
+  --muted: var(--text);
+  --line: var(--text);
+  --border-strong: var(--text);
+}
+:root[data-appearance-motion="reduce"]
+  :is(
+    .app,
+    .wiki-shell,
+    .web-panel,
+    .git-panel,
+    .direct-message-panel,
+    .people-group-picker,
+    .avatar-dialog,
+    .appearance-dialog,
+    .adb-pairing-dialog,
+    .custom-select-menu,
+    .chat-title-menu,
+    .chat-title-tooltip,
+    .remote-calls-dialog,
+    .connection-popover,
+    .capture-toolbar
+  ),
+:root[data-appearance-motion="reduce"]
+  :is(
+    .app,
+    .wiki-shell,
+    .web-panel,
+    .git-panel,
+    .direct-message-panel,
+    .people-group-picker,
+    .avatar-dialog,
+    .appearance-dialog,
+    .adb-pairing-dialog,
+    .custom-select-menu,
+    .chat-title-menu,
+    .chat-title-tooltip,
+    .remote-calls-dialog,
+    .connection-popover,
+    .capture-toolbar
+  )
+  :is(*, *::before, *::after) {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+@media (max-width: 600px) {
+  /* 普通 quiet 按钮在窄屏仍显示文字；仅确实带图标的既有快捷操作隐藏文字。 */
+  .quiet:not(:has(svg)) {
+    font-size: var(--text-ui-font-size);
+  }
+}
+@media print {
+  .wiki-print-document .markdown :is(h1, h2, h3, h4, h5, h6) {
+    font-family: inherit;
+    line-height: 1.4;
+    letter-spacing: normal;
+  }
+  .wiki-print-document .markdown h1 {
+    font-size: 1.65em;
+  }
+  .wiki-print-document .markdown h2 {
+    font-size: 1.4em;
+  }
+  .wiki-print-document .markdown h3 {
+    font-size: 1.18em;
+  }
+  .wiki-print-document .markdown :is(h4, h5, h6) {
+    font-size: 1em;
+  }
+}
+
 /* 文件工作区弹窗使用 portal，不能依赖 .file-sidebar 的祖先继承。 */
 .file-workspace-menu [role="option"] {
   font: var(--text-ui-font-weight) var(--text-ui-font-size) /

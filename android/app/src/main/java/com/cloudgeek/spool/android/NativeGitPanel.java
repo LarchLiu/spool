@@ -50,32 +50,39 @@ final class NativeGitPanel extends LinearLayout {
     private int request, diffRequest;
     private boolean active, pending, diffPending;
     private NativeDialog discardDialog;
-    private JSONObject historyCache;
+    private JSONObject historyCache, laidOutHistory;
     private String historyMoreError = "";
     private boolean historyMorePending;
     private final NativeKeyedViews historyViews;
     private final Runnable checkHistoryEnd = this::loadHistoryAtBottom;
 
-    NativeGitPanel(NativeUi ui, NativeFileModel state, NativeFileBrowser.Read read, DoubleConsumer resize) {
-        super(ui.context); this.ui = ui; this.state = state; this.read = read; setOrientation(VERTICAL); setBackgroundColor(ui.elevated);
+    final NativeDomainPresentation presentation;
+
+    NativeGitPanel(NativeUi parent, NativeFileModel state, NativeFileBrowser.Read read, DoubleConsumer resize) {
+        super(parent.context); presentation = new NativeDomainPresentation(parent, this);
+        NativeUi ui = presentation.ui; this.ui = ui; this.state = state; this.read = read; setOrientation(VERTICAL); setBackgroundColor(ui.elevated);
+        presentation.surface(this, "elevated", 0, false);
         setContentDescription(ui.t("Git panel"));
         tabs = new NativeTabs(ui, ui.t("Git views"), NativeTabs.Size.COMPACT);
         tabs.addTab("changes", ui.t("Changes"), () -> chooseMode("changes"));
         tabs.addTab("history", ui.t("History"), () -> chooseMode("history")); tabs.select(mode);
-        LayoutParams tabLayout = new LayoutParams(-1, -2); tabLayout.setMargins(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6)); addView(tabs, tabLayout);
+        LayoutParams tabLayout = new LayoutParams(-1, -2); tabLayout.setMargins(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6)); addView(tabs, tabLayout); presentation.margins(tabs, 6, 6);
         content = ui.column(); historyViews = new NativeKeyedViews(content);
-        scroll = new ScrollView(ui.context); scroll.setVerticalScrollBarEnabled(false); scroll.setFillViewport(true); scroll.addView(content);
-        scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> loadHistoryAtBottom());
+        scroll = NativeDomainPresentation.scroll(ui); scroll.setVerticalScrollBarEnabled(false); scroll.setFillViewport(true); scroll.addView(content);
+        scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> { if (!presentation.reflowing(scroll)) loadHistoryAtBottom(); });
         content.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            removeCallbacks(checkHistoryEnd); post(checkHistoryEnd);
+            // Appearance-only geometry must not fetch another history page.
+            if (data == laidOutHistory) return;
+            laidOutHistory = data; removeCallbacks(checkHistoryEnd); post(checkHistoryEnd);
         });
         preview = ui.column();
         split = new NativeFileSplit(ui, scroll, state.split, value -> { state.split = value; resize.accept(value); });
         addView(split, new LayoutParams(-1, 0, 1));
         commitArea = ui.column(); addView(commitArea);
-        remoteArea = ui.column(); remoteArea.setBackgroundColor(androidx.core.graphics.ColorUtils.blendARGB(ui.elevated, ui.soft, .4f)); addView(remoteArea);
+        remoteArea = ui.column(); presentation.paint(remoteArea, next -> remoteArea.setBackgroundColor(androidx.core.graphics.ColorUtils.blendARGB(ui.elevated, ui.soft, .4f))); addView(remoteArea);
         commitInput = new NativeAutosizeInput(ui, ui.t("Enter commit message"), 12, 1.5f, 6);
-        commitInput.setContentDescription(ui.t("Commit message")); commitInput.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10));
+        presentation.text(commitInput, "text.input"); presentation.padding(commitInput, 10, 10);
+        commitInput.setContentDescription(ui.t("Commit message")); commitInput.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10)); NativeDomainPresentation.bindPadding(ui, commitInput, 10, 10);
         commitInput.setBackgroundColor(ui.elevated); commitInput.setDefaultFocusHighlightEnabled(false);
         commitInput.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -83,7 +90,7 @@ final class NativeGitPanel extends LinearLayout {
             public void afterTextChanged(android.text.Editable s) {}
         });
         lastCommit = new NativeLastCommit(ui); lastCommit.setClickable(false); lastCommit.setFocusable(false);
-        lastCommit.setBackgroundColor(ui.soft); ui.typography(lastCommit, 11, ui.muted, 400);
+        presentation.paint(lastCommit, next -> lastCommit.setBackgroundColor(ui.soft));
         addView(lastCommit, new LayoutParams(-1, ui.dp(30))); renderFooter();
     }
 
@@ -203,8 +210,8 @@ final class NativeGitPanel extends LinearLayout {
     }
     private NativePanelAction action(String label, Runnable click) { return new NativePanelAction(ui, label, click); }
     private NativeTextView noticeView(String value) {
-        NativeTextView text = new NativeTextView(ui.context); ui.typography(text, 12, ui.muted, 400);
-        text.setText(value); text.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12)); return text;
+        NativeTextView text = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, text, "text.secondary");
+        text.setText(value); text.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12)); NativeDomainPresentation.bindPadding(ui, text, 12, 12); return text;
     }
     private void notice(String value) { content.addView(noticeView(value)); }
     private String branchLabel() {
@@ -212,8 +219,8 @@ final class NativeGitPanel extends LinearLayout {
         return !branch.isEmpty() ? branch : !head.isEmpty() ? head.substring(0, Math.min(7, head.length())) : "HEAD";
     }
     private View summaryView(boolean showStats) {
-        LinearLayout summary = ui.row(); summary.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(8));
-        NativeTextView branch = new NativeTextView(ui.context); ui.typography(branch, 11, ui.muted, 400);
+        LinearLayout summary = ui.row(); summary.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(8)); NativeDomainPresentation.bindPadding(ui, summary, 4, 8);
+        NativeTextView branch = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, branch, "text.label");
         branch.setText(branchLabel()); branch.setCompoundDrawablesRelative(NativeIcons.drawable(ui.context, "git_branch", ui.muted, ui.dp(13)), null, null, null);
         branch.setCompoundDrawablePadding(ui.dp(6)); summary.addView(branch, new LayoutParams(0, -2, 1));
         if (showStats) {
@@ -224,7 +231,9 @@ final class NativeGitPanel extends LinearLayout {
             String[] labels = {String.valueOf(count), "+" + additions, "−" + deletions};
             int[] colors = {ui.muted, palette.added, palette.deleted};
             for (int i = 0; i < labels.length; i++) {
-                NativeTextView text = new NativeTextView(ui.context); ui.typography(text, 11, colors[i], 400); text.setText(labels[i]);
+                NativeTextView text = new NativeTextView(ui.context); presentation.text(text, "text.meta"); text.setText(labels[i]);
+                int index = i;
+                presentation.textColor(text, next -> index == 1 ? new NativeDiffPalette(next.dark).added : index == 2 ? new NativeDiffPalette(next.dark).deleted : NativeDomainPresentation.color(next, "muted"));
                 LayoutParams at = new LayoutParams(-2, -2); if (i > 0) at.setMarginStart(ui.dp(6)); stats.addView(text, at);
             }
             LayoutParams at = new LayoutParams(-2, -2); at.setMarginStart(ui.dp(8)); summary.addView(stats, at);
@@ -232,12 +241,12 @@ final class NativeGitPanel extends LinearLayout {
         return summary;
     }
     private View operationErrorView() {
-        LinearLayout row = ui.row(); row.setGravity(Gravity.TOP); row.setPadding(ui.dp(14), ui.dp(6), ui.dp(8), ui.dp(6));
-        NativeTextView text = new NativeTextView(ui.context); ui.typography(text, 11, ui.error, 400); ui.fixedLineHeight(text, 1.6f);
-        text.setText(operationError); text.setPadding(0, ui.dp(4), 0, ui.dp(4)); text.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
+        LinearLayout row = ui.row(); row.setGravity(Gravity.TOP); row.setPadding(ui.dp(14), ui.dp(6), ui.dp(8), ui.dp(6)); NativeDomainPresentation.bindPadding(ui, row, 6, 6);
+        NativeTextView text = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, text, "text.ui"); NativeDomainPresentation.bindTextColor(ui, text, "error");
+        text.setText(operationError); text.setPadding(0, ui.dp(4), 0, ui.dp(4)); presentation.padding(text, 4, 4); text.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
         row.addView(text, new LayoutParams(0, -2, 1));
         NativeUi.IconButton close = ui.icon("close", 14, ui.t("Dismiss"), () -> { operationError = ""; content.removeView(row); });
-        close.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7));
+        close.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7)); NativeDomainPresentation.bindPadding(ui, close, 7, 7);
         LayoutParams button = new LayoutParams(ui.dp(28), ui.dp(28)); button.setMarginStart(ui.dp(6)); row.addView(close, button); return row;
     }
     private void render() {
@@ -288,11 +297,11 @@ final class NativeGitPanel extends LinearLayout {
         historyViews.end();
     }
     private void renderCommitDetail() {
-        LinearLayout detail = ui.column(); detail.setPadding(ui.dp(12), 0, ui.dp(12), ui.dp(12));
+        LinearLayout detail = ui.column(); detail.setPadding(ui.dp(12), 0, ui.dp(12), ui.dp(12)); NativeDomainPresentation.bindPadding(ui, detail, 0, 12);
         LinearLayout heading = ui.row();
-        NativePanelAction back = action(ui.t("History") + " · " + commit.substring(0, 7), () -> chooseMode("history"));
+        NativePanelAction back = action(NativeLocalPresentation.compose(ui, ui.t("History"), " · ", commit.substring(0, 7)), () -> chooseMode("history"));
         back.setCompoundDrawablesRelative(NativeIcons.drawable(ui.context, "chevron_left", ui.text, ui.dp(14)), null, null, null); back.setCompoundDrawablePadding(ui.dp(6));
-        back.setPadding(ui.dp(6), 0, ui.dp(6), 0);
+        back.setPadding(ui.dp(6), 0, ui.dp(6), 0); NativeDomainPresentation.bindPadding(ui, back, 0, 0);
         LayoutParams backLayout = new LayoutParams(-2, ui.dp(28)); backLayout.setMarginStart(-ui.dp(6)); heading.addView(back, backLayout);
         JSONObject item = data.optJSONObject("selected_commit");
         if (item != null) {
@@ -301,7 +310,7 @@ final class NativeGitPanel extends LinearLayout {
         }
         detail.addView(heading, new LayoutParams(-1, -2));
         LinearLayout shaRow = ui.row();
-        NativeTextView sha = new NativeTextView(ui.context); ui.typography(sha, 11, ui.muted, 400); ui.fixedLineHeight(sha, 1.6f);
+        NativeTextView sha = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, sha, "text.code");
         sha.setTypeface(android.graphics.Typeface.MONOSPACE); sha.setText(commit);
         shaRow.addView(sha, new LayoutParams(0, -2, 1));
         NativeUi.IconButton copy = ui.icon("copy", 13, ui.t("Copy SHA"), () -> {}); ui.buttonKeys(copy);
@@ -326,10 +335,10 @@ final class NativeGitPanel extends LinearLayout {
         shaRow.addView(copy, new LayoutParams(ui.dp(28), ui.dp(28))); detail.addView(shaRow, new LayoutParams(-1, -2));
         if (item != null) {
             long time = item.optLong("time"); String stamp = time == 0 ? "" : java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.MEDIUM).format(new java.util.Date(time * 1000));
-            NativeTextView metadata = new NativeTextView(ui.context); ui.typography(metadata, 11, ui.muted, 400); ui.fixedLineHeight(metadata, 1.6f);
-            metadata.setText(item.optString("author") + (stamp.isEmpty() ? "" : " · " + stamp)); metadata.setPadding(0, ui.dp(6), 0, 0); detail.addView(metadata, new LayoutParams(-1, -2));
-            NativeTextView message = new NativeTextView(ui.context); ui.typography(message, 12, ui.text, 400); ui.fixedLineHeight(message, 1.6f);
-            message.setText(item.optString("message", item.optString("subject"))); message.setPadding(0, ui.dp(8), 0, 0); detail.addView(message, new LayoutParams(-1, -2));
+            NativeTextView metadata = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, metadata, "text.meta");
+            metadata.setText(item.optString("author") + (stamp.isEmpty() ? "" : " · " + stamp)); metadata.setPadding(0, ui.dp(6), 0, 0); presentation.padding(metadata, 6, 0); detail.addView(metadata, new LayoutParams(-1, -2));
+            NativeTextView message = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, message, "text.ui");
+            message.setText(item.optString("message", item.optString("subject"))); message.setPadding(0, ui.dp(8), 0, 0); presentation.padding(message, 8, 0); detail.addView(message, new LayoutParams(-1, -2));
         }
         content.addView(detail, new LayoutParams(-1, -2));
     }
@@ -350,11 +359,11 @@ final class NativeGitPanel extends LinearLayout {
     private void renderFooter() {
         if (commitExpand == null) {
             remoteArea.addView(ui.divider());
-            LinearLayout remoteRow = ui.row(); remoteRow.setPadding(ui.dp(12), ui.dp(4), ui.dp(8), ui.dp(4));
-            remoteTarget = new NativeTextView(ui.context); ui.typography(remoteTarget, 10, ui.muted, 400);
+            LinearLayout remoteRow = ui.row(); remoteRow.setPadding(ui.dp(12), ui.dp(4), ui.dp(8), ui.dp(4)); NativeDomainPresentation.bindPadding(ui, remoteRow, 4, 4);
+            remoteTarget = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, remoteTarget, "text.meta");
             remoteTarget.setSingleLine(true); remoteTarget.setEllipsize(android.text.TextUtils.TruncateAt.END); remoteTarget.setPadding(0, 0, ui.dp(6), 0);
             LinearLayout targetRow = ui.row(); targetRow.addView(remoteTarget, new LayoutParams(-2, -2));
-            remoteBehind = new NativeTextView(ui.context); ui.typography(remoteBehind, 10, ui.muted, 400);
+            remoteBehind = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, remoteBehind, "text.meta");
             remoteBehind.setCompoundDrawablesRelative(NativeIcons.drawable(ui.context, "arrow_down", ui.muted, ui.dp(12)), null, null, null); remoteBehind.setCompoundDrawablePadding(ui.dp(2));
             targetRow.addView(remoteBehind, new LayoutParams(-2, -2));
             targetRow.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
@@ -363,30 +372,30 @@ final class NativeGitPanel extends LinearLayout {
                 if (remoteTarget.getMaxWidth() != maximum) remoteTarget.setMaxWidth(maximum);
             });
             LayoutParams targetLayout = new LayoutParams(0, -2, 1); targetLayout.setMarginEnd(ui.dp(8)); remoteRow.addView(targetRow, targetLayout);
-            LinearLayout split = ui.row(); split.setBackground(ui.shape(ui.input, 4, ui.borderStrong));
-            remoteButton = action(ui.t("Push"), () -> mutate(remoteAction, null)); remoteButton.setPadding(ui.dp(6), 0, ui.dp(6), 0); ui.typography(remoteButton, 11, ui.text, 400);
+            LinearLayout split = ui.row(); split.setBackground(ui.shape(ui.input, 4, ui.borderStrong)); NativeDomainPresentation.bindBackground(ui, split, () -> ui.shape(ui.input, NativeDomainPresentation.corner(ui, 4), ui.borderStrong));
+            remoteButton = action(ui.t("Push"), () -> mutate(remoteAction, null)); remoteButton.setPadding(ui.dp(6), 0, ui.dp(6), 0); NativeDomainPresentation.bindPadding(ui, remoteButton, 0, 0); NativeDomainPresentation.bindText(ui, remoteButton, "text.ui");
             remoteButton.setCompoundDrawablePadding(ui.dp(3)); split.addView(remoteButton, new LayoutParams(-2, ui.dp(26)));
             View divider = ui.divider(); split.addView(divider, new LayoutParams(ui.dp(1), ui.dp(24)));
             remoteToggle = ui.icon("chevron_down", 12, ui.t("Git remote actions"), this::showRemote);
-            remoteToggle.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7)); remoteToggle.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
+            remoteToggle.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7)); NativeDomainPresentation.bindPadding(ui, remoteToggle, 7, 7); remoteToggle.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
             split.addView(remoteToggle, new LayoutParams(ui.dp(26), ui.dp(26))); remoteRow.addView(split); remoteArea.addView(remoteRow);
-            remoteNotice = new NativeTextView(ui.context); ui.typography(remoteNotice, 11, ui.muted, 400);
-            remoteNotice.setText(ui.t("This project does not grant access to the repository root")); remoteNotice.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(4));
+            remoteNotice = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, remoteNotice, "text.secondary");
+            remoteNotice.setText(ui.t("This project does not grant access to the repository root")); remoteNotice.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(4)); NativeDomainPresentation.bindPadding(ui, remoteNotice, 4, 4);
             remoteArea.addView(remoteNotice);
             commitArea.addView(ui.divider());
-            commitCollapsed = ui.row(); commitCollapsed.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+            commitCollapsed = ui.row(); commitCollapsed.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4)); NativeDomainPresentation.bindPadding(ui, commitCollapsed, 4, 4);
             commitExpand = ui.icon("chevron_up", 14, ui.t("Expand commit area"), () -> { composer = true; renderFooter(); });
-            commitExpand.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7)); commitExpand.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
+            commitExpand.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7)); NativeDomainPresentation.bindPadding(ui, commitExpand, 7, 7); commitExpand.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
             commitCollapsed.addView(commitExpand, new LayoutParams(ui.dp(28), ui.dp(28)));
-            commitLabel = new NativeTextView(ui.context); ui.typography(commitLabel, 12, ui.text, 400);
-            commitLabel.setGravity(Gravity.CENTER_VERTICAL); commitLabel.setPadding(ui.dp(12), 0, ui.dp(12), 0); commitLabel.setSingleLine(true); commitLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            commitLabel = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, commitLabel, "text.ui");
+            commitLabel.setGravity(Gravity.CENTER_VERTICAL); commitLabel.setPadding(ui.dp(12), 0, ui.dp(12), 0); NativeDomainPresentation.bindPadding(ui, commitLabel, 0, 0); commitLabel.setSingleLine(true); commitLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
             commitCollapsed.addView(new View(ui.context), new LayoutParams(0, 1, 1));
             commitCollapsed.addView(commitLabel, new LayoutParams(-2, ui.dp(32))); commitArea.addView(commitCollapsed);
             commitComposer = ui.column(); commitArea.addView(commitComposer);
             commitComposer.addView(commitInput, new LayoutParams(-1, -2));
-            LinearLayout actions = ui.row(); actions.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+            LinearLayout actions = ui.row(); actions.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4)); NativeDomainPresentation.bindPadding(ui, actions, 4, 4);
             commitCollapse = ui.icon("chevron_down", 14, ui.t("Collapse commit area"), () -> { composer = false; renderFooter(); });
-            commitCollapse.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7)); commitCollapse.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
+            commitCollapse.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7)); NativeDomainPresentation.bindPadding(ui, commitCollapse, 7, 7); commitCollapse.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
             actions.addView(commitCollapse, new LayoutParams(ui.dp(28), ui.dp(28)));
             actions.addView(new View(ui.context), new LayoutParams(0, 1, 1));
             commitButton = action(ui.t("Commit staged changes"), () -> mutate("commit", null));
@@ -405,7 +414,7 @@ final class NativeGitPanel extends LinearLayout {
             boolean upstream = !(fetch ? data.optString("upstream") : pushUpstream()).isEmpty();
             remoteBehind.setVisibility(!data.optString("upstream").isEmpty() ? VISIBLE : GONE); remoteBehind.setText(String.valueOf(data.optInt("behind")));
             String label = ui.t(fetch ? "Fetch" : upstream ? "Push" : "Publish branch");
-            remoteButton.setText((upstream ? (fetch ? data.optInt("behind") : data.optInt("push_ahead", data.optInt("ahead"))) + " " : "") + label); remoteButton.setContentDescription(label);
+            remoteButton.setText(NativeLocalPresentation.compose(ui, upstream ? (fetch ? data.optInt("behind") : data.optInt("push_ahead", data.optInt("ahead"))) + " " : "", label)); remoteButton.setContentDescription(label);
             remoteButton.setCompoundDrawablesRelative(NativeIcons.drawable(ui.context, fetch ? "arrow_down" : "arrow_up", ui.text, ui.dp(12)), null, null, null);
             remoteButton.setEnabled(fetch ? canFetch() : canPush()); remoteToggle.setEnabled(canRemote());
             if (!canRemote()) dismissRemote();
@@ -413,7 +422,7 @@ final class NativeGitPanel extends LinearLayout {
         }
         commitArea.setVisibility(changes && selected.isEmpty() ? VISIBLE : GONE);
         commitCollapsed.setVisibility(composer ? GONE : VISIBLE); commitComposer.setVisibility(composer ? VISIBLE : GONE);
-        String label = ui.t("Commit staged changes") + " (" + stagedCount() + ")";
+        String label = NativeLocalPresentation.compose(ui, ui.t("Commit staged changes"), " (", String.valueOf(stagedCount()), ")");
         commitLabel.setText(label); commitExpand.setEnabled(writable());
         commitButton.setText(label); commitButton.setContentDescription(label); commitCollapse.setEnabled(operation.isEmpty());
         commitInput.setEnabled(writable()); updateCommitEnabled();
@@ -475,16 +484,17 @@ final class NativeGitPanel extends LinearLayout {
         JSONObject snapshot = data;
         NativeDialog dialog = new NativeDialog(ui, ui.t("Discard changes?"), ui.t("Close"));
         discardDialog = dialog;
-        dialog.body.addView(ui.text(ui.t("Tracked files will be restored to their staged version. Untracked files will be deleted. Staged changes are kept. This cannot be undone."), 13, ui.text));
-        dialog.body.addView(ui.space(12));
+        NativeUi ui = dialog.ui;
+        dialog.body.addView(NativeDomainPresentation.label(ui, ui.t("Tracked files will be restored to their staged version. Untracked files will be deleted. Staged changes are kept. This cannot be undone."), "text.secondary", 13, ui.text));
+        dialog.body.addView(NativeDomainPresentation.gap(ui, 12));
         for (int i = 0; i < paths.length(); i++) {
-            NativeTextView path = new NativeTextView(ui.context); ui.typography(path, 12, ui.muted, 400);
-            path.setText(paths.optString(i)); path.setPadding(0, ui.dp(3), 0, ui.dp(3)); dialog.body.addView(path);
+            NativeTextView path = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, path, "text.secondary");
+            path.setText(paths.optString(i)); path.setPadding(0, ui.dp(3), 0, ui.dp(3)); NativeDomainPresentation.bindPadding(ui, path, 3, 3); dialog.body.addView(path);
         }
-        dialog.body.addView(ui.space(16));
-        dialog.actions.addView(action(ui.t("Cancel"), dialog::dismiss), new LayoutParams(-2, ui.dp(36)));
-        NativePanelAction discard = action(ui.t("Discard changes"), () -> { dialog.dismiss(); mutate("discard", paths, snapshot); });
-        discard.setTextColor(ui.error); dialog.actions.addView(discard, new LayoutParams(-2, ui.dp(36)));
+        dialog.body.addView(NativeDomainPresentation.gap(ui, 16));
+        dialog.actions.addView(new NativePanelAction(ui, ui.t("Cancel"), dialog::dismiss), new LayoutParams(-2, -2));
+        NativePanelAction discard = new NativePanelAction(ui, ui.t("Discard changes"), () -> { dialog.dismiss(); mutate("discard", paths, snapshot); });
+        dialog.presentation.textColor(discard, "error"); dialog.actions.addView(discard, new LayoutParams(-2, -2));
         dialog.setOnDismissListener(ignored -> { if (discardDialog == dialog) discardDialog = null; });
         dialog.show();
     }
@@ -495,11 +505,14 @@ final class NativeGitPanel extends LinearLayout {
     private LinearLayout actionRow() {
         LinearLayout row = ui.row();
         row.setAddStatesFromChildren(true);
-        StateListDrawable background = new StateListDrawable();
-        background.addState(new int[] {android.R.attr.state_selected}, ui.shape(ui.selected, 5, 0));
-        background.addState(new int[] {android.R.attr.state_hovered}, ui.shape(ui.hover, 5, 0));
-        background.addState(new int[0], ui.shape(0, 5, 0));
-        row.setBackground(background);
+        presentation.paint(row, next -> {
+            float radius = presentation.corner(next, 5);
+            StateListDrawable background = new StateListDrawable();
+            background.addState(new int[] {android.R.attr.state_selected}, ui.shape(ui.selected, radius, 0));
+            background.addState(new int[] {android.R.attr.state_hovered}, ui.shape(ui.hover, radius, 0));
+            background.addState(new int[0], ui.shape(0, radius, 0));
+            row.setBackground(background);
+        });
         return row;
     }
     private void group(String name, JSONArray files, boolean untracked, String groupSide) {
@@ -536,20 +549,20 @@ final class NativeGitPanel extends LinearLayout {
         preview.removeAllViews();
         if (selected.isEmpty()) { split.preview(null); return; }
         LinearLayout header = ui.row();
-        NativeTextView title = new NativeTextView(ui.context); ui.typography(title, 12, ui.text, 400); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.START);
-        header.setBackgroundColor(ui.soft);
-        title.setGravity(Gravity.CENTER_VERTICAL); title.setText(selected + (side.isEmpty() || !commit.isEmpty() ? "" : " · " + ui.t(side.equals("staged") ? "Staged" : "Unstaged"))); title.setPadding(ui.dp(12), 0, 0, 0); header.addView(title, new LayoutParams(0, ui.dp(36), 1));
+        NativeTextView title = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, title, "text.ui"); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        presentation.paint(header, next -> header.setBackgroundColor(ui.soft));
+        title.setGravity(Gravity.CENTER_VERTICAL); title.setText(NativeLocalPresentation.compose(ui, selected, side.isEmpty() || !commit.isEmpty() ? "" : " · ", side.isEmpty() || !commit.isEmpty() ? "" : ui.t(side.equals("staged") ? "Staged" : "Unstaged"))); title.setPadding(ui.dp(12), 0, 0, 0); header.addView(title, new LayoutParams(0, ui.dp(36), 1));
         header.addView(ui.icon("refresh", 14, ui.t("Refresh diff preview"), this::loadDiff), new LayoutParams(ui.dp(32), ui.dp(32)));
         header.addView(ui.icon("close", 15, ui.t("Close diff"), () -> { selected = ""; ++diffRequest; diffPending = false; render(); }), new LayoutParams(ui.dp(32), ui.dp(32))); preview.addView(header);
         boolean failed = diffError != null && !diffError.isEmpty();
-        if (failed && diff != null) preview.addView(action(diffError + "  " + ui.t("Retry"), this::loadDiff), new LayoutParams(-1, ui.dp(60)));
+        if (failed && diff != null) preview.addView(action(NativeLocalPresentation.compose(ui, diffError, "  ", ui.t("Retry")), this::loadDiff), new LayoutParams(-1, ui.dp(60)));
         String message = diff == null ? failed ? diffError : ui.t("Loading diff…") : diff.optBoolean("binary") ? ui.t("Binary file")
             : diff.optString("patch").isEmpty() ? ui.t("No textual changes.") : "";
         if (!message.isEmpty()) {
-            NativePanelAction note = action(message + (diffError != null && !diffError.isEmpty() ? "  " + ui.t("Retry") : ""), this::loadDiff);
+            NativePanelAction note = action(NativeLocalPresentation.compose(ui, message, failed ? "  " : "", failed ? ui.t("Retry") : ""), this::loadDiff);
             note.setSingleLine(false); preview.addView(note, new LayoutParams(-1, ui.dp(60)));
         } else {
-            ScrollView vertical = previousScroll == null ? new ScrollView(ui.context) : previousScroll;
+            ScrollView vertical = previousScroll == null ? NativeDomainPresentation.scroll(ui) : previousScroll;
             HorizontalScrollView horizontal = previousHorizontal == null ? new HorizontalScrollView(ui.context) : previousHorizontal; horizontal.setFillViewport(true);
             horizontal.removeAllViews();
             NativeUnifiedDiff code = new NativeUnifiedDiff(ui, diff.optString("patch"));
@@ -571,8 +584,9 @@ final class NativeGitPanel extends LinearLayout {
         private final String count;
         NativeGitGroupToggle(NativeUi ui, String name, int count, boolean collapsed, Runnable click) {
             super(ui, name, click); this.count = String.valueOf(count);
-            ui.typography(this, 11, ui.muted, 400); ink.setTextSize(ui.dp(10)); ink.setColor(ui.muted);
-            setPadding(ui.dp(12), 0, ui.dp(18) + (int) Math.ceil(ink.measureText(this.count)), 0);
+            NativeDomainPresentation.bindText(ui, this, "text.label");
+            NativeDomainPresentation.bindCanvas(ui, this, ink, "text.meta", () -> setPadding(ui.dp(12), getPaddingTop(), ui.dp(18) + (int) Math.ceil(ink.measureText(this.count)), getPaddingBottom()));
+            setPadding(ui.dp(12), 0, ui.dp(18) + (int) Math.ceil(ink.measureText(this.count)), 0); NativeDomainPresentation.bindPadding(ui, this, 0, 0);
             setCompoundDrawablesRelative(NativeIcons.drawable(ui.context, collapsed ? "chevron_right" : "chevron_down", ui.muted, ui.dp(12)), null, null, null);
             setCompoundDrawablePadding(ui.dp(6)); setContentDescription(name + " " + count);
         }
@@ -583,8 +597,8 @@ final class NativeGitPanel extends LinearLayout {
     }
     private static final class NativeGitFileRow extends NativePanelAction {
         private static final int MODIFIED_COLOR = 0xffbc9400;
-        final String stats; final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG); final NativeDiffPalette palette;
-        final int addWidth;
+        final String stats; final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG); NativeDiffPalette palette;
+        int addWidth;
         final String additions, deletions;
         NativeGitFileRow(NativeUi ui, JSONObject file, String side, Runnable click) {
             super(ui, "", click); palette = new NativeDiffPalette(ui.dark);
@@ -603,15 +617,24 @@ final class NativeGitPanel extends LinearLayout {
                     default -> ui.text;
                 };
                 if (color != ui.text) {
-                    label.setSpan(new ForegroundColorSpan(color), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    int semantic = color == palette.added ? 1 : color == palette.deleted ? 2 : 0;
+                    label.setSpan(new ForegroundColorSpan(color) {
+                        @Override public int getForegroundColor() {
+                            NativeDiffPalette current = new NativeDiffPalette(ui.dark);
+                            return semantic == 1 ? current.added : semantic == 2 ? current.deleted : MODIFIED_COLOR;
+                        }
+                        @Override public void updateDrawState(android.text.TextPaint paint) { paint.setColor(getForegroundColor()); }
+                    }, i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
             }
             setText(label);
             setContentDescription(path + " · " + status);
             additions = "+" + file.optInt(side.isEmpty() ? "additions" : side + "_additions", file.optInt("additions")); deletions = "−" + file.optInt(side.isEmpty() ? "deletions" : side + "_deletions", file.optInt("deletions"));
-            ink.setTextSize(10 * getResources().getDisplayMetrics().scaledDensity); addWidth = Math.round(ink.measureText(additions));
             stats = untracked ? "" : file.optBoolean("binary") ? ui.t("Binary file") : additions + "  " + deletions;
-            setPadding(ui.dp(12), 0, Math.round(ink.measureText(stats)) + ui.dp(18), 0);
+            NativeDomainPresentation.bindCanvas(ui, this, ink, "text.meta", () -> {
+                palette = new NativeDiffPalette(ui.dark); addWidth = Math.round(ink.measureText(additions));
+                setPadding(ui.dp(12), getPaddingTop(), Math.round(ink.measureText(stats)) + ui.dp(18), getPaddingBottom());
+            });
         }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas); float x = getWidth() - ui.dp(12) - ink.measureText(stats), y = (getHeight() - ink.ascent() - ink.descent()) / 2;
@@ -630,7 +653,8 @@ final class NativeGitPanel extends LinearLayout {
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas); float x = (getWidth() - ui.dp(16)) / 2f, y = (getHeight() - ui.dp(16)) / 2f;
             ink.setColor(ui.borderStrong); ink.setAlpha(isEnabled() ? 255 : 100); ink.setStyle(Paint.Style.STROKE); ink.setStrokeWidth(ui.dp(1));
-            canvas.drawRoundRect(x, y, x + ui.dp(16), y + ui.dp(16), ui.dp(3), ui.dp(3), ink);
+            float corner = ui.dp(NativeDomainPresentation.corner(ui, 3));
+            canvas.drawRoundRect(x, y, x + ui.dp(16), y + ui.dp(16), corner, corner, ink);
             ink.setStrokeWidth(ui.dp(1.5f));
             ink.setColor(ui.text);
             canvas.drawLine(x + ui.dp(4), y + ui.dp(8), x + ui.dp(12), y + ui.dp(8), ink);
@@ -642,7 +666,10 @@ final class NativeGitPanel extends LinearLayout {
     static final class NativeLastCommit extends NativePanelAction {
         final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
         String sha = "";
-        NativeLastCommit(NativeUi ui) { super(ui, "", () -> {}); ink.setTextSize(10 * getResources().getDisplayMetrics().scaledDensity); ink.setColor(ui.muted); }
+        NativeLastCommit(NativeUi ui) {
+            super(ui, "", () -> {}); NativeDomainPresentation.bindText(ui, this, "text.secondary");
+            NativeDomainPresentation.bindCanvas(ui, this, ink, "text.meta", () -> setPadding(ui.dp(12), getPaddingTop(), Math.round(ink.measureText(sha)) + ui.dp(20), getPaddingBottom()));
+        }
         void bind(JSONObject commit) {
             String id = commit == null ? "" : commit.optString("id"); sha = id.substring(0, Math.min(7, id.length()));
             setPadding(ui.dp(12), 0, Math.round(ink.measureText(sha)) + ui.dp(20), 0);

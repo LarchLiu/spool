@@ -8,7 +8,7 @@ BROWSER_TESTS ?= Browser
 
 DESKTOP_BUILD = sh tools/desktop-build-env.sh native
 
-.PHONY: dev web desktop server test test-tools test-web test-go test-race test-browser vet-go package auto-format branding build apk release design-tokens check-design-tokens
+.PHONY: dev web desktop server test test-tools test-web test-go test-race test-browser test-mermaid vet-go package auto-format branding build apk release design-tokens check-design-tokens
 
 web: branding
 	# Force dependency lifecycle scripts to use Bun as well.
@@ -58,6 +58,10 @@ test-race:
 # Build frontend/ with make web first. Pass GO_TEST_FLAGS=-race when needed.
 test-browser:
 	sh tools/run.sh browser-test sh -eu -c ': "$${CHROME_BIN:?Set CHROME_BIN to a Chrome/Chromium executable}"; test -x "$$CHROME_BIN"; exec bun tools/go-test.mjs "$$@"' browser-tests -run '$(BROWSER_TESTS)' $(GO_TEST_FLAGS) ./internal/workspace
+
+# 先生成 Chromium/WebKit 的真实 SVG，再执行 Android 原生矢量与代码块检查。
+test-mermaid:
+	sh tools/run.sh mermaid-test bun android/tools/check-mermaid.mjs
 
 vet-go:
 	sh tools/run.sh go-vet go vet $(GO_PACKAGES)

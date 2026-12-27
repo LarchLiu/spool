@@ -39,6 +39,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private NativeUi ui;
     private NativeUi.Composer composer;
     private LinearLayout controls;
+    private NativeDomainPresentation controlsPresentation;
     private String controlsKey = "", scope = "", chat = "", targetsKey = "";
     private String projectError = "";
     private SendReceipt retry;
@@ -75,6 +76,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     NativeModelSelection selection = new NativeModelSelection("codex", "", "");
     private final NativeModelSelection.Memory modelSelectionMemory = new NativeModelSelection.Memory();
     private NativeDialog dialog;
+    private NativeDocumentPresentation documentPresentation;
     private LiveCall displayedCall;
     private LinearLayout taskRounds, taskResult, taskApproval, taskActions;
     private String displayedRounds = "";
@@ -84,9 +86,9 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     NativeRemoteAgents(Host host) { this.host = host; }
 
     void attach(NativeUi ui, NativeUi.Composer composer) {
-        closeDialog();
+        closeDialog(); if (controlsPresentation != null) controlsPresentation.close();
         this.ui = ui; this.composer = composer;
-        controls = ui.column(); controlsKey = "";
+        controls = ui.column(); controlsPresentation = new NativeDomainPresentation(ui, controls); controlsKey = "";
         composer.box.addView(controls, 0, new LinearLayout.LayoutParams(-1, -2));
         composer.commands.clientMenu = this;
     }
@@ -777,26 +779,28 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
 
     private void renderControls() {
         if (controls == null) return;
+        NativeUi ui = controlsPresentation.ui;
         String key = targeted() + "|" + targetServer + "|" + targetProject + "|" + conversation + "|" + busy + "|" + posting + "|" + running + "|" + writable + "|" + callsState();
         if (controlsKey.equals(key)) return;
         controlsKey = key; controls.removeAllViews();
         controls.setVisibility(!targeted() && calls.isEmpty() ? View.GONE : View.VISIBLE);
-        controls.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), 0);
+        controls.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), 0); controlsPresentation.padding(controls, 8, 0);
         if (targeted()) {
             control("@" + targetServer.optString("name") + "/" + targetProject.optString("name"), "Remove remote target", () -> {
                 targetServer = targetProject = null; conversation = ""; agents = new JSONArray(); clearConfig();
             });
             if (!conversation.isEmpty()) {
-                android.widget.Button fresh = ui.button(ui.t("New remote conversation"), false, () -> { conversation = ""; resetConfigValues(); if (isDynamic(selection.backend)) loadConfig(); changed(); });
+                android.widget.Button fresh = NativeDomainPresentation.find(ui).button(ui.t("New remote conversation"), false, () -> { conversation = ""; resetConfigValues(); if (isDynamic(selection.backend)) loadConfig(); changed(); });
                 fresh.setEnabled(!busy && !posting && !running && writable); controls.addView(fresh);
             }
         }
-        if (!calls.isEmpty()) controls.addView(ui.button(callsSummary(), false, this::showCalls));
+        if (!calls.isEmpty()) controls.addView(NativeDomainPresentation.find(ui).button(callsSummary(), false, this::showCalls));
     }
 
     private void control(String title, String removeLabel, Runnable clear) {
+        NativeUi ui = controlsPresentation.ui;
         LinearLayout row = ui.row();
-        TextView label = ui.text(title, 12, ui.text);
+        TextView label = NativeDomainPresentation.find(ui).label(title, "text.ui");
         label.setSingleLine(true); label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         NativeUi.IconButton remove = ui.icon("close", 14, ui.t(removeLabel), () -> {
@@ -814,12 +818,13 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     }
 
     private void renderCalls() {
+        NativeUi ui = dialog.ui;
         displayedState = callsState();
         dialog.body.removeAllViews();
         text(dialog.body, ui.t("Showing recent calls; older calls may be omitted."));
         for (CallGroup group : groups()) {
             JSONObject call = group.latest().value;
-            android.widget.Button row = ui.button(group.title() + "\n" + group.subtitle(), false, () -> showTask(group.latest()));
+            android.widget.Button row = NativeDomainPresentation.find(ui).button(NativeLocalPresentation.compose(ui, group.title(), "\n", group.subtitle()), false, () -> showTask(group.latest()));
             row.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
             ui.setButtonIcon(row, NativeAgentPresentation.icon(task(call).optString("agent")), 18, false);
             dialog.body.addView(row);
@@ -835,6 +840,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     }
 
     private void renderTask(LiveCall entry) {
+        NativeUi ui = dialog.ui;
+        if (documentPresentation == null) documentPresentation = new NativeDocumentPresentation(ui, dialog.body, dialog.scroll);
         JSONObject call = entry.value, task = task(call);
         displayedState = displayState(call) + callsState();
         if (taskResult == null) {
@@ -847,7 +854,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         for (LiveCall round : group.rounds) roundsKey += "|" + callKey(round.value) + "|" + round.value.optInt("round_number") + "|" + status(task(round.value));
         if (!roundsKey.equals(displayedRounds)) {
             displayedRounds = roundsKey; taskRounds.removeAllViews();
-            TextView subtitle = ui.text(group.subtitle(), 12, ui.muted);
+            TextView subtitle = NativeDomainPresentation.find(ui).secondary(group.subtitle());
             ui.setButtonIcon(subtitle, NativeAgentPresentation.icon(task(group.latest().value).optString("agent")), 18, false);
             taskRounds.addView(subtitle);
             if (group.historyTruncated()) text(taskRounds, ui.t("Some rounds are not shown in this recent-call window."));
@@ -856,9 +863,9 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 taskRounds.setContentDescription(ui.t("Delegation rounds"));
                 for (int i = group.rounds.size() - 1; i >= 0; --i) {
                     LiveCall round = group.rounds.get(i);
-                    String roundLabel = message(hasRoundMetadata(round.value) ? "Round {number}" : "Visible round {number}", "number",
-                            hasRoundMetadata(round.value) ? round.value.optInt("round_number") : group.rounds.size() - i) + " · " + status(task(round.value));
-                    android.widget.Button button = ui.button(roundLabel, false, () -> showTask(round));
+                    String roundLabel = NativeLocalPresentation.compose(ui, message(hasRoundMetadata(round.value) ? "Round {number}" : "Visible round {number}", "number",
+                            hasRoundMetadata(round.value) ? round.value.optInt("round_number") : group.rounds.size() - i), " · ", status(task(round.value)));
+                    android.widget.Button button = NativeDomainPresentation.find(ui).button(roundLabel, false, () -> showTask(round));
                     button.setSelected(round == entry); taskRounds.addView(button);
                 }
             }
@@ -874,7 +881,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             text(taskResult, call.optString("message"));
             if (historyOnly) text(taskResult, ui.t("Historical remote call. Open the original server to refresh or continue."));
             String result = task.optString(task.optString("status").equals("completed") ? "text" : "progress");
-            if (!result.isEmpty()) taskResult.addView(NativeMarkdown.view(ui, result, false, host::open));
+            if (!result.isEmpty()) taskResult.addView(NativeMarkdown.view(documentPresentation.ui, result, false, host::open));
             text(taskResult, task.optString("error"));
             if (task.optBoolean("truncated")) text(taskResult, truncatedLabel(call));
         }
@@ -886,7 +893,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             if (approval != null) approval(taskApproval, entry, approval);
         }
         taskActions.removeAllViews();
-        if (!historyOnly && running(task)) taskActions.addView(ui.button(ui.t("Stop response"), false, () -> {
+        if (!historyOnly && running(task)) taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Stop response"), false, () -> {
             if (!actionable(entry) || entry.changing || !running(task(entry.value))) return;
             entry.changing = true;
             int revision = ++entry.taskRequest;
@@ -898,16 +905,16 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         if (!historyOnly) {
             String child = task.optString("conversation_id");
             if (!isLocal(call) && !running(task)) {
-                taskActions.addView(ui.button(ui.t("Continue conversation"), false, () -> resume(entry)));
+                taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Continue conversation"), false, () -> resume(entry)));
             } else if (isLocal(call) && !child.isEmpty()) {
-                taskActions.addView(ui.button(ui.t("Open child chat"), false, () -> {
+                taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Open child chat"), false, () -> {
                     if (actionable(entry)) { closeDialog(); host.openChat(child); }
                 }));
             }
-            taskActions.addView(ui.button(historyLabel(call), false, () -> history(entry, "")));
+            taskActions.addView(NativeDomainPresentation.find(ui).button(historyLabel(call), false, () -> history(entry, "")));
         }
         if (task.optString("status").equals("completed") && !task.optString("text").isEmpty()) {
-            taskActions.addView(ui.button(ui.t("Use result as context"), false, () -> {
+            taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Use result as context"), false, () -> {
                 if (!writable || busy || posting || running || !current(entry)) return;
                 JSONObject context = json("remote_server", call.optString("server"), "remote_conversation", task.optString("conversation_id"),
                         "remote_task", task.optString("task_id"), "reference_output", task.optString("text"), "truncated", task.optBoolean("truncated"));
@@ -922,11 +929,12 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     }
 
     private void approval(LinearLayout parent, LiveCall entry, JSONObject approval) {
+        NativeUi ui = dialog.ui;
         if (approval.optString("review_state").equals("parent")) {
             text(parent, ui.t("Main Agent is reviewing")); text(parent, approval.optString("review_reason"));
             if (canTakeOver(approval)) {
                 android.widget.Button[] takeover = new android.widget.Button[1];
-                takeover[0] = ui.button(ui.t("Take over review"), false, () -> {
+                takeover[0] = NativeDomainPresentation.find(ui).button(ui.t("Take over review"), false, () -> {
                     JSONObject current = task(entry.value).optJSONObject("pending_approval");
                     if (!active || !actionable(entry) || entry.changing || current == null
                             || !approval.optString("id").equals(current.optString("id")) || !canTakeOver(current)) return;
@@ -953,9 +961,9 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         text(parent, approval.optString("reason")); text(parent, approval.optString("detail"));
         text(parent, ui.t(approval.optString("unavailable")));
         String url = approval.optString("url");
-        if (!url.isEmpty()) parent.addView(ui.button(ui.t("Open authorization page"), false, () -> host.open(url)));
+        if (!url.isEmpty()) parent.addView(NativeDomainPresentation.find(ui).button(ui.t("Open authorization page"), false, () -> host.open(url)));
         NativeApprovalForm form = new NativeApprovalForm(ui, approval); form.setEnabled(writable); parent.addView(form);
-        TextView detail = ui.text("", 11, ui.muted); parent.addView(detail);
+        TextView detail = NativeDomainPresentation.find(ui).secondary(""); parent.addView(detail);
         NativeApprovalActions[] actions = new NativeApprovalActions[1];
         actions[0] = new NativeApprovalActions(ui, approval, detail, choice -> {
             if (!active || !actionable(entry) || entry.changing) return;
@@ -1030,17 +1038,19 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             JSONObject page = (JSONObject) value;
             closeDialog(); displayedCall = entry; displayingHistory = true;
             dialog = new NativeDialog(ui, historyLabel(call), ui.t("Close"));
+            NativeUi ui = dialog.ui;
+            documentPresentation = new NativeDocumentPresentation(ui, dialog.body, dialog.scroll);
             JSONArray turns = page.optJSONArray("turns");
             if (turns != null) for (int i = 0; i < turns.length(); i++) {
                 JSONObject turn = at(turns, i);
                 JSONArray messages = turn.optJSONArray("messages");
                 if (messages != null) for (int j = 0; j < messages.length(); j++) {
                     JSONObject message = at(messages, j); text(dialog.body, message.optString("role"));
-                    dialog.body.addView(NativeMarkdown.view(ui, message.optString("text"), message.optString("role").equals("user"), host::open));
+                    dialog.body.addView(NativeMarkdown.view(documentPresentation.ui, message.optString("text"), message.optString("role").equals("user"), host::open));
                 }
                 if (turn.optBoolean("truncated")) text(dialog.body, truncatedLabel(call));
             }
-            if (!page.optString("next").isEmpty()) dialog.body.addView(ui.button(ui.t("Load older messages"), false, () -> history(entry, page.optString("next"))));
+            if (!page.optString("next").isEmpty()) dialog.body.addView(NativeDomainPresentation.find(ui).button(ui.t("Load older messages"), false, () -> history(entry, page.optString("next"))));
             dialog.show();
         });
     }
@@ -1071,8 +1081,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             return ui.t("Agent calls");
         }
         String subtitle() {
-            return label(latest().value) + " · " + status(task(latest().value)) + " · " +
-                    message(metadataComplete() ? "{count} rounds" : "{count} visible rounds", "count", totalRounds());
+            return NativeLocalPresentation.compose(ui, label(latest().value), " · ", status(task(latest().value)), " · ",
+                    message(metadataComplete() ? "{count} rounds" : "{count} visible rounds", "count", totalRounds()));
         }
     }
     private List<CallGroup> groups() {
@@ -1094,9 +1104,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     }
     private String callsSummary() {
         List<CallGroup> groups = groups();
-        StringBuilder label = new StringBuilder(ui.t("Agent calls"))
-                .append(" · ").append(message("{count} conversations", "count", groups.size()))
-                .append(" · ").append(message("{count} executions", "count", calls.size()));
+        List<String> label = new ArrayList<>(List.of(ui.t("Agent calls"), " · ", message("{count} conversations", "count", groups.size()),
+                " · ", message("{count} executions", "count", calls.size())));
         for (String state : new String[] {"awaiting_approval", "running", "failed", "stopped", "interrupted", "completed"}) {
             int count = 0;
             for (CallGroup group : groups) {
@@ -1104,16 +1113,16 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 if (!List.of("awaiting_approval", "running", "failed", "stopped", "interrupted", "completed").contains(latest)) latest = "interrupted";
                 if (state.equals(latest)) ++count;
             }
-            if (count > 0) label.append(" · ").append(status(json("status", state))).append(" ").append(count);
+            if (count > 0) { label.add(" · "); label.add(status(json("status", state))); label.add(" " + count); }
         }
-        return label.toString();
+        return NativeLocalPresentation.compose(ui, label.toArray(new String[0]));
     }
     private static boolean hasRoundMetadata(JSONObject call) {
         int number = call.optInt("round_number"), total = call.optInt("total_rounds");
         return number > 0 && total >= number && call.optDouble("round_number") == number && call.optDouble("total_rounds") == total;
     }
     private String message(String key, String argument, int value) {
-        return ui.t(key).replace("{" + argument + "}", Integer.toString(value));
+        return ui.t(key, argument, Integer.toString(value));
     }
     static String shortTitle(String text) {
         String line = text.trim().split("[\\r\\n]", 2)[0];
@@ -1130,7 +1139,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private String label(JSONObject call) {
         JSONObject task = task(call);
         String project = task.optString("project_name", task.optString("project_id"));
-        if (isLocal(call)) return project.isEmpty() ? ui.t("Local") : ui.t("Local") + " / " + project;
+        if (isLocal(call)) return project.isEmpty() ? ui.t("Local") : NativeLocalPresentation.compose(ui, ui.t("Local"), " / ", project);
         JSONObject server = find(servers, call.optString("server"));
         return "@" + (server == null ? call.optString("server_name", call.optString("server")) : server.optString("name")) + "/" + project;
     }
@@ -1152,9 +1161,10 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         }
     }
     private void text(LinearLayout parent, String value) {
+        NativeUi ui = dialog == null ? controlsPresentation.ui : dialog.ui;
         if (value == null || value.isEmpty()) return;
-        TextView text = ui.text(value, 12, ui.text); text.setTextIsSelectable(true);
-        text.setPadding(0, ui.dp(6), 0, ui.dp(6)); parent.addView(text);
+        TextView text = NativeDomainPresentation.find(ui).label(value, "text.secondary"); text.setTextIsSelectable(true);
+        text.setPadding(0, ui.dp(6), 0, ui.dp(6)); NativeDomainPresentation.find(ui).padding(text, 6, 6); parent.addView(text);
     }
     private void changed() {
         bindConfigMenus();
@@ -1169,6 +1179,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         host.changed();
     }
     private void closeDialog() {
+        if (documentPresentation != null) { documentPresentation.close(); documentPresentation = null; }
         if (dialog != null) dialog.dismiss();
         dialog = null; displayedCall = null; displayingHistory = false;
         taskRounds = taskResult = taskApproval = taskActions = null;

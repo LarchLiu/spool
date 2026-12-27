@@ -2,7 +2,6 @@ package com.cloudgeek.spool.android;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -199,6 +198,7 @@ final class NativeActivityList extends LinearLayout {
         }
     }
     private final NativeUi ui;
+    private final NativeNavigationPresentation chrome;
     private State state;
     private final Consumer<String> openLink;
     private NativeTranscriptImages imageActions;
@@ -274,9 +274,10 @@ final class NativeActivityList extends LinearLayout {
     }
 
     private NativeActivityList(NativeUi ui, State state, Consumer<String> openLink, NativeTranscriptImages images) {
-        super(ui.context); this.ui = ui; this.state = state; this.openLink = openLink;
+        super(ui.context); this.ui = ui; chrome = new NativeNavigationPresentation(ui); this.state = state; this.openLink = openLink;
         imageActions = images;
         setOrientation(VERTICAL); list = ui.column(); summaryGap = ui.space(12); bottomGap = ui.space(10);
+        chrome.gap(summaryGap, 12); chrome.gap(bottomGap, 10);
     }
 
     /** Reuse the native summary widgets, with a different turn's own disclosure state and actions. */
@@ -338,7 +339,10 @@ final class NativeActivityList extends LinearLayout {
         if (currentSummary == null) {
             toggle = null;
         } else if (groups.isEmpty()) {
-            if (summaryLabel == null || toggle != null) summaryLabel = ui.text("", 13, ui.muted);
+            if (summaryLabel == null || toggle != null) {
+                summaryLabel = ui.text("", 13, ui.muted); chrome.text(summaryLabel, "text.secondary");
+                TextView text = summaryLabel; chrome.paint(text, next -> NativeCodePresentation.inlineText(text, next));
+            }
             toggle = null; views.add(summaryLabel);
         } else {
             if (toggle == null) {
@@ -563,8 +567,10 @@ final class NativeActivityList extends LinearLayout {
 
     static ScrollView raw(NativeUi ui, String source) {
         TextView text = ui.text(source, 12, ui.text);
-        text.setTypeface(Typeface.MONOSPACE);
-        ui.lineHeight(text, 1.6f);
+        NativeCodePresentation.bind(ui, text, next -> {
+            NativeCodePresentation.text(ui, text, next);
+            text.setTextColor(new WebPalette(NativeCodePresentation.dark(next)).text);
+        });
         text.setTextIsSelectable(true);
         return detailViewport(ui, text);
     }

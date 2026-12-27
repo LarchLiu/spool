@@ -9,18 +9,25 @@ import java.util.function.Consumer;
 
 /** Rebind ActivityDetail sections without replacing an unchanged input or result document. */
 final class NativeToolDetail extends LinearLayout {
+    private final NativeDomainPresentation chrome;
     private final class Block {
-        final TextView label = ui.text("", 10, ui.subtle);
-        final View gap = ui.space(4);
+        final TextView label = chrome.label("", "text.secondary");
+        final View gap = chrome.gap(4);
         NativePatchView.State state = new NativePatchView.State();
         View content;
         String source, mode;
-        Block() { label.setLetterSpacing(.05f); }
-        private void heading(String title) {
-            String heading = title.toUpperCase(java.util.Locale.ROOT);
+        private java.util.function.Supplier<String> title;
+        Block() {
+            label.setLetterSpacing(.05f);
+            NativeLocalPresentation.onLocaleChange(ui, label, this::refreshHeading);
+        }
+        private void refreshHeading() {
+            if (title == null) return;
+            String heading = title.get().toUpperCase(java.util.Locale.ROOT);
             if (!android.text.TextUtils.equals(label.getText(), heading)) label.setText(heading);
         }
-        void bind(String title, String value, boolean thinking, boolean input) {
+        private void heading(java.util.function.Supplier<String> title) { this.title = title; refreshHeading(); }
+        void bind(java.util.function.Supplier<String> title, String value, boolean thinking, boolean input) {
             heading(title);
             String nextMode = thinking ? "thinking" : "patch";
             if (value.equals(source) && nextMode.equals(mode)) return;
@@ -32,14 +39,14 @@ final class NativeToolDetail extends LinearLayout {
             mode = nextMode; source = value;
             if (ui.toolDetails != null) ui.toolDetails.rendered(thinking ? "thinking" : "other", System.nanoTime()-started);
         }
-        void bindRaw(String title, String value) {
+        void bindRaw(java.util.function.Supplier<String> title, String value) {
             heading(title);
             if (value.equals(source) && "raw".equals(mode)) return;
             content = NativeActivityList.raw(ui, value);
             mode = "raw"; source = value;
         }
         void add(List<View> views) { views.add(label); views.add(gap); views.add(content); }
-        void bindLazy(String title, org.json.JSONObject summary, boolean thinking, boolean input) {
+        void bindLazy(java.util.function.Supplier<String> title, org.json.JSONObject summary, boolean thinking, boolean input) {
             heading(title);
             if (content instanceof NativeToolBody && "lazy".equals(mode)) ((NativeToolBody) content).bind(summary);
             else content = new NativeToolBody(ui, summary, thinking, input, open);
@@ -58,12 +65,14 @@ final class NativeToolDetail extends LinearLayout {
     private View stepsViewport;
     private String stepsSource;
     private NativeActivityModel.TaskFacts taskFacts;
+    private NativeActivityModel.Activity taskActivity;
 
     NativeToolDetail(NativeUi ui, NativeActivityModel.Activity activity, Consumer<String> open) {
-        super(ui.context); this.ui = ui; this.open = open;
-        setOrientation(VERTICAL); setPadding(ui.dp(13), ui.dp(11), ui.dp(13), ui.dp(11));
-        setBackground(ui.shape(ui.input, 9, ui.borderStrong));
-        between = ui.space(10);
+        super(ui.context);
+        chrome = new NativeDomainPresentation(ui, this); this.ui = ui; this.open = open;
+        setOrientation(VERTICAL); setPadding(ui.dp(13), ui.dp(11), ui.dp(13), ui.dp(11)); chrome.padding(this, 11, 11);
+        setBackground(ui.shape(ui.input, 9, ui.borderStrong)); chrome.paint(this, next -> setBackground(ui.shape(new WebPalette(next.dark).input, chrome.corner(next, 9), NativeDomainPresentation.color(next, "border"))));
+        between = chrome.gap(10);
         // 子任务执行较长的步骤且没有新输出时，只更新耗时。
         tick = () -> {
             if (taskFacts == null || facts == null) return;
@@ -71,6 +80,11 @@ final class NativeToolDetail extends LinearLayout {
             if (!value.contentEquals(facts.getText())) facts.setText(value);
         };
         bind(activity);
+        NativeLocalPresentation.onLocaleChange(ui, this, () -> {
+            if (taskActivity == null) return;
+            taskFacts = NativeActivityModel.taskFacts(ui, taskActivity, true);
+            tick.run();
+        });
     }
 
     private void refreshClock() {
@@ -98,19 +112,23 @@ final class NativeToolDetail extends LinearLayout {
         if (progress == null) return false;
         String status = NativeActivityModel.status(activity), prompt = progress.optString("prompt"), summary = progress.optString("summary");
         org.json.JSONArray list = progress.optJSONArray("steps");
+        taskActivity = activity;
         taskFacts = NativeActivityModel.taskFacts(ui, activity, true);
         boolean showFacts = !taskFacts.base.isEmpty() || taskFacts.startedAt > 0 || taskFacts.durationMs > 0;
         if (prompt.isEmpty() && summary.isEmpty() && !showFacts && (list == null || list.length() == 0)) return false;
         List<View> views = new ArrayList<>();
         if (!prompt.isEmpty()) {
             if (input == null) input = new Block();
-            input.bindRaw(ui.t("Prompt"), prompt); input.add(views);
+            input.bindRaw(() -> ui.t("Prompt"), prompt); input.add(views);
         } else input = null;
         if (list != null && list.length() > 0) {
             if (steps == null) {
                 steps = ui.column();
                 stepsViewport = NativeActivityList.detailViewport(ui, steps);
-                stepsLabel = ui.text(ui.t("Recent steps").toUpperCase(java.util.Locale.ROOT), 10, ui.subtle); stepsLabel.setLetterSpacing(.05f);
+                stepsLabel = chrome.label(ui.t("Recent steps").toUpperCase(java.util.Locale.ROOT), "text.secondary"); stepsLabel.setLetterSpacing(.05f);
+                TextView heading = stepsLabel;
+                NativeLocalPresentation.onLocaleChange(ui, heading,
+                        () -> heading.setText(ui.t("Recent steps").toUpperCase(java.util.Locale.ROOT)));
                 stepsSource = null;
             }
             // Statuses are worded here, so the wording is part of what was rendered.
@@ -127,18 +145,21 @@ final class NativeToolDetail extends LinearLayout {
                     // The layout of an activity row, without its disclosure.
                     LinearLayout row = ui.row();
                     row.addView(ui.decorativeIcon(message ? "message" : NativeActivityModel.icon(step.optString("kind")), 12));
-                    TextView text = ui.text(label, 12, message ? ui.subtle : ui.muted);
-                    ui.lineHeight(text, 1.5f); text.setSingleLine(true); text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    TextView text = chrome.label(label, "text.label");
+                    NativeLocalPresentation.onLocaleChange(ui, text,
+                            () -> text.setText(NativeActivityModel.taskStepLabel(ui, step)));
+                    text.setSingleLine(true); text.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     LayoutParams textParams = new LayoutParams(0, -2, 1); textParams.setMarginStart(ui.dp(7));
                     row.addView(text, textParams);
                     if (!outcome.isEmpty()) {
-                        TextView state = ui.text(outcome, 11, step.optString("status").equals("running") ? ui.muted : ui.error);
+                        TextView state = chrome.label(outcome, "text.label");
+                        chrome.textColor(state, step.optString("status").equals("running") ? "muted" : "error");
                         state.setSingleLine(true);
                         LayoutParams stateParams = new LayoutParams(-2, -2); stateParams.setMarginStart(ui.dp(7));
                         row.addView(state, stateParams);
                     }
                     LayoutParams params = new LayoutParams(-1, -2); if (i > 0) params.topMargin = ui.dp(3);
-                    steps.addView(row, params);
+                    steps.addView(row, params); chrome.margins(row, i > 0 ? 3 : 0, 0);
                 }
             }
             if (!views.isEmpty()) views.add(taskGap(0));
@@ -147,11 +168,11 @@ final class NativeToolDetail extends LinearLayout {
         if (!summary.isEmpty()) {
             if (!views.isEmpty()) views.add(between);
             if (output == null) output = new Block();
-            output.bind(ui.t(status.matches("completed|failed") ? "Result" : "Latest update"), summary, true, false); output.add(views);
+            output.bind(() -> ui.t(status.matches("completed|failed") ? "Result" : "Latest update"), summary, true, false); output.add(views);
         } else output = null;
         if (showFacts) {
             if (facts == null) {
-                facts = ui.text("", 11, ui.subtle);
+                facts = chrome.meta("");
                 facts.setFontFeatureSettings("tnum");
             }
             if (!views.isEmpty()) views.add(taskGap(2));
@@ -163,19 +184,19 @@ final class NativeToolDetail extends LinearLayout {
     }
 
     private View taskGap(int index) {
-        if (taskGaps[index] == null) taskGaps[index] = ui.space(index == 1 ? 4 : 10);
+        if (taskGaps[index] == null) taskGaps[index] = chrome.gap(index == 1 ? 4 : 10);
         return taskGaps[index];
     }
 
     void bind(NativeActivityModel.Activity activity) {
         if (bindTask(activity)) return;
-        taskFacts = null; steps = null; stepsLabel = null; stepsViewport = null; stepsSource = null; facts = null;
+        taskActivity = null; taskFacts = null; steps = null; stepsLabel = null; stepsViewport = null; stepsSource = null; facts = null;
         NativeDurationClock.watch(tick, false);
         String command = activity.use == null ? "" : activity.use.optString("text");
         // Task progress is inline, never loaded as an ordinary tool call or result.
         if (activity.kind.equals("task")) {
             if (input == null) input = new Block();
-            input.bindRaw("", command);
+            input.bindRaw(() -> "", command);
             output = null;
             NativeKeyedViews.sync(this, java.util.Collections.singletonList(input.content));
             return;
@@ -187,17 +208,20 @@ final class NativeToolDetail extends LinearLayout {
         if (!command.trim().isEmpty() || commandSummary != null) {
             if (input == null) input = new Block();
             boolean thinking = activity.kind.equals("thinking");
-            String label = ui.t(thinking ? "Thought" : "Command");
-            if (!thinking && !activity.use.optString("name").isEmpty()) label += " \u00b7 " + activity.use.optString("name");
-            if (commandSummary != null) input.bindLazy(label, commandSummary, thinking, true);
-            else input.bind(label, command, thinking, true);
+            java.util.function.Supplier<String> title = () -> {
+                String label = ui.t(thinking ? "Thought" : "Command");
+                String name = activity.use.optString("name");
+                return !thinking && !name.isEmpty() ? label + " · " + name : label;
+            };
+            if (commandSummary != null) input.bindLazy(title, commandSummary, thinking, true);
+            else input.bind(title, command, thinking, true);
             input.add(views);
         } else input = null;
         if (!result.isEmpty() || resultSummary != null) {
             if (input != null) views.add(between);
             if (output == null) output = new Block();
-            if (resultSummary != null) output.bindLazy(ui.t("Result"), resultSummary, false, false);
-            else output.bind(ui.t("Result"), result, false, false);
+            if (resultSummary != null) output.bindLazy(() -> ui.t("Result"), resultSummary, false, false);
+            else output.bind(() -> ui.t("Result"), result, false, false);
             output.add(views);
         } else output = null;
         NativeKeyedViews.sync(this, views);

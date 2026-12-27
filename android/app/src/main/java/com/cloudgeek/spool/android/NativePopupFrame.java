@@ -45,6 +45,11 @@ final class NativePopupFrame extends FrameLayout {
         surface.updateAppearance(palette.elevated, border, corner, themedShadow ? palette.shadow : fixedShadow);
     }
 
+    void appearance(int fill, int border, float corner, int shadow) {
+        radius = corner * getResources().getDisplayMetrics().density;
+        surface.updateAppearance(fill, border, corner, shadow);
+    }
+
     Rect place(Rect viewport, int x, int y, int width, int height) {
         if (viewport.isEmpty() || width <= 0 || height <= 0) throw new IllegalArgumentException("Empty popup bounds");
         width = Math.min(width, viewport.width()); height = Math.min(height, viewport.height());

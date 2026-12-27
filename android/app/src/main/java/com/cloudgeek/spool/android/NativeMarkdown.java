@@ -200,6 +200,10 @@ final class NativeMarkdown {
         renderer.documentReading = ui.documentPresentation != null; renderer.intelligentUI = context;
         return render(renderer, source);
     }
+    /** 正式 Wiki 问答复用独立文档阅读链；库级 wikiQuestion／interactive 不隐式迁移。 */
+    static LinearLayout questionReading(NativeUi ui, String source, NativeIUIContext context, Consumer<String> open) {
+        return document(ui, source, context, open);
+    }
     static LinearLayout readingFilePreview(NativeUi ui, String source, NativeIUIContext context, Consumer<String> open) {
         Root root = (Root) document(ui, source, context, open);
         root.inset(ui.dp(18), ui.dp(8), ui.dp(18), ui.dp(28)); return root;

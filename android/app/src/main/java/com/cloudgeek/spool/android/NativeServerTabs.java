@@ -18,6 +18,7 @@ final class NativeServerTabs extends NativeTabs {
     private final NativeUi ui;
     private final ServerProfiles profiles;
     private final List<NativeFederation.Tab> trusted;
+    private Map<String, String> connectionStates = Map.of();
 
     NativeServerTabs(NativeUi ui, ServerProfiles profiles, Map<String, String> states, Consumer<String> choose) {
         this(ui, profiles, states, choose, false, null);
@@ -26,12 +27,15 @@ final class NativeServerTabs extends NativeTabs {
         this(ui, profiles, states, choose, includeDisabled, create, List.of());
     }
     /** Each source keeps its own trusted entries; ordinary profiles always remain visible. */
-    NativeServerTabs(NativeUi ui, ServerProfiles profiles, Map<String, String> states, Consumer<String> choose, boolean includeDisabled, Runnable create, List<NativeFederation.Tab> trusted) {
-        super(ui, ui.t("Servers")); this.ui = ui; this.profiles = profiles; this.trusted = trusted;
+    NativeServerTabs(NativeUi parent, ServerProfiles profiles, Map<String, String> states, Consumer<String> choose, boolean includeDisabled, Runnable create, List<NativeFederation.Tab> trusted) {
+        super(parent, parent.t("Servers")); NativeUi ui = super.ui; this.ui = ui; this.profiles = profiles; this.trusted = trusted;
+        var domain = NativeDomainPresentation.find(ui);
+        domain.paint(this, next -> { setBackgroundColor(new WebPalette(next.dark).sidebar); refreshStatusInk(); });
         setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
         // Desktop's 3px track padding plus its 1px border stay outside the scroll viewport.
         track.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
         tabs.setPadding(0, 0, 0, 0);
+        domain.padding(this, 6, 6); domain.padding(track, 4, 4); domain.padding(tabs, 0, 0);
         setBackgroundColor(ui.sidebar);
         for (ServerProfiles.Server server : profiles.entries) {
             if (server.trusted()) continue;
@@ -53,6 +57,7 @@ final class NativeServerTabs extends NativeTabs {
             choose.run();
         });
         tab.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
+        NativeDomainPresentation.bindPadding(ui, tab, 6, 6);
         return tab;
     }
 
@@ -93,16 +98,18 @@ final class NativeServerTabs extends NativeTabs {
         tab.setText(label);
         tab.setMinimumWidth(0); tab.setMaxWidth(ui.dp(160));
         LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) tab.getLayoutParams();
-        params.height -= ui.dp(6); params.weight = 0; tab.setLayoutParams(params);
+        params.height = -2; params.weight = 0; tab.setMinimumHeight(ui.dp(tabHeight() - 6)); tab.setLayoutParams(params);
+        NativeDomainPresentation.bindPadding(ui, tab, 3, 3);
     }
 
     void status(Map<String, String> states) { status(states, ""); }
 
     void status(Map<String, String> states, String selectedFederationTab) {
+        connectionStates = states;
         String selected = button(profiles.selected) == null ? "" : profiles.selected;
         for (ServerProfiles.Server server : profiles.entries) {
             Button tab = button(server.id); if (tab == null) continue;
-            String description = server.displayName() + ", " + connectionStatus(tab, server, states);
+            String description = NativeLocalPresentation.compose(ui, server.displayName(), ", ", connectionStatus(tab, server, states));
             describe(tab, description);
         }
         for (NativeFederation.Tab entry : trusted) {
@@ -110,13 +117,23 @@ final class NativeServerTabs extends NativeTabs {
             boolean pending = "signing-in".equals(states.get(entry.key()));
             tab.setEnabled(!pending);
             ServerProfiles.Server server = entry.server;
-            String description = entry.source.displayName() + " → " + (server == null ? entry.target.name
-                    : server.displayName() + ", " + connectionStatus(tab, server, states));
-            describe(tab, description + ", " + ui.t(pending ? "Signing in…" : "Trusted server"));
+            String description = NativeLocalPresentation.compose(ui, entry.source.displayName(), " → ", server == null ? entry.target.name
+                    : NativeLocalPresentation.compose(ui, server.displayName(), ", ", connectionStatus(tab, server, states)));
+            describe(tab, NativeLocalPresentation.compose(ui, description, ", ", ui.t(pending ? "Signing in…" : "Trusted server")));
             if ((selected.isEmpty() || entry.key().equals(selectedFederationTab)) && server != null && server.id.equals(profiles.selected))
                 selected = entry.key();
         }
         select(selected);
+    }
+
+    private void refreshStatusInk() {
+        for (ServerProfiles.Server server : profiles.entries) {
+            Button tab = button(server.id); if (tab != null) connectionStatus(tab, server, connectionStates);
+        }
+        for (NativeFederation.Tab entry : trusted) {
+            Button tab = button(entry.key());
+            if (tab != null && entry.server != null) connectionStatus(tab, entry.server, connectionStates);
+        }
     }
 
     private String connectionStatus(Button tab, ServerProfiles.Server server, Map<String, String> states) {

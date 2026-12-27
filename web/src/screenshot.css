@@ -75,12 +75,15 @@ body,
   position: absolute;
   bottom: calc(100% + 6px);
   left: -2px;
-  padding: 4px 8px;
+  padding: calc(4px * var(--chat-density-spacing)) 8px;
   border-radius: 5px;
-  font-size: 12px;
   white-space: nowrap;
   background: #15191fed;
   pointer-events: none;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .capture-handle {
   position: absolute;
@@ -176,8 +179,11 @@ body,
   cursor: default;
 }
 .capture-toolbar > span {
-  font-size: 12px;
   text-align: center;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .capture-toolbar-actions {
   display: flex;
@@ -196,17 +202,19 @@ body,
   bottom: calc(100% + 10px);
   left: 50%;
   transform: translateX(-50%);
-  padding: 5px 8px;
+  padding: calc(5px * var(--chat-density-spacing)) 8px;
   border: 1px solid #ffffff38;
   border-radius: 6px;
   background: #16191ff5;
   box-shadow: 0 3px 12px #0005;
   color: #fff;
-  font-size: 12px;
-  line-height: 18px;
   white-space: nowrap;
   pointer-events: none;
   visibility: hidden;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .capture-tool:first-child .capture-tooltip {
   left: 0;
@@ -231,14 +239,16 @@ body,
   justify-content: center;
   min-height: 30px;
   min-width: 32px;
-  padding: 5px;
+  padding: calc(5px * var(--chat-density-spacing)) 5px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: #fff;
-  font: inherit;
-  font-size: 12px;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .capture-toolbar button:hover {
   background: #ffffff30;

@@ -14,6 +14,7 @@ import java.util.function.IntFunction;
 /** Web's 22px range track, 24px thumb and tick geometry, with native keyboard/a1y handling. */
 final class NativeReasoningSlider extends SeekBar {
     private final NativeUi ui;
+    private final NativeDomainPresentation chrome;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path track = new Path();
     private TextView valueLabel;
@@ -47,9 +48,11 @@ final class NativeReasoningSlider extends SeekBar {
         setEnabled(getMax() > 0 && enabled);
     }
 
-    NativeReasoningSlider(NativeUi ui, int levels, int selected) {
-        super(ui.context);
-        this.ui = ui;
+    NativeReasoningSlider(NativeUi parent, int levels, int selected) {
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui; this.ui = ui;
+        chrome.paint(this, next -> invalidate());
         setPadding(ui.dp(12), 0, ui.dp(12), 0);
         GradientDrawable thumb = ui.shape(0x00000000, 999, 0);
         thumb.setSize(ui.dp(24), ui.dp(24));
@@ -67,14 +70,16 @@ final class NativeReasoningSlider extends SeekBar {
     }
 
     /** Shared divider + blue value label + track + start/end captions for native and agent configuration menus. */
-    static NativeReasoningSlider addSection(NativeUi ui, LinearLayout parent, String valueText, String description,
+    static NativeReasoningSlider addSection(NativeUi source, LinearLayout parent, String valueText, String description,
             String tooltip, String startCaption, String endCaption, int levels, int selected, boolean enabled,
             IntFunction<String> onChange) {
+        NativeDomainPresentation owner = NativeDomainPresentation.find(source);
+        if (owner == null) owner = new NativeDomainPresentation(source, parent);
+        NativeUi ui = owner.ui;
         LinearLayout.LayoutParams border = new LinearLayout.LayoutParams(-1, ui.dp(1));
         border.topMargin = ui.dp(13); border.bottomMargin = ui.dp(13);
-        parent.addView(ui.divider(), border);
-        TextView label = ui.text(valueText, 13, 0xff2778b9);
-        ui.typography(label, 13, 0xff2778b9, 700);
+        android.view.View divider = ui.divider(); parent.addView(divider, border); owner.margins(divider, 13, 13);
+        TextView label = owner.label(valueText, "text.label"); owner.textColor(label, "primary");
         label.setGravity(Gravity.CENTER);
         if (!tooltip.isEmpty()) label.setTooltipText(tooltip);
         parent.addView(label, new LinearLayout.LayoutParams(-1, -2));
@@ -99,29 +104,30 @@ final class NativeReasoningSlider extends SeekBar {
         LinearLayout.LayoutParams sliderParams = new LinearLayout.LayoutParams(-1, ui.dp(26));
         sliderParams.topMargin = ui.dp(18); sliderParams.bottomMargin = ui.dp(12);
         sliderParams.setMarginStart(ui.dp(1)); sliderParams.setMarginEnd(ui.dp(1));
-        parent.addView(slider, sliderParams);
+        parent.addView(slider, sliderParams); owner.margins(slider, 18, 12);
         LinearLayout captions = ui.row();
-        captions.addView(ui.text(startCaption, 9, ui.muted), new LinearLayout.LayoutParams(0, -2, 1));
-        captions.addView(ui.text(endCaption, 9, ui.muted));
+        captions.addView(owner.meta(startCaption), new LinearLayout.LayoutParams(0, -2, 1));
+        captions.addView(owner.meta(endCaption));
         parent.addView(captions);
         return slider;
     }
 
     @Override protected synchronized void onDraw(Canvas canvas) {
+        WebPalette palette = new WebPalette(chrome.snapshot().dark);
         float y = getHeight() / 2f, height = ui.dp(22), radius = ui.dp(15);
         float fraction = getMax() == 0 ? 1 : (float) getProgress() / getMax();
-        paint.setColor(ui.track);
+        paint.setColor(palette.track);
         paint.setAlpha(isEnabled() ? 255 : 128);
         canvas.drawRoundRect(0, y - height / 2, getWidth(), y + height / 2, radius, radius, paint);
         track.reset();
         track.addRoundRect(0, y - height / 2, getWidth(), y + height / 2, radius, radius, Path.Direction.CW);
         int checkpoint = canvas.save();
         canvas.clipPath(track);
-        paint.setColor(0xff369bea);
+        paint.setColor(palette.primary);
         paint.setAlpha(isEnabled() ? 255 : 128);
         canvas.drawRect(0, y - height / 2, getWidth() * fraction, y + height / 2, paint);
         canvas.restoreToCount(checkpoint);
-        paint.setColor(ui.elevated);
+        paint.setColor(palette.elevated);
         paint.setAlpha(isEnabled() ? 166 : 83);
         for (int i = 0; i <= getMax(); i++) {
             if (i == getProgress()) continue;
@@ -129,14 +135,14 @@ final class NativeReasoningSlider extends SeekBar {
             canvas.drawCircle(x, y, ui.dp(1.5f), paint);
         }
         float x = ui.dp(12) + (getWidth() - ui.dp(24)) * (getMax() == 0 ? 0 : fraction);
-        paint.setColor(ui.thumb);
+        paint.setColor(palette.thumb);
         paint.setAlpha(isEnabled() ? 255 : 128);
         paint.setShadowLayer(ui.dp(4), 0, ui.dp(1), 0x331e321e);
         canvas.drawCircle(x, y, ui.dp(12), paint);
         paint.clearShadowLayer();
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(ui.dp(1));
-        paint.setColor(ui.borderStrong);
+        paint.setColor(NativeDomainPresentation.color(chrome.snapshot(), "border"));
         canvas.drawCircle(x, y, ui.dp(11.5f), paint);
         paint.setStyle(Paint.Style.FILL);
         paint.setAlpha(255);

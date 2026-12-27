@@ -9,29 +9,55 @@ import android.view.animation.LinearInterpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.LinearLayout;
 
-/** Web's nine-dot, 1.1s grid beat, animated only while attached and visible. */
+/** 九点状态保留原节奏；局部外观更新不重建状态或重新开始动画。 */
 final class NativeChatStatus extends View {
     private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final PathInterpolator ease = new PathInterpolator(.42f, 0, .58f, 1);
-    private final float density;
-    private final int color;
+    private final NativeUi ui;
     private ValueAnimator beat;
     private float phase;
+    private boolean reduceMotion;
 
     NativeChatStatus(NativeUi ui) {
         super(ui.context);
-        density = getResources().getDisplayMetrics().density;
-        color = ui.muted;
+        this.ui = ui;
         LinearLayout.LayoutParams box = new LinearLayout.LayoutParams(ui.dp(12), ui.dp(12));
         box.setMarginStart(ui.dp(2)); box.topMargin = ui.dp(8);
         setLayoutParams(box);
         setContentDescription(ui.t("Working"));
+        NativeLocalPresentation.observe(ui, this);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        if (ui.chatPresentation != null) ui.chatPresentation.paint(this, this::appearance);
+        else if (ui.documentPresentation != null) ui.documentPresentation.paint(this, this::appearance);
+        else {
+            NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+            if (domain != null) domain.paint(this, this::appearance);
+        }
+    }
+
+    private void appearance(NativeAppearanceSnapshot next) {
+        boolean motionChanged = reduceMotion != next.reduceMotion;
+        reduceMotion = next.reduceMotion;
+        if (motionChanged) update();
+        android.view.ViewGroup.LayoutParams bounds = getLayoutParams();
+        if (bounds != null) {
+            int size = ui.dp(12);
+            boolean changed = bounds.width != size || bounds.height != size;
+            bounds.width = size; bounds.height = size;
+            if (bounds instanceof android.view.ViewGroup.MarginLayoutParams) {
+                var margins = (android.view.ViewGroup.MarginLayoutParams) bounds;
+                int top = ui.dp(8 * NativeTypography.densitySpacing(next.preferences.value("layout", "density")));
+                changed |= margins.topMargin != top || margins.getMarginStart() != ui.dp(2);
+                margins.topMargin = top; margins.setMarginStart(ui.dp(2));
+            }
+            if (changed) setLayoutParams(bounds);
+        }
+        invalidate();
     }
 
     private void update() {
-        if (isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE && ValueAnimator.areAnimatorsEnabled()) {
+        if (!reduceMotion && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE && ValueAnimator.areAnimatorsEnabled()) {
             if (beat != null) return;
             beat = ValueAnimator.ofFloat(0, 1);
             beat.setDuration(1100);
@@ -49,6 +75,11 @@ final class NativeChatStatus extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        NativeAppearanceSnapshot next = ui.chatPresentation != null ? ui.chatPresentation.snapshot()
+                : ui.documentPresentation != null ? ui.documentPresentation.snapshot() : domain == null ? null : domain.snapshot();
+        int color = next == null ? ui.muted : NativeDomainPresentation.color(next, "muted");
+        float density = getResources().getDisplayMetrics().density;
         dot.setColor(color);
         for (int index = 0; index < 9; index++) {
             float opacity = .65f;

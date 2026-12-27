@@ -13,10 +13,12 @@ import org.json.JSONObject;
 
 /** The same operator, request summary and decision time shown by Web TurnActions. */
 final class NativeTurnActions extends LinearLayout {
+    private final NativeDomainPresentation chrome;
     private static final int COLLAPSED_LIMIT = 5;
     static final class State { boolean expanded; }
 
     private final NativeUi ui;
+    private final NativeUi businessUi;
     private final List<Row> rows = new ArrayList<>();
     private final NativeCalendarClock.Label calendar = (now, zone) -> {
         for (Row row : rows) row.refreshTimestamp(now, zone);
@@ -30,8 +32,11 @@ final class NativeTurnActions extends LinearLayout {
     // Keep only a few detached rows; never retain a whole previous turn's view tree.
     private final ArrayDeque<Row> recycled = new ArrayDeque<>();
 
-    NativeTurnActions(NativeUi ui) {
-        super(ui.context); this.ui = ui;
+    NativeTurnActions(NativeUi parent) {
+        super(parent.context);
+        businessUi = parent;
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui; this.ui = ui;
         setOrientation(VERTICAL);
     }
 
@@ -47,7 +52,8 @@ final class NativeTurnActions extends LinearLayout {
         for (int i = 0; i < actions.length(); i++) {
             JSONObject action = actions.optJSONObject(i);
             if (action != null) total++;
-            JSONObject person = action == null || ui.people == null ? null : ui.people.apply(action.optString("user_id"));
+            // 展示域独立，但成员来源仍读取业务宿主当前的解析器，不能缓存旧账号结果。
+            JSONObject person = action == null || businessUi.people == null ? null : businessUi.people.apply(action.optString("user_id"));
             people.add(person); inputs.put(person);
         }
         if (NativeChatState.equivalent(bound, inputs)) return;
@@ -71,12 +77,13 @@ final class NativeTurnActions extends LinearLayout {
             if (recycled.size() < 4) recycled.addFirst(row);
         }
         if (total > COLLAPSED_LIMIT) {
-            String label = state.expanded ? ui.t("Show less") : ui.t("Show more") + " (" + (total - COLLAPSED_LIMIT) + ")";
+            String label = state.expanded ? ui.t("Show less") : NativeLocalPresentation.compose(ui, ui.t("Show more"), " (" + (total - COLLAPSED_LIMIT) + ")");
             if (disclosure == null) disclosure = new NativeDisclosureRow(ui, label, "", "", true, false, state.expanded, () -> {
                 if (disclosure.getParent() != this) return;
                 state.expanded = !state.expanded;
                 bind(this.values);
             });
+            NativeLocalPresentation.observe(ui, disclosure);
             disclosure.bind(label, "", ""); disclosure.setExpanded(state.expanded, true);
             if (disclosure.getParent() == null) {
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2); params.topMargin = ui.dp(6);
@@ -113,10 +120,13 @@ final class NativeTurnActions extends LinearLayout {
             super(ui.context); setGravity(Gravity.CENTER_VERTICAL);
             avatar = NativeAvatars.placeholder(ui, 18);
             addView(avatar, new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)));
-            text = ui.text("", 11, ui.muted);
-            text.setFontFeatureSettings("tnum"); ui.fixedLineHeight(text, 1.5f);
+            text = NativeDomainPresentation.find(ui).label("", "text.secondary");
+            text.setFontFeatureSettings("tnum");
             LinearLayout.LayoutParams content = new LinearLayout.LayoutParams(0, -2, 1); content.setMarginStart(ui.dp(7));
             addView(text, content);
+            chrome.paint(this, next -> {
+                if (description != null) refreshTimestamp(System.currentTimeMillis(), TimeZone.getDefault());
+            });
         }
 
         void bind(JSONObject action, JSONObject person) {
@@ -146,16 +156,17 @@ final class NativeTurnActions extends LinearLayout {
                 // Invalidate any asynchronous decode belonging to the previous operator.
                 avatar.setTag(null); avatar.setImageDrawable(null); avatar.setContentDescription(null);
             }
-            description = label + (summary.isEmpty() ? "" : " · " + summary);
+            description = NativeLocalPresentation.compose(ui, label, summary.isEmpty() ? "" : " · ", summary);
             timestamp = action.optLong("created_at");
             refreshTimestamp(System.currentTimeMillis(), TimeZone.getDefault());
         }
 
         void refreshTimestamp(long now, TimeZone zone) {
             NativeMessageTime formatted = NativeMessageTime.format(timestamp, ui.locale, now, zone);
-            String value = description + (formatted == null ? "" : "  " + formatted.label.replace(' ', '\u00a0'));
+            String value = NativeLocalPresentation.compose(ui, description,
+                    formatted == null ? "" : "  " + formatted.label.replace(' ', '\u00a0'));
             if (!value.contentEquals(text.getText())) text.setText(value);
-            String accessible = description + (formatted == null ? "" : " " + formatted.title);
+            String accessible = NativeLocalPresentation.compose(ui, description, formatted == null ? "" : " " + formatted.title);
             if (!accessible.equals(text.getContentDescription())) text.setContentDescription(accessible);
         }
     }

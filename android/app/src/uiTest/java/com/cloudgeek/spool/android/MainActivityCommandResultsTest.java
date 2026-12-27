@@ -62,7 +62,7 @@ public class MainActivityCommandResultsTest {
         }
     }
 
-    @Test public void fullNoticeArraysReplaceRatherThanAppendAndChangingChatsOrLegacySnapshotsClearsThem() throws Exception {
+    @Test public void fullNoticeArraysReplaceWhileLegacySnapshotsPreserveAndEmptyArraysOrChatChangesClear() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             JSONArray results = new JSONArray().put(result("goal", "/goal", "No goal set.", 11))
                     .put(result("plan", "/plan", "Plan mode enabled.\n<literal output>", 12));
@@ -75,8 +75,12 @@ public class MainActivityCommandResultsTest {
             event(h, "metadata", new JSONObject().put("id", "chat-one").put("updated_at", 14));
             assertEquals(View.VISIBLE, notice.getVisibility());
             JSONObject legacy = snapshot(h, results, 15); legacy.remove("command_results");
-            event(h, "snapshot", legacy); assertEquals(View.GONE, notice.getVisibility());
-            event(h, "snapshot", snapshot(h, results, 16)); assertEquals(View.VISIBLE, notice.getVisibility());
+            event(h, "snapshot", legacy);
+            assertEquals(View.VISIBLE, notice.getVisibility());
+            assertEquals("/plan\nPlan mode enabled.\n<literal output>", notice.text.getText().toString());
+            event(h, "snapshot", snapshot(h, new JSONArray(), 16));
+            assertEquals(View.GONE, notice.getVisibility()); assertEquals("", notice.text.getText().toString());
+            event(h, "snapshot", snapshot(h, results, 17)); assertEquals(View.VISIBLE, notice.getVisibility());
             h.set("chatID", "chat-two"); h.set("chat", h.chat("chat-two")); h.call("updateComposer");
             assertEquals(View.GONE, notice.getVisibility());
         }

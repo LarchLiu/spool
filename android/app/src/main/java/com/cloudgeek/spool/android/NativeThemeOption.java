@@ -13,27 +13,19 @@ final class NativeThemeOption extends ViewGroup {
     NativeThemeOption(NativeUi ui, String title, String symbol, boolean selected, Runnable click) {
         super(ui.context);
         this.ui = ui;
-        setBackground(ui.states(selected ? ui.soft : ui.input, 11, selected ? ui.primary : ui.line, ui.controlActive, ui.input));
         icon = ui.decorativeIcon(symbol, 21);
         icon.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
         addView(icon);
         label = ui.text(title, 11, ui.text);
         label.setGravity(android.view.Gravity.CENTER);
         ui.fixedLineHeight(label, 1.2f);
+        addView(label);
+        check = ui.decorativeIcon("check", 12);
+        addView(check);
         NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
         if (domain != null) {
             domain.text(label, "text.ui");
-            domain.paint(this, next -> {
-                WebPalette palette = new WebPalette(next.dark);
-                setBackground(ui.states(isSelected() ? palette.soft : palette.input, domain.corner(next, 11),
-                        isSelected() ? palette.primary : NativeDomainPresentation.color(next, "border"), palette.controlActive, palette.input));
-            });
-        }
-        addView(label);
-        check = selected ? ui.decorativeIcon("check", 12) : null;
-        if (check != null) {
-            check.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
-            addView(check);
+            domain.paint(this, next -> refreshAppearance());
         }
         setContentDescription(title);
         setSelected(selected);
@@ -42,10 +34,28 @@ final class NativeThemeOption extends ViewGroup {
             @Override public void onInitializeAccessibilityNodeInfo(android.view.View view, android.view.accessibility.AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(view, info);
                 info.setClassName("android.widget.Button");
-                info.setSelected(selected);
+                info.setSelected(view.isSelected());
             }
         });
         setOnClickListener(view -> { if (isEnabled()) click.run(); });
+    }
+
+    @Override public void setSelected(boolean selected) {
+        super.setSelected(selected);
+        if (check == null) return;
+        check.setVisibility(selected ? VISIBLE : GONE);
+        refreshAppearance();
+    }
+
+    private void refreshAppearance() {
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        NativeAppearanceSnapshot next = domain == null ? null : domain.snapshot();
+        WebPalette palette = new WebPalette(next == null ? ui.dark : next.dark);
+        icon.setImageTintList(android.content.res.ColorStateList.valueOf(palette.text));
+        check.setImageTintList(android.content.res.ColorStateList.valueOf(palette.primary));
+        int border = isSelected() ? palette.primary : next == null ? palette.line : NativeDomainPresentation.color(next, "border");
+        setBackground(ui.states(isSelected() ? palette.soft : palette.input,
+                domain == null ? 11 : domain.corner(next, 11), border, palette.controlActive, palette.input));
     }
 
     private int vertical(float value) {

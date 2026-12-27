@@ -17,17 +17,18 @@
   gap: 6px;
   min-width: 0;
   margin: 0;
-  padding: 6px 10px;
+  padding: calc(6px * var(--chat-density-spacing)) 10px;
   border: 0;
   border-radius: 5px;
   background: transparent;
   box-shadow: none;
   color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  line-height: 20px;
   text-align: left;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .file-panel-button:hover {
   background: var(--hover);
@@ -69,7 +70,7 @@
   border-bottom-color: var(--color-primary);
   box-shadow: none;
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--typography-weight-semibold);
 }
 .git-view-tabs {
   --tab-height: 30px;
@@ -105,9 +106,12 @@
   flex-shrink: 0;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 12px 8px;
+  padding: calc(4px * var(--chat-density-spacing)) 12px calc(8px * var(--chat-density-spacing));
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .git-summary > span {
   display: flex;
@@ -124,7 +128,7 @@
 }
 .git-summary b,
 .git-file-stats b {
-  font-weight: 400;
+  font-weight: var(--typography-weight-regular);
 }
 .git-summary i,
 .git-file-stats i {
@@ -150,13 +154,19 @@
 }
 .git-group-toggle {
   width: 100%;
-  padding: 2px 12px;
+  padding: calc(2px * var(--chat-density-spacing)) 12px;
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .git-group-toggle small {
   margin-left: auto;
-  font-size: 10px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .git-group-toggle .collapsed {
   transform: rotate(-90deg);
@@ -250,16 +260,20 @@
   background: #0007;
 }
 .git-discard-dialog p {
-  font-size: 13px;
-  line-height: 1.6;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .git-discard-dialog ul {
   max-height: 240px;
   overflow: auto;
   padding-left: 20px;
-  font-size: 12px;
-  line-height: 1.8;
   overflow-wrap: anywhere;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .git-discard-actions {
   display: flex;
@@ -275,7 +289,7 @@
 .git-remote-actions {
   gap: 8px;
   min-height: 34px;
-  padding: 4px 8px 4px 12px;
+  padding: calc(4px * var(--chat-density-spacing)) 8px calc(4px * var(--chat-density-spacing)) 12px;
 }
 .git-remote-target {
   display: flex;
@@ -287,7 +301,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .git-remote-name {
   overflow: hidden;
@@ -308,10 +325,13 @@
   background: var(--input);
 }
 .git-remote-split > .file-panel-button {
-  padding: 2px 6px;
+  padding: calc(2px * var(--chat-density-spacing)) 6px;
   gap: 4px;
   border-radius: 3px 0 0 3px;
-  font-size: 11px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .git-remote-split .custom-select-trigger {
   width: 25px;
@@ -333,10 +353,13 @@
   align-items: flex-start;
   gap: 6px;
   flex-shrink: 0;
-  padding: 4px 8px 4px 12px;
-  font-size: 11px;
+  padding: calc(4px * var(--chat-density-spacing)) 8px calc(4px * var(--chat-density-spacing)) 12px;
   color: var(--error-text);
   border-bottom: 1px solid var(--line);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .git-operation-message {
   flex: 1;
@@ -362,14 +385,16 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
+  padding: calc(4px * var(--chat-density-spacing)) 8px;
 }
 .git-commit-label {
   margin-left: auto;
-  padding: 6px 10px;
-  font-size: 12px;
-  line-height: 20px;
+  padding: calc(6px * var(--chat-density-spacing)) 10px;
   text-align: right;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .git-commit-message {
   display: block;
@@ -377,13 +402,15 @@
   width: 100%;
   resize: none;
   overflow-y: hidden;
-  padding: 10px;
+  padding: calc(10px * var(--chat-density-spacing)) 10px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--text);
-  font-size: 12px;
-  line-height: 1.5;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .git-commit-message:focus {
   outline: none;
@@ -391,7 +418,7 @@
 .git-commit-actions {
   justify-content: flex-end;
   gap: 4px;
-  padding: 4px 8px;
+  padding: calc(4px * var(--chat-density-spacing)) 8px;
 }
 .git-commit-expand.file-panel-button,
 .git-commit-collapse.file-panel-button {
@@ -406,11 +433,14 @@
   display: flex;
   flex-shrink: 0;
   gap: 8px;
-  padding: 6px 12px;
+  padding: calc(6px * var(--chat-density-spacing)) 12px;
   border-top: 1px solid var(--line);
   background: var(--soft);
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .git-last-commit > span {
   flex: 1;
@@ -420,7 +450,10 @@
 }
 .git-last-commit > code {
   flex-shrink: 0;
-  font-size: 10px;
+  font-family: var(--text-code-font-family);
+  font-size: var(--presentation-code-font-size);
+  line-height: var(--text-code-line-height);
+  letter-spacing: var(--text-code-letter-spacing);
 }
 .git-file-row[aria-pressed="true"] {
   background: var(--selected);
@@ -429,9 +462,10 @@
   flex: 0 0 18px;
   overflow: hidden;
   color: #bc9400;
-  font:
-    10px ui-monospace,
-    monospace;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .git-file-status.untracked {
   color: var(--git-added);
@@ -445,9 +479,12 @@
   flex: 1;
   min-width: 0;
   color: var(--muted);
-  font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .git-file-stats {
   display: flex;
@@ -455,8 +492,11 @@
   flex-shrink: 0;
   gap: 5px;
   margin-left: auto;
-  font-size: 10px;
   font-variant-numeric: lining-nums tabular-nums;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .git-history-list {
   padding: 0 4px;
@@ -467,10 +507,10 @@
   align-items: stretch;
   gap: 0;
   width: 100%;
-  padding: 7px 8px;
+  padding: calc(7px * var(--chat-density-spacing)) 8px;
 }
 .git-history-list strong {
-  font-weight: 500;
+  font-weight: var(--typography-weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -489,13 +529,15 @@
   align-items: center;
   gap: 3px;
   max-width: 100%;
-  padding: 1px 3px;
+  padding: calc(1px * var(--chat-density-spacing)) 3px;
   border: 1px solid var(--border-strong);
   border-radius: 3px;
   color: var(--muted);
-  font-size: 10px;
-  line-height: 12px;
   overflow-wrap: anywhere;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .git-history-badge svg {
   flex-shrink: 0;
@@ -510,7 +552,10 @@
 .git-history-end {
   min-height: 1px;
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .git-history-end > span {
   display: flex;
@@ -521,7 +566,10 @@
 }
 .git-history-list small {
   color: var(--muted);
-  font-size: 10px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .git-commit-detail {
   padding: 0 12px 12px;
@@ -538,8 +586,11 @@
   flex-wrap: wrap;
   gap: 2px 8px;
   color: var(--muted);
-  font-size: 11px;
   overflow-wrap: anywhere;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .git-commit-sha {
   display: flex;
@@ -550,9 +601,11 @@
 }
 .git-commit-sha code {
   min-width: 0;
-  font-size: 11px;
-  line-height: 1.6;
   overflow-wrap: anywhere;
+  font-family: var(--text-code-font-family);
+  font-size: var(--presentation-code-font-size);
+  line-height: var(--text-code-line-height);
+  letter-spacing: var(--text-code-letter-spacing);
 }
 .git-commit-sha .file-panel-button {
   flex: 0 0 28px;
@@ -562,10 +615,12 @@
 }
 .git-commit-detail-message {
   margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
 }
 .git-diff-preview .file-preview-scroll {
   padding: 0;
@@ -575,12 +630,11 @@
   padding: 8px 0 24px;
   min-width: 100%;
   width: max-content;
-  font:
-    11px/20px ui-monospace,
-    SFMono-Regular,
-    Consolas,
-    monospace;
   tab-size: 2;
+  font-family: var(--text-code-font-family);
+  font-size: var(--presentation-code-font-size);
+  line-height: var(--text-code-line-height);
+  letter-spacing: var(--text-code-letter-spacing);
 }
 .git-diff-line {
   display: flex;
@@ -613,9 +667,9 @@
   padding-right: 12px;
   font: inherit;
 }
-:root[data-theme="dark"] .git-diff-line.add {
+:root[data-appearance-code-theme="dark"] .git-diff-line.add {
   background: #182d22;
 }
-:root[data-theme="dark"] .git-diff-line.delete {
+:root[data-appearance-code-theme="dark"] .git-diff-line.delete {
   background: #381917;
 }

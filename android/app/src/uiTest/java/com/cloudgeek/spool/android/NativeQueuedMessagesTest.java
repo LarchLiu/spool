@@ -72,6 +72,19 @@ public class NativeQueuedMessagesTest {
 
     private static View after(ViewGroup row, View child) { return row.getChildAt(row.indexOfChild(child) + 1); }
 
+    private static void naturalRow(NativeUi ui, ViewGroup row) {
+        int content = 0;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) child.getLayoutParams();
+            content = Math.max(content, child.getMeasuredHeight() + params.topMargin + params.bottomMargin);
+        }
+        assertEquals(Math.max(ui.dp(NativeQueuedMessages.ROW_HEIGHT_DP),
+                content + row.getPaddingTop() + row.getPaddingBottom()), row.getHeight());
+        assertEquals(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                14, row.getResources().getDisplayMetrics()), body(row).getTextSize(), .01f);
+    }
+
     private void advance(long millis) {
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(millis));
     }
@@ -213,6 +226,7 @@ public class NativeQueuedMessagesTest {
         try (DragFixture f = new DragFixture(3, false)) {
             f.press(1, .2f);
             View moving = f.row(1), neighbor = f.row(2);
+            android.graphics.drawable.Drawable originalBackground = moving.getBackground();
             f.touch(MotionEvent.ACTION_MOVE, f.x + 80, f.y + f.ui.dp(4));
             assertEquals("Touch slop does not pick up the row", 0, moving.getTranslationY(), .01f);
             f.touch(MotionEvent.ACTION_MOVE, f.x, f.y + moving.getHeight() - 2);
@@ -230,6 +244,8 @@ public class NativeQueuedMessagesTest {
             assertEquals(java.util.List.of("queued-1:"), f.moves);
             assertEquals("queued-1", f.row(2).getTag());
             f.settled();
+            assertSame(originalBackground, moving.getBackground());
+            assertNull(org.robolectric.util.ReflectionHelpers.getField(f.queue, "stopDragPainting"));
         }
     }
 
@@ -411,7 +427,7 @@ public class NativeQueuedMessagesTest {
                 ViewGroup row = (ViewGroup) rows.getChildAt(i);
                 TextView text = body(row);
                 assertTrue("Row " + i + " keeps readable text", text.getWidth() >= ui.dp(24));
-                assertEquals(ui.dp(NativeQueuedMessages.ROW_HEIGHT_DP), row.getHeight());
+                naturalRow(ui, row);
                 View last = row.getChildAt(row.getChildCount() - 1);
                 assertTrue(last.getRight() <= row.getWidth() - ui.dp(8));
                 for (int child = 1; child < row.getChildCount(); child++)
@@ -458,7 +474,7 @@ public class NativeQueuedMessagesTest {
                         View remove = described(row, ui.t("Delete queued message")), more = described(row, ui.t("Queued message actions"));
                         assertEquals(ui.t("Steer"), ((TextView) action).getText().toString());
                         assertTrue("The action keeps its tap height", action.getHeight() >= ui.dp(26));
-                        assertEquals(ui.dp(NativeQueuedMessages.ROW_HEIGHT_DP), row.getHeight());
+                        naturalRow(ui, row);
                         assertTrue(text.getWidth() > 0);
                         assertTrue(text.getRight() <= action.getLeft());
                         assertTrue(action.getRight() <= remove.getLeft());
@@ -493,13 +509,16 @@ public class NativeQueuedMessagesTest {
             assertNotNull(action.getCompoundDrawablesRelative()[0]);
             action.performClick(); assertEquals(java.util.List.of("steer:files"), actions);
             described(row, ui.t("Queued message actions")).performClick();
-            ViewGroup option = (ViewGroup) ui.activePopover.content.getChildAt(0);
+            NativePopover menu = org.robolectric.util.ReflectionHelpers.getField(queue, "menu");
+            assertNotNull(menu); assertTrue(menu.isShowing());
+            ViewGroup option = (ViewGroup) menu.content.getChildAt(0);
             assertEquals(ui.t("Edit message"), option.getContentDescription());
             assertTrue("The only option is a full touch target", option.getMinimumHeight() >= ui.dp(48));
             assertTrue("The option takes focus like the Web autofocus", option.isFocused());
             assertTrue(option.getChildAt(0) instanceof android.widget.ImageView);
-            assertEquals(ui.dp(180), ui.activePopover.panel().getLayoutParams().width);
-            ui.dismissMenus();
+            assertEquals(ui.dp(180), menu.panel().getLayoutParams().width);
+            menu.dismiss();
+            assertFalse(menu.isShowing());
         }
     }
 

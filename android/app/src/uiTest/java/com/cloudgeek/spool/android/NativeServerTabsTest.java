@@ -106,7 +106,7 @@ public class NativeServerTabsTest {
     }
 
     private static void assertShapes(NativeServerTabs tabs, NativeUi ui, Button ordinary, Button saved, Button pending) {
-        assertEquals(ui.dp(32), ordinary.getHeight());
+        assertTrue("Ordinary tabs retain their original minimum and contain natural text", ordinary.getHeight() >= ui.dp(32));
         assertEquals("Trusted destinations are inset vertically", ordinary.getHeight() - ui.dp(6), saved.getHeight());
         assertEquals(saved.getHeight(), pending.getHeight());
         Bitmap image = image(tabs.tabs, ui.soft);
@@ -136,7 +136,8 @@ public class NativeServerTabsTest {
         for (int i = 0; i < tabs.tabs.getChildCount(); i++) if (tabs.tabs.getChildAt(i) instanceof Button) {
             Button tab = (Button) tabs.tabs.getChildAt(i);
             assertEquals(ui.dp(12), tab.getPaddingLeft()); assertEquals(ui.dp(12), tab.getPaddingRight());
-            assertEquals(ui.dp(6), tab.getPaddingTop()); assertEquals(ui.dp(6), tab.getPaddingBottom());
+            int vertical = ui.dp(((String) tab.getTag()).startsWith(NativeFederation.PREFIX) ? 3 : 6);
+            assertEquals(vertical, tab.getPaddingTop()); assertEquals(vertical, tab.getPaddingBottom());
             assertTrue("The shorter tabs still fit their label", tab.getHeight() - tab.getCompoundPaddingTop()
                     - tab.getCompoundPaddingBottom() >= tab.getLayout().getHeight());
         }

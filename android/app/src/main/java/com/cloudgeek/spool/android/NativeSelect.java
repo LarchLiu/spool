@@ -41,6 +41,7 @@ final class NativeSelect extends LinearLayout {
         ui.fixedLineHeight(selected, 1.2f);
         NativeDomainPresentation.bindText(ui, selected, "text.ui");
         NativeDomainPresentation.bindPadding(ui, this, vertical, vertical);
+        NativeDomainPresentation.bindBackground(ui, this, () -> ui.states(ui.input, NativeDomainPresentation.corner(ui, 9), ui.line, ui.input, ui.input));
         selected.setSingleLine(true);
         selected.setEllipsize(android.text.TextUtils.TruncateAt.END);
         addView(selected, new LayoutParams(0, -2, 1));
@@ -109,6 +110,11 @@ final class NativeSelect extends LinearLayout {
             });
         }
         menu.showSelect(this, initial);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (menu != null) menu.dismiss();
+        super.onDetachedFromWindow();
     }
 
     @Override public void setEnabled(boolean enabled) {

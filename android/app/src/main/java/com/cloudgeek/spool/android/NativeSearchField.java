@@ -23,7 +23,10 @@ final class NativeSearchField extends NativeSurface {
         setPadding(border, border, borders - border, borders - border);
         setClipChildren(false); setClipToPadding(false);
         FrameLayout body = new FrameLayout(ui.context); addView(body, new LayoutParams(-1, -1));
-        input = ui.field(hint, false); ui.typography(input, 12, ui.text, 400);
+        input = ui.field(hint, false);
+        NativeDomainPresentation.bindText(ui, input, "text.input");
+        NativeDomainPresentation owner = NativeDomainPresentation.find(ui);
+        if (owner != null) owner.paint(this, next -> updateAppearance(new WebPalette(next.dark).elevated, NativeDomainPresentation.color(next, "border"), owner.corner(next, 8), new WebPalette(next.dark).shadow));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
         input.setContentDescription(hint); input.setBackground(null); input.setPadding(ui.dp(8), 0, ui.dp(8), 0);

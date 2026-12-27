@@ -29,6 +29,7 @@ final class NativeGroupPicker extends Dialog {
     final Set<String> selected = new LinkedHashSet<>();
     final String target;
     private final NativeUi ui;
+    private final NativeDomainPresentation chrome;
     private final Submit request;
     private final Consumer<JSONObject> done;
     private JSONArray available = new JSONArray();
@@ -36,32 +37,34 @@ final class NativeGroupPicker extends Dialog {
     private boolean busy, dismissed;
     final NativeModalFrame modal;
 
-    NativeGroupPicker(NativeUi ui, JSONObject group, Submit request, Consumer<JSONObject> done) {
-        super(ui.context); this.ui = ui; this.request = request; this.done = done;
-        target = group == null ? "" : group.optString("id"); limit = 32 - (group == null ? 1 : group.optJSONArray("members").length());
+    NativeGroupPicker(NativeUi parent, JSONObject group, Submit request, Consumer<JSONObject> done) {
+        super(parent.context);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        chrome = new NativeDomainPresentation(parent, getWindow().getDecorView());
+        NativeUi ui = chrome.ui; this.ui = ui; this.request = request; this.done = done;
+        target = group == null ? "" : group.optString("id"); limit = 32 - (group == null ? 1 : group.optJSONArray("members").length());
         int padding = ui.context.getResources().getDisplayMetrics().widthPixels <= ui.dp(400) ? 20 : 24;
-        content = ui.column(); content.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
-        heading = ui.row(); heading.setPadding(ui.dp(padding), ui.dp(20), ui.dp(padding), ui.dp(16));
-        TextView title = ui.bold(ui.t(group == null ? "New group chat" : "Invite people"), 16); ui.fixedLineHeight(title, 1.5f);
+        content = ui.column(); content.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1)); NativeDomainPresentation.find(ui).padding(content, 1, 1);
+        heading = ui.row(); heading.setPadding(ui.dp(padding), ui.dp(20), ui.dp(padding), ui.dp(16)); NativeDomainPresentation.find(ui).padding(heading, 20, 16);
+        TextView title = NativeDomainPresentation.find(ui).label(ui.t(group == null ? "New group chat" : "Invite people"), "text.heading.sm");
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1)); heading.addView(ui.icon("close", 18, ui.t("Close group chat"), this::dismiss)); content.addView(heading);
         heading.setFocusableInTouchMode(true);
-        body = ui.column(); body.setPadding(ui.dp(padding), 0, ui.dp(padding), ui.dp(20)); body.setClipChildren(false);
-        LinearLayout naming = ui.column(); naming.setClipChildren(false); naming.setClipToPadding(false); naming.setPadding(0, 0, 0, ui.dp(12));
-        TextView nameLabel = ui.text(ui.t("Group name"), 12, ui.text); ui.typography(nameLabel, 12, ui.text, 500); ui.fixedLineHeight(nameLabel, 1.5f); naming.addView(nameLabel); naming.addView(ui.space(8));
+        body = ui.column(); body.setPadding(ui.dp(padding), 0, ui.dp(padding), ui.dp(20)); NativeDomainPresentation.find(ui).padding(body, 0, 20); body.setClipChildren(false);
+        LinearLayout naming = ui.column(); naming.setClipChildren(false); naming.setClipToPadding(false); naming.setPadding(0, 0, 0, ui.dp(12)); chrome.padding(naming, 0, 12);
+        TextView nameLabel = NativeDomainPresentation.find(ui).label(ui.t("Group name"), "text.label"); naming.addView(nameLabel); naming.addView(NativeDomainPresentation.find(ui).gap(8));
         int inputSize = padding == 20 ? 16 : 14;
-        name = ui.field(ui.t("Group chat"), false); ui.typography(name, inputSize, ui.text, 400); ui.fixedLineHeight(name, 1.5f); name.setMinHeight(ui.dp(inputSize * 1.5f + 20)); name.setPadding(ui.dp(13), ui.dp(10), ui.dp(13), ui.dp(10)); name.setBackground(ui.shape(ui.input, 9, ui.line)); name.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(80)});
+        name = NativeDomainPresentation.find(ui).field(ui.t("Group chat"), false); name.setMinHeight(ui.dp(inputSize * 1.5f + 20)); name.setPadding(ui.dp(13), ui.dp(10), ui.dp(13), ui.dp(10)); NativeDomainPresentation.find(ui).padding(name, 10, 10); name.setBackground(ui.shape(ui.input, 9, ui.line)); NativeDomainPresentation.find(ui).paint(name, next -> name.setBackground(ui.shape(new WebPalette(next.dark).input, NativeDomainPresentation.find(ui).corner(next, 9), new WebPalette(next.dark).line))); name.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(80)});
         naming.addView(name); naming.setVisibility(group == null ? View.VISIBLE : View.GONE); body.addView(naming);
-        notice = ui.text(ui.t("Only selected members can see this group. No history is saved; the group closes when everyone disconnects."), 12, ui.muted); ui.fixedLineHeight(notice, 1.7f);
+        notice = NativeDomainPresentation.find(ui).label(ui.t("Only selected members can see this group. No history is saved; the group closes when everyone disconnects."), "text.secondary");
         LinearLayout.LayoutParams note = new LinearLayout.LayoutParams(-1, -2); note.bottomMargin = ui.dp(20); body.addView(notice, note);
-        LinearLayout members = ui.column(); TextView legend = ui.text(ui.t("Select online people"), 12, ui.text); ui.typography(legend, 12, ui.text, 500); ui.fixedLineHeight(legend, 1.5f); members.addView(legend); members.addView(ui.space(8)); memberRows = ui.column(); members.addView(memberRows);
+        LinearLayout members = ui.column(); TextView legend = NativeDomainPresentation.find(ui).label(ui.t("Select online people"), "text.label"); members.addView(legend); members.addView(NativeDomainPresentation.find(ui).gap(8)); memberRows = ui.column(); members.addView(memberRows);
         ScrollView memberScroll = new ScrollView(ui.context) { @Override protected void onMeasure(int width, int height) { super.onMeasure(width, MeasureSpec.makeMeasureSpec(ui.dp(280), MeasureSpec.AT_MOST)); } }; memberScroll.setVerticalScrollBarEnabled(false); memberScroll.addView(members); body.addView(memberScroll);
-        error = ui.text("", 12, ui.error); ui.fixedLineHeight(error, 1.6f); error.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11)); error.setBackground(ui.shape(ui.errorBg, 10, ui.errorBorder)); error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); error.setVisibility(View.GONE);
+        error = NativeDomainPresentation.find(ui).error(""); error.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11)); NativeDomainPresentation.find(ui).padding(error, 11, 11); error.setBackground(ui.shape(ui.errorBg, 10, ui.errorBorder)); NativeDomainPresentation.find(ui).paint(error, next -> error.setBackground(ui.shape(new WebPalette(next.dark).errorBg, NativeDomainPresentation.find(ui).corner(next, 10), new WebPalette(next.dark).errorBorder))); error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); error.setVisibility(View.GONE);
         LinearLayout.LayoutParams errorParams = new LinearLayout.LayoutParams(-1, -2); errorParams.topMargin = ui.dp(12); body.addView(error, errorParams);
         scroll = new ScrollView(ui.context); scroll.setVerticalScrollBarEnabled(false); scroll.addView(body); content.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
-        content.addView(ui.divider()); actions = ui.row(); actions.setPadding(ui.dp(padding), ui.dp(16), ui.dp(padding), ui.dp(16));
-        count = ui.text("", 12, ui.muted); count.setSingleLine(true); count.getPaint().setLinearText(true); count.getPaint().setSubpixelText(true); actions.addView(count); actions.addView(ui.space(0), new LinearLayout.LayoutParams(0, 0, 1));
-        submit = ui.button(ui.t(group == null ? "Create group" : "Invite people"), true, this::send); ui.typography(submit, 12, 0xffffffff, 500); ui.fixedLineHeight(submit, 20f / 12); submit.setSingleLine(true); submit.setMinWidth(ui.dp(112)); submit.setMinHeight(ui.dp(38)); submit.setPadding(ui.dp(18), ui.dp(9), ui.dp(18), ui.dp(9));
+        content.addView(ui.divider()); actions = ui.row(); actions.setPadding(ui.dp(padding), ui.dp(16), ui.dp(padding), ui.dp(16)); NativeDomainPresentation.find(ui).padding(actions, 16, 16);
+        count = NativeDomainPresentation.find(ui).meta(""); count.setSingleLine(true); count.getPaint().setLinearText(true); count.getPaint().setSubpixelText(true); actions.addView(count); actions.addView(NativeDomainPresentation.find(ui).gap(0), new LinearLayout.LayoutParams(0, 0, 1));
+        submit = NativeDomainPresentation.find(ui).button(ui.t(group == null ? "Create group" : "Invite people"), true, this::send); submit.setSingleLine(true); submit.setMinWidth(ui.dp(112)); submit.setMinHeight(ui.dp(38)); submit.setPadding(ui.dp(18), ui.dp(9), ui.dp(18), ui.dp(9)); NativeDomainPresentation.find(ui).padding(submit, 9, 9);
         submit.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams button = new LinearLayout.LayoutParams(-2, -2); button.setMarginStart(ui.dp(12)); actions.addView(submit, button); content.addView(actions);
         modal = new NativeModalFrame(ui, NativeModalFrame.Profile.GROUP, content, null); setContentView(modal);
@@ -77,22 +80,22 @@ final class NativeGroupPicker extends Dialog {
     private void rows() {
         memberRows.removeAllViews();
         if (available.length() == 0) {
-            LinearLayout empty = ui.column(); empty.setGravity(Gravity.CENTER); empty.setMinimumHeight(ui.dp(104)); empty.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
+            LinearLayout empty = ui.column(); empty.setGravity(Gravity.CENTER); empty.setMinimumHeight(ui.dp(104)); empty.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16)); NativeDomainPresentation.find(ui).padding(empty, 16, 16);
             android.graphics.drawable.GradientDrawable background = ui.shape(ui.input, 10, 0); background.setStroke(ui.dp(1), ui.line, ui.dp(3), ui.dp(3)); empty.setBackground(background);
-            android.widget.ImageView icon = ui.decorativeIcon("people", 24); icon.setColorFilter(ui.subtle); empty.addView(icon, new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24))); empty.addView(ui.space(10));
-            TextView label = ui.text(ui.t("No other people online."), 12, ui.muted); ui.fixedLineHeight(label, 1.6f); label.setGravity(Gravity.CENTER); empty.addView(label); memberRows.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+            android.widget.ImageView icon = ui.decorativeIcon("people", 24); icon.setColorFilter(ui.subtle); empty.addView(icon, new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24))); empty.addView(NativeDomainPresentation.find(ui).gap(10));
+            TextView label = NativeDomainPresentation.find(ui).label(ui.t("No other people online."), "text.secondary"); label.setGravity(Gravity.CENTER); empty.addView(label); memberRows.addView(empty, new LinearLayout.LayoutParams(-1, -2));
         }
         for (int i = 0; i < available.length(); i++) {
             JSONObject person = available.optJSONObject(i); String id = person.optString("id");
             int focusInset = ui.dp(NativeCheckbox.FOCUS_OUTSET);
-            LinearLayout row = ui.row(); row.setPaddingRelative(ui.dp(11) - focusInset, ui.dp(9), ui.dp(11), ui.dp(9)); row.setMinimumHeight(ui.dp(44));
+            LinearLayout row = ui.row(); row.setPaddingRelative(ui.dp(11) - focusInset, ui.dp(9), ui.dp(11), ui.dp(9)); chrome.padding(row, 9, 9); row.setMinimumHeight(ui.dp(44));
             NativeCheckbox check = new NativeCheckbox(ui); check.setChecked(selected.contains(id)); check.setEnabled(!busy && (selected.contains(id) || selected.size() < limit)); check.setContentDescription(NativeAvatars.name(person));
             row.addView(check, new LinearLayout.LayoutParams(-2, -2));
             int fill = selected.contains(id) ? androidx.core.graphics.ColorUtils.blendARGB(ui.elevated, ui.primary, .08f) : 0;
             int border = selected.contains(id) ? androidx.core.graphics.ColorUtils.setAlphaComponent(ui.primary, 64) : 0;
             row.setBackground(ui.states(fill, 9, border, ui.controlActive, fill)); row.setAlpha(check.isEnabled() ? 1 : .55f);
             LinearLayout.LayoutParams avatar = new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)); avatar.setMarginStart(ui.dp(10) - focusInset); row.addView(ui.avatar(person, 26), avatar);
-            LinearLayout.LayoutParams label = new LinearLayout.LayoutParams(0, -2, 1); label.setMarginStart(ui.dp(10)); row.addView(ui.text(NativeAvatars.name(person), 13, ui.text), label);
+            LinearLayout.LayoutParams label = new LinearLayout.LayoutParams(0, -2, 1); label.setMarginStart(ui.dp(10)); row.addView(NativeDomainPresentation.find(ui).label(NativeAvatars.name(person), "text.ui"), label);
             check.setOnCheckedChangeListener((view, checked) -> { if (checked) selected.add(id); else selected.remove(id); rows(); }); row.setOnClickListener(view -> { if (check.isEnabled()) check.toggle(); }); memberRows.addView(row);
         }
         controls();
@@ -112,5 +115,5 @@ final class NativeGroupPicker extends Dialog {
         });
     }
     @Override public void show() { ui.dismissMenus(); dismissed = false; super.show(); NativeModalFrame.shown(this, target.isEmpty() ? name : null); }
-    @Override public void dismiss() { dismissed = true; epoch++; super.dismiss(); }
+    @Override public void dismiss() { dismissed = true; epoch++; super.dismiss(); chrome.close(); }
 }

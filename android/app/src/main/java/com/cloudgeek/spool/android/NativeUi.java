@@ -22,11 +22,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** CSS-sized native primitives. Screens compose these instead of styling platform widgets. */
-final class NativeUi extends WebPalette {
+final class NativeUi {
     final Context context;
-    final boolean dark;
-    final boolean chinese;
-    final String locale;
+    boolean dark;
+    boolean chinese;
+    String locale;
+    // 数值仍只来自生成的 WebPalette；存活 UI 的槽位可更新，不重新创建业务对象。
+    int text, muted, subtle, line, green, primary, primaryHover, onPrimary, surface, sidebar, elevated, soft,
+            hover, controlHover, controlActive, selected, input, header, atmosphere, borderStrong, error,
+            errorBg, errorBorder, noticeBg, noticeText, notificationCompleted, notificationFailed,
+            notificationApproval, shadow, track, thumb;
+    NativeAppearanceRuntime appearanceRuntime;
+    private java.lang.ref.WeakReference<NativeUi> presentationParent;
     NativePopover activePopover;
     NativeChatPresentation chatPresentation;
     NativeDocumentPresentation documentPresentation;
@@ -49,17 +56,56 @@ final class NativeUi extends WebPalette {
     }
 
     NativeUi(Context context, boolean dark, String locale) {
-        super(dark);
         this.context = context;
         this.intelligentUI = new NativeIUIContext.Owner(context);
         this.dark = dark;
         this.locale = locale;
         this.chinese = locale.startsWith("zh");
+        palette(new WebPalette(dark)); NativeLocalPresentation.locale(context, locale, false);
     }
 
-    String label(String english, String simplifiedChinese) { return chinese ? simplifiedChinese : NativeText.translate(english, locale); }
+    /** 克隆界面来源而不是聊天/文档的度量与阅读区域，业务引用仍由原窗口拥有。 */
+    void inherit(NativeUi parent) {
+        NativeUi source = parent;
+        while (source.presentationParent != null) {
+            NativeUi next = source.presentationParent.get();
+            if (next == null) break;
+            source = next;
+        }
+        presentationParent = new java.lang.ref.WeakReference<>(source);
+        appearanceRuntime = parent.appearanceRuntime != null ? parent.appearanceRuntime
+                : parent.documentPresentation != null ? parent.documentPresentation.appearance
+                : parent.chatPresentation == null ? null : parent.chatPresentation.appearanceRuntime();
+        avatars = parent.avatars; syntax = parent.syntax; codeWorker = parent.codeWorker; cjkFonts = parent.cjkFonts;
+        toolDetails = parent.toolDetails; people = parent.people; beforeDisclosure = parent.beforeDisclosure;
+    }
 
-    String t(String key, Object... values) { return NativeText.translate(key, locale, values); }
+    String presentationLocale() {
+        NativeUi parent = presentationParent == null ? null : presentationParent.get();
+        return parent == null ? locale : parent.presentationLocale();
+    }
+
+    void refreshPresentation(boolean dark, String locale) {
+        if (this.dark == dark && this.locale.equals(locale)) return;
+        this.dark = dark; this.locale = locale; chinese = locale.startsWith("zh");
+        palette(new WebPalette(dark)); NativeLocalPresentation.locale(context, locale, true); NativeLocalPresentation.refresh(this);
+    }
+
+    private void palette(WebPalette next) {
+        text = next.text; muted = next.muted; subtle = next.subtle; line = next.line; green = next.green;
+        primary = next.primary; primaryHover = next.primaryHover; onPrimary = next.onPrimary;
+        surface = next.surface; sidebar = next.sidebar; elevated = next.elevated; soft = next.soft;
+        hover = next.hover; controlHover = next.controlHover; controlActive = next.controlActive;
+        selected = next.selected; input = next.input; header = next.header; atmosphere = next.atmosphere;
+        borderStrong = next.borderStrong; error = next.error; errorBg = next.errorBg; errorBorder = next.errorBorder;
+        noticeBg = next.noticeBg; noticeText = next.noticeText; notificationCompleted = next.notificationCompleted;
+        notificationFailed = next.notificationFailed; notificationApproval = next.notificationApproval;
+        shadow = next.shadow; track = next.track; thumb = next.thumb;
+    }
+
+    String label(String english, String simplifiedChinese) { return NativeLocalPresentation.text(this, english, simplifiedChinese); }
+
+    String t(String key, Object... values) { return NativeLocalPresentation.text(this, key, values); }
 
     void dismissMenus() {
         if (activePopover != null) activePopover.dismiss();
@@ -103,7 +149,7 @@ final class NativeUi extends WebPalette {
     LinearLayout column() {
         LinearLayout view = new LinearLayout(context);
         view.setOrientation(LinearLayout.VERTICAL);
-        return view;
+        return NativeLocalPresentation.observe(this, view);
     }
 
     NativeAttachmentDrop.Page workspace() {
@@ -111,13 +157,13 @@ final class NativeUi extends WebPalette {
         view.setBackground(workspaceBackground());
         // CSS box shadows overflow their border box without reserving layout space.
         view.setClipChildren(false);
-        return view;
+        return NativeLocalPresentation.observe(this, view);
     }
 
     LinearLayout row() {
         LinearLayout view = new LinearLayout(context);
         view.setGravity(Gravity.CENTER_VERTICAL);
-        return view;
+        return NativeLocalPresentation.observe(this, view);
     }
 
     LinearLayout padded(int horizontal, int vertical) {
@@ -131,6 +177,7 @@ final class NativeUi extends WebPalette {
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radius));
         if (border != 0) drawable.setStroke(dp(1), border);
+        NativeLocalPresentation.fill(this, drawable, color, border);
         return drawable;
     }
 
@@ -166,7 +213,11 @@ final class NativeUi extends WebPalette {
     void typography(TextView view, float size, int color, int weight) {
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
         view.setTextColor(color);
-        view.setTextLocale(java.util.Locale.forLanguageTag(locale));
+        NativeLocalPresentation.observe(this, view); NativeLocalPresentation.ink(this, view, color);
+        java.util.Locale textLocale = java.util.Locale.forLanguageTag(locale);
+        // API 26 的同值 locale setter 仍请求布局；保留单语言契约，只提交真实变化。
+        if (view.getTextLocales().size() != 1 || !textLocale.equals(view.getTextLocale()))
+            view.setTextLocale(textLocale);
         view.setIncludeFontPadding(false);
         view.setLetterSpacing(0);
         view.setFontFeatureSettings("kern");
@@ -186,20 +237,21 @@ final class NativeUi extends WebPalette {
         }
     }
 
-    /** 显式角色绑定；正式聊天仅接入首批已审定的控件。 */
+    /** 显式角色绑定；聊天、文档和窗口各自提供可用宽度与局部运行时。 */
     void applyTypography(TextView view, String role, NativeTypographyRuntime runtime, int availableWidthPx) {
         int editorWidth = chatPresentation == null ? availableWidthPx : chatPresentation.viewportWidth();
         NativeTypography.TextStyle style = NativeTypography.resolve(role, runtime.textSize(),
                 editorWidth <= dp(NativeTypography.NARROW_EDITOR_MAX_WIDTH), null);
         String features = view.getFontFeatureSettings();
-        typography(view, style.fontSizeSp, chatPresentation == null ? NativeTypography.color(this, style.colorRole)
+        typography(view, style.fontSizeSp, chatPresentation == null ? NativeTypography.color(new WebPalette(dark), style.colorRole)
                 : chatPresentation.color(style.colorName), style.fontWeight);
         if (features != null && features.contains("tnum")) view.setFontFeatureSettings(features);
         if (style.fontFamily.equals("monospace")) view.setTypeface(android.graphics.Typeface.create("monospace", android.graphics.Typeface.NORMAL));
         view.setLetterSpacing(style.letterSpacingEm);
         if (view instanceof NativeAutosizeInput) ((NativeAutosizeInput) view).bindTypographyLineHeight(style.lineHeight);
         else lineHeight(view, style.lineHeight);
-        view.requestLayout(); view.invalidate();
+        // 字度量 setter 自行触发布局；Spinner 回收行重复附着时不能无条件再排一次。
+        view.invalidate();
     }
 
     boolean chatText(TextView view, String role, boolean readingRow) {
@@ -374,8 +426,30 @@ final class NativeUi extends WebPalette {
         NativeCjkFallback fallback;
         String locale = "";
         int fontWeight = 400;
+        private boolean centerLabelInk;
+        private final android.graphics.Rect labelInk = new android.graphics.Rect();
         ActionButton(Context context) { super(context); }
+        /** 仅纯文字单行选项卡选择光学居中，保留行框、测量、背景与图标几何。 */
+        void opticalLabelCenter() { centerLabelInk = true; invalidate(); }
+        @Override protected void onDraw(Canvas canvas) {
+            if (!centerLabelInk || length() == 0 || getLayout() == null || getLayout().getLineCount() != 1) {
+                super.onDraw(canvas); return;
+            }
+            for (Drawable icon : getCompoundDrawablesRelative()) if (icon != null) { super.onDraw(canvas); return; }
+            CharSequence source = getText();
+            if (source instanceof android.text.Spanned && ((android.text.Spanned) source).getSpans(0, source.length(),
+                    android.text.style.ReplacementSpan.class).length > 0) { super.onDraw(canvas); return; }
+            String displayed = getLayout().getText().toString();
+            getPaint().getTextBounds(displayed, 0, displayed.length(), labelInk);
+            if (labelInk.isEmpty()) { super.onDraw(canvas); return; }
+            float offset = getHeight() / 2f - getBaseline() - labelInk.exactCenterY();
+            int save = canvas.save();
+            try { canvas.translate(0, offset); super.onDraw(canvas); }
+            finally { canvas.restoreToCount(save); }
+        }
         @Override public void setText(CharSequence value, BufferType type) {
+            value = NativeLocalPresentation.normalize(value);
+            NativeLocalPresentation.text(this, value);
             // Before API 28, explicit fallback runs supply the metrics needed to
             // center CJK labels; newer TextView versions measure fallback fonts.
             if (Build.VERSION.SDK_INT < 28 && fallback != null)
@@ -411,6 +485,7 @@ final class NativeUi extends WebPalette {
     Button quietButton(String title, Runnable click) {
         Button view = button(title, false, click);
         view.setTextColor(muted);
+        NativeLocalPresentation.ink(this, view, muted);
         view.setBackground(states(0x00000000, 9, 0, controlActive, 0x00000000));
         return view;
     }
@@ -433,7 +508,8 @@ final class NativeUi extends WebPalette {
                 ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_CAP_SENTENCES));
         typography(view, 16, text, 400);
         view.setHintTextColor(muted);
-        view.setHint(hint);
+        view.setHint(NativeLocalPresentation.normalize(hint));
+        NativeLocalPresentation.hint(view, view.getHint());
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setPadding(dp(13), dp(12), dp(13), dp(12));
         view.setBackground(states(input, 9, borderStrong, input, input));
@@ -468,6 +544,13 @@ final class NativeUi extends WebPalette {
             this.send = send;
             setScaleType(ScaleType.CENTER);
             setKind(kind);
+            NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+            if (domain != null) domain.paint(this, this::presentationMotion);
+            else if (ui.documentPresentation != null) ui.documentPresentation.paint(this, this::presentationMotion);
+            else if (ui.chatPresentation != null) ui.chatPresentation.paint(this, this::presentationMotion);
+        }
+        private void presentationMotion(NativeAppearanceSnapshot snapshot) {
+            reduceMotion = snapshot.reduceMotion; updateSpin();
         }
         void setKind(String kind) {
             setKind(kind, size);
@@ -477,7 +560,8 @@ final class NativeUi extends WebPalette {
             this.kind = kind;
             this.size = size;
             int glyphSize = send ? kind.equals("stop") ? 14 : kind.equals("spinner") ? 18 : 20 : size;
-            setImageDrawable(NativeIcons.drawable(ui.context, kind, send ? 0xffffffff : ui.muted, ui.dp(glyphSize)));
+            setImageDrawable(NativeIcons.drawable(ui.context, kind, send ? ui.onPrimary : ui.muted, ui.dp(glyphSize)));
+            NativeLocalPresentation.imageInk(ui, this, send ? "onPrimary" : "muted");
             // CENTER uses intrinsic size; FIT_CENTER respects the requested CSS glyph size.
             setScaleType(ScaleType.FIT_CENTER);
             int pad = ui.dp((32 - glyphSize) / 2f);
@@ -521,27 +605,28 @@ final class NativeUi extends WebPalette {
 
     IconButton icon(String kind, int size, String label, Runnable click) {
         IconButton view = new IconButton(this, kind, size, false);
-        view.setContentDescription(label);
+        view.setContentDescription(NativeLocalPresentation.normalize(label));
         view.setFocusable(true);
         view.setDefaultFocusHighlightEnabled(false);
         view.setBackground(states(0x00000000, 50, 0, controlActive, 0x00000000));
         view.setOnClickListener(v -> click.run());
         view.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
-        return view;
+        return NativeLocalPresentation.observe(this, view);
     }
 
     IconButton sendButton(String label, Runnable click) {
         IconButton view = new IconButton(this, "send", 20, true);
-        view.setContentDescription(label);
+        view.setContentDescription(NativeLocalPresentation.normalize(label));
         view.setFocusable(true);
         view.setOnClickListener(v -> click.run());
         view.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
-        return view;
+        return NativeLocalPresentation.observe(this, view);
     }
 
     ImageView decorativeIcon(String kind, int size) {
         ImageView view = new ImageView(context);
         view.setImageDrawable(NativeIcons.drawable(context, kind, muted, dp(size)));
+        NativeLocalPresentation.imageInk(this, view, "muted");
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         view.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
         return view;
@@ -561,6 +646,7 @@ final class NativeUi extends WebPalette {
         view.setMinimumHeight(dp(50));
         view.addView(icon("back", 18, label("Back", "返回"), back));
         TextView label = bold(title, 12);
+        if (!chatText(label, "text.heading.sm", false)) NativeDomainPresentation.bindText(this, label, "text.heading.sm");
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
         params.setMarginStart(dp(10));
         view.addView(label, params);
@@ -579,6 +665,8 @@ final class NativeUi extends WebPalette {
         final NativeMeetingPulse meetingPulse;
         final IconButton filesButton, newChatButton;
         private Object peopleSignature;
+        private int peopleCount, unreadCount;
+        private boolean optionsVisible;
         Header(String titleText, String subtitleText, Runnable menu, Runnable people, Runnable files) {
             super(context);
             setGravity(Gravity.CENTER_VERTICAL);
@@ -642,7 +730,8 @@ final class NativeUi extends WebPalette {
             online.setBackground(states(0x00000000, 9, 0, controlActive, 0x00000000));
             online.setOnClickListener(v -> people.run());
             bindPeople(java.util.Collections.emptyList());
-            addView(online, new LinearLayout.LayoutParams(-2, dp(32)));
+            online.setMinimumHeight(dp(32));
+            addView(online, new LinearLayout.LayoutParams(-2, -2));
             LinearLayout.LayoutParams file = new LinearLayout.LayoutParams(dp(32), dp(32));
             file.setMarginStart(dp(8));
             filesButton = icon("files", 18, label("Open file sidebar", "打开文件侧边栏"), files);
@@ -655,6 +744,9 @@ final class NativeUi extends WebPalette {
                 chatIcon(filesButton, 50, false); chatIcon(newChatButton, 50, false);
                 chatIcon((IconButton) getChildAt(0), 50, false);
                 chatPresentation.paint(this, snapshot -> {
+                    titleAction.setContentDescription(optionsVisible ? t("Chat options") + ": " + title.getText() : null);
+                    online.setContentDescription(t("{count} online", "count", peopleCount)
+                            + (unreadCount > 0 ? ", " + t("{count} unread messages", "count", unreadCount) : ""));
                     if (snapshot.paletteChanged) {
                         setBackgroundColor(chatColor("header", header));
                         titleChevron.setImageTintList(ColorStateList.valueOf(chatColor("muted", muted)));
@@ -663,12 +755,13 @@ final class NativeUi extends WebPalette {
                         titleAction.setBackground(states(0, chatPresentation.corner(6), 0, chatColor("controlActive", controlActive), 0));
                         online.setBackground(states(0, chatPresentation.corner(9), 0, chatColor("controlActive", controlActive), 0));
                     }
-                    if (snapshot.layoutChanged) setPadding(chatSpacing(16), 0, chatSpacing(16), 0);
+                    if (snapshot.layoutChanged) setPadding(dp(16), 0, dp(16), 0);
                 });
             }
         }
 
         void chatOptions(boolean visible, boolean enabled, Runnable open) {
+            optionsVisible = visible;
             titleChevron.setVisibility(visible ? View.VISIBLE : View.GONE);
             titleAction.setEnabled(enabled);
             titleAction.setFocusable(visible);
@@ -692,6 +785,7 @@ final class NativeUi extends WebPalette {
         }
 
         void bindPeople(java.util.List<org.json.JSONObject> people, int unread) {
+            peopleCount = people.size(); unreadCount = unread;
             org.json.JSONArray identity = new org.json.JSONArray().put(unread);
             // Presence state/device counts can change on visibility updates;
             // keep the avatar Views when their rendered identities are unchanged.
@@ -706,7 +800,10 @@ final class NativeUi extends WebPalette {
             if (unread > 0) {
                 TextView badge = text(NativePeopleModel.badge(unread), 10, 0xffffffff);
                 typography(badge, 10, 0xffffffff, 600); badge.setGravity(Gravity.CENTER); badge.setMinWidth(dp(18)); badge.setPadding(dp(5), 0, dp(5), 0); badge.setBackground(shape(primary, 10, 0));
-                LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-2, dp(18)); position.setMarginStart(dp(8)); online.addView(badge, position);
+                badge.setMinimumHeight(dp(18));
+                if (chatText(badge, "text.meta", false)) chatPresentation.textColor(badge, "onPrimary");
+                else NativeDomainPresentation.bindText(NativeUi.this, badge, "text.meta");
+                LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-2, -2); position.setMarginStart(dp(8)); online.addView(badge, position);
             }
             online.setContentDescription(t("{count} online", "count", people.size()) + (unread > 0 ? ", " + t("{count} unread messages", "count", unread) : ""));
         }
@@ -741,6 +838,7 @@ final class NativeUi extends WebPalette {
         private boolean inkReady;
         ChoiceButton(boolean permission, Runnable click) {
             super(context);
+            NativeLocalPresentation.observe(NativeUi.this, this);
             this.permission = permission;
             setGravity(Gravity.CENTER_VERTICAL);
             setPadding(dp(10), 0, dp(10), 0);
@@ -788,6 +886,17 @@ final class NativeUi extends WebPalette {
                 setBackground(background); inkReady = false; updateInk();
             });
         }
+        void bindDomainRole(NativeDomainPresentation presentation) {
+            if (typographyBound) return;
+            typographyBound = true;
+            presentation.text(label, "text.ui");
+            presentation.paint(this, snapshot -> {
+                WebPalette palette = new WebPalette(snapshot.dark);
+                setBackground(states(permission ? 0 : palette.soft, 99, 0, palette.controlActive,
+                        permission ? 0 : palette.soft, palette.controlHover));
+                inkReady = false; updateInk();
+            });
+        }
         void bind(String text, String kind, String description) {
             if (!TextUtils.equals(label.getText(), text)) label.setText(text);
             this.kind = kind;
@@ -808,12 +917,16 @@ final class NativeUi extends WebPalette {
             chevron.setLayoutParams(arrow);
             forceLayout();
         }
+        private int choiceColor(String role, int fallback) {
+            NativeDomainPresentation presentation = NativeDomainPresentation.find(NativeUi.this);
+            return presentation == null ? chatColor(role, fallback) : NativeDomainPresentation.color(presentation.snapshot(), role);
+        }
         private void updateInk() {
             if (label == null || symbol == null || chevron == null) return;
-            int color = danger ? typographyBound ? chatColor("primary", primary) : primary
+            int color = danger ? typographyBound ? choiceColor("primary", primary) : primary
                     : isEnabled() && (isPressed() || isHovered() || !permission && isActivated())
-                    ? typographyBound ? chatColor("text", NativeUi.this.text) : NativeUi.this.text
-                    : typographyBound ? chatColor("muted", muted) : muted;
+                    ? typographyBound ? choiceColor("text", NativeUi.this.text) : NativeUi.this.text
+                    : typographyBound ? choiceColor("muted", muted) : muted;
             if (inkReady && inkColor == color && java.util.Objects.equals(inkKind, kind)) return;
             inkReady = true; inkColor = color; inkKind = kind;
             label.setInkColor(color);
@@ -914,6 +1027,28 @@ final class NativeUi extends WebPalette {
                                 chatPresentation.corner(19), chatColor("shadow", shadow));
                     if (snapshot.layoutChanged) requestLayout();
                 });
+            } else {
+                NativeDomainPresentation presentation = NativeDomainPresentation.find(NativeUi.this);
+                if (presentation != null) {
+                    presentation.text(input, "text.input");
+                    presentation.paint(input, snapshot -> input.setHintTextColor(NativeDomainPresentation.color(snapshot, "muted")));
+                    permission.bindDomainRole(presentation); model.bindDomainRole(presentation);
+                    NativeDomainPresentation.bindIcon(NativeUi.this, add);
+                    if (voice != null) NativeDomainPresentation.bindIcon(NativeUi.this, voice);
+                    presentation.paint(send, snapshot -> {
+                        WebPalette palette = new WebPalette(snapshot.dark);
+                        send.setImageTintList(ColorStateList.valueOf(palette.onPrimary));
+                        send.setBackground(states(palette.primary, 50, 0, palette.primaryHover,
+                                NativeDomainPresentation.color(snapshot, "border"), palette.primaryHover));
+                    });
+                    bottom.getLayoutParams().height = -2;
+                    presentation.paint(this, snapshot -> {
+                        WebPalette palette = new WebPalette(snapshot.dark);
+                        box.updateAppearance(palette.elevated, NativeDomainPresentation.color(snapshot, "border"),
+                                presentation.corner(snapshot, 19), palette.shadow);
+                        requestLayout();
+                    });
+                }
             }
         }
 
@@ -992,15 +1127,18 @@ final class NativeUi extends WebPalette {
             int viewport = floatingViewportWidth > 0 ? floatingViewportWidth : width;
             boolean floating = floatingViewportWidth > 0, phone = viewport <= dp(600);
             int horizontal = floating ? dp(14) : phone ? dp(12) : Math.max(Math.round(width * .04f), dp(26));
-            setPadding(horizontal, floating ? dp(10) : 0, horizontal, dp(floating || phone ? 10 : 12));
-            if (chatPresentation != null || phoneLayout == null || phoneLayout != phone) {
+            NativeDomainPresentation presentation = NativeDomainPresentation.find(NativeUi.this);
+            setPadding(horizontal, floating ? presentation == null ? chatSpacing(10) : NativeDomainPresentation.spacing(NativeUi.this, 10) : 0,
+                    horizontal, presentation == null ? chatSpacing(floating || phone ? 10 : 12) : NativeDomainPresentation.spacing(NativeUi.this, floating || phone ? 10 : 12));
+            if (chatPresentation != null || presentation != null || phoneLayout == null || phoneLayout != phone) {
                 phoneLayout = phone;
                 if (!input.typographyBound) {
                     input.setTextSize(TypedValue.COMPLEX_UNIT_SP, phone ? 16 : 14);
                     lineHeight(input, 1.6f);
                 }
-                input.setPadding(chatSpacing(phone ? 15 : 19), chatSpacing(phone ? 14 : 17),
-                        chatSpacing(phone ? 15 : 19), chatSpacing(8));
+                input.setPadding(dp(phone ? 15 : 19), presentation == null ? chatSpacing(phone ? 14 : 17)
+                                : NativeDomainPresentation.spacing(NativeUi.this, phone ? 14 : 17),
+                        dp(phone ? 15 : 19), presentation == null ? chatSpacing(8) : NativeDomainPresentation.spacing(NativeUi.this, 8));
             }
             LinearLayout.LayoutParams boxParams = (LinearLayout.LayoutParams) box.getLayoutParams();
             boxParams.width = Math.min(dp(900), Math.max(0, width - horizontal * 2));

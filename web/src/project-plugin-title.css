@@ -9,9 +9,12 @@
 }
 .project-plugin-feature {
   flex: none;
-  font-size: 16px;
-  font-weight: 650;
+  font-weight: var(--text-label-font-weight);
   white-space: nowrap;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .project-plugin-name {
   min-width: 0;
@@ -30,7 +33,10 @@
     padding-inline-start: 0;
     border-inline-start: 0;
     color: var(--text);
-    font-size: 14px;
-    font-weight: 650;
+    font-weight: var(--text-label-font-weight);
+    font-family: var(--text-label-font-family);
+    font-size: var(--text-label-font-size);
+    line-height: var(--text-label-line-height);
+    letter-spacing: var(--text-label-letter-spacing);
   }
 }

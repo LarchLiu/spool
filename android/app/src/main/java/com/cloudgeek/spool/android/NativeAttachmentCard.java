@@ -13,6 +13,7 @@ import android.widget.TextView;
 
 /** Native AttachmentCards tile; media identity determines image layout even while loading/failing. */
 final class NativeAttachmentCard extends FrameLayout {
+    private final NativeDomainPresentation chrome;
     ImageView image;
     View open;
     final NativeUi.IconButton remove;
@@ -26,21 +27,24 @@ final class NativeAttachmentCard extends FrameLayout {
     private boolean initialized;
     private Boolean codeFile;
 
-    NativeAttachmentCard(NativeUi ui, String name, String mediaType, String excerpt, Bitmap bitmap, Runnable preview, Runnable removeFile) {
-        super(ui.context);
+    NativeAttachmentCard(NativeUi parent, String name, String mediaType, String excerpt, Bitmap bitmap, Runnable preview, Runnable removeFile) {
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui;
         this.ui = ui;
         setBackground(ui.shape(ui.soft, 9, ui.borderStrong));
+        chrome.paint(this, next -> setBackground(ui.shape(new WebPalette(next.dark).soft, chrome.corner(next, 9), NativeDomainPresentation.color(next, "border"))));
         setClipToOutline(true);
-        setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
+        setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1)); NativeDomainPresentation.find(ui).padding(this, 1, 1);
         bind(name, mediaType, excerpt, preview);
         if (image != null) image.setImageBitmap(bitmap);
         addView(body, new LayoutParams(-1, -1));
         if (removeFile == null) remove = null;
         else {
             remove = ui.icon("close", 12, ui.t("Remove {name}", "name", name), removeFile);
-            remove.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
+            remove.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3)); NativeDomainPresentation.find(ui).padding(remove, 3, 3);
             remove.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
-            remove.setBackground(ui.states(ui.elevated, 99, ui.borderStrong, ui.hover, ui.elevated));
+            remove.setBackground(ui.states(ui.elevated, 99, ui.borderStrong, ui.hover, ui.elevated)); NativeDomainPresentation.find(ui).paint(remove, next -> remove.setBackground(ui.states(new WebPalette(next.dark).elevated, NativeDomainPresentation.find(ui).corner(next, 99), new WebPalette(next.dark).borderStrong, new WebPalette(next.dark).hover, new WebPalette(next.dark).elevated)));
             remove.setElevation(ui.dp(2));
             LayoutParams close = new LayoutParams(ui.dp(20), ui.dp(20), Gravity.TOP | Gravity.END);
             close.topMargin = ui.dp(4);
@@ -54,7 +58,7 @@ final class NativeAttachmentCard extends FrameLayout {
             final android.graphics.Path clip = new android.graphics.Path();
             @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
                 clip.reset();
-                clip.addRoundRect(0, 0, getWidth(), getHeight(), ui.dp(9), ui.dp(9), android.graphics.Path.Direction.CW);
+                clip.addRoundRect(0, 0, getWidth(), getHeight(), ui.dp(chrome.corner(chrome.snapshot(), 9)), ui.dp(chrome.corner(chrome.snapshot(), 9)), android.graphics.Path.Direction.CW);
                 int checkpoint = canvas.save();
                 canvas.clipPath(clip);
                 super.dispatchDraw(canvas);
@@ -85,12 +89,12 @@ final class NativeAttachmentCard extends FrameLayout {
             excerptText = null; fileIcon = null;
             body.addView(placeholder, new LinearLayout.LayoutParams(-1, 0, 1));
             LinearLayout label = ui.row();
-            label.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
+            label.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6)); NativeDomainPresentation.find(ui).padding(label, 6, 6);
             symbol = ui.decorativeIcon("file-text", 14);
             codeFile = false;
             symbol.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
             label.addView(symbol, new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)));
-            filename = ui.text("", 10, ui.text);
+            filename = NativeDomainPresentation.find(ui).label("", "text.ui");
             filename.setSingleLine(true);
             filename.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams title = new LinearLayout.LayoutParams(0, -2, 1);
@@ -136,10 +140,10 @@ final class NativeAttachmentCard extends FrameLayout {
             } else {
                 if (excerptText == null) {
                     placeholder.removeAllViews(); fileIcon = null;
-                    excerptText = ui.text("", 7, ui.text);
+                    excerptText = NativeDomainPresentation.find(ui).label("", "text.code");
                     excerptText.setTypeface(Typeface.MONOSPACE);
-                    ui.fixedLineHeight(excerptText, 1.3f); excerptText.setGravity(Gravity.TOP);
-                    excerptText.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
+                     excerptText.setGravity(Gravity.TOP);
+                    excerptText.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8)); NativeDomainPresentation.find(ui).padding(excerptText, 8, 8);
                     excerptText.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
                     placeholder.addView(excerptText, new LayoutParams(-1, -1));
                 }

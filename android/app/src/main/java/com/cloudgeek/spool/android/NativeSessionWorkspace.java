@@ -13,9 +13,10 @@ final class NativeSessionWorkspace {
     private final NativeNavigationPresentation presentation;
     private String signature;
 
-    NativeSessionWorkspace(NativeUi ui) {
+    NativeSessionWorkspace(NativeUi parent) {
+        popover = NativePopover.workspace(parent);
+        NativeUi ui = popover.ui;
         this.ui = ui; presentation = new NativeNavigationPresentation(ui);
-        popover = NativePopover.workspace(ui);
         popover.content.setPadding(ui.dp(15), ui.dp(13), ui.dp(15), ui.dp(13));
         presentation.padding(popover.content, 13, 13);
         popover.content.setContentDescription(ui.t("Session directory"));

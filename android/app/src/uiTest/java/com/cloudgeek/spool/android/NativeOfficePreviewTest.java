@@ -61,8 +61,8 @@ public class NativeOfficePreviewTest {
             assertEquals("第 1–50 行",excel.range.getText().toString());assertFalse(excel.previous.isEnabled());assertTrue(excel.next.isEnabled());
             assertTrue(text(excel,"$2.50").isTextSelectable());assertNotNull(text(excel,"=SUM(A2:B2)"));snapshot(excel,"office-excel-"+(dark?"dark":"light"));
             excel.next.performClick();settle(excel,390);assertEquals("第 51–100 行",excel.range.getText().toString());assertNotNull(text(excel,"51"));assertTrue(excel.previous.isEnabled());
-            excel.sheets.performClick();settle(excel,390);((View)text(ui.activePopover.content,"Summary").getParent()).performClick();settle(excel,390);assertNotNull(text(excel,"Summary worksheet"));assertFalse(excel.next.isEnabled());
-            excel.sheets.performClick();settle(excel,390);((View)text(ui.activePopover.content,"Empty").getParent()).performClick();settle(excel,390);assertNotNull(text(excel,ui.t("This worksheet is empty.")));
+            excel.sheets.performClick();settle(excel,390);((View)text(excel.presentation.ui.activePopover.content,"Summary").getParent()).performClick();settle(excel,390);assertNotNull(text(excel,"Summary worksheet"));assertFalse(excel.next.isEnabled());
+            excel.sheets.performClick();settle(excel,390);((View)text(excel.presentation.ui.activePopover.content,"Empty").getParent()).performClick();settle(excel,390);assertNotNull(text(excel,ui.t("This worksheet is empty.")));
             excel.close();assertTrue(excel.closed());assertEquals(0,excel.scroll.getChildCount());
             assertTrue(requests.stream().allMatch(path->path.startsWith("/api/chats/chat/file?")&&path.contains("office=1")));
         }

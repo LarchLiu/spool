@@ -57,6 +57,7 @@ import { wikiQuestionMessages, wikiQuestionText } from "./question-messages";
 import { DeliveryStatus } from "../message-delivery";
 import { getIntelligentUIRuntimeHost } from "../intelligent-ui/runtime-host";
 import { APIError } from "../api";
+import { cancelTypographyScroll, protectTypographyScroll } from "../typography-layout";
 
 type Props = {
   host: WikiHost;
@@ -150,6 +151,11 @@ function WikiQuestionWindowContent({
     mutation = useRef(0),
     sending = useRef(false),
     stick = useRef(true);
+  useEffect(() => {
+    const scroller = log.current;
+    if (!open || !scroller) return;
+    return protectTypographyScroll(scroller, () => stick.current, () => dialog.current?.open === true);
+  }, [open, chatID]);
   useEffect(() => {
     active.current = true;
     return () => {
@@ -594,6 +600,7 @@ function WikiQuestionWindowContent({
           aria-label={t("New conversation")}
           disabled={busy || running}
           onClick={() => {
+            if (log.current) cancelTypographyScroll(log.current);
             mutation.current++;
             draftEpoch.current++;
             olderRequest.current?.abort();
@@ -692,6 +699,7 @@ function WikiQuestionWindowContent({
             <article
               className={"wiki-question-message " + message.role}
               key={message.id}
+              data-anchor-id={`message:${message.id}`}
             >
               <small>{message.role === "user" ? t("You") : "Wiki"}</small>
               {!!message.files.length && (

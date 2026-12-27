@@ -27,10 +27,21 @@ public class NativeArchivedChatsDialogTest {
         final ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup();
         final List<Consumer<JSONArray>> reads = new ArrayList<>();
         final List<Consumer<Exception>> failures = new ArrayList<>(), restores = new ArrayList<>();
-        final NativeArchivedChatsDialog dialog = new NativeArchivedChatsDialog(new NativeUi(activity.get(), false, "en"), "Project", new NativeArchivedChatsDialog.Actions() {
-            public void read(Consumer<JSONArray> done, Consumer<Exception> failed) { reads.add(done); failures.add(failed); }
-            public void restore(JSONObject chat, Consumer<Exception> done) { restores.add(done); }
-        });
+        final NativeUi ui = new NativeUi(activity.get(), false, "en");
+        final NativeAppearanceRuntime appearance = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+        final NativeArchivedChatsDialog dialog;
+        Harness() {
+            ui.appearanceRuntime = appearance;
+            dialog = new NativeArchivedChatsDialog(ui, "Project", new NativeArchivedChatsDialog.Actions() {
+                public void read(Consumer<JSONArray> done, Consumer<Exception> failed) { reads.add(done); failures.add(failed); }
+                public void restore(JSONObject chat, Consumer<Exception> done) { restores.add(done); }
+            });
+        }
+        void appearance(String theme, String size) {
+            appearance.refresh(theme, new NativeTypographyPreferences.Snapshot(size, 0), NativeCodePresentation.defaults(ui).preferences,
+                    NativeAppearanceSystem.Signals.defaults(), ui.context.getResources().getConfiguration(), ui.context.getResources().getDisplayMetrics(),
+                    ui.context.getResources().getDisplayMetrics().widthPixels, ui.locale);
+        }
         void load() { ReflectionHelpers.callInstanceMethod(dialog, "load"); }
         @Override public void close() { dialog.dismiss(); activity.close(); }
     }
@@ -74,11 +85,41 @@ public class NativeArchivedChatsDialogTest {
     }
     @Test public void repeatedShowAndDismissIsolateReadsFromPreviousDisplay() throws Exception {
         try (Harness h = new Harness()) {
+            h.appearance("light", "normal");
             h.dialog.show(); h.dialog.show(); assertEquals(2, h.reads.size());
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertTrue(h.dialog.getWindow().getDecorView().isAttachedToWindow()); assertTrue(h.dialog.body.isAttachedToWindow());
+            NativeDomainPresentation presentation = h.dialog.presentation;
+            assertNotSame(h.ui, h.dialog.ui); assertSame(presentation, NativeDomainPresentation.find(h.dialog.ui));
+            assertEquals(1, ((List<?>) ReflectionHelpers.getField(h.appearance, "listeners")).size());
+            TextView retry = (TextView) h.dialog.actions.getChildAt(0);
+            float previousSize = retry.getTextSize();
             h.reads.get(0).accept(new JSONArray().put(chat("first"))); assertTrue(labeled(h.dialog.body, "Restore chat: first").isEmpty());
-            h.dialog.dismiss(); h.reads.get(1).accept(new JSONArray().put(chat("closed"))); h.failures.get(1).accept(new IOException("closed failure"));
+            h.dialog.dismiss();
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertFalse(h.dialog.getWindow().getDecorView().isAttachedToWindow()); assertFalse(h.dialog.body.isAttachedToWindow());
+            h.reads.get(1).accept(new JSONArray().put(chat("closed"))); h.failures.get(1).accept(new IOException("closed failure"));
             assertEquals(0, h.dialog.body.getChildCount()); assertEquals(View.GONE, h.dialog.error.getVisibility());
+            assertTrue(((List<?>) ReflectionHelpers.getField(h.appearance, "listeners")).isEmpty());
+            assertNull(ReflectionHelpers.getField(presentation, "subscription"));
+            assertNull(ReflectionHelpers.getField(presentation, "scrollObserver"));
+            assertNull(ReflectionHelpers.getField(presentation.typography, "observer"));
+            assertTrue(((java.util.Map<?, ?>) ReflectionHelpers.getField(presentation, "painters")).isEmpty());
+            assertTrue(((java.util.Map<?, ?>) ReflectionHelpers.getField(presentation.typography, "bindings")).isEmpty());
+            assertTrue(((java.util.Map<?, ?>) ReflectionHelpers.getField(presentation.typography, "reflowProtections")).isEmpty());
+            h.appearance("dark", "large"); assertEquals(previousSize, retry.getTextSize(), 0f);
             h.dialog.show(); h.reads.get(2).accept(new JSONArray().put(chat("current")));
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertTrue(h.dialog.getWindow().getDecorView().isAttachedToWindow()); assertTrue(h.dialog.body.isAttachedToWindow());
+            assertSame(presentation, NativeDomainPresentation.find(h.dialog.ui));
+            assertSame(retry, h.dialog.actions.getChildAt(0));
+            assertEquals(1, ((List<?>) ReflectionHelpers.getField(h.appearance, "listeners")).size());
+            float expectedSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                    NativeTypography.resolve("text.ui", "large").fontSizeSp, retry.getResources().getDisplayMetrics());
+            assertEquals(expectedSize, retry.getTextSize(), .01f);
+            assertEquals(new WebPalette(true).text, retry.getCurrentTextColor());
+            TextView title = (TextView) ((ViewGroup) h.dialog.body.getChildAt(0)).getChildAt(0);
+            assertEquals(expectedSize, title.getTextSize(), .01f); assertEquals(new WebPalette(true).text, title.getCurrentTextColor());
             assertTrue(restore(h, "current").isEnabled()); assertTrue(closeButton(h).isEnabled());
         }
     }

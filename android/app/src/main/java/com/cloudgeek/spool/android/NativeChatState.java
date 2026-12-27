@@ -708,9 +708,10 @@ final class NativeChatState {
         JSONObject source = chat == null ? null : chat.optJSONObject("native_history");
         if (!nativeHistoryNoticeVisible(chat)) return "";
         String status = nativeHistoryStatusKey(source);
-        return (NativeChatOperations.unboundDSH(chat) ? ui.t("Native history · Read only") + (status.isEmpty() ? "" : " · ") : "")
-                + (status.isEmpty() ? "" : ui.t(status))
-                + ("partial".equals(source.optString("status")) && source.optInt("skipped_steps") > 0
+        boolean readOnly = NativeChatOperations.unboundDSH(chat);
+        return NativeLocalPresentation.compose(ui, readOnly ? ui.t("Native history · Read only") : "",
+                readOnly && !status.isEmpty() ? " · " : "", status.isEmpty() ? "" : ui.t(status),
+                "partial".equals(source.optString("status")) && source.optInt("skipped_steps") > 0
                     ? " · " + source.optInt("skipped_steps") : "");
     }
 }

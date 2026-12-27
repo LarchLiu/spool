@@ -117,6 +117,7 @@ type PresentationLayout = {
   layout: TypographyRevision;
   participants: Set<() => (() => void) | void>;
   measurements: Set<() => void>;
+  changes: Set<() => void>;
   restores?: (() => void)[];
   frame?: number;
   correctionFrame?: number;
@@ -133,6 +134,7 @@ function presentationLayout(surface?: Window) {
       layout: new TypographyRevision(),
       participants: new Set(),
       measurements: new Set(),
+      changes: new Set(),
     };
     presentationLayouts.set(owner, state);
   }
@@ -149,6 +151,17 @@ export function subscribeTypographyMeasurements(
   measurements.add(listener);
   return () => {
     measurements.delete(listener);
+  };
+}
+/** 在变量应用前通知每次度量/布局变化；业务观察器可持续暂停到下一次主动操作。 */
+export function subscribePresentationLayoutChanges(
+  listener: () => void,
+  surface?: Window,
+) {
+  const { changes } = presentationLayout(surface);
+  changes.add(listener);
+  return () => {
+    changes.delete(listener);
   };
 }
 export function layoutRevision(surface?: Window) {
@@ -203,6 +216,7 @@ export function updatePresentationLayout(
     apply();
     return;
   }
+  for (const changed of state.changes) changed();
   if (!state.restores)
     state.restores = [...state.participants]
       .map((prepare) => prepare())

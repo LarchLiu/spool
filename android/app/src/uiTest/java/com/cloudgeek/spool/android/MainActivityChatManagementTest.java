@@ -91,7 +91,7 @@ public class MainActivityChatManagementTest {
         }
     }
 
-    @Test public void explicitPrepareResolvesPendingAdoptionWithNegotiatedEmptySchema() throws Exception {
+    @Test public void explicitPreparePreservesPendingAdoptionUntilSchemaIsNegotiated() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             seed(h, "acp:antigravity"); h.set("backend", "acp:antigravity");
             h.set("agents", new JSONArray("[{backend:'acp:antigravity',enabled:true,installed:true,capabilities:{}}]"));
@@ -109,10 +109,25 @@ public class MainActivityChatManagementTest {
                 if ("Prepare agent".contentEquals(row.getContentDescription() == null ? "" : row.getContentDescription())) prepare = row;
             }
             assertNotNull(prepare); assertTrue(prepare.isEnabled()); prepare.performClick();
-            MainActivityGoalTest.ShadowClient.response = envelope(200, new JSONObject("{status:'ready',connected:true,capabilities:{config:false},config_options:[]}")); h.io.run();
+            // 未解析的采用草稿不能通过显式准备绕过，与 Web 的 selectionPending 保护一致。
+            assertTrue(controller.pending()); assertTrue(h.io.jobs.isEmpty());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            assertEquals("Keep pending caption", h.composer().input.getText().toString());
+            JSONObject negotiated = new JSONObject("{status:'ready',connected:true,capabilities:{config:false},config_options:[]}");
+            h.<JSONObject>get("chat").put("agent_state", negotiated); h.call("updateComposer");
+            assertFalse(controller.pending()); assertEquals(0, controller.choices().length());
+            h.<NativeUi.Header>get("workspaceHeader").titleAction.performClick(); menu = h.get("chatMenu");
+            prepare = null;
+            for (int i = 0; i < menu.popup.content.getChildCount(); i++) {
+                View row = menu.popup.content.getChildAt(i);
+                if ("Prepare agent".contentEquals(row.getContentDescription() == null ? "" : row.getContentDescription())) prepare = row;
+            }
+            assertNotNull(prepare); assertTrue(prepare.isEnabled()); prepare.performClick();
+            MainActivityGoalTest.ShadowClient.response = envelope(200, negotiated); h.io.run();
             assertFalse(controller.pending()); assertEquals(0, controller.choices().length());
             assertEquals("Keep pending caption", h.composer().input.getText().toString());
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertEquals("/api/chats/chat-one/agent", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
+            assertEquals(0, new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2)).length());
         }
     }
 

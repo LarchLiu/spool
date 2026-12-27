@@ -30,8 +30,9 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
     private boolean loading = true, saving, canSelect, selectionEdited;
     private int searchGeneration;
 
-    NativeQueuedVoiceEditor(NativeUi ui, String project, JSONObject queued, NativeFileBrowser.Read readBoard, Save submit) {
-        super(ui, ui.t("Edit message"), ui.t("Close"));
+    NativeQueuedVoiceEditor(NativeUi parent, String project, JSONObject queued, NativeFileBrowser.Read readBoard, Save submit) {
+        super(parent, parent.t("Edit message"), parent.t("Close"));
+        NativeUi ui = this.ui;
         this.project = project;
         this.readBoard = readBoard;
         JSONArray ids = queued.optJSONArray("kanban_item_ids");
@@ -39,7 +40,7 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
             String id = ids.optString(i);
             if (!id.isEmpty()) references.put(id, new JSONObject());
         }
-        input = ui.field(ui.t("Message"), false);
+        input = NativeDomainPresentation.find(ui).field(ui.t("Message"), false);
         input.setId(View.generateViewId());
         input.setSingleLine(false);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -47,7 +48,7 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
         input.setGravity(Gravity.TOP | Gravity.START);
         input.setMinLines(4); input.setMaxLines(8);
         setMessage(queued.optString("message"));
-        TextView label = ui.text(ui.t("Message"), 13, ui.text); label.setLabelFor(input.getId());
+        TextView label = NativeDomainPresentation.find(ui).label(ui.t("Message"), "text.label"); label.setLabelFor(input.getId());
         body.addView(label);
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(-1, -2);
         inputParams.topMargin = ui.dp(6); inputParams.bottomMargin = ui.dp(8);
@@ -55,11 +56,11 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
         selected = ui.column();
         selected.setContentDescription(ui.t("Threads"));
         body.addView(selected);
-        searchButton = ui.quietButton(ui.t("Search threads"), this::toggleSearch);
+        searchButton = NativeDomainPresentation.find(ui).quiet(ui.t("Search threads"), this::toggleSearch);
         body.addView(searchButton);
         picker = ui.column(); picker.setVisibility(View.GONE);
         body.addView(picker);
-        search = ui.field(ui.t("Search threads"), false);
+        search = NativeDomainPresentation.find(ui).field(ui.t("Search threads"), false);
         search.setContentDescription(ui.t("Search threads"));
         picker.addView(search);
         results = ui.column(); picker.addView(results);
@@ -68,8 +69,8 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { queueSearch(); }
             @Override public void afterTextChanged(Editable value) {}
         });
-        cancel = ui.quietButton(ui.t("Cancel"), this::dismiss);
-        save = ui.button(ui.t("Save"), true, () -> {
+        cancel = NativeDomainPresentation.find(ui).quiet(ui.t("Cancel"), this::dismiss);
+        save = NativeDomainPresentation.find(ui).button(ui.t("Save"), true, () -> {
             if (!loading && !saving) submit.submit(input.getText().toString(), selectionEdited ? new JSONArray(references.keySet()) : null);
         });
         actions.addView(cancel); actions.addView(save);
@@ -111,11 +112,11 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
         selected.setVisibility(references.isEmpty() ? View.GONE : View.VISIBLE);
         references.forEach((id, item) -> {
             LinearLayout row = ui.row();
-            row.setPadding(ui.dp(8), ui.dp(3), ui.dp(3), ui.dp(3));
-            row.setBackground(ui.shape(ui.soft, 6, ui.line));
+            row.setPadding(ui.dp(8), ui.dp(3), ui.dp(3), ui.dp(3)); NativeDomainPresentation.find(ui).padding(row, 3, 3);
+            row.setBackground(ui.shape(ui.soft, 6, ui.line)); NativeDomainPresentation.find(ui).paint(row, next -> row.setBackground(ui.shape(new WebPalette(next.dark).soft, NativeDomainPresentation.find(ui).corner(next, 6), new WebPalette(next.dark).line)));
             row.addView(ui.decorativeIcon("hash", 14), new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)));
             String title = title(id, item);
-            TextView label = ui.text(title, 12, ui.muted);
+            TextView label = NativeDomainPresentation.find(ui).label(title, "text.secondary");
             label.setSingleLine(true); label.setEllipsize(TextUtils.TruncateAt.END); label.setTooltipText(title);
             LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1);
             labelParams.setMarginStart(ui.dp(5)); row.addView(label, labelParams);
@@ -151,7 +152,7 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
     }
 
     private void showSearchStatus(String text) {
-        TextView status = ui.text(text, 12, ui.muted);
+        TextView status = NativeDomainPresentation.find(ui).label(text, "text.secondary");
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         results.addView(status);
     }
@@ -172,7 +173,7 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
                 JSONObject item = items.optJSONObject(i);
                 if (item == null || item.optString("id").isEmpty()) continue;
                 String id = item.optString("id");
-                Button button = ui.quietButton(title(id, item), () -> {
+                Button button = NativeDomainPresentation.find(ui).quiet(title(id, item), () -> {
                     references.put(id, item); selectionEdited = true;
                     toggleSearch(); renderReferences();
                 });
@@ -183,7 +184,7 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
             }
             String next = value.optString("next_cursor");
             if (!next.isEmpty() && !next.equals(after)) {
-                Button more = ui.quietButton(ui.t("Show more"), () -> {});
+                Button more = NativeDomainPresentation.find(ui).quiet(ui.t("Show more"), () -> {});
                 more.setEnabled(!saving);
                 more.setOnClickListener(view -> { results.removeView(more); search(request, next); });
                 results.addView(more);

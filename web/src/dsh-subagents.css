@@ -1,6 +1,9 @@
 .dsh-subagents {
   margin: 0 16px 8px;
-  font-size: 13px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .dsh-subagents-toggle,
 .dsh-subagents-content button,

@@ -14,6 +14,7 @@ import org.json.JSONObject;
 
 /** Chat-level native child directory. Never infer ownership or completion from a task card. */
 final class NativeDSHSubagents extends LinearLayout {
+    private final NativeDomainPresentation chrome;
     interface Actions {
         boolean current();
         void request(String path, JSONObject body, Consumer<JSONObject> done, Consumer<Exception> failed);
@@ -75,24 +76,26 @@ final class NativeDSHSubagents extends LinearLayout {
         return failure instanceof MainActivity.ApiFailure && (((MainActivity.ApiFailure) failure).status == 404 || ((MainActivity.ApiFailure) failure).status == 405);
     }
 
-    NativeDSHSubagents(NativeUi ui, String chatID, String rootID, Actions actions) {
-        super(ui.context); this.ui = ui; this.chatID = chatID; this.rootID = rootID; this.actions = actions;
-        setOrientation(VERTICAL); setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(8));
-        toggle = ui.quietButton(ui.t("Subagents"), () -> {
+    NativeDSHSubagents(NativeUi parent, String chatID, String rootID, Actions actions) {
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui; this.ui = ui; this.chatID = chatID; this.rootID = rootID; this.actions = actions;
+        setOrientation(VERTICAL); setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(8)); NativeDomainPresentation.find(ui).padding(this, 4, 8);
+        toggle = NativeDomainPresentation.find(ui).quiet(ui.t("Subagents"), () -> {
             open = !open; render();
             if (open) load(); else removeCallbacks(poll);
         });
         ui.setButtonIcon(toggle, "bot", 15, false);
         toggle.setContentDescription(ui.t("Subagents"));
         addView(toggle);
-        content = ui.column(); content.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
-        content.setBackground(ui.shape(ui.input, 9, ui.borderStrong));
+        content = ui.column(); content.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); NativeDomainPresentation.find(ui).padding(content, 8, 8);
+        content.setBackground(ui.shape(ui.input, 9, ui.borderStrong)); NativeDomainPresentation.find(ui).paint(content, next -> content.setBackground(ui.shape(new WebPalette(next.dark).input, NativeDomainPresentation.find(ui).corner(next, 9), new WebPalette(next.dark).borderStrong)));
         addView(content);
         setVisibility(GONE);
     }
     void start() { load(); }
     void writable(boolean value) { if (writable != value) { writable = value; render(); } }
-    void dispose() { disposed = true; ++version; removeCallbacks(poll); }
+    void dispose() { chrome.close(); disposed = true; ++version; removeCallbacks(poll); }
     private boolean current(int token) { return !disposed && token == version && actions.current(); }
     @Override protected void onDetachedFromWindow() { removeCallbacks(poll); super.onDetachedFromWindow(); }
     @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); schedule(); }
@@ -125,44 +128,44 @@ final class NativeDSHSubagents extends LinearLayout {
     private void render() {
         setVisibility(unsupported || tree == null && error.isEmpty() ? GONE : VISIBLE);
         JSONArray children = tree == null ? null : tree.optJSONArray("subagents");
-        toggle.setText(ui.t("Subagents") + (children == null ? "" : " (" + children.length() + ")"));
+        toggle.setText(NativeLocalPresentation.compose(ui, ui.t("Subagents"), children == null ? "" : " (" + children.length() + ")"));
         toggle.setSelected(open);
         content.setVisibility(open ? VISIBLE : GONE);
         if (!open) return;
         content.removeAllViews();
-        Button refresh = ui.quietButton(ui.t("Refresh"), () -> { actionError = ""; load(); });
+        Button refresh = NativeDomainPresentation.find(ui).quiet(ui.t("Refresh"), () -> { actionError = ""; load(); });
         ui.setButtonIcon(refresh, "refresh", 15, false); refresh.setEnabled(!pending && !loading);
         content.addView(refresh);
         String shownError = actionError.isEmpty() ? error : actionError;
         if (!shownError.isEmpty()) {
-            TextView message = ui.text(shownError, 12, ui.error); message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            TextView message = NativeDomainPresentation.find(ui).error(shownError); message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             content.addView(message);
         }
-        if (children == null) { if (error.isEmpty()) content.addView(ui.text(ui.t("Loading…"), 12, ui.muted)); return; }
-        if (children.length() == 0) content.addView(ui.text(ui.t("No subagents"), 12, ui.muted));
+        if (children == null) { if (error.isEmpty()) content.addView(NativeDomainPresentation.find(ui).label(ui.t("Loading…"), "text.secondary")); return; }
+        if (children.length() == 0) content.addView(NativeDomainPresentation.find(ui).label(ui.t("No subagents"), "text.secondary"));
         for (int i = 0; i < children.length(); i++) {
             JSONObject child = children.optJSONObject(i);
             if (child == null || child.optString("id").isEmpty()) continue;
             if (i > 0) content.addView(ui.divider());
             LinearLayout row = ui.column(); row.setPadding(0, ui.dp(10), 0, ui.dp(10)); content.addView(row);
             LinearLayout heading = ui.row(); heading.addView(ui.decorativeIcon("bot", 15));
-            TextView name = ui.bold(title(child), 13);
+            TextView name = NativeDomainPresentation.find(ui).label(title(child), "text.heading.sm");
             LayoutParams nameParams = new LayoutParams(0, -2, 1); nameParams.setMarginStart(ui.dp(7)); heading.addView(name, nameParams); row.addView(heading);
             boolean statusUnavailable = !child.optString("diagnostic").isEmpty() || "unknown".equals(child.optString("mode")) || "external".equals(child.optString("mode"));
-            row.addView(ui.text(statusUnavailable ? ui.t("Status unavailable") : ui.t(child.optBoolean("running") ? "Running" : "Idle") + " · " + ui.t(child.optBoolean("active") ? "Active" : "Inactive"), 12, ui.muted));
-            row.addView(ui.text(child.optString("id") + " · " + child.optString("mode") + " · " + ui.t("Depth {depth}", "depth", child.optInt("depth")), 11, ui.subtle));
-            row.addView(ui.text(ui.t("Parent") + ": " + child.optString("parent_id"), 11, ui.subtle));
+            row.addView(NativeDomainPresentation.find(ui).label(statusUnavailable ? ui.t("Status unavailable") : NativeLocalPresentation.compose(ui, ui.t(child.optBoolean("running") ? "Running" : "Idle"), " · ", ui.t(child.optBoolean("active") ? "Active" : "Inactive")), "text.secondary"));
+            row.addView(NativeDomainPresentation.find(ui).label(NativeLocalPresentation.compose(ui, child.optString("id"), " · ", child.optString("mode"), " · ", ui.t("Depth {depth}", "depth", child.optInt("depth"))), "text.secondary"));
+            row.addView(NativeDomainPresentation.find(ui).label(NativeLocalPresentation.compose(ui, ui.t("Parent"), ": ", child.optString("parent_id")), "text.secondary"));
             JSONObject model = child.optJSONObject("model");
-            if (model != null) row.addView(ui.text(ui.t("Model") + ": " + model.optString("provider") + " · " + model.optString("model")
-                    + (model.optString("reasoning_effort").isEmpty() ? "" : " · " + NativeAgentModelMenu.effortLabel(ui, model.optString("reasoning_effort"))), 12, ui.muted));
-            if (!child.optString("diagnostic").isEmpty()) row.addView(ui.text(child.optString("diagnostic"), 12, ui.muted));
+            if (model != null) row.addView(NativeDomainPresentation.find(ui).label(NativeLocalPresentation.compose(ui, ui.t("Model"), ": ", model.optString("provider"), " · ", model.optString("model"),
+                    model.optString("reasoning_effort").isEmpty() ? "" : " · ", model.optString("reasoning_effort").isEmpty() ? "" : NativeAgentModelMenu.effortLabel(ui, model.optString("reasoning_effort"))), "text.secondary"));
+            if (!child.optString("diagnostic").isEmpty()) row.addView(NativeDomainPresentation.find(ui).label(child.optString("diagnostic"), "text.secondary"));
             String notice = notices.get(child.optString("id"));
             if (notice != null) {
-                TextView message = ui.text(ui.t(notice), 12, ui.muted); message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); row.addView(message);
+                TextView message = NativeDomainPresentation.find(ui).label(ui.t(notice), "text.secondary"); message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); row.addView(message);
             }
             if (Boolean.TRUE.equals(child.opt("can_interrupt"))) {
-                Button stop = ui.quietButton(ui.t("Stop subagent"), () -> mutate(child, null));
-                ui.setButtonIcon(stop, "stop", 15, false); stop.setContentDescription(ui.t("Stop subagent") + ": " + title(child));
+                Button stop = NativeDomainPresentation.find(ui).quiet(ui.t("Stop subagent"), () -> mutate(child, null));
+                ui.setButtonIcon(stop, "stop", 15, false); stop.setContentDescription(NativeLocalPresentation.compose(ui, ui.t("Stop subagent"), ": ", title(child)));
                 stop.setEnabled(writable && !pending); row.addView(stop);
             }
             JSONArray models = tree.optJSONArray("models");
@@ -184,16 +187,16 @@ final class NativeDSHSubagents extends LinearLayout {
             choices.add(choice); labels.add(choice.optString("provider_name", choice.optString("provider")) + " · " + choice.optString("name", choice.optString("model")));
             if (draft.provider.equals(choice.optString("provider")) && draft.model.equals(choice.optString("model"))) index = choices.size();
         }
-        row.addView(ui.text(ui.t("Model"), 12, ui.muted));
-        Spinner model = spinner(labels); model.setContentDescription(ui.t("Model") + ": " + title(child)); model.setSelection(index); row.addView(model);
-        row.addView(ui.text(ui.t("Reasoning effort"), 12, ui.muted));
-        Spinner effort = spinner(java.util.Collections.singletonList(ui.t("Default"))); effort.setContentDescription(ui.t("Reasoning effort") + ": " + title(child)); row.addView(effort);
+        row.addView(NativeDomainPresentation.find(ui).label(ui.t("Model"), "text.secondary"));
+        Spinner model = spinner(labels); model.setContentDescription(NativeLocalPresentation.compose(ui, ui.t("Model"), ": ", title(child))); model.setSelection(index); row.addView(model);
+        row.addView(NativeDomainPresentation.find(ui).label(ui.t("Reasoning effort"), "text.secondary"));
+        Spinner effort = spinner(java.util.Collections.singletonList(ui.t("Default"))); effort.setContentDescription(NativeLocalPresentation.compose(ui, ui.t("Reasoning effort"), ": ", title(child))); row.addView(effort);
         java.util.List<String> efforts = new java.util.ArrayList<>();
-        Button save = ui.quietButton(ui.t("Select model"), () -> {
+        Button save = NativeDomainPresentation.find(ui).quiet(ui.t("Select model"), () -> {
             int position = model.getSelectedItemPosition() - 1, effortIndex = effort.getSelectedItemPosition();
             if (position >= 0 && position < choices.size()) mutate(child, modelBody(choices.get(position), effortIndex >= 0 && effortIndex < efforts.size() ? efforts.get(effortIndex) : ""));
         });
-        ui.setButtonIcon(save, "settings", 15, false); save.setContentDescription(ui.t("Select model") + ": " + title(child)); row.addView(save);
+        ui.setButtonIcon(save, "settings", 15, false); save.setContentDescription(NativeLocalPresentation.compose(ui, ui.t("Select model"), ": ", title(child))); row.addView(save);
         boolean enabled = writable && !pending;
         model.setEnabled(enabled); effort.setEnabled(enabled && index > 0); save.setEnabled(enabled && index > 0);
         final int initial = index; final boolean[] first = {true};
@@ -209,7 +212,7 @@ final class NativeDSHSubagents extends LinearLayout {
                         efforts.add(value); names.add(NativeAgentModelMenu.effortLabel(ui, value));
                     }
                 }
-                effort.setAdapter(new ArrayAdapter<>(ui.context, android.R.layout.simple_spinner_dropdown_item, names));
+                effort.setAdapter(spinnerAdapter(names));
                 String current = first[0] && position == initial ? draft.effort : "";
                 draft.provider = position > 0 ? choices.get(position - 1).optString("provider") : "";
                 draft.model = position > 0 ? choices.get(position - 1).optString("model") : "";
@@ -225,8 +228,15 @@ final class NativeDSHSubagents extends LinearLayout {
             }
         });
     }
+    private ArrayAdapter<String> spinnerAdapter(java.util.List<String> values) {
+        return new ArrayAdapter<>(ui.context, android.R.layout.simple_spinner_dropdown_item, values) {
+            private View bind(View view) { if (view instanceof TextView) { chrome.text((TextView) view, "text.ui"); chrome.padding(view, 8, 8); view.setMinimumHeight(ui.dp(48)); } return view; }
+            @Override public View getView(int position, View convert, android.view.ViewGroup parent) { return bind(super.getView(position, convert, parent)); }
+            @Override public View getDropDownView(int position, View convert, android.view.ViewGroup parent) { return bind(super.getDropDownView(position, convert, parent)); }
+        };
+    }
     private Spinner spinner(java.util.List<String> values) {
-        Spinner spinner = new Spinner(ui.context); spinner.setAdapter(new ArrayAdapter<>(ui.context, android.R.layout.simple_spinner_dropdown_item, values));
+        Spinner spinner = NativeLocalPresentation.observe(ui, new Spinner(ui.context)); spinner.setAdapter(spinnerAdapter(values));
         spinner.setMinimumHeight(ui.dp(48)); return spinner;
     }
     private void mutate(JSONObject child, JSONObject body) {

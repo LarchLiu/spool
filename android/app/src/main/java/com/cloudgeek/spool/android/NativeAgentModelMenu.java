@@ -18,6 +18,7 @@ import org.json.JSONObject;
 
 /** Reusable native counterpart of Web AgentModelMenu, with independent agent rail and model list scrolling. */
 final class NativeAgentModelMenu extends LinearLayout {
+    private final NativeDomainPresentation chrome;
     private final NativeUi ui;
     private JSONArray agents;
     private final String currentBackend;
@@ -79,10 +80,12 @@ final class NativeAgentModelMenu extends LinearLayout {
                 new NativeModelSelection.Memory(), change);
     }
 
-    private NativeAgentModelMenu(NativeUi ui, JSONArray agents, NativeModelSelection selection,
+    private NativeAgentModelMenu(NativeUi parent, JSONArray agents, NativeModelSelection selection,
             String currentBackend, boolean remote, boolean standalone, NativeModelSelection.Memory memory,
             Consumer<NativeModelSelection> change) {
-        super(ui.context);
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui;
         this.ui = ui;
         this.agents = agents;
         this.selection = selection;
@@ -94,7 +97,7 @@ final class NativeAgentModelMenu extends LinearLayout {
         this.standalone = standalone;
         this.change = change;
         setOrientation(VERTICAL);
-        setPadding(ui.dp(15), ui.dp(15), ui.dp(15), ui.dp(15));
+        setPadding(ui.dp(15), ui.dp(15), ui.dp(15), ui.dp(15)); NativeDomainPresentation.find(ui).padding(this, 15, 15);
         setContentDescription(ui.t("Choose agent and model"));
         agentRail = independentScrollColumn(ui);
         agentRail.setContentDescription(ui.t("Agents"));
@@ -233,14 +236,14 @@ final class NativeAgentModelMenu extends LinearLayout {
             String label = status.isEmpty() ? name : name + " · " + status;
 
             FrameLayout tab = new FrameLayout(ui.context);
-            tab.setBackground(ui.states(viewing ? ui.selected : 0, 9, 0, ui.selected, 0));
+            tab.setBackground(ui.states(viewing ? ui.selected : 0, 9, 0, ui.selected, 0)); chrome.paint(tab, next -> { WebPalette palette = new WebPalette(next.dark); tab.setBackground(ui.states(tab.isSelected() ? palette.selected : 0, chrome.corner(next, 9), 0, palette.selected, 0)); });
             ImageView icon = new ImageView(ui.context);
             icon.setImageDrawable(NativeIcons.drawable(ui.context, NativeAgentPresentation.icon(backend), viewing ? ui.text : ui.muted, ui.dp(18)));
             icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             tab.addView(icon, new FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.CENTER));
             if (selectedBackend && !viewing) {
                 View dot = new View(ui.context);
-                dot.setBackground(ui.shape(ui.text, 3, 0));
+                dot.setBackground(ui.shape(ui.text, 3, 0)); NativeDomainPresentation.find(ui).paint(dot, next -> dot.setBackground(ui.shape(new WebPalette(next.dark).text, NativeDomainPresentation.find(ui).corner(next, 3), 0)));
                 dot.setAlpha(.55f);
                 dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 FrameLayout.LayoutParams dotParams = new FrameLayout.LayoutParams(ui.dp(5), ui.dp(5), Gravity.END | Gravity.BOTTOM);
@@ -275,19 +278,19 @@ final class NativeAgentModelMenu extends LinearLayout {
             String backend = activeAgent.optString("backend");
             boolean available = isAvailable(activeAgent);
             LinearLayout heading = ui.row();
-            heading.setPadding(ui.dp(10), ui.dp(2), ui.dp(10), 0);
-            TextView label = ui.text(NativeAgentPresentation.name(activeAgent), 11, ui.muted);
-            ui.typography(label, 11, ui.muted, 700);
+            heading.setPadding(ui.dp(10), ui.dp(2), ui.dp(10), 0); NativeDomainPresentation.find(ui).padding(heading, 2, 0);
+            TextView label = NativeDomainPresentation.find(ui).label(NativeAgentPresentation.name(activeAgent), "text.label");
+
             heading.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-            heading.addView(ui.text(statusText(activeAgent), 11, ui.muted));
+            heading.addView(NativeDomainPresentation.find(ui).label(statusText(activeAgent), "text.secondary"));
             LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(-1, -2);
             headingParams.bottomMargin = ui.dp(7);
             modelsColumn.addView(heading, headingParams);
             if (remote) {
                 JSONObject summary = activeAgent.optJSONObject("summary");
                 if (summary != null && !summary.optString("text").isEmpty()) {
-                    TextView note = ui.text(summary.optString("text"), 11, ui.muted);
-                    note.setPadding(ui.dp(10), 0, ui.dp(10), ui.dp(6));
+                    TextView note = NativeDomainPresentation.find(ui).label(summary.optString("text"), "text.secondary");
+                    note.setPadding(ui.dp(10), 0, ui.dp(10), ui.dp(6)); NativeDomainPresentation.find(ui).padding(note, 0, 6);
                     modelsColumn.addView(note);
                 }
             }
@@ -374,8 +377,8 @@ final class NativeAgentModelMenu extends LinearLayout {
     }
 
     private void note(String value) {
-        TextView note = ui.text(value, 10, ui.muted);
-        ui.fixedLineHeight(note, 1.7f);
+        TextView note = NativeDomainPresentation.find(ui).label(value, "text.secondary");
+
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = ui.dp(10);
         addView(note, params);

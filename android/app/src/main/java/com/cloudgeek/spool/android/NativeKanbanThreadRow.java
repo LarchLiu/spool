@@ -26,6 +26,7 @@ final class NativeKanbanThreadRow extends LinearLayout {
         toggle.setSingleLine(true);
         toggle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         NativeNavigationPresentation navigation = new NativeNavigationPresentation(ui);
+        navigation.paint(this, next -> setBackground(ui.states(0, navigation.corner(next, 7), 0, new WebPalette(next.dark).hover, 0, new WebPalette(next.dark).hover)));
         navigation.text(toggle, "text.ui");
         navigation.padding(toggle, toggle.getPaddingTop() / getResources().getDisplayMetrics().density,
                 toggle.getPaddingBottom() / getResources().getDisplayMetrics().density);

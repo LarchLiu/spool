@@ -49,7 +49,7 @@ final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
     final NativeUi.IconButton up, refresh, upload, cancel;
     final ListView list;
     private final List<Entry> entries = new ArrayList<>();
-    private boolean canUpload, canDownload, busy;
+    private boolean canUpload, canDownload, busy, statusError;
     private volatile boolean closed, cancelled;
     private volatile Transport activeTransport;
     private String path = "";
@@ -59,24 +59,31 @@ final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
         public long getItemId(int position) { return position; }
         public View getView(int position, View recycled, ViewGroup parent) {
             Entry entry = entries.get(position);
-            LinearLayout row = ui.row();
-            row.setMinimumHeight(ui.dp(64)); row.setPadding(ui.dp(10), ui.dp(5), ui.dp(6), ui.dp(5));
-            row.setBackground(ui.states(ui.surface, 12, 0, ui.hover, ui.surface));
+            if (recycled instanceof LinearLayout row && row.getTag() instanceof Row binding
+                    && binding.entry.equals(entry) && binding.downloads == canDownload) {
+                row.setEnabled(!busy);
+                for (int i = 0; i < row.getChildCount(); i++) if (row.getChildAt(i) instanceof NativeUi.IconButton)
+                    row.getChildAt(i).setEnabled(!busy);
+                return row;
+            }
+            LinearLayout row = ui.row(); row.setTag(new Row(entry, canDownload));
+            row.setMinimumHeight(ui.dp(64)); row.setPadding(ui.dp(10), ui.dp(5), ui.dp(6), ui.dp(5)); NativeDomainPresentation.bindPadding(ui, row, 5, 5);
+            row.setBackground(ui.states(ui.surface, 12, 0, ui.hover, ui.surface)); NativeDomainPresentation.bindBackground(ui, row, () -> ui.states(ui.surface, NativeDomainPresentation.corner(ui, 12), 0, ui.hover, ui.surface));
             row.setFocusable(true); row.setEnabled(!busy);
             row.setOnClickListener(view -> activate(entry));
-            FrameLayout tile = new FrameLayout(ui.context); tile.setBackground(ui.shape(entry.directory ? ui.soft : ui.sidebar, 11, 0));
+            FrameLayout tile = new FrameLayout(ui.context); tile.setBackground(ui.shape(entry.directory ? ui.soft : ui.sidebar, 11, 0)); NativeDomainPresentation.bindBackground(ui, tile, () -> ui.shape(entry.directory ? ui.soft : ui.sidebar, NativeDomainPresentation.corner(ui, 11), 0));
             ImageView glyph = ui.decorativeIcon(entry.directory ? "folder" : "file", 19);
             glyph.setColorFilter(entry.directory ? ui.primary : ui.muted);
             tile.addView(glyph, new FrameLayout.LayoutParams(ui.dp(22), ui.dp(22), Gravity.CENTER));
             LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38));
             tileParams.setMarginEnd(ui.dp(11)); row.addView(tile, tileParams);
             LinearLayout details = ui.column(); details.setGravity(Gravity.CENTER_VERTICAL);
-            TextView name = ui.text(entry.name, 14, ui.text);
+            TextView name = NativeDomainPresentation.label(ui, entry.name, "text.ui", 14, ui.text);
             name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             details.addView(name, new LinearLayout.LayoutParams(-1, -2));
             if (!entry.directory) {
-                TextView size = ui.text(android.text.format.Formatter.formatShortFileSize(ui.context, entry.size), 11, ui.muted);
-                size.setPadding(0, ui.dp(3), 0, 0); details.addView(size, new LinearLayout.LayoutParams(-1, -2));
+                TextView size = NativeDomainPresentation.label(ui, android.text.format.Formatter.formatShortFileSize(ui.context, entry.size), "text.meta", 11, ui.muted);
+                size.setPadding(0, ui.dp(3), 0, 0); NativeDomainPresentation.bindPadding(ui, size, 3, 0); details.addView(size, new LinearLayout.LayoutParams(-1, -2));
             }
             row.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
             if (canDownload) {
@@ -84,46 +91,52 @@ final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
                         () -> download(entry));
                 save.setContentDescription(text(entry.directory ? R.string.desktop_files_download_folder : R.string.desktop_files_download) + ": " + entry.name);
                 save.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)));
-                save.setBackground(ui.states(ui.soft, 12, 0, ui.controlActive, ui.surface));
+                save.setBackground(ui.states(ui.soft, 12, 0, ui.controlActive, ui.surface)); NativeDomainPresentation.bindBackground(ui, save, () -> ui.states(ui.soft, NativeDomainPresentation.corner(ui, 12), 0, ui.controlActive, ui.surface));
                 save.setEnabled(!busy); row.addView(save);
             }
             return row;
         }
     };
 
-    NativeDesktopFiles(NativeUi ui, Context labels, Executor io, Factory factory, NativeDesktopDocuments documents, Runnable dismiss) {
-        super(ui.context);
+    final NativeDomainPresentation presentation;
+
+    NativeDesktopFiles(NativeUi parent, Context labels, Executor io, Factory factory, NativeDesktopDocuments documents, Runnable dismiss) {
+        super(parent.context);
+        presentation = new NativeDomainPresentation(parent, this);
+        NativeUi ui = presentation.ui;
         this.ui = ui; this.labels = labels; this.io = io; this.factory = factory; this.documents = documents;
         setClipChildren(false); setClipToPadding(false); setBackgroundColor(0x650b0d0a);
         setClickable(true); setContentDescription(text(R.string.desktop_files)); setOnClickListener(view -> dismiss.run());
         card = new NativeSurface(ui, ui.elevated, ui.borderStrong, 18, 0, 10, 32);
         card.setElevation(ui.dp(14)); card.setClickable(true); card.setOnClickListener(view -> {});
         card.setFocusableInTouchMode(true);
-        card.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(12));
+        card.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(12)); NativeDomainPresentation.bindPadding(ui, card, 10, 12);
+        presentation.padding(card, 10, 12);
+        presentation.paint(card, next -> card.updateAppearance(new WebPalette(next.dark).elevated, NativeDomainPresentation.color(next, "border"), presentation.corner(next, 18), new WebPalette(next.dark).shadow));
         addView(card, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
 
         LinearLayout heading = ui.row(); heading.setPadding(ui.dp(2), ui.dp(2), 0, ui.dp(10));
-        FrameLayout badge = new FrameLayout(ui.context); badge.setBackground(ui.shape(ui.soft, 14, 0));
+        FrameLayout badge = new FrameLayout(ui.context); badge.setBackground(ui.shape(ui.soft, 14, 0)); NativeDomainPresentation.bindBackground(ui, badge, () -> ui.shape(ui.soft, NativeDomainPresentation.corner(ui, 14), 0));
         ImageView folderGlyph = ui.decorativeIcon("folder", 21); folderGlyph.setColorFilter(ui.primary);
         badge.addView(folderGlyph, new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER));
         LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42));
         badgeParams.setMarginEnd(ui.dp(12)); heading.addView(badge, badgeParams);
         LinearLayout titleBlock = ui.column(); titleBlock.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = ui.bold(text(R.string.desktop_files), 16); title.setSingleLine(true);
+        TextView title = NativeDomainPresentation.heading(ui, text(R.string.desktop_files), "text.heading.md", 16); title.setSingleLine(true);
         titleBlock.addView(title, new LinearLayout.LayoutParams(-1, -2));
-        TextView subtitle = ui.text(text(R.string.desktop_files_subtitle), 11, ui.muted);
+        TextView subtitle = NativeDomainPresentation.label(ui, text(R.string.desktop_files_subtitle), "text.secondary", 11, ui.muted);
         subtitle.setPadding(0, ui.dp(4), 0, 0); titleBlock.addView(subtitle, new LinearLayout.LayoutParams(-1, -2));
         heading.addView(titleBlock, new LinearLayout.LayoutParams(0, -2, 1));
         NativeUi.IconButton close = icon("close", R.string.desktop_files_close, dismiss);
         close.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)));
-        close.setBackground(ui.states(ui.surface, 12, 0, ui.hover, ui.surface)); heading.addView(close);
+        close.setBackground(ui.states(ui.surface, 12, 0, ui.hover, ui.surface)); NativeDomainPresentation.bindBackground(ui, close, () -> ui.states(ui.surface, NativeDomainPresentation.corner(ui, 12), 0, ui.hover, ui.surface)); heading.addView(close);
         card.addView(heading, new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout tools = ui.row(); tools.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5));
-        tools.setBackground(ui.shape(ui.sidebar, 14, ui.line));
-        pathLabel = ui.text(text(R.string.desktop_files_root), 12, ui.text);
+        LinearLayout tools = ui.row(); tools.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5)); NativeDomainPresentation.bindPadding(ui, tools, 5, 5);
+        tools.setBackground(ui.shape(ui.sidebar, 14, ui.line)); NativeDomainPresentation.bindBackground(ui, tools, () -> ui.shape(ui.sidebar, NativeDomainPresentation.corner(ui, 14), ui.line));
+        pathLabel = NativeDomainPresentation.label(ui, text(R.string.desktop_files_root), "text.ui", 12, ui.text);
         pathLabel.setSingleLine(true); pathLabel.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        pathLabel.setPadding(ui.dp(10), ui.dp(4), ui.dp(6), ui.dp(4));
+        pathLabel.setPadding(ui.dp(10), ui.dp(4), ui.dp(6), ui.dp(4)); NativeDomainPresentation.bindPadding(ui, pathLabel, 4, 4);
         tools.addView(pathLabel, new LinearLayout.LayoutParams(0, -2, 1));
         up = icon("arrow_up", R.string.desktop_files_up, () -> load(parent(path)));
         refresh = icon("refresh", R.string.desktop_files_refresh, () -> load(path));
@@ -133,26 +146,30 @@ final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38));
             params.setMarginStart(ui.dp(3)); action.setLayoutParams(params); tools.addView(action);
         }
-        up.setBackground(ui.states(ui.surface, 11, 0, ui.hover, ui.surface));
-        refresh.setBackground(ui.states(ui.surface, 11, 0, ui.hover, ui.surface));
+        up.setBackground(ui.states(ui.surface, 11, 0, ui.hover, ui.surface)); NativeDomainPresentation.bindBackground(ui, up, () -> ui.states(ui.surface, NativeDomainPresentation.corner(ui, 11), 0, ui.hover, ui.surface));
+        refresh.setBackground(ui.states(ui.surface, 11, 0, ui.hover, ui.surface)); NativeDomainPresentation.bindBackground(ui, refresh, () -> ui.states(ui.surface, NativeDomainPresentation.corner(ui, 11), 0, ui.hover, ui.surface));
         upload.setImageTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
-        upload.setBackground(ui.states(ui.primary, 11, 0, ui.primaryHover, ui.soft));
+        upload.setBackground(ui.states(ui.primary, 11, 0, ui.primaryHover, ui.soft)); NativeDomainPresentation.bindBackground(ui, upload, () -> ui.states(ui.primary, NativeDomainPresentation.corner(ui, 11), 0, ui.primaryHover, ui.soft));
         cancel.setImageTintList(android.content.res.ColorStateList.valueOf(ui.error));
-        cancel.setBackground(ui.states(ui.errorBg, 11, ui.errorBorder, ui.errorBg, ui.errorBg));
+        cancel.setBackground(ui.states(ui.errorBg, 11, ui.errorBorder, ui.errorBg, ui.errorBg)); NativeDomainPresentation.bindBackground(ui, cancel, () -> ui.states(ui.errorBg, NativeDomainPresentation.corner(ui, 11), ui.errorBorder, ui.errorBg, ui.errorBg));
         LinearLayout.LayoutParams toolParams = new LinearLayout.LayoutParams(-1, -2);
         toolParams.bottomMargin = ui.dp(10); card.addView(tools, toolParams);
 
-        status = ui.text("", 12, ui.muted); status.setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9));
-        status.setBackground(ui.shape(ui.soft, 11, ui.line));
+        status = NativeDomainPresentation.label(ui, "", "text.secondary", 12, ui.muted); status.setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9)); NativeDomainPresentation.bindPadding(ui, status, 9, 9);
+        presentation.textColor(status, next -> NativeDomainPresentation.color(next, statusError ? "error" : "muted"));
+        NativeDomainPresentation.bindBackground(ui, status, () -> ui.shape(statusError ? ui.errorBg : ui.soft,
+                NativeDomainPresentation.corner(ui, 11), statusError ? ui.errorBorder : ui.line));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); status.setVisibility(GONE);
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2); statusParams.bottomMargin = ui.dp(8);
         card.addView(status, statusParams);
         list = new ListView(ui.context); list.setDivider(new android.graphics.drawable.ColorDrawable(ui.line)); list.setDividerHeight(ui.dp(1));
         list.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)); list.setCacheColorHint(Color.TRANSPARENT);
-        list.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2)); list.setClipToPadding(false);
+        list.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2)); NativeDomainPresentation.bindPadding(ui, list, 2, 2); list.setClipToPadding(false);
         list.setBackgroundColor(Color.TRANSPARENT); list.setAdapter(adapter);
         list.setContentDescription(text(R.string.desktop_files));
         card.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        presentation.padding(heading, 2, 10); presentation.padding(subtitle, 4, 0);
+        presentation.margins(tools, 0, 10); presentation.margins(status, 0, 8);
         setVisibility(GONE); controls();
     }
 
@@ -162,8 +179,20 @@ final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
         setMeasuredDimension(width, height);
         int margin = ui.dp(18);
         int cardWidth = Math.min(Math.max(0, width - margin * 2), ui.dp(680));
-        int rows = Math.min(entries.size(), 8);
-        int desiredHeight = ui.dp(150 + rows * 64 + (status != null && status.getVisibility() == VISIBLE ? 42 : 0));
+        int rows = Math.min(entries.size(), 8), chromeHeight = card.getPaddingTop() + card.getPaddingBottom();
+        for (int i = 0; i < card.getChildCount(); i++) {
+            View child = card.getChildAt(i); if (child == list || child.getVisibility() == GONE) continue;
+            LinearLayout.LayoutParams at = (LinearLayout.LayoutParams) child.getLayoutParams();
+            child.measure(MeasureSpec.makeMeasureSpec(Math.max(0, cardWidth - card.getPaddingLeft() - card.getPaddingRight() - at.leftMargin - at.rightMargin), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+            chromeHeight += child.getMeasuredHeight() + at.topMargin + at.bottomMargin;
+        }
+        NativeTypography.TextStyle nameStyle = NativeTypography.resolve("text.ui", presentation.snapshot().textSize);
+        NativeTypography.TextStyle sizeStyle = NativeTypography.resolve("text.meta", presentation.snapshot().textSize);
+        float nameLine = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, nameStyle.fontSizeSp, getResources().getDisplayMetrics()) * nameStyle.lineHeight;
+        float sizeLine = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, sizeStyle.fontSizeSp, getResources().getDisplayMetrics()) * sizeStyle.lineHeight;
+        int rowHeight = Math.max(ui.dp(64), (int) Math.ceil(nameLine + sizeLine) + NativeDomainPresentation.spacing(ui, 13));
+        int desiredHeight = chromeHeight + rows * rowHeight;
         int cardHeight = Math.min(Math.max(0, height - margin * 2), Math.min(ui.dp(700), Math.max(ui.dp(260), desiredHeight)));
         card.measure(MeasureSpec.makeMeasureSpec(cardWidth, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(cardHeight, MeasureSpec.EXACTLY));
@@ -175,7 +204,7 @@ final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
         card.layout(x, y, x + card.getMeasuredWidth(), y + card.getMeasuredHeight());
     }
 
-    private String text(int resource) { return labels.getString(resource); }
+    private String text(int resource) { return NativeLocalPresentation.resource(ui.context, ui.locale, resource); }
     private void activate(Entry entry) {
         if (busy || closed) return;
         if (entry.directory) load(join(path, entry.name));
@@ -183,7 +212,7 @@ final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
     }
     private NativeUi.IconButton icon(String kind, int label, Runnable action) {
         NativeUi.IconButton button = ui.icon(kind, 20, text(label), action);
-        button.setTooltipText(text(label)); button.setBackground(ui.states(ui.surface, 11, 0, ui.hover, ui.surface)); return button;
+        button.setTooltipText(text(label)); button.setBackground(ui.states(ui.surface, 11, 0, ui.hover, ui.surface)); NativeDomainPresentation.bindBackground(ui, button, () -> ui.states(ui.surface, NativeDomainPresentation.corner(ui, 11), 0, ui.hover, ui.surface)); return button;
     }
     boolean available() { return !closed && (canUpload || canDownload); }
     String directory() { return path; }
@@ -209,14 +238,15 @@ final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
     }
     private boolean begin(int message) {
         if (busy || !available()) return false;
-        busy = true; cancelled = false; status.setVisibility(VISIBLE); status.setTextColor(ui.muted);
-        status.setBackground(ui.shape(ui.soft, 11, ui.line)); status.setText(text(message)); controls(); return true;
+        busy = true; cancelled = false; statusError = false; status.setVisibility(VISIBLE); status.setTextColor(ui.muted);
+        status.setBackground(ui.shape(ui.soft, NativeDomainPresentation.corner(ui, 11), ui.line)); status.setText(text(message)); controls(); return true;
     }
     private void finish(boolean success) {
         if (closed) return;
         activeTransport = null; busy = false;
-        status.setTextColor(success || cancelled ? ui.muted : ui.error);
-        status.setBackground(ui.shape(success || cancelled ? ui.soft : ui.errorBg, 11, success || cancelled ? ui.line : ui.errorBorder));
+        statusError = !success && !cancelled;
+        status.setTextColor(statusError ? ui.error : ui.muted);
+        status.setBackground(ui.shape(statusError ? ui.errorBg : ui.soft, NativeDomainPresentation.corner(ui, 11), statusError ? ui.errorBorder : ui.line));
         status.setText(text(cancelled ? R.string.desktop_files_cancelled : success ? R.string.desktop_files_done : R.string.desktop_files_error));
         controls();
     }
@@ -323,8 +353,9 @@ final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
         Transport transport = activeTransport; if (transport != null) transport.cancel();
         controls();
     }
-    @Override public void close() { closed = true; cancel(); main.removeCallbacksAndMessages(null); setVisibility(GONE); }
+    @Override public void close() { closed = true; cancel(); main.removeCallbacksAndMessages(null); setVisibility(GONE); presentation.close(); }
     private record Entry(String name, boolean directory, long size) {}
+    private record Row(Entry entry, boolean downloads) {}
     static String join(String path, String name) { return path.isEmpty() ? name : path + "/" + name; }
     static String parent(String path) { int separator = path.lastIndexOf('/'); return separator < 0 ? "" : path.substring(0, separator); }
     static boolean validPath(String path) {

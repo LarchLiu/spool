@@ -1453,8 +1453,8 @@ function WikiHistory({
   const reading = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const scroller = reading.current;
-    if (!selected || !scroller) return;
-    return protectTypographyScroll(scroller, () => false, () => scroller.isConnected, sourceScrollAnchors(scroller));
+    if (!scroller) return;
+    return protectTypographyScroll(scroller, () => false, () => scroller.isConnected, selected ? sourceScrollAnchors(scroller) : undefined);
   }, [selected?.path, comparison]);
   const revisionOptions = bundle.revisions.map(({ revision_id }) => ({
     value: revision_id,
@@ -1484,7 +1484,7 @@ function WikiHistory({
         )}
         <div className="wiki-revision-list">
           {bundle.revisions.map((r, index) => (
-            <div key={r.revision_id} className="wiki-revision">
+            <div key={r.revision_id} data-anchor-id={`revision:${r.revision_id}`} className="wiki-revision">
               <span className="wiki-revision-marker">
                 <History size={14} />
               </span>

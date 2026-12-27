@@ -9,10 +9,18 @@ import android.widget.TextView;
 /** Left-aligned, wrapping native thumbnails for a single adjacent image activity group. */
 final class NativeViewedImages extends ViewGroup {
     private final NativeUi ui;
+    private final NativeDomainPresentation chrome;
+    private int verticalGap;
     private final NativeTranscriptImages images;
     private Object bound;
 
-    NativeViewedImages(NativeUi ui, NativeTranscriptImages images) { super(ui.context); this.ui = ui; this.images = images; }
+    NativeViewedImages(NativeUi parent, NativeTranscriptImages images) {
+        super(parent.context);
+        NativeDomainPresentation owner = NativeDomainPresentation.find(parent);
+        chrome = owner == null ? new NativeDomainPresentation(parent, this) : owner;
+        this.ui = chrome.ui; this.images = images;
+        chrome.paint(this, next -> { verticalGap = chrome.spacing(next, 8); requestLayout(); });
+    }
 
     void bind(NativeActivityModel.Group group) {
         org.json.JSONArray identity = new org.json.JSONArray();
@@ -27,12 +35,13 @@ final class NativeViewedImages extends ViewGroup {
                 String source = i < item.imageURLs.size() ? item.imageURLs.get(i) : "";
                 String name = path.isEmpty() ? "image" : path.replace('\\', '/').substring(path.replace('\\', '/').lastIndexOf('/') + 1);
                 FrameLayout tile = new FrameLayout(ui.context);
-                tile.setBackground(ui.shape(ui.soft, 6, ui.borderStrong)); tile.setClipToOutline(true);
+                chrome.paint(tile, next -> tile.setBackground(ui.shape(ui.soft, chrome.corner(next, 6), NativeDomainPresentation.color(next, "border"))));
+                tile.setClipToOutline(true);
                 tile.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
                 ImageView image = new NativeImageView(ui.context); image.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 image.setContentDescription(name); tile.addView(image, new FrameLayout.LayoutParams(-1, -1));
-                TextView fallback = ui.text(name, 10, ui.subtle); fallback.setGravity(android.view.Gravity.CENTER);
-                fallback.setMaxLines(3); fallback.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+                TextView fallback = chrome.meta(name); fallback.setGravity(android.view.Gravity.CENTER);
+                fallback.setMaxLines(3); fallback.setPadding(ui.dp(4), 0, ui.dp(4), 0); chrome.padding(fallback, 4, 4);
                 fallback.setContentDescription(ui.t("Image unavailable: {name}", "name", name));
                 fallback.setVisibility(GONE); tile.addView(fallback, new FrameLayout.LayoutParams(-1, -1));
                 tile.setFocusable(true); tile.setContentDescription(ui.t("Preview {name}", "name", name));
@@ -59,14 +68,14 @@ final class NativeViewedImages extends ViewGroup {
         int size = Math.min(ui.dp(80), available), gap = ui.dp(8), columns = Math.max(1, (available + gap) / (size + gap));
         for (int i = 0; i < getChildCount(); i++) getChildAt(i).measure(MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY));
         int rows = (getChildCount() + columns - 1) / columns;
-        setMeasuredDimension(resolveSize(Math.max(0, Math.min(columns, getChildCount()) * (size + gap) - gap), widthSpec), resolveSize(rows == 0 ? 0 : rows * (size + gap) - gap, heightSpec));
+        setMeasuredDimension(resolveSize(Math.max(0, Math.min(columns, getChildCount()) * (size + gap) - gap), widthSpec), resolveSize(rows == 0 ? 0 : rows * size + (rows - 1) * verticalGap, heightSpec));
     }
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         int x = 0, y = 0;
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i); int size = child.getMeasuredWidth();
-            if (x > 0 && x + size > getWidth()) { x = 0; y += size + ui.dp(8); }
+            if (x > 0 && x + size > getWidth()) { x = 0; y += size + verticalGap; }
             child.layout(x, y, x + size, y + size); x += size + ui.dp(8);
         }
     }

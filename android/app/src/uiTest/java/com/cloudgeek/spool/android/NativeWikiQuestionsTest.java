@@ -36,14 +36,17 @@ public class NativeWikiQuestionsTest {
             controller.get().setContentView(window); window.bind("index.md", "Project overview", "version-12345678901234567890");
             for (int[] item : new int[][]{{399,375,0},{400,376,1},{411,387,1},{480,300,1},{600,300,1},{601,431,0},{601,432,1},{1200,431,0},{1200,432,1},{1200,600,1}}) {
                 window.update(new NativeFloatingWindow.Bounds(12, 12, item[1], 520));
-                layout(window, ui.dp(item[0]));
+                for (int frame = 0; frame < 4; frame++) {
+                    layout(window.getRootView(), ui.dp(item[0])); layout(window, ui.dp(item[0]));
+                    window.getViewTreeObserver().dispatchOnPreDraw();
+                }
                 assertEquals("Permission at page/window " + item[0] + "/" + item[1], item[2] == 1, window.composer.permission.label.getVisibility() == View.VISIBLE);
                 assertEquals("Model at page/window " + item[0] + "/" + item[1], item[2] == 1, window.composer.model.label.getVisibility() == View.VISIBLE);
                 if (item[2] == 1 && item[1] >= 376) {
                     assertTrue(window.composer.permission.label.getWidth() > 0); assertTrue(window.composer.model.label.getWidth() > 0);
                 }
                 assertEquals(ui.dp(14), window.composer.getPaddingLeft()); assertEquals(ui.dp(10), window.composer.getPaddingTop());
-                assertEquals(item[0] <= 600 ? 16 : 14, window.editor.getTextSize(), .01);
+                assertEquals(NativeTypography.resolve("text.input", "normal", window.editor.getWidth() - window.editor.getCompoundPaddingLeft() - window.editor.getCompoundPaddingRight() <= ui.dp(NativeTypography.NARROW_EDITOR_MAX_WIDTH), null).fontSizeSp, window.editor.getTextSize(), .01);
                 assertTrue(window.composer.add.getRight() <= window.composer.permission.getLeft());
                 assertTrue(window.composer.permission.getRight() <= window.composer.model.getLeft());
                 assertTrue(window.composer.model.getRight() <= window.composer.send.getLeft());
@@ -78,7 +81,7 @@ public class NativeWikiQuestionsTest {
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             noFocusHighlights(window);
             window.composer.model.performClick();
-            NativePopover popup = ui.activePopover;
+            NativePopover popup = window.ui.activePopover;
             assertNotNull(popup); noFocusHighlights(popup.content.getRootView());
             View option = (View) text(popup.content, "Other model").getParent();
             option.setFocusableInTouchMode(true); assertTrue(option.requestFocus()); assertTrue(option.isFocused());
@@ -89,10 +92,10 @@ public class NativeWikiQuestionsTest {
             assertTrue(slider.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)));
             assertEquals(1, slider.getProgress());
             assertEquals("Other model", window.composer.model.label.getText().toString());
-            ui.dismissMenus();
-            window.scope.performClick(); noFocusHighlights(ui.activePopover.content.getRootView()); ui.dismissMenus();
-            window.composer.permission.performClick(); noFocusHighlights(ui.activePopover.content.getRootView());
-            ui.dismissMenus(); window.close();
+            window.ui.dismissMenus();
+            window.scope.performClick(); noFocusHighlights(window.ui.activePopover.content.getRootView()); window.ui.dismissMenus();
+            window.composer.permission.performClick(); noFocusHighlights(window.ui.activePopover.content.getRootView());
+            window.ui.dismissMenus(); window.close();
         }
     }
     @Test public void scopedQuestionsUseMemberChatShellAndRenderMarkdownAcrossTurns() throws Exception {
@@ -117,7 +120,7 @@ public class NativeWikiQuestionsTest {
             noFocusHighlights(window);
             assertTrue(calls.isEmpty());window.editor.setText("说明权限");assertTrue(window.send.isEnabled());window.send.performClick();assertEquals(2,calls.size());
             assertEquals("index.md",sent.get(0).optString("document"));assertEquals("version-1",sent.get(0).optString("revision"));assertEquals("requirements.md",sent.get(0).optJSONArray("files").optJSONObject(0).optString("name"));assertEquals(0,window.composer.attachments.getChildCount());
-            assertNotNull(text(window.log,"说明权限"));assertNotNull(text(window.log,"权限说明"));assertEquals(17,text(window.log,"权限说明").getTextSize(),.01);assertNull(text(window.log,"/wiki ask 说明权限"));assertEquals(ui.t("Stop response"),window.send.getContentDescription().toString());assertSame(window.editor,window.composer.input);assertSame(window.send,window.composer.send);
+            assertNotNull(text(window.log,"说明权限"));assertNotNull(text(window.log,"权限说明"));assertEquals(NativeTypography.resolve("text.heading.md","normal").fontSizeSp,text(window.log,"权限说明").getTextSize(),.01);assertNull(text(window.log,"/wiki ask 说明权限"));assertEquals(ui.t("Stop response"),window.send.getContentDescription().toString());assertSame(window.editor,window.composer.input);assertSame(window.send,window.composer.send);
             assertNotNull(text(window.log,"requirements.md"));assertNull(text(window.log,"Hidden tool process"));assertEquals(1,views(window.log,NativeChatStatus.class).size());
             List<NativeAttachmentCard> cards=views(window.log,NativeAttachmentCard.class);assertEquals(2,cards.size());assertNull(cards.get(0).remove);assertNull(cards.get(1).remove);
             noFocusHighlights(window);
@@ -126,7 +129,7 @@ public class NativeWikiQuestionsTest {
             double x=window.bounds.x;window.toolbar.getChildAt(0).dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT));assertTrue(window.bounds.x>=x); // Phone is constrained to the viewport.
             window.hide();assertEquals(View.GONE,window.getVisibility());assertEquals(2,calls.size());window.reveal();window.send.performClick();assertTrue(calls.get(calls.size()-1).contains("/stop?"));
             assertTrue(views(window.log,NativeChatStatus.class).isEmpty());
-            window.scope.performClick();((View)text(ui.activePopover.content,"整个 Wiki").getParent()).performClick();window.editor.setText("其他客户端呢？");window.send.performClick();assertEquals(2,sent.size());assertEquals("",sent.get(1).optString("document"));assertEquals(1,calls.stream().filter(value->value.contains("/conversations?")).count());
+            window.scope.performClick();((View)text(window.ui.activePopover.content,"整个 Wiki").getParent()).performClick();window.editor.setText("其他客户端呢？");window.send.performClick();assertEquals(2,sent.size());assertEquals("",sent.get(1).optString("document"));assertEquals(1,calls.stream().filter(value->value.contains("/conversations?")).count());
             assertEquals(2,views(window.log,NativeAttachmentCard.class).size());assertEquals(1,views(window.log,NativeChatStatus.class).size());
             layout(window,390);android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(390,950,android.graphics.Bitmap.Config.ARGB_8888);window.draw(new android.graphics.Canvas(image));java.nio.file.Path output=java.nio.file.Path.of(System.getProperty("spool.ui.artifacts"));java.nio.file.Files.createDirectories(output);try(java.io.OutputStream stream=java.nio.file.Files.newOutputStream(output.resolve("wiki-questions-"+(dark?"dark":"light")+".png"))){assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream));}image.recycle();
             window.close();assertEquals(0,window.log.getChildCount());
@@ -214,7 +217,7 @@ public class NativeWikiQuestionsTest {
             window.editor.setText("First no-tools question");assertTrue(window.send.isEnabled());
             String label=language.equals("zh-CN")?"无工具 · 仅 Wiki 快照":language.equals("ja")?"ツールなし · Wiki スナップショットのみ":"No tools · Wiki snapshot only";
             assertEquals(label,window.composer.permission.label.getText().toString());
-            assertFalse(window.composer.permission.isEnabled());window.composer.permission.performClick();assertNull(ui.activePopover);
+            assertFalse(window.composer.permission.isEnabled());window.composer.permission.performClick();assertNull(window.ui.activePopover);
             assertFalse(window.composer.add.isEnabled());window.composer.add.performClick();assertEquals(0,picked[0]);
             window.send.performClick();assertEquals(1,sent.size());assertEquals("pinned",sent.get(0).optString("revision"));
             for(String key:new String[]{"delivery","config_options","permission_mode","reasoning_effort","model","files"})assertFalse(key,sent.get(0).has(key));

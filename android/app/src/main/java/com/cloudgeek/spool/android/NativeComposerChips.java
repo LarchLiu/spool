@@ -7,22 +7,37 @@ import android.widget.TextView;
 
 /** 输入框顶部共用的透明描边胶囊：空间足够时同行，否则按实际宽度换行。 */
 final class NativeComposerChips extends LinearLayout {
+    final NativeDomainPresentation presentation;
     private final int gap;
+    private int verticalGap;
 
-    NativeComposerChips(NativeUi ui) { super(ui.context); gap = ui.dp(6); }
+    NativeComposerChips(NativeUi ui) {
+        super(ui.context); gap = ui.dp(6);
+        NativeDomainPresentation chrome = NativeDomainPresentation.find(ui);
+        if (chrome == null) chrome = new NativeDomainPresentation(ui, this);
+        presentation = chrome;
+        NativeDomainPresentation owner = chrome;
+        chrome.paint(this, next -> { verticalGap = owner.spacing(next, 6); requestLayout(); });
+    }
 
     static final class Pill extends LinearLayout {
         private TextView label;
+        private final NativeDomainPresentation chrome;
 
         Pill(NativeUi ui) {
             super(ui.context);
+            NativeDomainPresentation owner = NativeDomainPresentation.find(ui);
+            chrome = owner == null ? new NativeDomainPresentation(ui, this) : owner;
             setGravity(Gravity.CENTER_VERTICAL);
-            setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+            setPadding(ui.dp(8), 0, ui.dp(8), 0); chrome.padding(this, 4, 4);
             setMinimumHeight(ui.dp(24));
-            setBackground(ui.shape(0, 12, ui.borderStrong));
+            chrome.paint(this, next -> setBackground(chrome.ui.shape(0, chrome.corner(next, 12),
+                    NativeDomainPresentation.color(next, "border"))));
         }
 
-        void label(TextView value, LayoutParams params) { label = value; addView(value, params); }
+        void label(TextView value, LayoutParams params) {
+            label = chrome.text(value, "text.label"); chrome.textColor(value, "muted"); addView(value, params);
+        }
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             if (label != null) {
@@ -64,7 +79,7 @@ final class NativeComposerChips extends LinearLayout {
             if (child.getVisibility() == GONE) continue;
             measureChildWithMargins(child, MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), 0,
                     MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), 0);
-            if (used > 0 && used + gap + width(child) > available) { height += rowHeight + gap; used = 0; rowHeight = 0; }
+            if (used > 0 && used + gap + width(child) > available) { height += rowHeight + verticalGap; used = 0; rowHeight = 0; }
             used += (used == 0 ? 0 : gap) + width(child); rowHeight = Math.max(rowHeight, height(child));
         }
         setMeasuredDimension(resolveSize(width, widthSpec), resolveSize(height + rowHeight, heightSpec));
@@ -90,7 +105,7 @@ final class NativeComposerChips extends LinearLayout {
                 child.layout(childLeft, childTop, childLeft + child.getMeasuredWidth(), childTop + child.getMeasuredHeight());
                 x += width(child) + gap;
             }
-            y += rowHeight + gap; first = end;
+            y += rowHeight + verticalGap; first = end;
         }
     }
 }

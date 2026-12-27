@@ -59,24 +59,50 @@ Install Web dependencies with Bun before building Android. Gradle's
 `build/android/mermaid/assets/` using the pinned Web dependency and shared frame.
 Generated library bundles are not committed.
 
-Relevant checks from the repository root:
+仓库根目录中的常规检查：
 
 ```sh
 make test-web WEB_TESTS=./test/markdown-message.test.mjs
 sh tools/run.sh mermaid-types bun run --bun --cwd web check
-sh android/gradlew :app:testDebugUnitTest --tests '*NativeMermaidTest' --tests '*NativeCodeBlockTest'
+sh tools/run.sh mermaid-native sh android/tools/gradle.sh \
+  :app:testNativeVerifyUnitTest --tests '*NativeMermaidTest' --tests '*NativeCodeBlockTest'
 ```
 
-The browser check runs Chromium and WebKit against a production build with the
-server's CSP, the Vite development client and the generated Android document.
-It checks common diagram types, copy, stream updates, invalid-source recovery,
-themes, narrow/wide layouts, cache reuse after remounts and preview openings,
-shared compilation, cancellation, inert diagram links and isolation:
+### 浏览器到 Android 原生矢量的集成检查
+
+使用已安装的 Google Chrome（或用 `CHROME_BIN` 指定 Chromium 可执行文件）、
+Web 依赖中的 Playwright，以及与其版本匹配的 WebKit。若尚未安装 WebKit：
 
 ```sh
-sh tools/run.sh mermaid-assets bun android/tools/build-mermaid.mjs
-sh android/gradlew \
-  :app:testDebugUnitTest --tests '*NativeMermaidTest' --tests '*NativeCodeBlockTest'
-# Exercise the desktop server gateway with sandboxed script requests as well.
-sh tools/run.sh mermaid-desktop env SPOOL_MERMAID_BROWSER=1 go test ./cmd/desktop -run TestDesktopMermaidBrowser -v
+sh tools/run.sh mermaid-webkit bun web/node_modules/playwright/cli.js install webkit
+```
+
+运行完整链路：
+
+```sh
+make test-mermaid
+# Gradle 依赖已缓存时，可显式离线运行：
+sh tools/run.sh mermaid-test bun android/tools/check-mermaid.mjs --offline
+```
+
+该入口每次使用当前依赖和共享 frame 重新生成正式 Android 离线文档，在 Chromium
+和 WebKit 中调用真实 `SpoolMermaid.snapshot` 桥，生成流程图、时序图、类图、状态图、
+饼图、甘特图、矩形树图及深色流程图，共 16 份 SVG。浏览器保留文档的生产 CSP，
+阻止外部请求，并检查脚本和 CSP 错误。它不伪造矢量，也不改变生产图形或色板。
+
+SVG 位于本轮独立临时目录，通过 `SPOOL_MERMAID_VECTOR_DIR` 传给 API 26/35 的
+`NativeMermaidTest`；同时运行完整 `NativeCodeBlockTest`。入口只强制这次 Gradle
+测试任务重跑，检查 fresh JUnit XML、两个 SDK 的集成方法及全部选中测试，
+任何失败、错误、跳过或原生图片缺失都会使命令失败。常规原生单测没有浏览器夹具时
+仍会跳过这两个集成方法；不能把常规单测成功当作这条链路已经通过。
+
+浏览器/原生图片、实际 SVG、JUnit XML、Gradle 日志及带状态的 `summary.json`
+保存在 `build/artifacts/android-mermaid/`，仅保留最新诊断；临时服务器、浏览器及
+夹具由本轮关闭和清理。不依赖真实账号、设备或应用数据，也不代替 Android 实机验收。
+
+独立检查 Desktop 网关的 sandbox 脚本策略、图形更新、缩放和链接隔离：
+
+```sh
+sh tools/run.sh mermaid-desktop env SPOOL_MERMAID_BROWSER=1 \
+  go test ./cmd/desktop -run TestDesktopMermaidBrowser -v
 ```

@@ -27,25 +27,26 @@ final class NativeAvatarPicker extends NativeDialog {
     private int page;
     private boolean saving;
 
-    NativeAvatarPicker(NativeUi ui, JSONObject person, Save save, Consumer<String> link) {
-        super(ui, ui.label("Choose your avatar", "选择你的头像"), ui.label("Close avatar picker", "关闭头像选择器"));
+    NativeAvatarPicker(NativeUi parent, JSONObject person, Save save, Consumer<String> link) {
+        super(parent, parent.label("Choose your avatar", "选择你的头像"), parent.label("Close avatar picker", "关闭头像选择器"));
+        NativeUi ui = this.ui;
         this.person = person;
         this.save = save;
         this.link = link;
         JSONObject config = NativeAvatars.config(person);
         initialStyle = style = config.optString("style");
         initialSeed = seed = config.optString("seed");
-        cancel = ui.quietButton(ui.label("Cancel", "取消"), this::dismiss);
+        cancel = NativeDomainPresentation.find(ui).quiet(ui.label("Cancel", "取消"), this::dismiss);
         actions.addView(cancel);
-        saveButton = ui.button(ui.label("Save avatar", "保存头像"), true, this::save);
-        saveButton.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(10));
+        saveButton = NativeDomainPresentation.find(ui).button(ui.label("Save avatar", "保存头像"), true, this::save);
+        saveButton.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(10)); NativeDomainPresentation.find(ui).padding(saveButton, 10, 10);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
         params.setMarginStart(ui.dp(16));
         actions.addView(saveButton, params);
         render();
     }
 
-    private void space(int height) { body.addView(ui.space(height)); }
+    private void space(int height) { body.addView(NativeDomainPresentation.find(ui).gap(height)); }
 
     private View avatar(String style, String seed, int size) {
         return ui.avatar(NativeAvatars.withAvatar(person, style, seed), size);
@@ -72,17 +73,18 @@ final class NativeAvatarPicker extends NativeDialog {
     private void render() {
         body.removeAllViews();
         LinearLayout preview = ui.row();
-        preview.setPadding(ui.dp(17), ui.dp(17), ui.dp(17), ui.dp(17));
+        preview.setPadding(ui.dp(17), ui.dp(17), ui.dp(17), ui.dp(17)); NativeDomainPresentation.find(ui).padding(preview, 17, 17);
         GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {ui.soft, ui.elevated});
         gradient.setCornerRadius(ui.dp(14));
         gradient.setStroke(ui.dp(1), ui.line);
         preview.setBackground(gradient);
+        presentation.paint(preview, next -> { WebPalette palette = new WebPalette(next.dark); GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {palette.soft, palette.elevated}); background.setCornerRadius(ui.dp(presentation.corner(next, 14))); background.setStroke(ui.dp(1), NativeDomainPresentation.color(next, "border")); preview.setBackground(background); });
         preview.addView(avatar(style, seed, 80));
         LinearLayout description = ui.column();
-        TextView name = ui.bold(NativeAvatars.name(person), 16);
-        ui.typography(name, 16, ui.text, 700);
+        TextView name = NativeDomainPresentation.find(ui).label(NativeAvatars.name(person), "text.heading.sm");
+
         description.addView(name);
-        TextView hint = ui.text(seed.isEmpty() ? ui.label("Generated from your name", "根据你的名字生成") : ui.label("Picked by you", "由你选择"), 11, ui.muted);
+        TextView hint = NativeDomainPresentation.find(ui).label(seed.isEmpty() ? ui.label("Generated from your name", "根据你的名字生成") : ui.label("Picked by you", "由你选择"), "text.secondary");
         LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
         hintParams.topMargin = ui.dp(7);
         description.addView(hint, hintParams);
@@ -91,8 +93,8 @@ final class NativeAvatarPicker extends NativeDialog {
         preview.addView(description, descriptionParams);
         body.addView(preview);
         space(24);
-        TextView legend = ui.text(ui.label("Avatar style", "头像风格"), 12, ui.text);
-        ui.typography(legend, 12, ui.text, 500);
+        TextView legend = NativeDomainPresentation.find(ui).label(ui.label("Avatar style", "头像风格"), "text.label");
+
         body.addView(legend);
         space(10);
         boolean assistant = NativeAvatars.usesBotAvatar(person);
@@ -105,12 +107,12 @@ final class NativeAvatarPicker extends NativeDialog {
                 String value = NativeAvatarCatalog.STYLES[index];
                 String label = NativeAvatarCatalog.LABELS[index];
                 LinearLayout option = ui.padded(4, 0);
-                option.setPadding(ui.dp(5), ui.dp(13), ui.dp(5), ui.dp(10));
+                option.setPadding(ui.dp(5), ui.dp(13), ui.dp(5), ui.dp(10)); NativeDomainPresentation.find(ui).padding(option, 13, 10);
                 option.setGravity(Gravity.CENTER_HORIZONTAL);
                 boolean selected = value.equals(style);
-                option.setBackground(ui.states(selected ? ui.soft : ui.input, 10, selected ? ui.primary : ui.line, ui.hover, ui.input));
+                option.setBackground(ui.states(selected ? ui.soft : ui.input, 10, selected ? ui.primary : ui.line, ui.hover, ui.input)); presentation.paint(option, next -> { WebPalette palette = new WebPalette(next.dark); option.setBackground(ui.states(option.isSelected() ? palette.soft : palette.input, presentation.corner(next, 10), option.isSelected() ? palette.primary : NativeDomainPresentation.color(next, "border"), palette.hover, palette.input)); });
                 option.addView(avatar(value, "", 38));
-                TextView text = ui.text(label, 11, ui.text);
+                TextView text = NativeDomainPresentation.find(ui).label(label, "text.ui");
                 text.setGravity(Gravity.CENTER);
                 LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(-1, -2);
                 labelParams.topMargin = ui.dp(8);
@@ -125,12 +127,12 @@ final class NativeAvatarPicker extends NativeDialog {
         }
         space(16);
         LinearLayout automatic = ui.row();
-        automatic.setPadding(ui.dp(11), ui.dp(11), ui.dp(11), ui.dp(11));
-        automatic.setBackground(ui.states(ui.input, 10, seed.isEmpty() ? ui.primary : ui.line, ui.hover, ui.input));
+        automatic.setPadding(ui.dp(11), ui.dp(11), ui.dp(11), ui.dp(11)); NativeDomainPresentation.find(ui).padding(automatic, 11, 11);
+        automatic.setBackground(ui.states(ui.input, 10, seed.isEmpty() ? ui.primary : ui.line, ui.hover, ui.input)); presentation.paint(automatic, next -> { WebPalette palette = new WebPalette(next.dark); automatic.setBackground(ui.states(palette.input, presentation.corner(next, 10), automatic.isSelected() ? palette.primary : NativeDomainPresentation.color(next, "border"), palette.hover, palette.input)); });
         automatic.addView(avatar(style, "", 36));
         LinearLayout automaticCopy = ui.column();
-        automaticCopy.addView(ui.text(ui.label("Use my name", "使用我的名字"), 12, ui.text));
-        TextView automaticHint = ui.text(ui.label("Updates automatically when your name changes", "名字更改时自动更新"), 10, ui.muted);
+        automaticCopy.addView(NativeDomainPresentation.find(ui).label(ui.label("Use my name", "使用我的名字"), "text.label"));
+        TextView automaticHint = NativeDomainPresentation.find(ui).label(ui.label("Updates automatically when your name changes", "名字更改时自动更新"), "text.secondary");
         LinearLayout.LayoutParams automaticHintParams = new LinearLayout.LayoutParams(-1, -2);
         automaticHintParams.topMargin = ui.dp(4);
         automaticCopy.addView(automaticHint, automaticHintParams);
@@ -142,9 +144,9 @@ final class NativeAvatarPicker extends NativeDialog {
         body.addView(automatic);
         space(20);
         LinearLayout gallery = ui.row();
-        gallery.addView(ui.text(ui.label("Or pick one you like", "或选择喜欢的头像"), 12, ui.text), new LinearLayout.LayoutParams(0, -2, 1));
-        Button more = ui.quietButton(ui.label("More avatars", "更多头像"), () -> { page++; render(); });
-        ui.typography(more, 11, ui.muted, 400);
+        gallery.addView(NativeDomainPresentation.find(ui).label(ui.label("Or pick one you like", "或选择喜欢的头像"), "text.label"), new LinearLayout.LayoutParams(0, -2, 1));
+        Button more = NativeDomainPresentation.find(ui).quiet(ui.label("More avatars", "更多头像"), () -> { page++; render(); });
+
         more.setPadding(ui.dp(6), ui.dp(6), 0, ui.dp(6));
         ui.setButtonIcon(more, "refresh", 13, false);
         more.setEnabled(!saving);
@@ -161,11 +163,11 @@ final class NativeAvatarPicker extends NativeDialog {
                 boolean selected = seed.equals(candidate);
                 FrameLayout option = new FrameLayout(ui.context);
                 option.setPadding(0, ui.dp(8), 0, ui.dp(8));
-                option.setBackground(ui.states(selected ? ui.soft : ui.input, 12, selected ? ui.primary : ui.line, ui.hover, ui.input));
+                option.setBackground(ui.states(selected ? ui.soft : ui.input, 12, selected ? ui.primary : ui.line, ui.hover, ui.input)); presentation.paint(option, next -> { WebPalette palette = new WebPalette(next.dark); option.setBackground(ui.states(option.isSelected() ? palette.soft : palette.input, presentation.corner(next, 12), option.isSelected() ? palette.primary : NativeDomainPresentation.color(next, "border"), palette.hover, palette.input)); });
                 option.addView(avatar(style, candidate, 48), new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.CENTER));
                 if (selected) {
                     View check = ui.decorativeIcon("check", 13);
-                    check.setBackground(ui.shape(ui.soft, 999, 0));
+                    check.setBackground(ui.shape(ui.soft, 999, 0)); NativeDomainPresentation.find(ui).paint(check, next -> check.setBackground(ui.shape(new WebPalette(next.dark).soft, NativeDomainPresentation.find(ui).corner(next, 999), 0)));
                     FrameLayout.LayoutParams checkParams = new FrameLayout.LayoutParams(ui.dp(13), ui.dp(13), Gravity.BOTTOM | Gravity.END);
                     checkParams.setMarginEnd(ui.dp(2));
                     option.addView(check, checkParams);
@@ -179,8 +181,8 @@ final class NativeAvatarPicker extends NativeDialog {
             if (r < 12 / columns - 1) space(7);
         }
         space(18);
-        TextView credit = ui.text("", 10, ui.muted);
-        ui.lineHeight(credit, 1.8f);
+        TextView credit = NativeDomainPresentation.find(ui).label("", "text.meta");
+
         SpannableStringBuilder text = new SpannableStringBuilder(
                 ui.t("Generated on your device. Your name is never sent to DiceBear.") + " ");
         appendLink(text, "DiceBear", "https://www.dicebear.com/");

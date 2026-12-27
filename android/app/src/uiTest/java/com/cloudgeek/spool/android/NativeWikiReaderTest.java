@@ -345,9 +345,10 @@ public class NativeWikiReaderTest {
             View decor = reader.getWindow().getDecorView();
             decor.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY));
             decor.layout(0, 0, 390, 900);
-            NativeUi wikiUi = org.robolectric.util.ReflectionHelpers.getField(reader, "ui");
-            reader.questions.scope.performClick(); assertNotNull(wikiUi.activePopover); assertNull(ui.activePopover);
-            back.onBackInvoked(); assertNull(wikiUi.activePopover); assertTrue(reader.questions.isShown());
+            NativeUi wikiUi = org.robolectric.util.ReflectionHelpers.getField(reader, "ui"), questionUi = reader.questions.ui;
+            assertNotSame(wikiUi, questionUi);
+            reader.questions.scope.performClick(); assertNotNull(questionUi.activePopover); assertNull(wikiUi.activePopover); assertNull(ui.activePopover);
+            back.onBackInvoked(); assertNull(questionUi.activePopover); assertTrue(reader.questions.isShown());
             back.onBackInvoked(); assertEquals(View.GONE, reader.questions.getVisibility());
             assertNotNull(text(reader.body, "Version history")); assertTrue(reader.isShowing());
             back.onBackInvoked(); assertNull(text(reader.body, "Version history")); assertTrue(reader.isShowing());

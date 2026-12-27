@@ -19,7 +19,10 @@
   text-align: center;
 }
 .application-error h1 {
-  font-size: 20px;
+  font-family: var(--text-heading-md-font-family);
+  font-size: var(--text-heading-md-font-size);
+  line-height: var(--text-heading-md-line-height);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .application-error p {
   color: var(--muted);
@@ -126,6 +129,9 @@
 }
 body {
   margin: 0;
+  font: var(--text-ui-font-weight) var(--text-ui-font-size) /
+    var(--text-ui-line-height) var(--text-ui-font-family);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 button,
 input,
@@ -284,10 +290,12 @@ input[type="checkbox"]:disabled {
   }
 }
 .eyebrow {
-  font-size: 9px;
-  letter-spacing: 0.13em;
-  font-weight: 650;
+  font-weight: var(--typography-weight-semibold);
   color: var(--muted);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .icon {
   border: 0;
@@ -349,11 +357,13 @@ input[type="checkbox"]:disabled {
   padding: 0 4px 24px;
 }
 .nav-section h2 {
-  font-size: 13px;
   color: var(--muted);
-  font-weight: 500;
+  font-weight: var(--typography-weight-medium);
   margin: 0 0 9px;
-  line-height: 22px;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .nav-section + .nav-section {
   margin-top: 25px;
@@ -446,9 +456,12 @@ input[type="checkbox"]:disabled {
   border: 0;
   background: transparent;
   color: var(--text);
-  padding: 5px 8px;
+  padding: calc(5px * var(--chat-density-spacing)) 8px;
   text-align: left;
-  font-size: 13px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .project-toggle svg {
   flex-shrink: 0;
@@ -517,13 +530,16 @@ input[type="checkbox"]:disabled {
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 5px 7px;
+  padding: calc(5px * var(--chat-density-spacing)) 7px;
   color: var(--text);
   text-decoration: none;
-  font-size: 12px;
   white-space: nowrap;
   border-radius: 6px;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .project-plugin-menu-link:hover { background: var(--hover); }
 .project-plugin-menu-links {
@@ -672,11 +688,14 @@ input[type="checkbox"]:disabled {
   display: block;
   border: 0;
   background: transparent;
-  padding: 6px 8px;
-  font-size: 13px;
+  padding: calc(6px * var(--chat-density-spacing)) 8px;
   color: var(--muted);
   text-align: left;
   border-radius: 7px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .show-more.nested {
   margin-left: 24px;
@@ -687,9 +706,11 @@ input[type="checkbox"]:disabled {
 }
 .nav-empty {
   color: var(--subtle);
-  font-size: 11px;
-  padding: 2px 8px;
-  line-height: 1.8;
+  padding: calc(2px * var(--chat-density-spacing)) 8px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .nav-empty.nested {
   padding-left: 32px;
@@ -708,8 +729,11 @@ input[type="checkbox"]:disabled {
   display: flex;
   gap: 10px;
   align-items: center;
-  padding: 14px 10px;
-  font-size: 12px;
+  padding: calc(14px * var(--chat-density-spacing)) 10px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .side-foot > div {
   flex: 1;
@@ -722,16 +746,22 @@ input[type="checkbox"]:disabled {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 9px;
   color: var(--muted);
   margin-top: 4px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .desktop-settings {
   position: relative;
   gap: 8px;
   flex-shrink: 0;
-  font-size: 12px;
   text-decoration: none;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .update-indicator {
   display: inline-block;
@@ -771,13 +801,16 @@ input[type="checkbox"]:disabled {
   max-height: calc(100dvh - var(--sidebar-footer-height) - 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px;
+  padding: calc(16px * var(--chat-density-spacing)) 16px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--elevated);
   box-shadow: 0 8px 30px var(--shadow);
   color: var(--text);
-  font-size: 12px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .connection-popover .notification-settings {
   margin: 0;
@@ -816,8 +849,11 @@ input[type="checkbox"]:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  font-weight: 600;
+  font-weight: var(--typography-weight-semibold);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .desktop-login .login-story {
   --login-story-inset: 48px;
@@ -842,13 +878,18 @@ input[type="checkbox"]:disabled {
   align-self: center;
 }
 .desktop-login .login-panel label {
-  font-size: 12px;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .desktop-login .login-panel input {
   min-height: 40px;
-  padding: 9px 12px;
-  font-size: 14px;
-  line-height: 1.4;
+  padding: calc(9px * var(--chat-density-spacing)) 12px;
+  font-family: var(--text-input-font-family);
+  font-size: var(--text-input-editor-font-size);
+  line-height: var(--text-input-line-height);
+  letter-spacing: var(--text-input-letter-spacing);
 }
 .user-avatar {
   display: block;
@@ -930,16 +971,18 @@ input[type="checkbox"]:disabled {
   max-width: min(360px, calc(100vw - 16px));
   max-height: min(480px, calc(100dvh - 16px));
   overflow: auto;
-  padding: 9px 12px;
+  padding: calc(9px * var(--chat-density-spacing)) 12px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--elevated);
   color: var(--text);
   box-shadow: 0 4px 18px #0002;
-  font-size: 12px;
-  line-height: 1.6;
   white-space: normal;
   overflow-wrap: anywhere;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .chat-title-tooltip[data-side="right"] {
   max-width: min(300px, calc(100vw - 16px));
@@ -987,12 +1030,15 @@ input[type="checkbox"]:disabled {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 10px;
+  padding: calc(10px * var(--chat-density-spacing)) 10px;
   border: 0;
   border-radius: 7px;
   background: transparent;
   text-align: left;
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .chat-title-menu > button:hover:not(:disabled),
 .chat-title-menu > button:focus-visible {
@@ -1018,18 +1064,23 @@ input[type="checkbox"]:disabled {
   background: #0007;
 }
 .delete-chat-dialog p {
-  font-size: 13px;
-  line-height: 1.6;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .delete-chat-title {
   overflow-wrap: anywhere;
-  font-weight: 600;
+  font-weight: var(--typography-weight-semibold);
 }
 .delete-chat-dialog .rename-chat-actions button {
   min-height: 36px;
-  padding: 9px 16px;
-  font-size: 13px;
+  padding: calc(9px * var(--chat-density-spacing)) 16px;
   border-radius: 8px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .chat-title-menu .destructive,
 .delete-chat-dialog .destructive {
@@ -1038,17 +1089,23 @@ input[type="checkbox"]:disabled {
 .rename-chat-dialog label {
   display: block;
   margin-bottom: 8px;
-  font-size: 12px;
   color: var(--muted);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .rename-chat-dialog input,
 .queued-voice-editor textarea {
   width: 100%;
-  padding: 11px 12px;
+  padding: calc(11px * var(--chat-density-spacing)) 12px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--input);
-  font-size: 14px;
+  font-family: var(--text-input-font-family);
+  font-size: var(--text-input-editor-font-size);
+  line-height: var(--text-input-line-height);
+  letter-spacing: var(--text-input-letter-spacing);
 }
 .queued-voice-references {
   display: flex;
@@ -1083,8 +1140,11 @@ input[type="checkbox"]:disabled {
 .rename-chat-actions .primary {
   width: auto;
   margin: 0;
-  padding: 9px 16px;
-  font-size: 12px;
+  padding: calc(9px * var(--chat-density-spacing)) 16px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .agent-icon {
   display: block;
@@ -1096,16 +1156,21 @@ input[type="checkbox"]:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--text-label-font-weight);
   max-width: 50vw;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .heading span {
   display: block;
   margin-top: 4px;
   color: var(--muted);
-  font-size: 12px;
-  letter-spacing: 0.02em;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .heading-copy.has-agent > span {
   padding-left: 22px;
@@ -1141,8 +1206,11 @@ input[type="checkbox"]:disabled {
 }
 .online {
   position: relative;
-  font-size: 10px;
   white-space: nowrap;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .online summary {
   display: flex;
@@ -1161,15 +1229,18 @@ input[type="checkbox"]:disabled {
   place-items: center;
   flex-shrink: 0;
   min-width: 18px;
-  height: 18px;
+  height: auto;
   padding: 0 5px;
   border-radius: 10px;
   background: var(--color-primary);
   color: var(--color-on-primary);
-  font-size: 10px;
-  font-weight: 600;
+  font-weight: var(--text-meta-font-weight);
   font-variant-numeric: tabular-nums;
-  line-height: 1;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
+  min-height: 18px;
 }
 .avatar-stack {
   display: inline-flex;
@@ -1191,10 +1262,14 @@ input[type="checkbox"]:disabled {
 }
 .avatar-stack-more {
   width: 28px;
-  height: 28px;
-  font-size: 9px;
-  font-weight: 600;
+  height: auto;
+  font-weight: var(--typography-weight-semibold);
   color: var(--muted);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
+  min-height: 28px;
 }
 .online-dot,
 .away-dot {
@@ -1236,7 +1311,10 @@ input[type="checkbox"]:disabled {
 .online-list small {
   margin-left: auto;
   color: var(--subtle);
-  font-size: 9px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .online-chat-person {
   display: flex;
@@ -1288,9 +1366,11 @@ input[type="checkbox"]:disabled {
 }
 .people-group-picker .dialog-heading h2 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.5;
+  font-weight: var(--text-heading-md-font-weight);
+  font-family: var(--text-heading-md-font-family);
+  font-size: var(--text-heading-md-font-size);
+  line-height: var(--text-heading-md-line-height);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .people-group-picker > form {
   display: flex;
@@ -1307,27 +1387,34 @@ input[type="checkbox"]:disabled {
   display: grid;
   gap: 8px;
   margin-bottom: 12px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.5;
+  font-weight: var(--typography-weight-medium);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .people-group-name input {
   width: 100%;
   min-width: 0;
   min-height: 40px;
-  padding: 9px 12px;
+  padding: calc(9px * var(--chat-density-spacing)) 12px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--input);
   color: var(--text);
-  font-size: 14px;
-  font-weight: 400;
+  font-weight: var(--text-input-font-weight);
+  font-family: var(--text-input-font-family);
+  font-size: var(--text-input-editor-font-size);
+  line-height: var(--text-input-line-height);
+  letter-spacing: var(--text-input-letter-spacing);
 }
 .people-group-notice {
   margin: 0 0 20px;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.7;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .people-group-members {
   min-inline-size: 0;
@@ -1340,21 +1427,26 @@ input[type="checkbox"]:disabled {
 }
 .people-group-members legend {
   margin-bottom: 8px;
-  padding: 0;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.5;
+  padding: 0 0;
+  font-weight: var(--typography-weight-medium);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .people-group-members label {
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 44px;
-  padding: 8px 10px;
+  padding: calc(8px * var(--chat-density-spacing)) 10px;
   border: 1px solid transparent;
   border-radius: 9px;
-  font-size: 13px;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .people-group-members label:hover {
   background: var(--hover);
@@ -1379,22 +1471,26 @@ input[type="checkbox"]:disabled {
   gap: 10px;
   min-height: 104px;
   margin: 0;
-  padding: 16px;
+  padding: calc(16px * var(--chat-density-spacing)) 16px;
   border: 1px dashed var(--line);
   border-radius: 10px;
   background: var(--input);
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
   text-align: center;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .people-group-empty svg {
   color: var(--subtle);
 }
 .people-group-body > .people-group-error {
   margin: 12px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .people-group-actions {
   display: flex;
@@ -1409,8 +1505,11 @@ input[type="checkbox"]:disabled {
 .people-group-actions small {
   flex-shrink: 0;
   color: var(--muted);
-  font-size: 12px;
   white-space: nowrap;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .people-group-actions .primary {
   justify-content: center;
@@ -1418,17 +1517,22 @@ input[type="checkbox"]:disabled {
   min-width: 112px;
   min-height: 38px;
   margin: 0;
-  padding: 9px 18px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 20px;
+  padding: calc(9px * var(--chat-density-spacing)) 18px;
+  font-weight: var(--typography-weight-medium);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 @media (max-width: 400px) {
   .people-group-picker {
     --people-group-padding: 20px;
   }
   .people-group-name input {
-    font-size: 16px;
+    font-family: var(--text-input-font-family);
+    font-size: var(--text-input-editor-font-size);
+    line-height: var(--text-input-line-height);
+    letter-spacing: var(--text-input-letter-spacing);
   }
 }
 .group-chat-avatar {
@@ -1463,8 +1567,12 @@ input[type="checkbox"]:disabled {
 }
 .people-group-avatar .avatar-stack-more {
   width: 18px;
-  height: 18px;
-  font-size: 8px;
+  height: auto;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
+  min-height: 18px;
 }
 .people-group-avatar .avatar-stack-item + .avatar-stack-more {
   margin-left: 1px;
@@ -1473,13 +1581,17 @@ input[type="checkbox"]:disabled {
   display: inline-grid;
   place-items: center;
   min-width: 17px;
-  height: 17px;
+  height: auto;
   padding: 0 4px;
   border-radius: 10px;
   background: var(--color-primary);
   color: var(--color-on-primary);
-  font-size: 9px;
-  font-weight: 600;
+  font-weight: var(--typography-weight-semibold);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
+  min-height: 17px;
 }
 .direct-inbox-button {
   position: relative;
@@ -1534,14 +1646,20 @@ input[type="checkbox"]:disabled {
 }
 .direct-message-heading h2 {
   margin: 0 0 4px;
-  font-size: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--text-heading-sm-font-family);
+  font-size: var(--text-heading-sm-font-size);
+  line-height: var(--text-heading-sm-line-height);
+  letter-spacing: var(--text-heading-sm-letter-spacing);
 }
 .direct-message-heading small {
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .direct-message-body {
   display: grid;
@@ -1586,7 +1704,10 @@ input[type="checkbox"]:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .direct-message-conversations .direct-unread {
   position: absolute;
@@ -1635,13 +1756,16 @@ input[type="checkbox"]:disabled {
   gap: 5px;
   width: 100%;
   min-height: 48px;
-  padding: 8px 3px;
+  padding: calc(8px * var(--chat-density-spacing)) 3px;
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
   color: var(--text);
-  font-size: 11px;
   text-align: center;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .direct-message-conversations .group-chat-avatar {
   width: 30px;
@@ -1665,10 +1789,12 @@ input[type="checkbox"]:disabled {
   min-height: 0;
   overflow-y: auto;
   margin: 0;
-  padding: 10px 20px;
+  padding: calc(10px * var(--chat-density-spacing)) 20px;
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.6;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .direct-message-log {
   display: flex;
@@ -1685,8 +1811,10 @@ input[type="checkbox"]:disabled {
   max-width: 260px;
   text-align: center;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.8;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .direct-message {
   display: flex;
@@ -1727,16 +1855,21 @@ input[type="checkbox"]:disabled {
 }
 .direct-message p {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
 }
 .direct-message-entry > time {
   display: block;
   padding: 0 2px;
   color: var(--muted);
-  font-size: 9px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .direct-message-composer {
   display: flex;
@@ -1749,14 +1882,16 @@ input[type="checkbox"]:disabled {
 .direct-message-composer textarea {
   flex: 1;
   min-width: 0;
-  padding: 8px 10px;
+  padding: calc(8px * var(--chat-density-spacing)) 10px;
   resize: none;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--input);
   color: var(--text);
-  font-size: 13px;
-  line-height: 20px;
+  font-family: var(--text-input-font-family);
+  font-size: var(--text-input-editor-font-size);
+  line-height: var(--text-input-line-height);
+  letter-spacing: var(--text-input-letter-spacing);
 }
 .direct-message-composer .primary {
   display: flex;
@@ -1880,7 +2015,10 @@ input[type="checkbox"]:disabled {
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 10px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .history {
   overflow-anchor: none;
@@ -1898,9 +2036,12 @@ input[type="checkbox"]:disabled {
 }
 .history-error {
   color: var(--muted);
-  font-size: 12px;
   text-align: center;
   margin: 0 0 24px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .history-older {
   display: block;
@@ -1908,7 +2049,10 @@ input[type="checkbox"]:disabled {
   padding: 8px 12px;
 }
 .history-older.quiet {
-  font-size: 10px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .welcome {
   padding: 12vh 0 35px;
@@ -1925,19 +2069,25 @@ input[type="checkbox"]:disabled {
   object-fit: contain;
 }
 .welcome > .eyebrow {
-  font-size: 8px;
-  letter-spacing: 0.19em;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .welcome h1 {
-  font-size: clamp(22px, 3vw, 32px);
-  font-weight: 650;
-  letter-spacing: -1px;
+  font-weight: var(--text-heading-lg-font-weight);
   margin: 18px 0;
+  font-family: var(--text-heading-lg-font-family);
+  font-size: var(--text-heading-lg-font-size);
+  line-height: var(--text-heading-lg-line-height);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
 }
 .welcome p {
-  font-size: 13px;
   color: var(--muted);
-  line-height: 1.9;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .welcome-notes {
   display: flex;
@@ -1949,8 +2099,11 @@ input[type="checkbox"]:disabled {
   display: flex;
   gap: 6px;
   align-items: center;
-  font-size: 9px;
   color: var(--subtle);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .turn {
   padding-bottom: 38px;
@@ -1982,13 +2135,16 @@ input[type="checkbox"]:disabled {
   max-height: min(320px, calc(100dvh - 16px));
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px;
+  padding: calc(6px * var(--chat-density-spacing)) 6px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--elevated);
   box-shadow: 0 8px 30px var(--shadow);
   color: var(--text);
-  font-size: 13px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .chat-operator-list {
   list-style: none;
@@ -2029,8 +2185,10 @@ input[type="checkbox"]:disabled {
   width: auto;
   min-width: 20px;
   padding: 0 3px;
-  font-size: 8px;
-  line-height: 1;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .nav-chat .avatar-stack-item + .avatar-stack-item {
   margin-left: -10px;
@@ -2050,9 +2208,12 @@ input[type="checkbox"]:disabled {
 .turn-actions {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 0;
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .turn-actions-toggle {
   display: flex;
@@ -2060,12 +2221,14 @@ input[type="checkbox"]:disabled {
   gap: 4px;
   border: 0;
   border-radius: 4px;
-  padding: 3px 0;
+  padding: calc(3px * var(--chat-density-spacing)) 0;
   background: transparent;
   color: var(--muted);
-  font: inherit;
-  font-size: 11px;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .turn-actions-toggle:hover,
 .turn-actions-toggle:focus-visible {
@@ -2132,7 +2295,7 @@ input[type="checkbox"]:disabled {
   align-items: center;
   gap: 4px;
   margin: 8px 0 0;
-  padding: 2px 0;
+  padding: calc(2px * var(--chat-density-spacing)) 0;
   border: 0;
   background: transparent;
   color: var(--text-ui-color);
@@ -2294,8 +2457,11 @@ a.attachment-open {
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  padding: 5px;
-  font-size: 10px;
+  padding: calc(5px * var(--chat-density-spacing)) 5px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .viewed-image-unavailable span {
   max-width: 100%;
@@ -2342,9 +2508,12 @@ a.attachment-open {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: calc(6px * var(--chat-density-spacing)) 8px;
   width: 100%;
-  font-size: 10px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .attachment-name svg {
   flex-shrink: 0;
@@ -2379,7 +2548,10 @@ a.attachment-open {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .image-preview-toolbar a {
   color: inherit;
@@ -2431,10 +2603,13 @@ a.attachment-open {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 16px;
+  padding: calc(16px * var(--chat-density-spacing)) 16px;
   color: var(--muted);
-  font-size: 12px;
   text-align: center;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .attachment-open .image-load-error {
   height: 100%;
@@ -2472,20 +2647,32 @@ a.attachment-open {
 .markdown :is(h1, h2, h3, h4, h5, h6) {
   margin: 1.2em 0 0.55em;
   line-height: 1.4;
-  font-weight: 650;
+  font-weight: var(--typography-weight-semibold);
   letter-spacing: -0.02em;
 }
 .markdown h1 {
-  font-size: 1.65em;
+  font-family: var(--text-heading-lg-font-family);
+  font-size: var(--text-heading-lg-font-size);
+  line-height: var(--text-heading-lg-line-height);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
 }
 .markdown h2 {
-  font-size: 1.4em;
+  font-family: var(--text-heading-md-font-family);
+  font-size: var(--text-heading-md-font-size);
+  line-height: var(--text-heading-md-line-height);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .markdown h3 {
-  font-size: 1.18em;
+  font-family: var(--text-heading-sm-font-family);
+  font-size: var(--text-heading-sm-font-size);
+  line-height: var(--text-heading-sm-line-height);
+  letter-spacing: var(--text-heading-sm-letter-spacing);
 }
 .markdown :is(h4, h5, h6) {
-  font-size: 1em;
+  font-family: var(--text-heading-sm-font-family);
+  font-size: var(--text-heading-sm-font-size);
+  line-height: var(--text-heading-sm-line-height);
+  letter-spacing: var(--text-heading-sm-letter-spacing);
 }
 .markdown :is(ul, ol) {
   margin: 0.6em 0 1em;
@@ -2658,12 +2845,15 @@ a.attachment-open {
 .mermaid-preview[open] { display: flex; flex-direction: column; }
 .mermaid-preview::backdrop { background: rgb(0 0 0 / 72%); backdrop-filter: blur(6px); }
 .mermaid-preview .markdown-mermaid { flex: 1; min-height: 0; }
-.mermaid-loading { display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 13px; }
+.mermaid-loading { display: grid; place-items: center; height: 100%; color: var(--muted); font-family: var(--text-secondary-font-family); font-size: var(--text-secondary-font-size); line-height: var(--text-secondary-line-height); letter-spacing: var(--text-secondary-letter-spacing); }
 .mermaid-preview pre { margin: 0; padding: 16px; height: 100%; overflow: auto; box-sizing: border-box; }
 .mermaid-zoom-toolbar { position: absolute; display: flex; gap: 6px; bottom: 16px; left: 50%; transform: translateX(-50%); border: 1px solid var(--border-strong); border-radius: 10px; padding: 4px; background: var(--elevated); }
 .markdown table {
   border-collapse: collapse;
-  font-size: 0.92em;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .markdown :is(th, td) {
   padding: 7px 12px;
@@ -2672,7 +2862,7 @@ a.attachment-open {
 }
 .markdown th {
   background: var(--soft);
-  font-weight: 650;
+  font-weight: var(--typography-weight-semibold);
 }
 .markdown hr {
   border: 0;
@@ -2689,9 +2879,12 @@ a.attachment-open {
   opacity: 1;
 }
 .work-label {
-  font-size: 13px;
   color: var(--muted);
   margin-bottom: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .work-metadata {
   color: var(--subtle);
@@ -2777,7 +2970,10 @@ a.attachment-open {
   overflow-wrap: anywhere;
 }
 .tool-progress-message .markdown {
-  font-size: 14px;
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
 }
 .tool-progress-user {
   min-width: 0;
@@ -2791,14 +2987,16 @@ a.attachment-open {
   gap: 8px;
   width: 100%;
   min-width: 0;
-  padding: 4px 5px;
+  padding: calc(4px * var(--chat-density-spacing)) 5px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  font-size: 13px;
   text-align: left;
-  line-height: 1.5;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .tool-activity-summary:hover {
   color: var(--text);
@@ -2815,9 +3013,12 @@ a.attachment-open {
   gap: 0.35em;
   flex-shrink: 0;
   color: var(--subtle);
-  font-size: 11px;
   font-variant-numeric: lining-nums tabular-nums;
   white-space: nowrap;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .tool-activity-additions {
   color: #18a46c;
@@ -2834,9 +3035,12 @@ a.attachment-open {
 .tool-activity-outcome {
   flex-shrink: 0;
   color: var(--error-text);
-  font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .tool-activity-caret {
   display: inline-flex;
@@ -2874,7 +3078,10 @@ a.attachment-open {
 .tool-task-progress,
 .tool-task-badge {
   color: var(--subtle);
-  font-size: 11px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .tool-task-badge {
   flex-shrink: 0;
@@ -2885,7 +3092,10 @@ a.attachment-open {
 }
 .tool-task-facts {
   color: var(--subtle);
-  font-size: 11px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .tool-task-steps {
   display: flex;
@@ -2903,8 +3113,10 @@ a.attachment-open {
   gap: 7px;
   min-width: 0;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .tool-task-step > svg {
   flex-shrink: 0;
@@ -2934,14 +3146,16 @@ a.attachment-open {
   gap: 7px;
   width: 100%;
   min-width: 0;
-  padding: 3px 5px;
+  padding: calc(3px * var(--chat-density-spacing)) 5px;
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
   text-align: left;
-  line-height: 1.5;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .tool-activity-item-summary:hover {
   color: var(--text);
@@ -3009,25 +3223,29 @@ a.attachment-open {
   display: block;
   margin-bottom: 4px;
   color: var(--subtle);
-  font-size: 10px;
-  letter-spacing: 0.05em;
   text-transform: uppercase;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .tool-detail pre {
   margin: 0;
   max-height: 260px;
   overflow: auto;
   color: var(--text);
-  font:
-    12px/1.6 "SFMono-Regular",
-    Consolas,
-    "Liberation Mono",
-    monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-family: var(--text-code-font-family);
+  font-size: var(--presentation-code-font-size);
+  line-height: var(--text-code-line-height);
+  letter-spacing: var(--text-code-letter-spacing);
 }
 .tool-detail .markdown {
-  font-size: 13px;
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
 }
 .tool-diff {
   max-width: 100%;
@@ -3044,7 +3262,10 @@ a.attachment-open {
 .tool-diff-note {
   margin: 10px 12px;
   color: var(--subtle);
-  font-size: 12px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .tool-result-source {
   margin-top: 8px;
@@ -3052,7 +3273,10 @@ a.attachment-open {
 .tool-result-source summary {
   color: var(--subtle);
   cursor: pointer;
-  font-size: 11px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .tool-result-source[open] summary {
   margin-bottom: 6px;
@@ -3092,13 +3316,16 @@ a.attachment-open {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 12px;
+  padding: calc(12px * var(--chat-density-spacing)) 12px;
   border: 2px dashed var(--color-primary);
   border-radius: inherit;
   background: var(--elevated);
   color: var(--color-primary);
-  font-size: 14px;
   pointer-events: none;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .composer textarea {
   display: block;
@@ -3137,15 +3364,21 @@ a.attachment-open {
   box-shadow: 0 6px 24px var(--shadow);
 }
 .slash-command-group {
-  padding: 12px 7px 5px;
+  padding: calc(12px * var(--chat-density-spacing)) 7px calc(5px * var(--chat-density-spacing));
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
+  font-weight: var(--typography-weight-regular);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .slash-command-menu .slash-command-source {
   flex: 0 1 auto;
   max-width: 30%;
-  font-size: 12px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .slash-command-menu button {
   display: flex;
@@ -3180,11 +3413,14 @@ a.attachment-open {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 50%;
-  font-size: 13px;
-  font-weight: 400;
+  font-weight: var(--typography-weight-regular);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .slash-command-menu small {
   display: block;
@@ -3198,13 +3434,19 @@ a.attachment-open {
   white-space: normal;
 }
 .slash-command-empty {
-  padding: 8px 12px;
-  font-size: 12px;
+  padding: calc(8px * var(--chat-density-spacing)) 12px;
   color: var(--subtle);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .slash-command-menu small {
   color: var(--subtle);
-  font-size: 13px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .slash-command-menu[aria-multiselectable="true"] button[aria-selected="true"] {
   background: transparent;
@@ -3221,16 +3463,22 @@ a.attachment-open {
 }
 .slash-command-menu .slash-command-mcp-footer button {
   width: auto;
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .composer-library-mcps {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 12px 12px 6px;
-  font-size: 12px;
+  padding: calc(12px * var(--chat-density-spacing)) 12px calc(6px * var(--chat-density-spacing));
   color: var(--muted);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .composer-library-mcps > button,
 .composer-library-mcp {
@@ -3259,9 +3507,12 @@ a.attachment-open {
   color: inherit;
 }
 .goal-command-hint {
-  padding: 0 19px 8px;
+  padding: 0 19px calc(8px * var(--chat-density-spacing));
   color: var(--subtle);
-  font-size: 11px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .chat-command-results {
   max-height: 180px;
@@ -3286,7 +3537,10 @@ a.attachment-open {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-family: var(--text-code-font-family);
+  font-size: var(--presentation-code-font-size);
+  line-height: var(--text-code-line-height);
+  letter-spacing: var(--text-code-letter-spacing);
 }
 .queued-messages {
   position: relative;
@@ -3338,8 +3592,11 @@ a.attachment-open {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 13px;
   color: var(--text);
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
 }
 .message-delivery-status {
   display: inline-flex;
@@ -3348,8 +3605,10 @@ a.attachment-open {
   gap: 5px;
   flex-shrink: 0;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 24px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .message-delivery-status.sending > svg { animation: spin .8s linear infinite; }
 .message-delivery-status.failed { color: var(--error-text); }
@@ -3368,8 +3627,11 @@ a.attachment-open {
 .voice-retry-draft > span {
   display: block;
   overflow-wrap: anywhere;
-  font-size: 12px;
   color: var(--muted);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .voice-retry-draft .dismissible-error { width: 100%; margin: 8px 0 0; }
 @media (prefers-reduced-motion: reduce) {
@@ -3380,13 +3642,16 @@ a.attachment-open {
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
-  padding: 4px 8px;
+  padding: calc(4px * var(--chat-density-spacing)) 8px;
   border: 0;
   border-radius: 7px;
   background: none;
   color: inherit;
-  font-size: 12px;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .queued-message-steer:hover:not(:disabled) {
   background: var(--hover);
@@ -3440,14 +3705,17 @@ a.attachment-open {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 8px;
+  padding: calc(8px * var(--chat-density-spacing)) 8px;
   border: 0;
   border-radius: 5px;
   background: none;
   color: var(--text);
   text-align: left;
-  font-size: 13px;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .queued-message-menu button:hover,
 .queued-message-menu button:focus-visible {
@@ -3466,14 +3734,19 @@ a.attachment-open {
   max-width: 250px;
   margin-top: 4px;
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.5;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .agent-config-section h4 {
   margin: 8px 9px 4px;
   color: var(--muted);
-  font-size: 10px;
-  font-weight: 500;
+  font-weight: var(--typography-weight-medium);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .agent-config-section + .agent-config-section {
   border-top: 1px solid var(--line);
@@ -3491,12 +3764,15 @@ a.attachment-open {
 .agent-config-clear {
   border: 0;
   border-radius: 7px;
-  padding: 6px 9px;
+  padding: calc(6px * var(--chat-density-spacing)) 9px;
   margin-top: 6px;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .agent-config-clear:hover:not(:disabled),
 .agent-config-clear:focus-visible {
@@ -3524,9 +3800,12 @@ a.attachment-open {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 9px;
   color: var(--subtle);
   white-space: nowrap;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .composer-actions {
   display: flex;
@@ -3586,12 +3865,15 @@ a.attachment-open {
 }
 .screenshot-options a {
   display: block;
-  padding: 9px;
+  padding: calc(9px * var(--chat-density-spacing)) 9px;
   border-radius: 7px;
   text-decoration: none;
   color: var(--text);
-  font-size: 12px;
-  font-weight: 500;
+  font-weight: var(--typography-weight-medium);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .screenshot-options a:hover,
 .screenshot-options a:focus-visible {
@@ -3607,12 +3889,15 @@ a.attachment-open {
   gap: 6px;
   max-width: min(190px, 100%);
   min-height: 32px;
-  padding: 3px 10px;
+  padding: calc(3px * var(--chat-density-spacing)) 10px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .permission-summary svg {
   flex-shrink: 0;
@@ -3651,8 +3936,11 @@ a.attachment-open {
   align-items: center;
   justify-content: space-between;
   margin: 0;
-  padding: 9px;
-  font-size: 12px;
+  padding: calc(9px * var(--chat-density-spacing)) 9px;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .permission-popover h3 small {
   font-weight: normal;
@@ -3660,8 +3948,11 @@ a.attachment-open {
 }
 .permission-popover p {
   margin: 7px 9px;
-  font-size: 11px;
   color: var(--muted);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .permission-option {
   display: flex;
@@ -3680,15 +3971,20 @@ a.attachment-open {
 }
 .permission-option strong {
   display: block;
-  font-size: 12px;
-  font-weight: 500;
+  font-weight: var(--typography-weight-medium);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .permission-option small {
   display: block;
-  font-size: 10px;
-  line-height: 1.5;
   color: var(--muted);
   margin-top: 3px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .permission-option svg {
   flex-shrink: 0;
@@ -3705,8 +4001,10 @@ a.attachment-open {
 .permission-popover .permission-scope {
   border-top: 1px solid var(--border-strong);
   padding-top: 9px;
-  font-size: 10px;
-  line-height: 1.5;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .bypass-confirmation {
   border: 1px solid var(--error-border);
@@ -3725,19 +4023,28 @@ a.attachment-open {
   color: var(--error-text);
 }
 .permission-popover .bypass-confirmation .quiet {
-  font-size: 10px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .approval-waiting {
   color: var(--muted);
-  font-size: 12px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .approval-card {
   margin: 16px 0;
-  padding: 18px;
+  padding: calc(18px * var(--chat-density-spacing)) 18px;
   border: 1px solid var(--border-strong);
   border-radius: 13px;
   background: var(--soft);
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .approval-heading {
   display: flex;
@@ -3755,9 +4062,12 @@ a.attachment-open {
   padding: 12px;
   border-radius: 7px;
   background: var(--elevated);
-  font-size: 11px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-family: var(--text-code-font-family);
+  font-size: var(--presentation-code-font-size);
+  line-height: var(--text-code-line-height);
+  letter-spacing: var(--text-code-letter-spacing);
 }
 .approval-card small {
   color: var(--muted);
@@ -3793,7 +4103,11 @@ a.attachment-open {
   border: 1px solid var(--border-strong); border-radius: 7px;
   font: inherit;
 }
-.approval-field textarea[spellcheck="false"] { font-family: monospace; font-size: 11px; }
+.approval-field textarea[spellcheck="false"] {
+  font-family: var(--text-code-font-family);
+  font-size: var(--presentation-code-font-size);
+  line-height: var(--text-code-line-height);
+  letter-spacing: var(--text-code-letter-spacing); }
 .approval-field textarea.approval-secret-hidden { -webkit-text-security: disc; }
 /* 不支持 textarea 密码遮罩的引擎也必须默认隐藏私密值。 */
 @supports not (-webkit-text-security: disc) {
@@ -3803,7 +4117,7 @@ a.attachment-open {
 }
 .approval-field details { width: 100%; }
 .approval-choice > input:not([type="hidden"]) { margin-top: 6px; }
-.custom-select-description { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.custom-select-description { display: block; margin-top: 4px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--text-secondary-font-family); font-size: var(--text-secondary-font-size); line-height: var(--text-secondary-line-height); letter-spacing: var(--text-secondary-letter-spacing); }
 .approval-split { display: inline-flex; min-width: 0; max-width: 100%; align-items: stretch; }
 .approval-split > .primary:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }
 .approval-split .custom-select { display: flex; flex: 0 0 auto; }
@@ -3841,9 +4155,11 @@ a.attachment-open {
   min-height: 34px;
   width: auto;
   margin: 0;
-  padding: 9px 17px;
-  font-size: 12px;
-  line-height: 16px;
+  padding: calc(9px * var(--chat-density-spacing)) 17px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .approval-card .quiet {
   border-radius: 9px;
@@ -3900,10 +4216,12 @@ a.attachment-open {
   gap: 4px 16px;
   max-width: 900px;
   text-align: center;
-  font-size: 9px;
-  line-height: 16px;
   color: var(--subtle);
   margin: 10px auto 0;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .scroll-latest {
   position: absolute;
@@ -3932,10 +4250,13 @@ a.attachment-open {
   border-radius: 20px;
   background: var(--soft);
   color: var(--muted);
-  font-size: 10px;
-  padding: 8px 10px;
+  padding: calc(8px * var(--chat-density-spacing)) 10px;
   max-width: min(300px, 100%);
   white-space: nowrap;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .picker-summary:hover:not(:disabled) {
   background: var(--control-hover);
@@ -4008,7 +4329,10 @@ a.attachment-open {
 }
 .agent-config-status {
   flex: 0 0 auto;
-  font-size: 11px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .agent-config-status p {
   margin: 3px 0;
@@ -4090,12 +4414,15 @@ a.attachment-open {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
   color: var(--muted);
   margin: 2px 10px 7px;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .agent-model-list h3 small {
-  font-weight: 400;
+  font-weight: var(--typography-weight-regular);
 }
 .agent-group-name {
   display: inline-flex;
@@ -4111,10 +4438,13 @@ a.attachment-open {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
+  padding: calc(8px * var(--chat-density-spacing)) 10px;
   text-align: left;
   background: transparent;
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .agent-model-option span {
   overflow-wrap: anywhere;
@@ -4136,14 +4466,19 @@ a.attachment-open {
   margin-bottom: 13px;
   text-align: center;
   color: #2778b9;
-  font-size: 13px;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .model-popover label {
-  font-size: 9px;
-  letter-spacing: 0.06em;
   color: var(--muted);
   display: grid;
   gap: 6px;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .model-popover select,
 .model-popover label input {
@@ -4152,9 +4487,12 @@ a.attachment-open {
   border: 1px solid var(--border-strong);
   background: var(--input);
   border-radius: 9px;
-  padding: 8px;
-  font-size: 11px;
+  padding: calc(8px * var(--chat-density-spacing)) 8px;
   color: var(--text);
+  font-family: var(--text-input-font-family);
+  font-size: var(--text-input-editor-font-size);
+  line-height: var(--text-input-line-height);
+  letter-spacing: var(--text-input-letter-spacing);
 }
 .effort-track {
   position: relative;
@@ -4242,25 +4580,32 @@ a.attachment-open {
   display: flex;
   justify-content: space-between;
   color: var(--muted);
-  font-size: 9px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .model-popover p {
-  font-size: 10px;
-  line-height: 1.7;
   color: var(--muted);
   margin-bottom: 0;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .error {
-  padding: 11px 14px;
+  padding: calc(11px * var(--chat-density-spacing)) 14px;
   border: 1px solid var(--error-border);
   border-radius: 10px;
   background: var(--error-bg);
   color: var(--error-text);
-  font-size: 12px;
-  line-height: 1.7;
   overflow-wrap: anywhere;
   max-width: 900px;
   margin: 10px auto;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .dismissible-error {
   display: flex;
@@ -4280,10 +4625,13 @@ a.attachment-open {
   gap: 8px;
   align-items: center;
   justify-content: center;
-  padding: 9px 15px;
+  padding: calc(9px * var(--chat-density-spacing)) 15px;
   background: var(--notice-bg);
   color: var(--notice-text);
-  font-size: 10px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .connection button {
   border: 0;
@@ -4299,7 +4647,10 @@ a.attachment-open {
   justify-content: center;
   gap: 15px;
   color: var(--muted);
-  font-size: 12px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .login {
   display: grid;
@@ -4363,14 +4714,18 @@ a.attachment-open {
   margin: 20px 0;
 }
 .login-story p {
-  font-size: 13px;
-  line-height: 2;
   color: var(--muted);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .login-foot {
-  font-size: 8px;
-  letter-spacing: 0.13em;
   color: var(--subtle);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .login-panel {
   display: grid;
@@ -4382,21 +4737,30 @@ a.attachment-open {
   width: 100%;
 }
 .login-panel h2 {
-  font-weight: 600;
-  font-size: 26px;
+  font-weight: var(--text-heading-lg-font-weight);
   margin: 15px 0;
+  font-family: var(--text-heading-lg-font-family);
+  font-size: var(--text-heading-lg-font-size);
+  line-height: var(--text-heading-lg-line-height);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
 }
 .login-panel p {
-  font-size: 12px;
   color: var(--muted);
   margin-bottom: 28px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .login-panel label {
   display: grid;
   gap: 8px;
-  font-size: 11px;
   color: var(--muted);
   margin: 20px 0;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .login-panel input {
   border: 1px solid var(--border-strong);
@@ -4413,17 +4777,23 @@ a.attachment-open {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 13px 17px;
+  padding: calc(13px * var(--chat-density-spacing)) 17px;
   background: var(--color-primary);
   border: 0;
   border-radius: 9px;
   color: var(--color-on-primary);
-  font-size: 12px;
   margin: 28px 0 18px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .login-panel small {
-  font-size: 10px;
   color: var(--subtle);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 @keyframes arrive {
   from {
@@ -4518,17 +4888,26 @@ a.attachment-open {
     padding-top: 12vh;
   }
   .welcome h1 {
-    font-size: 24px;
+    font-family: var(--text-heading-lg-font-family);
+    font-size: var(--text-heading-lg-font-size);
+    line-height: var(--text-heading-lg-line-height);
+    letter-spacing: var(--text-heading-lg-letter-spacing);
   }
   .welcome p {
-    font-size: 12px;
+    font-family: var(--text-ui-font-family);
+    font-size: var(--text-ui-font-size);
+    line-height: var(--text-ui-line-height);
+    letter-spacing: var(--text-ui-letter-spacing);
   }
   .welcome-notes {
     gap: 14px;
     flex-wrap: wrap;
   }
   .welcome-notes span {
-    font-size: 8px;
+    font-family: var(--text-meta-font-family);
+    font-size: var(--text-meta-font-size);
+    line-height: var(--text-meta-line-height);
+    letter-spacing: var(--text-meta-letter-spacing);
   }
   .composer-wrap {
     padding-bottom: max(10px, env(safe-area-inset-bottom));
@@ -4542,7 +4921,10 @@ a.attachment-open {
   }
   .picker-summary {
     max-width: 260px;
-    font-size: 9px;
+    font-family: var(--text-ui-font-family);
+    font-size: var(--text-ui-font-size);
+    line-height: var(--text-ui-line-height);
+    letter-spacing: var(--text-ui-letter-spacing);
   }
   .picker-summary > span:first-of-type {
     max-width: 145px;
@@ -4560,7 +4942,10 @@ a.attachment-open {
   }
   .permission-summary {
     max-width: min(135px, 100%);
-    font-size: 10px;
+    font-family: var(--text-ui-font-family);
+    font-size: var(--text-ui-font-size);
+    line-height: var(--text-ui-line-height);
+    letter-spacing: var(--text-ui-letter-spacing);
   }
   .picker-summary {
     max-width: 100%;
@@ -4612,7 +4997,10 @@ a.attachment-open {
     padding: 35px 28px 50px;
   }
   .login-panel h2 {
-    font-size: 24px;
+    font-family: var(--text-heading-lg-font-family);
+    font-size: var(--text-heading-lg-font-size);
+    line-height: var(--text-heading-lg-line-height);
+    letter-spacing: var(--text-heading-lg-letter-spacing);
   }
   .login-panel form {
     max-width: 380px;
@@ -4674,15 +5062,21 @@ option {
   margin-bottom: 24px;
 }
 .dialog-heading h2 {
-  font-size: 18px;
-  font-weight: 600;
+  font-weight: var(--text-heading-md-font-weight);
   margin: 0;
+  font-family: var(--text-heading-md-font-family);
+  font-size: var(--text-heading-md-font-size);
+  line-height: var(--text-heading-md-line-height);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .server-version-title {
   margin-left: 0.4em;
-  font-size: 0.75em;
-  font-weight: 400;
+  font-weight: var(--typography-weight-regular);
   color: var(--muted);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .appearance-dialog fieldset {
   border: 0;
@@ -4691,9 +5085,12 @@ option {
 }
 .appearance-dialog legend,
 .language-choice {
-  font-size: 12px;
-  font-weight: 500;
+  font-weight: var(--typography-weight-medium);
   margin-bottom: 10px;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .theme-options {
   display: grid;
@@ -4705,11 +5102,14 @@ option {
   display: grid;
   place-items: center;
   gap: 12px;
-  padding: 18px 5px 12px;
+  padding: calc(18px * var(--chat-density-spacing)) 5px calc(12px * var(--chat-density-spacing));
   border: 1px solid var(--line);
   border-radius: 11px;
   background: var(--input);
-  font-size: 11px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .theme-options button[aria-pressed="true"] {
   border-color: var(--color-primary);
@@ -4736,13 +5136,16 @@ option {
   width: 100%;
   min-height: 34px;
   margin: 0;
-  padding: 8px 11px;
+  padding: calc(8px * var(--chat-density-spacing)) 11px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--input);
   color: var(--text);
-  font-size: 12px;
   text-align: left;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .custom-select-trigger > span,
 .custom-select-menu button > span {
@@ -4765,7 +5168,7 @@ option {
   inset: auto;
   box-sizing: border-box;
   margin: 0;
-  padding: 4px;
+  padding: calc(4px * var(--chat-density-spacing)) 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
   list-style: none;
@@ -4773,8 +5176,11 @@ option {
   border-radius: 10px;
   background: var(--elevated);
   color: var(--text);
-  font-size: 12px;
   box-shadow: 0 8px 28px #0003;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .custom-select-menu[data-side="top"] {
   transform: translateY(-100%);
@@ -4810,9 +5216,11 @@ option {
 }
 .appearance-dialog .appearance-version {
   margin: 22px 0 0;
-  font-size: 11px;
-  line-height: 1.8;
   color: var(--muted);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .appearance-version {
   display: flex;
@@ -4830,14 +5238,19 @@ option {
   align-items: center;
   gap: 8px;
   margin: 0 0 10px;
-  font-size: 12px;
-  font-weight: 500;
+  font-weight: var(--typography-weight-medium);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .notification-settings p {
   margin: 8px 0;
-  font-size: 12px;
-  line-height: 1.6;
   color: var(--muted);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .notification-actions {
   display: flex;
@@ -4846,11 +5259,14 @@ option {
   margin-top: 12px;
 }
 .notification-actions button {
-  padding: 9px 12px;
+  padding: calc(9px * var(--chat-density-spacing)) 12px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--input);
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .notification-settings .notification-error {
   color: var(--error-text);
@@ -4879,11 +5295,14 @@ option {
 }
 .remote-desktop-window .dialog-heading button {
   flex-shrink: 0;
-  padding: 8px 10px;
+  padding: calc(8px * var(--chat-density-spacing)) 10px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--input);
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .remote-desktop-frame {
   display: block;
@@ -4934,12 +5353,18 @@ option {
   overflow-wrap: anywhere;
 }
 .avatar-preview strong {
-  font-size: 16px;
+  font-family: var(--text-heading-sm-font-family);
+  font-size: var(--text-heading-sm-font-size);
+  line-height: var(--text-heading-sm-line-height);
+  letter-spacing: var(--text-heading-sm-letter-spacing);
 }
 .avatar-preview p {
   margin: 7px 0 0;
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .avatar-dialog fieldset {
   border: 0;
@@ -4949,8 +5374,11 @@ option {
 }
 .avatar-dialog legend,
 .avatar-gallery-heading {
-  font-size: 12px;
-  font-weight: 500;
+  font-weight: var(--typography-weight-medium);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .avatar-dialog legend {
   margin-bottom: 10px;
@@ -4964,11 +5392,14 @@ option {
   display: grid;
   justify-items: center;
   gap: 8px;
-  padding: 12px 4px 9px;
+  padding: calc(12px * var(--chat-density-spacing)) 4px calc(9px * var(--chat-density-spacing));
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--input);
-  font-size: 11px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .avatar-styles button > span {
   max-width: 100%;
@@ -4985,12 +5416,15 @@ option {
   gap: 10px;
   width: 100%;
   margin: 16px 0 20px;
-  padding: 10px;
+  padding: calc(10px * var(--chat-density-spacing)) 10px;
   text-align: left;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--input);
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .avatar-automatic[aria-pressed="true"] {
   border-color: var(--color-primary);
@@ -5001,8 +5435,11 @@ option {
 .avatar-automatic small {
   display: block;
   margin-top: 4px;
-  font-size: 10px;
   color: var(--muted);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .avatar-gallery-heading {
   display: flex;
@@ -5012,9 +5449,12 @@ option {
   margin-bottom: 10px;
 }
 .avatar-gallery-heading .quiet {
-  font-size: 11px;
-  padding: 6px 0 6px 6px;
+  padding: calc(6px * var(--chat-density-spacing)) 0 calc(6px * var(--chat-density-spacing)) 6px;
   flex-shrink: 0;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .avatar-grid {
   display: grid;
@@ -5041,9 +5481,11 @@ option {
 }
 .avatar-credit {
   margin: 18px 0;
-  font-size: 10px;
-  line-height: 1.8;
   color: var(--muted);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .avatar-credit a {
   color: inherit;
@@ -5065,11 +5507,17 @@ option {
 .avatar-dialog-actions .primary {
   width: auto;
   margin: 0;
-  padding: 10px 18px;
-  font-size: 12px;
+  padding: calc(10px * var(--chat-density-spacing)) 18px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .avatar-dialog-actions .quiet {
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 @media (max-width: 400px) {
   .avatar-dialog {
@@ -5107,9 +5555,12 @@ option {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 16px;
-  padding: 8px 20px;
+  padding: calc(8px * var(--chat-density-spacing)) 20px;
   border-bottom: 1px solid var(--line);
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 
 /* Reserve space for the labeled composer; sidebars can shrink or fold. */
@@ -5216,7 +5667,10 @@ option {
   min-width: 0;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .file-sidebar-title strong {
   overflow: hidden;
@@ -5261,7 +5715,10 @@ option {
   border-radius: inherit;
   background: transparent;
   color: var(--text);
-  font-size: 12px;
+  font-family: var(--text-input-font-family);
+  font-size: var(--text-input-editor-font-size);
+  line-height: var(--text-input-line-height);
+  letter-spacing: var(--text-input-letter-spacing);
 }
 .file-sidebar-search input::placeholder {
   color: var(--muted);
@@ -5284,7 +5741,10 @@ option {
 }
 .session-workspace {
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .session-workspace-info {
   flex-shrink: 0;
@@ -5308,7 +5768,10 @@ option {
 .session-workspace-popover > p {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .session-workspace-location,
 .session-workspace-branch {
@@ -5368,11 +5831,14 @@ option {
   right: 8px;
   max-height: 40%;
   overflow: auto;
-  padding: 8px 30px 8px 8px;
+  padding: calc(8px * var(--chat-density-spacing)) 30px calc(8px * var(--chat-density-spacing)) 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--elevated);
-  font-size: 12px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .file-upload-status p {
   margin: 0;
@@ -5442,12 +5908,14 @@ option {
 }
 .file-panel-empty,
 .file-panel-notice {
-  font-size: 12px;
-  line-height: 1.7;
-  padding: 16px;
+  padding: calc(16px * var(--chat-density-spacing)) 16px;
   margin: 0;
   color: var(--muted);
   overflow-wrap: anywhere;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .file-panel-empty[role="status"] {
   display: flex;
@@ -5488,12 +5956,14 @@ option {
   gap: 8px;
   max-height: 30%;
   overflow: auto;
-  padding: 9px 10px 9px 14px;
+  padding: calc(9px * var(--chat-density-spacing)) 10px calc(9px * var(--chat-density-spacing)) 14px;
   border-top: 1px solid var(--line);
   background: var(--notice-bg);
   color: var(--notice-text);
-  font-size: 12px;
-  line-height: 1.7;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .file-download-copy {
   flex: 1;
@@ -5508,7 +5978,10 @@ option {
 }
 .file-download-progress span {
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .file-download-status p {
   flex: 1;
@@ -5529,9 +6002,12 @@ option {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 6px 8px 6px 14px;
+  padding: calc(6px * var(--chat-density-spacing)) 8px calc(6px * var(--chat-density-spacing)) 14px;
   background: var(--soft);
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .file-preview-header > span {
   display: flex;
@@ -5558,8 +6034,11 @@ option {
 }
 .file-preview-header small {
   color: var(--muted);
-  font-size: 10px;
   white-space: nowrap;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .file-preview-mode {
   display: flex;
@@ -5572,8 +6051,11 @@ option {
   border-radius: 5px;
   background: transparent;
   color: var(--muted);
-  padding: 4px 9px;
-  font-size: 11px;
+  padding: calc(4px * var(--chat-density-spacing)) 9px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .file-preview-mode button[aria-pressed="true"] {
   color: var(--text);
@@ -5621,7 +6103,7 @@ option {
 }
 .file-preview-scroll.office-preview-container { overflow: hidden; }
 .office-preview { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.office-toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0; font-size: 11px; }
+.office-toolbar { display: flex; align-items: center; gap: 6px; padding: calc(6px * var(--chat-density-spacing)) 10px; border-bottom: 1px solid var(--border); flex-shrink: 0; font-family: var(--text-ui-font-family); font-size: var(--text-ui-font-size); line-height: var(--text-ui-line-height); letter-spacing: var(--text-ui-letter-spacing); }
 .office-toolbar .custom-select { min-width: 0; flex: 1; }
 .office-toolbar > span { white-space: nowrap; }
 .office-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
@@ -5636,7 +6118,7 @@ option {
 .office-table td, .office-table th { border: 1px solid #d8dadd; padding: 6px 9px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
 .office-sheet { table-layout: fixed; width: max-content; }
 .office-sheet td { min-width: 64px; max-width: 320px; }
-.office-sheet th { background: #f1f2f3; color: #555; font-weight: 400; text-align: center; }
+.office-sheet th { background: #f1f2f3; color: #555; font-weight: var(--typography-weight-regular); text-align: center; }
 .office-sheet thead th { position: sticky; top: 0; z-index: 1; }
 .office-sheet tbody th { position: sticky; left: 0; }
 .file-code-preview {
@@ -5779,7 +6261,10 @@ option {
   gap: 8px;
   margin-top: 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 
 .custom-select-menu[data-descriptions="true"] button > span { white-space: normal; overflow-wrap: anywhere; }
@@ -5866,12 +6351,18 @@ option {
 .desktop-server-welcome h1 {
   margin: 0;
   color: var(--text);
-  font-size: 24px;
   overflow-wrap: anywhere;
+  font-family: var(--text-heading-lg-font-family);
+  font-size: var(--text-heading-lg-font-size);
+  line-height: var(--text-heading-lg-line-height);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
 }
 .desktop-server-welcome p {
   margin: 0;
-  font-size: 13px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .desktop-server-welcome > button {
   justify-content: center;
@@ -5884,12 +6375,15 @@ option {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  padding: 6px 10px;
+  padding: calc(6px * var(--chat-density-spacing)) 10px;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   background: var(--elevated);
-  font-size: 12px;
   white-space: nowrap;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .side-foot > .desktop-server-action:not(.icon):hover:not(:disabled) {
   background: var(--hover);
@@ -5905,7 +6399,10 @@ option {
   flex-wrap: wrap;
   margin: 10px 14px 0;
   color: var(--color-primary);
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .remote-target-chip > span {
   max-width: 100%;
@@ -5915,14 +6412,16 @@ option {
   font: inherit;
 }
 .remote-target-chip button:not(.icon), .remote-calls-control > button, .remote-agent-actions button, .remote-agent-history > button {
-  padding: 5px 8px;
+  padding: calc(5px * var(--chat-density-spacing)) 8px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--surface);
   color: var(--text);
-  font: inherit;
-  font-size: 12px;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .remote-target-chip button:not(.icon):hover, .remote-calls-control > button:hover, .remote-agent-actions button:hover, .remote-agent-history > button:hover {
   background: var(--hover);
@@ -5979,8 +6478,11 @@ option {
   gap: 8px;
   flex: 1;
   min-width: 0;
-  font-size: 16px;
   overflow-wrap: anywhere;
+  font-family: var(--text-heading-md-font-family);
+  font-size: var(--text-heading-md-font-size);
+  line-height: var(--text-heading-md-line-height);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .remote-calls-body {
   min-height: 0;
@@ -5998,16 +6500,18 @@ option {
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  padding: 12px;
+  padding: calc(12px * var(--chat-density-spacing)) 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
-  font: inherit;
-  font-size: 13px;
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .remote-calls-list > button:hover {
   background: var(--hover);
@@ -6030,14 +6534,16 @@ option {
   margin: 12px 0;
 }
 .remote-agent-rounds button, .remote-agent-review > button {
-  padding: 6px 10px;
+  padding: calc(6px * var(--chat-density-spacing)) 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
-  font: inherit;
-  font-size: 12px;
   cursor: pointer;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .remote-agent-rounds button[aria-current="true"] {
   border-color: var(--text);
@@ -6056,9 +6562,11 @@ option {
 }
 .slash-command-next { margin-left: auto; }
 .remote-calls-dialog p, .remote-calls-dialog small {
-  font-size: 12px;
-  line-height: 1.6;
   overflow-wrap: anywhere;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .remote-agent-heading, .remote-agent-actions {
   display: flex;
@@ -6066,8 +6574,11 @@ option {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  font-size: 12px;
   overflow-wrap: anywhere;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .remote-agent-actions {
   justify-content: flex-end;
@@ -6077,7 +6588,10 @@ option {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .remote-call-input {
   padding: 10px 12px;
@@ -6193,10 +6707,13 @@ option {
 }
 .voice-duration {
   flex-shrink: 0;
-  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   white-space: nowrap;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .voice-transcript-toggle {
   display: inline-flex;
@@ -6217,15 +6734,20 @@ option {
 .voice-transcript {
   padding-top: 8px;
   border-top: 1px solid var(--line);
-  font-size: 13px;
-  line-height: 1.5;
   color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
 }
 .voice-status-note {
-  font-size: 12px;
   color: var(--muted);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .voice-status-note.error {
   color: var(--error-text);
@@ -6297,10 +6819,13 @@ option {
 }
 .voice-rec-timer {
   flex-shrink: 0;
-  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--text);
   white-space: nowrap;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .voice-rec-levels {
   flex: 1;
@@ -6324,9 +6849,12 @@ option {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 
 /* Focus moves normally; controls use their existing hover/selection surfaces. */

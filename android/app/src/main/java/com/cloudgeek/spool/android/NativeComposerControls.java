@@ -21,7 +21,7 @@ final class NativeComposerControls extends ViewGroup {
     void setViewportWidth(int width) {
         phone = width <= ui.dp(600);
         permission.setViewportWidth(width); model.setViewportWidth(width);
-        setPadding(ui.chatSpacing(phone ? 10 : 17), 0, ui.chatSpacing(11), ui.chatSpacing(9));
+        setPadding(ui.dp(phone ? 10 : 17), 0, ui.dp(11), ui.chatPresentation != null ? ui.chatSpacing(9) : NativeDomainPresentation.spacing(ui, 9));
     }
 
     private boolean voiceVisible() {
@@ -32,10 +32,11 @@ final class NativeComposerControls extends ViewGroup {
         int width = MeasureSpec.getSize(widthSpec);
         int available = Math.max(0, width - getPaddingLeft() - getPaddingRight());
         int buttonSpec = MeasureSpec.makeMeasureSpec(ui.dp(32), MeasureSpec.EXACTLY);
-        int permissionHeight = MeasureSpec.makeMeasureSpec(Math.max(ui.dp(32), ui.chatPresentation == null ? 0
-                : permission.label.getLineHeight()), MeasureSpec.EXACTLY);
-        int modelHeight = MeasureSpec.makeMeasureSpec(Math.max(ui.dp(30), ui.chatPresentation == null ? 0
-                : model.label.getLineHeight()), MeasureSpec.EXACTLY);
+        boolean presentation = ui.chatPresentation != null || NativeDomainPresentation.find(ui) != null;
+        int permissionHeight = MeasureSpec.makeMeasureSpec(Math.max(ui.dp(32), presentation
+                ? permission.label.getLineHeight() : 0), MeasureSpec.EXACTLY);
+        int modelHeight = MeasureSpec.makeMeasureSpec(Math.max(ui.dp(30), presentation
+                ? model.label.getLineHeight() : 0), MeasureSpec.EXACTLY);
         int natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
         // Match Web: phone gutters do not count toward the 400dp label breakpoint.
         boolean compact = (phone ? permission.viewportWidth : width) < ui.dp(400);
@@ -62,7 +63,7 @@ final class NativeComposerControls extends ViewGroup {
         int modelWidth = Math.max(0, Math.round(actionWidth) - actionGap - send.getMeasuredWidth());
         model.measure(MeasureSpec.makeMeasureSpec(modelWidth, MeasureSpec.EXACTLY), modelHeight);
         int contentHeight = Math.max(ui.dp(32), Math.max(permission.getMeasuredHeight(), model.getMeasuredHeight()));
-        int height = ui.chatPresentation == null ? ui.dp(49)
+        int height = !presentation ? ui.dp(49)
                 : Math.max(ui.dp(49), contentHeight + getPaddingTop() + getPaddingBottom() + ui.dp(8));
         setMeasuredDimension(resolveSize(width, widthSpec), resolveSize(height, heightSpec));
     }

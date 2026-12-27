@@ -452,16 +452,16 @@ public class MainActivityApprovalTest {
                         .put(NativeApprovalActions.choice("session", "Allow for this session", "approve")));
                 show(h, approval, dark);
                 View root = h.get("root");
-                NativeUi ui = h.get("ui");
                 View dropdown = description(root, "选择审批选项");
                 assertNotNull(dropdown); assertNotNull(text(root, "拒绝"));
                 assertTrue(dropdown.performClick());
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
-                assertNotNull(ui.activePopover);
-                assertTrue(ui.activePopover.isShowing());
-                assertEquals("仅允许一次", ui.activePopover.content.getChildAt(0).getContentDescription());
-                assertEquals("本会话内允许", ui.activePopover.content.getChildAt(1).getContentDescription());
-                assertTrue(ui.activePopover.content.getChildAt(1).performClick());
+                NativePopover popup = approvalMenu(dropdown);
+                assertNotNull(popup);
+                assertTrue(popup.isShowing());
+                assertEquals("仅允许一次", popup.content.getChildAt(0).getContentDescription());
+                assertEquals("本会话内允许", popup.content.getChildAt(1).getContentDescription());
+                assertTrue(popup.content.getChildAt(1).performClick());
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
                 assertTrue("Choosing a menu option sends no API request", MainActivityGoalTest.ShadowClient.calls.isEmpty());
                 View confirm = text(root, "本会话内允许"); assertNotNull(confirm);
@@ -487,11 +487,12 @@ public class MainActivityApprovalTest {
             assertNotNull(text(root, "拒绝"));
             assertNotNull(text(root, "拒绝并停止"));
             assertNull(text(root, "仅允许一次"));
-            assertTrue(description(root, "选择审批选项").performClick());
+            View dropdown = description(root, "选择审批选项"); assertNotNull(dropdown);
+            assertTrue(dropdown.performClick());
             Shadows.shadowOf(Looper.getMainLooper()).idle();
-            NativeUi ui = h.get("ui");
-            assertNotNull(ui.activePopover);
-            View allow = description(ui.activePopover.content, "仅允许一次");
+            NativePopover popup = approvalMenu(dropdown);
+            assertNotNull(popup);
+            View allow = description(popup.content, "仅允许一次");
             assertNotNull(allow);
             assertTrue(allow.performClick());
             Shadows.shadowOf(Looper.getMainLooper()).idle();
@@ -513,10 +514,11 @@ public class MainActivityApprovalTest {
                         .put(NativeApprovalActions.choice("allow", "Allow once", "approve")));
                 show(h, approval, dark);
                 View root = h.get("root");
-                assertTrue(description(root, "选择审批选项").performClick());
+                View dropdown = description(root, "选择审批选项"); assertNotNull(dropdown);
+                assertTrue(dropdown.performClick());
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
                 NativeUi ui = h.get("ui");
-                NativePopover popup = ui.activePopover;
+                NativePopover popup = approvalMenu(dropdown);
                 assertNotNull(popup); assertTrue(popup.isShowing());
                 assertEquals(2, popup.content.getChildCount());
                 assertEquals("取消请求", popup.content.getChildAt(0).getContentDescription());
@@ -569,6 +571,14 @@ public class MainActivityApprovalTest {
             assertEquals("secret", body.getJSONObject("content").getString("token"));
             assertEquals("A", body.getJSONObject("content").getJSONArray("features").getString(0));
         }
+    }
+
+    private NativePopover approvalMenu(View dropdown) {
+        View owner = dropdown;
+        while (owner != null && !(owner instanceof NativeApprovalActions))
+            owner = owner.getParent() instanceof View ? (View) owner.getParent() : null;
+        assertNotNull("Approval dropdown belongs to NativeApprovalActions", owner);
+        return org.robolectric.util.ReflectionHelpers.getField(owner, "menu");
     }
 
     private View description(View view, String value) {

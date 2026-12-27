@@ -41,6 +41,11 @@ import {
   type GitCommit,
 } from "./git-panel-state";
 import "./git-panel.css";
+import { useDomainPresentationScroll } from "./domain-presentation";
+import {
+  presentationLayoutPending,
+  subscribePresentationLayoutChanges,
+} from "./typography-layout";
 
 function gitCommitTooltip(commit: GitCommit) {
   const metadata = [
@@ -136,7 +141,11 @@ export function UnifiedDiff({ patch, t }: { patch: string; t: Translator }) {
   return (
     <pre className="git-diff-source">
       {lines.map((line, index) => (
-        <span key={index} className={`git-diff-line ${line.kind}`}>
+        <span
+          key={index}
+          data-anchor-id={`diff:${index}`}
+          className={`git-diff-line ${line.kind}`}
+        >
           <span className="git-line-number" aria-hidden="true">
             {line.old ?? ""}
           </span>
@@ -233,6 +242,7 @@ export function GitPanel({
   refresh: number;
   t: Translator;
 }) {
+  const root = useRef<HTMLElement>(null);
   const [mode, setMode] = useState<"changes" | "history">("changes");
   const [commit, setCommit] = useState("");
   const [changesData, setData] = useState<GitView>();
@@ -276,6 +286,11 @@ export function GitPanel({
     })}`;
   const listURL = query(mode === "history" && !commit ? "history" : "changes");
   const diffURL = selected ? query("diff", selected) : "";
+  useDomainPresentationScroll(
+    root,
+    ".file-tree-pane, .file-preview-scroll",
+    `${scope}:${active}:${mode}:${commit}:${selected}:${side}:${diff?.path}:${!!diff?.patch}`,
+  );
   const historyList = mode === "history" && !commit;
   // Keep directory subscriptions while the next chat's directory is checked.
   // Reads pause until that check finishes; a different directory remounts us.
@@ -298,6 +313,18 @@ export function GitPanel({
   const error = historyList ? history.error : changesError;
   const loading = historyList ? history.loading : changesLoading;
   const historyEnd = useRef<HTMLDivElement>(null);
+  const historyPaginationPaused = useRef(false);
+  useEffect(() => {
+    const surface = root.current?.ownerDocument.defaultView;
+    if (!surface) return;
+    return subscribePresentationLayoutChanges(() => {
+      historyPaginationPaused.current = true;
+    }, surface);
+  }, []);
+  useEffect(() => {
+    // 只由历史业务快照/导航解锁；展示重渲染不能清除暂停状态。
+    historyPaginationPaused.current = false;
+  }, [scope, active, historyList, history.data]);
   useEffect(() => {
     const marker = historyEnd.current;
     if (
@@ -310,20 +337,84 @@ export function GitPanel({
       history.moreLoading
     )
       return;
+    const pane = marker.closest<HTMLElement>(".file-tree-pane");
+    const surface = marker.ownerDocument.defaultView ?? undefined;
+    if (!pane || !surface) return;
+    let disposed = false;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) history.loadMore();
+        if (
+          !disposed &&
+          !historyPaginationPaused.current &&
+          !presentationLayoutPending(surface) &&
+          entries.some((entry) => entry.isIntersecting)
+        )
+          history.loadMore();
       },
       {
-        root: marker.closest(".file-tree-pane"),
+        root: pane,
         rootMargin: "0px 0px 80px 0px",
       },
     );
-    observer.observe(marker);
-    return () => observer.disconnect();
+    let resumeFrame: number | undefined;
+    const resume = () => {
+      historyPaginationPaused.current = false;
+      // 暂停时哨兵可能一直可见，重新观察以取得当前交叉状态。
+      // 批次中的主动输入会取消旧阅读校正，但需等布局稳定后再分页。
+      observer.disconnect();
+      if (resumeFrame !== undefined) surface.cancelAnimationFrame(resumeFrame);
+      const observe = () => {
+        resumeFrame = undefined;
+        if (disposed || historyPaginationPaused.current) return;
+        if (presentationLayoutPending(surface))
+          resumeFrame = surface.requestAnimationFrame(observe);
+        else observer.observe(marker);
+      };
+      observe();
+    };
+    const interact = (event: Event) => {
+      if (!historyPaginationPaused.current) return;
+      if (
+        event.type === "keydown" &&
+        ![
+          "ArrowUp",
+          "ArrowDown",
+          "PageUp",
+          "PageDown",
+          "Home",
+          "End",
+          " ",
+        ].includes((event as KeyboardEvent).key)
+      )
+        return;
+      resume();
+    };
+    const scroll = () => {
+      // 布局恢复的 scroll 在校正帧送达，不能视作用户继续阅读。
+      if (
+        historyPaginationPaused.current &&
+        !presentationLayoutPending(surface)
+      )
+        resume();
+    };
+    const events = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+    for (const event of events)
+      pane.addEventListener(event, interact, { passive: true, capture: true });
+    pane.addEventListener("scroll", scroll);
+    if (!historyPaginationPaused.current) resume();
+    return () => {
+      disposed = true;
+      if (resumeFrame !== undefined) surface.cancelAnimationFrame(resumeFrame);
+      observer.disconnect();
+      for (const event of events)
+        pane.removeEventListener(event, interact, true);
+      pane.removeEventListener("scroll", scroll);
+    };
   }, [
+    scope,
     active,
     historyList,
+    history.data,
     data?.next_cursor,
     history.moreError,
     history.moreLoading,
@@ -580,7 +671,11 @@ export function GitPanel({
         </div>
         {!collapsed[label] &&
           items.map((file) => (
-            <div className="git-file-entry" key={file.path}>
+            <div
+              className="git-file-entry"
+              key={file.path}
+              data-anchor-id={`file:${groupSide}:${file.path}`}
+            >
               <FilePanelButton
                 className="git-file-row"
                 aria-pressed={selected === file.path && side === groupSide}
@@ -690,7 +785,7 @@ export function GitPanel({
     );
   }
   return (
-    <section className="git-panel" aria-label={t("Git panel")}>
+    <section ref={root} className="git-panel" aria-label={t("Git panel")}>
       {discard && (
         <DiscardGitDialog
           paths={discard.paths}
@@ -815,6 +910,7 @@ export function GitPanel({
                     {data.commits.map((item) => (
                       <FilePanelButton
                         key={item.id}
+                        data-anchor-id={`commit:${item.id}`}
                         onClick={() => {
                           setCommit(item.id);
                           setSide("");

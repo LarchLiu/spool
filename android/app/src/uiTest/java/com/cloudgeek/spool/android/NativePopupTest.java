@@ -225,7 +225,7 @@ public class NativePopupTest {
                     menu.show(anchor, true);
                     Shadows.shadowOf(Looper.getMainLooper()).idle();
                     NativePopupFrame frame = ReflectionHelpers.getField(menu, "frame");
-                    assertEquals(ui.dp(permission ? 312 : 290), frame.panel.width());
+                    assertEquals(Math.min(ui.dp(320), ui.dp(360) - ui.dp(permission ? 48 : 46)), frame.panel.width());
                     assertEquals(ui.dp(permission ? 9 : 1), menu.content.getPaddingLeft());
                     assertNotNull(ReflectionHelpers.getField(menu, "observer"));
                     int oldTop = frame.window.top + frame.panel.top;

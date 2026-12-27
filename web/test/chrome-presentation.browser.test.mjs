@@ -1,0 +1,970 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdir, rm } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { createTestViteServer } from "./vite-fixture.mjs";
+import { createScratch } from "../../tools/test-scratch.mjs";
+
+const chrome = process.env.CHROME_BIN;
+const options = { skip: !chrome, timeout: 120000 };
+const artifacts = fileURLToPath(
+  new URL("../../build/artifacts/web-p3-chrome/", import.meta.url),
+);
+const modes = [
+  ["small", 13, 12, 11, 14, 24],
+  ["normal", 14, 13, 12, 15, 26],
+  ["large", 16, 15, 13, 18, 29],
+];
+const settle = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+      ),
+  );
+async function start(t, domain, params = {}) {
+  const server = await createTestViteServer(t, {
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    configFile: false,
+    appType: "custom",
+    logLevel: "error",
+    esbuild: { jsx: "automatic" },
+    plugins: [
+      {
+        name: "chrome-presentation-fixture",
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const path = new URL(req.url || "/", "http://127.0.0.1").pathname;
+            if (path === "/fixture.wav") {
+              const wav = Buffer.alloc(44 + 16000 * 2 * 60);
+              wav.write("RIFF", 0);
+              wav.writeUInt32LE(wav.length - 8, 4);
+              wav.write("WAVEfmt ", 8);
+              wav.writeUInt32LE(16, 16);
+              wav.writeUInt16LE(1, 20);
+              wav.writeUInt16LE(1, 22);
+              wav.writeUInt32LE(16000, 24);
+              wav.writeUInt32LE(32000, 28);
+              wav.writeUInt16LE(2, 32);
+              wav.writeUInt16LE(16, 34);
+              wav.write("data", 36);
+              wav.writeUInt32LE(wav.length - 44, 40);
+              res.setHeader("Content-Type", "audio/wav");
+              res.end(wav);
+              return;
+            }
+            if (path === "/fixture-remote") {
+              res.setHeader("Content-Type", "text/html");
+              res.end(
+                '<!doctype html><h1 style="font-size:17px;font-family:serif">Opaque remote original</h1>',
+              );
+              return;
+            }
+            if (path !== "/chrome-fixture") return next();
+            res.setHeader("Content-Type", "text/html");
+            res.end(
+              '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/test/chrome-presentation-fixture.tsx"></script></body></html>',
+            );
+          });
+        },
+      },
+    ],
+    optimizeDeps: {
+      include: [
+        "react",
+        "react-dom",
+        "react-dom/client",
+        "react/jsx-runtime",
+        "@lezer/javascript",
+      ],
+    },
+    server: {
+      host: "127.0.0.1",
+      port: 0,
+      watch: null,
+      hmr: false,
+      fs: { allow: [fileURLToPath(new URL("../..", import.meta.url))] },
+    },
+  });
+  await server.listen();
+  const profile = await createScratch("chrome-presentation-profile");
+  let context;
+  try {
+    context = await chromium.launchPersistentContext(profile, {
+      executablePath: chrome,
+      headless: true,
+      viewport: { width: 1280, height: 920 },
+      locale: "en-US",
+    });
+  } catch (error) {
+    await rm(profile, { recursive: true, force: true });
+    throw error;
+  }
+  t.after(async () => {
+    try {
+      await context.close();
+    } finally {
+      await rm(profile, { recursive: true, force: true });
+    }
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const errors = [],
+    external = [],
+    remote = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      !/^(127\.0\.0\.1|localhost)$/.test(url.hostname) &&
+      !["data:", "blob:"].includes(url.protocol)
+    )
+      external.push(request.url());
+    if (url.pathname === "/fixture-remote") remote.push(request.url());
+  });
+  await page.addInitScript(() => {
+    const AudioOriginal = window.Audio;
+    window.fixtureAudio = [];
+    window.Audio = new Proxy(AudioOriginal, {
+      construct(target, args) {
+        const audio = Reflect.construct(target, args);
+        window.fixtureAudio.push(audio);
+        return audio;
+      },
+    });
+  });
+  const origin = server.resolvedUrls.local[0];
+  await page.goto(
+    origin + "chrome-fixture?" + new URLSearchParams({ domain, ...params }),
+  );
+  await page.waitForFunction(() => !!window.chromeFixture);
+  await settle(page);
+  return { page, context, origin, errors, external, remote };
+}
+async function change(page, mode, patch = {}) {
+  await page.evaluate(
+    ([mode, patch]) => window.chromeFixture.change(mode, patch),
+    [mode, patch],
+  );
+  await settle(page);
+}
+async function domain(page, name) {
+  await page.evaluate((name) => window.chromeFixture.setDomain(name), name);
+  await settle(page);
+}
+async function theme(page, value) {
+  await page.evaluate((value) => window.chromeFixture.theme(value), value);
+  await settle(page);
+  assert.equal(
+    await page.evaluate(() => document.documentElement.dataset.theme),
+    value,
+    "check the actual production DOM theme, not just a fixture variable",
+  );
+}
+const counts = (page) =>
+  page.evaluate(() => [
+    window.chromeFixture.requests.length,
+    window.chromeFixture.operations.length,
+  ]);
+async function text(page, selector) {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((el) => {
+      const s = getComputedStyle(el),
+        r = el.getBoundingClientRect();
+      return {
+        size: parseFloat(s.fontSize),
+        line: parseFloat(s.lineHeight),
+        family: s.fontFamily,
+        height: r.height,
+        inline: s.paddingLeft,
+        block: parseFloat(s.paddingTop),
+        weight: s.fontWeight,
+        color: s.color,
+        background: s.backgroundColor,
+      };
+    });
+}
+const systemFont = (value) =>
+  assert.ok(
+    !/(?:^|,)\s*(?:ui-serif|serif)(?:,|$)/.test(value.family),
+    JSON.stringify(value),
+  );
+async function input(page, selector) {
+  const node = page.locator(selector).first();
+  await node.fill("Draft 中文 日本語 I/l/1");
+  await node.evaluate((el) => {
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(3, 9);
+    window.chromeInput = el;
+  });
+  return node;
+}
+async function preserved(node) {
+  assert.deepEqual(
+    await node.evaluate((el) => [
+      el === window.chromeInput,
+      el.value,
+      document.activeElement === el,
+      el.selectionStart,
+      el.selectionEnd,
+    ]),
+    [true, "Draft 中文 日本語 I/l/1", true, 3, 9],
+  );
+}
+async function noOverflow(page) {
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+    "no page overflow; wide source and remote content scroll within their own surface",
+  );
+}
+async function anchor(page, pane, selector, index) {
+  await page
+    .locator(pane)
+    .first()
+    .evaluate(
+      (el, [selector, index]) => {
+        const target = el.querySelectorAll(selector)[index];
+        el.scrollTop +=
+          target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        window.chromeAnchor = target;
+        window.chromeAnchorOffset =
+          target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      },
+      [selector, index],
+    );
+  await settle(page);
+}
+async function anchorPreserved(page, pane) {
+  const delta = await page
+    .locator(pane)
+    .first()
+    .evaluate(
+      (el) =>
+        window.chromeAnchor.getBoundingClientRect().top -
+        el.getBoundingClientRect().top -
+        window.chromeAnchorOffset,
+    );
+  assert.ok(Math.abs(delta) < 2, `logical anchor moved ${delta}px`);
+}
+async function matrix(page, verify, { reading = true } = {}) {
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 920 });
+    await settle(page);
+    for (const appearance of ["light", "dark"]) {
+      await theme(page, appearance);
+      for (const [mode, ui, label, meta, body, title] of modes)
+        for (const density of ["compact", "normal", "comfortable"]) {
+          await change(page, mode, {
+            layout: { density },
+            ...(reading
+              ? {
+                  reading: {
+                    reading_font: "serif",
+                    reading_spacing: "relaxed",
+                    reading_width: "narrow",
+                  },
+                }
+              : {}),
+          });
+          await verify({
+            width,
+            appearance,
+            mode,
+            ui,
+            label,
+            meta,
+            body,
+            title,
+            density,
+          });
+          await noOverflow(page);
+        }
+    }
+  }
+}
+
+test(
+  "P3 remaining chrome: Wiki history, revision requests, inspector and empty body use production roles and anchors",
+  options,
+  async (t) => {
+    const { page, errors, external } = await start(t, "wiki");
+    await page.locator(".wiki-article p").first().waitFor();
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await page.locator(".wiki-revision").first().waitFor();
+    await page.locator(".wiki-revision-requests summary").first().click();
+    const original = await counts(page);
+    await matrix(page, async ({ ui, label, meta, body, title }) => {
+      assert.equal((await text(page, ".wiki-history-page h1")).size, title);
+      assert.equal((await text(page, ".wiki-revision strong")).size, label);
+      assert.equal((await text(page, ".wiki-revision small")).size, meta);
+      assert.equal((await text(page, ".wiki-text-button")).size, ui);
+      assert.equal(
+        (await text(page, ".wiki-revision-requests blockquote")).size,
+        body,
+      );
+      systemFont(await text(page, ".wiki-text-button"));
+      assert.equal(
+        await page
+          .locator(".wiki-revision-requests")
+          .first()
+          .evaluate((el) => el.open),
+        true,
+      );
+    });
+    assert.deepEqual(await counts(page), original);
+    await anchor(page, ".wiki-reading-scroll", ".wiki-revision > div > p", 9);
+    await change(page, "small", { layout: { density: "compact" } });
+    await anchorPreserved(page, ".wiki-reading-scroll");
+    await page
+      .getByRole("button", { name: "Read", exact: true })
+      .first()
+      .click();
+    await page
+      .getByRole("button", { name: "Contents", exact: true })
+      .click()
+      .catch(() => {});
+    assert.equal((await text(page, ".wiki-inspector h2")).size, 12);
+    await page.evaluate(() => window.chromeFixture.empty(true));
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.locator(".wiki-empty h2").waitFor();
+    await change(page, "large");
+    assert.equal((await text(page, ".wiki-empty h2")).size, 25);
+    assert.equal((await text(page, ".wiki-empty p")).size, 15);
+    await mkdir(artifacts, { recursive: true });
+    await page.screenshot({ path: artifacts + "wiki-empty.png" });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
+  "P3 remaining chrome: Wiki question retains original draft, selection, history anchor and shared Markdown boundary",
+  options,
+  async (t) => {
+    const { page, errors } = await start(t, "question");
+    await page.locator(".wiki-question-message.assistant p").first().waitFor();
+    const draft = await input(page, 'textarea[aria-label="Ask a question"]');
+    const original = await counts(page);
+    const message = page.locator(".wiki-question-message.assistant");
+    await message.evaluate((el) => (window.chromeMessage = el));
+    await matrix(page, async ({ width, ui, meta, body }) => {
+      assert.equal(
+        (await text(page, ".wiki-question-context .custom-select-trigger"))
+          .size,
+        ui,
+      );
+      assert.equal(
+        (await text(page, ".wiki-question-message > small")).size,
+        meta,
+      );
+      const p = await text(page, ".wiki-question-message.assistant p");
+      assert.equal(p.size, body);
+      assert.ok(Math.abs(p.line - body * 1.9) < 0.01);
+      assert.equal(
+        (await text(page, 'textarea[aria-label="Ask a question"]')).size,
+        width === 320 ? Math.max(16, body) : body,
+      );
+      systemFont(await text(page, 'textarea[aria-label="Ask a question"]'));
+      await preserved(draft);
+      assert.equal(
+        await message.evaluate((el) => el === window.chromeMessage),
+        true,
+      );
+    });
+    assert.deepEqual(await counts(page), original);
+    await anchor(
+      page,
+      ".wiki-question-log",
+      ".wiki-question-message.assistant p",
+      9,
+    );
+    await change(page, "small", { layout: { density: "compact" } });
+    await anchorPreserved(page, ".wiki-question-log");
+    await page
+      .locator(".wiki-question-log")
+      .evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await settle(page);
+    await change(page, "large");
+    assert.ok(
+      await page
+        .locator(".wiki-question-log")
+        .evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2),
+    );
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "P3 remaining chrome: Git draft, history, remote menu and dual-axis diff remain stable without reads or writes",
+  options,
+  async (t) => {
+    const { page, errors } = await start(t, "git");
+    await page.locator(".git-file-row").first().waitFor();
+    const draft = await input(page, ".git-commit-message");
+    const original = await counts(page);
+    await matrix(page, async ({ width, ui, meta, body }) => {
+      assert.equal((await text(page, ".git-file-row")).size, ui);
+      assert.equal((await text(page, ".git-file-directory")).size, meta);
+      assert.equal(
+        (await text(page, ".git-commit-message")).size,
+        width === 320 ? Math.max(16, body) : body,
+      );
+      assert.ok((await text(page, ".git-file-row")).height >= 30);
+      await preserved(draft);
+    });
+    assert.deepEqual(await counts(page), original);
+    await page.locator(".git-remote-split .custom-select-trigger").click();
+    const menu = page.locator(".custom-select-menu");
+    await menu.waitFor();
+    await menu.evaluate((el) => {
+      window.chromeMenu = el;
+      window.chromeMenuFocus = document.activeElement;
+    });
+    const menuCounts = await counts(page);
+    await change(page, "small", { layout: { density: "comfortable" } });
+    assert.deepEqual(
+      await menu.evaluate((el) => [
+        el === window.chromeMenu,
+        document.activeElement === window.chromeMenuFocus,
+        el.getBoundingClientRect().bottom <= innerHeight,
+      ]),
+      [true, true, true],
+    );
+    assert.deepEqual(await counts(page), menuCounts);
+    await page.keyboard.press("Escape");
+    await page.locator(".git-file-row").first().click();
+    await page.locator(".git-diff-line code").first().waitFor();
+    const diffCounts = await counts(page);
+    await page.locator(".git-diff-source").evaluate((el) => {
+      window.chromeDiff = el;
+      const node = el.querySelector("code").firstChild;
+      getSelection().setBaseAndExtent(node, 1, node, 9);
+      window.chromeDiffSelection = getSelection().toString();
+    });
+    await anchor(page, ".file-preview-scroll", ".git-diff-line", 24);
+    await page.locator(".file-preview-scroll").evaluate((el) => {
+      el.scrollLeft = 80;
+      window.chromeHorizontal = el.scrollLeft;
+    });
+    await change(page, "small", {
+      code: { code_theme: "dark", code_size: "larger" },
+      layout: { density: "compact" },
+    });
+    await anchorPreserved(page, ".file-preview-scroll");
+    assert.equal((await text(page, ".git-diff-line code")).size, 13);
+    assert.equal((await text(page, ".git-diff-source")).line, 13 * 1.65);
+    assert.equal(
+      (await text(page, ".git-diff-line.add")).background,
+      "rgb(24, 45, 34)",
+    );
+    assert.deepEqual(
+      await page
+        .locator(".git-diff-source")
+        .evaluate((el) => [
+          el === window.chromeDiff,
+          getSelection().toString() === window.chromeDiffSelection,
+          el.parentElement.scrollLeft === window.chromeHorizontal,
+        ]),
+      [true, true, true],
+    );
+    assert.deepEqual(await counts(page), diffCounts);
+    await page.getByRole("button", { name: "Close diff", exact: true }).click();
+    await page.getByRole("tab", { name: "History", exact: true }).click();
+    await page.locator(".git-history-list strong").first().waitFor();
+    await anchor(page, ".file-tree-pane", ".git-history-list > button", 10);
+    const historyCounts = await counts(page);
+    await change(page, "large", { layout: { density: "comfortable" } });
+    await anchorPreserved(page, ".file-tree-pane");
+    assert.deepEqual(await counts(page), historyCounts);
+    await mkdir(artifacts, { recursive: true });
+    await page.screenshot({ path: artifacts + "git-history.png" });
+    assert.deepEqual(errors, []);
+  },
+);
+
+for (const [kind, resume] of [
+  ["typography", "wheel"],
+  ["density", "business"],
+  ["typography", "scroll"],
+  ["density", "keyboard"],
+]) {
+  test(
+    `Git 分页：${kind} 重排不加载下一页，${resume} 后恢复`,
+    options,
+    async (t) => {
+      const { page, errors, external } = await start(t, "git", {
+        git_page_size: "12",
+      });
+      await page.locator(".git-file-row").first().waitFor();
+      await change(page, "large", { layout: { density: "comfortable" } });
+      await page.getByRole("tab", { name: "History", exact: true }).click();
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(".git-history-list > button").length === 24,
+      );
+      await settle(page);
+      const pane = page.locator(".file-tree-pane");
+      const initial = await page.evaluate(() =>
+        window.chromeFixture.requests.filter((path) =>
+          path.includes("view=history"),
+        ),
+      );
+      assert.equal(initial.length, 2, "初次短列表仍自动分页填充视口");
+      assert.ok(initial[1].endsWith("&cursor=12"));
+      await pane.evaluate((el) => {
+        // 禁用浏览器自动锚定，保留正式阅读位置恢复及原生交叉通知。
+        el.style.overflowAnchor = "none";
+        const marker = el.querySelector(".git-history-end");
+        el.scrollTop +=
+          marker.getBoundingClientRect().top -
+          el.getBoundingClientRect().bottom -
+          120;
+        window.gitPaginationScroll = el.scrollTop;
+        window.gitMarkerVisible = undefined;
+        window.gitMarkerEntered = false;
+        const observer = new IntersectionObserver(
+          (entries) => {
+            window.gitMarkerVisible = entries.some(
+              (entry) => entry.isIntersecting,
+            );
+            window.gitMarkerEntered ||= window.gitMarkerVisible;
+          },
+          { root: el, rootMargin: "0px 0px 80px 0px" },
+        );
+        window.gitPaginationObserver = observer;
+        observer.observe(marker);
+      });
+      await page.waitForFunction(() => window.gitMarkerVisible === false);
+      const before = await counts(page);
+      if (kind === "typography") await change(page, "small");
+      else await change(page, "large", { layout: { density: "compact" } });
+      await page.waitForFunction(() => window.gitMarkerEntered);
+      await settle(page);
+      await settle(page);
+      assert.notEqual(
+        await pane.evaluate((el) => el.scrollTop),
+        await page.evaluate(() => window.gitPaginationScroll),
+        "正式恢复确实调整阅读位置",
+      );
+      assert.deepEqual(
+        await counts(page),
+        before,
+        "布局批次结束及迟到交叉通知都不分页",
+      );
+      // 批次结束后再制造原生交叉通知，不能只在几个恢复帧内保护。
+      const marker = page.locator(".git-history-end");
+      await marker.evaluate((el) => {
+        el.style.transform = "translateY(2000px)";
+      });
+      await page.waitForFunction(() => window.gitMarkerVisible === false);
+      await marker.evaluate((el) => {
+        el.style.transform = "";
+      });
+      await page.waitForFunction(() => window.gitMarkerVisible === true);
+      await settle(page);
+      assert.deepEqual(
+        await counts(page),
+        before,
+        "迟到的交叉通知仍不能恢复分页",
+      );
+      await theme(page, "dark");
+      await pane.evaluate((el) => {
+        el.tabIndex = 0;
+        el.focus({ preventScroll: true });
+      });
+      await page.keyboard.press("Shift");
+      assert.deepEqual(
+        await counts(page),
+        before,
+        "绘制更新和无滚动意图的按键不恢复分页",
+      );
+      if (resume === "wheel") {
+        const box = await pane.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.wheel(0, 40);
+      } else if (resume === "keyboard") {
+        await page.keyboard.press("ArrowDown");
+      } else if (resume === "scroll") {
+        await pane.evaluate((el) => {
+          el.scrollTop += 20;
+        });
+      } else {
+        // 正式 focus 轮询接收新历史快照，属于业务更新，而非展示恢复。
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      }
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(".git-history-list > button").length === 36,
+      );
+      assert.equal(
+        await page.evaluate(
+          () =>
+            window.chromeFixture.requests.filter(
+              (path) =>
+                path.includes("view=history") && path.endsWith("&cursor=24"),
+            ).length,
+        ),
+        1,
+        "哨兵持续可见时恢复后仍恰好加载下一页",
+      );
+      await pane.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(".git-history-list > button").length === 48,
+      );
+      await page.evaluate(() => window.gitPaginationObserver.disconnect());
+      assert.deepEqual(errors, []);
+      assert.deepEqual(external, []);
+    },
+  );
+}
+
+test(
+  "P3 remaining chrome: WebPanel host input responds, while its opaque remote frame remains unchanged",
+  options,
+  async (t) => {
+    const { page, origin, errors, remote } = await start(t, "web");
+    const draft = await input(page, 'input[aria-label="Web address"]');
+    const original = await counts(page);
+    await matrix(page, async ({ width, body }) => {
+      const field = await text(page, 'input[aria-label="Web address"]');
+      assert.equal(field.size, width === 320 ? Math.max(16, body) : body);
+      systemFont(field);
+      assert.ok(field.height >= 32);
+      await preserved(draft);
+    });
+    assert.deepEqual(await counts(page), original);
+    await draft.fill(origin + "fixture-remote");
+    await page
+      .getByRole("button", { name: "Go to address", exact: true })
+      .click();
+    const remoteFrame = page.frameLocator(".web-panel-frame");
+    await remoteFrame.locator("h1").waitFor();
+    await page
+      .locator(".web-panel-frame")
+      .evaluate((el) => (window.chromeRemoteFrame = el));
+    await change(page, "small", {
+      reading: { reading_font: "serif", reading_spacing: "relaxed" },
+    });
+    assert.equal(
+      await remoteFrame
+        .locator("h1")
+        .evaluate((el) => getComputedStyle(el).fontSize),
+      "17px",
+    );
+    assert.equal(
+      await page
+        .locator(".web-panel-frame")
+        .evaluate(
+          (el) =>
+            el === window.chromeRemoteFrame &&
+            !el.sandbox.contains("allow-same-origin"),
+        ),
+      true,
+    );
+    assert.equal(remote.length, 1);
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "P3 remaining chrome: standalone login, people, avatar, pairing, approval, tool and download use real controls",
+  options,
+  async (t) => {
+    const { page, errors, external } = await start(t, "group");
+    const cases = [
+      [
+        "group",
+        ".people-group-picker",
+        ".people-group-notice",
+        "secondary",
+        ".people-group-name input",
+      ],
+      [
+        "login",
+        ".wiki-login-dialog",
+        ".login-panel label",
+        "label",
+        ".login-panel input[name='username']",
+      ],
+      ["avatar", ".avatar-dialog", ".avatar-preview p", "secondary"],
+      ["pairing", ".adb-pairing-dialog", ".adb-pairing-countdown", "secondary"],
+      [
+        "approval",
+        ".approval-card",
+        ".approval-card",
+        "ui",
+        ".approval-card input:not([type='checkbox'])",
+      ],
+      ["tool", ".tool-detail", ".tool-detail-label", "meta"],
+      ["tool-raw", ".tool-detail", ".tool-detail-label", "meta"],
+      [
+        "download",
+        ".file-download-status",
+        ".file-download-status",
+        "secondary",
+      ],
+    ];
+    for (const [name, root, selector, role, field] of cases) {
+      await domain(page, name);
+      await page.locator(root).first().waitFor();
+      await change(page, "normal", {
+        code: { code_size: "inherit", code_theme: "auto" },
+      });
+      const draft = field ? await input(page, field) : undefined;
+      const before = await counts(page);
+      await page
+        .locator(root)
+        .first()
+        .evaluate((el) => (window.chromeSurface = el));
+      await matrix(page, async ({ mode, ui, label, meta }) => {
+        if (name === "approval" || name === "tool-raw") {
+          const code = await text(page, root + " pre");
+          assert.equal(code.size, { small: 12, normal: 13, large: 15 }[mode]);
+          assert.ok(Math.abs(code.line - code.size * 1.65) < 0.001);
+          assert.match(code.family, /monospace/);
+        }
+        assert.equal(
+          (await text(page, selector)).size,
+          { ui, label, meta, secondary: label }[role],
+          name,
+        );
+        systemFont(await text(page, selector));
+        if (draft) await preserved(draft);
+        assert.equal(
+          await page
+            .locator(root)
+            .first()
+            .evaluate((el) => el === window.chromeSurface),
+          true,
+        );
+      });
+      if (name === "approval" || name === "tool-raw") {
+        const pre = page.locator(root + " pre").first();
+        await pre.evaluate((el) => {
+          window.chromeCode = el;
+          getSelection().setBaseAndExtent(el.firstChild, 1, el.firstChild, 10);
+          window.chromeCodeSelection = getSelection().toString();
+        });
+        await theme(page, "light");
+        await change(page, "normal", {
+          code: { code_size: "larger", code_theme: "dark" },
+        });
+        const dark = await text(page, root + " pre");
+        assert.equal(dark.size, 14);
+        assert.equal(
+          await pre.evaluate((el) => getComputedStyle(el).colorScheme),
+          "dark",
+        );
+        await change(page, "normal", {
+          code: { code_size: "larger", code_theme: "light" },
+        });
+        const light = await text(page, root + " pre");
+        assert.notEqual(light.background, dark.background);
+        assert.notEqual(light.color, dark.color);
+        assert.deepEqual(
+          await pre.evaluate((el) => [
+            el === window.chromeCode,
+            getSelection().toString() === window.chromeCodeSelection,
+          ]),
+          [true, true],
+        );
+      }
+      assert.deepEqual(
+        await counts(page),
+        before,
+        name + " keeps its business and window state",
+      );
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
+  "P3 remaining chrome: direct messages and active real audio retain reading anchor, selection and playback",
+  options,
+  async (t) => {
+    const { page, errors } = await start(t, "direct");
+    const draft = await input(page, ".direct-message-composer textarea");
+    await anchor(page, ".direct-message-log", ".direct-message", 9);
+    const before = await counts(page);
+    await change(page, "large", {
+      reading: { reading_font: "serif", reading_spacing: "relaxed" },
+      layout: { density: "compact" },
+    });
+    await preserved(draft);
+    await anchorPreserved(page, ".direct-message-log");
+    assert.equal((await text(page, ".direct-message p")).size, 18);
+    assert.deepEqual(await counts(page), before);
+    await domain(page, "voice");
+    await page.locator(".voice-play-btn").click();
+    await page.waitForFunction(
+      () =>
+        window.fixtureAudio.length === 1 &&
+        !window.fixtureAudio[0].paused &&
+        window.fixtureAudio[0].readyState >= 1,
+    );
+    await page
+      .getByRole("button", { name: "Show transcript", exact: true })
+      .click();
+    const src = await page.evaluate(() => window.fixtureAudio[0].src);
+    await matrix(page, async ({ meta, body }) => {
+      assert.equal((await text(page, ".voice-duration")).size, meta);
+      assert.equal((await text(page, ".voice-transcript")).size, body);
+      assert.equal(
+        await page.evaluate(
+          () =>
+            window.fixtureAudio.length === 1 && !window.fixtureAudio[0].paused,
+        ),
+        true,
+      );
+    });
+    assert.equal(await page.evaluate(() => window.fixtureAudio[0].src), src);
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "P3 remaining chrome: real chat action portal and Desktop server tabs remain reachable during typography changes",
+  options,
+  async (t) => {
+    const { page, errors } = await start(t, "menu");
+    await page
+      .getByRole("button", { name: "Chat options: Chat 中文 日本語" })
+      .click();
+    const menu = page.locator(".chat-title-menu");
+    await menu.waitFor();
+    await menu.evaluate((el) => {
+      window.chromeMenu = el;
+      window.chromeMenuFocus = document.activeElement;
+    });
+    const before = await counts(page);
+    await change(page, "large", { layout: { density: "comfortable" } });
+    assert.equal((await text(page, ".chat-title-menu button")).size, 16);
+    assert.deepEqual(
+      await menu.evaluate((el) => [
+        el === window.chromeMenu,
+        document.activeElement === window.chromeMenuFocus,
+        el.getBoundingClientRect().bottom <= innerHeight,
+      ]),
+      [true, true, true],
+    );
+    assert.deepEqual(await counts(page), before);
+    await page.keyboard.press("Escape");
+    await domain(page, "sidebar");
+    await page.locator(".desktop-server-tabs .segmented-tab").first().waitFor();
+    const tabs = page.locator(".desktop-server-tabs");
+    await tabs.evaluate((el) => (window.chromeServerTabs = el));
+    const original = await counts(page);
+    await matrix(page, async ({ ui }) => {
+      assert.equal(
+        (await text(page, ".desktop-server-tabs .segmented-tab")).size,
+        ui,
+      );
+      assert.ok(
+        (await text(page, ".desktop-server-tabs .segmented-tab")).height >= 32,
+      );
+      assert.equal(
+        await tabs.evaluate((el) => el === window.chromeServerTabs),
+        true,
+      );
+    });
+    assert.deepEqual(await counts(page), original);
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "P3 remaining chrome: actual Chrome 200% default text and page zoom reflow production surfaces, never deviceScaleFactor",
+  options,
+  async (t) => {
+    const { page, context, errors } = await start(t, "group");
+    const settings = await context.newPage();
+    await settings.goto("chrome://settings/");
+    const setFont = (size) =>
+      settings.evaluate(
+        (size) =>
+          new Promise((resolve) =>
+            chrome.settingsPrivate.setPref(
+              "webkit.webprefs.default_font_size",
+              size,
+              undefined,
+              () => resolve(),
+            ),
+          ),
+        size,
+      );
+    const setZoom = (factor) =>
+      settings.evaluate(async (factor) => {
+        await chrome.settingsPrivate.setDefaultZoom(factor);
+        return new Promise((resolve) =>
+          chrome.settingsPrivate.getDefaultZoom(resolve),
+        );
+      }, factor);
+    for (const [fontSize, zoom] of [
+      [32, 1],
+      [16, 2],
+    ]) {
+      await setFont(fontSize);
+      assert.equal(await setZoom(zoom), zoom);
+      await settle(page);
+      const actual = await page.evaluate(() => ({
+        root: getComputedStyle(document.documentElement).fontSize,
+        width: innerWidth,
+        dpr: devicePixelRatio,
+        visualScale: visualViewport.scale,
+      }));
+      assert.equal(actual.root, fontSize + "px");
+      assert.equal(actual.width, 1280 / zoom);
+      assert.equal(actual.dpr, zoom);
+      assert.equal(
+        actual.visualScale,
+        1,
+        "native page zoom is not pinch emulation",
+      );
+      for (const [name, selector] of [
+        ["group", ".people-group-name input"],
+        ["login", ".login-panel input"],
+        ["question", "textarea[aria-label='Ask a question']"],
+        ["git", ".git-commit-message"],
+        ["web", "input[aria-label='Web address']"],
+      ]) {
+        await domain(page, name);
+        await page.locator(selector).first().waitFor();
+        const draft = await input(page, selector);
+        const before = await counts(page);
+        await change(page, "large", { layout: { density: "compact" } });
+        await preserved(draft);
+        await noOverflow(page);
+        const metric = await text(page, selector);
+        assert.equal(
+          metric.size,
+          (18 * fontSize) / 16,
+          name + " uses root rem under real browser text scaling",
+        );
+        assert.ok(
+          metric.height >= metric.line,
+          name + " retains a complete text line",
+        );
+        assert.deepEqual(await counts(page), before);
+      }
+      await mkdir(artifacts, { recursive: true });
+      await page.screenshot({
+        path:
+          artifacts +
+          (fontSize === 32 ? "native-text-200.png" : "native-page-200.png"),
+      });
+    }
+    assert.deepEqual(errors, []);
+  },
+);

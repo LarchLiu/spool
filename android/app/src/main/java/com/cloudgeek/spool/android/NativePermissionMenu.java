@@ -27,12 +27,12 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
     private String selected;
     private boolean loading, failed, confirmBypass;
 
-    NativePermissionMenu(NativeUi ui, String backend, String selected, JSONObject catalog,
+    NativePermissionMenu(NativeUi parent, String backend, String selected, JSONObject catalog,
             boolean loading, boolean failed, Consumer<String> choose, Runnable retry) {
-        super(ui.context);
-        this.ui = ui; this.backend = backend; this.selected = selected; this.catalog = catalog;
+        super(parent.context);
+        popover = NativePopover.permission(parent);
+        NativeUi ui = popover.ui; this.ui = ui; this.backend = backend; this.selected = selected; this.catalog = catalog;
         this.loading = loading; this.failed = failed; this.choose = choose; this.retry = retry;
-        popover = NativePopover.permission(ui);
         flow = new NativeMarkdownFlow(ui);
         flow.collapseTop = flow.collapseBottom = false;
         addView(flow, new FrameLayout.LayoutParams(-1, -2));
@@ -79,24 +79,24 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
 
     private String unrestrictedMode() { return backend.equals("codex") ? "fullAccess" : backend.equals("claude") ? "bypassPermissions" : ""; }
 
-    private TextView text(String value, int size, int color) {
-        TextView view = ui.text(value, size, color);
-        ui.normalFallbackLineSpacing(view);
+    private TextView text(String value, String role) {
+        TextView view = NativeDomainPresentation.find(ui).label(value, role);
+
         ui.preciseText(view, true); return view;
     }
 
     private void render() {
         flow.clear();
-        LinearLayout heading = ui.row(); heading.setPadding(ui.dp(9), ui.dp(9), ui.dp(9), ui.dp(9));
-        TextView title = text(ui.t("Permissions"), 12, ui.text); ui.typography(title, 12, ui.text, 700);
-        ui.normalFallbackLineSpacing(title);
+        LinearLayout heading = ui.row(); heading.setPadding(ui.dp(9), ui.dp(9), ui.dp(9), ui.dp(9)); NativeDomainPresentation.find(ui).padding(heading, 9, 9);
+        TextView title = NativeDomainPresentation.find(ui).heading(ui.t("Permissions"));
+
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        heading.addView(text(NativeAgentPresentation.name(backend), 10, ui.subtle));
+        heading.addView(text(NativeAgentPresentation.name(backend), "text.meta"));
         heading.setTag("heading"); flow.add(heading, 0, 0);
         if (loading) note(ui.t("Checking project permissions…"), "loading");
         if (failed) {
             Failure status = new Failure(); status.setTag("failed");
-            FrameLayout inset = new FrameLayout(ui.context); inset.setPadding(ui.dp(9), 0, ui.dp(9), 0);
+            FrameLayout inset = new FrameLayout(ui.context); inset.setPadding(ui.dp(9), 0, ui.dp(9), 0); NativeDomainPresentation.find(ui).padding(inset, 0, 0);
             inset.addView(status, new FrameLayout.LayoutParams(-1, -2)); flow.add(inset, ui.dp(7), ui.dp(7));
         }
         JSONArray modes = catalog == null || !NativeAgentPresentation.nativeAgent(backend) ? null : catalog.optJSONArray("modes");
@@ -117,14 +117,14 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
             NativeMarkdownFlow confirmation = new NativeMarkdownFlow(ui);
             confirmation.collapseTop = confirmation.collapseBottom = false;
             confirmation.inset(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
-            confirmation.setBackground(ui.shape(ui.errorBg, 8, ui.errorBorder));
+            confirmation.setBackground(ui.shape(ui.errorBg, 8, ui.errorBorder)); NativeDomainPresentation.find(ui).paint(confirmation, next -> confirmation.setBackground(ui.shape(new WebPalette(next.dark).errorBg, NativeDomainPresentation.find(ui).corner(next, 8), new WebPalette(next.dark).errorBorder)));
             confirmation.setTag("confirmation");
-            TextView warning = text(description(ui, unrestrictedMode()), 11, ui.muted);
-            FrameLayout warningInset = new FrameLayout(ui.context); warningInset.setPadding(ui.dp(9), 0, ui.dp(9), 0);
+            TextView warning = text(description(ui, unrestrictedMode()), "text.secondary");
+            FrameLayout warningInset = new FrameLayout(ui.context); warningInset.setPadding(ui.dp(9), 0, ui.dp(9), 0); NativeDomainPresentation.find(ui).padding(warningInset, 0, 0);
             warningInset.addView(warning, new FrameLayout.LayoutParams(-1, -2));
             warning.setTag("warning"); confirmation.add(warningInset, ui.dp(7), ui.dp(7));
             LinearLayout actions = ui.row(); actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-            actions.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+            actions.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4)); NativeDomainPresentation.find(ui).padding(actions, 4, 4);
             TextView cancel = action(ui.t("Cancel"), false, () -> { confirmBypass = false; render(); });
             cancel.setTag("cancel"); actions.addView(cancel);
             TextView enable = action(ui.t(backend.equals("codex") ? "Enable full access" : "Enable bypass"), true, () -> select(unrestrictedMode()));
@@ -136,8 +136,8 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
             confirmation.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         }
         if (backend.equals("codex")) {
-            TextView scope = text(ui.t(selected.equals("fullAccess") ? "Full access · no sandbox or approval prompts" : "Project sandbox · network access requires approval"), 10, ui.muted);
-            ui.fixedLineHeight(scope, 1.5f);
+            TextView scope = text(ui.t(selected.equals("fullAccess") ? "Full access · no sandbox or approval prompts" : "Project sandbox · network access requires approval"), "text.secondary");
+
             scope.setPadding(0, ui.dp(10), 0, 0);
             scope.setBackground(new android.graphics.drawable.Drawable() {
                 final Paint paint = new Paint();
@@ -146,7 +146,7 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
                 @Override public void setColorFilter(android.graphics.ColorFilter filter) { paint.setColorFilter(filter); }
                 @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
             });
-            FrameLayout inset = new FrameLayout(ui.context); inset.setPadding(ui.dp(9), 0, ui.dp(9), 0);
+            FrameLayout inset = new FrameLayout(ui.context); inset.setPadding(ui.dp(9), 0, ui.dp(9), 0); NativeDomainPresentation.find(ui).padding(inset, 0, 0);
             inset.addView(scope, new FrameLayout.LayoutParams(-1, -2)); inset.setTag("scope");
             flow.add(inset, ui.dp(7), ui.dp(7));
         }
@@ -154,16 +154,16 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
     }
 
     private void note(String value, String tag) {
-        TextView note = text(value, 11, ui.muted); note.setTag(tag);
-        FrameLayout inset = new FrameLayout(ui.context); inset.setPadding(ui.dp(9), 0, ui.dp(9), 0);
+        TextView note = text(value, "text.secondary"); note.setTag(tag);
+        FrameLayout inset = new FrameLayout(ui.context); inset.setPadding(ui.dp(9), 0, ui.dp(9), 0); NativeDomainPresentation.find(ui).padding(inset, 0, 0);
         inset.addView(note, new FrameLayout.LayoutParams(-1, -2)); flow.add(inset, ui.dp(7), ui.dp(7));
     }
 
     private TextView action(String title, boolean danger, Runnable click) {
-        TextView button = text(title, 10, danger ? ui.error : ui.muted);
+        TextView button = NativeDomainPresentation.find(ui).label(title, "text.ui"); NativeDomainPresentation.find(ui).textColor(button, danger ? "error" : "muted");
         ui.preciseText(button);
-        button.setPadding(ui.dp(6), ui.dp(1), ui.dp(6), ui.dp(1));
-        button.setBackground(ui.shape(0, 0, 0));
+        button.setPadding(ui.dp(6), ui.dp(1), ui.dp(6), ui.dp(1)); NativeDomainPresentation.find(ui).padding(button, 1, 1);
+        button.setBackground(ui.shape(0, 0, 0)); NativeDomainPresentation.find(ui).paint(button, next -> button.setBackground(ui.shape(0, NativeDomainPresentation.find(ui).corner(next, 0), 0)));
         ui.focusOnPress(button); button.setOnClickListener(view -> click.run());
         ui.buttonKeys(button);
         button.setAccessibilityDelegate(new AccessibilityDelegate() {
@@ -200,11 +200,10 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
         Failure() {
             super(ui.context);
             String status = ui.t("Permission discovery is unavailable"), caption = ui.t("Retry");
-            message = text("", 11, ui.muted); message.setContentDescription(status);
+            message = text("", "text.secondary"); message.setContentDescription(status);
             button = action(caption, false, retry); button.setTag("retry");
-            ui.typography(button, 11, ui.muted, 400);
-            ui.normalFallbackLineSpacing(button);
-            button.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3));
+
+            button.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3)); NativeDomainPresentation.find(ui).padding(button, 3, 3);
             button.setBackground(new android.graphics.drawable.Drawable() {
                 final Paint paint = new Paint();
                 @Override public void draw(Canvas canvas) {

@@ -1,7 +1,6 @@
 package com.cloudgeek.spool.android;
 
 import android.app.Dialog;
-import android.graphics.Typeface;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Handler;
@@ -62,17 +61,15 @@ final class NativeWikiReader extends Dialog {
     }
     NativeWikiReader(NativeUi parent, String project, String account, String name, String server,
                      NativeFileBrowser.Read read, NativeFileBrowser.Write write, Consumer<String> external) {
-        super(parent.context); this.ui = new NativeUi(parent.context, parent.dark, parent.locale);
-        NativeUi ui = this.ui;
+        super(parent.context);
+        NativeUi scaffold = new NativeUi(parent.context, parent.dark, parent.locale); scaffold.inherit(parent);
         this.project = project; this.account = account; this.read = read; this.write = write; this.external = external; this.server = server;
         projectName = name;
-        intelligentUI = new NativeIUIContext.Owner(ui.context);
-        // Plugin disclosures must not invoke the host chat's scroll hooks.
-        disclosureUi = new NativeUi(ui.context, ui.dark, ui.locale);
+        intelligentUI = new NativeIUIContext.Owner(parent.context);
         endpoint = "/api/project-plugins/" + android.net.Uri.encode(project) + "/wiki";
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        shell = ui.column(); shell.setBackgroundColor(ui.surface);
-        viewport=new FrameLayout(ui.context) {
+        shell = scaffold.column();
+        viewport=new FrameLayout(parent.context) {
             @Override protected void onDetachedFromWindow() {
                 if (!closed) { windowSuspended = true; clearDocument(); main.removeCallbacks(polling); }
                 super.onDetachedFromWindow();
@@ -93,6 +90,22 @@ final class NativeWikiReader extends Dialog {
             else view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
+        scroll = new NativeDocumentScroll(parent.context); scroll.setFillViewport(true);
+        body = scaffold.column(); scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
+        presentation = new NativeDocumentPresentation(parent, viewport, scroll);
+        this.ui = presentation.ui; NativeUi ui = this.ui;
+        ui.beforeDisclosure = view -> {};
+        shellPresentation = new NativeNavigationPresentation(presentation);
+        // The reader's explicit document ui already has local hooks, never the host chat's hooks.
+        disclosureUi = ui;
+        presentation.paint(shell, next -> {
+            WebPalette palette = new WebPalette(next.dark); shell.setBackgroundColor(palette.surface);
+            Window window = getWindow();
+            if (window != null) {
+                window.setStatusBarColor(palette.surface); window.setNavigationBarColor(palette.surface);
+                window.getDecorView().setSystemUiVisibility(next.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            }
+        });
         navigationButton = headerButton("menu", 17, ui.t("Documents"), this::toggleNavigation);
         header = new NativeProjectPluginToolbar(ui, navigationButton, "book_open", "Wiki", projectName);
         toolbar = ui.row(); toolbar.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2)); toolbar.setBackground(ui.shape(ui.sidebar, 8, 0)); header.addView(toolbar);
@@ -101,10 +114,9 @@ final class NativeWikiReader extends Dialog {
         inspectorButton = headerButton("list", 17, ui.t("Contents"), this::toggleInspector); header.addView(inspectorButton);
         header.addView(headerButton("close",17,ui.t("Close"),this::dismiss));
         header.setMinimumHeight(ui.dp(56)); shell.addView(header,new LinearLayout.LayoutParams(-1,-2)); shell.addView(ui.divider());
-        detailToolbar = ui.row(); detailToolbar.addView(ui.icon("back", 18, ui.t("Back"), this::back)); shell.addView(detailToolbar);
-        notice = ui.text("", 11, ui.muted); notice.setPadding(ui.dp(18), ui.dp(9), ui.dp(18), ui.dp(9)); notice.setBackgroundColor(ui.sidebar); notice.setVisibility(View.GONE); notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); shell.addView(notice);
-        scroll = new NativeDocumentScroll(ui.context); scroll.setFillViewport(true);
-        body = ui.column(); scroll.addView(body, new ScrollView.LayoutParams(-1, -2)); shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        detailToolbar = ui.row(); detailToolbar.addView(icon("back", 18, ui.t("Back"), this::back)); shell.addView(detailToolbar);
+        notice = label("", "text.meta"); notice.setPadding(ui.dp(18), ui.dp(9), ui.dp(18), ui.dp(9)); notice.setBackgroundColor(ui.sidebar); notice.setVisibility(View.GONE); notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); shell.addView(notice);
+        shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
             rememberReadingPosition();
             updateContentsSelection();
@@ -112,8 +124,6 @@ final class NativeWikiReader extends Dialog {
         View.OnLayoutChangeListener updateContents = (view, l, t, r, b, oldL, oldT, oldR, oldB) -> updateContentsSelection();
         scroll.addOnLayoutChangeListener(updateContents);
         body.addOnLayoutChangeListener(updateContents);
-        presentation = new NativeDocumentPresentation(parent, viewport, scroll);
-        shellPresentation = new NativeNavigationPresentation(presentation);
         LinearLayout titles = (LinearLayout) header.getChildAt(2);
         shellPresentation.text((TextView) titles.getChildAt(0), "text.label");
         TextView headerProject = (TextView) titles.getChildAt(2);
@@ -127,6 +137,10 @@ final class NativeWikiReader extends Dialog {
             if (at.topMargin != top) { at.topMargin = top; inspector.setLayoutParams(at); }
         });
         shellPresentation.text(notice, "text.meta"); shellPresentation.padding(notice, 9, 9);
+        presentation.paint(body, this::bodyGeometry);
+        presentation.paint(toolbar, next -> toolbar.setBackground(ui.shape(new WebPalette(next.dark).sidebar,
+                8 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), 0)));
+        presentation.paint(notice, next -> notice.setBackgroundColor(new WebPalette(next.dark).sidebar));
         viewport.addView(shell,new FrameLayout.LayoutParams(-1,-1));setContentView(viewport); setCanceledOnTouchOutside(false);
         Window window = getWindow();
         if (window != null) { window.setBackgroundDrawableResource(android.R.color.transparent); window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false); window.setStatusBarColor(ui.surface); window.setNavigationBarColor(ui.surface); window.getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR); }
@@ -169,8 +183,13 @@ final class NativeWikiReader extends Dialog {
         if (!next.sameScope(documentContext)) documentMarkdown = null;
         documentContext = next;
     }
+    private NativeUi.IconButton icon(String kind, int size, String label, Runnable action) {
+        NativeUi.IconButton button = ui.icon(kind, size, label, action);
+        presentation.paint(button, next -> button.setImageTintList(android.content.res.ColorStateList.valueOf(NativeDomainPresentation.color(next, "muted"))));
+        return button;
+    }
     private NativeUi.IconButton headerButton(String icon,int size,String label,Runnable action) {
-        NativeUi.IconButton button=ui.icon(icon,size,label,action);
+        NativeUi.IconButton button=icon(icon,size,label,action);
         button.setPadding(ui.dp((28-size)/2f),ui.dp((28-size)/2f),ui.dp((28-size)/2f),ui.dp((28-size)/2f));
         button.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(28),ui.dp(28)));return button;
     }
@@ -198,7 +217,8 @@ final class NativeWikiReader extends Dialog {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() { back(); }
     private void back() {
-        if (ui.activePopover != null) ui.dismissMenus();
+        if (questions != null && questions.ui.activePopover != null) questions.ui.dismissMenus();
+        else if (ui.activePopover != null) ui.dismissMenus();
         else if (navigation != null) closeNavigation();
         else if (inspector != null) closeInspector();
         else if (questions != null && questions.getVisibility() == View.VISIBLE) questions.hide();
@@ -212,12 +232,12 @@ final class NativeWikiReader extends Dialog {
         navigation = new NativeDrawer(ui, false, this::closeNavigation);
         LinearLayout context = ui.row(); context.setPadding(ui.dp(16), ui.dp(12), ui.dp(12), ui.dp(12));
         LinearLayout names = ui.row();
-        TextView name = ui.bold(bundle == null ? ui.t("Project Wiki") : bundle.optString("project_name"), 15);
+        TextView name = label(bundle == null ? ui.t("Project Wiki") : bundle.optString("project_name"), "text.heading.md");
         shellPresentation.text(name, "text.heading.md"); shellPresentation.padding(context, 12, 12);
         name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END); names.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView serverName = ui.text(server, 11, ui.muted); shellPresentation.text(serverName, "text.meta"); serverName.setSingleLine(true); serverName.setEllipsize(android.text.TextUtils.TruncateAt.END); serverName.setMaxWidth(ui.dp(120)); serverName.setPadding(ui.dp(8), 0, ui.dp(8), 0); names.addView(serverName);
+        TextView serverName = label(server, "text.meta"); shellPresentation.text(serverName, "text.meta"); serverName.setSingleLine(true); serverName.setEllipsize(android.text.TextUtils.TruncateAt.END); serverName.setMaxWidth(ui.dp(120)); serverName.setPadding(ui.dp(8), 0, ui.dp(8), 0); names.addView(serverName);
         context.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
-        context.addView(ui.icon("close", 18, ui.t("Close"), this::closeNavigation));
+        context.addView(icon("close", 18, ui.t("Close"), this::closeNavigation));
         navigation.sheet.addView(context); navigation.sheet.addView(ui.divider());
         NativeDocumentScroll list = new NativeDocumentScroll(ui.context); list.setFillViewport(true);
         LinearLayout content = ui.column(); content.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(24)); shellPresentation.padding(content, 12, 24);
@@ -393,7 +413,7 @@ final class NativeWikiReader extends Dialog {
         if (bundle != null) {
             String status = bundle.optString("status");
             message = bundle.optBoolean("updating") ? ui.t("Wiki is updating. Showing the last published version.") : status.equals("unverified") ? ui.t("Imported snapshot · not validated") : status.equals("unversioned") ? ui.t("Unversioned Wiki · update it to start recording history.") : "";
-            if (!revision.isEmpty()) message = ui.t("Viewing a saved version") + " · " + revision;
+            if (!revision.isEmpty()) message = NativeLocalPresentation.compose(ui, ui.t("Viewing a saved version"), " · ", revision);
         }
         notice.setText(message); notice.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -404,7 +424,10 @@ final class NativeWikiReader extends Dialog {
             String icon = tab.equals("Read") ? "book_open" : tab.equals("Source") ? "code-xml" : "history";
             NativeUi.IconButton button = headerButton(icon, 14, ui.t(tab), () -> selectTab(tab));
             button.setSelected(mode.equals(tab)); button.setEnabled(!documents.isEmpty());
-            button.setBackground(ui.states(mode.equals(tab) ? ui.surface : 0x00000000, 6, 0, ui.controlActive, 0x00000000));
+            presentation.paint(button, next -> {
+                WebPalette palette = new WebPalette(next.dark);
+                button.setBackground(ui.states(button.isSelected() ? palette.surface : 0, 6 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), 0, palette.controlActive, 0));
+            });
             toolbar.addView(button);
         }
     }
@@ -422,17 +445,16 @@ final class NativeWikiReader extends Dialog {
         boolean noDocument = bundle != null && documents.isEmpty() && !mode.equals("History");
         boolean centered = bundle == null || noDocument;
         body.setGravity(centered ? Gravity.CENTER : Gravity.START | Gravity.TOP);
-        body.setPadding(ui.dp(centered ? 24 : 20), ui.dp(centered ? 45 : 24),
-                ui.dp(centered ? 24 : 20), ui.dp(centered ? 45 : 32));
+        bodyGeometry(presentation.snapshot());
         if (centered) scroll.scrollTo(0, 0);
         if (bundle == null) {
             if (loadError != null) {
                 addEmptyRow(emptyMark(false), 0);
                 addEmptyRow(emptyTitle("Wiki unavailable"), 15);
-                addEmptyRow(emptyText(loadError, 13, 1.8f), 15);
-                addEmptyRow(ui.button(ui.t("Retry"), true, () -> load(true)), 15);
-                if (!revision.isEmpty()) addEmptyRow(ui.quietButton(ui.t("Back to latest"), () -> openRevision("")), 8);
-            } else if (loadingBundle) addEmptyRow(emptyText(ui.t("Loading…"), 13, 1.8f), 0);
+                addEmptyRow(emptyText(loadError), 15);
+                addEmptyRow(button(ui.t("Retry"), true, () -> load(true)), 15);
+                if (!revision.isEmpty()) addEmptyRow(button(ui.t("Back to latest"), false, () -> openRevision("")), 8);
+            } else if (loadingBundle) addEmptyRow(emptyText(ui.t("Loading…")), 0);
             return;
         }
         if (noDocument) {
@@ -448,62 +470,64 @@ final class NativeWikiReader extends Dialog {
     }
     private void emptyWiki() {
         body.addView(emptyMark(true), new LinearLayout.LayoutParams(ui.dp(80), ui.dp(80)));
-        TextView eyebrow = ui.eyebrow(ui.t("PROJECT KNOWLEDGE"), 10, .13f);
+        TextView eyebrow = label(ui.t("PROJECT KNOWLEDGE"), "text.label");
         eyebrow.setGravity(Gravity.CENTER);
         addEmptyRow(eyebrow, 25);
         addEmptyRow(emptyTitle("Your project, documented."), 15);
         addEmptyRow(emptyText(ui.t(bundle.optBoolean("updating")
                 ? "The first Wiki is being generated. Refresh after it is published."
-                : "Create a Wiki from the chat to explore business domains, flows and source evidence."), 13, 1.8f), 15);
-        TextView command = ui.text("/wiki create", 12, ui.text);
-        command.setTypeface(Typeface.MONOSPACE);
+                : "Create a Wiki from the chat to explore business domains, flows and source evidence.")), 15);
+        TextView command = ui.text("/wiki create", Math.round(NativeCodePresentation.sizeSp(presentation.snapshot())), ui.text);
+        NativeCodePresentation.bind(ui, command, next -> NativeCodePresentation.text(ui, command, next));
         command.setTextIsSelectable(true);
         command.setPadding(ui.dp(24), ui.dp(10), ui.dp(24), ui.dp(10));
-        command.setBackground(ui.shape(ui.sidebar, 7, ui.line));
+        shellPresentation.padding(command, 10, 10);
+        presentation.paint(command, next -> command.setBackground(ui.shape(new WebPalette(next.dark).sidebar,
+                7 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), NativeDomainPresentation.color(next, "border"))));
         addEmptyRow(command, 23);
-        addEmptyRow(emptyText(ui.t("Use / → Wiki → Create Wiki in the project chat."), 11, 1.7f), 23);
+        addEmptyRow(emptyText(ui.t("Use / → Wiki → Create Wiki in the project chat.")), 23);
     }
     private ImageView emptyMark(boolean framed) {
         int size = framed ? 34 : 30;
         ImageView icon = ui.decorativeIcon("book_open", size);
         icon.setImageDrawable(NativeIcons.drawable(ui.context, "book_open", ui.primary, ui.dp(size)));
         if (framed) {
-            int inset = ui.dp(23);
-            icon.setPadding(inset, inset, inset, inset);
-            icon.setBackground(ui.shape(ui.sidebar, 22, ui.line));
+            int inset = ui.dp(23); icon.setPadding(inset, inset, inset, inset);
         }
+        presentation.paint(icon, next -> {
+            WebPalette palette = new WebPalette(next.dark); icon.setImageTintList(android.content.res.ColorStateList.valueOf(palette.primary));
+            if (framed) icon.setBackground(ui.shape(palette.sidebar, 22 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), NativeDomainPresentation.color(next, "border")));
+        });
         return icon;
     }
     private TextView emptyTitle(String key) {
-        TextView title = ui.bold(ui.t(key), 24);
+        TextView title = label(ui.t(key), "text.title");
         title.setGravity(Gravity.CENTER);
         androidx.core.view.ViewCompat.setAccessibilityHeading(title, true);
         return title;
     }
-    private TextView emptyText(String value, int size, float lineHeight) {
-        TextView text = ui.text(value, size, ui.muted);
-        text.setGravity(Gravity.CENTER);
-        text.setMaxWidth(ui.dp(360));
-        ui.lineHeight(text, lineHeight);
-        return text;
+    private TextView emptyText(String value) {
+        TextView text = label(value, "text.secondary");
+        text.setGravity(Gravity.CENTER); text.setMaxWidth(ui.dp(360)); return text;
     }
     private void addEmptyRow(View view, int gap) {
         LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-2, -2);
         bounds.topMargin = ui.dp(gap);
-        body.addView(view, bounds);
+        body.addView(view, bounds); shellPresentation.margins(view, gap, 0);
     }
     private void renderDocument(String anchor, int renderedView) {
         JSONObject document = documents.get(path); if (document == null) return;
-        TextView meta = ui.text(path, 10, ui.muted); shellPresentation.text(meta, "text.meta"); body.addView(meta, 0); body.addView(ui.space(18), 1);
+        TextView meta = label(path, "text.meta"); shellPresentation.text(meta, "text.meta"); body.addView(meta, 0); body.addView(gap(18), 1);
         String source = NativeWikiModel.evidence(document.optString("content"));
         if (documentMarkdown == null) documentMarkdown = NativeMarkdown.document(presentation.ui, source, documentContext, this::openLink);
         else NativeMarkdown.bind(documentMarkdown, source, documentContext);
         LinearLayout markdown = documentMarkdown;
         if (markdown.getParent() != body) body.addView(markdown);
         headings.clear(); collectHeadings(markdown); headingPath=path; headingContent=document.optString("content");
-        body.addView(ui.space(24)); body.addView(ui.divider());
+        body.addView(gap(24)); body.addView(ui.divider());
         JSONObject state = bundle.optJSONObject("state");
-        if (state != null) navigationMeta(ui.t("Source baseline") + " · " + state.optString("source_sha") + (state.optBoolean("source_dirty") ? " · " + ui.t("Working changes included") : ""));
+        if (state != null) navigationMeta(NativeLocalPresentation.compose(ui, ui.t("Source baseline"), " · ", state.optString("source_sha"),
+                state.optBoolean("source_dirty") ? " · " : "", state.optBoolean("source_dirty") ? ui.t("Working changes included") : ""));
         View target = anchor.isEmpty() ? null : findHeading(anchor);
         restoreReadingPosition(markdown, target, renderedView);
     }
@@ -527,9 +551,11 @@ final class NativeWikiReader extends Dialog {
     }
     private void documentList(LinearLayout parent) {
         LinearLayout searchRow = ui.row(); searchRow.setPadding(ui.dp(10), 0, ui.dp(4), 0); searchRow.setBackground(ui.shape(ui.surface, 7, ui.line)); parent.addView(searchRow, new LinearLayout.LayoutParams(-1, -2));
+        presentation.paint(searchRow, next -> searchRow.setBackground(ui.shape(new WebPalette(next.dark).surface,
+                7 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), NativeDomainPresentation.color(next, "border"))));
         searchRow.addView(ui.decorativeIcon("search", 14));
-        EditText search = new EditText(ui.context); search.setSingleLine(true); search.setTextSize(13); search.setBackground(null); search.setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(10)); search.setTextColor(ui.text); search.setHintTextColor(ui.muted); search.setHint(ui.t("Search documents")); search.setContentDescription(ui.t("Search documents")); search.setText(query); shellPresentation.target(search); shellPresentation.text(search, "text.ui"); shellPresentation.padding(search, 10, 10); searchRow.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
-        NativeUi.IconButton clear = ui.icon("close", 12, ui.t("Clear search"), () -> search.setText("")); clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE); searchRow.addView(clear);
+        EditText search = new EditText(ui.context); search.setSingleLine(true); search.setTextSize(NativeTypography.resolve("text.ui", presentation.snapshot().textSize).fontSizeSp); search.setBackground(null); search.setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(10)); search.setTextColor(ui.text); search.setHintTextColor(ui.muted); search.setHint(ui.t("Search documents")); search.setContentDescription(ui.t("Search documents")); search.setText(query); shellPresentation.target(search); shellPresentation.text(search, "text.ui"); shellPresentation.padding(search, 10, 10); searchRow.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
+        NativeUi.IconButton clear = icon("close", 12, ui.t("Clear search"), () -> search.setText("")); clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE); searchRow.addView(clear);
         LinearLayout list = ui.column(); parent.addView(list);
         Runnable filter = () -> {
             list.removeAllViews(); String needle = query.toLowerCase(Locale.ROOT);
@@ -552,13 +578,16 @@ final class NativeWikiReader extends Dialog {
                         boolean selected = d.optString("path").equals(path);
                         Button entry = ui.quietButton(d.optString("title"), () -> open(d.optString("path")));
                         entry.setGravity(Gravity.CENTER_VERTICAL | Gravity.START); ui.setButtonIcon(entry, "file-text", 14, false); entry.setSelected(selected); shellPresentation.target(entry); shellPresentation.selectedText(entry, "text.ui", false);
-                        entry.setBackground(ui.states(selected ? ui.selected : 0x00000000, 7, 0, ui.controlActive, 0x00000000));
+                        presentation.paint(entry, next -> {
+                            WebPalette palette = new WebPalette(next.dark);
+                            entry.setBackground(ui.states(entry.isSelected() ? palette.selected : 0, 7 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), 0, palette.controlActive, 0));
+                        });
                         content.addView(entry, new LinearLayout.LayoutParams(-1,-2)); shellPresentation.padding(entry, 8, 8);
                     }
                 });
             }
             if (!query.isEmpty() && list.getChildCount() == 0) {
-                TextView empty = ui.text(ui.t("No matching documents"), 12, ui.muted); shellPresentation.text(empty, "text.secondary"); list.addView(empty);
+                TextView empty = label(ui.t("No matching documents"), "text.secondary"); shellPresentation.text(empty, "text.secondary"); list.addView(empty);
             }
         };
         refreshNavigation = filter;
@@ -643,72 +672,11 @@ final class NativeWikiReader extends Dialog {
         JSONObject d=documents.get(path);
         // Headings come from actual rendered Markdown views, including setext.
         if (!headingPath.equals(path) || !headingContent.equals(d.optString("content"))) { LinearLayout markdown=NativeMarkdown.view(ui, NativeWikiModel.evidence(d.optString("content")), false, this::openLink); headings.clear(); collectHeadings(markdown); headingPath=path; headingContent=d.optString("content"); }
-        contentsView = new NativeWikiInspector(ui, d, bundle, headings, inspectorState, this::openContentsHeading, this::open, this::source);
-        bindInspector(contentsView);
+        contentsView = new NativeWikiInspector(ui, shellPresentation, d, bundle, headings, inspectorState, this::openContentsHeading, this::open, this::source);
         parent.addView(contentsView, new LinearLayout.LayoutParams(-1, -2));
     }
-    /** Inspector 的固定外壳结构显式绑定；只观察已由原组件展开的辅助内容，不提前 populate。 */
-    private void bindInspector(NativeWikiInspector inspector) {
-        shellPresentation.padding(inspector, 27, 20);
-        LinearLayout heading = (LinearLayout) inspector.getChildAt(0);
-        shellPresentation.text((TextView) heading.getChildAt(1), "text.label"); shellPresentation.padding(heading, 0, 12);
-        LinearLayout toc = (LinearLayout) inspector.getChildAt(1);
-        for (int i = 0; i < toc.getChildCount(); i++) {
-            TextView entry = (TextView) toc.getChildAt(i);
-            if (entry.isClickable()) shellPresentation.selectedText(entry, "text.ui", true);
-            else shellPresentation.text(entry, "text.secondary");
-            entry.setMinimumHeight(ui.dp(27)); shellPresentation.padding(entry, 5, 5);
-        }
-        shellPresentation.margins(toc, 0, 27);
-        for (int i = 2; i < inspector.getChildCount(); i++) {
-            View child = inspector.getChildAt(i);
-            if (child instanceof TextView) {
-                shellPresentation.text((TextView) child, "text.meta"); shellPresentation.padding(child, 5, 0);
-            } else if (child instanceof LinearLayout) {
-                LinearLayout row = (LinearLayout) child;
-                if (row.getChildAt(0) instanceof LinearLayout && row.getChildAt(0).getTag() != null) {
-                    LinearLayout toggle = (LinearLayout) row.getChildAt(0), content = (LinearLayout) row.getChildAt(1);
-                    shellPresentation.text((TextView) toggle.getChildAt(1), "text.label");
-                    shellPresentation.text((TextView) toggle.getChildAt(2), "text.meta"); shellPresentation.padding(toggle, 4, 4);
-                    shellPresentation.margins(content, 10, 0);
-                    Consumer<NativeAppearanceSnapshot> gap = next -> {
-                        LinearLayout.LayoutParams at = (LinearLayout.LayoutParams) row.getLayoutParams();
-                        int bottom = shellPresentation.spacing(next, toggle.isSelected() ? 27 : 12);
-                        if (at.bottomMargin != bottom) { at.bottomMargin = bottom; row.setLayoutParams(at); }
-                    };
-                    shellPresentation.paint(row, gap);
-                    boolean evidence = "wiki:Source evidence".equals(toggle.getTag());
-                    content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> bindInspectorContent(content, evidence));
-                    row.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> gap.accept(presentation.snapshot()));
-                    bindInspectorContent(content, evidence);
-                } else if (row.getChildCount() > 1 && row.getChildAt(1) instanceof TextView) {
-                    shellPresentation.text((TextView) row.getChildAt(1), "text.meta"); shellPresentation.padding(row, 16, 0);
-                }
-            }
-        }
-    }
-    private void bindInspectorContent(LinearLayout content, boolean evidence) {
-        if (evidence) {
-            if (content.getChildCount() == 0) return;
-            LinearLayout entries = (LinearLayout) ((ScrollView) content.getChildAt(0)).getChildAt(0);
-            for (int i = 0; i < entries.getChildCount(); i++) {
-                LinearLayout entry = (LinearLayout) entries.getChildAt(i);
-                shellPresentation.text((TextView) entry.getChildAt(0), "text.meta"); shellPresentation.padding(entry, 4, 4);
-            }
-        } else for (int i = 0; i < content.getChildCount(); i++) {
-            View child = content.getChildAt(i);
-            if (child instanceof TextView) shellPresentation.text((TextView) child, "text.secondary");
-            else if (child instanceof LinearLayout) {
-                LinearLayout item = (LinearLayout) child;
-                LinearLayout link = (LinearLayout) item.getChildAt(0);
-                shellPresentation.text((TextView) link.getChildAt(0), "text.ui");
-                shellPresentation.text((TextView) item.getChildAt(1), "text.secondary");
-                shellPresentation.padding(item, i == 0 ? 0 : 10, 10);
-            }
-        }
-    }
     private void navigationMeta(String value) {
-        TextView view = ui.text(value, 12, ui.muted); shellPresentation.text(view, "text.meta");
+        TextView view = label(value, "text.meta");
         view.setPadding(0, ui.dp(4), 0, ui.dp(9)); shellPresentation.padding(view, 4, 9);
         view.setTextIsSelectable(true); body.addView(view);
     }
@@ -719,24 +687,21 @@ final class NativeWikiReader extends Dialog {
         LinearLayout content=ui.column();
         content.setPadding(ui.dp(12),ui.dp(6),0,ui.dp(14));
         content.setVisibility(expanded?View.VISIBLE:View.GONE);
-        NativeDisclosureRow toggle=new NativeDisclosureRow(disclosureUi,ui.t(label),symbol,String.valueOf(count),false,true,expanded,()->{});
+        NativeDisclosureRow toggle=NativeLocalPresentation.observe(ui,new NativeDisclosureRow(disclosureUi,ui.t(label),symbol,String.valueOf(count),false,true,expanded,()->{}));
         toggle.setTag("wiki:"+label);
-        toggle.setContentDescription(ui.t(label)+" · "+count);
+        toggle.setContentDescription(NativeLocalPresentation.compose(ui, ui.t(label), " · ", String.valueOf(count)));
         toggle.setOnClickListener(view->{
             boolean next=!toggle.isSelected(); remember.accept(next); toggle.setExpanded(next);
             if(next&&content.getChildCount()==0)populate.accept(content);
             content.setVisibility(next?View.VISIBLE:View.GONE);
         });
-        boolean directory = parent != body;
-        if (directory) {
-            shellPresentation.disclosureLabel(toggle.label); toggle.label.setMinimumHeight(ui.dp(36));
-            for (int i = 0; i < toggle.getChildCount(); i++) {
-                View child = toggle.getChildAt(i);
-                if (child instanceof TextView && child != toggle.label) shellPresentation.text((TextView) child, "text.meta");
-            }
-            shellPresentation.padding(content, 6, 14);
+        shellPresentation.disclosureLabel(toggle.label); toggle.label.setMinimumHeight(ui.dp(36));
+        for (int i = 0; i < toggle.getChildCount(); i++) {
+            View child = toggle.getChildAt(i);
+            if (child instanceof TextView && child != toggle.label) shellPresentation.text((TextView) child, "text.meta");
         }
-        parent.addView(toggle,new LinearLayout.LayoutParams(-1,directory ? -2 : ui.dp(44)));
+        shellPresentation.padding(toggle, 8, 8); shellPresentation.padding(content, 6, 14);
+        parent.addView(toggle,new LinearLayout.LayoutParams(-1,-2));
         parent.addView(content,new LinearLayout.LayoutParams(-1,-2));
         if(expanded)populate.accept(content);
     }
@@ -783,10 +748,10 @@ final class NativeWikiReader extends Dialog {
         JSONArray revisions=bundle.optJSONArray("revisions");if(revisions==null||revisions.length()==0){paragraph(ui.t("No saved versions yet. Update the Wiki to begin recording history."));return;}
         for(int i=0;i<revisions.length();i++){
             JSONObject r=revisions.optJSONObject(i);if(r==null)continue;String id=r.optString("revision_id");
-            body.addView(ui.space(16));heading(r.optString("created_at"));
+            body.addView(gap(16));heading(r.optString("created_at"));
             String kind=r.optString("kind");
             paragraph(ui.t(kind.equals("revise")?"Revised":kind.equals("create")?"Created":kind.equals("regenerate")?"Regenerated":kind.equals("import")?"Imported":"Updated"));
-            paragraph(r.optString("summary"));paragraph(id+" · "+ui.t("Source baseline")+" "+r.optString("source_sha"));
+            paragraph(r.optString("summary"));meta(NativeLocalPresentation.compose(ui, id, " · ", ui.t("Source baseline"), " ", r.optString("source_sha")));
             if(!r.optString("validation").equals("passed"))paragraph(ui.t("Imported snapshot · not validated"));
             revisionContext(r.optJSONObject("revision_context"));
             action(ui.t("Read"), () -> openRevision(id)); body.addView(ui.divider());
@@ -798,7 +763,7 @@ final class NativeWikiReader extends Dialog {
         String[] ids = new String[revisions.length()];
         for (int i = 0; i < ids.length; i++) ids[i] = revisions.optJSONObject(i).optString("revision_id");
         String[] selected = {ids[1], ids[0]};
-        Button compare = ui.button(ui.t("Compare"), true, () -> compare(selected[0], selected[1]));
+        Button compare = button(ui.t("Compare"), true, () -> compare(selected[0], selected[1]));
         compare.setMinimumHeight(ui.dp(48));
         NativeSelect[] fields = new NativeSelect[2];
         for (int i = 0; i < fields.length; i++) {
@@ -812,6 +777,11 @@ final class NativeWikiReader extends Dialog {
             });
             fields[i].setMinimumHeight(ui.dp(48));
             body.addView(fields[i], new LinearLayout.LayoutParams(-1, -2));
+            NativeSelect field = fields[i]; shellPresentation.text((TextView) field.getChildAt(0), "text.ui"); shellPresentation.padding(field, 9, 9);
+            presentation.paint(field, next -> {
+                WebPalette palette = new WebPalette(next.dark);
+                field.setBackground(ui.states(palette.input, 9 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), NativeDomainPresentation.color(next, "border"), palette.input, palette.input));
+            });
         }
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
         params.gravity = Gravity.END;
@@ -821,34 +791,39 @@ final class NativeWikiReader extends Dialog {
         if(revisionContext==null)return;
         JSONArray requests=revisionContext.optJSONArray("requests");if(requests==null)return;
         disclosure("Revision requests and results","file-text",requests.length(),false,value->{},content->{
-            content.addView(ui.text(ui.t("Revision task ID")+" · "+revisionContext.optString("id"),11,ui.muted));
+            content.addView(label(NativeLocalPresentation.compose(ui, ui.t("Revision task ID"), " · ", revisionContext.optString("id")), "text.meta"));
             String previous=revisionContext.optString("previous_revision_id","");
-            if(!previous.isEmpty()&&!previous.equals("null"))content.addView(ui.text(ui.t("Previous revision in this task")+" · "+previous,11,ui.muted));
+            if(!previous.isEmpty()&&!previous.equals("null"))content.addView(label(NativeLocalPresentation.compose(ui, ui.t("Previous revision in this task"), " · ", previous), "text.meta"));
             for(int i=0;i<requests.length();i++){
                 JSONObject request=requests.optJSONObject(i);if(request==null)continue;
-                content.addView(ui.space(16));
+                content.addView(gap(16));
                 String status=request.optString("status"),label=status.equals("applied")?"Applied":status.equals("partial")?"Partially applied":status.equals("not_applied")?"Not applied":status.equals("superseded")?"Superseded":"Pending";
-                content.addView(ui.bold(ui.t("Request {number}","number",i+1)+" · "+ui.t(label),12));
+                content.addView(label(NativeLocalPresentation.compose(ui, ui.t("Request {number}","number",i+1), " · ", ui.t(label)), "text.heading.sm"));
                 if(!request.isNull("context")&&!request.optString("context").isEmpty()){
-                    content.addView(ui.text(ui.t("Clarification context"),10,ui.muted));
+                    content.addView(label(ui.t("Clarification context"), "text.meta"));
                     content.addView(requestText(request.optString("context"),ui.muted));
                 }
                 // Render saved requests as selectable plain text; historical
                 // links and markup must not become commands or source actions.
                 TextView original=requestText(request.optString("text"),ui.text);
-                original.setBackgroundColor(ui.sidebar);original.setPadding(ui.dp(10),ui.dp(10),ui.dp(10),ui.dp(10));
+                original.setPadding(ui.dp(10),0,ui.dp(10),0); presentation.paint(original, next -> {
+                    original.setBackgroundColor(new WebPalette(next.dark).sidebar);
+                    original.setPadding(ui.dp(10), shellPresentation.spacing(next, 10), ui.dp(10), shellPresentation.spacing(next, 10));
+                });
                 content.addView(original,new LinearLayout.LayoutParams(-1,-2));
                 String received=request.optString("received_at","");String ref=request.optString("message_ref","");
                 if(received.equals("null"))received="";if(ref.equals("null"))ref="";
-                if(!received.isEmpty()||!ref.isEmpty())content.addView(ui.text(received+(ref.isEmpty()?"":" · "+ref),10,ui.muted));
+                if(!received.isEmpty()||!ref.isEmpty())content.addView(label(received+(ref.isEmpty()?"":" · "+ref), "text.meta"));
                 content.addView(requestText(request.optString("resolution"),ui.muted));
                 JSONArray files=request.optJSONArray("files");
-                if(files!=null&&files.length()>0){List<String> names=new ArrayList<>();for(int j=0;j<files.length();j++)names.add(files.optString(j));content.addView(requestText(ui.t("Affected documents")+" · "+String.join(", ",names),ui.muted));}
+                if(files!=null&&files.length()>0){List<String> names=new ArrayList<>();for(int j=0;j<files.length();j++)names.add(files.optString(j));content.addView(requestText(NativeLocalPresentation.compose(ui, ui.t("Affected documents"), " · ", String.join(", ",names)),ui.muted));}
             }
         });
     }
     private TextView requestText(String text,int color) {
-        TextView view=ui.text(text,12,color);view.setTextIsSelectable(true);view.setPadding(0,ui.dp(6),0,ui.dp(8));view.setLineSpacing(ui.dp(3),1);return view;
+        TextView view=ui.text(text, Math.round(NativeTypography.resolve("text.body", presentation.snapshot().textSize).fontSizeSp), color);
+        view.setTextIsSelectable(true); presentation.text(view, "text.body", true); presentation.textColor(view, color == ui.muted ? "muted" : "text");
+        shellPresentation.padding(view, 6, 8); return view;
     }
     private void compare(String oldID, String nextID) {
         if (!oldID.equals(nextID)) showDetail("Comparison", () -> loadComparison(oldID, nextID));
@@ -874,7 +849,7 @@ final class NativeWikiReader extends Dialog {
         });
     }
     private void renderComparison(JSONObject older, JSONObject newer) {
-        body.addView(NativeMarkdown.view(ui, newer.optString("changes"), false, this::openLink));
+        body.addView(NativeMarkdown.document(presentation.ui, newer.optString("changes"), null, this::openLink));
         Map<String, JSONObject> a = NativeWikiModel.documents(older), b = NativeWikiModel.documents(newer);
         TreeSet<String> paths = new TreeSet<>(a.keySet());
         paths.addAll(b.keySet());
@@ -884,7 +859,7 @@ final class NativeWikiReader extends Dialog {
             String after = b.containsKey(p) ? b.get(p).optString("content") : "";
             if (before.equals(after)) continue;
             count++;
-            heading((!a.containsKey(p) ? ui.t("Added") : !b.containsKey(p) ? ui.t("Removed") : ui.t("Modified")) + " · " + p);
+            heading(NativeLocalPresentation.compose(ui, !a.containsKey(p) ? ui.t("Added") : !b.containsKey(p) ? ui.t("Removed") : ui.t("Modified"), " · ", p));
             HorizontalScrollView horizontal = new HorizontalScrollView(ui.context);
             horizontal.addView(new NativeUnifiedDiff(presentation.ui, NativeWikiModel.patch(before, after)));
             body.addView(horizontal, new LinearLayout.LayoutParams(-1, -2));
@@ -893,13 +868,43 @@ final class NativeWikiReader extends Dialog {
         graphDiff(older.optJSONObject("graph"), newer.optJSONObject("graph"));
     }
     private void graphDiff(JSONObject older,JSONObject newer) {
-        Map<String,String> a=graphIndex(older),b=graphIndex(newer);TreeSet<String> ids=new TreeSet<>(a.keySet());ids.addAll(b.keySet());List<String> changed=new ArrayList<>();for(String id:ids)if(!Objects.equals(a.get(id),b.get(id)))changed.add((!a.containsKey(id)?ui.t("Added"):!b.containsKey(id)?ui.t("Removed"):ui.t("Modified"))+" · "+id);heading(ui.t("{count} graph changes","count",changed.size()));for(String text:changed)paragraph(text);
+        Map<String,String> a=graphIndex(older),b=graphIndex(newer);TreeSet<String> ids=new TreeSet<>(a.keySet());ids.addAll(b.keySet());List<String> changed=new ArrayList<>();for(String id:ids)if(!Objects.equals(a.get(id),b.get(id)))changed.add(NativeLocalPresentation.compose(ui, !a.containsKey(id)?ui.t("Added"):!b.containsKey(id)?ui.t("Removed"):ui.t("Modified"), " · ", id));heading(ui.t("{count} graph changes","count",changed.size()));for(String text:changed)paragraph(text);
     }
     private static Map<String,String> graphIndex(JSONObject graph) {Map<String,String> result=new TreeMap<>();if(graph!=null)for(Iterator<String> keys=graph.keys();keys.hasNext();){String group=keys.next();JSONArray entries=graph.optJSONArray(group);if(entries!=null)for(int i=0;i<entries.length();i++){JSONObject e=entries.optJSONObject(i);if(e!=null&&!e.optString("id").isEmpty())result.put(group+"/"+e.optString("id"),canonical(e));}}return result;}
     private static String canonical(Object value) {if(value instanceof JSONObject){JSONObject object=(JSONObject)value;TreeMap<String,String> sorted=new TreeMap<>();for(Iterator<String> keys=object.keys();keys.hasNext();){String key=keys.next();sorted.put(key,canonical(object.opt(key)));}return sorted.toString();}if(value instanceof JSONArray){JSONArray array=(JSONArray)value;List<String> list=new ArrayList<>();for(int i=0;i<array.length();i++)list.add(canonical(array.opt(i)));return list.toString();}return String.valueOf(value);}
-    private void heading(String text) {TextView view=ui.bold(text,18);view.setPadding(0,ui.dp(12),0,ui.dp(10));body.addView(view);}
-    private void paragraph(String text) {TextView view=ui.text(text==null?"":text,12,ui.muted);view.setPadding(0,ui.dp(4),0,ui.dp(9));view.setTextIsSelectable(true);body.addView(view);}
-    private void action(String text,Runnable action) {body.addView(ui.quietButton(text,action),new LinearLayout.LayoutParams(-1,-2));}
+    private TextView label(String value, String role) {
+        TextView view = ui.text(value == null ? "" : value, Math.round(NativeTypography.resolve(role, presentation.snapshot().textSize).fontSizeSp), ui.text);
+        shellPresentation.text(view, role); return view;
+    }
+    private void heading(String text) {
+        TextView view = label(text, "text.heading.md"); shellPresentation.padding(view, 12, 10);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(view, true); body.addView(view);
+    }
+    private void paragraph(String text) {
+        TextView view = label(text, "text.secondary"); shellPresentation.padding(view, 4, 9); view.setTextIsSelectable(true); body.addView(view);
+    }
+    private void meta(String text) {
+        TextView view = label(text, "text.meta"); shellPresentation.padding(view, 4, 9); view.setTextIsSelectable(true); body.addView(view);
+    }
+    private Button button(String text, boolean primary, Runnable action) {
+        Button button = primary ? ui.button(text, true, action) : ui.quietButton(text, action);
+        shellPresentation.target(button); shellPresentation.text(button, "text.ui");
+        shellPresentation.padding(button, button.getPaddingTop() / getContext().getResources().getDisplayMetrics().density,
+                button.getPaddingBottom() / getContext().getResources().getDisplayMetrics().density);
+        presentation.textColor(button, primary ? "onPrimary" : "text");
+        presentation.paint(button, next -> {
+            WebPalette palette = new WebPalette(next.dark);
+            float corner = 8 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style"));
+            button.setBackground(ui.states(primary ? palette.primary : 0, corner, 0, primary ? palette.primaryHover : palette.controlActive, primary ? palette.primary : 0));
+        }); return button;
+    }
+    private View gap(int normal) { View view = ui.space(normal); shellPresentation.gap(view, normal); return view; }
+    private void bodyGeometry(NativeAppearanceSnapshot next) {
+        boolean centered = body.getGravity() == Gravity.CENTER;
+        body.setPadding(ui.dp(centered ? 24 : 20), shellPresentation.spacing(next, centered ? 45 : 24),
+                ui.dp(centered ? 24 : 20), shellPresentation.spacing(next, centered ? 45 : 32));
+    }
+    private void action(String text, Runnable action) { body.addView(button(text, false, action), new LinearLayout.LayoutParams(-1, -2)); }
     private void code(String text) { sourceCode(path, text, 0); }
     private NativeFileSource sourceCode(String path, String text, int line) {
         NativeFileSource source = new NativeFileSource(presentation.ui, path, text, line);

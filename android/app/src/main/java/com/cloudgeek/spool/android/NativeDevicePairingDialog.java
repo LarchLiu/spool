@@ -42,19 +42,20 @@ final class NativeDevicePairingDialog extends NativeDialog {
         });
     }
 
-    NativeDevicePairingDialog(NativeUi ui, String directory, RelayPairing pairing, Executor worker, Consumer<String> approved, Factory factory) {
-        super(ui, ui.t("Device approval"), ui.t("Close"));
+    NativeDevicePairingDialog(NativeUi parent, String directory, RelayPairing pairing, Executor worker, Consumer<String> approved, Factory factory) {
+        super(parent, parent.t("Device approval"), parent.t("Close"));
+        NativeUi ui = this.ui;
         this.directory = directory; this.pairing = pairing; this.worker = worker; this.approved = approved;
         this.factory = factory;
-        body.addView(ui.text(ui.t("Approve this phone in Spool Desktop. Compare the device fingerprint on both screens."), 13, ui.text));
-        body.addView(ui.space(16));
-        body.addView(ui.bold(Build.MANUFACTURER + " " + Build.MODEL, 14));
-        fingerprint = ui.text(ui.t("Preparing device identity…"), 13, ui.text);
+        body.addView(NativeDomainPresentation.label(ui, ui.t("Approve this phone in Spool Desktop. Compare the device fingerprint on both screens."), "text.ui", 13, ui.text));
+        body.addView(NativeDomainPresentation.gap(ui, 16));
+        body.addView(NativeDomainPresentation.heading(ui, Build.MANUFACTURER + " " + Build.MODEL, "text.heading.sm", 14));
+        fingerprint = NativeDomainPresentation.label(ui, ui.t("Preparing device identity…"), "text.ui", 13, ui.text);
         fingerprint.setTextIsSelectable(true);
-        fingerprint.setTypeface(android.graphics.Typeface.MONOSPACE);
+        presentation.textTypeface(fingerprint, "monospace");
         body.addView(fingerprint);
-        body.addView(ui.space(16));
-        actions.addView(ui.quietButton(ui.t("Cancel"), this::dismiss));
+        body.addView(NativeDomainPresentation.gap(ui, 16));
+        actions.addView(presentation.quiet(ui.t("Cancel"), this::dismiss));
         setOnDismissListener(dialog -> {
             closed = true; main.removeCallbacks(poll);
             Transport active = session;

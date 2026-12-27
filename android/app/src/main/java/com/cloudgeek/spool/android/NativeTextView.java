@@ -202,6 +202,8 @@ class NativeTextView extends TextView {
         requestLayout(); invalidate();
     }
     @Override public void setText(CharSequence value, BufferType type) {
+        value = NativeLocalPresentation.normalize(value);
+        NativeLocalPresentation.text(this, value);
         long started = System.nanoTime();
         if (value != null && value.length() > 0) contentSets++;
         try { setTextTimed(value, type); } finally { textSets++; textSetNanos += System.nanoTime() - started; }

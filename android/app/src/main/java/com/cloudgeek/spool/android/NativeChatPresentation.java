@@ -41,6 +41,7 @@ final class NativeChatPresentation implements AutoCloseable {
 
     private void refresh(NativeAppearanceSnapshot next) {
         if (closed) return;
+        ui.refreshPresentation(next.dark, ui.presentationLocale());
         snapshot = next; palette = new WebPalette(next.dark);
         if (next.layoutChanged) beforeReflow.run();
         typography.refreshAppearance(next);
@@ -272,6 +273,7 @@ final class NativeChatPresentation implements AutoCloseable {
             case "border": return snapshot != null && snapshot.moreContrast ? palette.text : palette.borderStrong;
             case "soft": return palette.soft;
             case "primary": return palette.primary;
+            case "error": return palette.error;
             case "primaryHover": return palette.primaryHover;
             case "onPrimary": return palette.onPrimary;
             case "controlActive": return palette.controlActive;

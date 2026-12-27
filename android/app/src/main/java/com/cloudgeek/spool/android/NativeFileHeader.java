@@ -31,8 +31,9 @@ final class NativeFileHeader extends LinearLayout {
         setMinimumHeight(ui.dp(49));
         setOrientation(HORIZONTAL); setGravity(Gravity.CENTER_VERTICAL);
         // The browser owns the 1px left border; accumulate it with the 14px inset.
-        setPadding(ui.dp(1 + 14) - ui.dp(1), 0, ui.dp(14), 0);
+        setPadding(ui.dp(1 + 14) - ui.dp(1), 0, ui.dp(14), 0); NativeDomainPresentation.bindPadding(ui, this, 0, 0);
         setBackgroundColor(ui.sidebar); setClipChildren(false);
+        presentation.paint(this, next -> setBackgroundColor(new WebPalette(next.dark).sidebar));
         title = new LinearLayout(ui.context) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 measureTitle(widthSpec);
@@ -46,20 +47,20 @@ final class NativeFileHeader extends LinearLayout {
         LayoutParams projectParams = new LayoutParams(-2, -2); projectParams.setMarginStart(ui.dp(8)); title.addView(project, projectParams);
         workspaceToggle = ui.icon("chevron-down", 18, ui.t("Switch directory"), this::showWorkspaces);
         workspaceToggle.setVisibility(GONE); workspaceToggle.setMinimumWidth(0); workspaceToggle.setMinimumHeight(0);
-        workspaceToggle.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5));
+        workspaceToggle.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5)); NativeDomainPresentation.bindPadding(ui, workspaceToggle, 5, 5);
         workspaceToggle.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
         LayoutParams workspaceParams = new LayoutParams(ui.dp(28), ui.dp(28)); workspaceParams.setMarginStart(ui.dp(8)); title.addView(workspaceToggle, workspaceParams);
         workspaceInfo = new NativeSessionWorkspace(ui);
         info = ui.icon("info", 14, ui.t("Session directory"), this::showWorkspace);
         info.setMinimumWidth(0); info.setMinimumHeight(0); info.setVisibility(GONE);
-        info.setPadding(ui.dp(4), ui.dp(5), ui.dp(4), ui.dp(5));
+        info.setPadding(ui.dp(4), ui.dp(5), ui.dp(4), ui.dp(5)); NativeDomainPresentation.bindPadding(ui, info, 5, 5);
         LayoutParams infoParams = new LayoutParams(ui.dp(22), ui.dp(24)); infoParams.setMarginStart(ui.dp(8)); title.addView(info, infoParams);
         LayoutParams titleParams = new LayoutParams(0, -2, 1); titleParams.setMarginEnd(ui.dp(8)); addView(title, titleParams);
         searchField = new NativeSearchField(ui, ui.t("Search files"), ui.t("Clear file search")); search = searchField.input;
-        presentation.text(search, "text.ui");
+        presentation.text(search, "text.input");
         LayoutParams searchParams = new LayoutParams(0, ui.dp(32)); searchParams.setMarginEnd(ui.dp(8)); addView(searchField, searchParams);
         presentation.paint(searchField, next -> {
-            NativeTypography.TextStyle style = NativeTypography.resolve("text.ui", next.textSize);
+            NativeTypography.TextStyle style = NativeTypography.resolve("text.input", next.textSize, true, null);
             float size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp, getResources().getDisplayMetrics());
             int height = Math.max(ui.dp(32), (int) Math.ceil(size * style.lineHeight) + ui.dp(2));
             if (searchParams.height != height) { searchParams.height = height; searchField.setLayoutParams(searchParams); }
@@ -80,7 +81,8 @@ final class NativeFileHeader extends LinearLayout {
         if (state == null || state.workspaces.length() < 2) return;
         if (workspaceMenu != null && workspaceMenu.isShowing()) { workspaceMenu.dismiss(); return; }
         workspaceMenu = new NativePopover(ui, 300, 10, 5);
-        presentation.padding(workspaceMenu.content, 5, 5);
+        NativeNavigationPresentation menuPresentation = new NativeNavigationPresentation(workspaceMenu.ui);
+        menuPresentation.padding(workspaceMenu.content, 5, 5);
         int selected = 0;
         for (int i = 0; i < state.workspaces.length(); i++) {
             org.json.JSONObject option = state.workspaces.optJSONObject(i);
@@ -88,17 +90,19 @@ final class NativeFileHeader extends LinearLayout {
             String path = option.optString("path"), kind = option.optString("kind");
             boolean current = state.workspace != null && state.workspace.optString("path").equals(path);
             if (current) selected = i;
-            String label = NativeFileModel.directoryName(path) + " · " + (kind.equals("main") ? ui.t("Main checkout") : kind.equals("worktree") ? ui.t("Worktree") : ui.t("Directory"));
+            NativeUi menuUi = workspaceMenu.ui;
             String branch = option.optString("branch", option.optString("commit"));
-            if (!branch.isEmpty()) label += " · " + branch;
+            String label = NativeLocalPresentation.compose(menuUi, NativeFileModel.directoryName(path), " · ",
+                    menuUi.t(kind.equals("main") ? "Main checkout" : kind.equals("worktree") ? "Worktree" : "Directory"),
+                    branch.isEmpty() ? "" : " · ", branch);
             LinearLayout row = workspaceMenu.selectOption(label, path, current, () -> {
                 workspaceMenu.dismiss();
                 if (option.optBoolean("available") && selectWorkspace != null) selectWorkspace.accept(path);
             });
             LinearLayout copy = (LinearLayout) row.getChildAt(0);
-            presentation.text((TextView) copy.getChildAt(0), "text.ui");
-            presentation.text((TextView) copy.getChildAt(1), "text.meta");
-            presentation.padding(row, 8, 8);
+            menuPresentation.text((TextView) copy.getChildAt(0), "text.ui");
+            menuPresentation.text((TextView) copy.getChildAt(1), "text.meta");
+            menuPresentation.padding(row, 8, 8);
             if (!option.optBoolean("available")) { row.setEnabled(false); row.setAlpha(.45f); }
         }
         workspaceMenu.showSelect(workspaceToggle, selected, 300, 36, 5);

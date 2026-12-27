@@ -1,7 +1,7 @@
 # P3：正式组件分批迁移
 
 本阶段联合实施[排版方案](typography-design.zh-CN.md)和[外观方案](appearance-design.zh-CN.md)。
-**第一至六批的聊天/阅读链、侧栏/Wiki 导航与文件外壳，以及第七批 IUI/看板/会议/设置与正式原生 Markdown 几何已接入并通过相关自动检查；不代表 P3 全部完成，也不开放 P5 正式设置。**
+**P3 组件迁移已收口：第一至七批正式主域与第八批剩余独立入口、legacy 控件及 Android 本地生命周期均已接入。Web 相关检查完成；Android 最终 61 类共 1,370 项通过，失败、错误和跳过均为 0；Mermaid 已补齐真实浏览器 SVG 到原生绘制的集成检查。无剩余已知失败；真实平台验收与 P4/P5 仍待完成，不开放 P5 正式设置。**
 保留 P2 的独立字号/外观存储、宿主权限与事件、失败保护及分类版本，不修改账户或远端 API。
 
 ## 第一批范围
@@ -365,21 +365,85 @@ sh tools/run.sh android-p3-final sh android/tools/gradle.sh --offline \
 Android 使用现有 SDK/JBR、默认共享 Gradle 用户缓存和本 checkout 的项目缓存；未执行 ADB/install 或全量 Android 套件。
 合成测量和截图保存在 `build/artifacts/typography-p3/`；不保留真实数据、数据库或浏览器 profile。
 
-## 剩余 P3 与平台边界
+## 第八批：剩余入口与本地生命周期收口
 
-原生会话列表、旧助手链和复杂富文本文档折叠已在第三批接入；Wiki/Markdown 文件正文及代码、Source、Diff/Pierre 的迁移与检查范围见第四批；侧栏项目/分组/空状态/账户、文件树与 Wiki 导航外壳见第五批；文件面板 tabs、工作区弹窗与提示文字见第六批；IUI 全部已发布原语/图表、看板/会议/设置主域，以及正式 NativeMarkdown fallback 段距/标题/列表/引用几何见第七批。不再将这些已迁移入口整体列为待办，品牌展示保留平台例外。
+本批集中补齐独立入口，不再以单个控件作为交付批次；仍沿用 P2 的本地通道与经典亮暗色板，不引入 P4 的主题派生或 P5 的新设置。
 
-后续 P3 集中处理剩余独立入口与 legacy 控件：
+- **Web/PWA 与 Desktop 共享生产组件**：Wiki 问答、历史、空正文、登录与 Inspector，服务器 tabs、文件动作/下载、Git、WebPanel，以及成员、语音、权限、工具、头像、配对和独立弹窗的文字、自然行框与纵向密度统一使用角色。工具/权限的原始代码内容继续消费独立代码字号与主题；普通 UI 不继承长文 reading。
+- **Android 独立窗口**：Dialog、Popover、FloatingWindow 使用自己的 scoped UI/session；来源共享 appearance，但不借用主聊天的阅读宽度或锚点。侧栏服务器 tabs、文件/Git/WebPanel、连接/信息/登录与聊天周边采用显式角色，保留目标尺寸并允许文字自然增高。
+- **Android Wiki**：Reader 的正式 Document UI 成为唯一展示来源；Questions 使用 FloatingWindow 的 UI，并为回答/过程建立独立阅读 session。历史、比较摘要和 Inspector 的惰性内容显式登记，保留原回答节点、Editable、选区、composition、请求及 IUI scope，不用重新加载正文实现更新。
+- **Android 本地生命周期**：`theme/language` 和系统 configuration 改为局部刷新存活的 UI 与组合快照，不再走 `MainActivity.render()`。原输入、历史、侧栏、开放设置窗口、媒体对象和网络订阅保留；设置选择原地更新，不重新绑定业务 additions。
+- **产品文案与经典颜色**：`NativeUi` 组合复制生成的 `WebPalette`，不保留不可变基类的旧槽。明确由应用生成的文案通过弱来源/字符串 identity 更新，缓存标签晚建时使用当前语言；拼接文案只组合显式产品片段的来源，原模型名、时长、错误详情和用户文字不按内容反向翻译，EditText 正文始终排除。同色但目标色不同的槽不反猜，由显式 Chat/Document/Domain painter 决定；图标保留业务颜色覆盖。
+- **窗口和滚动保护**：每个域独立保存逻辑段落/字符锚点，文字和布局变更合并恢复；用户触摸、键盘、滚轮或导航取消旧恢复。主聊天、独立窗口与代码容器不互相接管阅读状态，关闭/离窗释放自有 observer。Git 的展示恢复不触发业务分页。
+- **剩余绘制缓存与状态**：九点 Working 保留原动画节奏，纯配色更新不重新开始 animator，减少动效停止自有循环但保留静态状态。Atmosphere 的渐变/合成背景把主题和显示密度纳入缓存键，同 bounds 原地换色。服务器连接 Dot/Link、普通错误前景和审批容器显式响应当前快照；普通错误继续使用 `error`，不与 `notificationFailed` 混用。审批原始详情消费独立代码字号/主题，保留原文字缓冲区和选区。
 
-- 侧栏服务器 tabs、原主 ui 下的独立看板线程行，以及未迁移的菜单/弹窗界面文字。已登记看板域内的线程行不属于该遗留范围。
-- 其他文件动作菜单、下载状态，以及 Git/WebPanel 的剩余内部控件。文件 tabs、工作区菜单/信息和目录/上传提示已在第六批对齐，不再将第五批的这一跨端差异整体列为待办，也不宣称全部文件/Git/Web 外壳完成。
-- Wiki 问答、历史、空正文与剩余旧正文几何；第五批导航外壳不代表这些入口的完整迁移。
-- 连接设置调用的独立 `NativeInfo` 信息弹窗，以及其他尚未显式绑定的独立窗口。第七批主要设置窗及相关子窗口的迁移，不改变这些旧默认控件的契约。
+正常模式差异仍直接来自共享角色：UI 14sp/px、secondary 13、meta 12、输入宽屏 15/窄屏至少 16、正文 15；不是给旧私有值乘一个比例。密度只改纵向间距，横向 gutter、代码缩进、图像和媒体几何保持原契约。
 
-代码配色、密度与动效必须使用对应生产接口，不能只染宿主或缩放位图。Pierre 文件树保留固定 30px 虚拟行的公开 API 边界；不通过重建 model 改变密度。
+### 第八批 Web 检查
 
-Android 完整 theme/语言与系统 configuration 的旧 render 生命周期仍待后续迁移，本批只验证已接入的局部排版与绘制更新。
-真实 Desktop 嵌入及独立窗口、安装态 PWA、浏览器 200% 缩放、Android 实机/OEM、系统大字和真实 IME 仍待验收。
-本批模拟 composition 与 Robolectric 不替代真实输入法或平台窗口结果。
-外部网页、远程画面、PDF、Office 原文、图片和打印内容保持自身规则。
-P4 的共享色板/派生与可读性校验、P5 的统一设置/主题库/导入导出未实施。
+相关检查覆盖 **39 个去重测试文件、291 个独立用例**；按每个用例/文件的最后完整执行核对，不是单轮全套，也不累计多轮重复结果。父侧独立核对原始摘要与文件清单，39 文件的最后执行全部通过，无剩余失败或跳过。
+
+- 扩大回归首轮 29 文件为 250 通过、2 失败，发现真实的 Wiki 搜索角色覆盖及 Markdown 表格行框变化；修复生产 CSS 后，受影响 9 文件为 50 通过、1 失败，唯一后续失败是 19.8 与浮点近似值的比较。保留既有 0.001 容差，未放宽布局或状态断言。
+- 最后 Chrome/IUI 10 文件 41 项、当前 domain 8 项、Chrome/Voxl 3 文件 16 项全部通过；相应旧失败已在这些完整执行中覆盖。
+- 真实 Chrome 的隔离 persistent profile 分别设置 `default_font_size=32` 与 `setDefaultZoom(2)`，严格核对 root 字号、可用宽度、DPR 与 `visualViewport.scale=1`，不以 `deviceScaleFactor` 冒充 200% 文本/页面缩放。保留原编辑器、选区和按钮；父侧查看了两张真实缩放截图。
+- Voxl 注入的缩放控件按宿主 meta 的实际像素度量跨 iframe 传递，远端 root=10px 与宿主 root=32px 的回归通过；不修改远端 root、原始画面或业务节点。
+- TypeScript、正式 Vite 八入口构建、3 个排版生成物、174 个 Web/native 同步资产、格式与 whitespace 检查通过。474 个正式 HTML/JS/CSS 产物无 fixture/dev 预览泄漏。构建保留现有大 chunk 提示，不在本批做无关拆包。
+- 29 个生产 CSS 文件最终仅保留 16 条品牌/营销标题、源码缩略图、Office 原文与 Wiki print 例外；原 IUI 的 26 条基层固定值已对齐已发布角色覆盖层。离屏 clipboard 的 16px、防缩放用输入、Mermaid 编译基准和 Pierre 公开固定虚拟行保持既有契约。
+
+原始日志与截图见 `build/artifacts/web-p3-chrome/`。
+
+### 第八批 Android 检查
+
+使用标准 JBR/SDK 与 Gradle 缓存，在 `tools/run.sh` 的独立临时目录中串行运行 `:app:testNativeVerifyUnitTest`；编译期间冻结 Java 写入。每组退出立即保存所选类的 fresh XML，编译/启动失败没有新 XML 时不读取旧结果。
+
+本轮最终范围如下，按各类最后完整执行核对，不累计重跑：
+
+| 检查范围                                                                                                                           | 项数 |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ---: |
+| 新增核心：`NativeLocalPresentationTest` 6、`MainActivityAppearanceTest` 20                                                         |   26 |
+| 新增剩余入口：`NativeRemainingShellPresentationTest`                                                                               |   20 |
+| 侧栏/导航：Tabs 10、Sidebar 14、Navigation 10、ServerTabs 4、KanbanWorkspace 17                                                    |   55 |
+| 文件：Files 8、FileShell 8、GitPanel 22、Office 6、PDF 16                                                                          |   60 |
+| 独立窗口：DesktopFiles 8、Desktop 48、WebPanel 16、WebSession 12、Popup 14                                                         |   98 |
+| 核心旧调用链 A：ChatPresentation 12、RichText 35、Binding 10、TypographyMechanism 15、MainActivityChatPresentation 6、ChatState 26 |  104 |
+| 核心旧调用链 B：Domain 24、CodeBlock 10、IUIPresentation 14、IUIRenderer 54、IUICharts 8、IUIBlock 22                              |  132 |
+| Wiki 新增 12、Questions 26、Reader 26、Markdown 五类 30、DocumentPresentation 26                                                   |  120 |
+| 聊天周边新增：NativeChatPeripheralPresentation                                                                                     |   20 |
+| 命令/审批：MainActivityApproval 18、ACPCommands 22、DSHCommands 88、ComposerCommands 58、MainActivityCommands 72、CommandResults 8 |  266 |
+| 成员/语音/队列/模型：People 9、Voice 12、Queue 30、Permission 14、AgentConfig 178、Archive 8、TurnActions 21、RemoteAgents 40      |  312 |
+| 工具/媒体：ToolDetails 16、ActivityRecycler 22、ImagePreview 24、Mermaid 28、ViewedImages 4                                        |   94 |
+| 会话/看板关联管理：MainActivityChatManagement 41、KanbanChats 22                                                                   |   63 |
+
+**最终按每个类最新完整 XML 去重，共 61 类、1,370 项，全部通过，失败、错误和跳过均为 0。** Mermaid 补验的两个完整类共 38 项替换原有对应类结果，不叠加到总数。 每份 XML 的 suite 项数与实际 testcase、失败/错误/跳过数量均已独立核对，缺失、重复或无效证据均为 0；不累计方法探针、修复前失败、重复执行或前七批历史结果。
+
+核心/shell/Wiki 的 39 类、615 项已在共享 locale/布局与窗口生命周期修复后完整重跑，全部通过；不再使用修复前的旧 615 项充作最终证明。命令与远程 Agent 等剩余 7 类的 306 项也在同一源码状态完整重跑并通过。新增周边、审批、队列、模型等采用最新完整类结果，归档 8 项和会话管理 41 项的后续 fixture 复验替换旧结果。最后补齐队列/失败状态根控件的显式可访问描述来源后，受影响两类 50 项完整复验通过，其余已通过范围不作无关重跑。
+
+- 核心首轮 26 项为 20 通过、6 失败，三个新增 composition 场景的裸 `BaseInputConnection` 实际使用自己的 Editable，并未在真实编辑器建立 composing span。改为编辑器的真实 `onCreateInputConnection`，先确认 span 已存在，再保留切换后的原断言；最终 26 项全部通过，没有放宽选区或 composition 检查。
+- shell 首轮 21 项为 19 通过、2 失败，Git fixture 对选中 Diff 后已隐藏的 commit 编辑器要求非空 Layout。修正为依次检查可见编辑器的真实 SP/行框与选区、Diff 的真实可见行框和无额外请求、关闭 Diff 后原 Editable/选区；补齐导航几何后完整新类 18 项全部通过。Kanban 的原始 icon center 与 ServerTabs 的 legacy inset 断言保留。
+- 旧导航回归发现 segmented tabs 的通用角色覆盖了原选中墨色，已用显式当前状态 painter 恢复。保留原 1px 中英字形中心断言，由原 ActionButton 的仅纯文字单行光学居中解决；compound icon、ReplacementSpan 与空文本不平移，服务器 Dot 的原对象和 1px 中心检查通过。Sidebar 的旧固定高度、File 搜索的旧 UI 角色及 Wiki 的硬编码 listener 数量改为真实自然行框、text.input 和稳定宿主的精确 listener 身份基线，没有弱化释放检查。
+- Git 旧 fixture 改为观察独立 Domain 的实际 popover owner；六行输入严格区分共享 text.input 的自然 round 与最大 ceil 行框，保留 partial stage、fetch/push 目标、状态、次数和草稿检查。Popup 旧宽度按既有 Web 契约严格计算 `min(320, viewport−46/48)`，保留原锚点跟随、observer、detach/dismiss 断言；完整 Git 22、Popup 14 最终全部通过。
+- 编译发现 `ui.background` 的整数圆角接口被传入浮点数，已修复；检查命令的重复 project-cache 参数和一次 Bun 诊断语法错误发生在测试执行前，不计为测试失败，也不使用旧 XML。
+- 核心旧调用链的 IUI 测试仍沿用第一批的「字号不变」断言，现已改为共享 text.input 的窄屏 small/normal=16、large=18，并增强原 IUI 节点、Editable、原文与选区不变的检查；不把旧字号预期当成生产回归。
+- 语言微矩阵额外定位到真实 IUI 缓存遗漏：字号不变时 TextLocale 仍为 en，真实 Canvas 标签仍为 en_US。度量 key 增加当前 locale，Canvas paint 显式设置相同 locale；保留原控件、composition、事件序号和图表数据，不重放 guest。产品 tooltip 使用同一弱来源/identity 机制更新，不为各组件重复添加 painter。原文覆盖 fixture 先清空并确认新 identity 已实际写入，避免平台 setter 忽略同内容赋值后误判为原文被翻译。完整 IUI 98、核心 26 和受影响 shell 76 项最终全部通过；一次 copier 使用旧构建路径，未读取到 fresh XML，已纠正并如实保留诊断，额外重复的 IUI 执行不计入总数。
+- 文件/连接/信息/侧栏/Git 的明确产品片段统一 compose，原目录、branch、计数、错误和业务状态保留。ConnectionSettings 的固定产品标题由单次 painter 在语言真变时更新，允许该 UI 标签换文字 buffer，但严格保留原 Button、Dot、flags、选中与输入状态；ServerTabs 的服务器原名及 Spanned 仍不改变。中英日原地语言行为与无新增请求检查通过。
+- Wiki 新类首轮 12 项有 8 项失败：控件 helper 未排除空 contentDescription；Questions 关闭阅读 session 后再 resetIUI，引发已包装 ReadingBox 的重复 parent。修正 helper 并先 resetIUI 再关闭两个 session。旧 Questions/Reader 52 项中的 4 个失败通过隔离主聊天 disclosure hook、Back 优先关闭独立问答菜单及真实 decor/preDraw 测量修复；完整四组 130 项全部通过。Reader、Inspector、Questions 的产品拼接采用 compose，SHA、路径与用户原文不翻译；原节点、Editable/composition、IUI scope/guest 消息、阅读锚点及请求数检查保留。
+- 聊天周边的 DSH 新场景发现持续重布局：选中 Spinner 行真实附着且可见，global-layout/preDraw 重复超过 16,384 次。最初 24 个实际 `requestLayout` 来源栈全部指向 API 26 的同值 `TextView.setTextLocale`，不是先前采样中的 native Paint、padding 或 minimumHeight。共享入口仅在单语言列表或目标 locale 真变时提交 locale，并移除角色应用末尾的无条件 `requestLayout`；原挂起方法的 API 26/35 两项已完成且全部通过。padding 也只提交四边真实变化，保留密度与横向 gutter。没有移除 Spinner/adapter、降低字号、截断布局调度或弱化可见性/idle 断言；完整周边及共享影响范围已按上述最新完整类结果回归。
+- 完整新增聊天周边 20 项曾全部通过；扩大命令/审批回归为 266 项、5 失败，成员/模型/队列等回归为 312 项、24 失败，均保留原始 XML。前者涉及旧 fixture 从主 UI 查找独立审批菜单，以及把 legacy snapshot 缺字段误当显式空数组；改为实际 menu owner，并分别检查缺字段保留、显式 `[]` 清空和切换聊天清空，与 Web/Desktop 的既有契约一致。后者定位到归档 Dialog 的永久 close 导致同实例重开失去 owner、队列拖动 painter 捕获可清空的 dragRow，以及审计成员来源沿用 scoped UI 的旧解析器；另有旧固定字号/行高与菜单 owner 的 fixture 假设。修复后相关 8 个完整类为 292 项、2 失败，剩余两项仅是新增归档订阅断言未驱动真实 window attach；显式 idle 并确认 decor/body 附着和脱离后，完整归档 8 项通过，原订阅/observer/painter/binding 解绑、陈旧回调及重开最新主题/字号断言全部保留。其余 7 类 284 项全部通过，未重复累计。
+- 会话管理首轮 63 项有 2 项失败，旧测试假设显式准备能绕过尚未解析的 adopted draft。当前 Android `pending()` 和 Web/Desktop `selectionPending` 均明确拒绝该操作；仅调整测试为先严格验证无排队、无请求且保留草稿，收到已协商空 schema 后才允许显式准备并发送空 body。完整 MainActivityChatManagement 41 项复验通过，KanbanChats 的 22 项也通过；没有为旧 fixture 修改业务保护或 API。
+- 工具、Activity Recycler、图片、Mermaid 和 viewed-images 的 5 个完整类初轮共 94 项，92 通过、2 跳过、无失败/错误；当时未提供 `SPOOL_MERMAID_VECTOR_DIR`，按原 `Assume` 跳过。后续补齐 `make test-mermaid`：使用当前依赖和正式离线文档，由 Chromium/WebKit 的真实 snapshot 桥生成 16 份 SVG，再运行 API 26/35 的完整 NativeMermaidTest 28 项和 NativeCodeBlockTest 10 项，38 项全部通过，0 跳过。检查覆盖 7 类图形及深色流程图、生产 CSP 和无外部请求，并保留 16 组浏览器/原生图片；没有改动生产渲染或弱化原测试。入口只重跑所选 Gradle 测试任务，并核对 fresh XML、两个集成方法、失败/错误/跳过及原生图片数量。缺失浏览器的负向检查也确认命令失败、摘要不会保留旧成功状态且释放运行锁；复跑方法见[Markdown 与 Mermaid 开发指南](markdown.md#浏览器到-android-原生矢量的集成检查)。
+- 队列拖动的绘制绑定显式捕获本次行，结束/取消时解除绑定并恢复原背景，避免清空 dragRow 后的迟到回调；审计成员从业务宿主读取当前解析器，展示域不保存旧账号结果。审计操作与摘要、队列附件/错误描述分别 compose 明确产品片段，队列与失败状态根控件显式登记；中英日切换保留原成员/文件名/错误原文、原审计行与数据，且不增加操作或请求，最新两类 50 项已完整通过。
+- 核心覆盖同一 root/history/composer/开放设置窗口、原 Editable/selection/composition、媒体与录音对象、网络 listener/subscription 和无额外请求；Working 的纯配色 animator 连续性、减少动效、同 bounds 的背景缓存、组合产品文案与原文隔离、审批详情的独立代码主题/字号均已验证。
+
+初次收口的 61 类原始 XML、各组 marker/日志及摘要保留在 `build/artifacts/android-p3-remaining-final/`，其中两项历史跳过不改写。Mermaid 补验的最新 XML、浏览器/原生图片、SVG、日志和 38 项摘要保留在 `build/artifacts/android-mermaid/`；以其中两个完整类替换旧结果后的最新 61 类、1,370 项去重摘要为该目录的 `p3-summary.json`。修复前失败及布局源栈位于 `build/artifacts/android-p3-remaining-chrome/`；早期核心、窗口与 Wiki 诊断分别在 `build/artifacts/android-p3-remaining-core/`、`build/artifacts/android-p3-remaining-shell/` 与 `build/artifacts/android-p3-remaining-wiki/`，不用于替代最终结果。Gradle 保留现有 deprecated API 提示，不在本批升级工具链。三份文档格式、本地链接及工作区/index 的 whitespace 检查通过。
+
+## P3 收口与平台边界
+
+P3 的生产组件迁移及本轮相关自动回归已完成：第一至七批覆盖聊天/阅读、代码、侧栏/文件/Wiki 导航及 IUI/看板/会议/设置主域；第八批补齐服务器 tabs、文件动作/下载、Git/WebPanel、Wiki 问答/历史/Inspector、聊天周边和独立窗口，并迁移 Android 的本地 theme/语言与系统 configuration 生命周期。具体检查以各批记录为准，不将仅有源码的迁移或前一批通过结果当作本轮验收；Mermaid 原先缺夹具的两项检查已实际执行通过，但自动回归不替代下述真实平台验收，也不代表已上线。
+
+代码配色、密度与动效使用对应生产接口，不只染宿主或缩放位图。Pierre 文件树保留固定 30px 虚拟行的公开 API 边界；不通过重建 model 改变密度。普通未登记正式 Document/Chat/Domain 的 Markdown 库入口保持原契约。Android segmented tabs 保留既有深色选中 `thumb`、浅色非选中正文墨色；Web/Desktop 保留选中正文、非选中 muted 的既有契约，本批不借通用文字角色改变该平台差异，统一视觉校准留在 P4。
+
+真实 Chrome 的 200% 文本/页面缩放已经检查，但不替代真实 Desktop 嵌入及独立窗口、安装态 PWA、Android 实机/OEM、系统大字和真实 IME 验收。本批模拟 composition 与 Robolectric 不替代真实输入法或平台窗口结果。
+
+外部网页、远程画面、PDF、Office 原文、图片和打印内容保持自身规则；只迁移应用自己的宿主工具栏、状态、范围选择和错误提示。系统 Toast、SAF 和权限窗口保留平台规则。
+
+P4 的共享色板/派生与可读性校验、P5 的统一设置/主题库/导入导出未实施，也未提前开放整套设置。

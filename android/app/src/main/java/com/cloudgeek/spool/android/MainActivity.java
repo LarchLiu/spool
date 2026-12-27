@@ -769,7 +769,7 @@ public final class MainActivity extends Activity {
     }
 
     private String tr(String en, String zh) {
-        return locale().startsWith("zh") ? zh : NativeText.translate(en, locale());
+        return NativeLocalPresentation.text(this, locale(), en, zh);
     }
 
     @Override public void dump(String prefix, java.io.FileDescriptor fd, java.io.PrintWriter writer, String[] args) {
@@ -878,9 +878,7 @@ public final class MainActivity extends Activity {
     }
 
     private String localizedString(int id, Object... arguments) {
-        Configuration config = new Configuration(getResources().getConfiguration());
-        config.setLocale(Locale.forLanguageTag(locale()));
-        return createConfigurationContext(config).getString(id, arguments);
+        return NativeLocalPresentation.resource(this, locale(), id, arguments);
     }
 
     private int dp(float n) {
@@ -1193,16 +1191,17 @@ public final class MainActivity extends Activity {
         if (chatPresentation != null) { chatPresentation.close(); chatPresentation = null; }
         if (ui != null) ui.intelligentUI.reset();
         ui = new NativeUi(this, dark, locale());
+        ui.appearanceRuntime = appearanceRuntime;
         ui.avatars = avatarImages;
         ui.people = this::person;
         ui.codeWorker = codeWorker;
         ui.syntax = syntax;
         final Client detailClient = client;
         final int detailGeneration = generation, detailAuth = authEpoch;
-        final String detailCSRF = csrf, detailLocale = locale();
+        final String detailCSRF = csrf;
         ui.toolDetails = new NativeToolDetails(io, task -> main.post(task), path -> {
             if (detailGeneration != generation || detailAuth != authEpoch || destroyed) throw new IOException("Session changed");
-            return (JSONObject) request(detailClient, path, null, detailCSRF, detailLocale);
+            return (JSONObject) request(detailClient, path, null, detailCSRF, locale());
         });
         setTheme(dark ? R.style.SpoolDarkTheme : R.style.SpoolTheme);
         root = NativeWindow.content(this, ui);
@@ -1268,11 +1267,43 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout padded(int horizontal, int vertical) {
-        return ui.padded(horizontal, vertical);
+        LinearLayout view = ui.padded(horizontal, vertical);
+        if (chatPresentation != null) chatPresentation.paint(view, snapshot ->
+                view.setPadding(dp(horizontal), ui.chatSpacing(vertical), dp(horizontal), ui.chatSpacing(vertical)));
+        return view;
     }
 
     private void gap(LinearLayout parent, int size) {
-        parent.addView(ui.space(size));
+        View gap = ui.space(size); parent.addView(gap);
+        if (chatPresentation != null) chatPresentation.paint(gap, snapshot -> {
+            android.view.ViewGroup.LayoutParams at = gap.getLayoutParams();
+            if (at != null && at.height != ui.chatSpacing(size)) { at.height = ui.chatSpacing(size); gap.setLayoutParams(at); }
+        });
+    }
+
+    private String presentationLabel(String... parts) {
+        return NativeLocalPresentation.compose(this, locale(), parts);
+    }
+
+    private TextView presentationText(String value, String role, String color) {
+        TextView view = ui.text(value, 14, ui.text);
+        ui.chatText(view, role, false);
+        if (chatPresentation != null) chatPresentation.textColor(view, color);
+        return view;
+    }
+
+    private Button presentationButton(String value, boolean accent, boolean quiet, Runnable click) {
+        Button view = quiet ? ui.quietButton(value, click) : ui.button(value, accent, click);
+        ui.chatText(view, "text.ui", false);
+        if (chatPresentation != null) {
+            chatPresentation.textColor(view, accent ? "onPrimary" : quiet ? "muted" : "text");
+            chatPresentation.paint(view, snapshot -> {
+                view.setPadding(dp(13), ui.chatSpacing(9), dp(13), ui.chatSpacing(9));
+                view.setBackground(ui.states(accent ? ui.primary : quiet ? 0 : ui.soft, chatPresentation.corner(9), 0,
+                        accent ? ui.primaryHover : ui.controlActive, accent ? ui.primary : quiet ? 0 : ui.soft));
+            });
+        }
+        return view;
     }
 
     private LinearLayout toolbar(String title, Runnable back) {
@@ -1593,11 +1624,11 @@ public final class MainActivity extends Activity {
 
     private void loginPage() {
         if (serverProfiles.active() == null) {
-            LinearLayout page = ui.padded(28, 28); page.setGravity(Gravity.CENTER);
+            LinearLayout page = padded(28, 28); page.setGravity(Gravity.CENTER);
             page.addView(ui.sidebarButton(this::openSidebar));
             page.addView(ui.logo(48)); gap(page, 20);
-            page.addView(ui.bold(ui.t("No servers yet."), 20)); gap(page, 16);
-            page.addView(ui.button(ui.t("Add server"), true, this::addServer));
+            page.addView(presentationText(ui.t("No servers yet."), "text.heading.md", "text")); gap(page, 16);
+            page.addView(presentationButton(ui.t("Add server"), true, false, this::addServer));
             root.addView(page, new FrameLayout.LayoutParams(-1, -1));
             return;
         }
@@ -1611,6 +1642,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams menu = new LinearLayout.LayoutParams(dp(32), dp(32)); menu.setMarginEnd(dp(10));
         login.brand.addView(servers, 0, menu);
         login.story.setPadding(dp(16), 0, dp(16), dp(25));
+        login.presentation.padding(login.story, 0, 25);
         login.brand.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(50) - dp(1)));
         LinearLayout.LayoutParams headline = (LinearLayout.LayoutParams) login.headline.getLayoutParams();
         headline.setMarginStart(dp(12)); headline.setMarginEnd(dp(12)); login.headline.setLayoutParams(headline);
@@ -2123,7 +2155,7 @@ public final class MainActivity extends Activity {
         connectionMessage = value.message == null ? "" : value.message;
         if (value.problem.equals("offline")) connectionMessage = tr("Waiting for network", "等待网络恢复");
         else if (value.problem.equals("network") || value.problem.equals("status") || value.problem.equals("starting"))
-            connectionMessage = tr("Reconnecting…", "正在重连…") + (connectionMessage.isEmpty() ? "" : "\n" + connectionMessage);
+            connectionMessage = presentationLabel(tr("Reconnecting…", "正在重连…"), connectionMessage.isEmpty() ? "" : "\n", connectionMessage);
         networkMessage = connectionMessage;
         updateConnectionSettings();
         renderNavigation();
@@ -2560,7 +2592,9 @@ public final class MainActivity extends Activity {
     private LinearLayout card(String title) {
         LinearLayout view = padded(16, 16);
         view.setBackground(ui.background(ui.sidebar, 12, true));
-        view.addView(ui.bold(title, 16));
+        if (chatPresentation != null) chatPresentation.paint(view, snapshot ->
+                view.setBackground(ui.background(ui.sidebar, Math.round(chatPresentation.corner(12)), true)));
+        view.addView(presentationText(title, "text.heading.sm", "text"));
         gap(view, 12);
         return view;
     }
@@ -2570,7 +2604,7 @@ public final class MainActivity extends Activity {
                 && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         NativeUi settingsUi = new NativeUi(this, dark, locale());
         // 临时样式对象只提供快照来源；设置窗口自身创建独立 session，不借聊天度量。
-        settingsUi.chatPresentation = ui.chatPresentation;
+        settingsUi.inherit(ui);
         ServerProfiles.Server server = settingsServer();
         if (server == null) return;
         if (settingsDialog != null && connectionSettings != null && settingsDialog.matchesAppearance(settingsUi)
@@ -3041,9 +3075,9 @@ public final class MainActivity extends Activity {
         }
         final int source = authEpoch, view = generation;
         NativeDialog confirm = new NativeDialog(ui, ui.t("Add server"), ui.t("Close"));
-        confirm.body.addView(ui.text(tab.target.name + "\n" + tab.target.origin, 13, ui.text));
-        confirm.actions.addView(ui.quietButton(ui.t("Cancel"), confirm::dismiss));
-        confirm.actions.addView(ui.button(ui.t("Add server"), true, () -> {
+        confirm.body.addView(confirm.presentation.label(tab.target.name + "\n" + tab.target.origin, "text.secondary"));
+        confirm.actions.addView(confirm.presentation.quiet(confirm.ui.t("Cancel"), confirm::dismiss));
+        confirm.actions.addView(confirm.presentation.button(confirm.ui.t("Add server"), true, () -> {
             confirm.dismiss();
             NativeFederation.Tab latest = NativeFederation.find(federationTabs(), key);
             if (destroyed || !foreground || source != authEpoch || view != generation || federationRuntime != null
@@ -3678,13 +3712,33 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** 组合快照局部通知首批聊天角色；新偏好与系统事件绝不调用 render()。 */
+    /** 组合快照局部通知已登记的展示层；本地偏好与系统事件不调用 render()。 */
     private void refreshTypographySnapshot() {
         if (typographyPreferences == null || appearancePreferences == null) return;
         int width = root != null && root.getWidth() > 0 ? root.getWidth() : getWindow().getDecorView().getWidth();
         if (width == 0) width = Math.round(getResources().getConfiguration().screenWidthDp * getResources().getDisplayMetrics().density);
         appearanceRuntime.refresh(theme, typographyPreferences.snapshot(), appearancePreferences.snapshot(), appearanceSignals,
                 getResources().getConfiguration(), getResources().getDisplayMetrics(), width, locale());
+    }
+
+    /** 本地外观只更新存活的展示层，不能停止媒体、重连或重建历史与输入。 */
+    private void refreshLocalPresentation() {
+        boolean dark = theme.equals("dark") || theme.equals("system")
+                && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        setTheme(dark ? R.style.SpoolDarkTheme : R.style.SpoolTheme);
+        if (ui != null) ui.refreshPresentation(dark, locale());
+        refreshTypographySnapshot();
+        if (ui != null && root != null) {
+            root.setBackgroundColor(ui.surface);
+            getWindow().setStatusBarColor(ui.surface);
+            getWindow().setNavigationBarColor(ui.surface);
+            View decor = getWindow().getDecorView();
+            int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(dark ? decor.getSystemUiVisibility() & ~light : decor.getSystemUiVisibility() | light);
+            root.requestApplyInsets(); root.requestLayout(); root.invalidate();
+        }
+        if (appearanceDialog != null) appearanceDialog.refreshPreferences(theme, language);
+        if (settingsDialog != null) settingsDialog.refreshPreferences(theme, language);
     }
 
     private void saveLocalPreferences() {
@@ -3738,8 +3792,7 @@ public final class MainActivity extends Activity {
         if (theme.equals(nextTheme) && language.equals(nextLanguage)) return;
         theme = nextTheme; language = nextLanguage;
         saveLocalPreferences();
-        render();
-        for (ServerProfiles.Server server : serverProfiles.entries) if (!server.id.equals(serverProfiles.selected)) syncServerFeed(server);
+        refreshLocalPresentation();
     }
 
     private void updateConnectionSettings() {
@@ -3754,7 +3807,7 @@ public final class MainActivity extends Activity {
         if (connectionMode == ConnectionMode.RELAY) {
             String path = connectionInfo == null ? "" : connectionInfo.optString("path");
             connectionHint.setText(tr("Paired identity verified on both LAN and relay.", "局域网和中继均验证已配对的服务器身份。"));
-            if (connectionSettings != null) bindConnectionSettings((path.equals("lan") ? tr("LAN", "局域网直连") : path.equals("relay") ? tr("Relay", "中继") : tr("Connecting", "连接中")) + "\nHTTPS: " + httpsState + message);
+            if (connectionSettings != null) bindConnectionSettings(presentationLabel(path.equals("lan") ? tr("LAN", "局域网直连") : path.equals("relay") ? tr("Relay", "中继") : tr("Connecting", "连接中"), "\nHTTPS: ", httpsState, message));
             return;
         }
         if (connectionMode == ConnectionMode.DIRECT) {
@@ -3969,16 +4022,16 @@ public final class MainActivity extends Activity {
             LinearLayout row = ui.row(); row.setGravity(Gravity.CENTER_VERTICAL);
             row.addView(ui.decorativeIcon("mic", 14), new LinearLayout.LayoutParams(dp(24), dp(24)));
             LinearLayout details = new LinearLayout(this); details.setOrientation(LinearLayout.VERTICAL);
-            details.addView(ui.text(ui.t("Send failed") + " · " + NativeVoiceRecorder.formatDuration(voice.recorded.durationMs), 12, ui.error));
+            details.addView(presentationText(presentationLabel(ui.t("Send failed"), " · ", NativeVoiceRecorder.formatDuration(voice.recorded.durationMs)), "text.secondary", "error"));
             String preview = voice.message.trim();
             if (preview.isEmpty() && !voice.files.isEmpty()) preview = voice.files.get(0).name;
             if (!preview.isEmpty()) {
-                TextView caption = ui.text(preview, 12, ui.muted);
+                TextView caption = presentationText(preview, "text.secondary", "muted");
                 caption.setSingleLine(true); caption.setEllipsize(TextUtils.TruncateAt.END);
                 details.addView(caption);
             }
             row.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
-            View retry = ui.quietButton(ui.t("Retry"), () -> retryVoice(current, voice));
+            View retry = presentationButton(ui.t("Retry"), false, true, () -> retryVoice(current, voice));
             retry.setEnabled(retryable);
             row.addView(retry);
             row.addView(ui.icon("close", 15, ui.t("Dismiss"), () -> {
@@ -4047,7 +4100,7 @@ public final class MainActivity extends Activity {
                 if (nl >= 0) {
                     String first = raw.substring(0, nl);
                     if (first.endsWith("\r")) first = first.substring(0, first.length() - 1);
-                    message = ui.t(first) + "\n" + raw.substring(nl + 1);
+                    message = presentationLabel(ui.t(first), "\n", raw.substring(nl + 1));
                 } else {
                     message = ui.t(raw);
                 }
@@ -4238,22 +4291,22 @@ public final class MainActivity extends Activity {
                     modelName = at(models, j).optString("displayName", model);
         }
         modelButton.bind(modelName, NativeAgentPresentation.icon(backend),
-                tr("Choose agent and model", "选择 Agent 与模型") + ": " + modelName);
+                presentationLabel(tr("Choose agent and model", "选择 Agent 与模型"), ": ", modelName));
         if (NativeAgentPresentation.supportsAgentConfig(backend)) permission = "";
         String effectivePermission = NativeAgentPresentation.supportsAgentConfig(backend) ? "" : permission.isEmpty() ? backend.equals("claude") ? "acceptEdits" : backend.equals("codex") ? "ask" : "" : permission;
         String permissionName = usesAgentConfig ? NativeAgentConfig.label(ui, backend, NativeAgentConfig.Partition.PERMISSION,
                 currentAgentConfigState(), agentConfig.directory, displayChoices) : permissionLabel(effectivePermission);
         permissionButton.bind(permissionName,
                 usesAgentConfig || effectivePermission.equals("ask") || effectivePermission.equals("manual") ? "shield-question" : "shield-check",
-                tr("Permissions", "权限") + ": " + permissionName);
+                presentationLabel(tr("Permissions", "权限"), ": ", permissionName));
         permissionButton.setDanger(permission.equals("bypassPermissions") || permission.equals("fullAccess"));
         if (remote) {
             NativeModelSelection remoteModel = remoteAgents.selection;
             String remoteLabel = remoteAgents.usesDynamicConfig() ? remoteAgents.modelLabel() : remoteModel.model.isEmpty() ? ui.t("CLI default") : remoteModel.model;
-            modelButton.bind(remoteLabel, NativeAgentPresentation.icon(remoteModel.backend), ui.t("Choose agent and model") + ": " + remoteLabel);
+            modelButton.bind(remoteLabel, NativeAgentPresentation.icon(remoteModel.backend), presentationLabel(ui.t("Choose agent and model"), ": ", remoteLabel));
             if (remoteAgents.usesDynamicPermission()) {
                 String remotePermission = remoteAgents.permissionLabel();
-                permissionButton.bind(remotePermission, "shield-question", ui.t("Permissions") + ": " + remotePermission);
+                permissionButton.bind(remotePermission, "shield-question", presentationLabel(ui.t("Permissions"), ": ", remotePermission));
                 permissionButton.setDanger(false);
             }
         }
@@ -4984,11 +5037,10 @@ public final class MainActivity extends Activity {
         });
     }
     private View nativeHistoryNotice(JSONObject target) {
-        LinearLayout view = ui.column();
-        view.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
-        view.addView(ui.text(NativeChatState.nativeHistoryNoticeText(ui, target), 12, ui.muted));
+        LinearLayout view = padded(12, 8);
+        view.addView(presentationText(NativeChatState.nativeHistoryNoticeText(ui, target), "text.secondary", "muted"));
         if (canImportNativeChat(target)) {
-            Button bind = ui.quietButton(ui.t(busy ? "Importing…" : "Import chat"), () -> importNativeChat(target.optString("id")));
+            Button bind = presentationButton(ui.t(busy ? "Importing…" : "Import chat"), false, true, () -> importNativeChat(target.optString("id")));
             ui.setButtonIcon(bind, "download", 15, false);
             bind.setContentDescription(ui.t("Import chat"));
             bind.setEnabled(!busy && connected && !delivering() && chatActionPending.isEmpty());
@@ -5182,7 +5234,7 @@ public final class MainActivity extends Activity {
         error.update(value.error, value.turn.optLong("finished_at"));
         if (!value.error.isEmpty()) children.use(key + "/error", new JSONArray().put(value.error).put(error.finishedAt), () -> new NativeTurnError(ui, error));
         if (value.turn.optBoolean("approval_waiting")) children.use(key + "/approval-waiting", "", () -> {
-            TextView waiting = ui.text(ui.t("Waiting for the person who started this turn"), 12, ui.muted);
+            TextView waiting = presentationText(ui.t("Waiting for the person who started this turn"), "text.secondary", "muted");
             waiting.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             return waiting;
         });
@@ -5300,37 +5352,53 @@ public final class MainActivity extends Activity {
     private View approvalCard(String ownerChat, String turnID, JSONObject approval) {
         final int session = authEpoch, selection = selectionEpoch;
         final String approvalID = approval.optString("id");
-        LinearLayout card = ui.padded(18, 18);
+        LinearLayout card = padded(18, 18);
         card.setBackground(ui.shape(ui.soft, 13, ui.borderStrong));
+        if (chatPresentation != null) chatPresentation.paint(card, snapshot ->
+                card.setBackground(ui.shape(ui.soft, chatPresentation.corner(13), chatPresentation.color("border"))));
         LinearLayout heading = new LinearLayout(this); heading.setGravity(Gravity.CENTER_VERTICAL);
         android.widget.ImageView icon = ui.decorativeIcon("shield-question", 18);
         icon.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
+        if (chatPresentation != null) chatPresentation.paint(icon, snapshot ->
+                icon.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary)));
         heading.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        TextView caption = ui.text(ui.t(approval.optString("kind").equals("input") ? "Your input is needed" : "Approval required"), 12, ui.primary);
-        ui.typography(caption, 12, ui.primary, 600);
+        TextView caption = presentationText(ui.t(approval.optString("kind").equals("input") ? "Your input is needed" : "Approval required"), "text.label", "primary");
         LinearLayout.LayoutParams captionParams = new LinearLayout.LayoutParams(-2, -2); captionParams.setMarginStart(dp(8));
         heading.addView(caption, captionParams); card.addView(heading); gap(card, 12);
-        card.addView(ui.text(ui.t(approval.optString("title")), 12, ui.text)); gap(card, 12);
-        if (!approval.optString("reason").isEmpty()) { card.addView(ui.text(approval.optString("reason"), 12, ui.text)); gap(card, 12); }
+        card.addView(presentationText(ui.t(approval.optString("title")), "text.heading.sm", "text")); gap(card, 12);
+        if (!approval.optString("reason").isEmpty()) { card.addView(presentationText(approval.optString("reason"), "text.ui", "text")); gap(card, 12); }
         String detailText = approvalDetail(approval);
         if (!detailText.isEmpty()) {
-            TextView detail = ui.text(detailText, 11, ui.text);
-            detail.setTypeface(android.graphics.Typeface.MONOSPACE); detail.setTextIsSelectable(true);
-            detail.setPadding(dp(12), dp(12), dp(12), dp(12));
-            detail.setBackground(ui.shape(ui.elevated, 7, 0));
+            TextView detail = ui.text(detailText, 14, ui.text);
+            detail.setTextIsSelectable(true);
+            float[] size = {-1}; String[] codeLocale = {""};
+            NativeCodePresentation.bind(ui, detail, snapshot -> {
+                float nextSize = NativeCodePresentation.sizePx(detail, snapshot);
+                if (size[0] != nextSize || !codeLocale[0].equals(ui.locale)) {
+                    NativeCodePresentation.beforeReflow(ui);
+                    size[0] = nextSize; codeLocale[0] = ui.locale;
+                    NativeCodePresentation.text(ui, detail, snapshot);
+                }
+                boolean dark = NativeCodePresentation.dark(snapshot);
+                NativeSourcePalette palette = new NativeSourcePalette(dark);
+                detail.setTextColor(palette.foreground); detail.setHighlightColor(palette.selection);
+                detail.setPadding(dp(12), ui.chatSpacing(12), dp(12), ui.chatSpacing(12));
+                detail.setBackground(ui.shape(new NativeDiffPalette(dark).bg,
+                        chatPresentation == null ? 7 : chatPresentation.corner(7), 0));
+            });
             card.addView(detail, new LinearLayout.LayoutParams(-1, -2)); gap(card, 12);
         }
         String url = approval.optString("url");
         if (!url.isEmpty()) {
-            card.addView(ui.button(ui.t("Open authorization page"), false, () -> openBrowser(url)));
-            card.addView(ui.text(ui.t("Complete authorization on the linked page, then confirm here."), 11, ui.muted));
+            card.addView(presentationButton(ui.t("Open authorization page"), false, false, () -> openBrowser(url)));
+            card.addView(presentationText(ui.t("Complete authorization on the linked page, then confirm here."), "text.secondary", "muted"));
         }
         String unavailable = approval.optString("unavailable");
-        if (!unavailable.isEmpty()) card.addView(ui.text(ui.t(unavailable), 12, ui.muted));
+        if (!unavailable.isEmpty()) card.addView(presentationText(ui.t(unavailable), "text.secondary", "muted"));
         NativeApprovalForm form = new NativeApprovalForm(ui, approval);
         form.setEnabled(canRespondToApproval()); card.addView(form);
-        if (array(approval, "decisions").length() == 0) card.addView(ui.text(ui.t("Approval applies only to this request. No permanent rules are saved."), 10, ui.muted));
-        TextView decisionDetail = ui.text("", 11, ui.muted); decisionDetail.setTextIsSelectable(true); card.addView(decisionDetail);
+        if (array(approval, "decisions").length() == 0) card.addView(presentationText(ui.t("Approval applies only to this request. No permanent rules are saved."), "text.meta", "muted"));
+        TextView decisionDetail = presentationText("", "text.secondary", "muted"); decisionDetail.setTextIsSelectable(true); card.addView(decisionDetail);
         boolean[] sending = {false}, resolved = {false};
         NativeApprovalActions[] actions = new NativeApprovalActions[1];
         actions[0] = new NativeApprovalActions(ui, approval, decisionDetail, choice -> {
@@ -5354,6 +5422,10 @@ public final class MainActivity extends Activity {
         actions[0].setEnabled(canRespondToApproval());
         LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-1, -2); actionParams.topMargin = dp(16);
         card.addView(actions[0], actionParams);
+        if (chatPresentation != null) chatPresentation.paint(actions[0], snapshot -> {
+            int margin = ui.chatSpacing(16);
+            if (actionParams.topMargin != margin) { actionParams.topMargin = margin; actions[0].setLayoutParams(actionParams); }
+        });
         return card;
     }
 
@@ -7145,9 +7217,9 @@ public final class MainActivity extends Activity {
             NativeDialog confirm = new NativeDialog(ui, ui.t("Retry"), ui.t("Close"));
             voiceQueueEditor = confirm;
             confirm.setOnDismissListener(view -> { if (voiceQueueEditor == confirm) voiceQueueEditor = null; });
-            confirm.body.addView(ui.text(unknownSendStatus(), 13, ui.text));
-            confirm.actions.addView(ui.quietButton(ui.t("Cancel"), confirm::dismiss));
-            confirm.actions.addView(ui.button(ui.t("Retry"), true, () -> {
+            confirm.body.addView(confirm.presentation.secondary(unknownSendStatus()));
+            confirm.actions.addView(confirm.presentation.quiet(confirm.ui.t("Cancel"), confirm::dismiss));
+            confirm.actions.addView(confirm.presentation.button(confirm.ui.t("Retry"), true, () -> {
                 closeVoiceQueueEditor();
                 if (selection.current(authEpoch, selectionEpoch, selectionKey()) && origin.failedVoices.contains(voice)
                         && submitVoice(origin, voice)) renderChat();
@@ -10340,8 +10412,8 @@ public final class MainActivity extends Activity {
         if (adbDialog != null || !foreground || destroyed || user == null || client == null) return;
         captureDraft(); closeSettings(); closeDrawer(); closePeople();
         adbDialog = new NativeDialog(ui, ui.t("ADB bridge"), ui.t("Close"));
-        adbDialog.actions.addView(ui.quietButton(ui.t("Close"), this::closeAdbDialog));
-        adbSettings = new NativeAdbSettings(ui, this::startAdbShare, this::stopAdbShare,
+        adbDialog.actions.addView(adbDialog.presentation.quiet(adbDialog.ui.t("Close"), this::closeAdbDialog));
+        adbSettings = new NativeAdbSettings(adbDialog.ui, this::startAdbShare, this::stopAdbShare,
                 (code, port) -> { if (adbShare != null) adbShare.pair(code, port); });
         adbDialog.body.addView(adbSettings);
         adbDialog.setOnDismissListener(dialog -> {
@@ -10522,8 +10594,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        refreshTypographySnapshot();
-        render();
+        refreshLocalPresentation();
     }
 
     @Override

@@ -414,7 +414,16 @@ public class NativeGitPanelTest {
             panel.commitInput.setText("Commit line 1\nCommit line 2\nCommit line 3"); layout(panel);
             int threeLineHeight = panel.commitInput.getHeight(); assertTrue(threeLineHeight > oneLineHeight);
             String sixLines = "Commit line 1\nCommit line 2\nCommit line 3\nCommit line 4\nCommit line 5\nCommit line 6";
-            panel.commitInput.setText(sixLines); layout(panel); int maximumHeight = panel.commitInput.getHeight(); assertTrue(maximumHeight > threeLineHeight);
+            panel.commitInput.setText(sixLines); layout(panel); int sixLineHeight = panel.commitInput.getHeight(); assertTrue(sixLineHeight > threeLineHeight);
+            NativeTypography.TextStyle inputStyle = NativeTypography.resolve("text.input", NativeTypography.DEFAULT_TEXT_SIZE, true, null);
+            float density = panel.commitInput.getResources().getDisplayMetrics().density;
+            float pixels = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, inputStyle.fontSizeSp,
+                    panel.commitInput.getResources().getDisplayMetrics());
+            assertEquals(pixels, panel.commitInput.getTextSize(), .01f); assertEquals(6, panel.commitInput.getMaxLines());
+            float padding = Math.round(panel.commitInput.getPaddingTop() / density) + Math.round(panel.commitInput.getPaddingBottom() / density);
+            float sixRows = panel.commitInput.getMaxLines() * pixels * inputStyle.lineHeight / density + padding;
+            assertEquals(Math.round(Math.round(sixRows) * density), sixLineHeight);
+            int maximumHeight = Math.round((float) Math.ceil(sixRows) * density);
             panel.commitInput.setText(sixLines + "\n" + sixLines); layout(panel);
             assertEquals(maximumHeight, panel.commitInput.getHeight()); assertTrue(panel.commitInput.canScrollVertically(1));
             panel.commitInput.requestFocus(); action(panel.commitArea, "Collapse commit area").setHovered(true);
@@ -448,15 +457,15 @@ public class NativeGitPanelTest {
             file.put("staged", false); listing.getJSONObject("last_commit").put("subject", "Commit from Android"); take(requests, "view=changes").result.done(listing, null);
             assertEquals("", panel.commitInput.getText().toString()); assertTrue(panel.lastCommit.getText().toString().contains("Commit from Android"));
             assertTrue("A successful commit keeps the input expanded", panel.commitInput.isShown());
-            action(panel.remoteArea, "Git remote actions").performClick(); assertNotNull(ui.activePopover); assertEquals(2, ui.activePopover.content.getChildCount());
-            action(ui.activePopover.content, "Fetch").performClick(); assertEquals(3, writes.size()); assertTrue(completions.isEmpty());
+            action(panel.remoteArea, "Git remote actions").performClick(); assertNotNull(panel.presentation.ui.activePopover); assertEquals(2, panel.presentation.ui.activePopover.content.getChildCount());
+            action(panel.presentation.ui.activePopover.content, "Fetch").performClick(); assertEquals(3, writes.size()); assertTrue(completions.isEmpty());
             TextView fetch = (TextView) action(panel.remoteArea, "Fetch"); assertNotNull(fetch); assertNotNull(fetch.getCompoundDrawablesRelative()[0]);
             assertFalse(fetch.getText().toString().contains("↓"));
-            action(panel.remoteArea, "Git remote actions").performClick(); assertTrue(action(ui.activePopover.content, "Fetch").isSelected());
-            ui.activePopover.dismiss(); fetch.performClick(); assertEquals("fetch", writes.get(3).getString("action")); assertEquals("origin", writes.get(3).getString("remote"));
+            action(panel.remoteArea, "Git remote actions").performClick(); assertTrue(action(panel.presentation.ui.activePopover.content, "Fetch").isSelected());
+            panel.presentation.ui.activePopover.dismiss(); fetch.performClick(); assertEquals("fetch", writes.get(3).getString("action")); assertEquals("origin", writes.get(3).getString("remote"));
             completions.remove(0).done(new JSONObject().put("ok", true), null); take(requests, "view=changes").result.done(listing, null);
             assertNull(find(panel.content, "Git operation completed.")); assertNull(action(panel.content, "Dismiss"));
-            action(panel.remoteArea, "Git remote actions").performClick(); action(ui.activePopover.content, "Push").performClick();
+            action(panel.remoteArea, "Git remote actions").performClick(); action(panel.presentation.ui.activePopover.content, "Push").performClick();
             assertEquals(4, writes.size()); assertTrue(completions.isEmpty());
             TextView push = (TextView) action(panel.remoteArea, "Push"); assertNotNull(push.getCompoundDrawablesRelative()[0]); assertFalse(push.getText().toString().contains("↑"));
             push.performClick(); assertEquals("push", writes.get(4).getString("action")); completions.remove(0).done(null, new Exception("Push rejected"));
@@ -520,14 +529,14 @@ public class NativeGitPanelTest {
             action(panel.remoteArea, "Publish branch").performClick();
             assertEquals("fork", writes.get(0).getString("remote")); assertEquals("feature/git-panel", writes.get(0).getString("remote_branch"));
             layout(panel);
-            action(panel.remoteArea, "Git remote actions").performClick(); action(ui.activePopover.content, "Fetch").performClick();
+            action(panel.remoteArea, "Git remote actions").performClick(); action(panel.presentation.ui.activePopover.content, "Fetch").performClick();
             assertNotNull(find(panel.remoteArea, "origin/main"));
             action(panel.remoteArea, "Fetch").performClick();
             assertEquals("origin", writes.get(1).getString("remote")); assertEquals("main", writes.get(1).getString("remote_branch"));
             listing.put("push_remote", ""); panel.reload();
             layout(panel);
             action(panel.remoteArea, "Git remote actions").performClick();
-            assertFalse(action(ui.activePopover.content, "Publish branch").isEnabled()); ui.activePopover.dismiss();
+            assertFalse(action(panel.presentation.ui.activePopover.content, "Publish branch").isEnabled()); panel.presentation.ui.activePopover.dismiss();
             assertTrue(action(panel.remoteArea, "Fetch").isEnabled()); panel.activate(false);
         }
     }

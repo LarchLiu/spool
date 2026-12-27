@@ -36,20 +36,26 @@ final class NativeOfficePreview extends LinearLayout implements AutoCloseable {
     private final Handler main = new Handler(Looper.getMainLooper());
     private JSONArray sheetList = new JSONArray();
     private int sheet, row, request;
-    private boolean closed;
+    private boolean closed, failed;
+    final NativeDomainPresentation presentation;
 
-    NativeOfficePreview(NativeUi ui, NativeFileBrowser.Read read, String path) {
-        super(ui.context); this.ui = ui; this.read = read; this.path = path; setOrientation(VERTICAL); setBackgroundColor(ui.elevated);
+    NativeOfficePreview(NativeUi parent, NativeFileBrowser.Read read, String path) {
+        super(parent.context); presentation = new NativeDomainPresentation(parent, this);
+        NativeUi ui = presentation.ui;
+        this.ui = ui; this.read = read; this.path = path; setOrientation(VERTICAL);
+        presentation.surface(this, "elevated", 0, false);
         toolbar = ui.row(); toolbar.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3)); toolbar.setVisibility(GONE);
         sheets = new NativeSelect(ui,ui.t("Worksheet"),"0",new String[0],new String[0],false,this::selectSheet); toolbar.addView(sheets, new LayoutParams(0, -2, 1));
         previous = ui.icon("chevron-left", 15, ui.t("Previous rows"), () -> load(sheet, Math.max(0, row-50)));
         next = ui.icon("chevron-right", 15, ui.t("Next rows"), () -> load(sheet, row+50));
-        range = ui.text("", 11, ui.muted); toolbar.addView(previous); toolbar.addView(range); toolbar.addView(next); addView(toolbar);
+        range = presentation.meta(""); toolbar.addView(previous); toolbar.addView(range); toolbar.addView(next); addView(toolbar);
+        presentation.padding(toolbar, 3, 3);
         FrameLayout viewport = new FrameLayout(ui.context);
         scroll = new ScrollView(ui.context); viewport.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         status = NativeFilePreview.empty(ui, ui.t("Loading file…")); status.setGravity(Gravity.CENTER); status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        presentation.textColor(status, next -> NativeDomainPresentation.color(next, failed ? "error" : "muted"));
         message = ui.column(); message.setGravity(Gravity.CENTER); message.addView(status);
-        message.addView(ui.button(ui.t("Retry"), false, () -> load(sheet, row)));
+        message.addView(presentation.button(ui.t("Retry"), false, () -> load(sheet, row)));
         viewport.addView(message, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)); addView(viewport, new LayoutParams(-1, 0, 1));
         notice = NativeFilePreview.notice(ui, ui.t("Preview truncated. Download the full file to see all content.")); notice.setVisibility(GONE); addView(notice);
         load(0, 0);
@@ -64,11 +70,11 @@ final class NativeOfficePreview extends LinearLayout implements AutoCloseable {
         sheet = selected; row = start; int pending = ++request;
         previous.setEnabled(false); next.setEnabled(false); sheets.setEnabled(false);
         scroll.removeAllViews(); message.setVisibility(VISIBLE); message.getChildAt(1).setVisibility(GONE);
-        status.setText(ui.t("Loading file…")); status.setTextColor(ui.muted); notice.setVisibility(GONE);
+        failed = false; status.setText(ui.t("Loading file…")); status.setTextColor(ui.muted); notice.setVisibility(GONE);
         read.read(path + "&office=1&sheet=" + selected + "&row=" + start, (value, error) -> main.post(() -> {
             if (closed || pending != request) return;
             if (error != null || value == null || !(value.optString("kind").equals("word") || value.optString("kind").equals("spreadsheet"))) {
-                status.setText(ui.t("This Office file cannot be previewed. Download it to open locally.")); status.setTextColor(ui.error);
+                failed = true; status.setText(ui.t("This Office file cannot be previewed. Download it to open locally.")); status.setTextColor(ui.error);
                 message.getChildAt(1).setVisibility(VISIBLE); return;
             }
             bind(value);
@@ -151,6 +157,6 @@ final class NativeOfficePreview extends LinearLayout implements AutoCloseable {
         text.setGravity(gravity(style.optString("align")));
     }
 
-    @Override public void close() { if (closed) return; closed=true; request++; scroll.removeAllViews(); }
+    @Override public void close() { if (closed) return; closed=true; request++; scroll.removeAllViews(); presentation.close(); }
     @Override protected void onDetachedFromWindow() { close(); super.onDetachedFromWindow(); }
 }

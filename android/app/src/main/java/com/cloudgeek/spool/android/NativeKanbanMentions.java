@@ -60,6 +60,7 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
         return analyzedSpans;
     }
     private final NativeUi ui;
+    private final NativeDomainPresentation chrome;
     private final NativeUi.Composer composer;
     private final NativeFileBrowser.Read read;
     private final NativeComposerCommands.ClientMenu fallback;
@@ -119,13 +120,13 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
             NativeComposerChips.Pill row = new NativeComposerChips.Pill(ui);
             android.widget.LinearLayout.LayoutParams hash = new android.widget.LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)); hash.rightMargin = ui.dp(5);
             row.addView(ui.decorativeIcon("hash", 14), hash);
-            android.widget.TextView label=ui.text("#"+number+" "+thread.optString("title"),12,ui.muted);label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setTooltipText("#"+number+" "+thread.optString("title"));
+            android.widget.TextView label=chrome.label("#"+number+" "+thread.optString("title"),"text.label");label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setTooltipText("#"+number+" "+thread.optString("title"));
             String itemID = thread.optString("id");
             boolean removable = !associated.contains(itemID);
             android.widget.LinearLayout.LayoutParams title = new android.widget.LinearLayout.LayoutParams(-2, -2); if (removable) title.rightMargin = ui.dp(5);
             row.label(label, title);
             if (removable) {
-                NativeUi.IconButton remove = ui.icon("close", 12, ui.t("Remove reference to {thread}", "thread", "#" + number), () -> {
+                NativeUi.IconButton remove = chrome.icon("close", 12, ui.t("Remove reference to {thread}", "thread", "#" + number), () -> {
                     chosen.removeIf(selection -> itemID.equals(selection.optString("id")));
                     draftContext.removeIf(selection -> itemID.equals(selection.optString("id")));
                     renderHeader(composer.input.getText().toString());
@@ -137,10 +138,11 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
         }
         header.setVisibility(header.getChildCount()==0?android.view.View.GONE:android.view.View.VISIBLE);
     }
-    NativeKanbanMentions(NativeUi ui, NativeUi.Composer composer, NativeFileBrowser.Read read, NativeComposerCommands.ClientMenu fallback) {
-        this.ui=ui; this.composer=composer; this.read=read; this.fallback=fallback;
+    NativeKanbanMentions(NativeUi parent, NativeUi.Composer composer, NativeFileBrowser.Read read, NativeComposerCommands.ClientMenu fallback) {
+        NativeComposerChips chips = new NativeComposerChips(parent);
+        chrome = chips.presentation; NativeUi ui = chrome.ui; this.ui=ui; this.composer=composer; this.read=read; this.fallback=fallback;
         conversation=new NativeKanbanNavigation(read,()->composer.commands.refresh());
-        header=new NativeComposerChips(ui);header.setPadding(ui.dp(12),ui.dp(12),ui.dp(12),ui.dp(6));header.setContentDescription(ui.t("Threads"));header.setVisibility(android.view.View.GONE);composer.box.addView(header,0);
+        header=chips;header.setPadding(ui.dp(12),0,ui.dp(12),0);chrome.padding(header,12,6);header.setContentDescription(ui.t("Threads"));header.setVisibility(android.view.View.GONE);composer.box.addView(header,0);
         composer.input.selectionChanged=()->composer.commands.refresh();
         composer.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(android.view.View view) { scheduleConversation(); }

@@ -23,8 +23,8 @@ class NativeDialog extends Dialog {
     NativeDialog(NativeUi parent, String title, String closeLabel) {
         super(parent.context);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        presentation = NativeDomainPresentation.find(parent) == null ? null : new NativeDomainPresentation(parent, getWindow().getDecorView());
-        NativeUi ui = presentation == null ? parent : presentation.ui;
+        presentation = new NativeDomainPresentation(parent, getWindow().getDecorView());
+        NativeUi ui = presentation.ui;
         this.ui = ui;
         int width = ui.context.getResources().getDisplayMetrics().widthPixels;
         padding = width <= ui.dp(400) ? 20 : 24;
@@ -85,7 +85,8 @@ class NativeDialog extends Dialog {
     }
 
     @Override public void dismiss() {
-        super.dismiss(); if (presentation != null) presentation.close();
+        // 同实例允许重开：只释放窗口 observer/订阅，保留下一次附着需要的绑定。
+        super.dismiss(); if (presentation != null) presentation.detach();
     }
 
     void lock(boolean locked) {

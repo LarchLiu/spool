@@ -90,6 +90,13 @@ public class NativePeopleTest {
     }
 
     private void layout(View view, int width, int height) { view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)); view.layout(0, 0, width, height); }
+    private android.widget.TextView roleText(NativeUi ui, String value, String name) {
+        NativeTypography.TextStyle role = NativeTypography.resolve(name, NativeTypography.DEFAULT_TEXT_SIZE);
+        android.widget.TextView text = ui.text(value, Math.round(role.fontSizeSp), ui.text);
+        ui.typography(text, role.fontSizeSp, ui.text, role.fontWeight); ui.lineHeight(text, role.lineHeight);
+        if (name.equals("text.meta")) text.setFontFeatureSettings("kern, tnum");
+        return text;
+    }
     private void idle() { Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); }
     private JSONObject box(View view, View root) throws Exception { int x = 0, y = 0; for (View current = view; current != root; current = (View) current.getParent()) { x += current.getLeft(); y += current.getTop(); } return new JSONObject().put("x", x).put("y", y).put("width", view.getWidth()).put("height", view.getHeight()); }
     private void snapshot(View view, String name) throws Exception { File target = new File(System.getProperty("spool.ui.artifacts"), name + ".png"); Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888); view.draw(new Canvas(bitmap)); try (java.io.FileOutputStream output = new java.io.FileOutputStream(target)) { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)); } bitmap.recycle(); }
@@ -208,7 +215,10 @@ public class NativePeopleTest {
                         assertFalse(picker.submit.isEnabled());
                         assertEquals(1, picker.count.getLineCount());
                         assertEquals(ui.muted, picker.notice.getCurrentTextColor());
-                        assertEquals(12, picker.notice.getTextSize() / ui.context.getResources().getDisplayMetrics().scaledDensity, .01f);
+                        android.widget.TextView notice = roleText(ui, picker.notice.getText().toString(), "text.secondary");
+                        notice.measure(View.MeasureSpec.makeMeasureSpec(picker.notice.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                        assertEquals(notice.getTextSize(), picker.notice.getTextSize(), .01f);
+                        assertEquals(notice.getMeasuredHeight(), picker.notice.getHeight());
                         assertTrue(picker.memberRows.getChildAt(0).getHeight() >= ui.dp(104));
                         JSONArray people = new JSONArray();
                         for (int i = 0; i < 40; i++) people.put(new JSONObject().put("id", "person-" + i).put("nickname", "Member " + i));
@@ -253,7 +263,14 @@ public class NativePeopleTest {
                     android.widget.LinearLayout button = (android.widget.LinearLayout) option;
                     for (int i = 0; i < button.getChildCount(); i++) if (button.getChildAt(i) instanceof android.widget.TextView) {
                         android.widget.TextView text = (android.widget.TextView) button.getChildAt(i);
-                        if (text.getText().toString().matches("[0-9]+\\+?")) { assertTrue("Fractional text sizing retains badge min-width", text.getWidth() >= 17); assertEquals(17, text.getHeight()); }
+                        if (text.getText().toString().matches("[0-9]+\\+?")) {
+                            android.widget.TextView badge = roleText(ui, text.getText().toString(), "text.meta");
+                            badge.setMinimumHeight(ui.dp(17)); badge.setMinWidth(ui.dp(17)); badge.setPadding(ui.dp(4), 0, ui.dp(4), 0);
+                            badge.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                            assertEquals(badge.getTextSize(), text.getTextSize(), .01f);
+                            assertTrue("Fractional text sizing retains badge min-width", text.getWidth() >= ui.dp(17));
+                            assertEquals(badge.getMeasuredWidth(), text.getWidth()); assertEquals(badge.getMeasuredHeight(), text.getHeight());
+                        }
                     }
                 }
                 String suffix = width + (dark ? "-dark" : "-light"); snapshot(root, "online-menu-" + suffix);

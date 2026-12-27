@@ -14,6 +14,7 @@ import org.json.JSONObject;
 
 /** 使用 Agent 的真实配置；候选选择保留在本地，直到首次实际发送。 */
 final class NativeAgentConfigMenu extends LinearLayout {
+    private final NativeDomainPresentation chrome;
     interface Actions {
         void change(JSONObject settings, Consumer<Exception> done);
         default void resetDraft(String id, Consumer<Exception> done) { done.accept(new IllegalStateException("Local draft reset is not available")); }
@@ -56,9 +57,11 @@ final class NativeAgentConfigMenu extends LinearLayout {
         }
     }
 
-    NativeAgentConfigMenu(NativeUi ui, NativePopover popover, String backend, NativeAgentConfig.Partition partition,
+    NativeAgentConfigMenu(NativeUi parent, NativePopover popover, String backend, NativeAgentConfig.Partition partition,
             JSONObject state, boolean enabled, Actions actions, Consumer<Exception> failed) {
-        super(ui.context);
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui;
         this.ui = ui; this.popover = popover; this.backend = backend; this.partition = partition;
         this.actions = actions; this.failed = failed;
         setOrientation(VERTICAL);
@@ -184,9 +187,9 @@ final class NativeAgentConfigMenu extends LinearLayout {
     }
 
     private void heading(String title) {
-        TextView heading = ui.text(title, 11, ui.muted);
-        ui.typography(heading, 11, ui.muted, 700);
-        heading.setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(6));
+        TextView heading = NativeDomainPresentation.find(ui).label(title, "text.label");
+
+        heading.setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(6)); NativeDomainPresentation.find(ui).padding(heading, 10, 6);
         addView(heading);
     }
 
@@ -200,39 +203,39 @@ final class NativeAgentConfigMenu extends LinearLayout {
         keptModels.clear(); keptHeadings.clear();
         JSONArray options = options();
         if (partition == NativeAgentConfig.Partition.PERMISSION) {
-            LinearLayout heading = ui.row(); heading.setPadding(ui.dp(9), ui.dp(9), ui.dp(9), ui.dp(9));
-            TextView title = ui.text(ui.t("Permissions"), 12, ui.text);
-            ui.preciseText(title, true); ui.typography(title, 12, ui.text, 700); ui.normalFallbackLineSpacing(title);
+            LinearLayout heading = ui.row(); heading.setPadding(ui.dp(9), ui.dp(9), ui.dp(9), ui.dp(9)); NativeDomainPresentation.find(ui).padding(heading, 9, 9);
+            TextView title = NativeDomainPresentation.find(ui).label(ui.t("Permissions"), "text.heading.sm");
+            ui.preciseText(title, true);
             heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView agent = ui.text(NativeAgentPresentation.name(backend), 10, ui.subtle);
-            ui.normalFallbackLineSpacing(agent); ui.preciseText(agent, true); heading.addView(agent);
+            TextView agent = NativeDomainPresentation.find(ui).label(NativeAgentPresentation.name(backend), "text.secondary");
+             ui.preciseText(agent, true); heading.addView(agent);
             addView(heading);
         }
         if (partition == NativeAgentConfig.Partition.MODEL) {
             // 状态留在模型目录外；模型与思考后台保存不插入或预留 Saving… 空行。
             if (status == null) {
-                status = ui.text("", 12, ui.muted); status.setSingleLine(true);
+                status = NativeDomainPresentation.find(ui).label("", "text.secondary"); status.setSingleLine(true);
                 status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-                addView(status, new LinearLayout.LayoutParams(-1, ui.dp(20)));
+                status.setMinimumHeight(ui.dp(20)); addView(status, new LinearLayout.LayoutParams(-1, -2));
             }
             status.setText(ui.t(loading ? "Loading agent settings…" : ""));
             status.setVisibility(status.getText().length() == 0 ? View.GONE : View.VISIBLE);
         } else {
-            if (loading) addView(ui.text(ui.t("Loading agent settings…"), 12, ui.muted));
-            if ((busy || saving) && !"deepseek-harness".equals(backend)) addView(ui.text(ui.t("Saving…"), 12, ui.muted));
+            if (loading) addView(NativeDomainPresentation.find(ui).label(ui.t("Loading agent settings…"), "text.secondary"));
+            if ((busy || saving) && !"deepseek-harness".equals(backend)) addView(NativeDomainPresentation.find(ui).label(ui.t("Saving…"), "text.secondary"));
         }
         if (!error.isEmpty()) {
-            addView(ui.text(ui.t("Could not load agent settings") + " · " + error, 12, ui.error));
+            addView(NativeDomainPresentation.find(ui).error(ui.t("Could not load agent settings") + " · " + error));
             row(ui.t("Retry"), "", false, actions::retry);
         }
-        if (!operationError.isEmpty()) addView(ui.text(operationError, 12, ui.error));
+        if (!operationError.isEmpty()) addView(NativeDomainPresentation.find(ui).error(operationError));
         if (state != null) {
-            if ("auth_required".equals(state.optString("status"))) addView(ui.text(ui.t("Agent authentication required"), 12, ui.muted));
+            if ("auth_required".equals(state.optString("status"))) addView(NativeDomainPresentation.find(ui).label(ui.t("Agent authentication required"), "text.secondary"));
             // 准备／执行失败由原操作反馈，不能当成模型或权限目录的错误重复展示。
         }
         if (options.length() == 0) {
             if (!externalModelChoices && partition != NativeAgentConfig.Partition.PERMISSION) heading(NativeAgentConfig.defaultLabel(ui, backend));
-            if (!loading) addView(ui.text(ui.t("Configuration not discovered yet"), 12, ui.muted));
+            if (!loading) addView(NativeDomainPresentation.find(ui).label(ui.t("Configuration not discovered yet"), "text.secondary"));
         } else {
             for (int i = 0; i < options.length(); i++) {
                 JSONObject option = options.optJSONObject(i);
@@ -303,13 +306,13 @@ final class NativeAgentConfigMenu extends LinearLayout {
             LinearLayout existing = modelRows.get(key);
             if (existing == null) {
                 existing = NativePopover.modelOptionRow(ui, name, detail, false, true, click);
-                modelRows.put(key, existing);
+                LinearLayout item = existing; chrome.paint(item, next -> { WebPalette palette = new WebPalette(next.dark); item.setBackground(ui.states(item.isSelected() ? palette.selected : 0, chrome.corner(next, 7), 0, palette.selected, 0)); }); modelRows.put(key, existing);
             }
             // ID/value 保持行身份；选中图标预留宽度，焦点与触摸目标不卸载。
             ((TextView) existing.getChildAt(0)).setText(name);
             existing.getChildAt(1).setVisibility(active ? View.VISIBLE : View.INVISIBLE);
             existing.setSelected(active);
-            existing.setBackground(ui.states(active ? ui.selected : 0, 7, 0, ui.selected, 0));
+            existing.setBackground(ui.states(active ? ui.selected : 0, chrome.corner(chrome.snapshot(), 7), 0, ui.selected, 0));
             existing.setOnClickListener(view -> { if (view.isEnabled() && currentDirectory()) click.run(); });
             keptModels.add(key); row = existing;
         } else row = partition == NativeAgentConfig.Partition.PERMISSION ? popover.permissionOptionRow(name, description, active, click)
@@ -340,7 +343,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
 
     private void choices(LinearLayout target, JSONObject option, boolean model, boolean generic) {
         String type = option.optString("type");
-        if (generic && !option.optString("description").isEmpty()) target.addView(ui.text(option.optString("description"), 11, ui.muted));
+        if (generic && !option.optString("description").isEmpty()) target.addView(NativeDomainPresentation.find(ui).label(option.optString("description"), "text.secondary"));
         if (!type.equals("select") && !type.equals("boolean")) return;
         if ("select".equals(type) && option.opt("current_value") instanceof String
                 && NativeAgentConfig.choiceIndex(option, option.opt("current_value")) < 0)
@@ -358,8 +361,8 @@ final class NativeAgentConfigMenu extends LinearLayout {
                 if (!group.equals(previousGroup) && !group.isEmpty()) {
                     String key = option.optString("id") + "\u0000" + group;
                     TextView heading = model ? modelHeadings.get(key) : null;
-                    if (heading == null) heading = ui.text(group, 11, ui.muted);
-                    heading.setPadding(ui.dp(model ? 10 : 8), ui.dp(10), ui.dp(8), ui.dp(6));
+                    if (heading == null) heading = NativeDomainPresentation.find(ui).label(group, "text.label");
+                    heading.setPadding(ui.dp(model ? 10 : 8), ui.dp(10), ui.dp(8), ui.dp(6)); NativeDomainPresentation.find(ui).padding(heading, 10, 6);
                     if (model) { modelHeadings.put(key, heading); keptHeadings.add(key); placeModelView(target, heading); }
                     else target.addView(heading);
                 }

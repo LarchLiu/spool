@@ -16,32 +16,34 @@ final class NativeDisclosureRow extends FrameLayout {
     private static final java.util.regex.Pattern CHANGE_STATS = java.util.regex.Pattern.compile("(?:^|\\s)(\\+\\d+)\\s+(-\\d+)$");
     final TextView label;
     private final NativeUi ui;
+    private final NativeNavigationPresentation chrome;
     private final ImageView icon, caret;
     private TextView stats;
     private String symbol;
     private final boolean work, group;
     private final java.util.function.LongSupplier now;
-    private final int horizontal, vertical, gap, iconSize;
+    private final int horizontal, gap, iconSize;
+    private int vertical;
     private boolean expanded;
     private boolean disclosureEnabled = true;
     private boolean expandedInitialized;
     private boolean verticalChevron;
     private CharSequence boundTitle;
     private int outcomeColor;
+    private boolean outcomeFailed = true;
     private TaskPreview taskPreview;
 
     private final class TaskPreview implements Runnable {
-        final TextView summary = secondaryLabel();
-        final TextView metadata = secondaryLabel();
-        final TextView badge = secondaryLabel();
+        final TextView summary = secondaryLabel("text.secondary");
+        final TextView metadata = secondaryLabel("text.meta");
+        final TextView badge = secondaryLabel("text.meta");
         NativeActivityModel.Activity activity;
         NativeActivityModel.TaskFacts facts;
 
         TaskPreview() { metadata.setFontFeatureSettings("tnum"); }
 
-        private TextView secondaryLabel() {
-            TextView text = ui.text("", 11, ui.subtle);
-            ui.lineHeight(text, 1.5f);
+        private TextView secondaryLabel(String role) {
+            TextView text = ui.text("", 11, ui.subtle); chrome.text(text, role);
             text.setSingleLine(true);
             text.setEllipsize(TextUtils.TruncateAt.END);
             text.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -98,7 +100,7 @@ final class NativeDisclosureRow extends FrameLayout {
     NativeDisclosureRow(NativeUi ui, CharSequence title, String symbol, String statistics,
             boolean work, boolean group, boolean expanded, Runnable toggle, java.util.function.LongSupplier now) {
         super(ui.context);
-        this.ui = ui;
+        this.ui = ui; chrome = new NativeNavigationPresentation(ui);
         this.now = now;
         this.work = work;
         this.group = group;
@@ -111,9 +113,10 @@ final class NativeDisclosureRow extends FrameLayout {
         icon = ui.decorativeIcon(work ? expanded ? "chevron-down" : "chevron-right" : symbol, size);
         addView(icon);
         label = ui.text("", work || group ? 13 : 12, ui.muted);
+        chrome.text(label, "text.secondary");
+        chrome.paint(label, next -> NativeCodePresentation.inlineText(label, next));
         label.setText(title);
         boundTitle = title;
-        ui.lineHeight(label, work ? 1.2f : 1.5f);
         if (!work) {
             label.setSingleLine(true);
             label.setEllipsize(TextUtils.TruncateAt.END);
@@ -150,6 +153,14 @@ final class NativeDisclosureRow extends FrameLayout {
             }
         });
         setExpanded(expanded);
+        chrome.paint(this, next -> {
+            vertical = chrome.spacing(next, work ? 2 : group ? 4 : 3);
+            updateBackground(); updateCaret(); requestLayout();
+        });
+        chrome.paint(icon, next -> icon.setImageTintList(android.content.res.ColorStateList.valueOf(
+                NativeDomainPresentation.color(next, work ? "text" : "muted"))));
+        if (caret != null) chrome.paint(caret, next -> caret.setImageTintList(android.content.res.ColorStateList.valueOf(
+                NativeDomainPresentation.color(next, "muted"))));
     }
 
     @Override public boolean performClick() {
@@ -162,7 +173,7 @@ final class NativeDisclosureRow extends FrameLayout {
         disclosureEnabled = value;
         setClickable(value); setFocusable(value);
         if (caret != null) caret.setVisibility(value ? VISIBLE : GONE);
-        setBackground(value ? ui.states(0, work || group ? 6 : 5, 0, ui.hover, 0) : null);
+        updateBackground();
         requestLayout();
     }
 
@@ -186,7 +197,7 @@ final class NativeDisclosureRow extends FrameLayout {
     private void bind(CharSequence title, String symbol, String statistics, boolean preservePlainFallback, int nextOutcomeColor) {
         boolean changed = false;
         boolean colorChanged = outcomeColor != nextOutcomeColor;
-        outcomeColor = nextOutcomeColor;
+        outcomeColor = nextOutcomeColor; outcomeFailed = nextOutcomeColor == ui.error;
         NativeTextView text = (NativeTextView) label;
         boolean modeChanged = text.preservePlainFallback != preservePlainFallback;
         text.preservePlainFallback = preservePlainFallback;
@@ -214,7 +225,7 @@ final class NativeDisclosureRow extends FrameLayout {
     }
 
     private TextView createStats(String statistics) {
-        TextView view = ui.text("", 11, ui.subtle);
+        TextView view = ui.text("", 11, ui.subtle); chrome.text(view, "text.meta");
         view.setText(statisticsText(statistics));
         view.setSingleLine(true);
         view.setFontFeatureSettings("tnum");
@@ -229,11 +240,23 @@ final class NativeDisclosureRow extends FrameLayout {
         // Tool rows put the unsuccessful outcome before optional change counts.
         int outcomeEnd = changes ? match.start() : statistics.length();
         while (outcomeEnd > 0 && Character.isWhitespace(statistics.charAt(outcomeEnd - 1))) outcomeEnd--;
-        if (outcomeEnd > 0) text.setSpan(new ForegroundColorSpan(outcomeColor), 0, outcomeEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (outcomeEnd > 0) text.setSpan(new ForegroundColorSpan(outcomeColor) {
+            @Override public void updateDrawState(android.text.TextPaint paint) {
+                paint.setColor(NativeDomainPresentation.color(NativeCodePresentation.snapshot(ui), outcomeFailed ? "error" : "muted"));
+            }
+        }, 0, outcomeEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         if (changes) {
             NativeDiffPalette palette = new NativeDiffPalette(ui.dark);
-            text.setSpan(new ForegroundColorSpan(palette.added), match.start(1), match.end(1), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            text.setSpan(new ForegroundColorSpan(palette.deleted), match.start(2), match.end(2), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new ForegroundColorSpan(palette.added) {
+                @Override public void updateDrawState(android.text.TextPaint paint) {
+                    paint.setColor(new NativeDiffPalette(NativeCodePresentation.snapshot(ui).dark).added);
+                }
+            }, match.start(1), match.end(1), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new ForegroundColorSpan(palette.deleted) {
+                @Override public void updateDrawState(android.text.TextPaint paint) {
+                    paint.setColor(new NativeDiffPalette(NativeCodePresentation.snapshot(ui).dark).deleted);
+                }
+            }, match.start(2), match.end(2), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return text;
     }
@@ -251,9 +274,16 @@ final class NativeDisclosureRow extends FrameLayout {
         updateCaret();
     }
 
+    private void updateBackground() {
+        NativeAppearanceSnapshot next = NativeCodePresentation.snapshot(ui);
+        float radius = (work || group ? 6 : 5) * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style"));
+        setBackground(disclosureEnabled ? ui.states(0, radius, 0, new WebPalette(next.dark).hover, 0) : null);
+    }
+
     private void updateCaret() {
         if (caret != null) caret.setAlpha(expanded || isHovered() || isFocused() ? 1f : 0f);
-        label.setTextColor(isHovered() || isFocused() ? ui.text : ui.muted);
+        label.setTextColor(NativeDomainPresentation.color(NativeCodePresentation.snapshot(ui),
+                isHovered() || isFocused() ? "text" : "muted"));
     }
 
     @Override protected void drawableStateChanged() {

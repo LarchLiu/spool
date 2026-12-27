@@ -61,6 +61,10 @@ final class NativeTurn extends LinearLayout {
         children = new NativeKeyedViews(this);
         tick = () -> activity.setSummary(summary(ui, current, configOptions, answered, System.currentTimeMillis()));
         bind(presentation);
+        NativeLocalPresentation.onLocaleChange(ui, this, () -> {
+            if (activity != null && current != null)
+                activity.setSummary(summary(ui, current, configOptions, answered, System.currentTimeMillis()));
+        });
     }
 
     void configOptions(JSONArray value) {
@@ -241,7 +245,13 @@ final class NativeTurn extends LinearLayout {
         if (!metadata.isEmpty()) {
             int start = text.length();
             text.append(" \u00b7 ").append(String.join(" \u00b7 ", metadata));
-            text.setSpan(new ForegroundColorSpan(ui.subtle), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new ForegroundColorSpan(ui.chatColor("muted", ui.muted)) {
+                @Override public void updateDrawState(android.text.TextPaint paint) {
+                    NativeDomainPresentation owner = NativeDomainPresentation.find(ui);
+                    paint.setColor(owner == null ? ui.chatColor("muted", ui.muted)
+                            : NativeDomainPresentation.color(owner.snapshot(), "muted"));
+                }
+            }, start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return text;
     }

@@ -7,6 +7,7 @@ import android.widget.TextView;
 
 /** Voice-mode hint, live recording, or an unsent clip above the composer controls. */
 final class NativeVoiceBar extends LinearLayout {
+    private final NativeDomainPresentation chrome;
     final NativeUi.IconButton cancelButton;
     final NativeVoicePlayButton playButton;
     final TextView timerView;
@@ -19,15 +20,17 @@ final class NativeVoiceBar extends LinearLayout {
     private int maxDurationMs = NativeVoiceRecorder.MAX_DURATION_MS;
     private NativeVoiceRecorder.RecordedVoice preview;
 
-    NativeVoiceBar(NativeUi ui, Runnable onCancel, Runnable onPlay) {
-        super(ui.context);
+    NativeVoiceBar(NativeUi parent, Runnable onCancel, Runnable onPlay) {
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui;
         this.ui = ui;
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
-        setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4)); NativeDomainPresentation.find(ui).padding(this, 4, 4);
         setMinimumHeight(ui.dp(48));
 
-        hint = ui.text(ui.t("Hold to record"), 14, ui.muted);
+        hint = NativeDomainPresentation.find(ui).label(ui.t("Hold to record"), "text.input");
         hint.setGravity(Gravity.CENTER);
         addView(hint, new LinearLayout.LayoutParams(-1, -2));
 
@@ -42,12 +45,12 @@ final class NativeVoiceBar extends LinearLayout {
         addView(playButton, playParams);
 
         dot = new View(ui.context);
-        dot.setBackground(ui.shape(0xFFEF4444, 4, 0));
+        dot.setBackground(ui.shape(0xFFEF4444, 4, 0)); NativeDomainPresentation.find(ui).paint(dot, next -> dot.setBackground(ui.shape(0xFFEF4444, NativeDomainPresentation.find(ui).corner(next, 4), 0)));
         LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(ui.dp(8), ui.dp(8));
         dotParams.rightMargin = ui.dp(8);
         addView(dot, dotParams);
 
-        timerView = ui.text("", 12, ui.text);
+        timerView = NativeDomainPresentation.find(ui).label("", "text.meta");
         timerView.setSingleLine(true);
         timerView.setFontFeatureSettings("tnum");
         LinearLayout.LayoutParams timerParams = new LinearLayout.LayoutParams(-2, -2);

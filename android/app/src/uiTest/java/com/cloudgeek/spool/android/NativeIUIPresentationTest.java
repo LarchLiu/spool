@@ -193,11 +193,27 @@ public class NativeIUIPresentationTest {
         handle(tree, 0); NativeIUIInput input = views(renderer, NativeIUIInput.class).get(0);
         input.requestFocus(); input.setText("Local draft"); input.setSelection(2, 6); Editable editable = input.getText();
         android.view.inputmethod.InputConnection connection = input.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
-        assertNotNull(connection); connection.setComposingRegion(3, 5);
+        assertNotNull(connection); assertTrue(connection.setComposingRegion(3, 5));
+        assertEquals(3, android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editable));
+        assertEquals(5, android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(editable));
         Object composing = new Object(); editable.setSpan(composing, 3, 5, android.text.Spanned.SPAN_COMPOSING);
         Button button = (Button) text(renderer, "Apply"); button.performClick(); assertEquals(List.of("apply"), handlers);
         int progress = views(renderer, SeekBar.class).get(0).getProgress();
         for (String mode : MODES) for (String density : DENSITIES) { refresh(mode, density); frames(); }
+        // 字号相同的语言切换仍须更新 TextLocale/CJK 回退，不重建 guest 控件或重发事件。
+        for (String locale : new String[]{"zh-CN", "ja", "en"}) {
+            ui.refreshPresentation(false, locale);
+            appearance.refresh("light", new NativeTypographyPreferences.Snapshot("large", 0), preferences.snapshot(),
+                    NativeAppearanceSystem.Signals.defaults(), root.getResources().getConfiguration(),
+                    root.getResources().getDisplayMetrics(), 360, locale); frames();
+            assertEquals(java.util.Locale.forLanguageTag(locale), input.getTextLocale());
+            assertEquals(java.util.Locale.forLanguageTag(locale), button.getTextLocale());
+            assertSame(editable, input.getText()); assertEquals("Local draft", editable.toString());
+            assertEquals(2, input.getSelectionStart()); assertEquals(6, input.getSelectionEnd());
+            assertEquals(3, android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editable));
+            assertEquals(5, android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(editable));
+            assertEquals(1, calls.size());
+        }
         assertSame(input, views(renderer, NativeIUIInput.class).get(0)); assertSame(editable, input.getText());
         assertEquals("Local draft", editable.toString()); assertEquals(2, input.getSelectionStart()); assertEquals(6, input.getSelectionEnd());
         assertEquals(3, editable.getSpanStart(composing)); assertEquals(5, editable.getSpanEnd(composing)); assertTrue(input.hasFocus());
@@ -255,9 +271,11 @@ public class NativeIUIPresentationTest {
     private static final class TextCanvas extends Canvas {
         final List<Float> sizes = new ArrayList<>(), lefts = new ArrayList<>(), baselines = new ArrayList<>();
         final List<Typeface> faces = new ArrayList<>();
+        final List<java.util.Locale> locales = new ArrayList<>();
         TextCanvas(Bitmap bitmap) { super(bitmap); }
         @Override public void drawText(String value, float x, float y, Paint paint) {
-            sizes.add(paint.getTextSize()); faces.add(paint.getTypeface()); lefts.add(x - paint.measureText(value)); baselines.add(y);
+            sizes.add(paint.getTextSize()); faces.add(paint.getTypeface()); locales.add(paint.getTextLocale());
+            lefts.add(x - paint.measureText(value)); baselines.add(y);
             super.drawText(value, x, y, paint);
         }
     }
@@ -280,6 +298,19 @@ public class NativeIUIPresentationTest {
                     assertTrue(plot.getHeight() >= 180); last = canvas.sizes.get(0);
                 } finally { bitmap.recycle(); }
             }
+        }
+        for (String locale : new String[]{"zh-CN", "ja", "en"}) {
+            ui.refreshPresentation(false, locale);
+            appearance.refresh("light", new NativeTypographyPreferences.Snapshot("large", 0), preferences.snapshot(),
+                    NativeAppearanceSystem.Signals.defaults(), root.getResources().getConfiguration(),
+                    root.getResources().getDisplayMetrics(), 360, locale); frames();
+            View plot = views(charts.get(0), HorizontalScrollView.class).get(0).getChildAt(0);
+            Bitmap bitmap = Bitmap.createBitmap(plot.getWidth(), plot.getHeight(), Bitmap.Config.ARGB_8888);
+            try {
+                TextCanvas canvas = new TextCanvas(bitmap); plot.draw(canvas); assertEquals(7, canvas.locales.size());
+                for (java.util.Locale actual : canvas.locales) assertEquals(java.util.Locale.forLanguageTag(locale), actual);
+            } finally { bitmap.recycle(); }
+            assertEquals(charts, views(renderer, NativeIUICharts.class)); assertTrue(calls.isEmpty());
         }
         android.content.res.Configuration config = new android.content.res.Configuration(root.getResources().getConfiguration()); config.fontScale = 1.4f;
         root.getResources().updateConfiguration(config, root.getResources().getDisplayMetrics()); refresh("large", "compact"); frames();

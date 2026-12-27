@@ -19,11 +19,14 @@ class NativePanelAction extends NativeTextView {
         setSingleLine(true); setEllipsize(TextUtils.TruncateAt.END);
         setText(label); setContentDescription(label); setBackground(null);
         setOnClickListener(view -> click.run()); ui.focusOnPress(this); ui.buttonKeys(this);
+        NativeDomainPresentation.bindText(ui, this, "text.ui");
+        NativeDomainPresentation.bindPadding(ui, this, 4, 4);
     }
     @Override protected void onDraw(Canvas canvas) {
         if (!(tab && !underline) && (isPressed() || isHovered() || !tab && isSelected())) {
             background.setColor(isSelected() ? ui.selected : ui.hover);
-            canvas.drawRoundRect(0, 0, getWidth(), getHeight(), ui.dp(tab && underline ? 0 : 5), ui.dp(tab && underline ? 0 : 5), background);
+            float radius = NativeDomainPresentation.corner(ui, tab && underline ? 0 : 5);
+            canvas.drawRoundRect(0, 0, getWidth(), getHeight(), ui.dp(radius), ui.dp(radius), background);
         }
         if (tab && underline && isSelected()) {
             background.setColor(ui.primary); canvas.drawRect(0, getHeight() - ui.dp(2), getWidth(), getHeight(), background);

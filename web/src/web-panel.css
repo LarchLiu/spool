@@ -32,13 +32,17 @@
   flex: 1;
   min-width: 0;
   width: 0;
-  height: 32px;
+  height: auto;
   padding: 0 8px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--input);
   color: var(--text);
-  font-size: 12px;
+  font-family: var(--text-input-font-family);
+  font-size: var(--text-input-editor-font-size);
+  line-height: var(--text-input-line-height);
+  letter-spacing: var(--text-input-letter-spacing);
+  min-height: 32px;
 }
 .web-panel-address input:focus-visible {
   outline: 2px solid var(--focus-ring);

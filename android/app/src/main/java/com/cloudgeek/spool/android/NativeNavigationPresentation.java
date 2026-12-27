@@ -12,14 +12,15 @@ final class NativeNavigationPresentation {
     private final NativeUi ui;
     private final NativeChatPresentation chat;
     private final NativeDocumentPresentation document;
+    private final NativeDomainPresentation domain;
     private final WeakHashMap<TextView, Boolean> texts = new WeakHashMap<>();
     private final WeakHashMap<View, Boolean> paddings = new WeakHashMap<>();
 
     NativeNavigationPresentation(NativeUi ui) {
-        this.ui = ui; chat = ui.chatPresentation; document = ui.documentPresentation;
+        this.ui = ui; chat = ui.chatPresentation; document = ui.documentPresentation; domain = NativeDomainPresentation.find(ui);
     }
     NativeNavigationPresentation(NativeDocumentPresentation document) {
-        this.ui = document.ui; this.document = document; chat = null;
+        this.ui = document.ui; this.document = document; chat = null; domain = null;
     }
     /** 从原控件的真实单行度量保留目标，不给密度另设字号表或缩小原点击区域。 */
     void target(TextView view) {
@@ -29,7 +30,8 @@ final class NativeNavigationPresentation {
     }
     void text(TextView view, String role) {
         if (texts.put(view, Boolean.TRUE) != null) return;
-        if (document != null) {
+        if (domain != null) domain.text(view, role);
+        else if (document != null) {
             document.text(view, role, false);
             document.textColor(view, NativeTypography.resolve(role, "normal").colorName);
         } else if (chat != null) chat.text(view, role, false);
@@ -93,12 +95,16 @@ final class NativeNavigationPresentation {
         if (view.isAttachedToWindow()) listener.onViewAttachedToWindow(view);
     }
     void paint(View view, Consumer<NativeAppearanceSnapshot> painter) {
-        if (document != null) document.paint(view, painter);
+        if (domain != null) domain.paint(view, painter);
+        else if (document != null) document.paint(view, painter);
         else if (chat != null) chat.paint(view, painter);
         else painter.accept(NativeCodePresentation.defaults(ui));
     }
     int spacing(NativeAppearanceSnapshot next, float normal) {
         return ui.dp(normal * NativeTypography.densitySpacing(next.preferences.value("layout", "density")));
+    }
+    float corner(NativeAppearanceSnapshot next, float normal) {
+        return normal >= 50 ? normal : normal * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style"));
     }
     void padding(View view, float top, float bottom) {
         if (paddings.put(view, Boolean.TRUE) != null) return;

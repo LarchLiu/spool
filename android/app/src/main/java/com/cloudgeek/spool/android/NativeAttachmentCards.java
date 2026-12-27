@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 
 /** Web attachment flex layout: horizontal drafts; right-aligned, wrapping transcript rows. */
 final class NativeAttachmentCards extends ViewGroup {
+    private final NativeDomainPresentation chrome;
     static final class Item {
         final String id, name, mediaType, excerpt, imageKey;
         final Runnable preview;
@@ -28,11 +29,13 @@ final class NativeAttachmentCards extends ViewGroup {
     private final boolean wrap;
     private Map<String, Bound> bindings = new HashMap<>();
     float maximumFraction = 1;
-    NativeAttachmentCards(NativeUi ui, boolean wrap) {
-        super(ui.context);
+    NativeAttachmentCards(NativeUi parent, boolean wrap) {
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui;
         this.ui = ui;
-        this.wrap = wrap;
-        setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2));
+        this.wrap = wrap; chrome.paint(this, next -> { if (next.layoutChanged) requestLayout(); });
+        setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2)); NativeDomainPresentation.find(ui).padding(this, 2, 2);
         setContentDescription(ui.t("Attachments"));
     }
 
@@ -72,7 +75,7 @@ final class NativeAttachmentCards extends ViewGroup {
                     MeasureSpec.makeMeasureSpec(child.getLayoutParams().height, MeasureSpec.EXACTLY));
             if (wrap && rowWidth > 0 && rowWidth + ui.dp(9) + child.getMeasuredWidth() > available) {
                 width = Math.max(width, rowWidth);
-                height += rowHeight + ui.dp(9);
+                height += rowHeight + chrome.spacing(chrome.snapshot(), 9);
                 rowWidth = rowHeight = 0;
             }
             if (rowWidth > 0) rowWidth += ui.dp(9);
@@ -104,7 +107,7 @@ final class NativeAttachmentCards extends ViewGroup {
                 child.layout(x, y, x + child.getMeasuredWidth(), y + child.getMeasuredHeight());
                 x += child.getMeasuredWidth() + ui.dp(9);
             }
-            y += height + ui.dp(9);
+            y += height + chrome.spacing(chrome.snapshot(), 9);
             from = end;
         }
     }

@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 
 /** Independent refusal plus a confirm button with a selection-only menu. */
 final class NativeApprovalActions extends ViewGroup {
+    private final NativeDomainPresentation chrome;
     private final NativeUi ui;
     private final List<JSONObject> options = new ArrayList<>();
     private JSONObject selected;
@@ -25,8 +26,10 @@ final class NativeApprovalActions extends ViewGroup {
     private NativePopover menu;
     private boolean wrapped;
 
-    NativeApprovalActions(NativeUi ui, JSONObject request, TextView detail, Consumer<JSONObject> submit) {
-        super(ui.context); this.ui = ui; this.detail = detail;
+    NativeApprovalActions(NativeUi parent, JSONObject request, TextView detail, Consumer<JSONObject> submit) {
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui; this.ui = ui; this.detail = detail; chrome.text(detail, "text.secondary");
         unavailable = !request.optString("unavailable").isEmpty();
         JSONArray decisions = request.optJSONArray("decisions");
         if (decisions == null || decisions.length() == 0) {
@@ -37,11 +40,11 @@ final class NativeApprovalActions extends ViewGroup {
         if (refusal == null) for (int i = 0; i < decisions.length(); i++) { JSONObject value = decisions.optJSONObject(i); if (value != null && (value.optString("kind").equals("deny") || value.optString("kind").equals("cancel"))) { refusal = value; break; } }
         for (int i = 0; i < decisions.length(); i++) { JSONObject value = decisions.optJSONObject(i); if (value != null && value != refusal) options.add(value); }
         JSONObject refusalChoice = refusal;
-        deny = refusal == null ? null : ui.button(ui.t(refusal.optString("label")), false, () -> submit.accept(refusalChoice));
+        deny = refusal == null ? null : NativeDomainPresentation.find(ui).button(ui.t(refusal.optString("label")), false, () -> submit.accept(refusalChoice));
         if (deny != null) {
             int fill = androidx.core.graphics.ColorUtils.blendARGB(ui.soft, ui.text, .20f);
             deny.setBackground(ui.states(fill, 9, ui.borderStrong, androidx.core.graphics.ColorUtils.blendARGB(ui.soft, ui.text, .24f), fill));
-            size(deny); addView(deny);
+            chrome.paint(deny, next -> { WebPalette palette = new WebPalette(next.dark); int base = androidx.core.graphics.ColorUtils.blendARGB(palette.soft, palette.text, .20f); deny.setBackground(ui.states(base, chrome.corner(next, 9), NativeDomainPresentation.color(next, "border"), androidx.core.graphics.ColorUtils.blendARGB(palette.soft, palette.text, .24f), base)); }); size(deny); addView(deny);
         }
         if (request.optBoolean("default_to_no")) {
             for (JSONObject option : options) if (!contentRequired(option)) { selected = option; break; }
@@ -50,18 +53,18 @@ final class NativeApprovalActions extends ViewGroup {
             for (JSONObject option : options) if (contentRequired(option)) { selected = option; break; }
             for (JSONObject option : options) if (option.optString("id").equals("allow")) { selected = option; break; }
         }
-        confirm = selected == null ? null : ui.button("", true, () -> { if (selected != null && isEnabled()) submit.accept(selected); });
-        dropdown = options.size() <= 1 ? null : ui.button("", true, this::open);
+        confirm = selected == null ? null : NativeDomainPresentation.find(ui).button("", true, () -> { if (selected != null && isEnabled()) submit.accept(selected); });
+        dropdown = options.size() <= 1 ? null : NativeDomainPresentation.find(ui).button("", true, this::open);
         if (confirm == null) main = null;
         else if (dropdown == null) { main = confirm; size(confirm); addView(main); }
         else {
             LinearLayout split = new LinearLayout(ui.context); split.setGravity(Gravity.CENTER_VERTICAL);
-            split.setOutlineProvider(new android.view.ViewOutlineProvider() { @Override public void getOutline(View view, Outline outline) { outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), ui.dp(9)); } });
+            split.setOutlineProvider(new android.view.ViewOutlineProvider() { @Override public void getOutline(View view, Outline outline) { outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), ui.dp(chrome.corner(chrome.snapshot(), 9))); } });
             split.setClipToOutline(true);
             size(confirm); size(dropdown);
-            confirm.setBackground(splitBackground(false));
-            dropdown.setBackground(splitBackground(true));
-            ui.setButtonIcon(dropdown, "chevron-down"); dropdown.setPadding(ui.dp(10), ui.dp(9), ui.dp(10), ui.dp(9));
+            confirm.setBackground(splitBackground(false)); chrome.paint(confirm, next -> confirm.setBackground(splitBackground(false)));
+            dropdown.setBackground(splitBackground(true)); chrome.paint(dropdown, next -> { dropdown.setBackground(splitBackground(true)); split.invalidateOutline(); });
+            ui.setButtonIcon(dropdown, "chevron-down"); dropdown.setPadding(ui.dp(10), ui.dp(9), ui.dp(10), ui.dp(9)); NativeDomainPresentation.find(ui).padding(dropdown, 9, 9);
             dropdown.setContentDescription(ui.t("Choose an approval option"));
             split.addView(confirm, new LinearLayout.LayoutParams(-2, -2));
             View divider = new View(ui.context); divider.setBackgroundColor(0x40ffffff); split.addView(divider, new LinearLayout.LayoutParams(ui.dp(1), ui.dp(34)));
@@ -75,13 +78,14 @@ final class NativeApprovalActions extends ViewGroup {
         catch (org.json.JSONException invalid) { throw new IllegalArgumentException(invalid); }
     }
     static boolean contentRequired(JSONObject choice) { return choice.optString("kind").equals("approve") || choice.optString("kind").equals("submit"); }
-    private void size(Button button) { button.setPadding(ui.dp(17), ui.dp(9), ui.dp(17), ui.dp(9)); button.setMinimumHeight(ui.dp(34)); }
+    private void size(Button button) { button.setPadding(ui.dp(17), ui.dp(9), ui.dp(17), ui.dp(9)); NativeDomainPresentation.find(ui).padding(button, 9, 9); button.setMinimumHeight(ui.dp(34)); }
     private android.graphics.drawable.Drawable splitBackground(boolean end) {
         android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-        float radius = ui.dp(9);
+        float radius = ui.dp(chrome.corner(chrome.snapshot(), 9));
+        WebPalette palette = new WebPalette(chrome.snapshot().dark);
         float[] corners = end ? new float[] {0,0,radius,radius,radius,radius,0,0} : new float[] {radius,radius,0,0,0,0,radius,radius};
         for (int i=0; i<4; i++) {
-            android.graphics.drawable.GradientDrawable shape = ui.shape(i==1 || i==2 ? ui.primaryHover : ui.primary, 0, 0);
+            android.graphics.drawable.GradientDrawable shape = ui.shape(i==1 || i==2 ? palette.primaryHover : palette.primary, 0, 0);
             shape.setCornerRadii(corners);
             states.addState(i==0 ? new int[] {-android.R.attr.state_enabled} : i==1 ? new int[] {android.R.attr.state_pressed} : i==2 ? new int[] {android.R.attr.state_hovered} : new int[0], shape);
         }
@@ -122,7 +126,7 @@ final class NativeApprovalActions extends ViewGroup {
         int dw = deny == null ? 0 : deny.getMeasuredWidth(), mw = main == null ? 0 : main.getMeasuredWidth();
         wrapped = deny != null && main != null && dw + mw + gap > width;
         int dh = deny == null ? 0 : deny.getMeasuredHeight(), mh = main == null ? 0 : main.getMeasuredHeight();
-        setMeasuredDimension(width, wrapped ? dh + gap + mh : Math.max(dh, mh));
+        setMeasuredDimension(width, wrapped ? dh + chrome.spacing(chrome.snapshot(), 12) + mh : Math.max(dh, mh));
     }
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
         int width = r-l, height = b-t, gap = ui.dp(12), mw = main == null ? 0 : main.getMeasuredWidth();

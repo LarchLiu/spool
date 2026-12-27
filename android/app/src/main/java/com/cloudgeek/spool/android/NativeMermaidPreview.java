@@ -1,7 +1,6 @@
 package com.cloudgeek.spool.android;
 
 import android.app.Dialog;
-import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
@@ -18,12 +17,16 @@ final class NativeMermaidPreview extends Dialog {
     final ScrollView fallback;
     final NativeUi.IconButton zoomOut, fit, zoomIn, close;
     private final NativeUi ui;
+    private final NativeUi sourceUi;
+    final NativeDomainPresentation presentation;
     private NativeSyntax.Binding syntax;
     private String current;
 
-    NativeMermaidPreview(NativeUi ui) {
-        super(ui.context); this.ui = ui;
+    NativeMermaidPreview(NativeUi parent) {
+        super(parent.context); sourceUi = parent;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        presentation = new NativeDomainPresentation(parent, getWindow().getDecorView());
+        NativeUi ui = presentation.ui; this.ui = ui;
         NativeSurface content = new NativeSurface(ui, ui.input, ui.borderStrong, 14, 0, 0, 0, 0) {
             @Override protected void onMeasure(int width, int height) {
                 int desired = Math.round(ui.context.getResources().getDisplayMetrics().heightPixels * .92f);
@@ -34,24 +37,28 @@ final class NativeMermaidPreview extends Dialog {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
         content.setContentDescription(ui.t("Enlarge diagram"));
-        LinearLayout toolbar = ui.row(); toolbar.setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9));
-        toolbar.addView(ui.text("Mermaid", 12, ui.text), new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout toolbar = ui.row(); toolbar.setPadding(ui.dp(12), 0, ui.dp(12), 0); presentation.padding(toolbar, 9, 9);
+        toolbar.addView(presentation.label("Mermaid", "text.ui"), new LinearLayout.LayoutParams(0, -2, 1));
         FrameLayout viewport = new FrameLayout(ui.context);
-        source = ui.text("", 12, ui.text); source.setTypeface(Typeface.MONOSPACE);
-        source.setTextIsSelectable(true); source.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(16));
+        source = presentation.label("", "text.code");
+        NativeCodePresentation.bind(ui, source, next -> {
+            NativeCodePresentation.text(ui, source, next); source.setTextColor(new WebPalette(NativeCodePresentation.dark(next)).text);
+        });
+        source.setTextIsSelectable(true); source.setPadding(ui.dp(16), 0, ui.dp(16), 0); presentation.padding(source, 12, 16);
         HorizontalScrollView horizontal = new HorizontalScrollView(ui.context);
         horizontal.addView(source, new FrameLayout.LayoutParams(-2, -2));
         fallback = new ScrollView(ui.context); fallback.addView(horizontal); fallback.setVisibility(View.GONE);
-        status = ui.text(ui.t("Rendering diagram…"), 13, ui.muted); status.setGravity(Gravity.CENTER);
+        status = presentation.secondary(ui.t("Rendering diagram…")); status.setGravity(Gravity.CENTER);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        diagram = new NativeMermaid(ui, true, (state, height) -> display(state));
+        // Keep the original vector cache/compiler owner; appearance changes only repaint the host chrome.
+        diagram = new NativeMermaid(parent, true, (state, height) -> display(state));
         viewport.addView(diagram, new FrameLayout.LayoutParams(-1, -1));
         viewport.addView(fallback, new FrameLayout.LayoutParams(-1, -1));
         viewport.addView(status, new FrameLayout.LayoutParams(-1, -1));
-        zoomOut = ui.icon("minus", 18, ui.t("Zoom out"), () -> diagram.zoom("out"));
-        fit = ui.icon("fit", 18, ui.t("Fit diagram"), () -> diagram.zoom("fit"));
-        zoomIn = ui.icon("plus", 18, ui.t("Zoom in"), () -> diagram.zoom("in"));
-        close = ui.icon("close", 20, ui.t("Close preview"), this::dismiss);
+        zoomOut = presentation.icon("minus", 18, ui.t("Zoom out"), () -> diagram.zoom("out"));
+        fit = presentation.icon("fit", 18, ui.t("Fit diagram"), () -> diagram.zoom("fit"));
+        zoomIn = presentation.icon("plus", 18, ui.t("Zoom in"), () -> diagram.zoom("in"));
+        close = presentation.icon("close", 20, ui.t("Close preview"), this::dismiss);
         for (NativeUi.IconButton button : new NativeUi.IconButton[] {zoomOut, fit, zoomIn, close}) {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32)); params.setMarginStart(ui.dp(7));
             toolbar.addView(button, params);
@@ -91,6 +98,6 @@ final class NativeMermaidPreview extends Dialog {
     }
 
     @Override public void show() {
-        ui.dismissMenus(); super.show(); NativeModalFrame.shown(this, close);
+        sourceUi.dismissMenus(); super.show(); NativeModalFrame.shown(this, close);
     }
 }

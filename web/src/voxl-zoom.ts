@@ -1,4 +1,5 @@
 import type { Translator } from "./i18n";
+import { subscribeTypographyMeasurements } from "./typography-layout";
 
 type Point = { x: number; y: number };
 const MIN_ZOOM = 1;
@@ -122,7 +123,7 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
     #spool-voxl-zoom .ib { color: var(--icon-title, #e0e0e0); }
     #spool-voxl-zoom .ib:disabled { opacity: .35; cursor: default; }
     #spool-voxl-zoom .ib[aria-pressed="true"] { background: var(--state-pressed, #ffffff29); }
-    #spool-voxl-zoom .zoom-level { min-width: 48px; width: auto; padding: 0 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
+    #spool-voxl-zoom .zoom-level { min-width: 48px; width: auto; min-height: 32px; height: auto; padding: 4px; font-family: var(--spool-zoom-font-family, inherit); font-size: var(--spool-zoom-font-size, inherit); line-height: var(--spool-zoom-line-height, normal); font-variant-numeric: tabular-nums; }
     #tools.touch #spool-voxl-zoom .zoom-level { min-width: 54px; }
     @media (any-pointer: coarse) {
       #spool-voxl-zoom .mouse-pan-mode { display: none; }
@@ -132,6 +133,31 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
     }
   `;
   doc.head.append(style);
+  // Only Spool's injected controls consume host typography; do not rewrite
+  // the viewer's document, remote pixels, or Voxl-owned controls.
+  const host = frameWindow.frameElement?.ownerDocument.defaultView;
+  const applyTypography = () => {
+    if (!host) return;
+    // Resolve rem in the host, not in the original viewer's independent root.
+    const measure = host.document.createElement("span");
+    measure.style.cssText =
+      "display:none;font:var(--text-meta-font-weight) var(--text-meta-font-size)/var(--text-meta-line-height) var(--text-meta-font-family)";
+    host.document.body.append(measure);
+    try {
+      const typography = host.getComputedStyle(measure);
+      for (const property of ["font-family", "font-size", "line-height"])
+        group.style.setProperty(
+          `--spool-zoom-${property}`,
+          typography.getPropertyValue(property),
+        );
+    } finally {
+      measure.remove();
+    }
+  };
+  applyTypography();
+  const stopTypography = host
+    ? subscribeTypographyMeasurements(applyTypography, host)
+    : () => {};
 
   function button(label: string, paths?: string[]) {
     const element = doc.createElement("button");
@@ -417,6 +443,7 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
     doc.removeEventListener("fullscreenchange", scheduleResize);
     surface.style.transform = previousTransform;
     surface.classList.remove("spool-pan", "spool-panning");
+    stopTypography();
     group.remove();
     style.remove();
   };

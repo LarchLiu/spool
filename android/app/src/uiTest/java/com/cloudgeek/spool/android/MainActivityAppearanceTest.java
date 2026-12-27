@@ -29,6 +29,12 @@ public class MainActivityAppearanceTest {
         ReflectionHelpers.callInstanceMethod(h.activity, "updatePreferences",
                 ReflectionHelpers.ClassParameter.from(String.class, theme), ReflectionHelpers.ClassParameter.from(String.class, language));
     }
+    private void composing(android.widget.EditText input, int start, int end) {
+        android.view.inputmethod.InputConnection connection = input.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+        assertNotNull(connection); assertTrue(connection.setComposingRegion(start, end));
+        assertEquals(start, android.view.inputmethod.BaseInputConnection.getComposingSpanStart(input.getText()));
+        assertEquals(end, android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(input.getText()));
+    }
     private String text(View view) {
         String value = view instanceof TextView ? ((TextView) view).getText().toString() : "";
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) value += "\n" + text(((ViewGroup) view).getChildAt(i));
@@ -62,11 +68,18 @@ public class MainActivityAppearanceTest {
             EventListener workspaceListener = MainActivityGoalTest.ShadowClient.workspaceListener, chatListener = MainActivityGoalTest.ShadowClient.chatListener;
             View root = h.get("root"), history = h.get("markwonHistory"), editor = h.composer();
             h.composer().input.setText("Keep this draft while changing appearance");
+            android.text.Editable editable = h.composer().input.getText();
+            h.composer().input.setSelection(5, 12);
+            composing(h.composer().input, 3, 15);
+            NativeIUIContext.Owner guest = h.<NativeUi>get("ui").intelligentUI;
             MainActivityGoalTest.ShadowClient.responder = call -> {
                 assertEquals("Appearance must not request or save server state", "/api/desktop", call.get(1));
                 return "{status:200,body:'{}'}";
             };
             h.call("openAppearance"); idle();
+            h.call("voicePlayer");
+            NativeVoiceRecorder recorder = new NativeVoiceRecorder(16000); h.set("voiceRecorder", recorder); h.set("voiceRecording", true);
+            Object media = h.get("voicePlayer");
             MainActivityGoalTest.ShadowClient.calls.clear();
             NativeSettings dialog = h.get("appearanceDialog");
             assertEquals("Current version: " + h.activity.getPackageManager().getPackageInfo(h.activity.getPackageName(), 0).versionName,
@@ -74,9 +87,15 @@ public class MainActivityAppearanceTest {
             assertFalse(text(dialog.content).contains("Choose your avatar"));
             dialog.content.appearance.themes.getChildAt(1).performClick();
             assertEquals("dark", h.<String>get("theme")); assertTrue(dialog.content.appearance.themes.getChildAt(1).isSelected());
-            assertNotSame(root, h.get("root")); assertNotSame(history, h.get("markwonHistory")); assertNotSame(editor, h.composer());
+            assertSame(root, h.get("root")); assertSame(history, h.get("markwonHistory")); assertSame(editor, h.composer());
             assertTrue(h.<NativeUi>get("ui").dark);
             assertEquals("Keep this draft while changing appearance", h.composer().input.getText().toString());
+            assertSame(editable, h.composer().input.getText());
+            assertEquals(5, h.composer().input.getSelectionStart()); assertEquals(12, h.composer().input.getSelectionEnd());
+            assertEquals(3, android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editable));
+            assertEquals(15, android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(editable));
+            assertSame(media, h.get("voicePlayer")); assertSame(recorder, h.get("voiceRecorder")); assertTrue(h.<Boolean>get("voiceRecording"));
+            assertSame(guest, h.<NativeUi>get("ui").intelligentUI);
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
             change(h, "dark", "ja");
             assertSame(dialog, h.get("appearanceDialog")); assertTrue(dialog.isShowing());
@@ -86,6 +105,10 @@ public class MainActivityAppearanceTest {
             assertEquals("ja", h.activity.getPreferences(android.app.Activity.MODE_PRIVATE).getString("language", ""));
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
             assertEquals("ja", h.<NativeUi>get("ui").locale);
+            NativeUi.ChoiceButton model = h.get("modelButton"), permission = h.get("permissionButton");
+            assertTrue(model.getContentDescription().toString().startsWith(NativeText.translate("Choose agent and model", "ja") + ": "));
+            assertTrue(permission.getContentDescription().toString().startsWith(NativeText.translate("Permissions", "ja") + ": "));
+            assertTrue(model.getContentDescription().toString().endsWith(model.label.getText().toString()));
             View applied = h.get("root");
             dialog.content.close.performClick();
             assertSame("Closing the dialog must not defer another appearance update", applied, h.get("root"));
@@ -96,6 +119,193 @@ public class MainActivityAppearanceTest {
             assertEquals(1, MainActivityGoalTest.ShadowClient.workspaceSubscriptions.size());
             assertEquals(1, MainActivityGoalTest.ShadowClient.chatSubscriptions.size());
             assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    private void assertThemeSelection(NativeAppearanceSection appearance, String theme, NativeUi ui) {
+        String[] values = {"light", "dark", "system"};
+        for (int i = 0; i < values.length; i++) {
+            ViewGroup option = (ViewGroup) appearance.themes.getChildAt(i);
+            boolean selected = theme.equals(values[i]);
+            assertEquals(selected, option.isSelected());
+            assertEquals(selected ? View.VISIBLE : View.GONE, option.getChildAt(2).getVisibility());
+            android.view.accessibility.AccessibilityNodeInfo info = option.createAccessibilityNodeInfo();
+            assertEquals(selected, info.isSelected());
+            android.graphics.drawable.GradientDrawable fill = (android.graphics.drawable.GradientDrawable) option.getBackground().getCurrent();
+            assertEquals(selected ? ui.soft : ui.input, fill.getColor().getDefaultColor());
+        }
+    }
+
+    @Test public void retainedThemeTilesUpdateCheckmarksBackgroundsAndAccessibilityImmediately() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            change(h, "system", "en");
+            h.call("openAppearance"); idle();
+            NativeSettings dialog = h.get("appearanceDialog");
+            NativeAppearanceSection appearance = dialog.content.appearance;
+            View dark = appearance.themes.getChildAt(1), system = appearance.themes.getChildAt(2);
+            assertThemeSelection(appearance, "system", h.get("ui"));
+            MainActivityGoalTest.ShadowClient.calls.clear();
+            for (String theme : new String[] {"dark", "light", "system", "dark"}) {
+                int index = theme.equals("light") ? 0 : theme.equals("dark") ? 1 : 2;
+                appearance.themes.getChildAt(index).performClick();
+                assertEquals(theme, h.<String>get("theme"));
+                assertThemeSelection(appearance, theme, h.get("ui"));
+                assertSame(dialog, h.get("appearanceDialog"));
+                assertSame(dark, appearance.themes.getChildAt(1)); assertSame(system, appearance.themes.getChildAt(2));
+            }
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    @Test public void completedSummaryAndFormattedToolHeadingsFollowLocaleWithoutRebindingBodies() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            change(h, "light", "en");
+            NativeUi ui = h.get("ui"); ViewGroup root = h.get("root");
+            org.json.JSONObject turn = new org.json.JSONObject("{status:'completed',started_at:1000,finished_at:6000,model:'Back'}");
+            NativeTurn response = new NativeTurn(ui, new org.json.JSONArray(), 0, 0, turn, false, link -> fail(link));
+            org.json.JSONObject command = new org.json.JSONObject("{role:'assistant',kind:'tool_use',name:'Back',text:'Back user command'}");
+            NativeToolDetail detail = new NativeToolDetail(ui, NativeActivityModel.display(ui, command, "codex"), link -> fail(link));
+            root.addView(response); root.addView(detail); layout(root); idle();
+            TextView summary = response.activity.summaryLabel;
+            TextView heading = textView(detail, "COMMAND · BACK"); assertNotNull(heading);
+            View body = detail.getChildAt(2);
+            TextView source = textView(body, "Back user command"); assertNotNull(source);
+            source.setText(source.getText(), TextView.BufferType.SPANNABLE);
+            android.text.Spannable buffer = (android.text.Spannable) source.getText(); android.text.Selection.setSelection(buffer, 1, 6);
+            MainActivityGoalTest.ShadowClient.calls.clear();
+            for (String locale : new String[] {"zh-CN", "ja", "en"}) {
+                change(h, "dark", locale); layout(root); idle();
+                assertSame(summary, response.activity.summaryLabel);
+                assertEquals(ui.t("Worked for {seconds}s", "seconds", 5) + " · Back", summary.getText().toString());
+                assertSame(heading, detail.getChildAt(0));
+                assertEquals((ui.t("Command") + " · Back").toUpperCase(java.util.Locale.ROOT), heading.getText().toString());
+                assertSame(body, detail.getChildAt(2)); assertSame(buffer, source.getText());
+                assertEquals("Back user command", source.getText().toString());
+                assertEquals(1, android.text.Selection.getSelectionStart(buffer)); assertEquals(6, android.text.Selection.getSelectionEnd(buffer));
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+            }
+            root.removeView(response); root.removeView(detail);
+        }
+    }
+
+    @Test public void retainedTaskHeadingsAndStepOutcomesKeepTheirLocaleAndStatusColors() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            change(h, "light", "en");
+            NativeUi ui = h.get("ui"); ViewGroup root = h.get("root");
+            NativeActivityModel.Activity task = new NativeActivityModel.Activity(); task.kind = "task";
+            task.use = new org.json.JSONObject("{tool:{status:'running',task:{prompt:'Back prompt',summary:'Back summary',agent_type:'Back',background:true,tool_uses:2,tokens:120,steps:["
+                    + "{kind:'shell',name:'Back',text:'Back command',status:'failed'},"
+                    + "{kind:'shell',name:'Back',status:'declined'},{kind:'shell',name:'Back',status:'running'}]}}}");
+            NativeToolDetail detail = new NativeToolDetail(ui, task, link -> fail(link));
+            root.addView(detail); layout(root); idle();
+            TextView prompt = textView(detail, "PROMPT"), recent = textView(detail, "RECENT STEPS"), latest = textView(detail, "LATEST UPDATE");
+            TextView failed = textView(detail, "Failed"), declined = textView(detail, "Declined"), running = textView(detail, "Running");
+            assertNotNull(prompt); assertNotNull(recent); assertNotNull(latest); assertNotNull(failed); assertNotNull(declined); assertNotNull(running);
+            View promptBody = detail.getChildAt(2);
+            TextView facts = textView(detail, NativeActivityModel.taskFacts(ui, task, true).label(ui, 0)); assertNotNull(facts);
+            MainActivityGoalTest.ShadowClient.calls.clear();
+            for (String locale : new String[] {"en", "zh-CN", "ja", "en"}) {
+                change(h, locale.equals("en") ? "light" : "dark", locale); layout(root); idle();
+                assertSame(prompt, textView(detail, ui.t("Prompt").toUpperCase(java.util.Locale.ROOT)));
+                assertSame(recent, textView(detail, ui.t("Recent steps").toUpperCase(java.util.Locale.ROOT)));
+                assertSame(latest, textView(detail, ui.t("Latest update").toUpperCase(java.util.Locale.ROOT)));
+                assertSame(failed, textView(detail, ui.t("Failed"))); assertEquals(ui.error, failed.getCurrentTextColor());
+                assertSame(declined, textView(detail, ui.t("Declined"))); assertEquals(ui.error, declined.getCurrentTextColor());
+                assertSame(running, textView(detail, ui.t("Running"))); assertEquals(ui.muted, running.getCurrentTextColor());
+                assertSame(promptBody, detail.getChildAt(2));
+                assertSame(facts, textView(detail, NativeActivityModel.taskFacts(ui, task, true).label(ui, 0)));
+                assertNotNull(textView(detail, "Back prompt"));
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+            }
+            root.removeView(detail);
+        }
+    }
+
+    private TextView textView(View root, String expected) {
+        if (root instanceof TextView && expected.contentEquals(((TextView) root).getText())) return (TextView) root;
+        if (root instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
+            TextView result = textView(((ViewGroup) root).getChildAt(i), expected); if (result != null) return result;
+        }
+        return null;
+    }
+
+    @Test public void approvalRawDetailKeepsSelectionAndUsesIndependentCodeSizeAndTheme() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            String source = "{\"path\":\"a.txt\"}";
+            org.json.JSONObject approval = new org.json.JSONObject().put("id", "appearance-approval")
+                    .put("kind", "approval").put("title", "Approval required").put("detail", source);
+            View card = ReflectionHelpers.callInstanceMethod(h.activity, "approvalCard",
+                    ReflectionHelpers.ClassParameter.from(String.class, h.<String>get("chatID")),
+                    ReflectionHelpers.ClassParameter.from(String.class, ""), ReflectionHelpers.ClassParameter.from(org.json.JSONObject.class, approval));
+            h.<ViewGroup>get("root").addView(card); layout(h.get("root")); idle();
+            TextView detail = textView(card, source); assertNotNull(detail);
+            android.text.Spannable buffer = (android.text.Spannable) detail.getText(); android.text.Selection.setSelection(buffer, 1, 8);
+            MainActivityGoalTest.ShadowClient.calls.clear();
+            change(h, "dark", "ja");
+            NativeAppearancePreferences preferences = h.get("appearancePreferences");
+            preferences.update("code", new org.json.JSONObject("{\"code_size\":\"larger\",\"code_theme\":\"light\"}"));
+            assertSame(detail, textView(card, source)); assertSame(buffer, detail.getText());
+            assertEquals(1, android.text.Selection.getSelectionStart(buffer)); assertEquals(8, android.text.Selection.getSelectionEnd(buffer));
+            assertEquals(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14,
+                    detail.getResources().getDisplayMetrics()), detail.getTextSize(), .01f);
+            assertEquals(new NativeSourcePalette(false).foreground, detail.getCurrentTextColor());
+            long revision = h.<NativeTypographyRuntime>get("typographyRuntime").revision();
+            preferences.update("code", new org.json.JSONObject("{\"code_theme\":\"dark\"}"));
+            assertEquals(revision, h.<NativeTypographyRuntime>get("typographyRuntime").revision());
+            assertEquals(new NativeSourcePalette(true).foreground, detail.getCurrentTextColor());
+            assertSame(buffer, detail.getText()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            int horizontal = card.getPaddingLeft(), vertical = card.getPaddingTop();
+            preferences.update("layout", new org.json.JSONObject("{\"density\":\"comfortable\",\"corner_style\":\"rounded\"}"));
+            assertEquals(horizontal, card.getPaddingLeft());
+            assertEquals(Math.round(vertical * 1.25f), card.getPaddingTop());
+            assertEquals(h.<NativeUi>get("ui").soft, ((android.graphics.drawable.GradientDrawable) card.getBackground()).getColor().getDefaultColor());
+            android.widget.ImageView icon = (android.widget.ImageView) ((ViewGroup) ((ViewGroup) card).getChildAt(0)).getChildAt(0);
+            assertEquals(h.<NativeUi>get("ui").primary, icon.getImageTintList().getDefaultColor());
+            assertEquals(h.<NativeUi>get("ui").error, h.<NativeUi>get("ui").chatPresentation.color("error"));
+            assertSame(buffer, detail.getText()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            h.<ViewGroup>get("root").removeView(card);
+        }
+    }
+
+    @Test public void workingIndicatorKeepsItsAnimatorForPaletteAndStopsForReducedMotion() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            NativeUi ui = h.get("ui"); ViewGroup root = h.get("root");
+            NativeChatStatus status = new NativeChatStatus(ui);
+            root.addView(status); layout(root); idle();
+            Object animator = ReflectionHelpers.getField(status, "beat"); assertNotNull(animator);
+            change(h, "dark", "ja");
+            assertSame(animator, ReflectionHelpers.getField(status, "beat"));
+            assertEquals(NativeText.translate("Working", "ja"), status.getContentDescription().toString());
+            h.<NativeAppearancePreferences>get("appearancePreferences").update("accessibility", new org.json.JSONObject("{\"motion\":\"reduce\"}"));
+            assertNull(ReflectionHelpers.getField(status, "beat")); assertSame(ui, h.get("ui"));
+            root.removeView(status);
+        }
+    }
+
+    @Test public void systemConfigurationKeepsTheMountedTreeAndEditableComposition() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            change(h, "system", "system");
+            View root = h.get("root"), history = h.get("markwonHistory");
+            NativeUi.Composer composer = h.composer();
+            composer.input.setText("Configuration must keep this composition"); composer.input.setSelection(7, 13);
+            android.text.Editable editable = composer.input.getText();
+            composing(composer.input, 2, 17);
+            h.call("openAppearance"); idle(); NativeSettings settings = h.get("appearanceDialog");
+            View content = settings.content;
+            android.content.res.Configuration config = new android.content.res.Configuration(h.activity.getResources().getConfiguration());
+            config.fontScale = 2; config.uiMode = (config.uiMode & ~android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                    | android.content.res.Configuration.UI_MODE_NIGHT_YES;
+            config.setLocale(java.util.Locale.JAPANESE);
+            h.activity.getResources().updateConfiguration(config, h.activity.getResources().getDisplayMetrics());
+            MainActivityGoalTest.ShadowClient.calls.clear();
+            h.activity.onConfigurationChanged(config); layout(root); idle();
+            assertSame(root, h.get("root")); assertSame(history, h.get("markwonHistory")); assertSame(composer, h.composer());
+            assertSame(settings, h.get("appearanceDialog")); assertSame(content, settings.content); assertTrue(settings.isShowing());
+            assertSame(editable, composer.input.getText()); assertEquals(7, composer.input.getSelectionStart()); assertEquals(13, composer.input.getSelectionEnd());
+            assertEquals(2, android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editable));
+            assertEquals(17, android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(editable));
+            assertTrue(h.<NativeUi>get("ui").dark); assertEquals("ja", h.<NativeUi>get("ui").locale);
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
         }
     }
 
@@ -114,7 +324,7 @@ public class MainActivityAppearanceTest {
             change(h, "dark", "zh-CN");
             assertEquals("dark", h.<String>get("theme")); assertEquals("zh-CN", h.<String>get("language"));
             assertTrue(dialog.content.appearance.language.isEnabled()); assertTrue(dialog.content.appearance.themes.getChildAt(1).isEnabled());
-            assertNotSame(root, h.get("root")); assertNull(h.get("client"));
+            assertSame(root, h.get("root")); assertNull(h.get("client"));
             assertTrue(h.<NativeUi>get("ui").dark); assertEquals("zh-CN", h.<NativeUi>get("ui").locale);
             assertEquals("zh-CN", h.activity.getPreferences(android.app.Activity.MODE_PRIVATE).getString("language", ""));
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
@@ -197,7 +407,7 @@ public class MainActivityAppearanceTest {
             assertSame(first.remote, first.footer.getChildAt(first.footer.getChildCount() - 3));
             snapshot(h.get("root"), "sidebar-remote-light.png");
             change(h, "dark", "ja");
-            assertNotSame(first, h.get("sidebar"));
+            assertSame(first, h.get("sidebar"));
             assertNotNull(h.<NativeSidebar>get("sidebar").remote);
             snapshot(h.get("root"), "sidebar-remote-dark.png");
             change(h, "light", "zh-CN");

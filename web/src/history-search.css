@@ -5,8 +5,11 @@
   gap: 8px;
   padding: 8px 16px;
   color: var(--muted);
-  font-size: 12px;
   border-bottom: 1px solid var(--border);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .native-history-notice [role="alert"] {
   color: var(--error);

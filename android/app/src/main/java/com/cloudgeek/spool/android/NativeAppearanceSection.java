@@ -8,10 +8,12 @@ import java.util.function.BiConsumer;
 final class NativeAppearanceSection extends LinearLayout {
     final LinearLayout themes;
     final NativeSelect language;
+    private String currentTheme, currentLanguage;
 
     NativeAppearanceSection(NativeUi ui, String theme, String selectedLanguage,
             BiConsumer<String, String> change) {
         super(ui.context);
+        currentTheme = theme; currentLanguage = selectedLanguage;
         setOrientation(VERTICAL);
         addView(legend(ui, ui.t("Theme")));
         addView(NativeDomainPresentation.gap(ui, 10));
@@ -25,7 +27,7 @@ final class NativeAppearanceSection extends LinearLayout {
             LayoutParams params = new LayoutParams(0, -1, 1);
             if (i > 0) params.setMarginStart(ui.dp(9));
             themes.addView(ui.themeOption(labels[i], icons[i], theme.equals(value),
-                    () -> change.accept(value, selectedLanguage)), params);
+                    () -> change.accept(value, currentLanguage)), params);
         }
         addView(themes);
         addView(NativeDomainPresentation.gap(ui, 22));
@@ -34,7 +36,7 @@ final class NativeAppearanceSection extends LinearLayout {
         language = new NativeSelect(ui, ui.t("Language"), selectedLanguage,
                 new String[] {"system", "zh-CN", "en", "ja"},
                 new String[] {ui.t("Follow system"), "简体中文", "English", "日本語"},
-                true, value -> change.accept(theme, value));
+                true, value -> change.accept(currentTheme, value));
         addView(language, new LayoutParams(-1, -2));
     }
 
@@ -44,6 +46,13 @@ final class NativeAppearanceSection extends LinearLayout {
             ui.typography(text, 12, ui.text, 500); ui.fixedLineHeight(text, 1.2f);
         }
         return text;
+    }
+
+    void bind(String theme, String selectedLanguage) {
+        currentTheme = theme; currentLanguage = selectedLanguage;
+        String[] values = {"light", "dark", "system"};
+        for (int i = 0; i < values.length; i++) themes.getChildAt(i).setSelected(values[i].equals(theme));
+        language.bind(selectedLanguage);
     }
 
     void saving(boolean saving) {

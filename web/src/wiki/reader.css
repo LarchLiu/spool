@@ -53,8 +53,11 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  font-size: 13px;
   background: var(--surface);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-shell button {
   cursor: pointer;
@@ -97,10 +100,12 @@
   overflow-wrap: anywhere;
 }
 .wiki-access-content h1 {
-  font-size: 24px;
-  font-weight: 550;
-  letter-spacing: -0.6px;
+  font-weight: var(--text-heading-lg-font-weight);
   margin: 12px 0;
+  font-family: var(--text-heading-lg-font-family);
+  font-size: var(--text-heading-lg-font-size);
+  line-height: var(--text-heading-lg-line-height);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
 }
 .wiki-access-content p {
   max-width: 420px;
@@ -158,7 +163,10 @@
   z-index: 2;
 }
 .wiki-login-dialog .login-panel h2 {
-  font-size: 24px;
+  font-family: var(--text-heading-lg-font-family);
+  font-size: var(--text-heading-lg-font-size);
+  line-height: var(--text-heading-lg-line-height);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
 }
 .wiki-login-dialog .login-panel .error {
   color: var(--error-text);
@@ -222,13 +230,16 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 9px;
+  padding: calc(6px * var(--chat-density-spacing)) 9px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--surface);
   color: var(--text);
-  font-size: 12px;
   white-space: nowrap;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-ask-button:hover {
   background: var(--hover);
@@ -245,8 +256,11 @@
   }
 }
 .wiki-question-window {
-  font-size: 13px;
   z-index: 30;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 /* Keep keyboard focus functional without drawing rings in the question window. */
 .wiki-shell .wiki-question-window:is(:focus, :focus-visible, :focus-within),
@@ -257,7 +271,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 14px;
+  padding: calc(9px * var(--chat-density-spacing)) 14px;
   flex-shrink: 0;
 }
 .wiki-question-context {
@@ -269,17 +283,20 @@
   min-width: 0;
 }
 .wiki-question-context > span {
-  font-size: 10px;
   max-width: 90px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-question-log {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px;
+  padding: calc(16px * var(--chat-density-spacing)) 16px;
   scrollbar-width: thin;
   overflow-anchor: none;
 }
@@ -299,8 +316,11 @@
 .wiki-question-queued-content > p {
   display: block;
   margin: 0;
-  font-size: 11px;
   overflow-wrap: anywhere;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .wiki-question-queued-content > p {
   color: var(--error-text);
@@ -329,23 +349,31 @@
   color: var(--color-primary);
 }
 .wiki-question-empty strong {
-  font-size: 15px;
   color: var(--text);
+  font-family: var(--text-heading-sm-font-family);
+  font-size: var(--text-heading-sm-font-size);
+  line-height: var(--text-heading-sm-line-height);
+  letter-spacing: var(--text-heading-sm-letter-spacing);
 }
 .wiki-question-empty p {
-  font-size: 12px;
   margin: 0;
   max-width: 280px;
-  line-height: 1.7;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .wiki-question-message + .wiki-question-message {
   margin-top: 20px;
 }
 .wiki-question-message > small {
   display: block;
-  font-size: 10px;
   color: var(--muted);
   margin-bottom: 6px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-question-message.user {
   margin-left: 28px;
@@ -356,7 +384,7 @@
   background: var(--sidebar);
   border-radius: 10px;
   text-align: left;
-  padding: 9px 12px;
+  padding: calc(9px * var(--chat-density-spacing)) 12px;
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -368,8 +396,11 @@
   margin-bottom: 8px;
 }
 .wiki-question-message .markdown {
-  font-size: 13px;
   overflow-wrap: anywhere;
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
 }
 .wiki-question-message .markdown > :first-child {
   margin-top: 0;
@@ -379,25 +410,40 @@
   overflow: auto;
 }
 .wiki-question-message .markdown h1 {
-  font-size: 20px;
+  font-family: var(--text-heading-lg-font-family);
+  font-size: var(--text-heading-lg-font-size);
+  line-height: var(--text-heading-lg-line-height);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
 }
 .wiki-question-message .markdown h2 {
-  font-size: 17px;
+  font-family: var(--text-heading-md-font-family);
+  font-size: var(--text-heading-md-font-size);
+  line-height: var(--text-heading-md-line-height);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .wiki-question-message .markdown h3 {
-  font-size: 15px;
+  font-family: var(--text-heading-sm-font-family);
+  font-size: var(--text-heading-sm-font-size);
+  line-height: var(--text-heading-sm-line-height);
+  letter-spacing: var(--text-heading-sm-letter-spacing);
 }
 .wiki-question-composer .composer-tools {
   min-width: 0;
   flex: 1;
 }
 .wiki-question-composer .custom-select-trigger {
-  padding: 6px 8px;
-  font-size: 11px;
+  padding: calc(6px * var(--chat-density-spacing)) 8px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-question-error {
   margin: 6px 14px 0;
-  font-size: 11px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .wiki-question-composer {
   flex-shrink: 0;
@@ -428,10 +474,13 @@
   gap: 6px;
   background: transparent;
   border: 0;
-  padding: 5px 10px;
+  padding: calc(5px * var(--chat-density-spacing)) 10px;
   color: var(--muted);
-  font-size: 12px;
   border-radius: 6px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-mode button[aria-pressed="true"] {
   color: var(--text);
@@ -475,21 +524,25 @@
   padding: 14px 22px 12px;
 }
 .wiki-eyebrow {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 1.3px;
+  font-weight: var(--typography-weight-semibold);
   color: var(--muted);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .wiki-context h1 {
   flex: 0 1 auto;
   min-width: 0;
-  font-size: 20px;
-  letter-spacing: -0.5px;
-  font-weight: 650;
+  font-weight: var(--text-heading-md-font-weight);
   margin: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-family: var(--text-heading-md-font-family);
+  font-size: var(--text-heading-md-font-size);
+  line-height: var(--text-heading-md-line-height);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .wiki-context-heading {
   display: flex;
@@ -501,16 +554,22 @@
 .wiki-context-separator {
   flex-shrink: 0;
   color: var(--subtle);
-  font-size: 11px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-context-server {
   flex: 0 0 auto;
   max-width: 45%;
-  font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-search {
   display: flex;
@@ -526,12 +585,15 @@
 .wiki-search input {
   width: 100%;
   min-width: 0;
-  padding: 8px 0;
+  padding: calc(8px * var(--chat-density-spacing)) 0;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--text);
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-search input:focus-visible {
   outline: 0;
@@ -567,18 +629,24 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-weight: 600;
-  font-size: 11px;
+  font-weight: var(--typography-weight-semibold);
   color: var(--muted);
   margin: 0;
-  padding: 10px 10px 7px;
+  padding: calc(10px * var(--chat-density-spacing)) 10px calc(7px * var(--chat-density-spacing));
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .wiki-document-list h2 span,
 .wiki-inspector h2 span {
   margin-left: auto;
-  font-size: 10px;
   color: var(--subtle);
-  font-weight: 400;
+  font-weight: var(--typography-weight-regular);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-document-list button {
   background: none;
@@ -590,9 +658,12 @@
   color: var(--text);
   width: 100%;
   min-height: 34px;
-  padding: 8px 10px;
+  padding: calc(8px * var(--chat-density-spacing)) 10px;
   text-align: left;
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-document-list button > svg {
   flex-shrink: 0;
@@ -611,19 +682,22 @@
 .wiki-document-list button.selected {
   background: color-mix(in srgb, var(--color-primary) 9%, var(--sidebar));
   color: var(--color-primary);
-  font-weight: 550;
+  font-weight: var(--typography-weight-medium);
 }
 .wiki-document-list button.selected > svg {
   color: var(--color-primary);
 }
 .wiki-navigation-footer {
-  padding: 15px 22px;
+  padding: calc(15px * var(--chat-density-spacing)) 22px;
   display: flex;
   align-items: center;
   gap: 7px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 10px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-navigation-footer > span:last-child {
   margin-left: auto;
@@ -658,9 +732,12 @@
   align-items: center;
   gap: 8px;
   color: var(--subtle);
-  font-size: 11px;
   margin-bottom: 24px;
   overflow: hidden;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-breadcrumb > span:last-child {
   color: var(--muted);
@@ -674,9 +751,12 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 10px;
   color: var(--muted);
   margin-bottom: 14px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-document-meta span {
   display: flex;
@@ -728,7 +808,7 @@
   line-height: var(--text-ui-line-height);
 }
 .wiki-article .markdown th {
-  font-weight: 600;
+  font-weight: var(--typography-weight-semibold);
   white-space: nowrap;
 }
 .wiki-article .markdown td,
@@ -744,12 +824,14 @@
   border: 0;
   background: var(--sidebar);
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.6;
   border-radius: 4px;
-  padding: 1px 4px;
+  padding: calc(1px * var(--chat-density-spacing)) 4px;
   margin: 0 2px;
   word-break: break-all;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-evidence svg {
   display: inline;
@@ -768,8 +850,11 @@
   padding-top: 22px;
   margin-top: 40px;
   border-top: 1px solid var(--line);
-  font-size: 10px;
   color: var(--muted);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-document-footer > span:last-child {
   margin-left: auto;
@@ -792,9 +877,12 @@
   margin-bottom: 27px;
 }
 .wiki-inspector h2 {
-  padding: 0 0 12px;
-  font-size: 11px;
+  padding: 0 0 calc(12px * var(--chat-density-spacing));
   color: var(--text);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .wiki-inspector h2 svg {
   color: var(--subtle);
@@ -834,13 +922,15 @@
 }
 .wiki-toc a {
   display: block;
-  font-size: 11px;
   color: var(--muted);
-  line-height: 1.55;
-  padding: 5px 4px 5px 10px;
+  padding: calc(5px * var(--chat-density-spacing)) 4px calc(5px * var(--chat-density-spacing)) 10px;
   text-decoration: none;
   margin-left: -1px;
   border-left: 1px solid transparent;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-toc a:hover {
   color: var(--text);
@@ -869,8 +959,10 @@
   display: flex;
   justify-content: space-between;
   gap: 7px;
-  font-size: 11px;
-  line-height: 1.6;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-relations button svg {
   flex-shrink: 0;
@@ -879,9 +971,12 @@
 }
 .wiki-relations button small {
   color: var(--subtle);
-  font-size: 10px;
   display: block;
   margin-top: 3px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-relations button:hover > span {
   color: var(--color-primary);
@@ -902,9 +997,12 @@
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 10px;
-  padding: 4px 0;
+  padding: calc(4px * var(--chat-density-spacing)) 0;
   text-align: left;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-reference-list button span {
   overflow: hidden;
@@ -917,28 +1015,38 @@
 .wiki-version-note {
   border-top: 1px solid var(--line);
   padding-top: 16px;
-  font-size: 9px;
   color: var(--subtle);
-  line-height: 1.8;
   overflow-wrap: anywhere;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-version-note > span {
   margin-left: 5px;
 }
 .wiki-version-note small {
   display: block;
-  font-size: 10px;
   color: var(--muted);
   margin-top: 5px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-muted {
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.7;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .wiki-toc .wiki-muted {
-  font-size: 11px;
   padding-left: 10px;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .wiki-empty {
   flex: 1;
@@ -951,17 +1059,21 @@
   gap: 15px;
 }
 .wiki-empty h2 {
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.6px;
+  font-weight: var(--text-heading-lg-font-weight);
   margin: 0;
+  font-family: var(--text-heading-lg-font-family);
+  font-size: var(--text-heading-lg-font-size);
+  line-height: var(--text-heading-lg-line-height);
+  letter-spacing: var(--text-heading-lg-letter-spacing);
 }
 .wiki-empty p {
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1.8;
   max-width: 360px;
   margin: 0;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .wiki-empty small {
   color: var(--muted);
@@ -992,10 +1104,13 @@
   justify-content: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 11px;
-  padding: 9px 15px;
+  padding: calc(9px * var(--chat-density-spacing)) 15px;
   background: var(--notice-bg);
   color: var(--notice-text);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .wiki-notice button {
   background: transparent;
@@ -1016,13 +1131,18 @@
   margin: auto;
 }
 .wiki-history-page h1 {
-  font-size: 28px;
-  letter-spacing: -0.7px;
   margin-bottom: 10px;
+  font-family: var(--text-title-font-family);
+  font-size: var(--text-title-font-size);
+  line-height: var(--text-title-line-height);
+  letter-spacing: var(--text-title-letter-spacing);
 }
 .wiki-history-page h2 {
-  font-size: 18px;
-  font-weight: 600;
+  font-weight: var(--text-heading-md-font-weight);
+  font-family: var(--text-heading-md-font-family);
+  font-size: var(--text-heading-md-font-size);
+  line-height: var(--text-heading-md-line-height);
+  letter-spacing: var(--text-heading-md-letter-spacing);
 }
 .wiki-revision-list {
   margin: 30px 0;
@@ -1031,7 +1151,7 @@
   display: flex;
   align-items: flex-start;
   gap: 13px;
-  padding: 18px 0;
+  padding: calc(18px * var(--chat-density-spacing)) 0;
   border-bottom: 1px solid var(--line);
 }
 .wiki-revision > div {
@@ -1042,12 +1162,13 @@
   display: grid;
   place-items: center;
   width: 29px;
-  height: 29px;
+  height: auto;
   flex-shrink: 0;
   background: var(--sidebar);
   border: 1px solid var(--line);
   border-radius: 50%;
   color: var(--muted);
+  min-height: 29px;
 }
 .wiki-revision-heading {
   display: flex;
@@ -1056,28 +1177,38 @@
   gap: 8px;
 }
 .wiki-revision strong {
-  font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--typography-weight-semibold);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .wiki-revision p {
-  font-size: 12px;
-  line-height: 1.8;
   margin: 7px 0;
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
 }
 .wiki-revision small {
   display: block;
-  font-size: 10px;
   color: var(--muted);
-  line-height: 1.8;
   overflow-wrap: anywhere;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-tag {
   display: inline-flex;
   background: var(--sidebar);
-  padding: 2px 6px;
+  padding: calc(2px * var(--chat-density-spacing)) 6px;
   border-radius: 4px;
-  font-size: 10px;
   color: var(--muted);
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-tag.current {
   color: var(--color-primary);
@@ -1089,13 +1220,16 @@
 }
 .wiki-revision-requests {
   margin-top: 14px;
-  font-size: 12px;
   overflow-wrap: anywhere;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-revision-requests summary {
   cursor: pointer;
   color: var(--color-primary);
-  padding: 4px 0;
+  padding: calc(4px * var(--chat-density-spacing)) 0;
 }
 .wiki-revision-requests summary .wiki-tag {
   margin-left: 8px;
@@ -1105,11 +1239,11 @@
 }
 .wiki-revision-requests ol {
   list-style: none;
-  padding: 0;
+  padding: 0 0;
   margin: 12px 0 0;
 }
 .wiki-revision-requests li {
-  padding: 14px 0;
+  padding: calc(14px * var(--chat-density-spacing)) 0;
   border-top: 1px solid var(--line);
 }
 .wiki-revision-requests-heading {
@@ -1119,7 +1253,7 @@
 }
 .wiki-revision-requests blockquote {
   margin: 10px 0;
-  padding: 10px 14px;
+  padding: calc(10px * var(--chat-density-spacing)) 14px;
   border-left: 2px solid var(--line);
   background: var(--sidebar);
   white-space: pre-wrap;
@@ -1140,8 +1274,11 @@
   border: 0;
   background: none;
   color: var(--color-primary);
-  padding: 6px 0;
-  font-size: 11px;
+  padding: calc(6px * var(--chat-density-spacing)) 0;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-comparison {
   container: wiki-comparison / inline-size;
@@ -1161,8 +1298,11 @@
   display: grid;
   gap: 5px;
   min-width: 0;
-  font-size: 11px;
   color: var(--muted);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .wiki-empty > .primary,
 .wiki-compare-controls > .primary {
@@ -1170,9 +1310,12 @@
   min-height: 34px;
   justify-content: center;
   margin: 0;
-  padding: 8px 13px;
-  font-size: 12px;
+  padding: calc(8px * var(--chat-density-spacing)) 13px;
   border-radius: 6px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 @container wiki-comparison (width < 450px) {
   .wiki-compare-controls {
@@ -1191,7 +1334,10 @@
   flex-wrap: wrap;
   gap: 10px;
   margin: 20px 0 12px;
-  font-size: 12px;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-diff-title > .custom-select {
   width: min(320px, 100%);
@@ -1201,9 +1347,12 @@
 .wiki-graph-changes {
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 12px 15px;
-  font-size: 12px;
+  padding: calc(12px * var(--chat-density-spacing)) 15px;
   margin: 16px 0;
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
 }
 .wiki-change-summary summary,
 .wiki-graph-changes summary {
@@ -1211,7 +1360,10 @@
 }
 .wiki-change-summary .markdown {
   margin-top: 16px;
-  font-size: 12px;
+  font-family: var(--text-body-font-family);
+  font-size: var(--text-body-font-size);
+  line-height: var(--text-body-line-height);
+  letter-spacing: var(--text-body-letter-spacing);
 }
 .wiki-graph-changes p {
   display: flex;
@@ -1221,12 +1373,18 @@
 }
 .wiki-graph-changes code {
   color: var(--muted);
-  font-size: 10px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .wiki-raw-comparison pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-family: var(--text-code-font-family);
+  font-size: var(--presentation-code-font-size);
+  line-height: var(--text-code-line-height);
+  letter-spacing: var(--text-code-letter-spacing);
 }
 .wiki-source-dialog {
   padding: 0;
@@ -1250,26 +1408,31 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 13px 18px;
+  padding: calc(13px * var(--chat-density-spacing)) 18px;
   border-bottom: 1px solid var(--line);
   min-width: 0;
 }
 .wiki-source-header strong {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
-  font-weight: 550;
+  font-weight: var(--typography-weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
 }
 .wiki-source-notice {
   margin: 0;
-  padding: 9px 18px;
+  padding: calc(9px * var(--chat-density-spacing)) 18px;
   background: var(--sidebar);
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.7;
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
 }
 .wiki-source-dialog .file-preview-scroll {
   flex: 1;

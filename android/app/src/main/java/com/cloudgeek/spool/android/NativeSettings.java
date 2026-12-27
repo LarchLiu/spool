@@ -73,6 +73,10 @@ final class NativeSettings extends Dialog {
 
     NativeUi presentationUi() { return content.presentation.ui; }
 
+    void refreshPreferences(String theme, String language) {
+        if (content.appearance != null) content.appearance.bind(theme, language);
+    }
+
     int scrollPosition() { return pendingScroll == null ? scroll.getScrollY() : pendingScroll; }
 
     void resetScroll() {

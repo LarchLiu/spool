@@ -8,6 +8,7 @@ import org.json.JSONObject;
 
 /** 高度受限且可选择文本的控制结果区域，独立于历史回合。 */
 final class NativeCommandNotice extends NativeSurface {
+    private final NativeDomainPresentation chrome;
     final TextView text;
     final NativeUi.IconButton close;
     final LinearLayout row;
@@ -15,13 +16,15 @@ final class NativeCommandNotice extends NativeSurface {
 
     NativeCommandNotice(NativeUi ui, String value, Runnable dismiss) {
         super(ui, ui.elevated, ui.line, 10, 0, 0, 0);
-        setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
+        chrome = new NativeDomainPresentation(ui, this);
+        chrome.paint(this, next -> { WebPalette palette = new WebPalette(next.dark); updateAppearance(palette.elevated, NativeDomainPresentation.color(next, "border"), chrome.corner(next, 10), palette.shadow); });
+        setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1)); chrome.padding(this, 1, 1);
         ScrollView scroll = new ScrollView(ui.context);
         scroll.setVerticalScrollBarEnabled(false);
         row = ui.row(); row.setGravity(android.view.Gravity.TOP);
-        row.setPadding(ui.dp(15), ui.dp(12), ui.dp(15), ui.dp(12));
-        text = ui.text(value, 12, ui.text); text.setTypeface(android.graphics.Typeface.MONOSPACE);
-        ui.normalFallbackLineSpacing(text);
+        row.setPadding(ui.dp(15), ui.dp(12), ui.dp(15), ui.dp(12)); chrome.padding(row, 12, 12);
+        text = chrome.label(value, "text.code"); text.setTypeface(android.graphics.Typeface.MONOSPACE);
+
         text.setTextIsSelectable(true); ui.preciseText(text);
         text.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         row.addView(text, new LayoutParams(0, -2, 1));

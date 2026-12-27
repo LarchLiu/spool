@@ -15,18 +15,22 @@ final class NativeAdbSettings extends LinearLayout {
     final Button action, pair;
     final LinearLayout pairing;
     private final NativeUi ui;
-    private boolean sharing;
+    private boolean sharing, failed;
 
-    NativeAdbSettings(NativeUi ui, IntConsumer start, Runnable stop, BiConsumer<String, Integer> pairDevice) {
-        super(ui.context); this.ui = ui; setOrientation(VERTICAL);
-        TextView about = ui.text(ui.t("Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone."), 11, ui.muted);
-        ui.lineHeight(about, 1.5f);
-        addView(about); addView(ui.space(10));
-        status = ui.text("", 12, ui.text); ui.lineHeight(status, 1.5f);
+    final NativeDomainPresentation presentation;
+
+    NativeAdbSettings(NativeUi parent, IntConsumer start, Runnable stop, BiConsumer<String, Integer> pairDevice) {
+        super(parent.context); presentation = new NativeDomainPresentation(parent, this);
+        NativeUi ui = presentation.ui; this.ui = ui; setOrientation(VERTICAL);
+        TextView about = NativeDomainPresentation.label(ui, ui.t("Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone."), "text.secondary", 11, ui.muted);
+
+        addView(about); addView(NativeDomainPresentation.gap(ui, 10));
+        status = NativeDomainPresentation.label(ui, "", "text.ui", 12, ui.text);
         status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        presentation.textColor(status, next -> NativeDomainPresentation.color(next, failed ? "error" : "text"));
         addView(status);
-        detail = ui.text("", 11, ui.muted); detail.setTextIsSelectable(true); addView(detail);
-        usage = ui.text("", 11, ui.muted); ui.lineHeight(usage, 1.5f); usage.setTextIsSelectable(true); addView(usage);
+        detail = NativeDomainPresentation.label(ui, "", "text.secondary", 11, ui.muted); detail.setTextIsSelectable(true); addView(detail);
+        usage = NativeDomainPresentation.label(ui, "", "text.secondary", 11, ui.muted);  usage.setTextIsSelectable(true); addView(usage);
         port = number(ui.t("Port (automatic)"), 5);
         LayoutParams gap = new LayoutParams(-1, -2); gap.topMargin = ui.dp(8);
         addView(port, gap);
@@ -37,19 +41,21 @@ final class NativeAdbSettings extends LinearLayout {
         pairing.addView(pairingCode, new LayoutParams(-1, -2));
         LayoutParams second = new LayoutParams(-1, -2); second.topMargin = ui.dp(8);
         pairing.addView(pairingPort, second);
-        pair = ui.button(ui.t("Pair"), true, () -> pairDevice.accept(pairingCode.getText().toString(), value(pairingPort)));
+        pair = NativeDomainPresentation.button(ui, ui.t("Pair"), true, () -> pairDevice.accept(pairingCode.getText().toString(), value(pairingPort)));
         LayoutParams third = new LayoutParams(-1, -2); third.topMargin = ui.dp(8);
         pairing.addView(pair, third);
         LayoutParams block = new LayoutParams(-1, -2); block.topMargin = ui.dp(8);
         addView(pairing, block);
-        action = ui.button("", false, () -> { if (sharing) stop.run(); else start.accept(value(port)); });
+        action = NativeDomainPresentation.button(ui, "", false, () -> { if (sharing) stop.run(); else start.accept(value(port)); });
         LayoutParams last = new LayoutParams(-1, -2); last.topMargin = ui.dp(10);
         addView(action, last);
-        addView(ui.space(24));
+        presentation.margins(port, 8, 0); presentation.margins(pairingPort, 8, 0);
+        presentation.margins(pair, 8, 0); presentation.margins(pairing, 8, 0); presentation.margins(action, 10, 0);
+        addView(NativeDomainPresentation.gap(ui, 24));
     }
 
     private EditText number(String hint, int length) {
-        EditText field = ui.field(hint, false);
+        EditText field = NativeDomainPresentation.field(ui, hint, false);
         field.setInputType(InputType.TYPE_CLASS_NUMBER);
         field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(length)});
         field.setContentDescription(hint);
@@ -76,7 +82,8 @@ final class NativeAdbSettings extends LinearLayout {
                 : "adb_missing".equals(availability) ? ui.t("adb is not installed on the server.")
                 : "disabled".equals(availability) ? ui.t("The ADB bridge is turned off on the server.") : "";
         show(status, text);
-        status.setTextColor(share.phase == AdbShare.Phase.FAILED ? ui.error : ui.text);
+        failed = share.phase == AdbShare.Phase.FAILED;
+        status.setTextColor(failed ? ui.error : ui.text);
         show(detail, explained(share.code) ? "" : share.detail);
         show(usage, share.phase == AdbShare.Phase.ONLINE
                 ? ui.t("Agents on the server use it with adb -s {serial}. Use the notification to stop sharing.", "serial", share.serial) : "");

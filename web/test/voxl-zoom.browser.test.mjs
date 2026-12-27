@@ -4,6 +4,15 @@ import { chromium } from "playwright";
 
 const chrome = process.env.CHROME_BIN;
 const point = (x, y, id) => ({ x, y, id });
+const frames = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+      ),
+  );
 function near(actual, expected, tolerance = 0.02) {
   assert.ok(
     Math.abs(actual - expected) < tolerance,
@@ -63,7 +72,9 @@ const html = `<!doctype html><html><head><meta name="viewport" content="width=de
   svg { width: 24px; height: 24px; }
 </style></head><body><div id="surface"><div id="stripe"></div></div><div id="tools" class="touch"></div>
 <script type="module">
-  import { setupVoxlZoom } from '/zoom.js';
+  import { setupVoxlZoom, updatePresentationLayout } from '/zoom.js';
+  window.setupFrameZoom = setupVoxlZoom;
+  window.updatePresentationLayout = updatePresentationLayout;
   window.remoteEvents = [];
   window.cleanupZoom = setupVoxlZoom(document, (key) => key);
   const surface = document.getElementById('surface');
@@ -94,6 +105,19 @@ test(
     const result = await Bun.build({
       entrypoints: [new URL("../src/voxl-zoom.ts", import.meta.url).pathname],
       target: "browser",
+      plugins: [
+        {
+          name: "expose-production-layout-for-test",
+          setup(build) {
+            build.onLoad({ filter: /voxl-zoom\.ts$/ }, async ({ path }) => ({
+              contents:
+                (await Bun.file(path).text()) +
+                '\nexport { updatePresentationLayout } from "./typography-layout";',
+              loader: "ts",
+            }));
+          },
+        },
+      ],
     });
     assert.equal(result.success, true, result.logs.map(String).join("\n"));
     const bundle = await result.outputs[0].text();
@@ -592,6 +616,85 @@ test(
     unchanged(await geometry(mouse), wheelZoom);
     await mouse.getByRole("button", { name: "Fit desktop to window" }).click();
     near((await geometry(mouse)).scale, 1);
+    await scenario(
+      "宿主共享字号不按远端文档 rem 解析，原始 surface 与 frame root 不改写",
+      async () => {
+        const css = await Bun.file(
+          new URL("../src/generated/typography.css", import.meta.url),
+        ).text();
+        await page.evaluate(async (css) => {
+          const style = document.createElement("style");
+          style.textContent = css;
+          document.head.append(style);
+          document.documentElement.style.fontSize = "32px";
+          document.documentElement.dataset.textSize = "normal";
+          const frame = document.createElement("iframe");
+          frame.id = "original-viewer";
+          frame.srcdoc =
+            '<!doctype html><style>html{font-size:10px}#surface{width:300px;height:120px}.ib{height:32px;width:32px}</style><div id="surface"></div><div id="tools"></div>';
+          await new Promise((resolve) => {
+            frame.addEventListener("load", resolve, { once: true });
+            document.body.append(frame);
+          });
+          window.frameSurface = frame.contentDocument.getElementById("surface");
+          window.stopFrameZoom = window.setupFrameZoom(
+            frame.contentDocument,
+            (key) => key,
+          );
+          window.frameFit = frame.contentDocument.querySelector(".zoom-level");
+          window.hostChildCount = document.body.childElementCount;
+        }, css);
+        for (const [mode, size] of [
+          ["normal", 24],
+          ["small", 22],
+          ["large", 26],
+        ]) {
+          await page.evaluate(
+            (mode) =>
+              window.updatePresentationLayout(mode, "same-frame", () => {
+                document.documentElement.dataset.textSize = mode;
+              }),
+            mode,
+          );
+          await frames(page);
+          const metrics = await page.evaluate(() => {
+            const doc =
+              document.getElementById("original-viewer").contentDocument;
+            const fit = doc.querySelector(".zoom-level"),
+              style = doc.defaultView.getComputedStyle(fit);
+            return {
+              size: parseFloat(style.fontSize),
+              line: parseFloat(style.lineHeight),
+              height: fit.getBoundingClientRect().height,
+              root: doc.defaultView.getComputedStyle(doc.documentElement)
+                .fontSize,
+              same:
+                fit === window.frameFit &&
+                doc.getElementById("surface") === window.frameSurface,
+              children:
+                document.body.childElementCount === window.hostChildCount,
+            };
+          });
+          near(metrics.size, size);
+          assert.ok(metrics.height >= metrics.line + 8);
+          assert.deepEqual(
+            [metrics.root, metrics.same, metrics.children],
+            ["10px", true, true],
+          );
+        }
+        await page.evaluate(() => window.stopFrameZoom());
+        assert.equal(
+          await page
+            .locator("#original-viewer")
+            .evaluate(
+              (frame) =>
+                frame.contentDocument.querySelector("#spool-voxl-zoom") ===
+                null,
+            ),
+          true,
+        );
+      },
+    );
     assert.deepEqual(errors, []);
   },
 );

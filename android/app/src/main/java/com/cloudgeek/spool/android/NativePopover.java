@@ -33,8 +33,9 @@ final class NativePopover {
         popup.restyle(10, ui.line, 8, 30, 0x22000000);
         return popup;
     }
-    static NativePopover queuedMessage(NativeUi ui, Runnable edit) {
-        NativePopover menu = new NativePopover(ui, 180, 9, 5, 16);
+    static NativePopover queuedMessage(NativeUi parent, Runnable edit) {
+        NativePopover menu = new NativePopover(parent, 180, 9, 5, 16);
+        NativeUi ui = menu.ui;
         menu.queuedMessageMode = true;
         menu.restyle(9, ui.line, 6, 24, 0x22000000);
         LinearLayout row = menu.selectOption(ui.t("Edit message"), "pencil", 14, 8, ui.text, edit);
@@ -48,13 +49,21 @@ final class NativePopover {
         // Like :focus-visible, keyboard focus is highlighted but touch focus is not.
         row.setOnFocusChangeListener((view, focused) -> view.setActivated(focused && !view.isInTouchMode()));
         TextView label = (TextView) row.getChildAt(1);
-        ui.typography(label, 13, ui.text, 400); ui.cssNormalLabel(label);
+        menu.presentation.text(label, "text.ui"); menu.presentation.padding(row, 8, 8);
+        menu.presentation.paint(row, next -> {
+            android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+            for (int state : new int[] {android.R.attr.state_pressed, android.R.attr.state_hovered, android.R.attr.state_activated})
+                states.addState(new int[] {state}, ui.shape(ui.hover, menu.presentation.corner(next, 5), 0));
+            states.addState(new int[0], ui.shape(0, menu.presentation.corner(next, 5), 0)); row.setBackground(states);
+        });
         return menu;
     }
 
     final LinearLayout content;
     Runnable dismissed;
-    private final NativeUi ui;
+    final NativeUi ui;
+    final NativeDomainPresentation presentation;
+    private final NativeUi parentUi;
     private final PopupWindow window;
     private final ScrollView scroll;
     private final NativePopupFrame frame;
@@ -87,11 +96,15 @@ final class NativePopover {
         this(ui, width, radius, padding, 32);
     }
 
-    NativePopover(NativeUi ui, int width, int radius, int padding, int viewportReserve) {
+    NativePopover(NativeUi parent, int width, int radius, int padding, int viewportReserve) {
+        parentUi = parent;
+        content = parent.padded(padding, padding);
+        presentation = new NativeDomainPresentation(parent, content);
+        NativeUi ui = presentation.ui;
         this.ui = ui;
         requestedWidth = ui.dp(width);
         this.viewportReserve = ui.dp(viewportReserve);
-        content = ui.padded(padding, padding);
+        presentation.padding(content, padding, padding);
         scroll = new ScrollView(ui.context);
         scroll.setFillViewport(false);
         scroll.setVerticalScrollBarEnabled(false);
@@ -116,6 +129,10 @@ final class NativePopover {
         });
         window.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
         window.setOnDismissListener(() -> {
+            // Some production popovers (session workspace) reopen the same controls.
+            // Detach owns observer/subscription cleanup without destroying their bindings.
+            presentation.detach();
+            if (parentUi.activePopover == this) parentUi.activePopover = null;
             if (ui.activePopover == this) ui.activePopover = null;
             scroll.removeCallbacks(resize);
             unobserve();
@@ -280,11 +297,13 @@ final class NativePopover {
         LinearLayout row = ui.row();
         row.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
         row.setBackground(ui.states(selected ? ui.selected : 0, 7, 0, ui.selected, 0));
-        TextView name = ui.text(title, 12, ui.text);
+        TextView name = NativeDomainPresentation.label(ui, title, "text.ui", 12, ui.text);
+        NativeDomainPresentation.bindPadding(ui, row, 8, 8);
+        NativeDomainPresentation.bindBackground(ui, row, () -> ui.states(selected ? ui.selected : 0, NativeDomainPresentation.corner(ui, 7), 0, ui.selected, 0));
         LinearLayout copy = ui.column();
         if (remote) {
             copy.addView(name);
-            if (!description.isEmpty()) copy.addView(ui.text(description, 11, ui.muted));
+            if (!description.isEmpty()) copy.addView(NativeDomainPresentation.label(ui, description, "text.secondary", 11, ui.muted));
         }
         row.addView(remote ? copy : name, new LinearLayout.LayoutParams(0, -2, 1));
         if (selected) {
@@ -327,16 +346,20 @@ final class NativePopover {
         PermissionOption(NativeUi ui, String name, int titleColor, String description, boolean selected, boolean enabled, Runnable click) {
             super(ui.context);
             this.ui = ui;
-            title = ui.text(name, 12, titleColor);
-            ui.normalFallbackLineSpacing(title); ui.preciseText(title, true); ui.typography(title, 12, titleColor, 500);
-            ui.normalFallbackLineSpacing(title);
-            detail = ui.text(description, 10, ui.muted);
-            ui.normalFallbackLineSpacing(detail); ui.preciseText(detail, true); ui.fixedLineHeight(detail, 1.5f);
+            title = NativeDomainPresentation.label(ui, name, "text.label", 12, titleColor);
+            detail = NativeDomainPresentation.label(ui, description, "text.secondary", 10, ui.muted);
+            detail.setVisibility(description.isEmpty() ? GONE : VISIBLE);
+            setMinimumHeight(ui.dp(48)); setPadding(ui.dp(9), ui.dp(9), ui.dp(9), ui.dp(9));
+            NativeDomainPresentation.bindPadding(ui, this, 9, 9);
             addView(title); addView(detail);
             check = selected ? ui.decorativeIcon("check", 15) : null;
             if (check != null) { check.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text)); addView(check); }
             setSelected(selected); setEnabled(enabled); setAlpha(enabled ? 1f : .5f);
             setBackground(ui.states(selected ? ui.soft : 0, 7, 0, ui.soft, selected ? ui.soft : 0));
+            NativeDomainPresentation.bindBackground(ui, this, () -> ui.states(isSelected() ? ui.soft : 0,
+                    NativeDomainPresentation.corner(ui, 7), 0, ui.soft, isSelected() ? ui.soft : 0));
+            NativeDomainPresentation owner = NativeDomainPresentation.find(ui);
+            if (owner != null && check != null) owner.paint(check, next -> check.setImageTintList(android.content.res.ColorStateList.valueOf(NativeDomainPresentation.color(next, "text"))));
             ui.focusOnPress(this); ui.buttonKeys(this);
             setContentDescription(description.isEmpty() ? name : name + ", " + description);
             setOnClickListener(view -> { if (view.isEnabled()) click.run(); });
@@ -346,18 +369,23 @@ final class NativePopover {
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int width = MeasureSpec.getSize(widthSpec), copyWidth = Math.max(0, width - ui.dp(18) - (check == null ? 0 : ui.dp(25)));
             int copy = MeasureSpec.makeMeasureSpec(copyWidth, MeasureSpec.EXACTLY), natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
-            title.measure(copy, natural); detail.measure(copy, natural);
-            titleHeight = NativeUi.cssTextHeight(title);
-            height = titleHeight + ui.dp(3) + NativeUi.cssTextHeight(detail) + ui.dp(18);
+            title.measure(copy, natural); if (detail.getVisibility() != GONE) detail.measure(copy, natural);
+            titleHeight = title.getMeasuredHeight();
+            float content = titleHeight + (detail.getVisibility() == GONE ? 0 : NativeDomainPresentation.spacing(ui, 3) + detail.getMeasuredHeight());
+            height = Math.max(getMinimumHeight(), content + getPaddingTop() + getPaddingBottom());
             if (check != null) check.measure(MeasureSpec.makeMeasureSpec(ui.dp(15), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ui.dp(15), MeasureSpec.EXACTLY));
             setMeasuredDimension(width, resolveSize(Math.round(height), heightSpec));
         }
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            int x = ui.dp(9), y = ui.dp(9);
+            int x = getPaddingLeft();
+            int content = Math.round(titleHeight) + (detail.getVisibility() == GONE ? 0 : NativeDomainPresentation.spacing(ui, 3) + detail.getMeasuredHeight());
+            int y = getPaddingTop() + Math.max(0, (getHeight() - getPaddingTop() - getPaddingBottom() - content) / 2);
             title.layout(x, y, x + title.getMeasuredWidth(), y + title.getMeasuredHeight());
-            int detailY = Math.round(y + titleHeight + ui.dp(3));
-            detail.layout(x, detailY, x + detail.getMeasuredWidth(), detailY + detail.getMeasuredHeight());
+            if (detail.getVisibility() != GONE) {
+                int detailY = y + title.getMeasuredHeight() + NativeDomainPresentation.spacing(ui, 3);
+                detail.layout(x, detailY, x + detail.getMeasuredWidth(), detailY + detail.getMeasuredHeight());
+            }
             if (check != null) {
                 int left = getWidth() - ui.dp(24), top = (getHeight() - ui.dp(15)) / 2;
                 check.layout(left, top, left + ui.dp(15), top + ui.dp(15));
@@ -400,20 +428,21 @@ final class NativePopover {
 
     void showOnline(View anchor) {
         onlineMode = true;
-        content.setPadding(ui.dp(16), ui.dp(13), ui.dp(16), ui.dp(13));
+        content.setPadding(ui.dp(16), ui.dp(13), ui.dp(16), ui.dp(13)); presentation.padding(content, 13, 13);
         restyle(12, ui.line, 8, 30, ui.shadow);
         show(anchor, false);
     }
 
     void showOperators(View anchor) {
         operatorMode = true;
-        content.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7));
+        content.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7)); presentation.padding(content, 7, 7);
         restyle(12, ui.line, 8, 30, ui.shadow);
         show(anchor, false);
     }
 
     void show(View anchor, boolean above) {
-        ui.dismissMenus();
+        parentUi.dismissMenus();
+        parentUi.activePopover = this;
         ui.activePopover = this;
         this.anchor = new java.lang.ref.WeakReference<>(anchor);
         this.above = above;

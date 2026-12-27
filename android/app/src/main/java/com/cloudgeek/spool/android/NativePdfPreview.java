@@ -26,15 +26,19 @@ final class NativePdfPreview extends LinearLayout implements AutoCloseable {
     private volatile boolean closed;
     private volatile int request;
     private int count;
-    private boolean rendering;
+    private boolean rendering, statusFailed;
     private final android.util.SparseBooleanArray failedPages = new android.util.SparseBooleanArray();
 
     NativePdfPreview(NativeUi ui, Executor worker, NativeImages.Source source, String path) {
         this(ui, worker, source, path, NativePdfDocument::open);
     }
 
-    NativePdfPreview(NativeUi ui, Executor worker, NativeImages.Source source, String path, Open opener) {
-        super(ui.context);
+    final NativeDomainPresentation presentation;
+
+    NativePdfPreview(NativeUi parent, Executor worker, NativeImages.Source source, String path, Open opener) {
+        super(parent.context);
+        presentation = new NativeDomainPresentation(parent, this);
+        NativeUi ui = presentation.ui;
         if (!NativeFileData.allowedPath(path)) throw new IllegalArgumentException("Invalid PDF API path");
         this.ui = ui; this.worker = worker; this.source = source; this.path = path;
         this.opener = opener;
@@ -44,7 +48,8 @@ final class NativePdfPreview extends LinearLayout implements AutoCloseable {
         LinearLayout toolbar = ui.row(); toolbar.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3));
         previous = ui.icon("chevron-left", 15, ui.t("Previous page"), () -> page.goTo(page.currentPage() - 1));
         next = ui.icon("chevron-right", 15, ui.t("Next page"), () -> page.goTo(page.currentPage() + 1));
-        position = ui.text("", 12, ui.text); position.setGravity(android.view.Gravity.CENTER);
+        position = presentation.meta(""); position.setGravity(android.view.Gravity.CENTER);
+        presentation.padding(toolbar, 3, 3);
         toolbar.addView(previous); toolbar.addView(position, new LayoutParams(0, -2, 1)); toolbar.addView(next);
         zoomOut = ui.icon("minus", 15, ui.t("Zoom out"), () -> page.zoomBy(1 / 1.25f));
         fit = ui.icon("fit", 15, ui.t("Fit width"), () -> page.fit());
@@ -54,6 +59,8 @@ final class NativePdfPreview extends LinearLayout implements AutoCloseable {
         viewport.addView(page, new FrameLayout.LayoutParams(-1, -1));
         status = NativeFilePreview.empty(ui, ui.t("Loading file…"));
         status.setGravity(Gravity.CENTER); status.setBackgroundColor(ui.soft);
+        presentation.paint(status, snapshot -> status.setBackgroundColor(new WebPalette(snapshot.dark).soft));
+        presentation.textColor(status, snapshot -> NativeDomainPresentation.color(snapshot, statusFailed ? "error" : "muted"));
         status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         viewport.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         addView(viewport, new LayoutParams(-1, 0, 1)); controls();
@@ -135,12 +142,12 @@ final class NativePdfPreview extends LinearLayout implements AutoCloseable {
 
     private void updateStatus() {
         if (failedPages.get(page.currentPage())) { failure(); return; }
-        status.setText(ui.t("Loading file…")); status.setTextColor(ui.muted);
+        statusFailed = false; status.setText(ui.t("Loading file…")); status.setTextColor(ui.muted);
         // Overlay messages so loading and errors never change the document viewport or leave a gap.
         status.setVisibility(page.ready() ? View.GONE : View.VISIBLE);
     }
 
-    private void failure() { status.setText(ui.t("This PDF cannot be previewed. Download it to open locally.")); status.setTextColor(ui.error); status.setVisibility(View.VISIBLE); }
+    private void failure() { statusFailed = true; status.setText(ui.t("This PDF cannot be previewed. Download it to open locally.")); status.setTextColor(ui.error); status.setVisibility(View.VISIBLE); }
 
     @Override public void close() {
         if (closed) return;
@@ -149,7 +156,7 @@ final class NativePdfPreview extends LinearLayout implements AutoCloseable {
         NativePdfDocument captured = document; document = null;
         count = 0;
         if (captured != null) release(captured);
-        controls();
+        controls(); presentation.close();
     }
     private void release(NativePdfDocument value) {
         try { worker.execute(value::close); }

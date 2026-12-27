@@ -11,20 +11,25 @@ import android.widget.TextView;
 final class NativeConnecting extends FrameLayout {
     final TextView message;
     final Button retry;
-    NativeConnecting(NativeUi ui, String error, Runnable retry, Runnable settings) {
-        super(ui.context);
+    final NativeDomainPresentation presentation;
+    NativeConnecting(NativeUi parent, String error, Runnable retry, Runnable settings) {
+        super(parent.context);
+        presentation = new NativeDomainPresentation(parent, this);
+        NativeUi ui = presentation.ui;
         LinearLayout body = ui.padded(28, 25);
         body.setGravity(Gravity.CENTER);
         body.addView(ui.logo(32));
-        body.addView(ui.space(15));
-        TextView status = ui.text(ui.t("Connecting to your workspace…"), 12, ui.muted);
+        presentation.padding(body, 25, 25);
+        presentation.surface(this, "surface", 0, false);
+        body.addView(presentation.gap(15));
+        TextView status = presentation.secondary(ui.t("Connecting to your workspace…"));
         status.setGravity(Gravity.CENTER);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         body.addView(status);
-        body.addView(ui.space(15));
-        message = ui.text("", 12, ui.error); message.setGravity(Gravity.CENTER);
-        body.addView(message); body.addView(ui.space(15));
-        this.retry = ui.button(ui.t("Retry"), false, retry); body.addView(this.retry);
+        body.addView(presentation.gap(15));
+        message = presentation.error(""); message.setGravity(Gravity.CENTER);
+        body.addView(message); body.addView(presentation.gap(15));
+        this.retry = presentation.button(ui.t("Retry"), false, retry); body.addView(this.retry);
         bind(error, false);
         addView(body, new LayoutParams(-1, -1));
         NativeUi.IconButton preferences = ui.icon("settings", 20, ui.t("Settings"), settings);
@@ -32,6 +37,7 @@ final class NativeConnecting extends FrameLayout {
         top.topMargin = ui.dp(20);
         top.setMarginEnd(ui.dp(20));
         addView(preferences, top);
+        presentation.margins(preferences, 20, 0);
     }
     void bind(String error, boolean busy) {
         message.setText(error == null ? "" : error);

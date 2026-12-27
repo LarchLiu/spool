@@ -30,9 +30,11 @@ final class NativeChatOperators extends FrameLayout {
         setContentDescription(names.toString());
         popup = new NativePopover(ui, 240, 12, 7, 16);
         close = () -> { if (!hovered && !hasFocus()) popup.dismiss(); };
+        NativeUi menuUi = popup.ui;
         for (JSONObject person : people) {
-            LinearLayout row = ui.row(); row.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6)); row.addView(ui.avatar(person, 28), new LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)));
-            TextView name = ui.text(NativeAvatars.name(person), 13, ui.text); ui.fixedLineHeight(name, 15f / 13); ui.preciseText(name);
+            LinearLayout row = menuUi.row(); row.setPadding(ui.dp(8), 0, ui.dp(8), 0); popup.presentation.padding(row, 6, 6);
+            row.addView(menuUi.avatar(person, 28), new LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)));
+            TextView name = popup.presentation.label(NativeAvatars.name(person), "text.ui");
             LinearLayout.LayoutParams copy = new LinearLayout.LayoutParams(0, -2, 1); copy.setMarginStart(ui.dp(9)); row.addView(name, copy); popup.content.addView(row, new LinearLayout.LayoutParams(-1, -2));
         }
         popup.content.setContentDescription(getContentDescription());

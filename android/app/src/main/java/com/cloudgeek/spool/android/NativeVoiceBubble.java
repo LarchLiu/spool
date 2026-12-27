@@ -13,6 +13,7 @@ import java.io.File;
 
 /** Native voice message bubble: play/pause, seekable waveform, duration, and collapsible transcript. */
 final class NativeVoiceBubble extends LinearLayout {
+    private final NativeDomainPresentation chrome;
     private final NativeUi ui;
     final NativeVoicePlayButton playButton;
     final NativeVoiceWaveformView waveform;
@@ -43,15 +44,17 @@ final class NativeVoiceBubble extends LinearLayout {
                 : NativeVoiceRecorder.formatDuration(durationMs));
         if (error) {
             statusView.setText(ui.t("Could not play voice message"));
-            statusView.setTextColor(ui.error);
+            chrome.textColor(statusView, "error");
             statusView.setVisibility(VISIBLE);
         } else if (statusView.getText().equals(ui.t("Could not play voice message"))) {
             statusView.setVisibility(GONE);
         }
     }
 
-    NativeVoiceBubble(NativeUi ui) {
-        super(ui.context);
+    NativeVoiceBubble(NativeUi parent) {
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui;
         this.ui = ui;
         setOrientation(VERTICAL);
         GradientDrawable shape = ui.shape(ui.soft, 16, ui.line);
@@ -60,7 +63,8 @@ final class NativeVoiceBubble extends LinearLayout {
                 ui.dp(5), ui.dp(5), ui.dp(16), ui.dp(16)
         });
         setBackground(shape);
-        setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        chrome.paint(this, next -> { GradientDrawable surface = ui.shape(new WebPalette(next.dark).soft, chrome.corner(next, 16), NativeDomainPresentation.color(next, "border")); float radius = ui.dp(chrome.corner(next, 16)), tail = ui.dp(chrome.corner(next, 5)); surface.setCornerRadii(new float[] {radius,radius,radius,radius,tail,tail,radius,radius}); setBackground(surface); });
+        setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10)); NativeDomainPresentation.find(ui).padding(this, 10, 10);
 
         LinearLayout mainRow = ui.row();
         mainRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -83,15 +87,15 @@ final class NativeVoiceBubble extends LinearLayout {
         waveParams.rightMargin = ui.dp(10);
         mainRow.addView(waveform, waveParams);
 
-        durationView = ui.text("0:00", 12, ui.muted);
+        durationView = NativeDomainPresentation.find(ui).meta("0:00");
         durationView.setSingleLine(true);
         durationView.setFontFeatureSettings("tnum");
         mainRow.addView(durationView, new LinearLayout.LayoutParams(-2, -2));
 
         transcriptToggle = ui.row();
         transcriptToggle.setGravity(Gravity.CENTER_VERTICAL);
-        transcriptToggle.setPadding(ui.dp(6), ui.dp(4), ui.dp(6), ui.dp(4));
-        transcriptToggle.setBackground(ui.states(0, 8, 0, ui.hover, 0, ui.hover));
+        transcriptToggle.setPadding(ui.dp(6), ui.dp(4), ui.dp(6), ui.dp(4)); NativeDomainPresentation.find(ui).padding(transcriptToggle, 4, 4);
+        transcriptToggle.setBackground(ui.states(0, 8, 0, ui.hover, 0, ui.hover)); NativeDomainPresentation.find(ui).paint(transcriptToggle, next -> transcriptToggle.setBackground(ui.states(0, NativeDomainPresentation.find(ui).corner(next, 8), 0, new WebPalette(next.dark).hover, 0, new WebPalette(next.dark).hover)));
         transcriptToggle.setFocusable(true);
         transcriptToggle.setClickable(true);
         ImageView docIcon = new ImageView(ui.context);
@@ -109,26 +113,26 @@ final class NativeVoiceBubble extends LinearLayout {
 
         addView(mainRow, new LinearLayout.LayoutParams(-1, -2));
 
-        statusView = ui.text("", 12, ui.muted);
+        statusView = NativeDomainPresentation.find(ui).label("", "text.secondary");
         statusView.setVisibility(GONE);
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
         statusParams.topMargin = ui.dp(6);
-        addView(statusView, statusParams);
+        addView(statusView, statusParams); chrome.margins(statusView, 6, 0);
 
         transcriptDivider = new View(ui.context);
         transcriptDivider.setBackgroundColor(ui.line);
         transcriptDivider.setVisibility(GONE);
         LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(-1, ui.dp(1));
         divParams.topMargin = ui.dp(8);
-        addView(transcriptDivider, divParams);
+        addView(transcriptDivider, divParams); chrome.margins(transcriptDivider, 8, 0); chrome.paint(transcriptDivider, next -> transcriptDivider.setBackgroundColor(NativeDomainPresentation.color(next, "border")));
 
-        transcriptView = ui.text("", 13, ui.text);
+        transcriptView = NativeDomainPresentation.find(ui).label("", "text.body");
         transcriptView.setTextIsSelectable(true);
-        ui.lineHeight(transcriptView, 1.5f);
+
         transcriptView.setVisibility(GONE);
         LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(-1, -2);
         textParams.topMargin = ui.dp(8);
-        addView(transcriptView, textParams);
+        addView(transcriptView, textParams); chrome.margins(transcriptView, 8, 0);
     }
 
     void bind(JSONObject voice, String text, boolean transcribing, NativeVoicePlayer player, File localFile) {
@@ -160,7 +164,7 @@ final class NativeVoiceBubble extends LinearLayout {
 
         if (transcribing && !hasTranscript) {
             statusView.setText(ui.t("Transcribing…"));
-            statusView.setTextColor(ui.muted);
+            chrome.textColor(statusView, "muted");
             statusView.setVisibility(VISIBLE);
         } else if (!statusView.getText().equals(ui.t("Could not play voice message"))) {
             statusView.setVisibility(GONE);

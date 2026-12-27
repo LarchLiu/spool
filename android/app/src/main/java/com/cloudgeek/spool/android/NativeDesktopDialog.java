@@ -51,9 +51,12 @@ final class NativeDesktopDialog extends Dialog {
         this(ui, transport, io, dismissed, "");
     }
 
-    NativeDesktopDialog(NativeUi ui, NativeDesktopConnection.Transport transport, Executor io, Runnable dismissed, String serverName) {
-        super(ui.context);
-        this.ui = ui;
+    final NativeDomainPresentation presentation;
+
+    NativeDesktopDialog(NativeUi parent, NativeDesktopConnection.Transport transport, Executor io, Runnable dismissed, String serverName) {
+        super(parent.context);
+        presentation = new NativeDomainPresentation(parent, getWindow().getDecorView());
+        NativeUi ui = presentation.ui; this.ui = ui;
         Configuration config = new Configuration(ui.context.getResources().getConfiguration());
         config.setLocale(Locale.forLanguageTag(ui.locale));
         labels = ui.context.createConfigurationContext(config);
@@ -78,12 +81,18 @@ final class NativeDesktopDialog extends Dialog {
             return insets;
         });
         heading = ui.row(); heading.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
-        TextView title = ui.bold(serverName.isEmpty() ? label(R.string.desktop_title) : serverName + " · " + label(R.string.desktop_title), 16);
+        TextView title = NativeDomainPresentation.heading(ui, serverName.isEmpty() ? label(R.string.desktop_title) : serverName + " · " + label(R.string.desktop_title), "text.heading.md", 16);
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         shell.addView(heading);
-        status = ui.text(label(R.string.desktop_connecting), 12, ui.muted);
+        status = NativeDomainPresentation.label(ui, label(R.string.desktop_connecting), "text.secondary", 12, ui.muted);
         status.setPadding(ui.dp(12), ui.dp(5), ui.dp(12), ui.dp(5));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        presentation.padding(heading, 6, 6); presentation.padding(status, 5, 5);
+        presentation.textColor(status, next -> NativeDomainPresentation.color(next, ended ? "error" : "muted"));
+        presentation.paint(shell, next -> {
+            shell.setBackgroundColor(fullscreen ? 0xff101010 : new WebPalette(next.dark).surface);
+            getWindow().setStatusBarColor(new WebPalette(next.dark).surface); getWindow().setNavigationBarColor(new WebPalette(next.dark).surface);
+        });
         shell.addView(status);
         desktop = new NativeDesktopView(ui, this::send, reason -> main.post(() -> failed(reason)), this::updateControls,
                 () -> {
@@ -96,7 +105,7 @@ final class NativeDesktopDialog extends Dialog {
         shell.addView(viewer, new LinearLayout.LayoutParams(-1, 0, 1));
         dock = ui.row();
         dock.setClickable(true);
-        dock.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        dock.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4)); presentation.padding(dock, 4, 4);
         toolbarControls = ui.row();
         dock.addView(toolbarControls, new LinearLayout.LayoutParams(0, -2, 1));
         HorizontalScrollView tools = new HorizontalScrollView(ui.context);
@@ -122,7 +131,7 @@ final class NativeDesktopDialog extends Dialog {
         toolbarToggle = button(dock, "chevron_down", label(R.string.desktop_toolbar_collapse), () -> setToolbarCollapsed(!toolbarCollapsed));
         FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.END);
         placement.setMargins(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
-        viewer.addView(dock, placement);
+        viewer.addView(dock, placement); presentation.margins(dock, 8, 8);
         setContentView(shell);
         setCanceledOnTouchOutside(false);
         Window window = getWindow();
@@ -184,28 +193,31 @@ final class NativeDesktopDialog extends Dialog {
         sharedFiles = new NativeDesktopFiles(ui, labels, io, connection::files, documents, this::hideSharedFiles);
         FrameLayout.LayoutParams filesPlacement = new FrameLayout.LayoutParams(-1, -1);
         filesPlacement.setMargins(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
-        viewer.addView(sharedFiles, filesPlacement);
+        viewer.addView(sharedFiles, filesPlacement); presentation.margins(sharedFiles, 8, 8);
         setOnDismissListener(dialog -> {
             dispose(); dismissed.run();
         });
         updateControls();
     }
 
-    String label(int id) { return labels.getString(id); }
+    String label(int id) { return NativeLocalPresentation.resource(ui.context, ui.locale, id); }
     private NativeUi.IconButton button(LinearLayout parent, String kind, String text, Runnable run) {
         NativeUi.IconButton button = ui.icon(kind, 20, text, run);
         button.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
         iconKind(button, kind);
         describe(button, text);
         button.setImageTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_selected}, new int[0]}, new int[]{0xffffc7a8, 0xfff5f5f5}));
-        StateListDrawable background = new StateListDrawable();
-        background.addState(new int[]{-android.R.attr.state_enabled}, ui.shape(0, 8, 0));
-        background.addState(new int[]{android.R.attr.state_pressed}, ui.shape(0x40ffffff, 8, 0));
-        background.addState(new int[]{android.R.attr.state_selected}, ui.shape(0x26ffffff, 8, 0));
-        background.addState(new int[]{android.R.attr.state_focused}, ui.shape(0x26ffffff, 8, 0));
-        background.addState(new int[]{android.R.attr.state_hovered}, ui.shape(0x26ffffff, 8, 0));
-        background.addState(new int[0], ui.shape(0, 8, 0));
-        button.setBackground(background);
+        presentation.paint(button, next -> {
+            float radius = presentation.corner(next, 8);
+            StateListDrawable background = new StateListDrawable();
+            background.addState(new int[]{-android.R.attr.state_enabled}, ui.shape(0, radius, 0));
+            background.addState(new int[]{android.R.attr.state_pressed}, ui.shape(0x40ffffff, radius, 0));
+            background.addState(new int[]{android.R.attr.state_selected}, ui.shape(0x26ffffff, radius, 0));
+            background.addState(new int[]{android.R.attr.state_focused}, ui.shape(0x26ffffff, radius, 0));
+            background.addState(new int[]{android.R.attr.state_hovered}, ui.shape(0x26ffffff, radius, 0));
+            background.addState(new int[0], ui.shape(0, radius, 0));
+            button.setBackground(background);
+        });
         button.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info); info.setClassName("android.widget.Button");
@@ -377,7 +389,7 @@ final class NativeDesktopDialog extends Dialog {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); backCallback = null;
         }
         documents.close(); sharedFiles.close(); clipboard.close(); desktop.close(); connection.close();
-        main.removeCallbacksAndMessages(null);
+        presentation.close(); main.removeCallbacksAndMessages(null);
     }
     @Override public void dismiss() { dispose(); super.dismiss(); }
     @Override public void onWindowFocusChanged(boolean focus) {

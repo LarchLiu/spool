@@ -29,6 +29,7 @@ final class NativeDomainPresentation implements AutoCloseable {
     private final Map<TextView, View.OnAttachStateChangeListener> textListeners = new WeakHashMap<>();
     private final Map<TextView, Runnable> textCleanups = new WeakHashMap<>();
     private final Map<TextView, Boolean> tabs = new WeakHashMap<>();
+    private final Map<TextView, String> typefaces = new WeakHashMap<>();
     private final Map<View, float[]> paddings = new WeakHashMap<>();
     private final Map<TextView, java.util.function.ToIntFunction<NativeAppearanceSnapshot>> colors = new WeakHashMap<>();
     private final Map<View, java.util.List<Consumer<NativeAppearanceSnapshot>>> painters = new LinkedHashMap<>();
@@ -85,6 +86,10 @@ final class NativeDomainPresentation implements AutoCloseable {
         });
         if (attached && viewport.isAttachedToWindow()) scope.attach();
     }
+    boolean reflowing(android.widget.ScrollView viewport) {
+        ScrollScope scope = scrolls.get(viewport);
+        return scope != null && (scope.pending != null || scope.restoring);
+    }
     private NativeAppearancePreferences.Subscription subscription;
     private NativeAppearanceSnapshot snapshot;
     private boolean attached, closed;
@@ -93,10 +98,10 @@ final class NativeDomainPresentation implements AutoCloseable {
     NativeDomainPresentation(NativeUi parent, View root) {
         this.root = root;
         NativeDomainPresentation owner = find(parent);
-        appearance = owner != null ? owner.appearance : parent.documentPresentation != null ? parent.documentPresentation.appearance
+        appearance = parent.appearanceRuntime != null ? parent.appearanceRuntime : owner != null ? owner.appearance : parent.documentPresentation != null ? parent.documentPresentation.appearance
                 : parent.chatPresentation == null ? null : parent.chatPresentation.appearanceRuntime();
         ui = new NativeUi(parent.context, parent.dark, parent.locale);
-        ui.syntax = parent.syntax; ui.codeWorker = parent.codeWorker; ui.cjkFonts = parent.cjkFonts;
+        ui.inherit(parent);
         owners.put(ui, new WeakReference<>(this));
         snapshot = appearance == null || appearance.snapshot() == null ? NativeCodePresentation.defaults(ui) : appearance.snapshot();
         typography = new NativeTypographySession(root, ui, runtime);
@@ -122,7 +127,7 @@ final class NativeDomainPresentation implements AutoCloseable {
         if (appearance != null) subscription = appearance.subscribe(this::refresh);
         refresh(appearance == null || appearance.snapshot() == null ? snapshot : appearance.snapshot());
     }
-    private void detach() {
+    void detach() {
         attached = false;
         if (scrollObserver != null && scrollObserver.isAlive()) scrollObserver.removeOnPreDrawListener(restoreScrolls);
         scrollObserver = null;
@@ -135,7 +140,9 @@ final class NativeDomainPresentation implements AutoCloseable {
         NativeTypographyProtection.Input input = new NativeTypographyProtection.Input(root);
         // 在文字和间距 painter 之前捕获；快速连续变化共享同一个待恢复锚点。
         if (next.typographyChanged || next.layoutChanged) beforeReflow();
-        snapshot = next; typography.refreshAppearance(next);
+        snapshot = next;
+        ui.refreshPresentation(next.dark, ui.presentationLocale());
+        typography.refreshAppearance(next);
         var visible = new ArrayList<Consumer<NativeAppearanceSnapshot>>();
         for (var bindings : painters.values()) visible.addAll(bindings);
         for (var painter : visible) painter.accept(next);
@@ -183,6 +190,7 @@ final class NativeDomainPresentation implements AutoCloseable {
         }
     }
     NativeAppearanceSnapshot snapshot() { return snapshot; }
+    NativeAppearanceRuntime appearanceRuntime() { return appearance; }
     <T extends TextView> T text(T view, String role) {
         if (role.equals(roles.get(view))) return view;
         WeakReference<NativeDomainPresentation> previous = textOwners.get(view);
@@ -195,6 +203,11 @@ final class NativeDomainPresentation implements AutoCloseable {
             public void onViewAttachedToWindow(View attached) {
                 TextView target = (TextView) attached;
                 if (!closed && id.equals(ids.get(target))) {
+                    ViewGroup.LayoutParams bounds = target.getLayoutParams();
+                    if (bounds != null && bounds.height > 0) {
+                        target.setMinimumHeight(Math.max(target.getMinimumHeight(), bounds.height));
+                        bounds.height = ViewGroup.LayoutParams.WRAP_CONTENT; target.setLayoutParams(bounds);
+                    }
                     typography.apply(target, role, role.equals("text.body"), null, viewportWidth());
                     typography.bind(id, target, role, role.equals("text.body"));
                 }
@@ -217,7 +230,13 @@ final class NativeDomainPresentation implements AutoCloseable {
         Runnable cleanup = textCleanups.remove(view); if (cleanup != null) cleanup.run();
     }
     private int viewportWidth() { return root.getWidth() > 0 ? root.getWidth() : ui.dp(root.getResources().getConfiguration().screenWidthDp); }
+    void textTypeface(TextView view, String family) {
+        typefaces.put(view, family);
+        view.setTypeface(android.graphics.Typeface.create(family, android.graphics.Typeface.NORMAL));
+    }
     private void foreground(TextView view, String role) {
+        String family = typefaces.get(view);
+        if (family != null) view.setTypeface(android.graphics.Typeface.create(family, android.graphics.Typeface.NORMAL));
         var custom = colors.get(view);
         int color = custom == null ? color(snapshot, NativeTypography.resolve(role, runtime.textSize()).colorName) : custom.applyAsInt(snapshot);
         view.setTextColor(color); view.setLinkTextColor(new WebPalette(snapshot.dark).primary);
@@ -246,7 +265,7 @@ final class NativeDomainPresentation implements AutoCloseable {
             case "muted": return next.moreContrast ? palette.text : palette.muted;
             case "primary": return palette.primary;
             case "onPrimary": return palette.onPrimary;
-            case "error": return palette.notificationFailed;
+            case "error": return palette.error;
             case "success": return palette.notificationCompleted;
             case "border": return next.moreContrast ? palette.text : palette.borderStrong;
             default: return palette.text;
@@ -316,9 +335,15 @@ final class NativeDomainPresentation implements AutoCloseable {
         else {
             normal = new float[] {view.getPaddingLeft(), top, view.getPaddingRight(), bottom}; paddings.put(view, normal);
             float[] baseline = normal;
-            paint(view, next -> view.setPadding((int) baseline[0], spacing(next, baseline[1]), (int) baseline[2], spacing(next, baseline[3])));
+            paint(view, next -> applyPadding(view, (int) baseline[0], spacing(next, baseline[1]), (int) baseline[2], spacing(next, baseline[3])));
         }
-        view.setPadding((int) normal[0], spacing(snapshot, normal[1]), (int) normal[2], spacing(snapshot, normal[3]));
+        applyPadding(view, (int) normal[0], spacing(snapshot, normal[1]), (int) normal[2], spacing(snapshot, normal[3]));
+    }
+    private static void applyPadding(View view, int left, int top, int right, int bottom) {
+        // CheckedTextView 重复设置相同 padding 也可能请求布局；回收行附着时只提交真实变化。
+        if (view.getPaddingLeft() != left || view.getPaddingTop() != top
+                || view.getPaddingRight() != right || view.getPaddingBottom() != bottom)
+            view.setPadding(left, top, right, bottom);
     }
     View gap(float normal) { View gap = ui.space(Math.round(normal)); paint(gap, next -> {
         ViewGroup.LayoutParams at = gap.getLayoutParams();
@@ -343,7 +368,35 @@ final class NativeDomainPresentation implements AutoCloseable {
     }
     static void bindPadding(NativeUi ui, View view, float top, float bottom) { var owner = find(ui); if (owner != null) owner.padding(view, top, bottom); }
     static View gap(NativeUi ui, float normal) { var owner = find(ui); return owner == null ? ui.space(Math.round(normal)) : owner.gap(normal); }
-    static TextView label(NativeUi ui, String value, String role, float oldSize, int oldColor) { var owner = find(ui); return owner == null ? ui.text(value, Math.round(oldSize), oldColor) : owner.label(value, role); }
+    static TextView label(NativeUi ui, String value, String role, float oldSize, int oldColor) {
+        var owner = find(ui);
+        TextView view = owner == null ? ui.text(value, Math.round(oldSize), oldColor) : owner.label(value, role);
+        if (owner != null && oldColor != ui.text && oldColor != ui.muted && oldColor != ui.subtle) {
+            if (oldColor == ui.error) owner.textColor(view, "error");
+            else if (oldColor == ui.primary) owner.textColor(view, "primary");
+            else if (oldColor == ui.onPrimary) owner.textColor(view, "onPrimary");
+            else if (oldColor == ui.noticeText) owner.textColor(view, next -> new WebPalette(next.dark).noticeText);
+        }
+        return view;
+    }
+    static TextView heading(NativeUi ui, String value, String role, float oldSize) { return label(ui, value, role, oldSize, ui.text); }
+    static EditText field(NativeUi ui, String hint, boolean secret) { var owner = find(ui); return owner == null ? ui.field(hint, secret) : owner.field(hint, secret); }
+    static Button button(NativeUi ui, String value, boolean primary, Runnable click) { var owner = find(ui); return owner == null ? ui.button(value, primary, click) : owner.button(value, primary, click); }
+    static void bindMargins(NativeUi ui, View view, float top, float bottom) { var owner = find(ui); if (owner != null) owner.margins(view, top, bottom); }
+    static void bindSurface(NativeUi ui, View view, String surface, float radius, boolean border) { var owner = find(ui); if (owner != null) owner.surface(view, surface, radius, border); }
+    static void bindTextColor(NativeUi ui, TextView view, String color) { var owner = find(ui); if (owner != null) owner.textColor(view, color); }
+    static float corner(NativeUi ui, float radius) { var owner = find(ui); return owner == null || radius >= 50 ? radius : owner.corner(owner.snapshot(), radius); }
+    static int spacing(NativeUi ui, float normal) { var owner = find(ui); return owner == null ? ui.dp(normal) : owner.spacing(owner.snapshot(), normal); }
+    static void bindBackground(NativeUi ui, View view, java.util.function.Supplier<android.graphics.drawable.Drawable> background) { var owner = find(ui); if (owner != null) owner.paint(view, next -> view.setBackground(background.get())); }
+    static void bindCanvas(NativeUi ui, View view, android.graphics.Paint paint, String role, Runnable metrics) {
+        var owner = find(ui); if (owner == null) return;
+        owner.paint(view, next -> {
+            NativeTypography.TextStyle style = NativeTypography.resolve(role, next.textSize);
+            paint.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp, view.getResources().getDisplayMetrics()));
+            paint.setTypeface(NativeTypefaces.weight(style.fontWeight)); paint.setColor(color(next, style.colorName));
+            metrics.run(); view.requestLayout(); view.invalidate();
+        });
+    }
 
     /** 按平台弹窗公开的标题、消息、按钮与列表槽位绑定，不遍历任意自定义内容。 */
     static NativeDomainPresentation alert(NativeUi parent, AlertDialog dialog) {

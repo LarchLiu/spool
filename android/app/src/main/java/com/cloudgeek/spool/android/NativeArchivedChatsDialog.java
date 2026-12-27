@@ -20,10 +20,11 @@ final class NativeArchivedChatsDialog extends NativeDialog {
     private String pendingID = "";
     private int requestEpoch;
     private final Button retry;
-    NativeArchivedChatsDialog(NativeUi ui, String projectName, Actions calls) {
-        super(ui, ui.t("Archived chats") + " · " + projectName, ui.t("Cancel"));
+    NativeArchivedChatsDialog(NativeUi parent, String projectName, Actions calls) {
+        super(parent, parent.t("Archived chats") + " · " + projectName, parent.t("Cancel"));
+        NativeUi ui = this.ui;
         this.calls = calls;
-        retry = ui.quietButton(ui.t("Retry"), this::load);
+        retry = NativeDomainPresentation.find(ui).quiet(ui.t("Retry"), this::load);
         actions.addView(retry); retry.setVisibility(View.GONE);
     }
     @Override public void show() { reset(); super.show(); load(); }
@@ -38,7 +39,7 @@ final class NativeArchivedChatsDialog extends NativeDialog {
         if (pending || !isShowing()) return;
         final int request = ++requestEpoch;
         clearPending(); error.setVisibility(View.GONE); retry.setVisibility(View.GONE);
-        body.removeAllViews(); body.addView(ui.text(ui.t("Loading…"), 13, ui.muted));
+        body.removeAllViews(); body.addView(NativeDomainPresentation.find(ui).label(ui.t("Loading…"), "text.secondary"));
         calls.read(result -> {
             if (!current(request)) return;
             ++requestEpoch; chats = result == null ? new JSONArray() : result; render();
@@ -54,14 +55,14 @@ final class NativeArchivedChatsDialog extends NativeDialog {
     }
     private void render() {
         body.removeAllViews();
-        if (chats.length() == 0) body.addView(ui.text(ui.t("No archived chats"), 13, ui.muted));
+        if (chats.length() == 0) body.addView(NativeDomainPresentation.find(ui).label(ui.t("No archived chats"), "text.secondary"));
         for (int i = 0; i < chats.length(); i++) {
             JSONObject chat = chats.optJSONObject(i);
             if (chat == null || !chat.optBoolean("archived") || !"deepseek-harness".equals(chat.optString("backend"))) continue;
             LinearLayout row = ui.row();
             String title = chat.optString("title"); if (title.isEmpty()) title = ui.t("New chat");
-            row.addView(ui.text(title, 13, ui.text), new LinearLayout.LayoutParams(0, -2, 1));
-            Button restore = ui.quietButton(ui.t(pending && chat.optString("id").equals(pendingID) ? "Restoring…" : "Restore chat"), () -> restore(chat));
+            row.addView(NativeDomainPresentation.find(ui).label(title, "text.ui"), new LinearLayout.LayoutParams(0, -2, 1));
+            Button restore = NativeDomainPresentation.find(ui).quiet(ui.t(pending && chat.optString("id").equals(pendingID) ? "Restoring…" : "Restore chat"), () -> restore(chat));
             restore.setContentDescription(ui.t("Restore chat") + ": " + title);
             ui.setButtonIcon(restore, "refresh", 15, false); restore.setEnabled(!pending && chat.optBoolean("can_control") && calls.canRestore(chat));
             row.addView(restore); body.addView(row, new LinearLayout.LayoutParams(-1, -2));

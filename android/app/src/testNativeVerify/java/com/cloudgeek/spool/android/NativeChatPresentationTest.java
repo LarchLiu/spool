@@ -158,11 +158,12 @@ public class NativeChatPresentationTest {
             assertEquals(new WebPalette(true).text, ReflectionHelpers.<Integer>getField(composer.box, "border").intValue());
             assertEquals(new WebPalette(true).elevated, ((android.graphics.drawable.ColorDrawable) activity.typographyView("header").getBackground()).getColor());
             assertEquals(measurements, session.measurements); assertSame(bodyLayout, body(user(activity)).getLayout());
-            int padding = composer.input.getPaddingTop();
+            int padding = composer.input.getPaddingTop(), horizontal = composer.getPaddingLeft(), bottom = composer.getPaddingBottom();
             activity.updateAppearance("layout", new JSONObject("{\"density\":\"comfortable\"}")); frames(activity, 360);
             NativeAppearanceSnapshot layout = activity.appearanceSnapshot();
             assertTrue(layout.layoutRevision > color.layoutRevision); assertEquals(color.typographyRevision, layout.typographyRevision);
             assertTrue(composer.input.getPaddingTop() > padding); assertEquals(16f, composer.input.getTextSize(), .01f);
+            assertEquals(horizontal, composer.getPaddingLeft()); assertTrue(composer.getPaddingBottom() > bottom);
             assertTrue(session.measurements > measurements);
             measurements = session.measurements;
             composer.send.setKind("spinner");
@@ -183,13 +184,14 @@ public class NativeChatPresentationTest {
         }
     }
 
-    @Test public void recyclingReadsTheCurrentRichTextSnapshotWhileIUIStaysUnchanged() throws Exception {
+    @Test public void recyclingReadsTheCurrentRichTextSnapshotAndUpdatesIUIWithoutReplacingItsInput() throws Exception {
         try (ActivityController<NativeVisualProbeActivity> controller = scene(360)) {
             NativeVisualProbeActivity activity = controller.get(); frames(activity, 360);
             NativeMessage rich = (NativeMessage) activity.typographyView("rich-user"); TextView richBody = body(rich);
             List<TextView> iuiTexts = texts(activity.typographyView("iui"));
             EditText iui = (EditText) iuiTexts.stream().filter(view -> view instanceof EditText).findFirst().orElseThrow();
-            Editable draft = iui.getText(); float iuiSize = iui.getTextSize();
+            Editable draft = iui.getText(); String iuiSource = draft.toString();
+            assertEquals(16f, iui.getTextSize(), .01f); iui.setSelection(1, 6);
             android.text.Spanned spans = (android.text.Spanned) richBody.getText();
             Object[] links = spans.getSpans(0, spans.length(), android.text.style.ClickableSpan.class);
             assertTrue(links.length > 0);
@@ -197,7 +199,10 @@ public class NativeChatPresentationTest {
             NativeMessage first = user(activity);
             activity.selectTypography("large"); frames(activity, 360);
             history(activity).latest(); frames(activity, 360);
-            assertEquals(iuiSize, iui.getTextSize(), .01f); assertSame(draft, iui.getText());
+            // IUI 已迁移到共享 text.input；回收聊天项不应重建其独立输入或重置草稿。
+            assertEquals(18f, iui.getTextSize(), .01f); assertSame(draft, iui.getText());
+            assertEquals(iuiSource, iui.getText().toString());
+            assertEquals(1, iui.getSelectionStart()); assertEquals(6, iui.getSelectionEnd());
             NativeMessage mountedRich = mountedMessage(history(activity), false); assertNotNull(mountedRich);
             assertEquals(18f, body(mountedRich).getTextSize(), .01f);
             int markwonViews = 0;
@@ -207,15 +212,20 @@ public class NativeChatPresentationTest {
             assertTrue("必须验证实际挂载的 Markwon 文字", markwonViews > 0);
             activity.selectTypography("small"); frames(activity, 360);
             history(activity).probePosition(0); frames(activity, 360);
+            assertEquals(16f, iui.getTextSize(), .01f);
             assertEquals(14f, body(user(activity)).getTextSize(), .01f);
             assertEquals(11f, user(activity).footer.time.getTextSize(), .01f);
             first = user(activity);
-            // 同一正式消息从纯文本变为富文本仍消费正文角色，代码语义和 IUI 不被迁移。
+            // 同一正式消息从纯文本变为富文本仍消费正文角色；行内代码语义与独立 IUI 输入状态不变。
             first.bindSource("Now **rich** with `code`"); frames(activity, 360);
             activity.selectTypography("large"); frames(activity, 360);
             assertEquals(18f, body(first).getTextSize(), .01f);
             assertTrue(body(first).getText().toString().contains("code"));
-            assertSame(draft, iui.getText());
+            assertEquals(18f, iui.getTextSize(), .01f); assertSame(draft, iui.getText());
+            assertSame(iui, texts(activity.typographyView("iui")).stream()
+                    .filter(view -> view instanceof EditText).findFirst().orElseThrow());
+            assertEquals(iuiSource, iui.getText().toString());
+            assertEquals(1, iui.getSelectionStart()); assertEquals(6, iui.getSelectionEnd());
         }
     }
 

@@ -627,15 +627,47 @@ public class MainActivityTranscriptTest {
     }
 
     @Test public void latestIsWiredToTheCurrentActivitySurfaceAndOldOrBackgroundButtonsAreInert() throws Exception {
-        try(MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
-            show(h,chat()); NativeComposerDock old=h.get("composerDock"); androidx.core.widget.NestedScrollView scroll=h.get("history");
-            views(h.get("historyContent"),NativeUserRow.class).get(0).message.toggle.performClick(); layout(h);
-            scroll.scrollTo(0,0); assertEquals(View.VISIBLE,old.latest.getVisibility()); old.latest.performClick();
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400)); assertEquals(h.<View>get("historyContent").getHeight()-scroll.getHeight(),scroll.getScrollY());
-            h.call("render"); layout(h); androidx.core.widget.NestedScrollView next=h.get("history"); next.scrollTo(0,0);
-            old.latest.performClick(); Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400)); assertEquals(0,next.getScrollY());
-            h.controller.pause().stop(); h.<NativeComposerDock>get("composerDock").latest.performClick();
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400)); assertEquals(0,next.getScrollY());
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
+            JSONObject value = chat();
+            // 明确建立远离底部的历史，不依赖某个字号下短提示词展开后的偶然高度。
+            value.getJSONObject("transcript").getJSONArray("parts").getJSONObject(1)
+                    .put("text", "Earlier response paragraph.\n\n".repeat(60));
+            show(h, value); for (int i = 0; i < 5; i++) layout(h);
+            NativeComposerDock old = h.get("composerDock");
+            androidx.core.widget.NestedScrollView scroll = h.get("history");
+            assertTrue("The fixture must provide scrollable history", scroll.canScrollVertically(-1));
+            assertEquals(View.GONE, old.latest.getVisibility());
+            scroll.scrollTo(0, 0);
+            assertTrue(scroll.canScrollVertically(1)); assertEquals(View.VISIBLE, old.latest.getVisibility());
+            old.latest.performClick(); Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+            assertEquals(h.<View>get("historyContent").getHeight() - scroll.getHeight(), scroll.getScrollY());
+            assertEquals(View.GONE, old.latest.getVisibility());
+            h.call("render"); for (int i = 0; i < 5; i++) layout(h);
+            androidx.core.widget.NestedScrollView next = h.get("history");
+            NativeComposerDock current = h.get("composerDock"); assertNotSame(old, current);
+            next.scrollTo(0, 0); assertEquals(View.VISIBLE, current.latest.getVisibility());
+            old.latest.performClick(); Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+            assertEquals(0, next.getScrollY()); assertEquals(View.VISIBLE, current.latest.getVisibility());
+            current.latest.performClick(); Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+            assertEquals(h.<View>get("historyContent").getHeight() - next.getHeight(), next.getScrollY());
+            assertEquals(View.GONE, current.latest.getVisibility());
+            next.scrollTo(0, 0); assertEquals(View.VISIBLE, current.latest.getVisibility());
+            h.controller.pause().stop(); current.latest.performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400)); assertEquals(0, next.getScrollY());
+        }
+    }
+
+    @Test public void shortHistoryDoesNotOfferScrollToLatest() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
+            JSONObject value = chat();
+            value.put("status", "completed").put("turns", new JSONArray().put(value.getJSONArray("turns").getJSONObject(0)));
+            value.getJSONObject("transcript").put("parts", new JSONArray()
+                    .put(new JSONObject("{role:'user',kind:'text',text:'Short request'}"))
+                    .put(new JSONObject("{role:'assistant',kind:'text',phase:'final_answer',text:'Short answer'}")));
+            show(h, value); for (int i = 0; i < 5; i++) layout(h);
+            androidx.core.widget.NestedScrollView scroll = h.get("history"); scroll.scrollTo(0, 0);
+            assertFalse(scroll.canScrollVertically(1));
+            assertEquals(View.GONE, h.<NativeComposerDock>get("composerDock").latest.getVisibility());
         }
     }
 

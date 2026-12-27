@@ -24,6 +24,7 @@ final class NativeComposerCommands {
     TextView error;
     private LinearLayout errorRow;
     private final NativeUi ui;
+    private final NativeDomainPresentation chrome;
     private final NativeUi.Composer composer;
     private boolean writable, posting, running, dismissed, hiding, localMenu, wikiMenu;
     private int handledKey;
@@ -46,7 +47,8 @@ final class NativeComposerCommands {
         for (int i = 0; i < options.size(); i++) options.get(i).setActive(i == activeIndex);
         if (prepareRow != null) {
             boolean active = activeIndex == options.size(); prepareRow.setSelected(active);
-            prepareRow.setBackground(ui.states(active ? ui.selected : 0, 7, 0, ui.selected, 0));
+            prepareRow.setBackground(menu.ui.states(active ? menu.ui.selected : 0,
+                    menu.presentation.corner(menu.presentation.snapshot(), 7), 0, menu.ui.selected, 0));
         }
     }
     /** While a turn runs, the draft waits for its end or is steered into it; set by the composer's owner. */
@@ -60,13 +62,14 @@ final class NativeComposerCommands {
     private Runnable libraryRestore;
     LinearLayout libraryStatus;
 
-    NativeComposerCommands(NativeUi ui, NativeUi.Composer composer, Runnable submit) {
-        this.ui = ui; this.composer = composer;
-        hint = ui.text(ui.t("/goal <condition> · /goal to view · /goal clear to remove"), 11, ui.subtle);
-        ui.normalFallbackLineSpacing(hint);
-        hint.setPadding(ui.dp(19), 0, ui.dp(19), ui.dp(8)); hint.setVisibility(View.GONE);
+    NativeComposerCommands(NativeUi parent, NativeUi.Composer composer, Runnable submit) {
+        NativeDomainPresentation owner = NativeDomainPresentation.find(parent);
+        chrome = owner == null ? new NativeDomainPresentation(parent, composer) : owner;
+        NativeUi ui = chrome.ui; this.ui = ui; this.composer = composer;
+        hint = chrome.meta(ui.t("/goal <condition> · /goal to view · /goal clear to remove"));
+        hint.setPadding(ui.dp(19), 0, ui.dp(19), 0); chrome.padding(hint, 0, 8); hint.setVisibility(View.GONE);
         composer.box.addView(hint, composer.box.getChildCount() - 1, new LinearLayout.LayoutParams(-1, -2));
-        menu = NativePopover.commands(ui);
+        menu = NativePopover.commands(parent);
         menu.content.setContentDescription(ui.t("Chat commands"));
         menu.dismissed = () -> {
             if (!hiding) {
@@ -159,24 +162,34 @@ final class NativeComposerCommands {
         if (libraryStatus != null) { composer.box.removeView(libraryStatus); libraryStatus = null; }
         if (!libraryAvailable() || librarySelected.length() == 0) return;
         libraryStatus = new NativeComposerChips(ui); libraryStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        libraryStatus.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), 0);
+        libraryStatus.setPadding(ui.dp(12), 0, ui.dp(12), 0); chrome.padding(libraryStatus, 12, 0);
         NativeComposerChips.Pill open = new NativeComposerChips.Pill(ui); open.setContentDescription(ui.t("Select MCPs for this chat"));
         open.setTooltipText(ui.t("{count} MCPs selected", "count", String.valueOf(librarySelected.length())));
         open.setFocusable(true); open.setOnClickListener(view -> openLibrary()); open.setEnabled(!libraryPending); open.setAlpha(libraryPending ? .45f : 1);
         LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)); icon.rightMargin = ui.dp(5);
         open.addView(ui.decorativeIcon("mcp", 14), icon);
-        TextView label = ui.text(ui.t("MCPs") + " · " + librarySelected.length(), 12, ui.muted); label.setSingleLine(true);
+        TextView label = chrome.label(ui.t("MCPs") + " · " + librarySelected.length(), "text.label"); label.setSingleLine(true);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        int count = librarySelected.length();
+        chrome.paint(label, next -> {
+            String value = ui.t("MCPs") + " · " + count;
+            if (!value.contentEquals(label.getText())) label.setText(value);
+        });
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); open.label(label, new LinearLayout.LayoutParams(-2, -2));
         libraryStatus.addView(open, new LinearLayout.LayoutParams(-2, -2));
         for (int i = 0; i < librarySelected.length(); i++) {
             String id = librarySelected.optString(i), name = NativeLibraryMcps.name(libraryCatalog, id);
             org.json.JSONObject resource = NativeLibraryMcps.find(libraryCatalog, id);
             NativeComposerChips.Pill selected = new NativeComposerChips.Pill(ui);
-            TextView title = ui.text(name + (resource != null && resource.optBoolean("enabled") ? "" : " · " + ui.t("Unavailable")), 12, ui.muted);
+            TextView title = chrome.label(name + (resource != null && resource.optBoolean("enabled") ? "" : " · " + ui.t("Unavailable")), "text.label");
             title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            boolean available = resource != null && resource.optBoolean("enabled");
+            chrome.paint(title, next -> {
+                String value = name + (available ? "" : " · " + ui.t("Unavailable"));
+                if (!value.contentEquals(title.getText())) title.setText(value);
+            });
             LinearLayout.LayoutParams text = new LinearLayout.LayoutParams(-2, -2); text.rightMargin = ui.dp(5); selected.label(title, text);
-            NativeUi.IconButton remove = ui.icon("close", 12, ui.t("Remove {name}", "name", name), () -> {
+            NativeUi.IconButton remove = chrome.icon("close", 12, ui.t("Remove {name}", "name", name), () -> {
                 if (!libraryPending && libraryToggle != null) libraryToggle.accept(id, false);
             });
             remove.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2)); remove.setEnabled(!libraryPending);
@@ -185,6 +198,7 @@ final class NativeComposerCommands {
         }
         LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2); position.bottomMargin = ui.dp(6);
         composer.box.addView(libraryStatus, composer.box.indexOfChild(composer.attachmentScroll), position);
+        chrome.margins(libraryStatus, 0, 6);
     }
 
     void openLibrary() { openLibrary(false); }
@@ -255,6 +269,8 @@ final class NativeComposerCommands {
     }
 
     private void renderOptions() {
+        NativeUi ui = menu.ui;
+        NativeDomainPresentation presentation = menu.presentation;
         options.clear(); prepareRow = null; menu.content.removeAllViews(); boolean skills = false;
         if (libraryMenu) {
             NativeSlashCommand back = new NativeSlashCommand("library-back", ui.t("MCPs"), ui.t("Back"), "back", true, false);
@@ -264,16 +280,16 @@ final class NativeComposerCommands {
             menu.content.addView(new NativeSlashCommandMenu(ui, back, false, this::wikiBack), new LinearLayout.LayoutParams(-1, -2));
         }
         if (!prepareVisible && (suggestions.isEmpty() || !libraryMenu && !localMenu && !wikiMenu && !catalogMessage.isEmpty())) {
-            TextView empty = ui.text(catalogMessage.isEmpty() ? ui.t("No matching agent commands") : catalogMessage, 12, ui.subtle);
-            ui.normalFallbackLineSpacing(empty); empty.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
+            TextView empty = presentation.secondary(catalogMessage.isEmpty() ? ui.t("No matching agent commands") : catalogMessage);
+            empty.setPadding(ui.dp(12), 0, ui.dp(12), 0); presentation.padding(empty, 8, 8);
             empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2); params.topMargin = params.bottomMargin = ui.dp(12);
-            menu.content.addView(empty, params);
+            menu.content.addView(empty, params); presentation.margins(empty, 12, 12);
         }
         for (NativeSlashCommand command : suggestions) {
             if (command.skill() && !skills) {
-                TextView group = ui.text(ui.t("Skills"), 12, ui.muted); ui.normalFallbackLineSpacing(group);
-                group.setPadding(ui.dp(7), ui.dp(12), ui.dp(7), ui.dp(5)); menu.content.addView(group); skills = true;
+                TextView group = presentation.label(ui.t("Skills"), "text.label"); presentation.textColor(group, "muted");
+                group.setPadding(ui.dp(7), 0, ui.dp(7), 0); presentation.padding(group, 12, 5); menu.content.addView(group); skills = true;
             }
             boolean checkable = libraryMenu && command.name.startsWith(NativeLibraryMcps.ITEM);
             NativeSlashCommandMenu row = new NativeSlashCommandMenu(ui, command, options.size() == activeIndex,
@@ -287,6 +303,9 @@ final class NativeComposerCommands {
         if (prepareVisible) {
             // 独立客户端动作不是 AgentCommand，也不改写或发送输入文档。
             prepareRow = menu.optionRow(ui.t(preparing ? "Preparing Agent…" : "Retry"), "", activeIndex == options.size(), this::selectPrepare);
+            LinearLayout row = prepareRow;
+            presentation.paint(row, next -> row.setBackground(ui.states(row.isSelected() ? ui.selected : 0,
+                    presentation.corner(next, 7), 0, ui.selected, 0)));
             prepareRow.setTag("prepare-dsh-agent"); prepareRow.setEnabled(!preparing);
             prepareRow.setAlpha(preparing ? .45f : 1f);
             prepareRow.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -368,7 +387,7 @@ final class NativeComposerCommands {
         if (!value.isEmpty()) {
             notice = new NativeCommandNotice(ui, value, dismiss);
             LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2); position.bottomMargin = ui.dp(10);
-            composer.addView(notice, error == null ? 0 : 1, position);
+            composer.addView(notice, error == null ? 0 : 1, position); chrome.margins(notice, 0, 10);
         }
     }
 
@@ -378,17 +397,18 @@ final class NativeComposerCommands {
         if (errorRow != null) { composer.removeView(errorRow); errorRow = null; error = null; }
         if (!value.isEmpty()) {
             errorRow = ui.row(); errorRow.setGravity(android.view.Gravity.TOP);
-            errorRow.setPadding(ui.dp(15), ui.dp(12), ui.dp(15), ui.dp(12));
-            errorRow.setBackground(ui.shape(ui.errorBg, 10, ui.errorBorder));
-            error = ui.text(value, 12, ui.error); ui.fixedLineHeight(error, 1.7f);
+            errorRow.setPadding(ui.dp(15), 0, ui.dp(15), 0); chrome.padding(errorRow, 12, 12);
+            LinearLayout row = errorRow;
+            chrome.paint(row, next -> row.setBackground(ui.shape(ui.errorBg, chrome.corner(next, 10), ui.errorBorder)));
+            error = chrome.error(value);
             error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
             errorRow.addView(error, new LinearLayout.LayoutParams(0, -2, 1));
-            NativeUi.IconButton close = ui.icon("close", 15, ui.t("Dismiss"), dismiss);
-            close.setTranslationX(ui.dp(12)); close.setTranslationY(-ui.dp(6));
+            NativeUi.IconButton close = chrome.icon("close", 15, ui.t("Dismiss"), dismiss);
+            close.setTranslationX(ui.dp(12)); chrome.paint(close, next -> close.setTranslationY(-chrome.spacing(next, 6)));
             LinearLayout.LayoutParams button = new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32));
             button.leftMargin = ui.dp(10); errorRow.addView(close, button);
             LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2); position.topMargin = position.bottomMargin = ui.dp(10);
-            composer.addView(errorRow, 0, position);
+            composer.addView(errorRow, 0, position); chrome.margins(errorRow, 10, 10);
         }
     }
 }

@@ -38,12 +38,21 @@ class NativeFloatingWindow extends FrameLayout {
     final View[] edges = new View[8];
     private final String[] names = {"n","e","s","w","ne","se","sw","nw"};
 
-    NativeFloatingWindow(NativeUi ui, Bounds bounds, Consumer<Bounds> change) {
-        super(ui.context); this.ui = ui; this.bounds = bounds; this.change = change;
+    final NativeDomainPresentation presentation;
+
+    NativeFloatingWindow(NativeUi parent, Bounds bounds, Consumer<Bounds> change) {
+        super(parent.context);
+        presentation = new NativeDomainPresentation(parent, this);
+        NativeUi ui = presentation.ui;
+        this.ui = ui; this.bounds = bounds; this.change = change;
         setClipChildren(false);
         sheet = new NativeSurface(ui, ui.elevated, ui.borderStrong, 18, 0, 12, 44, 0x33000000);
         sheet.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
         sheet.setClickable(true); addView(sheet);
+        presentation.paint(sheet, next -> {
+            WebPalette palette = new WebPalette(next.dark);
+            ((NativeSurface) sheet).updateAppearance(palette.elevated, NativeDomainPresentation.color(next, "border"), presentation.corner(next, 18), palette.shadow);
+        });
         for (int i = 0; i < names.length; i++) { View edge = new View(ui.context) { @Override public boolean performClick() { super.performClick(); return true; } }; addView(edge); edges[i] = edge; gesture(edge, names[i]); }
     }
     void gesture(View view, String operation) {

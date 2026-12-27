@@ -33,6 +33,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
     private final LinearLayout deliveryControls;
     private boolean wikiSteering;
     private final ScrollView history;
+    private final NativeDocumentPresentation questionPresentation;
     private final NativeKeyedViews rows;
     private final NativeIUIContext.Owner intelligentUI;
     private final Map<String, TurnBody> turnBodies = new LinkedHashMap<>();
@@ -64,34 +65,39 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
     private final ViewTreeObserver.OnPreDrawListener restoreScroll = this::restoreScroll;
     private final Runnable polling=this::poll;
 
-    NativeWikiQuestions(NativeUi ui, String endpoint, NativeFileBrowser.Read read, NativeFileBrowser.Write write, Consumer<String> links) {
-        super(ui,null,value->{});this.endpoint=endpoint;this.read=read;this.write=write;this.links=links;
+    NativeWikiQuestions(NativeUi parent, String endpoint, NativeFileBrowser.Read read, NativeFileBrowser.Write write, Consumer<String> links) {
+        super(parent,null,value->{}); NativeUi ui = this.ui; ui.beforeDisclosure = view -> {};
+        this.endpoint=endpoint;this.read=read;this.write=write;this.links=links;
         intelligentUI = new NativeIUIContext.Owner(ui.context);
         setContentDescription(ui.t("Ask Wiki"));
         toolbar=ui.row();toolbar.setPadding(ui.dp(14),ui.dp(6),ui.dp(10),ui.dp(6));
         LinearLayout move=ui.row();move.addView(ui.decorativeIcon("message",17));
-        TextView title=ui.bold(ui.t("Ask Wiki"),13);LinearLayout.LayoutParams titleAt=new LinearLayout.LayoutParams(0,-1,1);titleAt.leftMargin=ui.dp(10);move.addView(title,titleAt);title.setGravity(Gravity.CENTER_VERTICAL);
-        working=ui.text("Wiki",11,ui.muted);move.addView(working);gesture(move,"move");toolbar.addView(move,new LinearLayout.LayoutParams(0,-1,1));
-        for(NativeUi.IconButton button:new NativeUi.IconButton[]{ui.icon("square-pen",17,ui.t("New conversation"),this::newConversation),ui.icon("close",17,ui.t("Close"),this::hide)}){LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(ui.dp(32),ui.dp(32));at.leftMargin=ui.dp(10);toolbar.addView(button,at);}
-        sheet.addView(toolbar,new LinearLayout.LayoutParams(-1,ui.dp(44)));sheet.addView(ui.divider());
+        TextView title=presentation.heading(ui.t("Ask Wiki"));LinearLayout.LayoutParams titleAt=new LinearLayout.LayoutParams(0,-2,1);titleAt.leftMargin=ui.dp(10);move.addView(title,titleAt);title.setGravity(Gravity.CENTER_VERTICAL);
+        working=presentation.meta("Wiki");move.addView(working);gesture(move,"move");toolbar.addView(move,new LinearLayout.LayoutParams(0,-2,1));
+        for(NativeUi.IconButton button:new NativeUi.IconButton[]{presentation.icon("square-pen",17,ui.t("New conversation"),this::newConversation),presentation.icon("close",17,ui.t("Close"),this::hide)}){LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(ui.dp(32),ui.dp(32));at.leftMargin=ui.dp(10);toolbar.addView(button,at);}
+        toolbar.setMinimumHeight(ui.dp(44)); presentation.padding(toolbar,6,6);
+        sheet.addView(toolbar,new LinearLayout.LayoutParams(-1,-2));sheet.addView(ui.divider());
         scope=new NativeSelect(ui,ui.t("Question scope"),scopeValue,new String[]{"document","project"},new String[]{ui.t("Current document"),ui.t("Entire Wiki")},false,value->{scopeValue=value;scopeBind();});
-        scope.setPadding(ui.dp(8),ui.dp(6),ui.dp(8),ui.dp(6));
+        scope.setPadding(ui.dp(8),ui.dp(6),ui.dp(8),ui.dp(6)); presentation.padding(scope,6,6);
         LinearLayout scopeRow=ui.row();scopeRow.setPadding(ui.dp(14),ui.dp(9),ui.dp(14),ui.dp(9));scopeRow.addView(ui.decorativeIcon("book_open",13));
         LinearLayout.LayoutParams scopeAt=new LinearLayout.LayoutParams(0,-2,1);scopeAt.leftMargin=ui.dp(8);scopeRow.addView(scope,scopeAt);
-        context=ui.text("",10,ui.muted);context.setSingleLine(true);context.setMaxWidth(ui.dp(90));context.setEllipsize(android.text.TextUtils.TruncateAt.END);LinearLayout.LayoutParams contextAt=new LinearLayout.LayoutParams(-2,-2);contextAt.leftMargin=ui.dp(8);scopeRow.addView(context,contextAt);sheet.addView(scopeRow);sheet.addView(ui.divider());
-        history=new ScrollView(ui.context);history.setFillViewport(true);history.setContentDescription(ui.t("Wiki conversation"));log=ui.column();log.setPadding(ui.dp(16),ui.dp(16),ui.dp(16),ui.dp(16));history.addView(log);sheet.addView(history,new LinearLayout.LayoutParams(-1,0,1));
+        presentation.padding(scopeRow,9,9);
+        context=presentation.meta("");context.setSingleLine(true);context.setMaxWidth(ui.dp(90));context.setEllipsize(android.text.TextUtils.TruncateAt.END);LinearLayout.LayoutParams contextAt=new LinearLayout.LayoutParams(-2,-2);contextAt.leftMargin=ui.dp(8);scopeRow.addView(context,contextAt);sheet.addView(scopeRow);sheet.addView(ui.divider());
+        history=new NativeDocumentScroll(ui.context);history.setFillViewport(true);history.setContentDescription(ui.t("Wiki conversation"));log=ui.column();log.setPadding(ui.dp(16),ui.dp(16),ui.dp(16),ui.dp(16));presentation.padding(log,16,16);history.addView(log);sheet.addView(history,new LinearLayout.LayoutParams(-1,0,1));
+        questionPresentation=new NativeDocumentPresentation(ui,history,history);
+        presentation.typography.beforeReflow=questionPresentation::beforeReflow;
         rows = new NativeKeyedViews(log);
-        historyAction = ui.quietButton(ui.t("Load older messages"), this::loadOlder);
+        historyAction = presentation.quiet(ui.t("Load older messages"), this::loadOlder);
         historyAction.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         error=ui.column();error.setPadding(ui.dp(14),0,ui.dp(14),0);error.setVisibility(GONE);sheet.addView(error);
         deliveryControls=ui.row();deliveryControls.setGravity(Gravity.END);deliveryControls.setPadding(ui.dp(14),0,ui.dp(14),0);
-        supplement=ui.icon("corner_down_right",18,ui.t("Supplement current Wiki answer"),()->submit("steer"));
-        queue=ui.icon("list_end",18,ui.t("Queue next Wiki question"),()->submit("queue"));
+        supplement=presentation.icon("corner_down_right",18,ui.t("Supplement current Wiki answer"),()->submit("steer"));
+        queue=presentation.icon("list_end",18,ui.t("Queue next Wiki question"),()->submit("queue"));
         for(NativeUi.IconButton button:new NativeUi.IconButton[]{supplement,queue}){LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(ui.dp(32),ui.dp(32));at.leftMargin=ui.dp(8);deliveryControls.addView(button,at);}
         sheet.addView(deliveryControls,new LinearLayout.LayoutParams(-1,-2));
         composer=ui.new Composer(ui.t("Ask a question"),this::pickFiles,this::chooseModel,this::choosePermission,this::submit);
         sheet.addView(composer,new LinearLayout.LayoutParams(-1,-2));
-        editor=composer.input;editor.setContentDescription(ui.t("Ask a question"));editor.setDefaultFocusHighlightEnabled(false);history.setDefaultFocusHighlightEnabled(false);editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(16000)});
+        editor=composer.input;presentation.text(editor,"text.input");editor.setContentDescription(ui.t("Ask a question"));editor.setDefaultFocusHighlightEnabled(false);history.setDefaultFocusHighlightEnabled(false);editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(16000)});
         send=composer.send;send.setDefaultFocusHighlightEnabled(false);
         send.setOnClickListener(value->{if(running())stop();else submit();});
         withoutFocusHighlights(this);
@@ -107,7 +113,17 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         });
     }
     private void withoutFocusHighlights(View view){view.setDefaultFocusHighlightEnabled(false);if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)withoutFocusHighlights(group.getChildAt(i));}}
-    @Override protected void onMeasure(int widthSpec,int heightSpec){if(editor!=null){composer.setFloatingViewportWidth(MeasureSpec.getSize(widthSpec));float density=getResources().getDisplayMetrics().density;Bounds fitted=fit(bounds,MeasureSpec.getSize(widthSpec)/density,MeasureSpec.getSize(heightSpec)/density);int rows=Math.max(1,Math.min(5,(int)((fitted.height-320)/20)));if(editor.getMaxLines()!=rows)editor.setMaxLines(rows);}super.onMeasure(widthSpec,heightSpec);}
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        if (editor != null) {
+            composer.setFloatingViewportWidth(MeasureSpec.getSize(widthSpec));
+            float density = getResources().getDisplayMetrics().density;
+            Bounds fitted = fit(bounds, MeasureSpec.getSize(widthSpec) / density, MeasureSpec.getSize(heightSpec) / density);
+            float line = editor.getTextSize() * NativeTypography.resolve("text.input", presentation.snapshot().textSize).lineHeight;
+            int rows = Math.max(1, Math.min(5, (int) ((ui.dp((float) fitted.height) - presentation.spacing(presentation.snapshot(), 320)) / line)));
+            if (editor.getMaxLines() != rows) editor.setMaxLines(rows);
+        }
+        super.onMeasure(widthSpec, heightSpec);
+    }
     private void scopeBind(){scope.bind(scopeValue);}
     private String url(String suffix){int query=endpoint.indexOf('?');return (query<0?endpoint:endpoint.substring(0,query))+"/"+suffix+"?"+(query<0?"":endpoint.substring(query+1)+"&")+"tool_details=lazy";}
     void identity(String identity) {
@@ -138,7 +154,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         boolean changed = !this.revision.equals(revision) || !contextAvailable;
         this.path = path; this.revision = revision; contextAvailable = true;
         if (changed) { resetIntelligentUI(); render(); }
-        scope.bindLabel("document",ui.t("Current document")+" · "+title);
+        scope.bindLabel("document",NativeLocalPresentation.compose(ui, ui.t("Current document"), " · ", title));
         context.setText(revision.isEmpty()?ui.t("Latest version"):revision.substring(0,Math.min(16,revision.length())));context.setContentDescription(revision);controls();
     }
     void unbindContext() {
@@ -146,7 +162,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
     }
     void reveal(){if(closed)return;boolean opening=!shown;shown=true;setVisibility(VISIBLE);if(opening)render();main.removeCallbacks(polling);poll();if(opening)editor.requestFocus();}
     void hide(){shown=false;resetIntelligentUI();render();setVisibility(GONE);ui.dismissMenus();main.removeCallbacks(polling);}
-    void close(){closed=true;resetIntelligentUI();turnBodies.clear();epoch++;historyEpoch++;permissionEpoch++;main.removeCallbacksAndMessages(null);cancelScroll();composer.commands.bind(false,false,false);composer.model.setEnabled(false);composer.permission.setEnabled(false);scope.setEnabled(false);chat=null;turnErrors.clear();queuedQuestions.clear();showError("");files=new JSONArray();images.clear();if(imagePreview!=null){imagePreview.dismiss();imagePreview=null;}rows.begin();rows.end();editor.setText("");}
+    void close(){closed=true;resetIntelligentUI();questionPresentation.close();presentation.close();turnBodies.clear();epoch++;historyEpoch++;permissionEpoch++;main.removeCallbacksAndMessages(null);cancelScroll();composer.commands.bind(false,false,false);composer.model.setEnabled(false);composer.permission.setEnabled(false);scope.setEnabled(false);chat=null;turnErrors.clear();queuedQuestions.clear();showError("");files=new JSONArray();images.clear();if(imagePreview!=null){imagePreview.dismiss();imagePreview=null;}rows.begin();rows.end();editor.setText("");}
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
         if (intelligentUI == null || closed) return;
@@ -212,7 +228,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         editor.setEnabled(writable&&!busy);composer.commands.bind(writable,busy,running());
         send.setKind(running()?(busy?"spinner":"stop"):"send");send.setContentDescription(ui.t(running()?(busy?"Stopping…":"Stop response"):"Send message"));send.setEnabled(!closed&&!busy&&(running()?canStop():contextAvailable&&writable&&!recovering()&&permissionReady()&&(!noTools()||files.length()==0)&&(!editor.getText().toString().trim().isEmpty()||files.length()>0)));
         composer.add.setEnabled(writable&&!busy&&!noTools()&&picker!=null);composer.model.setEnabled(writable&&!busy&&!running());composer.permission.setEnabled(writable&&!busy&&!running()&&!noTools());
-        JSONObject chosen=agent()==null?new JSONObject():NativeModelSelection.model(agent(),model);String name=chosen.optString("displayName",model.isEmpty()?ui.t("CLI default"):model);composer.model.bind(name,NativeAgentPresentation.icon(backend),ui.t("Choose agent and model"));String label=noTools()?ui.t("No tools · Wiki snapshot only"):NativePermissionMenu.label(ui,backend,permission);composer.permission.bind(label,permission.equals("ask")||permission.equals("manual")?"shield-question":"shield-check",ui.t("Permissions")+": "+label);composer.permission.setDanger(!noTools()&&(permission.equals("fullAccess")||permission.equals("bypassPermissions")));
+        JSONObject chosen=agent()==null?new JSONObject():NativeModelSelection.model(agent(),model);String name=chosen.optString("displayName",model.isEmpty()?ui.t("CLI default"):model);composer.model.bind(name,NativeAgentPresentation.icon(backend),ui.t("Choose agent and model"));String label=noTools()?ui.t("No tools · Wiki snapshot only"):NativePermissionMenu.label(ui,backend,permission);composer.permission.bind(label,permission.equals("ask")||permission.equals("manual")?"shield-question":"shield-check",NativeLocalPresentation.compose(ui, ui.t("Permissions"), ": ", label));composer.permission.setDanger(!noTools()&&(permission.equals("fullAccess")||permission.equals("bypassPermissions")));
         for(QueuedQuestion question:queuedQuestions)question.controls();
     }
     private void showError(String text){requestError.update(text,0);error.removeAllViews();if(!text.isEmpty())error.addView(new NativeTurnError(ui,requestError,()->showError("")));error.setVisibility(text.isEmpty()?GONE:VISIBLE);withoutFocusHighlights(error);}
@@ -374,15 +390,15 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         JSONArray queued=chat==null?null:chat.optJSONArray("queued_messages");
         if(queued!=null)for(int i=0;i<queued.length();i++){
             JSONObject message=queued.optJSONObject(i);if(message==null||message.optString("id").isEmpty())continue;
-            if(queuedQuestions.isEmpty())rows.use(chat.optString("id")+"/queue-heading","",()->ui.text(ui.t("Queued messages"),11,ui.muted));
+            if(queuedQuestions.isEmpty())rows.use(chat.optString("id")+"/queue-heading","",()->presentation.meta(ui.t("Queued messages")));
             QueuedQuestion question=(QueuedQuestion)rows.use(chat.optString("id")+"/queue/"+message.optString("id"),new JSONArray().put(message).put(running()),()->new QueuedQuestion(message));
             queuedQuestions.add(question);count++;
         }
         if (count == 0) rows.use("empty", "", () -> {
             LinearLayout panel = ui.column(); panel.setGravity(Gravity.CENTER); panel.setMinimumHeight(ui.dp(160));
-            ImageView icon=ui.decorativeIcon("book_open",25);icon.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));panel.addView(icon);panel.addView(ui.space(10));
-            TextView empty = ui.bold(ui.t("What would you like to know?"), 15);empty.setGravity(Gravity.CENTER);panel.addView(empty);panel.addView(ui.space(10));
-            TextView hint=ui.text(ui.t("Ask about features, business flows, or source evidence."),12,ui.muted);hint.setMaxWidth(ui.dp(280));hint.setGravity(Gravity.CENTER);ui.lineHeight(hint,1.7f);panel.addView(hint,new LinearLayout.LayoutParams(-2,-2));
+            ImageView icon=ui.decorativeIcon("book_open",25);presentation.paint(icon,next->icon.setImageTintList(android.content.res.ColorStateList.valueOf(new WebPalette(next.dark).primary)));panel.addView(icon);panel.addView(presentation.gap(10));
+            TextView empty = presentation.heading(ui.t("What would you like to know?"));empty.setGravity(Gravity.CENTER);panel.addView(empty);panel.addView(presentation.gap(10));
+            TextView hint=presentation.secondary(ui.t("Ask about features, business flows, or source evidence."));hint.setMaxWidth(ui.dp(280));hint.setGravity(Gravity.CENTER);panel.addView(hint,new LinearLayout.LayoutParams(-2,-2));
             return panel;
         });
         rows.end();
@@ -407,19 +423,18 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         final NativeUi.IconButton delete;
         QueuedQuestion(JSONObject message){
             super(ui.context);setOrientation(VERTICAL);chatID=chat.optString("id");id=message.optString("id");
-            setTag(id);setPadding(0,ui.dp(8),0,ui.dp(8));
-            TextView body=ui.text(questionText(message.optString("message")),13,ui.text);body.setTextIsSelectable(true);ui.lineHeight(body,1.5f);
-            body.setPadding(ui.dp(12),ui.dp(9),ui.dp(12),ui.dp(9));body.setBackground(ui.shape(ui.sidebar,10,0));addView(body,new LinearLayout.LayoutParams(-1,-2));
+            setTag(id);presentation.padding(this,8,8);
+            TextView body=questionTextView(questionText(message.optString("message")));addView(body,new LinearLayout.LayoutParams(-1,-2));
             JSONArray attachments=message.optJSONArray("attachments");
-            if(attachments!=null&&attachments.length()>0){List<String> names=new ArrayList<>();for(int i=0;i<attachments.length();i++)names.add(attachments.optString(i));addView(ui.text(ui.t("Attachments")+": "+String.join(", ",names),11,ui.muted));}
+            if(attachments!=null&&attachments.length()>0){List<String> names=new ArrayList<>();for(int i=0;i<attachments.length();i++)names.add(attachments.optString(i));addView(presentation.meta(NativeLocalPresentation.compose(ui, ui.t("Attachments"), ": ", String.join(", ",names))));}
             String failure=message.optString("send_error");
             if(!failure.isEmpty()){
                 addView(new NativeDeliveryStatus(ui,"failed",null));
-                TextView detail=ui.text(ui.t(failure),12,ui.error);detail.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);addView(detail);
+                TextView detail=presentation.error(ui.t(failure));detail.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);addView(detail);
             }
             LinearLayout actions=ui.row();actions.setGravity(Gravity.END);
-            send=ui.quietButton(ui.t(running()?"Steer":"Send now"),()->queueAction(chatID,id,"steer"));ui.setButtonIcon(send,"corner_down_right",14,false);actions.addView(send);
-            delete=ui.icon("trash",15,ui.t("Delete queued message"),()->queueAction(chatID,id,"delete"));
+            send=presentation.quiet(ui.t(running()?"Steer":"Send now"),()->queueAction(chatID,id,"steer"));ui.setButtonIcon(send,"corner_down_right",14,false);actions.addView(send);
+            delete=presentation.icon("trash",15,ui.t("Delete queued message"),()->queueAction(chatID,id,"delete"));
             LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(ui.dp(32),ui.dp(32));at.leftMargin=ui.dp(8);actions.addView(delete,at);addView(actions);
         }
         void controls(){
@@ -434,8 +449,8 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         return text.startsWith("/wiki ask ")?text.substring(10,context<0?text.length():context):text;
     }
     private void author(LinearLayout row, boolean user) {
-        TextView label=ui.text(user?ui.t("You"):"Wiki",10,ui.muted);
-        label.setPadding(0,ui.dp(12),0,ui.dp(6));label.setGravity(user?Gravity.END:Gravity.START);row.addView(label);
+        TextView label=presentation.meta(user?ui.t("You"):"Wiki");
+        presentation.padding(label,12,6);label.setGravity(user?Gravity.END:Gravity.START);row.addView(label);
     }
     private int renderTurn(JSONArray parts,JSONObject turn){
         int start = Math.max(0, turn.optInt("part_start")), end = Math.min(parts.length(), turn.optInt("part_end", parts.length()));
@@ -468,15 +483,19 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         }
         return count;
     }
+    private TextView questionTextView(String value) {
+        TextView message = questionPresentation.ui.text(value, Math.round(NativeTypography.resolve("text.body", questionPresentation.snapshot().textSize).fontSizeSp), ui.text);
+        message.setTextIsSelectable(true); questionPresentation.text(message,"text.body",true);
+        message.setPadding(ui.dp(12),0,ui.dp(12),0); presentation.padding(message,9,9); presentation.surface(message,"sidebar",10,false); return message;
+    }
     private View inputRow(String text, List<NativeAttachmentCards.Item> files) {
         LinearLayout row = ui.column(); author(row, true);
         if (!files.isEmpty()) {
             NativeAttachmentCards cards = new NativeAttachmentCards(ui, true); cards.bind(files);
-            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2); at.topMargin = ui.dp(2); at.bottomMargin = ui.dp(8); row.addView(cards, at);
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2); at.topMargin = ui.dp(2); at.bottomMargin = ui.dp(8); row.addView(cards, at); presentation.margins(cards,2,8);
         }
         if (!text.trim().isEmpty()) {
-            TextView message = ui.text(text, 13, ui.text); message.setTextIsSelectable(true);
-            ui.lineHeight(message, 1.5f); message.setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9)); message.setBackground(ui.shape(ui.sidebar, 10, 0));
+            TextView message = questionTextView(text);
             LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-2, -2); at.gravity = Gravity.END; at.leftMargin = ui.dp(28); row.addView(message, at);
         }
         return row;
@@ -487,7 +506,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         private String source = "";
         AnswerRow() {
             super(ui.context); setOrientation(VERTICAL); author(this, false);
-            markdown = NativeMarkdown.interactive(ui, "", null, true, links); addView(markdown);
+            markdown = NativeMarkdown.questionReading(questionPresentation.ui, "", null, links); addView(markdown);
         }
         void bind(String text, NativeIUIContext next) {
             if (context != null && !context.sameScope(next)) intelligentUI.disposeScope(context.scopeId);
@@ -538,7 +557,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
                     } else if (part != null && part.optString("role").equals("assistant") && part.optString("kind").equals("text") && !part.optString("text").trim().isEmpty()) {
                         children.use("process/" + i, part, () -> {
                             LinearLayout row = ui.column(); author(row, false);
-                            row.addView(NativeMarkdown.wikiQuestion(ui, NativeWikiModel.evidence(part.optString("text")), links)); return row;
+                            row.addView(NativeMarkdown.questionReading(questionPresentation.ui, NativeWikiModel.evidence(part.optString("text")), null, links)); return row;
                         });
                     }
                 }
@@ -587,12 +606,12 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
     }
     private View approvalCard(JSONObject approval, String turnKey) {
         LinearLayout row = ui.column();
-        row.addView(ui.bold(ui.t(approval.optString("title")), 13));
-        row.addView(ui.text(approval.optString("detail"), 12, ui.muted));
+        row.addView(presentation.heading(ui.t(approval.optString("title"))));
+        row.addView(presentation.secondary(approval.optString("detail")));
         String link = approval.optString("url");
-        if (!link.isEmpty()) row.addView(ui.quietButton(ui.t("Open authorization page"), () -> links.accept(link)));
+        if (!link.isEmpty()) row.addView(presentation.quiet(ui.t("Open authorization page"), () -> links.accept(link)));
         NativeApprovalForm form = new NativeApprovalForm(ui, approval); row.addView(form);
-        TextView detail = ui.text("", 11, ui.muted); row.addView(detail);
+        TextView detail = presentation.meta(""); row.addView(detail);
         NativeApprovalActions[] actions = new NativeApprovalActions[1];
         String chatID = chat.optString("id"), approvalID = approval.optString("id");
         actions[0] = new NativeApprovalActions(ui, approval, detail, choice -> {

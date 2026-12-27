@@ -100,16 +100,15 @@ final class NativeChatMenu {
             this.deleting = deleting;
             if (deleting) {
                 name = null;
-                TextView selected = ui.bold(title, 14);
+                TextView selected = presentation.heading(title);
                 selected.setMaxLines(3);
                 selected.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                body.addView(selected); body.addView(ui.space(12));
-                TextView explanation = ui.text(ui.t("This permanently deletes this chat, its subagent history, its Agent call records, and any local delegated conversations. It does not delete working files. This action cannot be undone."), 13, ui.muted);
-                ui.normalFallbackLineSpacing(explanation);
+                body.addView(selected); body.addView(presentation.gap(12));
+                TextView explanation = presentation.secondary(ui.t("This permanently deletes this chat, its subagent history, its Agent call records, and any local delegated conversations. It does not delete working files. This action cannot be undone."));
                 body.addView(explanation);
             } else {
-                body.addView(ui.text(ui.t("Chat title"), 12, ui.text)); body.addView(ui.space(8));
-                name = ui.field(ui.t("Chat title"), false);
+                body.addView(presentation.label(ui.t("Chat title"), "text.label")); body.addView(presentation.gap(8));
+                name = presentation.field(ui.t("Chat title"), false);
                 name.setText(title);
                 name.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
                 name.setImeOptions(EditorInfo.IME_ACTION_DONE);
@@ -119,12 +118,13 @@ final class NativeChatMenu {
                 });
                 body.addView(name, new LinearLayout.LayoutParams(-1, -2));
             }
-            body.addView(ui.space(20));
-            cancel = ui.quietButton(ui.t("Cancel"), this::dismiss);
-            submit = ui.button(ui.t(deleting ? "Delete" : "Save"), !deleting, this::save);
+            body.addView(presentation.gap(20));
+            cancel = presentation.quiet(ui.t("Cancel"), this::dismiss);
+            submit = presentation.button(ui.t(deleting ? "Delete" : "Save"), !deleting, this::save);
             if (deleting) {
-                submit.setTextColor(ui.error);
-                submit.setBackground(ui.states(ui.errorBg, 9, ui.errorBorder, ui.controlActive, ui.errorBg));
+                presentation.textColor(submit, "error");
+                presentation.paint(submit, next -> submit.setBackground(ui.states(ui.errorBg, presentation.corner(next, 9),
+                        ui.errorBorder, ui.controlActive, ui.errorBg)));
             }
             for (Button button : new Button[] {cancel, submit}) {
                 button.setMinHeight(ui.dp(48)); button.setMaxLines(2);

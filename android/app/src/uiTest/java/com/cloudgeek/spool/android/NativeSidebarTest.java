@@ -30,6 +30,15 @@ public class NativeSidebarTest {
     private JSONObject fixtures() throws Exception { return new JSONObject(resource("/web-behavior.json")); }
     private void layout(View view, int width, int height) { view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)); view.layout(0, 0, width, height); }
     private void idle() { Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); }
+    private void textBounds(View view) {
+        if (view instanceof TextView text) {
+            assertNotNull(text.getLayout());
+            assertTrue("Footer text must fit its real bounds: " + text.getText(),
+                    text.getHeight() >= text.getLayout().getHeight() + text.getCompoundPaddingTop() + text.getCompoundPaddingBottom());
+        } else if (view instanceof android.view.ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) textBounds(group.getChildAt(i));
+        }
+    }
     private List<String> visibleText(View view) {
         if (view.getVisibility() != View.VISIBLE) return List.of();
         if (view instanceof TextView) return List.of(((TextView) view).getText().toString());
@@ -237,7 +246,14 @@ public class NativeSidebarTest {
                 for (NativeProjectRow row : sidebar.projectRows) { projectToggle.add(row.toggle); projectNew.add(row.create); }
                 JSONObject brand = box(sidebar.brand, sidebar); brand.put("height", brand.getInt("height") + 1); JSONObject foot = box(sidebar.footer, sidebar); foot.put("y", foot.getInt("y") - 1).put("height", foot.getInt("height") + 1);
                 save(new JSONObject().put("panel", box(sidebar, sidebar)).put("brand", brand).put("scroll", box(sidebar.scroll, sidebar)).put("footer", foot).put("headings", boxes(sidebar.headings, sidebar)).put("projects", boxes(sidebar.projectRows, sidebar)).put("chats", boxes(sidebar.chatRows, sidebar)).put("more", boxes(sidebar.moreButtons, sidebar)).put("footerItems", boxes(footer, sidebar)).put("operators", boxes(operators, sidebar)).put("open", boxes(open, sidebar)).put("titles", boxes(titles, sidebar)).put("agents", boxes(agents, sidebar)).put("locals", boxes(locals, sidebar)).put("spinners", boxes(spinners, sidebar)).put("projectToggle", boxes(projectToggle, sidebar)).put("projectNew", boxes(projectNew, sidebar)), name);
-                assertEquals(64, sidebar.footer.getHeight() + 1); assertEquals(empty ? 0 : 5, sidebar.projectRows.size()); assertEquals(empty ? 0 : 10, sidebar.chatRows.size());
+                int footerContent = 0;
+                for (View item : footer) {
+                    LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) item.getLayoutParams();
+                    footerContent = Math.max(footerContent, item.getMeasuredHeight() + params.topMargin + params.bottomMargin);
+                }
+                assertEquals(Math.max(ui.dp(63), footerContent + sidebar.footer.getPaddingTop() + sidebar.footer.getPaddingBottom()), sidebar.footer.getHeight());
+                textBounds(sidebar.footer);
+                assertEquals(empty ? 0 : 5, sidebar.projectRows.size()); assertEquals(empty ? 0 : 10, sidebar.chatRows.size());
                 if (!empty) {
                     View first = sidebar.chatRows.get(0); sidebar.bind(profiles.getJSONObject(0), projects, chats, "project-0", "chat-0", "codex", false); assertSame("Identical metadata keeps focus/tooltip anchors stable", first, sidebar.chatRows.get(0));
                     NativeChatOperators tooltip = sidebar.chatRows.get(0).operators; tooltip.performClick(); idle(); Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300)); assertTrue("Touch-opened member tooltip stays open", tooltip.popup.isShowing()); View panel = tooltip.popup.panel();

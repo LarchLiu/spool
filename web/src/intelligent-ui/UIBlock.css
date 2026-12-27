@@ -6,7 +6,7 @@
 .iui-block-loading,
 .iui-block-streaming {
   color: color-mix(in srgb, var(--text) 40%, var(--muted));
-  font-size: 13px;
+  font-size: var(--text-secondary-font-size);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -43,7 +43,7 @@
 
 .iui-block-notice {
   padding: 8px 12px;
-  font-size: 12.5px;
+  font-size: var(--text-secondary-font-size);
   color: color-mix(in srgb, var(--text) 40%, var(--muted));
   background: color-mix(in srgb, var(--line) 28%, transparent);
   border-bottom: 1px solid var(--line);
@@ -66,7 +66,7 @@
   color: inherit;
   border-radius: 6px;
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: var(--text-ui-font-size);
   cursor: pointer;
 }
 

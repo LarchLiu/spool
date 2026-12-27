@@ -10,6 +10,7 @@ import org.json.JSONObject;
 
 /** One visible detail page; follows live revisions only while attached/open. */
 final class NativeToolBody extends LinearLayout {
+    private final NativeDomainPresentation chrome;
     private final NativeUi ui;
     private final Consumer<String> open;
     private final boolean thinking, input;
@@ -21,7 +22,8 @@ final class NativeToolBody extends LinearLayout {
     private View content;
     private final Runnable refresh = this::load;
     NativeToolBody(NativeUi ui, JSONObject summary, boolean thinking, boolean input, Consumer<String> open) {
-        super(ui.context); this.ui = ui; this.thinking = thinking; this.input = input; this.open = open;
+        super(ui.context);
+        chrome = new NativeDomainPresentation(ui, this); this.ui = ui; this.thinking = thinking; this.input = input; this.open = open;
         setOrientation(VERTICAL); bind(summary);
     }
     void bind(JSONObject next) {
@@ -82,19 +84,19 @@ final class NativeToolBody extends LinearLayout {
             }
             views.add(content);
             if (!complete) {
-                TextView progress = ui.text(ui.t("Showing bytes {start}–{end} of {total}", "start", page.optInt("offset"), "end", page.optInt("next"), "total", page.optInt("total")), 11, ui.subtle);
+                TextView progress = chrome.label(ui.t("Showing bytes {start}–{end} of {total}", "start", page.optInt("offset"), "end", page.optInt("next"), "total", page.optInt("total")), "text.secondary");
                 views.add(progress);
                 if (page.optInt("offset") > 0) views.add(button(ui.t("Back to start"), () -> move(0, "")));
                 if (page.optInt("next") < page.optInt("total")) views.add(button(ui.t("Load next section"), () -> move(page.optInt("next"), page.optString("prefix"))));
             }
-        } else if (loading || error.isEmpty()) views.add(ui.text(ui.t("Loading tool details…"), 12, ui.muted));
+        } else if (loading || error.isEmpty()) views.add(chrome.label(ui.t("Loading tool details…"), "text.secondary"));
         if (!error.isEmpty()) {
-            views.add(ui.text(error, 12, ui.error)); views.add(button(ui.t("Retry"), this::load));
+            views.add(chrome.error(error)); views.add(button(ui.t("Retry"), this::load));
         }
         NativeKeyedViews.sync(this, views);
     }
     private View button(String label, Runnable run) {
-        TextView button = ui.text(label, 12, ui.muted); button.setPadding(0, ui.dp(8), 0, ui.dp(8));
+        TextView button = chrome.label(label, "text.ui"); button.setPadding(0, ui.dp(8), 0, ui.dp(8));
         button.setOnClickListener(view -> { ui.beforeDisclosure.accept(this); run.run(); }); return button;
     }
     @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); removeCallbacks(refresh); post(refresh); }

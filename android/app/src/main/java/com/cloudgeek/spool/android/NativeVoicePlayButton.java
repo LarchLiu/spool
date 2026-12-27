@@ -9,6 +9,7 @@ import android.widget.ImageView;
 final class NativeVoicePlayButton extends FrameLayout {
     private final NativeUi ui;
     private final ImageView glyph;
+    private boolean playing;
 
     NativeVoicePlayButton(NativeUi ui, Runnable click) {
         super(ui.context);
@@ -20,11 +21,19 @@ final class NativeVoicePlayButton extends FrameLayout {
         glyph.setScaleType(ImageView.ScaleType.FIT_CENTER);
         glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(glyph, new LayoutParams(ui.dp(15), ui.dp(15), Gravity.CENTER));
+        NativeDomainPresentation owner = NativeDomainPresentation.find(ui);
+        if (owner != null) owner.paint(this, next -> {
+            WebPalette palette = new WebPalette(next.dark);
+            setBackground(ui.shape(palette.text, owner.corner(next, 16), 0));
+            glyph.setImageDrawable(NativeIcons.drawable(ui.context, playing ? "voice-pause" : "voice-play", palette.surface, ui.dp(15)));
+            setContentDescription(ui.t(playing ? "Pause voice message" : "Play voice message"));
+        });
         playing(false);
     }
 
     void playing(boolean playing) {
-        glyph.setImageDrawable(NativeIcons.drawable(ui.context, playing ? "voice-pause" : "voice-play", ui.surface, ui.dp(15)));
+        this.playing = playing;
+        glyph.setImageDrawable(NativeIcons.drawable(ui.context, playing ? "voice-pause" : "voice-play", NativeDomainPresentation.find(ui) == null ? ui.surface : new WebPalette(NativeDomainPresentation.find(ui).snapshot().dark).surface, ui.dp(15)));
         glyph.setTranslationX(playing ? 0 : ui.dp(1));
         setContentDescription(ui.t(playing ? "Pause voice message" : "Play voice message"));
     }

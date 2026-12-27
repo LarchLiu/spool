@@ -33,7 +33,7 @@ final class NativeServerSettings extends LinearLayout {
         name = ui.field(server.serverName, false);
         if (NativeDomainPresentation.find(ui) == null) ui.typography(name, 12, ui.text, 400);
         else NativeDomainPresentation.bindText(ui, name, "text.input");
-        name.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
+        name.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6)); NativeDomainPresentation.bindPadding(ui, name, 6, 6);
         name.setId(android.view.View.generateViewId()); caption.setLabelFor(name.getId());
         name.setContentDescription(ui.t("Display name (optional)"));
         name.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);

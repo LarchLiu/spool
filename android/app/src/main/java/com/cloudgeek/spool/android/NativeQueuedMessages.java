@@ -23,6 +23,7 @@ import java.util.Map;
  * scrolls within the height the Web composer gives it, so it never pushes the composer away.
  */
 final class NativeQueuedMessages extends ScrollView {
+    private final NativeDomainPresentation chrome;
     static final int MAX_HEIGHT_DP = 132, ROW_HEIGHT_DP = 34;
     private final NativeUi ui;
     private final LinearLayout list;
@@ -33,6 +34,7 @@ final class NativeQueuedMessages extends ScrollView {
     private String dragBefore, originalBefore, pendingID, pendingBefore;
     private View dragRow, dragGrip;
     private android.graphics.drawable.Drawable dragBackground;
+    private Runnable stopDragPainting;
     private int dragPointer = MotionEvent.INVALID_POINTER_ID, dragStartScroll;
     private float dragStartY, dragY;
     private Map<String, Float> positions;
@@ -40,10 +42,13 @@ final class NativeQueuedMessages extends ScrollView {
     private NativePopover menu;
     private String shown = "";
 
-    NativeQueuedMessages(NativeUi ui, Consumer<String> steer, Consumer<String> delete,
+    NativeQueuedMessages(NativeUi parent, Consumer<String> steer, Consumer<String> delete,
                          Consumer<String> edit, BiConsumer<String, String> move) {
-        super(ui.context);
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui;
         this.ui = ui; this.steer = steer; this.delete = delete; this.edit = edit; this.move = move;
+        NativeLocalPresentation.observe(ui, this);
         list = new LinearLayout(ui.context);
         list.setOrientation(LinearLayout.VERTICAL);
         addView(list, new LayoutParams(-1, -2));
@@ -60,13 +65,23 @@ final class NativeQueuedMessages extends ScrollView {
                 canvas.restoreToCount(save);
             }
         });
-        setPadding(ui.dp(1), ui.dp(1), ui.dp(1), 0);
+        setPadding(ui.dp(1), ui.dp(1), ui.dp(1), 0); NativeDomainPresentation.find(ui).padding(this, 1, 0);
+        chrome.paint(this, next -> queueSurface(next));
         setClipToOutline(true);
         // Like the Web overflow, a queue with more rows than fit keeps a visible scroll position.
         setScrollbarFadingEnabled(false);
         setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
         setContentDescription(ui.t("Queued messages"));
         setVisibility(GONE);
+    }
+
+    private void queueSurface(NativeAppearanceSnapshot next) {
+        WebPalette palette = new WebPalette(next.dark);
+        android.graphics.drawable.GradientDrawable surface = ui.shape(palette.elevated, chrome.corner(next, 12), NativeDomainPresentation.color(next, "border"));
+        float radius = ui.dp(chrome.corner(next, 12)); surface.setCornerRadii(new float[] {radius,radius,radius,radius,0,0,0,0});
+        setBackground(new android.graphics.drawable.InsetDrawable(surface, 0, 0, 0, -ui.dp(1)) {
+            @Override public void draw(android.graphics.Canvas canvas) { int checkpoint = canvas.save(); canvas.clipRect(getBounds()); super.draw(canvas); canvas.restoreToCount(checkpoint); }
+        });
     }
 
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
@@ -112,8 +127,12 @@ final class NativeQueuedMessages extends ScrollView {
         if (action == MotionEvent.ACTION_MOVE) {
             if (!dragging && Math.abs(dragY - dragStartY) >= ui.dp(5)) {
                 dragging = true;
-                dragRow.setBackground(ui.shape(ui.elevated, 9, ui.borderStrong));
-                dragRow.setElevation(ui.dp(4));
+                View moving = dragRow;
+                // 绘制绑定属于这次拖动的行，不捕获随后会清空或换行的 dragRow 字段。
+                stopDragPainting = chrome.paint(moving, next -> moving.setBackground(ui.shape(
+                        new WebPalette(next.dark).elevated, chrome.corner(next, 9),
+                        NativeDomainPresentation.color(next, "border"))));
+                moving.setElevation(ui.dp(4));
             }
             if (dragging) {
                 updateDrag();
@@ -145,6 +164,7 @@ final class NativeQueuedMessages extends ScrollView {
         rememberPositions();
         dragging = false; removeCallbacks(dragScroll);
         dragGrip.setPressed(false);
+        if (stopDragPainting != null) { stopDragPainting.run(); stopDragPainting = null; }
         dragRow.setBackground(dragBackground); dragRow.setElevation(0);
         dragRow = dragGrip = null; dragBackground = null;
         dragPointer = MotionEvent.INVALID_POINTER_ID;
@@ -290,7 +310,7 @@ final class NativeQueuedMessages extends ScrollView {
             if (body.isEmpty()) body = voice != null ? ui.t("Voice message") : String.join(", ", names);
             LinearLayout row = ui.row();
             row.setTag(id);
-            row.setPadding(ui.dp(12), ui.dp(2), ui.dp(8), ui.dp(2));
+            row.setPadding(ui.dp(12), ui.dp(2), ui.dp(8), ui.dp(2)); NativeDomainPresentation.find(ui).padding(row, 2, 2);
             // A minimum like the Web row, so larger font scales grow the row instead of clipping it.
             row.setMinimumHeight(ui.dp(ROW_HEIGHT_DP));
             if (i > 0) {
@@ -302,7 +322,7 @@ final class NativeQueuedMessages extends ScrollView {
             }
             if (count > 1) {
                 NativeUi.IconButton grip = ui.icon("grip_vertical", 15, ui.t("Drag to reorder"), () -> {});
-                grip.setPadding(ui.dp(5.5f), ui.dp(5.5f), ui.dp(5.5f), ui.dp(5.5f));
+                grip.setPadding(ui.dp(5.5f), ui.dp(5.5f), ui.dp(5.5f), ui.dp(5.5f)); NativeDomainPresentation.find(ui).padding(grip, 5.5f, 5.5f);
                 boolean provisional = false;
                 for (JSONObject entry : ordered) provisional |= !entry.optString("delivery_status").isEmpty();
                 grip.setEnabled(!busy && !provisional);
@@ -330,7 +350,7 @@ final class NativeQueuedMessages extends ScrollView {
                 voiceBadge.setGravity(Gravity.CENTER_VERTICAL);
                 voiceBadge.setContentDescription(ui.t("Voice message"));
                 voiceBadge.addView(ui.decorativeIcon("mic", 14), new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)));
-                TextView dur = ui.text(NativeVoiceRecorder.formatDuration(voice.optInt("duration_ms", 0)), 12, ui.muted);
+                TextView dur = NativeDomainPresentation.find(ui).label(NativeVoiceRecorder.formatDuration(voice.optInt("duration_ms", 0)), "text.meta");
                 dur.setSingleLine(true);
                 LinearLayout.LayoutParams durParams = new LinearLayout.LayoutParams(-2, -2);
                 durParams.leftMargin = ui.dp(4);
@@ -341,7 +361,7 @@ final class NativeQueuedMessages extends ScrollView {
             }
             if (!names.isEmpty()) {
                 LinearLayout attachments = ui.row();
-                attachments.setContentDescription(ui.t("Attachments") + ": " + String.join(", ", names));
+                attachments.setContentDescription(NativeLocalPresentation.compose(ui, ui.t("Attachments"), ": ", String.join(", ", names)));
                 attachments.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
                 if (images) attachments.addView(ui.decorativeIcon("image", 15), new LinearLayout.LayoutParams(ui.dp(15), ui.dp(15)));
                 if (documents) {
@@ -353,7 +373,7 @@ final class NativeQueuedMessages extends ScrollView {
                 attachmentParams.rightMargin = ui.dp(8);
                 row.addView(attachments, attachmentParams);
             }
-            TextView text = ui.text(body, 13, ui.text);
+            TextView text = NativeDomainPresentation.find(ui).label(body, "text.ui");
             text.setSingleLine(true); text.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
             if (!deliveryStatus.isEmpty() || !sendError.isEmpty()) {
@@ -362,7 +382,7 @@ final class NativeQueuedMessages extends ScrollView {
                 NativeDeliveryStatus status = new NativeDeliveryStatus(ui, sendError.isEmpty() ? deliveryStatus : "failed", null);
                 if (!sendError.isEmpty()) {
                     status.setTooltipText(sendError);
-                    status.setContentDescription(ui.t("Send failed") + ": " + sendError);
+                    status.setContentDescription(NativeLocalPresentation.compose(ui, ui.t("Send failed"), ": ", sendError));
                 }
                 row.addView(status, statusParams);
             }
@@ -373,19 +393,19 @@ final class NativeQueuedMessages extends ScrollView {
             // 运行中不能提升 slash 正文；普通消息和非 slash 语音保留原操作，空闲时仍可立即发送。
             if (deliveryStatus.isEmpty() && sendError.isEmpty()
                     && (!running || canSteer && NativeSlashCommand.supportsSteer(message.optString("message")))) {
-                TextView action = ui.text(ui.t(running ? "Steer" : "Send now"), 12, ui.muted);
-                action.setSingleLine(true); ui.cssNormalLabel(action);
+                TextView action = NativeDomainPresentation.find(ui).label(ui.t(running ? "Steer" : "Send now"), "text.ui");
+                NativeDomainPresentation.find(ui).text(action, "text.ui"); action.setMinimumHeight(ui.dp(26)); action.setSingleLine(true);
                 ui.setButtonIcon(action, "corner_down_right", 14, false);
                 action.setCompoundDrawablePadding(ui.dp(5));
                 android.content.res.ColorStateList colors = new android.content.res.ColorStateList(
                         new int[][] {{android.R.attr.state_pressed}, {android.R.attr.state_hovered}, {}},
                         new int[] {ui.text, ui.text, ui.muted});
-                action.setTextColor(colors); action.setCompoundDrawableTintList(colors);
+                action.setTextColor(colors); action.setCompoundDrawableTintList(colors); chrome.textColor(action, next -> NativeDomainPresentation.color(next, "muted"));
                 // The fixed CSS line box ignores minimum heights, so padding keeps the 26dp tap height of the icons.
                 float line = action instanceof NativeTextView ? ((NativeTextView) action).lineBox : action.getLineHeight();
                 int vertical = Math.max(ui.dp(4), (int) Math.ceil((ui.dp(26) - line) / 2));
                 action.setGravity(Gravity.CENTER); action.setPadding(ui.dp(8), vertical, ui.dp(8), vertical);
-                action.setBackground(ui.states(0, 7, 0, ui.hover, 0, ui.hover));
+                action.setBackground(ui.states(0, 7, 0, ui.hover, 0, ui.hover)); NativeDomainPresentation.find(ui).paint(action, next -> action.setBackground(ui.states(0, NativeDomainPresentation.find(ui).corner(next, 7), 0, new WebPalette(next.dark).hover, 0, new WebPalette(next.dark).hover)));
                 action.setFocusable(true); action.setEnabled(!busy); action.setAlpha(busy ? .5f : 1);
                 ui.buttonKeys(action);
                 action.setOnClickListener(view -> steer.accept(id));
@@ -394,11 +414,11 @@ final class NativeQueuedMessages extends ScrollView {
                 row.addView(action, actionParams);
             }
             NativeUi.IconButton remove = ui.icon("trash", 15, ui.t("Delete queued message"), () -> delete.accept(id));
-            remove.setPadding(ui.dp(5.5f), ui.dp(5.5f), ui.dp(5.5f), ui.dp(5.5f));
+            remove.setPadding(ui.dp(5.5f), ui.dp(5.5f), ui.dp(5.5f), ui.dp(5.5f)); NativeDomainPresentation.find(ui).padding(remove, 5.5f, 5.5f);
             remove.setEnabled(!busy);
             row.addView(remove, new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)));
             NativeUi.IconButton more = ui.icon("more", 16, ui.t("Queued message actions"), () -> {});
-            more.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5));
+            more.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5)); NativeDomainPresentation.find(ui).padding(more, 5, 5);
             more.setEnabled(!busy);
             more.setOnClickListener(view -> {
                 menu = NativePopover.queuedMessage(ui, () -> { menu.dismiss(); edit.accept(id); });

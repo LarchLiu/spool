@@ -399,26 +399,35 @@ public class NativeDocumentPresentationTest {
         try (Environment env = new Environment()) {
             NativeFilePreview preview = new NativeFilePreview(env.ui, "p", null, value -> {}, value -> {}, value -> {}, () -> {});
             NativeDocumentPresentation document = ReflectionHelpers.getField(preview, "presentation");
+            NativeDomainPresentation chrome = preview.shellPresentation;
+            assertSame(env.appearance, chrome.appearanceRuntime()); assertSame(env.appearance, document.appearance);
+            assertNotSame(chrome.runtime, document.runtime); assertNotSame(chrome.ui, document.ui);
             Object restore = ReflectionHelpers.getField(document, "restore");
             JSONObject file = new JSONObject().put("kind", "text").put("path", "README.md").put("name", "README.md")
                     .put("content", "Readable paragraph with text. ".repeat(80));
             preview.bind(file, new NativeFileTarget("README.md", 0, 0), ""); preview.mode.getChildAt(1).performClick();
-            assertEquals(0, registered(preview, document.typography));
+            assertEquals(0, registered(preview, document.typography)); assertEquals(0, registered(preview, chrome.typography));
+            assertEquals(1, ((List<?>) ReflectionHelpers.getField(env.appearance, "listeners")).size());
             for (int i = 0; i < 3; i++) {
                 env.root.addView(preview, new FrameLayout.LayoutParams(-1, -1)); frames(env.root, 600, 800);
                 assertEquals(1, registered(env.root, document.typography)); assertEquals(1, registered(env.root, restore));
-                assertEquals(2, ((List<?>) ReflectionHelpers.getField(env.appearance, "listeners")).size());
+                assertEquals(1, registered(env.root, chrome.typography));
+                assertEquals(3, ((List<?>) ReflectionHelpers.getField(env.appearance, "listeners")).size());
                 TextView body = text(preview.scroll, "Readable");
                 assertEquals(NativeTypography.resolve("text.body", env.mode).fontSizeSp, body.getTextSize(), .01);
                 env.root.removeView(preview);
-                assertEquals(0, registered(env.root, document.typography)); assertEquals(0, registered(env.root, restore));
+                assertEquals(0, registered(env.root, document.typography)); assertEquals(0, registered(env.root, restore)); assertEquals(0, registered(env.root, chrome.typography));
                 assertEquals(1, ((List<?>) ReflectionHelpers.getField(env.appearance, "listeners")).size());
-                int applications = document.typography.applications;
+                int applications = document.typography.applications, chromeApplications = chrome.typography.applications;
                 env.mode = env.mode.equals("large") ? "normal" : "large"; env.publish(); frames(env.root, 600, 800);
                 assertEquals("已释放预览不能收到公共 observer 的排版回调", applications, document.typography.applications);
+                assertEquals("已释放 chrome 不能收到公共 observer 的排版回调", chromeApplications, chrome.typography.applications);
             }
             document.close(); env.root.addView(preview); frames(env.root, 600, 800);
-            assertEquals(0, registered(env.root, document.typography)); assertEquals(0, registered(env.root, restore));
+            assertEquals(0, registered(env.root, document.typography)); assertEquals(0, registered(env.root, restore)); assertEquals(1, registered(env.root, chrome.typography));
+            assertEquals("仅关闭阅读 session，chrome 仍有独立作用域", 2, ((List<?>) ReflectionHelpers.getField(env.appearance, "listeners")).size());
+            chrome.close(); env.root.removeView(preview); env.root.addView(preview); frames(env.root, 600, 800);
+            assertEquals(0, registered(env.root, document.typography)); assertEquals(0, registered(env.root, restore)); assertEquals(0, registered(env.root, chrome.typography));
             assertEquals(1, ((List<?>) ReflectionHelpers.getField(env.appearance, "listeners")).size());
         }
     }

@@ -20,11 +20,14 @@ final class NativeApprovalForm extends LinearLayout {
     private final Map<String, Supplier<Object>> values = new LinkedHashMap<>();
     private final List<View> controls = new ArrayList<>();
     private EditText jsonForm, feedback;
+    private final NativeDomainPresentation chrome;
+    private final NativeUi ui;
 
-    NativeApprovalForm(NativeUi ui, JSONObject request) {
-        this(ui, request.optJSONArray("fields") == null ? new JSONArray() : request.optJSONArray("fields"));
+    NativeApprovalForm(NativeUi parent, JSONObject request) {
+        this(parent, request.optJSONArray("fields") == null ? new JSONArray() : request.optJSONArray("fields"));
+        NativeUi ui = this.ui;
         if (request.optBoolean("json_form")) {
-            addView(ui.text(ui.t("Form values (JSON)"), 12, ui.text));
+            addView(NativeDomainPresentation.find(ui).label(ui.t("Form values (JSON)"), "text.label"));
             addSchemaPreview(ui, request.optJSONObject("schema"));
             jsonForm = multiline(ui, ui.t("Form values (JSON)"));
             jsonForm.setContentDescription(ui.t("Form values (JSON)"));
@@ -32,7 +35,7 @@ final class NativeApprovalForm extends LinearLayout {
             jsonForm.setMinLines(5); controls.add(jsonForm); addView(jsonForm);
         }
         if (request.optBoolean("feedback")) {
-            addView(ui.text(ui.t("Feedback for denial (optional)"), 12, ui.text));
+            addView(NativeDomainPresentation.find(ui).label(ui.t("Feedback for denial (optional)"), "text.label"));
             feedback = multiline(ui, ui.t("Feedback for denial (optional)"));
             feedback.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(4096)});
             controls.add(feedback); addView(feedback);
@@ -40,15 +43,15 @@ final class NativeApprovalForm extends LinearLayout {
     }
 
     private void addSchemaPreview(NativeUi ui, JSONObject schema) {
-        android.widget.TextView value = ui.text(schema == null ? "{}" : schema.toString(), 11, ui.muted);
+        android.widget.TextView value = NativeDomainPresentation.find(ui).label(schema == null ? "{}" : schema.toString(), "text.code");
         value.setTypeface(android.graphics.Typeface.MONOSPACE); value.setTextIsSelectable(true);
         value.setVisibility(GONE);
-        android.widget.Button toggle = ui.quietButton(ui.t("Requested form schema"), () -> value.setVisibility(value.getVisibility() == GONE ? VISIBLE : GONE));
+        android.widget.Button toggle = NativeDomainPresentation.find(ui).quiet(ui.t("Requested form schema"), () -> value.setVisibility(value.getVisibility() == GONE ? VISIBLE : GONE));
         controls.add(toggle); addView(toggle); addView(value);
     }
 
     private static EditText multiline(NativeUi ui, String label) {
-        EditText input = ui.field(label, false);
+        EditText input = NativeDomainPresentation.find(ui).field(label, false);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setSingleLine(false); input.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
         return input;
@@ -74,15 +77,17 @@ final class NativeApprovalForm extends LinearLayout {
         }
     }
 
-    NativeApprovalForm(NativeUi ui, JSONArray fields) {
-        super(ui.context);
+    NativeApprovalForm(NativeUi parent, JSONArray fields) {
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui; this.ui = ui;
         setOrientation(VERTICAL);
         for (int i = 0; i < fields.length(); i++) {
             JSONObject field = fields.optJSONObject(i);
             if (field == null) continue;
             String name = field.optString("name"), type = field.optString("type"), label = field.optString("label", name);
-            addView(ui.text(ui.t(label) + (field.optBoolean("required") && !type.equals("boolean") ? " *" : ""), 12, ui.text));
-            if (!field.optString("description").isEmpty()) addView(ui.text(ui.t(field.optString("description")), 11, ui.muted));
+            addView(NativeDomainPresentation.find(ui).label(ui.t(label) + (field.optBoolean("required") && !type.equals("boolean") ? " *" : ""), "text.label"));
+            if (!field.optString("description").isEmpty()) addView(NativeDomainPresentation.find(ui).label(ui.t(field.optString("description")), "text.secondary"));
             JSONArray options = field.optJSONArray("options");
             if (type.equals("boolean")) {
                 NativeCheckbox input = checkbox(ui);
@@ -102,9 +107,9 @@ final class NativeApprovalForm extends LinearLayout {
                     input.setTag(value); input.setText(ui.t(option.optString("label", value)));
                     if (defaults != null) for (int k = 0; k < defaults.length(); k++) if (value.equals(defaults.optString(k))) input.setChecked(true);
                     inputs.add(input); controls.add(input); addView(input);
-                    if (!option.optString("description").isEmpty()) addView(ui.text(option.optString("description"), 11, ui.muted));
+                    if (!option.optString("description").isEmpty()) addView(NativeDomainPresentation.find(ui).label(option.optString("description"), "text.secondary"));
                 }
-                EditText other = field.optBoolean("allow_other") ? ui.field(ui.t("Other answer"), false) : null;
+                EditText other = field.optBoolean("allow_other") ? NativeDomainPresentation.find(ui).field(ui.t("Other answer"), false) : null;
                 if (other != null) { controls.add(other); addView(other); }
                 values.put(name, () -> {
                     JSONArray result = new JSONArray();
@@ -120,7 +125,7 @@ final class NativeApprovalForm extends LinearLayout {
                     ids[j + 1] = option.optString("value"); labels[j + 1] = ui.t(option.optString("label", ids[j + 1])); descriptions[j+1] = option.optString("description");
                 }
                 String[] selected = {field.isNull("default") ? "" : field.optString("default")};
-                EditText other = field.optBoolean("allow_other") ? ui.field(ui.t("Other answer"), false) : null;
+                EditText other = field.optBoolean("allow_other") ? NativeDomainPresentation.find(ui).field(ui.t("Other answer"), false) : null;
                 NativeSelect[] select = new NativeSelect[1];
                 select[0] = new NativeSelect(ui, label, selected[0], ids, labels, descriptions, false, value -> {
                     selected[0] = value; select[0].bind(value);
@@ -131,12 +136,12 @@ final class NativeApprovalForm extends LinearLayout {
                 values.put(name, () -> other != null && other.length() > 0 ? other.getText().toString() : selected[0].isEmpty() ? null : selected[0]);
             } else {
                 boolean multipleLines = field.optBoolean("multiline") || type.equals("json");
-                EditText input = multipleLines ? multiline(ui, label) : ui.field(label, false);
+                EditText input = multipleLines ? multiline(ui, label) : NativeDomainPresentation.find(ui).field(label, false);
                 input.setContentDescription(label);
                 if (!field.isNull("default")) input.setText(field.optString("default"));
                 boolean numeric = type.equals("integer") || type.equals("number");
                 if (multipleLines) input.setMinLines(3);
-                if (type.equals("json")) input.setTypeface(android.graphics.Typeface.MONOSPACE);
+                if (type.equals("json")) chrome.textTypeface(input, "monospace");
                 if (field.optBoolean("secret")) {
                     input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
                             | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | (multipleLines ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
@@ -176,12 +181,12 @@ final class NativeApprovalForm extends LinearLayout {
                     catch (NumberFormatException invalid) { input.setError(label); throw invalid; }
                 });
             }
-            addView(ui.space(10));
+            addView(NativeDomainPresentation.find(ui).gap(10));
         }
     }
 
     private void addSecretToggle(NativeUi ui, EditText input, String label) {
-        android.widget.Button toggle = ui.quietButton(ui.t("Show secret"), () -> {});
+        android.widget.Button toggle = NativeDomainPresentation.find(ui).quiet(ui.t("Show secret"), () -> {});
         toggle.setContentDescription(label + ": " + ui.t("Show secret"));
         toggle.setOnClickListener(view -> {
             int start = input.getSelectionStart(), end = input.getSelectionEnd();
@@ -197,7 +202,7 @@ final class NativeApprovalForm extends LinearLayout {
 
     private static NativeCheckbox checkbox(NativeUi ui) {
         NativeCheckbox input = new NativeCheckbox(ui);
-        input.setMinHeight(ui.dp(48));
+        NativeDomainPresentation.bindText(ui, input, "text.ui"); input.setMinHeight(ui.dp(48));
         return input;
     }
 

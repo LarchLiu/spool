@@ -8,6 +8,8 @@ import {
   cancelTypographyScroll,
   updateTypographyLayout,
   subscribeTypographyMeasurements,
+  subscribePresentationLayoutChanges,
+  updatePresentationLayout,
   typographyRevision,
 } from "../.test-build/typography-layout.js";
 
@@ -164,6 +166,57 @@ test("源码 Shadow DOM 锚点共用所属窗口批次与用户取消，不回�
   assert.equal(captures, 1); assert.equal(restores, 1);
   updateTypographyLayout("shadow-navigation", () => cancelTypographyScroll(scroller), surface);
   assert.equal(captures, 2); assert.equal(restores, 1);
+});
+
+test("布局变化在应用前通知所属窗口，合并批次仍逐次通知，纯绘制和解绑不通知", (t) => {
+  const frames = new Map();
+  let next = 0;
+  const surface = {
+    requestAnimationFrame(callback) {
+      frames.set(++next, callback);
+      return next;
+    },
+    cancelAnimationFrame(id) {
+      frames.delete(id);
+    },
+  };
+  const other = {};
+  const changes = [];
+  let value = "initial";
+  const stop = subscribePresentationLayoutChanges(
+    () => changes.push(value),
+    surface,
+  );
+  t.after(stop);
+  updatePresentationLayout("other", "other", () => {}, other);
+  assert.deepEqual(changes, [], "其他窗口不影响本地分页");
+  const apply = (typography, layout, nextValue) =>
+    updatePresentationLayout(
+      typography,
+      layout,
+      () => {
+        value = nextValue;
+      },
+      surface,
+    );
+  apply("normal", "normal", "normal");
+  apply("small", "normal", "small");
+  apply("small", "compact", "compact");
+  assert.deepEqual(
+    changes,
+    ["initial", "normal", "small"],
+    "每次重排在应用前暂停业务观察器",
+  );
+  apply("small", "compact", "paint");
+  while (frames.size) {
+    const current = [...frames.values()];
+    frames.clear();
+    current.forEach((callback) => callback());
+  }
+  assert.equal(changes.length, 3, "重测、恢复和纯绘制不重复发布变化");
+  stop();
+  updatePresentationLayout("large", "compact", () => {}, surface);
+  assert.equal(changes.length, 3, "关闭面板后不再通知");
 });
 
 test("长回复保留可见段落而不只是整条回复的顶部", () => {

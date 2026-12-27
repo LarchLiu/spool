@@ -6,6 +6,7 @@ import android.widget.TextView;
 
 /** A turn's error can be dismissed until that turn reports another failure. */
 final class NativeTurnError extends LinearLayout {
+    private final NativeDomainPresentation chrome;
     static final class State {
         String message = "";
         long finishedAt;
@@ -24,12 +25,14 @@ final class NativeTurnError extends LinearLayout {
         this(ui, state, null);
     }
 
-    NativeTurnError(NativeUi ui, State state, Runnable onDismiss) {
-        super(ui.context);
+    NativeTurnError(NativeUi parent, State state, Runnable onDismiss) {
+        super(parent.context);
+        chrome = new NativeDomainPresentation(parent, this);
+        NativeUi ui = chrome.ui;
         setOrientation(HORIZONTAL); setGravity(Gravity.TOP);
-        setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11));
+        setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11)); NativeDomainPresentation.find(ui).padding(this, 11, 11);
         setBackground(ui.shape(ui.errorBg, 10, ui.errorBorder));
-        text = ui.text(state.message, 12, ui.error); ui.fixedLineHeight(text, 1.7f);
+        text = NativeDomainPresentation.find(ui).error(state.message);
         text.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
         addView(text, new LayoutParams(0, -2, 1));
         close = ui.icon("close", 15, ui.t("Dismiss"), () -> { state.dismissed = true; setVisibility(GONE); if (onDismiss != null) onDismiss.run(); });

@@ -57,7 +57,10 @@ public class NativeNavigationPresentationTest {
         return matches.stream().filter(view -> label.contentEquals(view.getContentDescription())).findFirst().orElseThrow();
     }
     private void role(TextView view, String role, String mode) {
-        assertNotNull(view); assertEquals(NativeTypography.resolve(role, mode).fontSizeSp, view.getTextSize(), .01);
+        assertNotNull(view);
+        float sp = NativeTypography.resolve(role, mode, role.equals("text.input"), null).fontSizeSp;
+        float pixels = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, sp, view.getResources().getDisplayMetrics());
+        assertEquals(pixels, view.getTextSize(), .01);
     }
     private void unbound(NativeTypographySession session, View removed) {
         java.util.Map<?, ?> bindings = ReflectionHelpers.getField(session, "bindings");
@@ -116,6 +119,9 @@ public class NativeNavigationPresentationTest {
     @Test public void fileRowsAndHeaderRetainSearchEditableSelectionScopeAndLatestAttach() throws Exception {
         try (var controller = scene()) {
             NativeVisualProbeActivity activity = controller.get(); NativeUi ui = ui(activity); List<String> reads = new ArrayList<>();
+            frames(host(activity), 600);
+            NativeAppearanceRuntime appearance = ReflectionHelpers.getField(activity, "appearanceRuntime");
+            List<?> baseline = new ArrayList<>((List<?>) ReflectionHelpers.getField(appearance, "listeners"));
             NativeFileModel model = new NativeFileModel("p");
             model.accept(".", new JSONObject("{entries:[{name:src,path:src,kind:directory}]}"));
             model.accept("src", new JSONObject("{entries:[{name:Main.java,path:'src/Main.java',kind:text}]}"));
@@ -134,7 +140,10 @@ public class NativeNavigationPresentationTest {
             } finally { image.recycle(); }
             int left = row.getPaddingLeft(), top = browser.list.getChildAt(0).getTop(), scope = model.scope;
             activity.selectTypography("large"); activity.updateAppearance("layout", new JSONObject("{density:comfortable}")); frames(host(activity), 600);
-            role(row, "text.ui", "large"); role(browser.search, "text.ui", "large"); assertSame(row, text(browser.list, "Main.java"));
+            role(row, "text.ui", "large"); role(browser.search, "text.input", "large"); assertSame(row, text(browser.list, "Main.java"));
+            assertNotNull(browser.search.getLayout());
+            assertTrue(browser.search.getHeight() >= browser.search.getLayout().getHeight() + browser.search.getCompoundPaddingTop() + browser.search.getCompoundPaddingBottom());
+            assertNull(browser.shellPresentation.ui.chatPresentation);
             assertEquals(ui.dp(10), browser.treePane.getPaddingTop()); assertEquals(ui.dp(10), browser.header.getPaddingTop());
             assertEquals(left, row.getPaddingLeft()); assertEquals(ui.dp(56), left); assertTrue(row.getHeight() >= ui.dp(30));
             assertEquals(top, browser.list.getChildAt(0).getTop()); assertTrue(browser.header.getHeight() >= ui.dp(49)); assertEquals(ui.dp(32), browser.header.refresh.getHeight());
@@ -142,9 +151,15 @@ public class NativeNavigationPresentationTest {
             assertEquals(1, editable.getSpanStart(composing)); assertEquals(3, editable.getSpanEnd(composing)); assertTrue(browser.search.hasFocus());
             assertEquals("main", model.query); assertEquals("src/Main.java", model.selected); assertTrue(model.expanded.contains("src")); assertEquals(scope, model.scope); assertTrue(reads.isEmpty());
             host(activity).removeView(browser); unbound(ui.chatPresentation.typography, row); unbound(ui.chatPresentation.typography, browser.search);
+            unbound(browser.shellPresentation.typography, row); unbound(browser.shellPresentation.typography, browser.search);
+            assertTrue(((java.util.Map<?, ?>) ReflectionHelpers.getField(browser.shellPresentation.typography, "bindings")).isEmpty());
+            frames(host(activity), 600);
+            List<?> detachedListeners = ReflectionHelpers.getField(appearance, "listeners");
+            assertEquals(baseline.size(), detachedListeners.size());
+            for (int i = 0; i < baseline.size(); i++) assertSame(baseline.get(i), detachedListeners.get(i));
             float detached = row.getTextSize(); activity.selectTypography("small"); activity.updateAppearance("layout", new JSONObject("{density:compact}")); frames(host(activity), 600);
             assertEquals(detached, row.getTextSize(), .01); host(activity).addView(browser, new ViewGroup.LayoutParams(-1, -1)); frames(host(activity), 600);
-            role(text(browser.list, "Main.java"), "text.ui", "small"); role(browser.search, "text.ui", "small"); assertSame(editable, browser.search.getText()); assertTrue(reads.isEmpty());
+            role(text(browser.list, "Main.java"), "text.ui", "small"); role(browser.search, "text.input", "small"); assertSame(editable, browser.search.getText()); assertTrue(reads.isEmpty());
             browser.deactivate(); host(activity).removeView(browser);
         }
     }
@@ -220,6 +235,9 @@ public class NativeNavigationPresentationTest {
     @Test public void wikiTocKeepsSelectedRowsAndLazyEvidenceAndCleansDetachedBindings() throws Exception {
         try (var controller = scene()) {
             NativeVisualProbeActivity activity = controller.get(); List<String> reads = new ArrayList<>(); JSONObject bundle = bundle();
+            frames(host(activity), 600);
+            NativeAppearanceRuntime appearance = ReflectionHelpers.getField(activity, "appearanceRuntime");
+            List<?> baseline = new ArrayList<>((List<?>) ReflectionHelpers.getField(appearance, "listeners"));
             NativeWikiReader reader = new NativeWikiReader(ui(activity), "p", "a", "Example", "Server", (path, done) -> { reads.add(path); done.done(bundle, null); }, link -> {});
             reader.show(); reader.getWindow().setLayout(600, 800);
             try {
@@ -229,6 +247,8 @@ public class NativeNavigationPresentationTest {
                 for (View node = heading; node != reader.scroll; node = (View) node.getParent()) headingTop += node.getTop();
                 reader.scroll.scrollTo(0, headingTop - 20); frames(viewport, 600);
                 control(reader.header, "Contents").performClick(); reader.inspector.show(false); frames(viewport, 600);
+                assertEquals("正文和惰性 Inspector 共用 Reader 的唯一文档作用域", baseline.size() + 1,
+                        ((List<?>) ReflectionHelpers.getField(appearance, "listeners")).size());
                 TextView first = text(reader.inspector.sheet, "First"), second = text(reader.inspector.sheet, "Second"); role(first, "text.ui", "large"); assertEquals(10, first.getPaddingLeft()); assertEquals(20, second.getPaddingLeft()); assertTrue(first.getHeight() >= 27);
                 role(text(reader.inspector.sheet, "On this page"), "text.label", "large"); role(text(reader.inspector.sheet, "v1"), "text.meta", "large");
                 assertNull(text(reader.inspector.sheet, "Login")); assertNull(text(reader.inspector.sheet, "main.go:2"));
@@ -248,7 +268,7 @@ public class NativeNavigationPresentationTest {
                 assertEquals(new WebPalette(true).text, second.getCurrentTextColor());
                 NativeDocumentPresentation presentation = ReflectionHelpers.getField(reader, "presentation"); reader.dismiss();
                 java.util.Map<?, ?> bindings = ReflectionHelpers.getField(presentation.typography, "bindings"); assertTrue(bindings.isEmpty());
-                NativeAppearanceRuntime appearance = ReflectionHelpers.getField(activity, "appearanceRuntime"); assertEquals(1, ((List<?>) ReflectionHelpers.getField(appearance, "listeners")).size());
+                assertEquals("Wiki 的阅读与抽屉作用域应全部释放，保留原主窗口订阅身份", baseline, ReflectionHelpers.getField(appearance, "listeners"));
             } finally { reader.dismiss(); }
         }
     }

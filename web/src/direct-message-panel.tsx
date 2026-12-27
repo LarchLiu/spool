@@ -15,6 +15,7 @@ import { UserAvatar } from "./user-avatar.js";
 import { AutosizeTextarea } from "./autosize-textarea.js";
 import { useFloatingWindow } from "./use-floating-window.js";
 import { PeopleConversationList } from "./people-conversation-list.js";
+import { protectTypographyScroll } from "./typography-layout";
 import {
   floatingWindowEdges,
   type FloatingWindowBounds,
@@ -220,6 +221,16 @@ function DirectMessageContent({
 }: DirectMessagePanelProps & { height: number }) {
   const content = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useEffect(() => {
+    const scroller = log.current;
+    if (!scroller) return;
+    return protectTypographyScroll(
+      scroller,
+      () => stick.current,
+      () => mounted.current,
+    );
+  }, []);
   const [error, setError] = useState<MessageKey | "">("");
   const composing = useRef(false);
   const [isComposing, setIsComposing] = useState(false);
@@ -279,6 +290,10 @@ function DirectMessageContent({
         aria-live="polite"
         aria-relevant="additions"
         tabIndex={0}
+        onScroll={() => {
+          const scroller = log.current!;
+          stick.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 64;
+        }}
       >
         {!messages.length && (
           <p className="direct-message-empty">
@@ -304,6 +319,7 @@ function DirectMessageContent({
               key={message.id}
               className={`direct-message${own ? " own" : ""}`}
               data-sender={message.from}
+              data-anchor-id={`message:${message.id}`}
             >
               <span
                 className="direct-message-avatar"

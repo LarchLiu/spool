@@ -79,10 +79,15 @@ final class NativeFileBrowser extends LinearLayout {
         this(ui, name, state, images, null, read, download, external, close, resize);
     }
 
-    NativeFileBrowser(NativeUi ui, String name, NativeFileModel state, NativeImages images, NativePdfPreview.Factory pdfFactory, Read read,
+    final NativeDomainPresentation shellPresentation;
+
+    NativeFileBrowser(NativeUi sourceUi, String name, NativeFileModel state, NativeImages images, NativePdfPreview.Factory pdfFactory, Read read,
             Consumer<JSONObject> download, Consumer<String> external, Runnable close, java.util.function.DoubleConsumer resize) {
-        super(ui.context);
+        super(sourceUi.context);
+        shellPresentation = new NativeDomainPresentation(sourceUi, this);
+        NativeUi ui = shellPresentation.ui;
         this.ui = ui; this.state = state; this.read = read; presentation = new NativeNavigationPresentation(ui);
+        shellPresentation.surface(this, "elevated", 0, false);
         setOrientation(VERTICAL); setBackgroundColor(ui.elevated); setWillNotDraw(false);
         setPadding(ui.dp(1), 0, 0, 0);
         setContentDescription(ui.t("Project files"));
@@ -99,7 +104,7 @@ final class NativeFileBrowser extends LinearLayout {
         treePane = ui.column(); treePane.setPadding(0, ui.dp(58) - ui.dp(50), 0, 0); presentation.padding(treePane, state.project.isEmpty() ? 0 : 8, 0);
         treeSection = new FrameLayout(ui.context);
         list = new ListView(ui.context); list.setDivider(null); list.setDividerHeight(0); list.setVerticalScrollBarEnabled(false);
-        list.setSelector(new android.graphics.drawable.ColorDrawable(0)); list.setCacheColorHint(0); list.setPadding(ui.dp(14), 0, ui.dp(14), 0); list.setClipToPadding(false);
+        list.setSelector(new android.graphics.drawable.ColorDrawable(0)); list.setCacheColorHint(0); list.setPadding(ui.dp(14), 0, ui.dp(14), 0); NativeDomainPresentation.bindPadding(ui, list, 0, 0); list.setClipToPadding(false);
         list.setContentDescription(ui.t("Project file tree")); list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> activate(position));
         list.setOnItemLongClickListener((parent, view, position, id) -> {
@@ -139,7 +144,7 @@ final class NativeFileBrowser extends LinearLayout {
         empty.setOnLongClickListener(view -> showUploadMenu(view, "."));
         loading = new NativeSpinner(ui, 14, ui.t("Loading files…"));
         FrameLayout.LayoutParams progress = new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.BOTTOM | Gravity.END); progress.setMarginEnd(ui.dp(12)); progress.bottomMargin = ui.dp(10);
-        treeSection.addView(loading, progress);
+        treeSection.addView(loading, progress); presentation.margins(loading, 0, 10);
         treePane.addView(treeSection, new LayoutParams(-1, 0, 1)); notices = ui.column(); treePane.addView(notices);
         split = new NativeFileSplit(ui, treePane, state.split, value -> { state.split = value; resize.accept(value); });
         addView(split, new LayoutParams(-1, 0, 1));
@@ -438,12 +443,12 @@ final class NativeFileBrowser extends LinearLayout {
         }
         if (!state.ready()) {
             String message = !state.workspaceError.isEmpty() ? state.workspaceError : state.workspace == null ? ui.t("Loading session directory…") : ui.t("Session directory is unavailable");
-            TextView notice = notice(message + (state.workspaceError.isEmpty() ? "" : "  " + ui.t("Retry")));
+            TextView notice = notice(NativeLocalPresentation.compose(ui, message, state.workspaceError.isEmpty() ? "" : "  ", state.workspaceError.isEmpty() ? "" : ui.t("Retry")));
             if (!state.workspaceError.isEmpty()) { notice.setFocusable(true); notice.setOnClickListener(view -> reload()); }
             notices.addView(notice);
         }
         if (!state.error.isEmpty()) {
-            TextView notice = notice(state.error + "  " + ui.t("Retry")); notice.setFocusable(true); notice.setOnClickListener(view -> reload()); notices.addView(notice);
+            TextView notice = notice(NativeLocalPresentation.compose(ui, state.error, "  ", ui.t("Retry"))); notice.setFocusable(true); notice.setOnClickListener(view -> reload()); notices.addView(notice);
         }
         if (state.truncated) notices.addView(notice(ui.t("Large directories show up to 2,000 entries.")));
     }
@@ -472,7 +477,7 @@ final class NativeFileBrowser extends LinearLayout {
             int pixels = Math.round((position + 1) * height) - Math.round(position * height);
             setMinimumHeight(pixels);
             setText(data.entry.name);
-            setPadding(ui.dp(32 + data.depth * 24), 0, ui.dp(10), 0);
+            setPadding(ui.dp(32 + data.depth * 24), 0, ui.dp(10), 0); NativeDomainPresentation.bindPadding(ui, this, 0, 0);
             boolean selected = state.selected.equals(data.entry.path);
             setTreeState(selected);
             setContentDescription(data.entry.path + (data.entry.directory ? "/" : ""));

@@ -48,14 +48,18 @@ final class NativeFilePreview extends LinearLayout {
         this(ui, project, chat, images, null, open, external, save, clear);
     }
 
-    NativeFilePreview(NativeUi ui, String project, String chat, NativeImages images, NativePdfPreview.Factory pdfFactory, Consumer<NativeFileTarget> open, Consumer<String> external, Consumer<JSONObject> save, Runnable clear) {
-        super(ui.context);
+    final NativeDomainPresentation shellPresentation;
+
+    NativeFilePreview(NativeUi parent, String project, String chat, NativeImages images, NativePdfPreview.Factory pdfFactory, Consumer<NativeFileTarget> open, Consumer<String> external, Consumer<JSONObject> save, Runnable clear) {
+        super(parent.context);
+        shellPresentation = new NativeDomainPresentation(parent, this);
+        NativeUi ui = shellPresentation.ui;
         this.ui = ui; this.project = project; this.chat = chat; this.images = images; this.pdfFactory = pdfFactory; this.open = open; this.external = external;
         intelligentUI = new NativeIUIContext.Owner(ui.context);
         setOrientation(VERTICAL);
         setContentDescription(ui.t("File preview"));
         header = ui.row();
-        header.setPadding(ui.dp(14), ui.dp(6), ui.dp(8), ui.dp(6));
+        header.setPadding(ui.dp(14), ui.dp(6), ui.dp(8), ui.dp(6)); NativeDomainPresentation.bindPadding(ui, header, 6, 6);
         header.setBackgroundColor(ui.soft);
         android.widget.ImageView icon = ui.decorativeIcon("file", 14);
         icon.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
@@ -70,11 +74,14 @@ final class NativeFilePreview extends LinearLayout {
         refresh = ui.icon("refresh", 14, ui.t("Refresh file preview"), () -> reload.run());
         close = ui.icon("close", 15, ui.t("Close file preview"), () -> { releaseDocuments(); clear.run(); });
         header.addView(download); header.addView(refresh); header.addView(close); addView(header);
-        mode = ui.row(); mode.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); addView(mode);
+        mode = ui.row(); mode.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); NativeDomainPresentation.bindPadding(ui, mode, 8, 8); addView(mode);
         scroll = new NativeDocumentScroll(ui.context); scroll.setFillViewport(false); scroll.setVerticalScrollBarEnabled(false);
         addView(scroll, new LayoutParams(-1, 0, 1));
         notices = ui.column(); addView(notices);
         presentation = new NativeDocumentPresentation(ui, this, scroll);
+        shellPresentation.text(name, "text.ui"); shellPresentation.text(externalFile, "text.meta"); shellPresentation.text(size, "text.meta");
+        shellPresentation.padding(header, 6, 6); shellPresentation.padding(mode, 8, 8);
+        shellPresentation.paint(header, next -> header.setBackgroundColor(new WebPalette(next.dark).soft));
     }
 
     void identity(String identity) {
@@ -178,9 +185,9 @@ final class NativeFilePreview extends LinearLayout {
             for (int i = 0; i < labels.length; i++) {
                 boolean next = i == 1;
                 Button button = ui.button(labels[i], false, () -> { rendered = next; renderContent(); });
-                ui.typography(button, 11, rendered == next ? ui.text : ui.muted, 400);
-                button.setPadding(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4));
-                button.setBackground(ui.states(rendered == next ? ui.selected : 0, 5, 0, ui.controlHover, 0));
+                shellPresentation.tab(button); shellPresentation.padding(button, 4, 4);
+                button.setPadding(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4)); NativeDomainPresentation.bindPadding(ui, button, 4, 4);
+                button.setBackground(ui.states(rendered == next ? ui.selected : 0, 5, 0, ui.controlHover, 0)); NativeDomainPresentation.bindBackground(ui, button, () -> ui.states(rendered == next ? ui.selected : 0, NativeDomainPresentation.corner(ui, 5), 0, ui.controlHover, 0));
                 button.setSelected(rendered == next);
                 LayoutParams params = new LayoutParams(-2, -2); if (i > 0) params.setMarginStart(ui.dp(3));
                 mode.addView(button, params);
@@ -206,7 +213,7 @@ final class NativeFilePreview extends LinearLayout {
                 source.post(() -> { int top = source.targetTop(); if (top >= 0) scroll.scrollTo(0, Math.max(0, top - (scroll.getHeight() - source.targetHeight()) / 2)); });
             }
         } else if (file.optString("kind").equals("image")) {
-            LinearLayout wrapper = ui.column(); wrapper.setGravity(Gravity.CENTER_HORIZONTAL); wrapper.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14));
+            LinearLayout wrapper = ui.column(); wrapper.setGravity(Gravity.CENTER_HORIZONTAL); wrapper.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14)); NativeDomainPresentation.bindPadding(ui, wrapper, 14, 14);
             NativeContainedImage image = new NativeContainedImage(ui, false); image.setContentDescription(file.optString("name"));
             wrapper.addView(image, new LayoutParams(-2, -2)); scroll.addView(wrapper, new ScrollView.LayoutParams(-1, -2));
             String address = NativeFileData.imageAction(project, chat, file, "image", workspacePath);
@@ -214,7 +221,7 @@ final class NativeFilePreview extends LinearLayout {
             if (images != null && resource != null) resource.load(images, image, imageScope, 2048, error -> {
                 if (error != null && image.isAttachedToWindow()) {
                     wrapper.removeAllViews(); wrapper.addView(empty(ui, ui.t(NativeImageFailure.message(error))));
-                    wrapper.addView(ui.button(ui.t("Retry"), false, () -> reload.run()));
+                    wrapper.addView(NativeDomainPresentation.button(ui, ui.t("Retry"), false, () -> reload.run()));
                 }
             });
         } else scroll.addView(empty(ui, ui.t("This file has no text preview. Download it to open locally.")));
@@ -266,12 +273,14 @@ final class NativeFilePreview extends LinearLayout {
     @Override protected void onDetachedFromWindow() { windowSuspended = true; releaseDocuments(); super.onDetachedFromWindow(); }
 
     static TextView empty(NativeUi ui, String value) {
-        TextView text = ui.text(value, 12, ui.muted); ui.fixedLineHeight(text, 1.7f);
-        text.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16)); return text;
+        TextView text = NativeDomainPresentation.label(ui, value, "text.secondary", 12, ui.muted);
+        text.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16)); NativeDomainPresentation.bindPadding(ui, text, 16, 16); return text;
     }
     static TextView notice(NativeUi ui, String value) {
-        TextView text = ui.text(value, 12, ui.noticeText); ui.fixedLineHeight(text, 1.7f);
-        text.setPadding(ui.dp(14), ui.dp(9), ui.dp(14), ui.dp(9)); text.setBackgroundColor(ui.noticeBg);
+        TextView text = NativeDomainPresentation.label(ui, value, "text.secondary", 12, ui.noticeText);
+        text.setPadding(ui.dp(14), ui.dp(9), ui.dp(14), ui.dp(9)); NativeDomainPresentation.bindPadding(ui, text, 9, 9); text.setBackgroundColor(ui.noticeBg);
+        NativeDomainPresentation.bindPadding(ui, text, 9, 9);
+        var owner = NativeDomainPresentation.find(ui); if (owner != null) owner.paint(text, next -> text.setBackgroundColor(new WebPalette(next.dark).noticeBg));
         text.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE); return text;
     }
 }

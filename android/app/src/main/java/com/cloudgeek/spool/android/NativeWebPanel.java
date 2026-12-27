@@ -28,8 +28,12 @@ final class NativeWebPanel extends LinearLayout {
     private boolean active, editing, syncing, invalidAddress;
     private final NativeWebSession.Listener listener;
 
-    NativeWebPanel(NativeUi ui, NativeFileModel state, Consumer<String> external, Runnable project, Runnable close) {
-        super(ui.context);
+    final NativeDomainPresentation presentation;
+
+    NativeWebPanel(NativeUi parent, NativeFileModel state, Consumer<String> external, Runnable project, Runnable close) {
+        super(parent.context);
+        presentation = new NativeDomainPresentation(parent, this);
+        NativeUi ui = presentation.ui;
         this.ui = ui; this.state = state;
         listener = new NativeWebSession.Listener() {
             public void changed() { bindPage(); }
@@ -37,23 +41,23 @@ final class NativeWebPanel extends LinearLayout {
         };
         setOrientation(VERTICAL); setContentDescription(ui.t("Web panel"));
         LinearLayout header = ui.row(); header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(ui.dp(14), 0, ui.dp(14), 0); header.setBackgroundColor(ui.sidebar);
+        header.setPadding(ui.dp(14), 0, ui.dp(14), 0); NativeDomainPresentation.bindPadding(ui, header, 0, 0); header.setBackgroundColor(ui.sidebar);
         header.addView(ui.decorativeIcon("globe", 16));
-        TextView title = ui.bold(ui.t("Web panel"), 12);
+        TextView title = NativeDomainPresentation.heading(ui, ui.t("Web panel"), "text.heading.sm", 12);
         LayoutParams titleParams = new LayoutParams(0, -2, 1); titleParams.setMarginStart(ui.dp(8)); header.addView(title, titleParams);
         header.addView(ui.icon("file-list", 18, ui.t("Project panel"), project));
         refresh = ui.icon("refresh", 18, ui.t("Refresh page"), () -> { if (active && state.webSession != null) state.webSession.reload(); });
         refresh.setEnabled(false); header.addView(refresh);
         header.addView(ui.icon("files-close", 18, ui.t("Collapse file sidebar"), close));
-        addView(header, new LayoutParams(-1, ui.dp(49))); addView(ui.divider(), new LayoutParams(-1, ui.dp(1)));
-        LinearLayout form = ui.row(); form.setGravity(Gravity.CENTER_VERTICAL); form.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
-        address = ui.field(ui.t("Enter a web address"), false);
+        header.setMinimumHeight(ui.dp(49)); presentation.padding(header, 6, 6); addView(header, new LayoutParams(-1, -2)); addView(ui.divider(), new LayoutParams(-1, ui.dp(1)));
+        LinearLayout form = ui.row(); form.setGravity(Gravity.CENTER_VERTICAL); form.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10)); NativeDomainPresentation.bindPadding(ui, form, 10, 10);
+        address = NativeDomainPresentation.field(ui, ui.t("Enter a web address"), false);
         address.setContentDescription(ui.t("Web address"));
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
-        ui.typography(address, 12, ui.text, 400); address.setPadding(ui.dp(8), 0, ui.dp(8), 0); address.setText(state.webAddress);
-        form.addView(address, new LayoutParams(0, ui.dp(32), 1));
-        error = ui.text(ui.t("Enter a valid HTTP or HTTPS address."), 12, ui.error);
+         address.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4)); NativeDomainPresentation.bindPadding(ui, address, 4, 4); presentation.padding(address, 4, 4); address.setText(state.webAddress);
+        form.addView(address, new LayoutParams(0, -2, 1));
+        error = NativeDomainPresentation.label(ui, ui.t("Enter a valid HTTP or HTTPS address."), "text.ui", 12, ui.error);
         Runnable submit = () -> {
             if (!active) return;
             String url = normalize(address.getText().toString());
@@ -71,8 +75,10 @@ final class NativeWebPanel extends LinearLayout {
         });
         externalButton.setVisibility(GONE);
         form.addView(externalButton, new LayoutParams(ui.dp(32), ui.dp(32)));
+        presentation.padding(form, 10, 10); presentation.padding(error, 0, 8);
+        presentation.paint(header, next -> header.setBackgroundColor(new WebPalette(next.dark).sidebar));
         addView(form);
-        error.setPadding(ui.dp(12), 0, ui.dp(12), ui.dp(8)); error.setVisibility(GONE); error.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE); addView(error);
+        error.setPadding(ui.dp(12), 0, ui.dp(12), ui.dp(8)); NativeDomainPresentation.bindPadding(ui, error, 0, 8); error.setVisibility(GONE); error.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE); addView(error);
         page = new FrameLayout(ui.context); page.setContentDescription(ui.t("Web page")); addView(page, new LayoutParams(-1, 0, 1));
         address.setOnEditorActionListener((view, action, event) -> {
             if (action == EditorInfo.IME_ACTION_GO || event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER && event.getAction() == android.view.KeyEvent.ACTION_DOWN) { submit.run(); return true; }

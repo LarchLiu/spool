@@ -45,7 +45,8 @@ final class NativeAutosizeInput extends EditText {
                 | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         setMinLines(1); setMaxLines(rows);
         setGravity(Gravity.TOP | Gravity.START);
-        setBackground(null); setHint(hint); setHintTextColor(ui.subtle);
+        setBackground(null); setHint(NativeLocalPresentation.normalize(hint));
+        NativeLocalPresentation.hint(this, getHint()); setHintTextColor(ui.subtle);
         setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
         setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         ui.preciseText(this);
@@ -62,6 +63,7 @@ final class NativeAutosizeInput extends EditText {
         if (text.getSpanStart(lineSpan) != 0 || text.getSpanEnd(lineSpan) != text.length())
             text.setSpan(lineSpan, 0, text.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
         if (getHint() != null && getHint() != styledHint) {
+            NativeLocalPresentation.captureHintBeforeFormatting(this);
             SpannableString hint = new SpannableString(getHint());
             for (NativeLineHeight old : hint.getSpans(0, hint.length(), NativeLineHeight.class)) hint.removeSpan(old);
             hint.setSpan(lineSpan, 0, hint.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);

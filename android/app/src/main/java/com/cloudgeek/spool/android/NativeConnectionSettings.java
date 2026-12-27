@@ -24,6 +24,7 @@ final class NativeConnectionSettings extends LinearLayout {
     final LinearLayout entries;
     final NativeSwitch automatic;
     final Map<ConnectionMode, String> details = new EnumMap<>(ConnectionMode.class);
+    private final Map<ConnectionMode, String> tabTitles = new EnumMap<>(ConnectionMode.class);
     private final NativeUi ui;
     private final Consumer<ConnectionPlan> changed;
     private ConnectionMode selected;
@@ -56,9 +57,11 @@ final class NativeConnectionSettings extends LinearLayout {
         addView(tabs, new LayoutParams(-1, -2)); addView(NativeDomainPresentation.gap(ui, 10));
         entries = ui.column(); addView(entries, new LayoutParams(-1, -2));
         for (ConnectionMode mode : ConnectionMode.values()) rows.put(mode, new Row(mode, plan.origin(mode), connect, stop));
+        NativeNavigationPresentation presentation = new NativeNavigationPresentation(ui);
         for (ConnectionMode mode : ConnectionMode.values()) {
-            tabs.addTab(mode.value, ui.t(title(mode)), () -> show(mode));
+            Button tab = tabs.addTab(mode.value, ui.t(title(mode)), () -> show(mode));
             tabStatus(mode, "disconnected");
+            presentation.paint(tab, snapshot -> refreshTabTitle(mode));
             entries.addView(rows.get(mode), new LayoutParams(-1, -2));
         }
         show(plan.selected);
@@ -80,11 +83,25 @@ final class NativeConnectionSettings extends LinearLayout {
 
     private void tabStatus(ConnectionMode mode, String state) {
         Button tab = tabs.button(mode.value);
-        String label = ui.t(title(mode));
+        String label = ui.t(title(mode)); tabTitles.put(mode, label);
         tab.setText(NativeServerTabs.statusText(ui, label, state, 6, 4));
-        String description = label + ", " + ui.t(NativeServerTabs.statusLabel(state));
+        String description = NativeLocalPresentation.compose(ui, label, ", ", ui.t(NativeServerTabs.statusLabel(state)));
         tab.setContentDescription(description);
         tab.setTooltipText(description);
+    }
+
+    private void refreshTabTitle(ConnectionMode mode) {
+        Button tab = tabs.button(mode.value); CharSequence current = tab.getText();
+        String previous = tabTitles.get(mode);
+        // Only the explicitly generated title can change; the original status dot and state stay mounted.
+        if (previous == null || !(current instanceof android.text.Spanned)
+                || !("\ufffc" + previous).contentEquals(current)) return;
+        String label = ui.t(title(mode)); if (previous.equals(label)) return;
+        android.text.Spanned source = (android.text.Spanned) current;
+        android.text.SpannableString next = new android.text.SpannableString("\ufffc" + label);
+        for (NativeServerTabs.Dot dot : source.getSpans(0, 1, NativeServerTabs.Dot.class))
+            next.setSpan(dot, source.getSpanStart(dot), source.getSpanEnd(dot), source.getSpanFlags(dot));
+        tab.setText(next); tabTitles.put(mode, label);
     }
 
     void show(ConnectionMode mode) {
@@ -166,6 +183,7 @@ final class NativeConnectionSettings extends LinearLayout {
                 connect.accept(plan(), mode);
             });
             use.setBackground(ui.states(ui.dark ? ui.controlHover : ui.soft, 6, ui.dark ? ui.subtle : 0,
+                    ui.controlActive, ui.soft, ui.dark ? ui.controlActive : ui.controlHover)); NativeDomainPresentation.bindBackground(ui, use, () -> ui.states(ui.dark ? ui.controlHover : ui.soft, NativeDomainPresentation.corner(ui, 6), ui.dark ? ui.subtle : 0,
                     ui.controlActive, ui.soft, ui.dark ? ui.controlActive : ui.controlHover));
             NativeDomainPresentation.bindButton(ui, use, false);
             use.setMaxLines(1); use.setEllipsize(android.text.TextUtils.TruncateAt.END);

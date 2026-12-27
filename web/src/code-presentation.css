@@ -6,7 +6,9 @@
 .file-source,
 .wiki-raw-source,
 .wiki-raw-comparison pre,
-.tool-diff pre {
+.tool-diff pre,
+.tool-detail pre,
+.approval-card pre {
   font-family: var(--text-code-font-family);
   font-size: var(--presentation-code-font-size);
   font-weight: var(--text-code-font-weight);
@@ -22,7 +24,9 @@
 .file-source,
 .wiki-raw-source,
 .wiki-raw-comparison pre,
-.tool-diff pre {
+.tool-diff pre,
+.tool-detail pre,
+.approval-card pre {
   font-size: var(--presentation-code-font-size);
   line-height: var(--text-code-line-height);
 }
@@ -54,7 +58,9 @@
 .file-source,
 .wiki-raw-source,
 .wiki-raw-comparison pre,
-.tool-diff pre {
+.tool-diff pre,
+:root .tool-detail pre,
+:root .approval-card pre {
   --code-block-bg: var(--code-block-light-bg, var(--input));
   --code-block-fg: var(--code-block-light-fg, var(--text));
   --code-block-selection: var(--code-block-light-selection, var(--selected));
@@ -69,7 +75,9 @@
     .file-source,
     .wiki-raw-source,
     .wiki-raw-comparison pre,
-    .tool-diff pre
+    .tool-diff pre,
+    .tool-detail pre,
+    .approval-card pre
   ) {
   --code-block-bg: var(--code-block-dark-bg, var(--input));
   --code-block-fg: var(--code-block-dark-fg, var(--text));
@@ -83,7 +91,9 @@
 .file-source ::selection,
 .wiki-raw-source::selection,
 .wiki-raw-comparison pre::selection,
-.tool-diff pre::selection {
+.tool-diff pre::selection,
+.tool-detail pre::selection,
+.approval-card pre::selection {
   background: var(--code-block-selection);
 }
 @media print {

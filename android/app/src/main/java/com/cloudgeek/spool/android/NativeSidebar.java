@@ -172,6 +172,7 @@ final class NativeSidebar extends LinearLayout {
         super(ui.context); this.ui = ui; this.state = state; this.person = person; this.select = select; this.create = create; this.avatar = avatar; this.settings = settings; this.logout = logout; this.login = login;
         presentation = new NativeNavigationPresentation(ui);
         setOrientation(VERTICAL); setPadding(0, 0, ui.dp(1), 0); setBackgroundColor(ui.sidebar); setWillNotDraw(false);
+        presentation.paint(this, next -> setBackgroundColor(new WebPalette(next.dark).sidebar));
         brand = ui.row(); brand.setPadding(ui.dp(18), 0, ui.dp(18), 0); brand.addView(ui.logo(32));
         TextView name = ui.text("Spool", 17, ui.text); ui.typography(name, 17, ui.text, 750); ui.fixedLineHeight(name, 20f / 17); name.setLetterSpacing(-.5f / 17);
         LayoutParams label = new LayoutParams(0, -2, 1); label.setMarginStart(ui.dp(10)); brand.addView(name, label); brand.addView(ui.icon("settings_gear", 18, ui.t("App settings"), () -> { if (active) appearance.run(); })); brand.addView(ui.icon("close", 18, ui.t("Close sidebar"), () -> { if (active) close.run(); })); addView(brand, new LayoutParams(-1, ui.dp(49))); addView(ui.divider());
@@ -265,7 +266,7 @@ final class NativeSidebar extends LinearLayout {
     private boolean heading(String title, String section) {
         boolean open = !state.collapsed.contains(section);
         LinearLayout row = ui.row(); row.setPadding(ui.dp(8), 0, ui.dp(8), 0); row.setFocusable(true); row.setContentDescription(ui.t(title)); row.setTag("section:" + section);
-        row.setBackground(ui.states(0, 6, 0, ui.hover, 0));
+        presentation.paint(row, next -> row.setBackground(ui.states(0, presentation.corner(next, 6), 0, new WebPalette(next.dark).hover, 0)));
         TextView text = ui.text(ui.t(title), 13, ui.muted); presentation.text(text, "text.label");
         row.addView(text, new LayoutParams(0, -2, 1));
         row.addView(ui.decorativeIcon(open ? "chevron-down" : "chevron-right", 14), new LayoutParams(ui.dp(14), ui.dp(14)));
@@ -286,7 +287,7 @@ final class NativeSidebar extends LinearLayout {
         return open;
     }
     private void more(String title, boolean nested, String tag, Runnable action) {
-        Button button = ui.quietButton(ui.t(title), () -> { if (active) action.run(); }); presentation.text(button, "text.ui"); ui.preciseText(button); button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL); button.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6)); presentation.padding(button, 6, 6); button.setMinimumHeight(ui.dp(27)); button.setBackground(ui.states(0, 7, 0, ui.hover, 0)); button.setTag(tag);
+        Button button = ui.quietButton(ui.t(title), () -> { if (active) action.run(); }); presentation.text(button, "text.ui"); ui.preciseText(button); button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL); button.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6)); presentation.padding(button, 6, 6); button.setMinimumHeight(ui.dp(27)); presentation.paint(button, next -> button.setBackground(ui.states(0, presentation.corner(next, 7), 0, new WebPalette(next.dark).hover, 0))); button.setTag(tag);
         LayoutParams at = new LayoutParams(-2, -2); if (nested) at.setMarginStart(ui.dp(24)); navigation.addView(button, at); moreButtons.add(button);
     }
     private void empty(String key, boolean nested) {
@@ -301,12 +302,21 @@ final class NativeSidebar extends LinearLayout {
         if (ordered.isEmpty()) empty("No conversations yet.", nested);
         if (total > 5) more(total > limit ? "Show more" : "Show less", nested, "more:" + (project == null ? "recents" : project), () -> { state.moreChats(project, total); render(); });
     }
+    private TextView threadWarning(String value) {
+        TextView warning = ui.text(ui.t(value), 12, ui.error);
+        presentation.text(warning, "text.secondary");
+        presentation.textColor(warning, next -> new WebPalette(next.dark).error);
+        warning.setPadding(ui.dp(32), ui.dp(2), ui.dp(8), ui.dp(2));
+        presentation.padding(warning, 2, 2);
+        return warning;
+    }
+
     private void threadList(String project, boolean canCreate) {
         if(kanban==null)return;
         String path=NativeKanbanNavigation.path(project); JSONObject page=kanban.page(path);
         scheduleKanban();
-        if(page==null){String failure=kanban.error(path);if(failure.isEmpty()){empty("Loading…",true);kanban.load(path,false);}else{navigation.addView(ui.text(ui.t(failure),12,ui.error));more("Retry",true,"retry:"+project,()->kanban.load(path,false));}return;}
-        String error=kanban.error(path); if(!error.isEmpty()) { TextView warning=ui.text(ui.t(error),12,ui.error); navigation.addView(warning); }
+        if(page==null){String failure=kanban.error(path);if(failure.isEmpty()){empty("Loading…",true);kanban.load(path,false);}else{navigation.addView(threadWarning(failure));more("Retry",true,"retry:"+project,()->kanban.load(path,false));}return;}
+        String error=kanban.error(path); if(!error.isEmpty()) navigation.addView(threadWarning(error));
         JSONArray items=page.optJSONArray("items");
         if(items==null||items.length()==0)empty("No active threads",true);
         if(items!=null)for(int i=0;i<items.length();i++) {
@@ -318,7 +328,7 @@ final class NativeSidebar extends LinearLayout {
             LayoutParams itemPosition=new LayoutParams(-1,-2);itemPosition.setMarginStart(ui.dp(24));navigation.addView(row,itemPosition);
             if(open) {
                 String chatPath=NativeKanbanNavigation.chats(project,id);JSONObject linked=kanban.page(chatPath);
-                if(linked==null){String failure=kanban.error(chatPath);if(failure.isEmpty()){empty("Loading…",true);kanban.load(chatPath,false);}else{navigation.addView(ui.text(ui.t(failure),12,ui.error));more("Retry",true,"retry:"+key,()->kanban.load(chatPath,false));}}
+                if(linked==null){String failure=kanban.error(chatPath);if(failure.isEmpty()){empty("Loading…",true);kanban.load(chatPath,false);}else{navigation.addView(threadWarning(failure));more("Retry",true,"retry:"+key,()->kanban.load(chatPath,false));}}
                 else {JSONArray related=linked.optJSONArray("items");if(related==null||related.length()==0)empty("No related chats",true);else for(int j=0;j<related.length();j++)chatRow(related.optJSONObject(j),true,"kanban-chat:"+id+":");if(!linked.optString("next_cursor").isEmpty())more("Show more",true,"more:"+key,()->kanban.load(chatPath,true));}
             }
         }
@@ -519,7 +529,7 @@ final class NativeSidebar extends LinearLayout {
             footer.addView(remote, action);
         }
         if (adbAvailable && authenticated) {
-            String label = ui.t("ADB bridge") + (adbStatus.isEmpty() ? "" : " · " + adbStatus);
+            String label = NativeLocalPresentation.compose(ui, ui.t("ADB bridge"), adbStatus.isEmpty() ? "" : " · ", adbStatus);
             adb = ui.icon("smartphone", 16, label, () -> { if (active && adbAvailable) openAdb.run(); });
             adb.setTooltipText(label);
             FrameLayout entry = new FrameLayout(ui.context);

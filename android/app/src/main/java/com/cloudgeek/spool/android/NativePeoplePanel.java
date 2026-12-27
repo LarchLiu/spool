@@ -38,25 +38,25 @@ final class NativePeoplePanel extends NativeFloatingWindow {
     private JSONArray online = new JSONArray();
     private boolean connected, syncing;
 
-    NativePeoplePanel(NativeUi ui, NativePeopleModel model, Function<String, JSONObject> person, Bounds bounds, Consumer<Bounds> resize,
+    NativePeoplePanel(NativeUi parent, NativePeopleModel model, Function<String, JSONObject> person, Bounds bounds, Consumer<Bounds> resize,
             Consumer<String> select, Consumer<String> draft, Runnable submit, Runnable dismiss, Runnable createGroup, Runnable inviteGroup) {
-        super(ui, bounds, resize); this.model = model; this.person = person; this.draft = draft; this.submit = submit;
+        super(parent, bounds, resize); NativeUi ui = this.ui; this.model = model; this.person = person; this.draft = draft; this.submit = submit;
         body = ui.row(); body.setGravity(Gravity.TOP); sheet.addView(body, new LinearLayout.LayoutParams(-1, -1));
         conversations = new NativePeopleConversations(ui, select, createGroup); body.addView(conversations, new LinearLayout.LayoutParams(ui.dp(72), -1));
         main = ui.column(); body.addView(main, new LinearLayout.LayoutParams(0, -1, 1));
-        toolbar = ui.row(); toolbar.setPadding(ui.dp(14), ui.dp(6), ui.dp(10), ui.dp(6));
-        status = ui.text("", 11, ui.muted); ui.fixedLineHeight(status, 1.2f); status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        toolbar.addView(status, new LinearLayout.LayoutParams(0, -1, 1)); status.setGravity(Gravity.CENTER_VERTICAL); gesture(status, "move");
+        toolbar = ui.row(); toolbar.setPadding(ui.dp(14), ui.dp(6), ui.dp(10), ui.dp(6)); NativeDomainPresentation.find(ui).padding(toolbar, 6, 6);
+        status = NativeDomainPresentation.find(ui).label("", "text.secondary"); status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        toolbar.addView(status, new LinearLayout.LayoutParams(0, -2, 1)); status.setGravity(Gravity.CENTER_VERTICAL); gesture(status, "move");
         invite = ui.icon("user-plus", 18, ui.t("Invite people"), inviteGroup); toolbar.addView(invite);
         LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32)); gap.setMarginStart(ui.dp(10));
         close = ui.icon("close", 18, ui.t("Close private chat"), dismiss); toolbar.addView(close, gap);
-        main.addView(toolbar, new LinearLayout.LayoutParams(-1, ui.dp(44))); main.addView(ui.divider());
+        toolbar.setMinimumHeight(ui.dp(44)); main.addView(toolbar, new LinearLayout.LayoutParams(-1, -2)); main.addView(ui.divider());
         history = new ScrollView(ui.context); history.setFillViewport(true); history.setVerticalScrollBarEnabled(false); history.setContentDescription(ui.t("Private messages"));
-        log = ui.column(); log.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12)); history.addView(log, new ScrollView.LayoutParams(-1, -2)); main.addView(history, new LinearLayout.LayoutParams(-1, 0, 1));
+        log = ui.column(); log.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12)); NativeDomainPresentation.find(ui).padding(log, 12, 12); history.addView(log, new ScrollView.LayoutParams(-1, -2)); main.addView(history, new LinearLayout.LayoutParams(-1, 0, 1));
         notices = ui.column(); main.addView(notices); main.addView(ui.divider());
-        composer = new LinearLayout(ui.context); composer.setClipChildren(false); composer.setClipToPadding(false); composer.setGravity(Gravity.BOTTOM); composer.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10));
+        composer = new LinearLayout(ui.context); composer.setClipChildren(false); composer.setClipToPadding(false); composer.setGravity(Gravity.BOTTOM); composer.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10)); NativeDomainPresentation.find(ui).padding(composer, 10, 10);
         editor = new EditText(ui.context) {
-            @Override protected void onMeasure(int widthSpec, int heightSpec) { super.onMeasure(widthSpec, heightSpec); int rows = Math.max(1, Math.min(6, (int) ((NativePeoplePanel.this.bounds == null ? 520 : NativePeoplePanel.this.bounds.height) - 290) / 20)); setMeasuredDimension(getMeasuredWidth(), ui.dp(Math.min(rows, Math.max(1, getLineCount())) * 20 + 18)); }
+            @Override protected void onMeasure(int widthSpec, int heightSpec) { super.onMeasure(widthSpec, heightSpec); int line = Math.max(1, getLineHeight()); int rows = Math.max(1, Math.min(6, (ui.dp((float) ((NativePeoplePanel.this.bounds == null ? 520 : NativePeoplePanel.this.bounds.height) - 290))) / line)); setMeasuredDimension(getMeasuredWidth(), Math.max(getMinimumHeight(), Math.min(rows, Math.max(1, getLineCount())) * line + getCompoundPaddingTop() + getCompoundPaddingBottom())); }
             @Override public android.view.inputmethod.InputConnection onCreateInputConnection(EditorInfo attributes) {
                 android.view.inputmethod.InputConnection connection = super.onCreateInputConnection(attributes);
                 return connection == null ? null : new android.view.inputmethod.InputConnectionWrapper(connection, false) {
@@ -67,13 +67,13 @@ final class NativePeoplePanel extends NativeFloatingWindow {
                 };
             }
         };
-        ui.typography(editor, 13, ui.text, 400); editor.setGravity(Gravity.TOP | Gravity.START); editor.setSingleLine(false); editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+         editor.setGravity(Gravity.TOP | Gravity.START); editor.setSingleLine(false); editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         ui.preciseText(editor); editor.setHorizontallyScrolling(false);
-        editor.setPadding(ui.dp(11), ui.dp(9), ui.dp(11), ui.dp(9)); editor.setBackground(ui.shape(ui.input, 9, ui.line));
+        editor.setPadding(ui.dp(11), ui.dp(9), ui.dp(11), ui.dp(9)); NativeDomainPresentation.find(ui).padding(editor, 9, 9); editor.setBackground(ui.shape(ui.input, 9, ui.line)); NativeDomainPresentation.find(ui).paint(editor, next -> editor.setBackground(ui.shape(new WebPalette(next.dark).input, NativeDomainPresentation.find(ui).corner(next, 9), new WebPalette(next.dark).line)));
         editor.setHintTextColor(ui.muted); editor.setImeOptions(EditorInfo.IME_ACTION_SEND); editor.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
-        editor.setLineSpacing(ui.dp(20) - (editor.getPaint().getFontMetrics().descent - editor.getPaint().getFontMetrics().ascent), 1);
+        presentation.text(editor, "text.input");
         composer.addView(editor, new LinearLayout.LayoutParams(0, -2, 1));
-        send = new FrameLayout(ui.context); send.setBackground(ui.states(ui.primary, 10, 0, ui.primaryHover, ui.primary)); send.setFocusable(true); send.setOnClickListener(view -> send());
+        send = new FrameLayout(ui.context); send.setBackground(ui.states(ui.primary, 10, 0, ui.primaryHover, ui.primary)); NativeDomainPresentation.find(ui).paint(send, next -> send.setBackground(ui.states(new WebPalette(next.dark).primary, NativeDomainPresentation.find(ui).corner(next, 10), 0, new WebPalette(next.dark).primaryHover, new WebPalette(next.dark).primary))); send.setFocusable(true); send.setOnClickListener(view -> send());
         arrow = ui.decorativeIcon("send", 17); ((android.widget.ImageView) arrow).setColorFilter(0xffffffff); send.addView(arrow, new FrameLayout.LayoutParams(ui.dp(17), ui.dp(17), Gravity.CENTER));
         spinner = new NativeSpinner(ui, 17, ui.t("Working…")); spinner.setColorFilter(0xffffffff); send.addView(spinner, new FrameLayout.LayoutParams(ui.dp(17), ui.dp(17), Gravity.CENTER)); spinner.setVisibility(GONE);
         LinearLayout.LayoutParams button = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)); button.setMarginStart(ui.dp(6)); composer.addView(send, button); main.addView(composer);
@@ -104,13 +104,13 @@ final class NativePeoplePanel extends NativeFloatingWindow {
         // Presence and send acknowledgements must not destroy the user's selected transcript text.
         if (!renderedLog.contentEquals(signature)) {
             renderedLog = signature.toString(); log.removeAllViews();
-            if (messages.isEmpty()) { log.setGravity(Gravity.CENTER); TextView empty = ui.text(ui.t(model.active.equals(NativePeopleModel.ROOM) ? "Everyone online can read this group chat." : NativePeopleModel.group(model.active) ? "Only group members can read these messages. New members do not receive earlier messages." : "Say hello. Only the two of you can see these messages."), 12, ui.muted); ui.fixedLineHeight(empty, 1.8f); empty.setGravity(Gravity.CENTER); empty.setMaxWidth(ui.dp(260)); log.addView(empty); }
-            else { log.setGravity(Gravity.TOP); for (JSONObject message : messages) { boolean own = message.optString("from").equals(user); NativePeopleMessage row = new NativePeopleMessage(ui, message, person.apply(message.optString("from")), own); LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-2, -2); position.gravity = own ? Gravity.END : Gravity.START; if (log.getChildCount() > 0) position.topMargin = ui.dp(12); log.addView(row, position); } }
+            if (messages.isEmpty()) { log.setGravity(Gravity.CENTER); TextView empty = NativeDomainPresentation.find(ui).label(ui.t(model.active.equals(NativePeopleModel.ROOM) ? "Everyone online can read this group chat." : NativePeopleModel.group(model.active) ? "Only group members can read these messages. New members do not receive earlier messages." : "Say hello. Only the two of you can see these messages."), "text.secondary"); empty.setGravity(Gravity.CENTER); empty.setMaxWidth(ui.dp(260)); log.addView(empty); }
+            else { log.setGravity(Gravity.TOP); for (JSONObject message : messages) { boolean own = message.optString("from").equals(user); NativePeopleMessage row = new NativePeopleMessage(ui, message, person.apply(message.optString("from")), own); LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-2, -2); position.gravity = own ? Gravity.END : Gravity.START; if (log.getChildCount() > 0) position.topMargin = ui.dp(12); log.addView(row, position); presentation.margins(row, log.getChildCount() > 1 ? 12 : 0, 0); } }
         }
         if (changed || !last.equals(newest)) history.post(() -> history.fullScroll(View.FOCUS_DOWN)); last = newest;
         controls(); if (changed) editor.post(() -> { if (selected.equals(model.active)) editor.requestFocus(); });
     }
-    private void notice(String key, boolean error) { TextView text = ui.text(ui.t(key), 11, error ? ui.error : ui.muted); ui.fixedLineHeight(text, 1.6f); text.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8)); text.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE); notices.addView(text); }
+    private void notice(String key, boolean error) { TextView text = error ? presentation.error(ui.t(key)) : presentation.secondary(ui.t(key)); text.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8)); NativeDomainPresentation.find(ui).padding(text, 8, 8); text.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE); notices.addView(text); }
     private void controls() {
         boolean pending = model.sending.containsKey(model.active); editor.setEnabled(!pending);
         spinner.setVisibility(pending ? VISIBLE : GONE); arrow.setVisibility(pending ? INVISIBLE : VISIBLE);

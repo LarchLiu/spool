@@ -1850,6 +1850,19 @@ public class NativeAgentConfigTest {
             }
     }
 
+    private void assertModelRowNaturalGeometry(NativeUi ui, View row, String title) {
+        NativeTypography.TextStyle role = NativeTypography.resolve("text.ui", NativeTypography.DEFAULT_TEXT_SIZE);
+        android.widget.TextView reference = ui.text(title, Math.round(role.fontSizeSp), ui.text);
+        ui.typography(reference, role.fontSizeSp, ui.text, role.fontWeight); ui.lineHeight(reference, role.lineHeight);
+        int textWidth = row.getWidth() - ui.dp(10 + 10 + 10 + 14);
+        reference.measure(View.MeasureSpec.makeMeasureSpec(textWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        android.widget.TextView name = views(row, android.widget.TextView.class).get(0);
+        assertEquals(reference.getTextSize(), name.getTextSize(), .01f);
+        assertEquals(textWidth, name.getWidth()); assertEquals(reference.getMeasuredHeight(), name.getHeight());
+        assertEquals(ui.dp(8), row.getPaddingTop()); assertEquals(ui.dp(8), row.getPaddingBottom());
+        assertEquals(ui.dp(16) + Math.max(ui.dp(14), reference.getMeasuredHeight()), row.getHeight());
+    }
+
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void acpModelRowsUseNativeGeometryNameOnlySelectionAndOnlyRealModelsReplaceDefault() throws Exception {
         for (boolean dark : new boolean[] {false, true}) {
@@ -1867,7 +1880,7 @@ public class NativeAgentConfigTest {
             assertEquals(ui.dp(10), actual.getPaddingLeft()); assertEquals(expected.getHeight(), actual.getHeight()); assertEquals(expected.getWidth(), actual.getWidth());
             assertEquals(1, views(actual, android.widget.TextView.class).size());
             android.widget.TextView name = views(actual, android.widget.TextView.class).get(0), nativeName = views(expected, android.widget.TextView.class).get(0);
-            assertEquals(12f * ui.context.getResources().getDisplayMetrics().scaledDensity, name.getTextSize(), .01f);
+            assertModelRowNaturalGeometry(ui, actual, "Same model");
             assertEquals(nativeName.getLeft(), name.getLeft()); assertEquals(nativeName.getTop(), name.getTop()); assertEquals(nativeName.getHeight(), name.getHeight());
             android.widget.ImageView check = views(actual, android.widget.ImageView.class).get(0), nativeCheck = views(expected, android.widget.ImageView.class).get(0);
             assertEquals(ui.dp(14), check.getWidth()); assertEquals(nativeCheck.getLeft(), check.getLeft()); assertEquals(nativeCheck.getTop(), check.getTop());
@@ -1885,6 +1898,7 @@ public class NativeAgentConfigTest {
             layout(acp, ui.dp(320)); layout(nativeMenu, ui.dp(320));
             actual = row(acp.catalog, longName); expected = row(nativeMenu.catalog, longName);
             assertTrue(actual.getHeight() > shortHeight); assertEquals(expected.getHeight(), actual.getHeight());
+            assertModelRowNaturalGeometry(ui, actual, longName);
             assertTrue(views(actual, android.widget.TextView.class).get(0).getLineCount() > 1);
             assertEquals(longName, views(actual, android.widget.TextView.class).get(0).getText().toString());
             state.put("config_options", new JSONArray().put(thinkingOption())); config.bind(state, true); acp.refreshAgentConfig();

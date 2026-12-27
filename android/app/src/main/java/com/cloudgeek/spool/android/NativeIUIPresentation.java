@@ -26,8 +26,10 @@ final class NativeIUIPresentation implements AutoCloseable {
 
     NativeIUIPresentation(NativeUi ui, View root) {
         this.ui = ui; this.root = root;
-        appearance = ui.documentPresentation != null ? ui.documentPresentation.appearance
-                : ui.chatPresentation == null ? null : ui.chatPresentation.appearanceRuntime();
+        NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
+        appearance = ui.appearanceRuntime != null ? ui.appearanceRuntime
+                : ui.documentPresentation != null ? ui.documentPresentation.appearance
+                : domain != null ? domain.appearanceRuntime() : ui.chatPresentation == null ? null : ui.chatPresentation.appearanceRuntime();
         snapshot = current(); root.addOnAttachStateChangeListener(lifecycle);
         if (root.isAttachedToWindow()) attach();
     }
@@ -87,7 +89,7 @@ final class NativeIUIPresentation implements AutoCloseable {
         int actualWeight = weight < 0 ? style.fontWeight : weight;
         Typeface face = role.equals("text.code") ? Typeface.MONOSPACE : NativeTypefaces.weight(actualWeight);
         if (view instanceof NativeTextView) ((NativeTextView) view).preservePresentationBuffer = true;
-        String key = role + '|' + px + '|' + actualWeight + '|' + style.lineHeight + '|' + style.letterSpacingEm;
+        String key = role + '|' + px + '|' + actualWeight + '|' + style.lineHeight + '|' + style.letterSpacingEm + '|' + ui.locale;
         // 原生默认 paint 可能碰巧等于角色字号；首次仍须绑定真实行框与 fallback。
         if (!key.equals(metrics.get(view)) || view.getTextSize() != px || !face.equals(view.getTypeface()) || view.getLetterSpacing() != style.letterSpacingEm) {
             metrics.put(view, key);
@@ -106,6 +108,7 @@ final class NativeIUIPresentation implements AutoCloseable {
         NativeTypography.TextStyle style = NativeTypography.resolve(role, next.textSize);
         paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp, root.getResources().getDisplayMetrics()));
         paint.setTypeface(NativeTypefaces.weight(style.fontWeight)); paint.setLetterSpacing(style.letterSpacingEm);
+        paint.setTextLocale(java.util.Locale.forLanguageTag(ui.locale));
         paint.setColor(color(style.colorName, next));
     }
     int color(String name, NativeAppearanceSnapshot next) {

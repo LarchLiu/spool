@@ -28,7 +28,7 @@ class NativeTabs extends FrameLayout {
     final LinearLayout tabs;
     final NativeSurface track;
     final HorizontalScrollView scroll;
-    private final NativeUi ui;
+    final NativeUi ui;
     private final Size size;
     private final Map<String, Button> buttons = new LinkedHashMap<>();
     private final GradientDrawable indicator;
@@ -46,9 +46,11 @@ class NativeTabs extends FrameLayout {
         this(ui, label, Size.REGULAR);
     }
 
-    NativeTabs(NativeUi ui, String label, Size size) {
-        super(ui.context); this.ui = ui; this.size = size;
-        presentation = NativeDomainPresentation.find(ui);
+    NativeTabs(NativeUi parent, String label, Size size) {
+        super(parent.context); this.size = size;
+        presentation = NativeDomainPresentation.find(parent);
+        if (presentation == null) presentation = new NativeDomainPresentation(parent, this);
+        NativeUi ui = presentation.ui; this.ui = ui;
         setDefaultFocusHighlightEnabled(false);
         indicator = ui.shape(ui.dark ? ui.sidebar : ui.elevated, 4, ui.dark ? ui.borderStrong : 0);
         track = new NativeSurface(ui, ui.soft, ui.line, 8, 0, 0, 0);
@@ -86,6 +88,7 @@ class NativeTabs extends FrameLayout {
 
     Button addTab(String key, String label, Runnable choose) {
         Button tab = ui.button(label, false, choose);
+        ((NativeUi.ActionButton) tab).opticalLabelCenter();
         tab.setTag(key); tab.setContentDescription(label); tab.setMinimumWidth(ui.dp(size == Size.COMPACT ? 64 : 80));
         if (size == Size.COMPACT) tab.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
         tab.setMaxLines(1); tab.setHorizontallyScrolling(false);
@@ -107,7 +110,10 @@ class NativeTabs extends FrameLayout {
         params.setMarginEnd(ui.dp(4));
         if (presentation != null) {
             params.height = -2; tab.setMinimumHeight(ui.dp(tabHeight()));
-            presentation.tab(tab); presentation.padding(tab, size == Size.COMPACT ? 6 : 8, size == Size.COMPACT ? 6 : 8);
+            presentation.tab(tab);
+            presentation.textColor(tab, next -> next.moreContrast && !tab.isSelected() ? ui.text : textColor(tab.isSelected()));
+            presentation.padding(tab, size == Size.COMPACT ? 6 : 8, size == Size.COMPACT ? 6 : 8);
+            presentation.paint(tab, next -> tab.setBackground(buttonBackground(key, tab.isSelected())));
         }
         tabs.addView(tab, params);
         return tab;
@@ -132,6 +138,7 @@ class NativeTabs extends FrameLayout {
     NativeUi.IconButton addAction(String icon, String label, Runnable click) {
         NativeUi.IconButton button = ui.icon(icon, 18, label, click);
         button.setBackground(buttonBackground(null, false));
+        if (presentation != null) presentation.paint(button, next -> button.setBackground(buttonBackground(null, false)));
         int height = ui.dp(tabHeight());
         tabs.addView(button, new LinearLayout.LayoutParams(height, height));
         return button;
@@ -159,7 +166,7 @@ class NativeTabs extends FrameLayout {
     }
 
     Drawable buttonBackground(String key, boolean selected) {
-        int radius = tabRadius(key);
+        float radius = NativeDomainPresentation.corner(ui, tabRadius(key));
         StateListDrawable background = new StateListDrawable();
         background.addState(new int[] {-android.R.attr.state_enabled}, ui.shape(ui.controlActive, radius, 0));
         background.addState(new int[] {android.R.attr.state_pressed}, ui.shape(selected ? 0 : ui.hover, radius, 0));
@@ -176,7 +183,7 @@ class NativeTabs extends FrameLayout {
             stopAnimation(); animateSelection = false; indicatorBounds.setEmpty(); indicatorTarget.setEmpty();
             finishTextColors(); tabs.invalidate(); return;
         }
-        indicator.setCornerRadius(ui.dp(tabRadius(selection)));
+        indicator.setCornerRadius(ui.dp(presentation == null || tabRadius(selection) >= 50 ? tabRadius(selection) : presentation.corner(presentation.snapshot(), tabRadius(selection))));
         RectF target = new RectF(selected.getLeft(), selected.getTop(), selected.getRight(), selected.getBottom());
         if (animateSelection) {
             animateSelection = false; animateIndicator(target);
@@ -247,8 +254,39 @@ class NativeTabs extends FrameLayout {
         if (width != previousWidth) revealSelection = true;
     }
 
+    /** A top icon in an empty tab must follow the real, naturally measured target. */
+    private static final class CenteredIcon extends Drawable implements Drawable.Callback {
+        private final Button tab;
+        private final Drawable icon;
+        CenteredIcon(Button tab, Drawable icon) {
+            this.tab = tab; this.icon = icon; setBounds(icon.getBounds()); icon.setCallback(this);
+        }
+        @Override public void draw(Canvas canvas) {
+            int save = canvas.save();
+            canvas.translate(0, (tab.getHeight() - getBounds().height()) / 2f - tab.getPaddingTop());
+            icon.draw(canvas); canvas.restoreToCount(save);
+        }
+        @Override protected void onBoundsChange(android.graphics.Rect bounds) { icon.setBounds(bounds); }
+        @Override public void setAlpha(int alpha) { icon.setAlpha(alpha); }
+        @Override public void setColorFilter(android.graphics.ColorFilter filter) { icon.setColorFilter(filter); }
+        @Override public void setTintList(android.content.res.ColorStateList colors) { icon.setTintList(colors); }
+        @Override public boolean isStateful() { return icon.isStateful(); }
+        @Override protected boolean onStateChange(int[] states) { return icon.setState(states); }
+        @Override public int getOpacity() { return icon.getOpacity(); }
+        @Override public int getIntrinsicWidth() { return icon.getIntrinsicWidth(); }
+        @Override public int getIntrinsicHeight() { return icon.getIntrinsicHeight(); }
+        @Override public void invalidateDrawable(Drawable drawable) { invalidateSelf(); }
+        @Override public void scheduleDrawable(Drawable drawable, Runnable task, long when) { scheduleSelf(task, when); }
+        @Override public void unscheduleDrawable(Drawable drawable, Runnable task) { unscheduleSelf(task); }
+    }
+
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
+        for (Button tab : buttons.values()) {
+            Drawable[] icons = tab.getCompoundDrawablesRelative();
+            if (tab.length() == 0 && icons[1] != null && !(icons[1] instanceof CenteredIcon))
+                tab.setCompoundDrawablesRelative(icons[0], new CenteredIcon(tab, icons[1]), icons[2], icons[3]);
+        }
         if (revealSelection) {
             int previousScroll = scroll.getScrollX();
             revealTab(selection);

@@ -19,7 +19,10 @@ final class NativeDocumentPresentation implements AutoCloseable {
     private final View root;
     private final ScrollView scroll;
     private final Map<View, java.util.List<Consumer<NativeAppearanceSnapshot>>> painters = new LinkedHashMap<>();
-    private final Map<TextView, String> ids = new WeakHashMap<>();
+    private final Map<TextView, String> ids = new WeakHashMap<>(), roles = new WeakHashMap<>();
+    private final Map<TextView, Boolean> readings = new WeakHashMap<>();
+    private final Map<TextView, View.OnAttachStateChangeListener> textListeners = new WeakHashMap<>();
+    private final Map<TextView, Runnable> textPainters = new WeakHashMap<>();
     private final Map<TextView, String> colors = new WeakHashMap<>();
     private NativeAppearancePreferences.Subscription subscription;
     private NativeAppearanceSnapshot snapshot;
@@ -36,10 +39,12 @@ final class NativeDocumentPresentation implements AutoCloseable {
     }
     NativeDocumentPresentation(NativeUi parent, View root, ScrollView scroll) {
         this.root = root; this.scroll = scroll;
-        appearance = parent.documentPresentation != null ? parent.documentPresentation.appearance
+        NativeDomainPresentation owner = NativeDomainPresentation.find(parent);
+        appearance = parent.appearanceRuntime != null ? parent.appearanceRuntime : owner != null ? owner.appearanceRuntime()
+                : parent.documentPresentation != null ? parent.documentPresentation.appearance
                 : parent.chatPresentation == null ? null : parent.chatPresentation.appearanceRuntime();
         ui = new NativeUi(parent.context, parent.dark, parent.locale);
-        ui.syntax = parent.syntax; ui.codeWorker = parent.codeWorker; ui.cjkFonts = parent.cjkFonts;
+        ui.inherit(parent); ui.appearanceRuntime = appearance;
         ui.documentPresentation = this;
         typography = new NativeTypographySession(root, ui, runtime);
         typography.detach();
@@ -47,7 +52,7 @@ final class NativeDocumentPresentation implements AutoCloseable {
         typography.afterTypography = (view, role) -> {
             NativeCodePresentation.inlineText(view, snapshot);
             WebPalette palette = new WebPalette(snapshot.dark);
-            view.setTextColor("muted".equals(colors.get(view)) && !snapshot.moreContrast ? palette.muted : palette.text);
+            view.setTextColor(NativeDomainPresentation.color(snapshot, colors.getOrDefault(view, "text")));
             view.setLinkTextColor(palette.primary);
         };
         if (scroll instanceof NativeDocumentScroll) ((NativeDocumentScroll) scroll).userMoved = this::userMoved;
@@ -56,7 +61,7 @@ final class NativeDocumentPresentation implements AutoCloseable {
             public void onViewDetachedFromWindow(View view) { detach(); }
         });
         snapshot = appearance == null || appearance.snapshot() == null ? NativeCodePresentation.defaults(ui) : appearance.snapshot();
-        typography.refreshAppearance(snapshot);
+        ui.refreshPresentation(snapshot.dark, ui.presentationLocale()); typography.refreshAppearance(snapshot);
         if (root.isAttachedToWindow()) attach();
     }
     private void attach() {
@@ -77,17 +82,19 @@ final class NativeDocumentPresentation implements AutoCloseable {
     private void refresh(NativeAppearanceSnapshot next) {
         if (closed) return;
         NativeTypographyProtection.Input input = new NativeTypographyProtection.Input(root);
-        snapshot = next; typography.refreshAppearance(next);
+        snapshot = next; ui.refreshPresentation(next.dark, ui.presentationLocale()); typography.refreshAppearance(next);
         java.util.List<Consumer<NativeAppearanceSnapshot>> visible = new ArrayList<>();
         for (java.util.List<Consumer<NativeAppearanceSnapshot>> bindings : painters.values()) visible.addAll(bindings);
         for (Consumer<NativeAppearanceSnapshot> painter : visible) painter.accept(next);
         input.restore();
     }
     void text(TextView view, String role, boolean reading) {
+        if (role.equals("text.meta")) view.setFontFeatureSettings("kern, tnum");
         if (view instanceof NativeTextView) ((NativeTextView) view).preservePresentationBuffer = true;
         String previous = ids.get(view);
-        if (previous != null) { typography.invalidate(previous); return; }
-        String id = "document-" + nextId++; ids.put(view, id);
+        if (previous != null && role.equals(roles.get(view)) && Boolean.valueOf(reading).equals(readings.get(view))) { typography.invalidate(previous); return; }
+        if (previous != null) unbindText(view);
+        String id = "document-" + nextId++; ids.put(view, id); roles.put(view, role); readings.put(view, reading);
         typography.apply(view, role, reading, null, root.getWidth());
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View attached) {
@@ -95,14 +102,21 @@ final class NativeDocumentPresentation implements AutoCloseable {
             }
             public void onViewDetachedFromWindow(View detached) { typography.unbind(id); }
         };
-        view.addOnAttachStateChangeListener(listener);
+        textListeners.put(view, listener); view.addOnAttachStateChangeListener(listener);
         if (view.isAttachedToWindow()) listener.onViewAttachedToWindow(view);
-        paint(view, next -> {
+        textPainters.put(view, paint(view, next -> {
             if (!id.equals(ids.get(view))) return;
             WebPalette palette = new WebPalette(next.dark);
-            view.setTextColor("muted".equals(colors.get(view)) && !next.moreContrast ? palette.muted : palette.text);
+            view.setTextColor(NativeDomainPresentation.color(next, colors.getOrDefault(view, "text")));
             view.setLinkTextColor(palette.primary);
-        });
+        }));
+    }
+    private void unbindText(TextView view) {
+        String id = ids.remove(view); roles.remove(view); readings.remove(view);
+        if (id != null) typography.unbind(id);
+        View.OnAttachStateChangeListener listener = textListeners.remove(view);
+        if (listener != null) view.removeOnAttachStateChangeListener(listener);
+        Runnable cleanup = textPainters.remove(view); if (cleanup != null) cleanup.run();
     }
     Runnable paint(View view, Consumer<NativeAppearanceSnapshot> painter) {
         painter.accept(snapshot);
@@ -126,8 +140,8 @@ final class NativeDocumentPresentation implements AutoCloseable {
         };
     }
     void textColor(TextView view, String role) {
-        colors.put(view, role); WebPalette palette = new WebPalette(snapshot.dark);
-        view.setTextColor(role.equals("muted") && !snapshot.moreContrast ? palette.muted : palette.text);
+        colors.put(view, role);
+        view.setTextColor(NativeDomainPresentation.color(snapshot, role));
     }
     NativeAppearanceSnapshot snapshot() { return snapshot; }
     String readingChoice(String field) { return snapshot.preferences.value("reading", field); }
@@ -137,7 +151,9 @@ final class NativeDocumentPresentation implements AutoCloseable {
     void userMoved() { movement++; pending = null; }
     @Override public void close() {
         if (closed) return;
-        closed = true; detach(); typography.close(); painters.clear(); ids.clear(); colors.clear(); ui.documentPresentation = null;
+        closed = true; detach();
+        for (TextView view : new ArrayList<>(ids.keySet())) unbindText(view);
+        typography.close(); painters.clear(); ids.clear(); roles.clear(); readings.clear(); colors.clear(); ui.documentPresentation = null;
         if (scroll instanceof NativeDocumentScroll) ((NativeDocumentScroll) scroll).userMoved = () -> {};
     }
 }

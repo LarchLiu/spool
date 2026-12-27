@@ -1,6 +1,6 @@
 .segmented-tabs {
   --tab-height: 40px;
-  --tab-font-size: 12px;
+  --tab-font-size: var(--text-ui-font-size);
   --tab-min-width: 80px;
   --tab-max-width: 200px;
   --tab-padding: 12px;
@@ -74,18 +74,22 @@
   flex: 1 0 auto;
   min-width: var(--tab-min-width);
   max-width: min(var(--tab-max-width), 100cqi);
-  height: var(--tab-height);
-  padding: 6px var(--tab-padding);
+  height: auto;
+  min-height: var(--tab-height);
+  padding: calc(6px * var(--chat-density-spacing)) var(--tab-padding);
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
+  font-family: var(--text-ui-font-family);
   font-size: var(--tab-font-size);
+  line-height: var(--text-ui-line-height);
+  letter-spacing: var(--text-ui-letter-spacing);
   white-space: nowrap;
 }
 .segmented-tabs .segmented-tab.selected {
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--typography-weight-semibold);
 }
 .segmented-tabs:not([data-positioned]) .segmented-tab.selected {
   background: var(--elevated);

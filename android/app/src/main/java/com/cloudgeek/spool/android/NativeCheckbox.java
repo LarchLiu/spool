@@ -27,6 +27,7 @@ final class NativeCheckbox extends CheckBox {
         int inset = ui.dp(FOCUS_OUTSET);
         setButtonDrawable(new InsetDrawable(glyph(ui, SIZE, this::isChecked, false), inset));
         ui.buttonKeys(this);
+        NativeDomainPresentation.bindText(ui, this, "text.ui");
     }
 
     static Drawable inlineGlyph(NativeUi ui, BooleanSupplier checked) {
@@ -37,7 +38,7 @@ final class NativeCheckbox extends CheckBox {
         return new Drawable() {
             final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             final Drawable tick = NativeIcons.drawable(ui.context, "check", 0xffffffff, ui.dp(size - 2));
-            final int focus = ColorUtils.blendARGB(ui.surface, ui.primary, .74f);
+            int focus() { return ColorUtils.blendARGB(ui.surface, ui.primary, .74f); }
             boolean enabled, focused, hovered, pressed;
 
             @Override public int getIntrinsicWidth() { return ui.dp(size); }
@@ -69,12 +70,13 @@ final class NativeCheckbox extends CheckBox {
                 int fill = selected ? enabled && pressed ? ui.primaryHover : ui.primary : ui.input;
                 int edge = selected ? fill : enabled && (hovered || pressed) ? ui.primary : ui.muted;
                 paint.setStyle(Paint.Style.FILL); paint.setColor(fill);
-                canvas.drawRoundRect(0, 0, size, size, 4, 4, paint);
+                float radius = NativeDomainPresentation.corner(ui, 4);
+                canvas.drawRoundRect(0, 0, size, size, radius, radius, paint);
                 paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1); paint.setColor(edge);
-                canvas.drawRoundRect(.5f, .5f, size - .5f, size - .5f, 3.5f, 3.5f, paint);
+                canvas.drawRoundRect(.5f, .5f, size - .5f, size - .5f, Math.max(0, radius - .5f), Math.max(0, radius - .5f), paint);
                 if (!readOnly && enabled && focused) {
-                    paint.setStrokeWidth(2); paint.setColor(focus);
-                    canvas.drawRoundRect(-3, -3, size + 3, size + 3, 7, 7, paint);
+                    paint.setStrokeWidth(2); paint.setColor(focus());
+                    canvas.drawRoundRect(-3, -3, size + 3, size + 3, radius + 3, radius + 3, paint);
                 }
                 canvas.restoreToCount(transform);
                 if (selected) tick.draw(canvas);
