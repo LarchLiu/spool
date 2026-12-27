@@ -369,6 +369,152 @@ test(
 );
 
 test(
+  "三语 placeholder 变化重测同一个空输入，保留随后输入的草稿与选区",
+  options,
+  async (t) => {
+    const { page, errors, api } = await start(t);
+    const input = page.locator(".personalization-preview-sample textarea");
+    await input.evaluate((node) => {
+      window.placeholderInput = node;
+      node.style.width = "380px";
+      node.style.fontSize = "20px";
+      node.style.lineHeight = "1.65";
+    });
+    await settle(page);
+    const heights = [];
+    for (const language of ["ja", "en", "zh-CN", "en"]) {
+      await page.evaluate(
+        (language) =>
+          window.spoolPersonalization.setUI({ theme: "light", language }),
+        language,
+      );
+      await settle(page);
+      const result = await input.evaluate((node) => {
+        const css = getComputedStyle(node);
+        const line = parseFloat(css.lineHeight);
+        const padding =
+          parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
+        const border =
+          parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth);
+        const probe = node.cloneNode(false);
+        Object.assign(probe.style, {
+          position: "absolute",
+          visibility: "hidden",
+          width: `${node.getBoundingClientRect().width}px`,
+          height: "0px",
+          minHeight: "0px",
+          maxHeight: "none",
+        });
+        node.after(probe);
+        try {
+          return {
+            same: node === window.placeholderInput,
+            value: node.value,
+            height: node.getBoundingClientRect().height,
+            expected: Math.max(
+              Math.ceil(line + padding + border),
+              Math.min(
+                probe.scrollHeight + border,
+                Math.ceil(6 * line + padding + border),
+              ),
+            ),
+          };
+        } finally {
+          probe.remove();
+        }
+      });
+      assert.equal(result.same, true);
+      assert.equal(result.value, "");
+      assert.ok(
+        Math.abs(result.height - result.expected) <= 1,
+        `${language}: ${result.height} != ${result.expected}`,
+      );
+      heights.push(result.height);
+    }
+    assert.ok(new Set(heights).size > 1, "不同提示必须实际触发高度变化");
+    await input.fill("Synthetic draft");
+    await input.evaluate((node) => {
+      node.focus();
+      node.setSelectionRange(2, 8);
+    });
+    await page.evaluate(() =>
+      window.spoolPersonalization.setUI({ theme: "light", language: "ja" }),
+    );
+    await settle(page);
+    assert.deepEqual(
+      await input.evaluate((node) => ({
+        same: node === window.placeholderInput,
+        value: node.value,
+        selection: [node.selectionStart, node.selectionEnd],
+        focused: document.activeElement === node,
+      })),
+      {
+        same: true,
+        value: "Synthetic draft",
+        selection: [2, 8],
+        focused: true,
+      },
+    );
+    check(errors, api);
+  },
+);
+
+test("主题名只约束另存，不阻断应用配色或确认覆盖", options, async (t) => {
+  const { page, errors, api } = await start(t);
+  for (const name of ["", "x".repeat(65)]) {
+    const dialog = await editor(page);
+    await dialog
+      .getByRole("textbox", { name: "Theme name", exact: true })
+      .fill(name);
+    await dialog
+      .getByRole("textbox", { name: "Accent color", exact: true })
+      .fill("#397257");
+    await page.evaluate(() => {
+      window.themeWrites = [];
+    });
+    await dialog
+      .getByRole("button", { name: "Save to library", exact: true })
+      .click();
+    await dialog
+      .getByText(
+        "Theme name must contain 1–64 characters and no control characters.",
+        { exact: true },
+      )
+      .waitFor();
+    assert.deepEqual(await writes(page), []);
+    if (name) {
+      await page.evaluate(async () => {
+        await window.spoolPersonalization.appearance.update("palette", {
+          theme_style: "paper",
+        });
+        window.themeWrites = [];
+      });
+      await dialog
+        .getByRole("button", { name: "Confirm overwrite", exact: true })
+        .click();
+    } else {
+      await dialog
+        .getByRole("button", { name: "Apply colors", exact: true })
+        .click();
+    }
+    await dialog.waitFor({ state: "detached" });
+    assert.equal((await writes(page)).length, 1);
+    assert.equal((await originalPalette(page)).theme_style, "custom");
+    assert.equal(
+      (await originalPalette(page)).custom_colors.light.accent,
+      "#397257",
+    );
+    assert.equal(
+      await page.evaluate(
+        () => window.spoolPersonalization.library.getSnapshot().themes.length,
+      ),
+      0,
+    );
+  }
+  check(errors, api);
+});
+
+test(
   "不合格深浅覆盖阻止提交，显式修正有预告且可撤销，增强对比度不可绕过",
   options,
   async (t) => {

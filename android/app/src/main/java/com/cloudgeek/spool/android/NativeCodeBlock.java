@@ -11,7 +11,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Selectable Markdown code with a fixed language/copy header outside the scroll area. */
-final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBox {
+final class NativeCodeBlock extends NativeSurface implements NativeMarkdownFlowBox {
     interface Copy { void write(String text); }
     final TextView language, code;
     final NativeUi.IconButton copy;
@@ -74,9 +74,9 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
     }
 
     NativeCodeBlock(NativeUi ui, int color, int containerSize, Copy writer) {
-        super(ui.context); this.ui = ui; this.containerSize = containerSize;
+        // 复用抗锯齿内圆角遮罩，防止源码、图表或交互内容的矩形背景盖住外框。
+        super(ui, ui.input, ui.borderStrong, 10, 0, 0, 0); this.ui = ui; this.containerSize = containerSize;
         setOrientation(VERTICAL);
-        setBackground(ui.shape(ui.input, 10, ui.borderStrong));
         setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
         header = ui.row();
         header.setPadding(ui.dp(12), ui.dp(7), ui.dp(12), 0);
@@ -153,7 +153,7 @@ final class NativeCodeBlock extends LinearLayout implements NativeMarkdownFlowBo
         NativeDiffPalette palette = new NativeDiffPalette(dark);
         NativeSourcePalette sourcePalette = new NativeSourcePalette(dark);
         WebPalette chrome = codeChrome = snapshot.palette;
-        setBackground(ui.shape(chrome.input, 10, chrome.borderStrong));
+        updateAppearance(chrome.input, chrome.borderStrong, 10, chrome.shadow);
         // 宿主外壳跟随主题；正文的背景、前景与选区仍整套服从 code_theme。
         scroll.setBackgroundColor(palette.bg);
         code.setTextColor(sourcePalette.foreground); code.setHighlightColor(sourcePalette.selection);

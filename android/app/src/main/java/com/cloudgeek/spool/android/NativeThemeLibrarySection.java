@@ -63,6 +63,7 @@ final class NativeThemeLibrarySection extends LinearLayout implements AutoClosea
             card.addView(presentation.heading(record.theme.name));
             if (active(record)) card.addView(presentation.secondary(ui.t("Active")));
             Button apply = action("Apply theme", () -> apply(record)); apply.setEnabled(writable); card.addView(apply);
+            card.addView(action("Edit theme", () -> openEditor(record.theme)));
             Button rename = action("Rename theme", () -> rename(record)); rename.setEnabled(writable); card.addView(rename);
             Button duplicate = action("Duplicate theme", () -> operation(() -> library.duplicate(record.id, record.revision))); duplicate.setEnabled(writable); card.addView(duplicate);
             Button remove = action("Delete theme", () -> remove(record)); remove.setEnabled(writable); card.addView(remove);

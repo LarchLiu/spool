@@ -82,6 +82,63 @@ public class NativeThemeEditorTest {
             assertEquals("Retry", h.library.snapshot().themes.get(2).theme.name); assertEquals(0, h.target.writes);
         }
     }
+    private static void assertJsonObject(JSONObject expected, JSONObject actual) {
+        assertEquals(expected.length(), actual.length());
+        for (var keys = expected.keys(); keys.hasNext();) {
+            String key = keys.next(); assertTrue(actual.has(key));
+            if (expected.opt(key) instanceof JSONObject) assertJsonObject(expected.optJSONObject(key), actual.optJSONObject(key));
+            else assertEquals(expected.opt(key), actual.opt(key));
+        }
+    }
+    @Test public void savedInactiveThemeOpensAsDraftAndSavingCreatesCopyWithoutApplyingOrChangingOriginal() {
+        try (Harness h = new Harness(); NativeThemeLibrarySection section = new NativeThemeLibrarySection(h.ui, h.preferences, h.library)) {
+            var active = h.library.create(NativeThemeLibraryTest.theme("Theme A"));
+            var other = h.library.create(NativeThemeFile.parse("{\"version\":1,\"name\":\"Theme B\",\"base\":\"paper\"}"));
+            h.preferences.applySavedTheme(h.library, active.id, active.revision);
+            h.controller.get().setContentView(section);
+            int writes = h.target.writes; JSONObject palette = h.preferences.snapshot().group("palette");
+            android.view.View card = null;
+            for (int index = 0; index < section.records.getChildCount(); index++) {
+                var candidate = section.records.getChildAt(index);
+                if (texts(candidate).stream().anyMatch(text -> text.getText().toString().equals("Theme B"))) card = candidate;
+            }
+            assertNotNull(card); var edit = button(card, "Edit theme"); assertNotNull(edit); edit.performClick();
+            var editor = section.editor; assertNotNull(editor); assertTrue(editor.isShowing());
+            assertEquals("Theme B", editor.name.getText().toString());
+            assertEquals("paper", editor.draft.preview().group("palette").optJSONObject("custom_colors").optString("base"));
+            assertJsonObject(palette, h.preferences.snapshot().group("palette")); assertEquals(writes, h.target.writes);
+            assertEquals(2, h.library.snapshot().themes.size());
+            editor.name.setText("Theme B copy"); editor.saveTheme();
+            assertEquals(3, h.library.snapshot().themes.size());
+            var original = h.library.snapshot().themes.stream().filter(record -> record.id.equals(other.id)).findFirst().orElseThrow();
+            assertEquals(other.revision, original.revision); assertEquals("Theme B", original.theme.name);
+            assertEquals("paper", original.theme.base); assertJsonObject(palette, h.preferences.snapshot().group("palette"));
+            assertEquals(writes, h.target.writes); editor.cancel();
+        }
+    }
+
+    @Test public void everyColorPickerNamesItsVariantAndRoleInAllThreeLanguages() {
+        for (String locale : List.of("zh-CN", "en", "ja")) try (Harness h = new Harness()) {
+            h.ui.refreshPresentation(h.runtime.snapshot(), locale); var editor = h.open(); h.render();
+            for (var text : texts(editor.getWindow().getDecorView())) {
+                if (text instanceof android.widget.Button && text.getText().toString().equals(h.ui.t("Advanced colors"))) text.performClick();
+            }
+            h.render();
+            java.util.Set<String> labels = new java.util.HashSet<>();
+            for (var entry : editor.fields.entrySet()) {
+                var row = (android.view.ViewGroup) entry.getValue().getParent();
+                var picker = (android.widget.Button) row.getChildAt(1);
+                var node = picker.createAccessibilityNodeInfo();
+                try {
+                    String label = node.getContentDescription().toString(); assertTrue(labels.add(label));
+                    assertEquals(entry.getValue().getContentDescription() + ": " + h.ui.t("Choose color"), label);
+                    assertEquals(h.ui.t("Choose color"), picker.getText().toString());
+                } finally { node.recycle(); }
+            }
+            assertEquals(16, labels.size()); assertEquals(0, h.target.writes);
+        }
+    }
+
     @Test public void externalConflictAndWriteFailureRetainDraftAndConfirmedApplyPreservesOtherGroups() throws Exception {
         try (Harness h = new Harness()) {
             h.preferences.update("palette", new JSONObject().put("theme_style", "custom").put("custom_colors", new JSONObject().put("base", "spool")));
@@ -169,17 +226,262 @@ public class NativeThemeEditorTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle(); assertFalse(editor.isShowing()); assertEquals(0, h.target.writes);
         }
     }
+    private static List<android.widget.TextView> texts(android.view.View view) {
+        List<android.widget.TextView> result = new ArrayList<>();
+        if (view instanceof android.widget.TextView) result.add((android.widget.TextView) view);
+        if (view instanceof android.view.ViewGroup) {
+            var group = (android.view.ViewGroup) view;
+            for (int index = 0; index < group.getChildCount(); index++) result.addAll(texts(group.getChildAt(index)));
+        }
+        return result;
+    }
+    private static NativeCodeBlock code(android.view.View view) {
+        if (view instanceof NativeCodeBlock) return (NativeCodeBlock) view;
+        if (view instanceof android.view.ViewGroup) {
+            var group = (android.view.ViewGroup) view;
+            for (int index = 0; index < group.getChildCount(); index++) { var found = code(group.getChildAt(index)); if (found != null) return found; }
+        }
+        return null;
+    }
+    private static void layout(android.view.View view, int width) {
+        for (int frame = 0; frame < 3; frame++) {
+            view.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED));
+            view.layout(0, 0, width, view.getMeasuredHeight());
+            view.getViewTreeObserver().dispatchOnPreDraw();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+    private static void artifact(android.view.View view, String name) throws Exception {
+        String directory = System.getenv("SPOOL_P5_PREVIEW_ARTIFACTS");
+        if (directory == null || android.os.Build.VERSION.SDK_INT != 35) return;
+        java.io.File target = new java.io.File(directory, name + ".png");
+        assertTrue(target.getParentFile().isDirectory() || target.getParentFile().mkdirs());
+        android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(view.getWidth(), view.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        try (var stream = java.nio.file.Files.newOutputStream(target.toPath())) {
+            view.invalidate(); view.draw(new android.graphics.Canvas(image));
+            assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream));
+        } finally { image.recycle(); }
+    }
+    private static int listeners(NativeAppearanceRuntime runtime) {
+        return ((List<?>) org.robolectric.util.ReflectionHelpers.getField(runtime, "listeners")).size();
+    }
+    @Test public void bothVariantsMountProductionMessagesMarkdownCodeAndComposerWithoutUsingTheHostRuntime() {
+        try (Harness h = new Harness()) {
+            int before = listeners(h.runtime); var editor = h.open(); h.render();
+            assertFalse(editor.lightPreview.runtime.snapshot().dark); assertTrue(editor.darkPreview.runtime.snapshot().dark);
+            for (NativeThemeDraftPreview preview : List.of(editor.lightPreview, editor.darkPreview)) {
+                assertSame(preview.presentation, preview.ui.chatPresentation);
+                assertTrue(NativeMarkdown.chatPlaintext(preview.user.content.getChildAt(0)));
+                assertTrue(texts(preview.assistant).stream().anyMatch(text -> text.getText().toString().contains("A readable interface")));
+                assertNotNull(code(preview.assistant));
+                assertEquals("Preview input", preview.composer.input.getContentDescription().toString());
+                assertNotSame(h.runtime, preview.presentation.appearanceRuntime());
+                assertTrue(preview.getVisibility() == android.view.View.VISIBLE);
+            }
+            assertEquals(0, h.target.writes);
+            editor.cancel(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(before, listeners(h.runtime));
+            for (NativeThemeDraftPreview preview : List.of(editor.lightPreview, editor.darkPreview)) {
+                assertNull(preview.ui.chatPresentation); assertEquals(0, listeners(preview.runtime));
+            }
+        }
+    }
+    @Test public void paletteFramesPreserveBothComposerBuffersSelectionsAndCompositionWithoutTextOrLayoutInvalidation() {
+        try (Harness h = new Harness()) {
+            var editor = h.open(); h.render();
+            for (NativeThemeDraftPreview preview : List.of(editor.lightPreview, editor.darkPreview)) {
+                layout(preview, h.ui.dp(360));
+                preview.composer.input.setText("Synthetic draft stays here");
+                preview.composer.input.setSelection(2, 8);
+            }
+            var light = editor.lightPreview; var dark = editor.darkPreview;
+            android.text.Editable buffer = light.composer.input.getText();
+            Object composing = new Object(); buffer.setSpan(composing, 3, 7, android.text.Spanned.SPAN_COMPOSING | android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            long typography = light.runtime.snapshot().typographyRevision, geometry = light.runtime.snapshot().layoutRevision;
+            long palette = light.runtime.snapshot().paletteRevision, outer = h.runtime.snapshot().paletteRevision;
+            var user = light.user; var assistant = light.assistant; var composer = light.composer;
+            editor.fields.get("light.accent").setText("#397257"); editor.fields.get("dark.accent").setText("#7AC49D"); h.render();
+            assertSame(user, light.user); assertSame(assistant, light.assistant); assertSame(composer, light.composer);
+            assertSame(buffer, composer.input.getText()); assertEquals(2, composer.input.getSelectionStart()); assertEquals(8, composer.input.getSelectionEnd());
+            assertEquals(3, buffer.getSpanStart(composing)); assertEquals(7, buffer.getSpanEnd(composing));
+            assertEquals("Synthetic draft stays here", dark.composer.input.getText().toString());
+            assertEquals(typography, light.runtime.snapshot().typographyRevision); assertEquals(geometry, light.runtime.snapshot().layoutRevision);
+            assertTrue(light.runtime.snapshot().paletteRevision > palette); assertEquals(outer, h.runtime.snapshot().paletteRevision);
+            assertEquals(0, h.target.writes);
+            light.composer.send.performClick(); light.composer.add.performClick(); assertEquals(0, h.target.writes);
+            assertEquals("Synthetic draft stays here", composer.input.getText().toString());
+        }
+    }
+    private static void changeLanguage(Harness h, String locale) {
+        h.ui.refreshPresentation(h.runtime.snapshot(), locale);
+        h.runtime.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0), h.preferences.snapshot(), h.signals,
+                h.controller.get().getResources().getConfiguration(), h.controller.get().getResources().getDisplayMetrics(), 360, locale);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+    @Test public void openPreviewsFollowHostLanguageWithoutReplacingComposerDrafts() {
+        try (Harness h = new Harness()) {
+            var editor = h.open(); h.render();
+            for (var preview : List.of(editor.lightPreview, editor.darkPreview)) {
+                preview.composer.input.setText("Synthetic draft"); preview.composer.input.setSelection(2, 8);
+                preview.composer.input.getText().setSpan(this, 3, 7, android.text.Spanned.SPAN_COMPOSING | android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            var lightBuffer = editor.lightPreview.composer.input.getText();
+            var darkBuffer = editor.darkPreview.composer.input.getText();
+            for (String locale : List.of("ja", "zh-CN", "en")) {
+                changeLanguage(h, locale);
+                for (var preview : List.of(editor.lightPreview, editor.darkPreview)) {
+                    assertEquals(locale, preview.ui.locale);
+                    assertEquals(NativeText.translate("Preview input", locale), preview.composer.input.getHint().toString());
+                    assertEquals(NativeText.translate("Preview input", locale), preview.composer.input.getContentDescription().toString());
+                    assertTrue(texts(preview.user).stream().anyMatch(text -> text.getText().toString().contains(NativeText.translate("Example message", locale))));
+                    assertTrue(texts(preview.assistant).stream().anyMatch(text -> text.getText().toString().contains(NativeText.translate("A readable interface keeps your choices independent.", locale))));
+                    assertSame(preview == editor.lightPreview ? lightBuffer : darkBuffer, preview.composer.input.getText());
+                    assertEquals("Synthetic draft", preview.composer.input.getText().toString());
+                    assertEquals(2, preview.composer.input.getSelectionStart()); assertEquals(8, preview.composer.input.getSelectionEnd());
+                    assertEquals(3, preview.composer.input.getText().getSpanStart(this)); assertEquals(7, preview.composer.input.getText().getSpanEnd(this));
+                }
+            }
+            assertEquals(0, h.target.writes);
+        }
+    }
+    @Test public void expandedDisclosureAnnouncementsFollowHostLanguageWithoutCollapsing() {
+        try (Harness h = new Harness()) {
+            var editor = h.open(); h.render();
+            var expand = button(editor.getWindow().getDecorView(), "Advanced colors"); assertNotNull(expand);
+            expand.performClick(); assertTrue(editor.fields.get("light.text").isShown());
+            for (String locale : List.of("ja", "zh-CN", "en")) {
+                changeLanguage(h, locale);
+                assertTrue(editor.fields.get("light.text").isShown());
+                String label = NativeText.translate("Light variant", locale) + ": " + NativeText.translate("Advanced colors", locale);
+                String state = NativeText.translate("Expanded", locale);
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    assertEquals(label, expand.getContentDescription().toString()); assertEquals(state, expand.getStateDescription().toString());
+                } else assertEquals(label + ", " + state, expand.getContentDescription().toString());
+            }
+        }
+    }
+    @Test public void footerSaveRevealsSuccessAndFailureFeedbackFromTopOfEditor() {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (Harness h = new Harness()) {
+            var editor = h.open(); h.render();
+            var scroll = (android.widget.ScrollView) org.robolectric.util.ReflectionHelpers.getField(editor, "scroll");
+            editor.name.setText("Feedback copy"); editor.name.clearFocus();
+            for (boolean failure : new boolean[] {false, true}) {
+                h.storage.fail = failure; scroll.scrollTo(0, 0); editor.save.performClick(); h.render();
+                assertTrue("保存结果必须滚入可见区域", scroll.getScrollY() > 0);
+                android.graphics.Rect visible = new android.graphics.Rect(); assertTrue(editor.status.getGlobalVisibleRect(visible));
+                assertTrue(visible.height() > 0); assertEquals(1, h.library.snapshot().themes.size());
+                if (!failure) assertEquals("Theme library saved.", editor.status.getText().toString());
+                else assertNotEquals("Theme library saved.", editor.status.getText().toString());
+            }
+        }
+    }
+    @Test public void openPreviewsFollowLatestIndependentTextAndCodePreferencesAndKeepCodeModeSeparateFromUI() throws Exception {
+        try (Harness h = new Harness()) {
+            var editor = h.open(); h.render();
+            var lightCode = code(editor.lightPreview.assistant); var darkCode = code(editor.darkPreview.assistant);
+            assertNotNull(lightCode); assertNotNull(darkCode);
+            assertNotEquals(lightCode.code.getCurrentTextColor(), darkCode.code.getCurrentTextColor());
+            h.preferences.update("code", new JSONObject().put("code_theme", "light"));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(lightCode.code.getCurrentTextColor(), darkCode.code.getCurrentTextColor());
+            h.runtime.refresh("light", new NativeTypographyPreferences.Snapshot("large", 1), h.preferences.snapshot(), h.signals,
+                    h.controller.get().getResources().getConfiguration(), h.controller.get().getResources().getDisplayMetrics(), 360, "en");
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("large", editor.lightPreview.runtime.snapshot().textSize); assertEquals("large", editor.darkPreview.runtime.snapshot().textSize);
+            assertFalse(editor.lightPreview.runtime.snapshot().dark); assertTrue(editor.darkPreview.runtime.snapshot().dark);
+            assertEquals(1, h.target.writes); assertEquals("spool", h.preferences.snapshot().value("palette", "theme_style"));
+        }
+    }
+    @Test public void syntheticNarrowLargeTextPreviewsKeepThreeLanguageContentAndReadableInks() throws Exception {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w320dp-h900dp-mdpi");
+        for (String locale : List.of("zh-CN", "en", "ja")) try (Harness h = new Harness()) {
+            var resources = h.controller.get().getResources();
+            Configuration config = new Configuration(resources.getConfiguration()); config.fontScale = 1.5f;
+            resources.updateConfiguration(config, resources.getDisplayMetrics());
+            h.runtime.refresh("light", new NativeTypographyPreferences.Snapshot("large", 1), h.preferences.snapshot(), h.signals,
+                    config, resources.getDisplayMetrics(), 320, locale);
+            h.ui.refreshPresentation(h.runtime.snapshot(), locale);
+            var editor = h.open(); h.render();
+            for (NativeThemeDraftPreview preview : List.of(editor.lightPreview, editor.darkPreview)) {
+                layout(preview, h.ui.dp(320));
+                var snapshot = preview.runtime.snapshot();
+                assertTrue(preview.composer.box.getRight() <= preview.composer.getWidth());
+                assertTrue(preview.getMeasuredHeight() > 0);
+                assertEquals(NativeText.translate("Preview input", locale), preview.composer.input.getHint().toString());
+                android.text.Layout hint = org.robolectric.util.ReflectionHelpers.getField(preview.composer.input, "mHintLayout");
+                assertNotNull(hint);
+                int available = preview.composer.input.getHeight() - preview.composer.input.getPaddingTop() - preview.composer.input.getPaddingBottom();
+                assertTrue(locale + ": 正式预览的多行提示必须完整显示", available + 1 >= hint.getHeight());
+                String foreground = String.format(java.util.Locale.ROOT, "#%06X", preview.composer.input.getCurrentTextColor() & 0xffffff);
+                assertTrue(NativePaletteColor.contrastRatio(foreground, snapshot.themePalette.colors.get("--elevated")) >= 4.5);
+                artifact(preview, "native-preview-" + locale + (snapshot.dark ? "-dark" : "-light"));
+            }
+        }
+    }
+    @Test public void advancedColorsAreExplicitlyExpandedAndFooterStaysReachableInNarrowOrKeyboardSizedWindows() throws Exception {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w320dp-h900dp-mdpi");
+        for (String locale : List.of("zh-CN", "en", "ja")) try (Harness h = new Harness()) {
+            var resources = h.controller.get().getResources();
+            Configuration config = new Configuration(resources.getConfiguration()); config.fontScale = 1.5f;
+            resources.updateConfiguration(config, resources.getDisplayMetrics());
+            h.runtime.refresh("light", new NativeTypographyPreferences.Snapshot("large", 1), h.preferences.snapshot(), h.signals,
+                    config, resources.getDisplayMetrics(), 320, locale);
+            h.ui.refreshPresentation(h.runtime.snapshot(), locale);
+            var editor = h.open(); h.render();
+            var advanced = button(editor.getWindow().getDecorView(), h.ui.t("Advanced colors"));
+            assertNotNull(advanced); assertFalse(editor.fields.get("light.text").isShown());
+            advanced.performClick(); assertTrue(editor.fields.get("light.text").isShown());
+            advanced.performClick(); assertFalse(editor.fields.get("light.text").isShown());
+            android.view.View window = editor.getWindow().getDecorView();
+            for (int height : new int[] {900, 360}) {
+                for (int frame = 0; frame < 3; frame++) {
+                    Shadows.shadowOf(Looper.getMainLooper()).idle();
+                    window.measure(android.view.View.MeasureSpec.makeMeasureSpec(h.ui.dp(320), android.view.View.MeasureSpec.EXACTLY),
+                            android.view.View.MeasureSpec.makeMeasureSpec(h.ui.dp(height), android.view.View.MeasureSpec.EXACTLY));
+                    window.layout(0, 0, h.ui.dp(320), h.ui.dp(height));
+                    window.getViewTreeObserver().dispatchOnPreDraw();
+                }
+                // 连同装饰和 inset 一起缩窗，且不让排队的原窗口 traversal 覆盖夹具。
+                assertEquals(h.ui.dp(320), window.getWidth()); assertEquals(h.ui.dp(height), window.getHeight());
+                artifact(window, "native-editor-" + locale + "-" + height);
+                for (android.widget.Button action : List.of(editor.apply, editor.save, button(window, h.ui.t("Cancel")))) {
+                    String label = locale + "/" + height + "/" + action.getText();
+                    android.graphics.Rect bounds = new android.graphics.Rect(); assertTrue(label, action.getGlobalVisibleRect(bounds));
+                    assertTrue(label + " height=" + bounds.height() + ", measured=" + action.getHeight(), bounds.height() >= h.ui.dp(48));
+                    assertTrue(label + " width=" + bounds.width(), bounds.width() >= h.ui.dp(48));
+                    int[] position = new int[2]; window.getLocationOnScreen(position);
+                    assertTrue(label, bounds.bottom <= position[1] + window.getHeight());
+                }
+            }
+            assertEquals(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+                    editor.getWindow().getAttributes().softInputMode & android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST);
+        }
+    }
     @Test public void systemMoreContrastCannotBeBypassedByNormalPreferenceAndPreviewDoesNotRecolorEditorButtons() {
         try (Harness h = new Harness()) {
             h.signals = new NativeAppearanceSystem.Signals(true, true, true, true, true, true); h.refresh();
             var editor = h.open(); int chrome = editor.apply.getCurrentTextColor();
+            for (NativeThemeDraftPreview preview : List.of(editor.lightPreview, editor.darkPreview)) {
+                var snapshot = preview.runtime.snapshot();
+                assertTrue(snapshot.moreContrast);
+                String ink = String.format(java.util.Locale.ROOT, "#%06X", preview.composer.input.getCurrentHintTextColor() & 0xffffff);
+                assertTrue(NativePaletteColor.contrastRatio(ink, snapshot.themePalette.colors.get("--elevated")) >= 7);
+                var body = texts(preview.user.content).get(0);
+                ink = String.format(java.util.Locale.ROOT, "#%06X", body.getCurrentTextColor() & 0xffffff);
+                assertTrue(NativePaletteColor.contrastRatio(ink, snapshot.themePalette.colors.get("--soft")) >= 7);
+            }
             editor.fields.get("light.muted").setText("#555555"); h.render(); assertFalse(editor.apply.isEnabled());
             editor.commit(false); assertEquals(0, h.target.writes); assertEquals(chrome, editor.apply.getCurrentTextColor());
             editor.fields.get("light.muted").setText(""); editor.fields.get("light.background").setText("#181818"); h.render();
             assertEquals(chrome, editor.apply.getCurrentTextColor()); assertEquals(0, h.target.writes);
-            NativeDomainPresentation preview = org.robolectric.util.ReflectionHelpers.getField(editor, "preview");
-            assertNull(preview.ui.appearanceRuntime); assertSame(h.runtime, h.ui.appearanceRuntime);
-            assertEquals(preview.snapshot().themePalette.color("--focus-ring"), preview.ui.focusRing());
+            for (NativeThemeDraftPreview preview : List.of(editor.lightPreview, editor.darkPreview)) {
+                assertNotSame(h.runtime, preview.runtime);
+                assertSame(preview.runtime, preview.ui.appearanceRuntime);
+                assertEquals(preview.runtime.snapshot().themePalette.color("--focus-ring"), preview.ui.focusRing());
+            }
+            assertSame(h.runtime, h.ui.appearanceRuntime);
         }
     }
 }

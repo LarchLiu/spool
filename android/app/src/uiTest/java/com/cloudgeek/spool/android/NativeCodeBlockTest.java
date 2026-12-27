@@ -37,6 +37,32 @@ public class NativeCodeBlockTest {
         view.layout(0, 0, width, view.getMeasuredHeight());
     }
 
+    @Test public void codeBackgroundStaysInsideBothBottomCornersBeforeAndAfterHorizontalScrollAndResize() {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        for (boolean dark : new boolean[] {false, true}) try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), dark, "en");
+            NativeCodeBlock block = new NativeCodeBlock(ui, ui.text, 14);
+            controller.get().setContentView(block); block.bind("js", "const value = 1; ".repeat(60));
+            for (int width : new int[] {320, 200}) for (int offset : new int[] {0, 500}) {
+                layout(block, ui.dp(width)); block.scroll.scrollTo(offset, 0);
+                Bitmap image = Bitmap.createBitmap(block.getWidth(), block.getHeight(), Bitmap.Config.ARGB_8888);
+                try {
+                    // 新建离屏画布需要完整重绘，不能沿用 API 26 的局部脏区状态。
+                    block.invalidate(); block.draw(new Canvas(image));
+                    int bottom = image.getHeight() - 2, right = image.getWidth() - 2;
+                    assertEquals("左下角不能露出矩形代码背景", 0, android.graphics.Color.alpha(image.getPixel(1, bottom)));
+                    assertEquals("右下角不能露出矩形代码背景", 0, android.graphics.Color.alpha(image.getPixel(right, bottom)));
+                    int body = new NativeDiffPalette(dark).bg;
+                    assertEquals(body, image.getPixel(ui.dp(12), image.getHeight() - ui.dp(4)));
+                    assertEquals(body, image.getPixel(image.getWidth() - ui.dp(12), image.getHeight() - ui.dp(4)));
+                    int border = image.getPixel(image.getWidth() / 2, image.getHeight() - 1);
+                    assertTrue("底边仍须可见：dark=" + dark + ", width=" + width + ", offset=" + offset, android.graphics.Color.alpha(border) > 0);
+                    assertNotEquals("源码背景不能覆盖底边", body, border);
+                } finally { image.recycle(); }
+            }
+        }
+    }
+
     @Test public void syntaxSurvivesSelectionAndRejectsLateResultsAfterLanguageChangesAndRecycling() {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false, "en"); List<Runnable> tasks = new ArrayList<>();

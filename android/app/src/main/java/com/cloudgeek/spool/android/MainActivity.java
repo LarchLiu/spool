@@ -4240,7 +4240,7 @@ public final class MainActivity extends Activity {
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(composer.getWindowToken(), 0);
         String hint = composerHint();
-        if (!TextUtils.equals(composer.getHint(), hint)) composer.setHint(hint);
+        composerView.input.bindHint(hint);
         composerView.add.setEnabled(canAddAttachments());
         modelButton.setEnabled(!preparingAgent && !busy && !agentConfig.savingAll() && !remoteBusy && !running && writable());
         permissionButton.setEnabled(!preparingAgent && !busy && !agentConfig.saving(NativeAgentConfig.Partition.PERMISSION) && !remoteBusy && (!remote || remoteAgents.usesDynamicPermission()) && !running && writable());

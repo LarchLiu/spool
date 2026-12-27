@@ -35,6 +35,67 @@ public class NativeEditorTest {
         page.layout(0, 0, width, height);
     }
 
+    private static Layout hintLayout(NativeAutosizeInput input) {
+        Layout hint = ReflectionHelpers.getField(input, "mHintLayout");
+        assertNotNull(hint); return hint;
+    }
+
+    @Test public void emptyComposerMeasuresWrappedHintsAcrossLocalesWidthsAndLargeSystemText() {
+        for (String density : new String[] {"mdpi", "420dpi"}) for (String locale : new String[] {"en", "zh-CN", "ja"}) {
+            RuntimeEnvironment.setQualifiers("w900dp-h900dp-" + density);
+            try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+                var resources = controller.get().getResources();
+                var config = new android.content.res.Configuration(resources.getConfiguration()); config.fontScale = 1.5f;
+                resources.updateConfiguration(config, resources.getDisplayMetrics());
+                NativeUi ui = new NativeUi(controller.get(), false, locale);
+                NativeUi.Composer composer = ui.new Composer(ui.t("Preview input"), () -> {}, () -> {}, () -> {}, () -> {});
+                var style = NativeTypography.resolve("text.input", "large");
+                composer.input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp);
+                composer.input.bindTypographyLineHeight(style.lineHeight);
+                controller.get().setContentView(composer);
+                for (int width : new int[] {320, 200, 900, 320}) {
+                    layout(composer, ui.dp(width), ui.dp(900)); layout(composer, ui.dp(width), ui.dp(900));
+                    assertEquals("应用大字不能被 composer 的未绑定默认字号覆盖",
+                            android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp, resources.getDisplayMetrics()),
+                            composer.input.getTextSize(), .01f);
+                    Layout hint = hintLayout(composer.input);
+                    int available = composer.input.getHeight() - composer.input.getPaddingTop() - composer.input.getPaddingBottom();
+                    assertTrue(locale + "/" + density + "/" + width + ": 提示末行不能被裁切", available + 1 >= hint.getHeight());
+                    assertEquals("提示不能填入真实草稿", "", composer.input.getText().toString());
+                    assertTrue(composer.input.getBottom() <= composer.bottom.getTop());
+                }
+            }
+        }
+    }
+
+    @Test public void changingHintsAndReturningToEmptyKeepsBufferCompositionAndSixRowLimit() {
+        RuntimeEnvironment.setQualifiers("w320dp-h900dp-mdpi");
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeUi.Composer composer = ui.new Composer("Short hint", () -> {}, () -> {}, () -> {}, () -> {});
+            controller.get().setContentView(composer); layout(composer, ui.dp(200), ui.dp(900));
+            var input = composer.input; var buffer = input.getText(); int shortHeight = input.getHeight();
+            input.bindHint("A synthetic preview hint with several wrapped lines.");
+            layout(composer, ui.dp(200), ui.dp(900)); layout(composer, ui.dp(200), ui.dp(900));
+            assertTrue(input.getHeight() > shortHeight);
+            assertTrue(input.getHeight() - input.getPaddingTop() - input.getPaddingBottom() + 1 >= hintLayout(input).getHeight());
+            buffer.append("Synthetic draft"); input.setSelection(2, 8);
+            Object composing = new Object(); buffer.setSpan(composing, 3, 7, android.text.Spanned.SPAN_COMPOSING | android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            input.bindHint("Another synthetic hint\n".repeat(20));
+            layout(composer, ui.dp(200), ui.dp(900)); layout(composer, ui.dp(200), ui.dp(900));
+            assertSame(buffer, input.getText()); assertEquals("Synthetic draft", buffer.toString());
+            assertEquals(2, input.getSelectionStart()); assertEquals(8, input.getSelectionEnd());
+            assertEquals(3, buffer.getSpanStart(composing)); assertEquals(7, buffer.getSpanEnd(composing));
+            assertEquals(shortHeight, input.getHeight());
+            buffer.clear(); layout(composer, ui.dp(200), ui.dp(900)); layout(composer, ui.dp(200), ui.dp(900));
+            assertSame(buffer, input.getText()); assertTrue(input.getHeight() > shortHeight);
+            float maximum = (float) Math.ceil(input.getTextSize() * 1.6f * 6 + input.getPaddingTop() + input.getPaddingBottom());
+            assertEquals(maximum, input.getHeight(), 1);
+            input.bindHint("Short hint"); layout(composer, ui.dp(200), ui.dp(900)); layout(composer, ui.dp(200), ui.dp(900));
+            assertEquals("hint lines=" + hintLayout(input).getLineCount() + ", text=" + hintLayout(input).getText(), shortHeight, input.getHeight());
+        }
+    }
+
     @Test public void editableLineBoxesPreserveDocumentCompositionSelectionAndStylesAcrossFontBreakpoints() {
         for (String density : new String[] {"mdpi", "420dpi", "xxhdpi"}) for (String locale : new String[] {"en", "zh-CN", "ja"}) {
             RuntimeEnvironment.setQualifiers("w900dp-h800dp-" + density);
@@ -50,7 +111,7 @@ public class NativeEditorTest {
                 document.setSpan(style, 2, 8, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 composer.input.setSelection(3, 7);
                 for (int width : new int[] {360, 900, 320, 900, 360}) {
-                    composer.input.setHint(ui.t("Message {agent}", "agent", width == 900 ? "Claude" : "Codex"));
+                    composer.input.bindHint(ui.t("Message {agent}", "agent", width == 900 ? "Claude" : "Codex"));
                     layout(composer, ui.dp(width), ui.dp(400)); layout(composer, ui.dp(width), ui.dp(400));
                     assertSame(document, composer.input.getText());
                     assertEquals(3, composer.input.getSelectionStart()); assertEquals(7, composer.input.getSelectionEnd());

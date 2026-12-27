@@ -279,7 +279,12 @@ final class NativeLocalPresentation {
                 if (view == null || !label.message.ownedBy(ui)) continue;
                 if (view.getHint() == null || !label.value.contentEquals(view.getHint())) { hints.remove(view); continue; }
                 String next = label.message.render(ui.locale);
-                if (next != null && !next.equals(label.value)) { view.setHint(remember(label.message, ui.locale)); label.value = next; }
+                if (next != null && !next.equals(label.value)) {
+                    CharSequence hint = remember(label.message, ui.locale);
+                    if (view instanceof NativeAutosizeInput) ((NativeAutosizeInput) view).bindHint(hint);
+                    else view.setHint(hint);
+                    label.value = next;
+                }
             }
             for (var entry : new ArrayList<>(descriptions.entrySet())) {
                 View view = entry.getKey(); Label label = entry.getValue();

@@ -97,7 +97,9 @@ public class NativeIUIBlockTest {
         android.graphics.Rect bounds = new android.graphics.Rect(icon.getBounds());
         try {
             icon.setBounds(0, 0, size, size); icon.draw(new android.graphics.Canvas(actual));
-            NativeIcons.drawable(ui.context, kind, toggle.isSelected() ? ui.text : ui.muted, size).draw(new android.graphics.Canvas(expected));
+            // 正式代码块按当前快照校准墨色，不能拿构造期的 Ui 缓存色比较。
+            WebPalette palette = NativeCodePresentation.snapshot(ui).palette;
+            NativeIcons.drawable(ui.context, kind, toggle.isSelected() ? palette.text : palette.muted, size).draw(new android.graphics.Canvas(expected));
             assertTrue("切换应显示对应的共享图标：" + kind, actual.sameAs(expected));
         } finally { icon.setBounds(bounds); actual.recycle(); expected.recycle(); }
     }

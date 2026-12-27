@@ -54,7 +54,7 @@ export function AutosizeTextarea({ value, maxRows = 6, ...props }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     if (ref.current) resizeTextarea(ref.current, maxRows);
-  }, [value, maxRows]);
+  }, [value, maxRows, props.placeholder]);
   useLayoutEffect(
     () =>
       subscribeTypographyMeasurements(() => {

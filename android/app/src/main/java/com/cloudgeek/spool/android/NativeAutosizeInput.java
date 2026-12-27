@@ -19,6 +19,12 @@ final class NativeAutosizeInput extends EditText {
         lineMultiplier = multiplier;
         requestLayout();
     }
+    void bindHint(CharSequence hint) {
+        if (android.text.TextUtils.equals(getHint(), hint)) return;
+        setHint(hint);
+        // TextView 的 final setter 在空草稿行框不变时可能只重绘；提示换行还需重新测量。
+        requestLayout();
+    }
     private NativeLineHeight lineSpan;
     private float spanHeight;
     private float cssHeight;
@@ -87,8 +93,13 @@ final class NativeAutosizeInput extends EditText {
             float line = spanHeight / density;
             int minimum = (int) Math.ceil(getMinLines() * line + padding);
             int maximum = (int) Math.ceil(getMaxLines() * line + padding);
+            // 空值的 getLineCount 只统计草稿；复用 TextView 按当前字形、宽度和
+            // 同一原生行框测量的 hint 高度，不触碰 Editable 或另造一套文字布局。
+            int content = length() == 0 && getHint() != null
+                    ? (int) Math.ceil(getMeasuredHeight() / density)
+                    : Math.round(Math.max(1, getLineCount()) * line + padding);
             // scrollHeight, min and max are rounded in CSS pixels before device scaling.
-            cssHeight = Math.max(minimum, Math.min(maximum, Math.round(Math.max(1, getLineCount()) * line + padding))) * density;
+            cssHeight = Math.max(minimum, Math.min(maximum, content)) * density;
             int height = Math.round(cssHeight);
             setMeasuredDimension(getMeasuredWidth(), resolveSize(height, heightSpec));
         }

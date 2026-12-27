@@ -207,18 +207,20 @@ export function ThemeEditorDialog({
       setError("validation");
       return;
     }
-    let file: ThemeFile;
-    try {
-      file = themeFileFromPalette(name, current);
-    } catch {
-      setError("name");
-      return;
+    let file: ThemeFile | undefined;
+    if (action === "save") {
+      try {
+        file = themeFileFromPalette(name, current);
+      } catch {
+        setError("name");
+        return;
+      }
     }
     saving.current = true;
     setBusy(true);
     setError("");
     try {
-      if (action === "save") await onSave!(file);
+      if (file) await onSave!(file);
       else await draft.apply(confirm);
       onClose();
     } catch {
