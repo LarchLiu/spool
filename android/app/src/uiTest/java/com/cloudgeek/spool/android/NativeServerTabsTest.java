@@ -117,8 +117,11 @@ public class NativeServerTabsTest {
             for (Button trusted : new Button[]{saved, pending}) {
                 assertEquals("Only trusted destinations have capsule corners", ui.soft,
                         image.getPixel(trusted.getLeft() + ui.dp(2), trusted.getTop() + ui.dp(3)));
-                assertEquals("Trusted destinations retain an outline even when unselected", ui.borderStrong,
-                        image.getPixel((trusted.getLeft() + trusted.getRight()) / 2, trusted.getTop()));
+                int border = image.getPixel((trusted.getLeft() + trusted.getRight()) / 2, trusted.getTop());
+                assertEquals("Trusted destinations retain the current calibrated outline even when unselected", ((NativeTabs) tabs).ui.borderStrong, border);
+                assertTrue("The real outline retains control contrast against the surface", NativePaletteColor.contrastRatio(
+                        String.format(java.util.Locale.ROOT, "#%06X", border & 0xffffff),
+                        String.format(java.util.Locale.ROOT, "#%06X", ((NativeTabs) tabs).ui.surface & 0xffffff)) >= 3);
                 assertEquals(trusted.isSelected() ? selectedColor : ui.soft,
                         image.getPixel((trusted.getLeft() + trusted.getRight()) / 2, trusted.getTop() + ui.dp(2)));
             }

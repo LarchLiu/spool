@@ -15,7 +15,10 @@ import { UserAvatar } from "./user-avatar.js";
 import { AutosizeTextarea } from "./autosize-textarea.js";
 import { useFloatingWindow } from "./use-floating-window.js";
 import { PeopleConversationList } from "./people-conversation-list.js";
-import { protectTypographyScroll } from "./typography-layout";
+import {
+  protectTypographyScroll,
+  preservingTypographyScroll,
+} from "./typography-layout";
 import {
   floatingWindowEdges,
   type FloatingWindowBounds,
@@ -292,6 +295,7 @@ function DirectMessageContent({
         tabIndex={0}
         onScroll={() => {
           const scroller = log.current!;
+          if (preservingTypographyScroll(scroller)) return;
           stick.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 64;
         }}
       >

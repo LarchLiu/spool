@@ -436,8 +436,8 @@ final class NativeFileBrowser extends LinearLayout {
         if (!uploadMessage.isEmpty()) {
             boolean failed = uploadFailed;
             TextView status = notice(uploadMessage, next -> {
-                WebPalette palette = new WebPalette(next.dark);
-                return failed ? palette.error : next.moreContrast ? palette.text : palette.muted;
+                WebPalette palette = next.palette;
+                return failed ? palette.error : palette.muted;
             });
             status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); notices.addView(status);
         }
@@ -453,7 +453,7 @@ final class NativeFileBrowser extends LinearLayout {
         if (state.truncated) notices.addView(notice(ui.t("Large directories show up to 2,000 entries.")));
     }
 
-    private TextView notice(String message) { return notice(message, next -> new WebPalette(next.dark).noticeText); }
+    private TextView notice(String message) { return notice(message, next -> next.palette.noticeText); }
     private TextView notice(String message, java.util.function.ToIntFunction<NativeAppearanceSnapshot> foreground) {
         TextView notice = NativeFilePreview.notice(ui, message);
         presentation.text(notice, "text.secondary"); presentation.textColor(notice, foreground);

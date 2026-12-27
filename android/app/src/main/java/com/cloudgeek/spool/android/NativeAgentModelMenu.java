@@ -236,14 +236,14 @@ final class NativeAgentModelMenu extends LinearLayout {
             String label = status.isEmpty() ? name : name + " · " + status;
 
             FrameLayout tab = new FrameLayout(ui.context);
-            tab.setBackground(ui.states(viewing ? ui.selected : 0, 9, 0, ui.selected, 0)); chrome.paint(tab, next -> { WebPalette palette = new WebPalette(next.dark); tab.setBackground(ui.states(tab.isSelected() ? palette.selected : 0, chrome.corner(next, 9), 0, palette.selected, 0)); });
+            tab.setBackground(ui.states(viewing ? ui.selected : 0, 9, 0, ui.selected, 0)); chrome.paint(tab, next -> { WebPalette palette = next.palette; tab.setBackground(ui.states(tab.isSelected() ? palette.selected : 0, chrome.corner(next, 9), 0, palette.selected, 0)); });
             ImageView icon = new ImageView(ui.context);
             icon.setImageDrawable(NativeIcons.drawable(ui.context, NativeAgentPresentation.icon(backend), viewing ? ui.text : ui.muted, ui.dp(18)));
             icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             tab.addView(icon, new FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.CENTER));
             if (selectedBackend && !viewing) {
                 View dot = new View(ui.context);
-                dot.setBackground(ui.shape(ui.text, 3, 0)); NativeDomainPresentation.find(ui).paint(dot, next -> dot.setBackground(ui.shape(new WebPalette(next.dark).text, NativeDomainPresentation.find(ui).corner(next, 3), 0)));
+                dot.setBackground(ui.shape(ui.text, 3, 0)); NativeDomainPresentation.find(ui).paint(dot, next -> dot.setBackground(ui.shape(next.palette.text, NativeDomainPresentation.find(ui).corner(next, 3), 0)));
                 dot.setAlpha(.55f);
                 dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 FrameLayout.LayoutParams dotParams = new FrameLayout.LayoutParams(ui.dp(5), ui.dp(5), Gravity.END | Gravity.BOTTOM);

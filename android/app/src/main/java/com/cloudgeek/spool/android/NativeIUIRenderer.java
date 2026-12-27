@@ -354,7 +354,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         }
         void present(NativeAppearanceSnapshot next) {
             if (props == null) return;
-            WebPalette palette = new WebPalette(next.dark);
+            WebPalette palette = next.palette;
             if (body != null && !(this instanceof Control)) {
                 int horizontal = gap(props), vertical = presentation.spacing(gapDp(props), next);
                 if (body instanceof Flow) {
@@ -431,7 +431,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         private final float radius;
         private final boolean dark;
         CardBackground(int accent, NativeAppearanceSnapshot next) {
-            this.accent = accent; dark = next.dark; palette = new WebPalette(next.dark); radius = ui.dp(presentation.corner(12, next));
+            this.accent = accent; dark = next.dark; palette = next.palette; radius = ui.dp(presentation.corner(12, next));
             setColor(palette.elevated); setCornerRadius(radius);
             setStroke(ui.dp(1), next.moreContrast ? palette.text : accent == 0 ? palette.line : blend(accent, palette.line, next.dark ? .40f : .34f));
         }
@@ -626,7 +626,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             if (type.equals("Button") && !props.optString("variant").equals(style)) {
                 style = props.optString("variant");
                 boolean primary = style.equals("primary"), ghost = style.equals("ghost");
-                action.setTextColor(primary ? ui.dark ? 0xff080808 : 0xffffffff : ui.text);
+                action.setTextColor(primary ? ui.onPrimary : ui.text);
                 action.setBackground(focusBackground(primary ? ui.primary : ghost ? 0 : ui.surface, 8, primary ? ui.primary : ghost ? 0 : ui.line));
             }
             if (type.equals("Checkbox") || type.equals("Switch")) authoritative = bool(props.opt("checked"), false);
@@ -888,7 +888,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         }
         @Override void present(NativeAppearanceSnapshot next) {
             if (field == null || label == null || feedback == null || props == null) return;
-            WebPalette palette = new WebPalette(next.dark);
+            WebPalette palette = next.palette;
             presentation.text(label, "text.label", next);
             presentation.text(feedback, "text.secondary", next, -1, tone("danger", next));
             presentation.margin(feedback, 5, 0, next);
@@ -901,7 +901,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             if (action != null) {
                 boolean primary = type.equals("Button") && props.optString("variant").equals("primary");
                 boolean ghost = type.equals("Button") && props.optString("variant").equals("ghost");
-                presentation.text(action, "text.ui", next, -1, primary ? next.dark ? 0xff080808 : 0xffffffff : palette.text);
+                presentation.text(action, "text.ui", next, -1, primary ? palette.onPrimary : palette.text);
                 presentation.padding(action, 7, 7, next); presentation.margin(action, type.equals("Select") ? 5 : 0, 0, next);
                 action.setBackground(focusBackground(primary ? palette.primary : ghost ? 0 : type.equals("Select") ? palette.input : palette.surface,
                         type.equals("Select") ? 9 : 8, primary ? palette.primary : next.moreContrast ? palette.text : ghost ? 0 : palette.line));
@@ -980,7 +980,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = new WebPalette(next.dark);
+            NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = next.palette;
             if (kind.equals("Segmented")) return;
             if (kind.equals("Select")) {
                 if (checked) {
@@ -997,7 +997,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             paint.setColor(checked ? palette.primary : toggle ? blend(presentation.color("muted", next), palette.surface, .15f) : palette.surface); paint.setStyle(Paint.Style.FILL);
             canvas.drawRoundRect(box, radius, radius, paint);
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(ui.dp(1.5f)); paint.setColor(checked ? palette.primary : presentation.color("muted", next)); canvas.drawRoundRect(box, radius, radius, paint);
-            paint.setStyle(Paint.Style.FILL); paint.setColor(checked ? next.dark ? 0xff080808 : 0xffffffff : presentation.color("muted", next));
+            paint.setStyle(Paint.Style.FILL); paint.setColor(checked ? palette.onPrimary : presentation.color("muted", next));
             if (toggle) canvas.drawCircle(checked ? box.right - stroke / 2 - ui.dp(8) : box.left + stroke / 2 + ui.dp(8), centerY, ui.dp(6), paint);
             else if (checked && radio) canvas.drawCircle(box.centerX(), centerY, ui.dp(3), paint);
             else if (checked) {
@@ -1214,14 +1214,14 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
     private int tone(String tone, NativeAppearanceSnapshot next) {
         switch (tone) {
             case "info": return next.dark ? 0xff60a5fa : 0xff1d4ed8; case "success": return next.dark ? 0xff4ade80 : 0xff11652d;
-            case "warning": return next.dark ? 0xfffbbf24 : 0xff92400e; case "danger": return next.dark ? 0xfffda4af : 0xffb91c1c; default: return new WebPalette(next.dark).text;
+            case "warning": return next.dark ? 0xfffbbf24 : 0xff92400e; case "danger": return next.dark ? 0xfffda4af : 0xffb91c1c; default: return next.palette.text;
         }
     }
     private StateListDrawable focusBackground(int fill, float normalRadius, int border) {
-        NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = new WebPalette(next.dark);
+        NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = next.palette;
         float radius = presentation.corner(normalRadius, next);
         StateListDrawable drawable = new StateListDrawable();
-        drawable.addState(new int[] {android.R.attr.state_focused}, ui.shape(fill, radius, palette.primary));
+        drawable.addState(new int[] {android.R.attr.state_focused}, ui.shape(fill, radius, next.themePalette.color("--focus-ring")));
         drawable.addState(new int[] {android.R.attr.state_pressed}, ui.shape(blend(palette.primary, fill == 0 ? palette.surface : fill, .08f), radius, border));
         drawable.addState(new int[] {android.R.attr.state_hovered}, ui.shape(blend(palette.primary, fill == 0 ? palette.surface : fill, .06f), radius, border));
         drawable.addState(new int[0], ui.shape(fill, radius, border)); return drawable;

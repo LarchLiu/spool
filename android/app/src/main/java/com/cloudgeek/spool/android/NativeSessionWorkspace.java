@@ -50,7 +50,7 @@ final class NativeSessionWorkspace {
             LinearLayout checkout = ui.row();
             checkout.addView(ui.decorativeIcon(branch.isEmpty() ? "git-commit" : "git-branch", 14));
             TextView label = ui.text(branch.isEmpty() ? ui.t("Detached HEAD · {commit}", "commit", commit) : branch, 11, ui.text);
-            presentation.text(label, "text.meta"); presentation.textColor(label, snapshot -> new WebPalette(snapshot.dark).text);
+            presentation.text(label, "text.meta"); presentation.textColor(label, snapshot -> snapshot.palette.text);
             label.setSingleLine(true); label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             label.setContentDescription(label.getText());
             LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1); labelParams.setMarginStart(ui.dp(6)); checkout.addView(label, labelParams);
@@ -59,7 +59,7 @@ final class NativeSessionWorkspace {
         }
         if (!workspace.optBoolean("available")) {
             TextView notice = NativeFilePreview.notice(ui, ui.t("Session directory is unavailable"));
-            presentation.text(notice, "text.secondary"); presentation.textColor(notice, snapshot -> new WebPalette(snapshot.dark).noticeText);
+            presentation.text(notice, "text.secondary"); presentation.textColor(notice, snapshot -> snapshot.palette.noticeText);
             presentation.padding(notice, 9, 9); content.addView(notice);
         }
     }

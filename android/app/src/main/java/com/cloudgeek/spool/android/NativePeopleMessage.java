@@ -25,7 +25,7 @@ final class NativePeopleMessage extends LinearLayout {
         bubble = ui.column(); bubble.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8)); NativeDomainPresentation.find(ui).padding(bubble, 8, 8);
         GradientDrawable background = ui.shape(own ? new NativePeoplePalette(ui.dark).own : ui.soft, 12, 0);
         float small = ui.dp(3), large = ui.dp(12); background.setCornerRadii(new float[] {large,large,large,large,own?small:large,own?small:large,own?large:small,own?large:small}); bubble.setBackground(background);
-        chrome.paint(bubble, next -> { GradientDrawable shape = ui.shape(own ? new NativePeoplePalette(next.dark).own : new WebPalette(next.dark).soft, chrome.corner(next, 12), 0); float narrow = ui.dp(chrome.corner(next, 3)), broad = ui.dp(chrome.corner(next, 12)); shape.setCornerRadii(new float[] {broad,broad,broad,broad,own?narrow:broad,own?narrow:broad,own?broad:narrow,own?broad:narrow}); bubble.setBackground(shape); });
+        chrome.paint(bubble, next -> { GradientDrawable shape = ui.shape(own ? new NativePeoplePalette(next.dark).own : next.palette.soft, chrome.corner(next, 12), 0); float narrow = ui.dp(chrome.corner(next, 3)), broad = ui.dp(chrome.corner(next, 12)); shape.setCornerRadii(new float[] {broad,broad,broad,broad,own?narrow:broad,own?narrow:broad,own?broad:narrow,own?broad:narrow}); bubble.setBackground(shape); });
         text = NativeDomainPresentation.find(ui).label(message.optString("text"), "text.body"); ui.preciseText(text); text.setTextIsSelectable(true);
         text.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
         bubble.addView(text, new LayoutParams(-2, -2)); entry.addView(bubble, new LayoutParams(-2, -2));

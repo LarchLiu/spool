@@ -63,7 +63,7 @@ final class NativeVoiceBubble extends LinearLayout {
                 ui.dp(5), ui.dp(5), ui.dp(16), ui.dp(16)
         });
         setBackground(shape);
-        chrome.paint(this, next -> { GradientDrawable surface = ui.shape(new WebPalette(next.dark).soft, chrome.corner(next, 16), NativeDomainPresentation.color(next, "border")); float radius = ui.dp(chrome.corner(next, 16)), tail = ui.dp(chrome.corner(next, 5)); surface.setCornerRadii(new float[] {radius,radius,radius,radius,tail,tail,radius,radius}); setBackground(surface); });
+        chrome.paint(this, next -> { GradientDrawable surface = ui.shape(next.palette.soft, chrome.corner(next, 16), NativeDomainPresentation.color(next, "border")); float radius = ui.dp(chrome.corner(next, 16)), tail = ui.dp(chrome.corner(next, 5)); surface.setCornerRadii(new float[] {radius,radius,radius,radius,tail,tail,radius,radius}); setBackground(surface); });
         setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10)); NativeDomainPresentation.find(ui).padding(this, 10, 10);
 
         LinearLayout mainRow = ui.row();
@@ -95,7 +95,7 @@ final class NativeVoiceBubble extends LinearLayout {
         transcriptToggle = ui.row();
         transcriptToggle.setGravity(Gravity.CENTER_VERTICAL);
         transcriptToggle.setPadding(ui.dp(6), ui.dp(4), ui.dp(6), ui.dp(4)); NativeDomainPresentation.find(ui).padding(transcriptToggle, 4, 4);
-        transcriptToggle.setBackground(ui.states(0, 8, 0, ui.hover, 0, ui.hover)); NativeDomainPresentation.find(ui).paint(transcriptToggle, next -> transcriptToggle.setBackground(ui.states(0, NativeDomainPresentation.find(ui).corner(next, 8), 0, new WebPalette(next.dark).hover, 0, new WebPalette(next.dark).hover)));
+        transcriptToggle.setBackground(ui.states(0, 8, 0, ui.hover, 0, ui.hover)); NativeDomainPresentation.find(ui).paint(transcriptToggle, next -> transcriptToggle.setBackground(ui.states(0, NativeDomainPresentation.find(ui).corner(next, 8), 0, next.palette.hover, 0, next.palette.hover)));
         transcriptToggle.setFocusable(true);
         transcriptToggle.setClickable(true);
         ImageView docIcon = new ImageView(ui.context);

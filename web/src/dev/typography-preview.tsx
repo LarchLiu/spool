@@ -28,6 +28,8 @@ import {
   notifyAppearanceTheme,
 } from "../appearance";
 import type { AppearancePreferences } from "../appearance-preferences";
+import { resolveThemePalette } from "../theme-palette";
+import { classicPalette } from "../generated/palette";
 import {
   typographyPreferences,
   TypographyReady,
@@ -215,10 +217,14 @@ function Preview() {
     Math.min(tiers.length - 1, tiers.indexOf(codeTier) + codeOffset),
   );
   const palette = previewPalette ?? effectiveAppearance.palette;
-  const colors =
-    palette.theme_style === "custom"
-      ? palette.custom_colors?.[theme === "dark" ? "dark" : "light"]
-      : undefined;
+  const resolvedPalette = useMemo(
+    () =>
+      resolveThemePalette(palette, theme === "dark" ? "dark" : "light", {
+        moreContrast: appearance.moreContrast,
+        reduceTransparency: appearance.reduceTransparency,
+      }),
+    [palette, theme, appearance.moreContrast, appearance.reduceTransparency],
+  );
   const variables: CSSProperties & Record<string, string> = {
     "--tp-reading-line-height":
       effectiveAppearance.reading.reading_spacing === "compact"
@@ -238,21 +244,13 @@ function Preview() {
         : typographyTokens.fonts.system.web,
     "--text-code-font-size": `${typographyTokens.fontSizes[tiers[codeIndex]][mode] / 16}rem`,
   };
-  if (configuration === "candidate" && !appearance.system.forcedColors) {
-    const mapping = {
-      background: "--surface",
-      accent: "--color-primary",
-      sidebar: "--sidebar",
-      elevated: "--elevated",
-      input: "--input",
-      text: "--text",
-      muted: "--muted",
-      border: "--line",
-    } as const;
-    for (const [key, variable] of Object.entries(mapping))
-      if (colors?.[key as keyof typeof mapping])
-        variables[variable] = colors[key as keyof typeof mapping]!;
-  }
+  // 历史基线只在场景根还原旧色板，不让正式运行时的新默认值污染迁移前对照。
+  Object.assign(
+    variables,
+    configuration === "candidate"
+      ? resolvedPalette.colors
+      : classicPalette[theme === "dark" ? "dark" : "light"],
+  );
   const measure = () => ({
     fixture: { version: fixtures.version, timestamp: fixtures.timestamp },
     configuration,

@@ -113,7 +113,7 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
         references.forEach((id, item) -> {
             LinearLayout row = ui.row();
             row.setPadding(ui.dp(8), ui.dp(3), ui.dp(3), ui.dp(3)); NativeDomainPresentation.find(ui).padding(row, 3, 3);
-            row.setBackground(ui.shape(ui.soft, 6, ui.line)); NativeDomainPresentation.find(ui).paint(row, next -> row.setBackground(ui.shape(new WebPalette(next.dark).soft, NativeDomainPresentation.find(ui).corner(next, 6), new WebPalette(next.dark).line)));
+            row.setBackground(ui.shape(ui.soft, 6, ui.line)); NativeDomainPresentation.find(ui).paint(row, next -> row.setBackground(ui.shape(next.palette.soft, NativeDomainPresentation.find(ui).corner(next, 6), next.palette.line)));
             row.addView(ui.decorativeIcon("hash", 14), new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)));
             String title = title(id, item);
             TextView label = NativeDomainPresentation.find(ui).label(title, "text.secondary");

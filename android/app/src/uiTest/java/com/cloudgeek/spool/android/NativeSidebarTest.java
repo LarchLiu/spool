@@ -56,6 +56,31 @@ public class NativeSidebarTest {
     private void snapshot(View view, String name) throws Exception { Bitmap image = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888); view.draw(new Canvas(image)); try (java.io.FileOutputStream output = new java.io.FileOutputStream(new File(System.getProperty("spool.ui.artifacts"), name + ".png"))) { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, output)); } image.recycle(); }
     private NativeAvatars avatars() throws Exception { JSONArray goldens = new JSONArray(resource("/web-fixtures.json")); return new NativeAvatars(Runnable::run, (style, seed) -> { for (int i = 0; i < goldens.length(); i++) if (goldens.optJSONObject(i).optString("name").equals(style)) return goldens.optJSONObject(i).optString("svg"); throw new java.io.IOException("Unknown fixture"); }); }
 
+    @Test public void retainedChatRowsRelocalizeCompositeAccessibilityAndTimestampTooltips() throws Exception {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), false, "en");
+            LinearLayout root = ui.column(); activity.get().setContentView(root);
+            long updated = 1_700_000_000_000L;
+            JSONObject value = new JSONObject().put("id", "retained").put("title", "New chat")
+                    .put("local_session", true).put("updated_at", updated);
+            NativeChatLink idle = new NativeChatLink(ui, value, false, false, "", id -> new JSONObject(), () -> {});
+            NativeChatLink working = new NativeChatLink(ui, new JSONObject(value.toString()).put("status", "running"), false, false, "", id -> new JSONObject(), () -> {});
+            NativeChatLink notified = new NativeChatLink(ui, value, false, false, "", id -> new JSONObject(), () -> {});
+            root.addView(idle); root.addView(working); root.addView(notified); notified.notification("completed");
+            layout(root, 600, 300);
+            assertTrue(working.open.getContentDescription().toString().contains("Working"));
+            CharSequence previousTooltip = idle.open.getTooltipText();
+            ui.refreshPresentation(false, "ja");
+            assertEquals(NativeText.translate("New chat", "ja"), idle.title.getText().toString());
+            assertTrue(working.open.getContentDescription().toString().contains(NativeText.translate("Working", "ja")));
+            assertTrue(working.open.getContentDescription().toString().contains(NativeText.translate("Local session", "ja")));
+            assertEquals(NativeText.translate("Completed", "ja"), notified.notification.getContentDescription());
+            assertTrue(notified.open.getContentDescription().toString().contains(NativeText.translate("Completed", "ja")));
+            assertNotEquals(previousTooltip, idle.open.getTooltipText());
+            assertEquals(NativeMessageTime.format(updated, "ja", System.currentTimeMillis(), java.util.TimeZone.getDefault()).title, idle.open.getTooltipText());
+        }
+    }
+
     @Test public void orderingPaginationAndSelectionRevealMatchActualWebFunctions() throws Exception {
         JSONObject fixture = fixtures(); JSONArray chats = fixture.getJSONArray("sidebarChats"), projects = fixture.getJSONArray("sidebarProjects");
         JSONArray sorts = fixture.getJSONArray("sidebarSorts");

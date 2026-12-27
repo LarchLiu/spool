@@ -33,6 +33,8 @@ final class NativeUi {
             errorBg, errorBorder, noticeBg, noticeText, notificationCompleted, notificationFailed,
             notificationApproval, shadow, track, thumb;
     NativeAppearanceRuntime appearanceRuntime;
+    private WebPalette currentPalette;
+    private NativeAppearanceSnapshot appearanceSnapshot;
     private java.lang.ref.WeakReference<NativeUi> presentationParent;
     NativePopover activePopover;
     NativeChatPresentation chatPresentation;
@@ -78,6 +80,9 @@ final class NativeUi {
                 : parent.chatPresentation == null ? null : parent.chatPresentation.appearanceRuntime();
         avatars = parent.avatars; syntax = parent.syntax; codeWorker = parent.codeWorker; cjkFonts = parent.cjkFonts;
         toolDetails = parent.toolDetails; people = parent.people; beforeDisclosure = parent.beforeDisclosure;
+        NativeAppearanceSnapshot snapshot = appearanceRuntime == null ? parent.appearanceSnapshot : appearanceRuntime.snapshot();
+        if (snapshot != null) refreshPresentation(snapshot, presentationLocale());
+        else { dark = parent.dark; palette(parent.currentPalette()); }
     }
 
     String presentationLocale() {
@@ -86,12 +91,32 @@ final class NativeUi {
     }
 
     void refreshPresentation(boolean dark, String locale) {
+        NativeAppearanceSnapshot snapshot = appearanceRuntime == null ? appearanceSnapshot : appearanceRuntime.snapshot();
+        if (snapshot != null && snapshot.dark == dark) { refreshPresentation(snapshot, locale); return; }
         if (this.dark == dark && this.locale.equals(locale)) return;
-        this.dark = dark; this.locale = locale; chinese = locale.startsWith("zh");
-        palette(new WebPalette(dark)); NativeLocalPresentation.locale(context, locale, true); NativeLocalPresentation.refresh(this);
+        appearanceSnapshot = null;
+        refreshPresentation(dark, locale, new WebPalette(dark));
     }
 
+    /** 颜色事件只更新槽位与已登记 painter，不重新设置 locale 或文字度量。 */
+    void refreshPresentation(NativeAppearanceSnapshot snapshot, String locale) {
+        appearanceSnapshot = snapshot;
+        refreshPresentation(snapshot.dark, locale, snapshot.palette);
+    }
+
+    private void refreshPresentation(boolean dark, String locale, WebPalette palette) {
+        boolean localeChanged = !this.locale.equals(locale), paletteChanged = currentPalette != palette;
+        if (this.dark == dark && !localeChanged && !paletteChanged) return;
+        this.dark = dark; this.locale = locale; chinese = locale.startsWith("zh");
+        palette(palette);
+        if (localeChanged) NativeLocalPresentation.locale(context, locale, true);
+        NativeLocalPresentation.refresh(this);
+    }
+
+    WebPalette currentPalette() { return currentPalette; }
+
     private void palette(WebPalette next) {
+        currentPalette = next;
         text = next.text; muted = next.muted; subtle = next.subtle; line = next.line; green = next.green;
         primary = next.primary; primaryHover = next.primaryHover; onPrimary = next.onPrimary;
         surface = next.surface; sidebar = next.sidebar; elevated = next.elevated; soft = next.soft;
@@ -243,7 +268,7 @@ final class NativeUi {
         NativeTypography.TextStyle style = NativeTypography.resolve(role, runtime.textSize(),
                 editorWidth <= dp(NativeTypography.NARROW_EDITOR_MAX_WIDTH), null);
         String features = view.getFontFeatureSettings();
-        typography(view, style.fontSizeSp, chatPresentation == null ? NativeTypography.color(new WebPalette(dark), style.colorRole)
+        typography(view, style.fontSizeSp, chatPresentation == null ? NativeTypography.color(currentPalette(), style.colorRole)
                 : chatPresentation.color(style.colorName), style.fontWeight);
         if (features != null && features.contains("tnum")) view.setFontFeatureSettings(features);
         if (style.fontFamily.equals("monospace")) view.setTypeface(android.graphics.Typeface.create("monospace", android.graphics.Typeface.NORMAL));
@@ -464,7 +489,7 @@ final class NativeUi {
 
     Button button(String title, boolean accent, Runnable click) {
         ActionButton view = new ActionButton(context);
-        typography(view, 12, accent ? 0xffffffff : text, 400);
+        typography(view, 12, accent ? onPrimary : text, 400);
         view.setText(title);
         view.setAllCaps(false);
         view.setGravity(Gravity.CENTER);
@@ -891,7 +916,7 @@ final class NativeUi {
             typographyBound = true;
             presentation.text(label, "text.ui");
             presentation.paint(this, snapshot -> {
-                WebPalette palette = new WebPalette(snapshot.dark);
+                WebPalette palette = snapshot.palette;
                 setBackground(states(permission ? 0 : palette.soft, 99, 0, palette.controlActive,
                         permission ? 0 : palette.soft, palette.controlHover));
                 inkReady = false; updateInk();
@@ -1036,17 +1061,17 @@ final class NativeUi {
                     NativeDomainPresentation.bindIcon(NativeUi.this, add);
                     if (voice != null) NativeDomainPresentation.bindIcon(NativeUi.this, voice);
                     presentation.paint(send, snapshot -> {
-                        WebPalette palette = new WebPalette(snapshot.dark);
+                        WebPalette palette = snapshot.palette;
                         send.setImageTintList(ColorStateList.valueOf(palette.onPrimary));
                         send.setBackground(states(palette.primary, 50, 0, palette.primaryHover,
                                 NativeDomainPresentation.color(snapshot, "border"), palette.primaryHover));
                     });
                     bottom.getLayoutParams().height = -2;
                     presentation.paint(this, snapshot -> {
-                        WebPalette palette = new WebPalette(snapshot.dark);
+                        WebPalette palette = snapshot.palette;
                         box.updateAppearance(palette.elevated, NativeDomainPresentation.color(snapshot, "border"),
                                 presentation.corner(snapshot, 19), palette.shadow);
-                        requestLayout();
+                        if (snapshot.layoutChanged) requestLayout();
                     });
                 }
             }

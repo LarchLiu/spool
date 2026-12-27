@@ -39,7 +39,11 @@
           "required": [
             "algorithmVersion", "minimumTextContrast", "minimumLargeTextContrast",
             "minimumControlContrast", "enhancedTextContrast",
-            "neutralChromaEpsilon", "gamutSearchIterations"
+            "neutralChromaEpsilon", "gamutSearchIterations",
+            "backgroundSidebarMix", "backgroundElevatedMix", "backgroundInputMix",
+            "backgroundSoftMix", "backgroundHoverMix", "backgroundControlHoverMix",
+            "backgroundControlActiveMix", "backgroundSelectedMix", "backgroundAtmosphereMix",
+            "accentSelectedMix", "accentHoverMix", "headerAlphaLight", "headerAlphaDark"
           ],
           "properties": {
             "algorithmVersion": { "const": 1 },
@@ -48,7 +52,20 @@
             "minimumControlContrast": { "const": 3 },
             "enhancedTextContrast": { "const": 7 },
             "neutralChromaEpsilon": { "const": 1e-7 },
-            "gamutSearchIterations": { "const": 20 }
+            "gamutSearchIterations": { "const": 20 },
+            "backgroundSidebarMix": { "$ref": "#/$defs/paletteRatio" },
+            "backgroundElevatedMix": { "$ref": "#/$defs/paletteRatio" },
+            "backgroundInputMix": { "$ref": "#/$defs/paletteRatio" },
+            "backgroundSoftMix": { "$ref": "#/$defs/paletteRatio" },
+            "backgroundHoverMix": { "$ref": "#/$defs/paletteRatio" },
+            "backgroundControlHoverMix": { "$ref": "#/$defs/paletteRatio" },
+            "backgroundControlActiveMix": { "$ref": "#/$defs/paletteRatio" },
+            "backgroundSelectedMix": { "$ref": "#/$defs/paletteRatio" },
+            "backgroundAtmosphereMix": { "$ref": "#/$defs/paletteRatio" },
+            "accentSelectedMix": { "$ref": "#/$defs/paletteRatio" },
+            "accentHoverMix": { "$ref": "#/$defs/paletteRatio" },
+            "headerAlphaLight": { "$ref": "#/$defs/paletteRatio" },
+            "headerAlphaDark": { "$ref": "#/$defs/paletteRatio" }
           }
         },
         "rootRules": {
@@ -272,6 +289,27 @@
     }
   },
   "$defs": {
+    "paletteRatio": { "type": "number", "minimum": 0, "maximum": 1 },
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "id", "light", "dark"],
+      "properties": {
+        "version": { "const": 1 },
+        "id": { "enum": ["paper", "mist", "forest", "graphite"] },
+        "light": { "$ref": "#/$defs/themeVariables" },
+        "dark": { "$ref": "#/$defs/themeVariables" }
+      }
+    },
+    "themeVariables": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^--[a-z][a-z0-9-]*(?![\\s\\S])": {
+          "type": "string", "pattern": "^#[a-fA-F0-9]{6}(?![\\s\\S])"
+        }
+      }
+    },
     "paletteExpression": {
       "type": "string",
       "pattern": "^(?:#(?:[a-fA-F0-9]{3}|[a-fA-F0-9]{4}|[a-fA-F0-9]{6}|[a-fA-F0-9]{8})|var\\(--[a-z][a-z0-9-]*\\)|color-mix\\(in srgb, var\\(--[a-z][a-z0-9-]*\\) (?:[0-9]+(?:\\.[0-9]+)?)%, var\\(--[a-z][a-z0-9-]*\\)\\))(?![\\s\\S])"

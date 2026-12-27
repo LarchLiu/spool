@@ -1,0 +1,407 @@
+{
+  "valid": [
+    {
+      "id": "最小主题与首尾空格",
+      "text": "{\"version\":1,\"name\":\"  极简  \",\"base\":\"spool\"}",
+      "expected": { "version": 1, "name": "极简", "base": "spool" }
+    },
+    {
+      "id": "纸张基础与空亮色变体",
+      "text": "{\"base\":\"paper\",\"light\":{},\"name\":\"纸张\",\"version\":1}",
+      "expected": { "version": 1, "name": "纸张", "base": "paper", "light": {} }
+    },
+    {
+      "id": "薄雾基础与空暗色变体",
+      "text": "{\"version\":1,\"name\":\"薄雾\",\"base\":\"mist\",\"dark\":{}}",
+      "expected": { "version": 1, "name": "薄雾", "base": "mist", "dark": {} }
+    },
+    {
+      "id": "森林基础与全部颜色角色",
+      "text": "{\"version\":1,\"name\":\"森林\",\"base\":\"forest\",\"light\":{\"accent\":\"#aBcDeF\",\"background\":\"#000000\",\"sidebar\":\"#123456\",\"elevated\":\"#789abc\",\"input\":\"#dEf012\",\"text\":\"#345678\",\"muted\":\"#9abCde\",\"border\":\"#ffffff\"}}",
+      "expected": {
+        "version": 1,
+        "name": "森林",
+        "base": "forest",
+        "light": {
+          "accent": "#ABCDEF",
+          "background": "#000000",
+          "sidebar": "#123456",
+          "elevated": "#789ABC",
+          "input": "#DEF012",
+          "text": "#345678",
+          "muted": "#9ABCDE",
+          "border": "#FFFFFF"
+        }
+      }
+    },
+    {
+      "id": "石墨基础与互不共享的变体键",
+      "text": "{\"version\":1,\"name\":\"石墨\",\"base\":\"graphite\",\"light\":{\"accent\":\"#123abc\"},\"dark\":{\"accent\":\"#ef4567\"}}",
+      "expected": {
+        "version": 1,
+        "name": "石墨",
+        "base": "graphite",
+        "light": { "accent": "#123ABC" },
+        "dark": { "accent": "#EF4567" }
+      }
+    },
+    {
+      "id": "解码合法键和颜色转义",
+      "text": "{\"ver\\u0073ion\":1,\"na\\u006de\":\"转义\",\"base\":\"spool\",\"li\\u0067ht\":{\"acce\\u006et\":\"\\u0023abC123\"}}",
+      "expected": {
+        "version": 1,
+        "name": "转义",
+        "base": "spool",
+        "light": { "accent": "#ABC123" }
+      }
+    },
+    {
+      "id": "合法 JSON 文档空白",
+      "text": " \t\r\n{ \"version\" : 1, \"name\" : \"空白\", \"base\" : \"spool\" }\r\n",
+      "expected": { "version": 1, "name": "空白", "base": "spool" }
+    },
+    {
+      "id": "Unicode 空白按 Web 规则 trim",
+      "text": "{\"version\":1,\"name\":\"\\ufeff\\u00a0\\u1680\\u2000\\u2007\\u2028\\u2029\\u202f\\u205f\\u3000夜色\\u3000\\ufeff\",\"base\":\"spool\"}",
+      "expected": { "version": 1, "name": "夜色", "base": "spool" }
+    },
+    {
+      "id": "成对代理项和非 BMP 字符",
+      "text": "{\"version\":1,\"name\":\"琴\\ud834\\udd1e🌲\",\"base\":\"spool\"}",
+      "expected": { "version": 1, "name": "琴𝄞🌲", "base": "spool" }
+    },
+    {
+      "id": "名称是文本而非键或可执行内容",
+      "text": "{\"version\":1,\"name\":\"__proto__ constructor \\\" \\\\ \\/ <script>\",\"base\":\"spool\"}",
+      "expected": {
+        "version": 1,
+        "name": "__proto__ constructor \" \\ / <script>",
+        "base": "spool"
+      }
+    },
+    {
+      "id": "版本的等值小数写法",
+      "text": "{\"version\":1.000,\"name\":\"小数\",\"base\":\"spool\"}",
+      "expected": { "version": 1, "name": "小数", "base": "spool" }
+    },
+    {
+      "id": "版本的等值指数写法",
+      "text": "{\"version\":0.0100e+2,\"name\":\"指数\",\"base\":\"spool\"}",
+      "expected": { "version": 1, "name": "指数", "base": "spool" }
+    }
+  ],
+  "invalid": [
+    { "id": "空输入", "text": "" },
+    { "id": "只有空白", "text": " \n\t" },
+    { "id": "顶层 null", "text": "null" },
+    { "id": "顶层数组", "text": "[]" },
+    { "id": "顶层字符串", "text": "\"主题\"" },
+    { "id": "顶层数字", "text": "1" },
+    { "id": "顶层布尔值", "text": "true" },
+    { "id": "缺少全部必填字段", "text": "{}" },
+    { "id": "缺少版本", "text": "{\"name\":\"主题\",\"base\":\"spool\"}" },
+    { "id": "缺少名称", "text": "{\"version\":1,\"base\":\"spool\"}" },
+    { "id": "缺少基础", "text": "{\"version\":1,\"name\":\"主题\"}" },
+    {
+      "id": "未知顶层字段",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"url\":\"https://example.invalid/a\"}"
+    },
+    {
+      "id": "顶层原型字段",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"__proto__\":{}}"
+    },
+    {
+      "id": "顶层构造器字段",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"constructor\":{}}"
+    },
+    {
+      "id": "较新版本",
+      "text": "{\"version\":2,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "字符串版本",
+      "text": "{\"version\":\"1\",\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "布尔版本",
+      "text": "{\"version\":true,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "空版本",
+      "text": "{\"version\":null,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "浮点向下舍入不能冒充版本一",
+      "text": "{\"version\":1.000000000000000000001,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "浮点向上舍入不能冒充版本一",
+      "text": "{\"version\":0.999999999999999999999,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "巨大版本指数",
+      "text": "{\"version\":1e99999999999999999999,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "负版本",
+      "text": "{\"version\":-1,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "零版本",
+      "text": "{\"version\":0,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "自定义不能作为基础",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"custom\"}"
+    },
+    {
+      "id": "基础严格区分大小写",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"Spool\"}"
+    },
+    {
+      "id": "空基础",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":null}"
+    },
+    {
+      "id": "空名称",
+      "text": "{\"version\":1,\"name\":\"\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "名称仅 Unicode 空白",
+      "text": "{\"version\":1,\"name\":\"\\ufeff\\u00a0\\u3000\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "名称非字符串",
+      "text": "{\"version\":1,\"name\":7,\"base\":\"spool\"}"
+    },
+    {
+      "id": "名称首尾制表符不可 trim 掉",
+      "text": "{\"version\":1,\"name\":\"\\t主题\\t\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "名称换行",
+      "text": "{\"version\":1,\"name\":\"主\\n题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "名称空字符",
+      "text": "{\"version\":1,\"name\":\"主\\u0000题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "名称 DEL 控制字符",
+      "text": "{\"version\":1,\"name\":\"主\\u007f题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "名称 C1 控制字符",
+      "text": "{\"version\":1,\"name\":\"\\u0085主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "名称高代理项",
+      "text": "{\"version\":1,\"name\":\"\\ud800\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "名称低代理项",
+      "text": "{\"version\":1,\"name\":\"\\udfff\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "倒置代理项",
+      "text": "{\"version\":1,\"name\":\"\\udfff\\ud800\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "顶层键未配对代理项",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"\\ud800\":{}}"
+    },
+    {
+      "id": "变体键未配对代理项",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"\\udfff\":\"#123456\"}}"
+    },
+    {
+      "id": "颜色未配对代理项",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"dark\":{\"text\":\"\\ud800\"}}"
+    },
+    {
+      "id": "基础未配对代理项",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"\\udfff\"}"
+    },
+    {
+      "id": "重复版本",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"version\":1}"
+    },
+    {
+      "id": "重复名称且转义等值",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"na\\u006de\":\"另一个\"}"
+    },
+    {
+      "id": "重复基础且转义等值",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"ba\\u0073e\":\"paper\"}"
+    },
+    {
+      "id": "重复亮色变体",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{},\"li\\u0067ht\":{}}"
+    },
+    {
+      "id": "重复亮色角色且转义等值",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":\"#123456\",\"acce\\u006et\":\"#654321\"}}"
+    },
+    {
+      "id": "重复暗色角色且键全部转义",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"dark\":{\"text\":\"#123456\",\"\\u0074\\u0065\\u0078\\u0074\":\"#654321\"}}"
+    },
+    {
+      "id": "变体 null",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":null}"
+    },
+    {
+      "id": "变体数组",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"dark\":[]}"
+    },
+    {
+      "id": "变体字符串",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":\"#123456\"}"
+    },
+    {
+      "id": "变体未知角色",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"shadow\":\"#123456\"}}"
+    },
+    {
+      "id": "变体原型字段",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"dark\":{\"__proto__\":{}}}"
+    },
+    {
+      "id": "变体构造器字段",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"constructor\":\"#123456\"}}"
+    },
+    {
+      "id": "颜色数组",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":[\"#123456\"]}}"
+    },
+    {
+      "id": "颜色对象",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":{\"value\":\"#123456\"}}}"
+    },
+    {
+      "id": "颜色 null",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"dark\":{\"accent\":null}}"
+    },
+    {
+      "id": "颜色数字",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"dark\":{\"accent\":123456}}"
+    },
+    {
+      "id": "短 RGB",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":\"#abc\"}}"
+    },
+    {
+      "id": "短 RGBA",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":\"#abcd\"}}"
+    },
+    {
+      "id": "完整 alpha",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":\"#abcdefFF\"}}"
+    },
+    {
+      "id": "颜色 URL",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":\"url(https://example.invalid/a)\"}}"
+    },
+    {
+      "id": "CSS 函数",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":\"rgb(1 2 3)\"}}"
+    },
+    {
+      "id": "CSS 变量",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":\"var(--accent)\"}}"
+    },
+    {
+      "id": "颜色关键字",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":\"transparent\"}}"
+    },
+    {
+      "id": "颜色首空格",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"dark\":{\"accent\":\" #123456\"}}"
+    },
+    {
+      "id": "颜色尾换行不得被正则尾锚忽略",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"dark\":{\"accent\":\"#123456\\n\"}}"
+    },
+    {
+      "id": "颜色非 ASCII 十六进制",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"light\":{\"accent\":\"#１２３４５６\"}}"
+    },
+    {
+      "id": "JSON 注释",
+      "text": "{/*注释*/\"version\":1,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "JSON 尾逗号",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",}"
+    },
+    {
+      "id": "变体尾逗号",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\",\"dark\":{\"accent\":\"#123456\",}}"
+    },
+    { "id": "单引号", "text": "{'version':1,'name':'主题','base':'spool'}" },
+    {
+      "id": "无引号键",
+      "text": "{version:1,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "前置加号数字",
+      "text": "{\"version\":+1,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "前置零数字",
+      "text": "{\"version\":01,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "十六进制数字",
+      "text": "{\"version\":0x1,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "小数缺少数字",
+      "text": "{\"version\":1.,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "指数缺少数字",
+      "text": "{\"version\":1e,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "非有限数字",
+      "text": "{\"version\":NaN,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "文档 BOM",
+      "text": "﻿{\"version\":1,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "JSON 结构不接受 Unicode 空格",
+      "text": "{ \"version\":1,\"name\":\"主题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "原始字符串换行",
+      "text": "{\"version\":1,\"name\":\"主\n题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "非法反斜线转义",
+      "text": "{\"version\":1,\"name\":\"主\\x41题\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "不完整 Unicode 转义",
+      "text": "{\"version\":1,\"name\":\"\\u123\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "非十六进制 Unicode 转义",
+      "text": "{\"version\":1,\"name\":\"\\u12gg\",\"base\":\"spool\"}"
+    },
+    {
+      "id": "截断 JSON",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\""
+    },
+    {
+      "id": "文档后第二个值",
+      "text": "{\"version\":1,\"name\":\"主题\",\"base\":\"spool\"}{}"
+    },
+    {
+      "id": "赋值表达式不是 JSON",
+      "text": "theme = {\"version\":1,\"name\":\"主题\",\"base\":\"spool\"}"
+    }
+  ]
+}

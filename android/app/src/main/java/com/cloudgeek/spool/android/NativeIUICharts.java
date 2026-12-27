@@ -181,7 +181,7 @@ final class NativeIUICharts extends LinearLayout {
         plot.requestLayout(); plot.invalidate();
     }
     private void present(NativeAppearanceSnapshot next) {
-        WebPalette palette = new WebPalette(next.dark);
+        WebPalette palette = next.palette;
         setBackground(ui.shape(palette.surface, presentation.corner(14, next), next.moreContrast ? palette.text : palette.line));
         presentation.padding(this, 17, 17, next);
         presentation.text(title, "text.heading.sm", next); presentation.margin(title, 0, 6, next);
@@ -200,7 +200,7 @@ final class NativeIUICharts extends LinearLayout {
         plot.invalidate();
     }
     private void paintSelection(View button, NativeAppearanceSnapshot next) {
-        WebPalette palette = new WebPalette(next.dark);
+        WebPalette palette = next.palette;
         int selectedFill = 0x14000000 | palette.primary & 0xffffff;
         int focus = androidx.core.graphics.ColorUtils.blendARGB(palette.surface, palette.primary, .74f);
         button.setBackground(ui.shape(button.isSelected() ? selectedFill : 0, presentation.corner(6, next),
@@ -284,7 +284,7 @@ final class NativeIUICharts extends LinearLayout {
         @Override protected void onDraw(Canvas canvas) {
             if (!valid || data.isEmpty()) return;
             if (kind.equals("PieChart")) { drawPie(canvas); return; }
-            NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = new WebPalette(next.dark);
+            NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = next.palette;
             updateMetrics(next);
             float right = getWidth() - ui.dp(8);
             double hi = 0, lo = 0;
@@ -341,7 +341,7 @@ final class NativeIUICharts extends LinearLayout {
                     // 扇区交界留同宽的表面色间隔，不用数据色外框。
                     if (sweep < 360) {
                         double radians = Math.toRadians(angle);
-                        paint.setColor(new WebPalette(presentation.snapshot().dark).elevated); paint.setAlpha(255); paint.setStrokeWidth(ui.dp(2));
+                        paint.setColor(presentation.snapshot().palette.elevated); paint.setAlpha(255); paint.setStrokeWidth(ui.dp(2));
                         canvas.drawLine(circle.centerX(), circle.centerY(), circle.centerX() + (float) Math.cos(radians) * diameter / 2,
                                 circle.centerY() + (float) Math.sin(radians) * diameter / 2, paint);
                     }

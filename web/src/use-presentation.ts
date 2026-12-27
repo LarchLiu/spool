@@ -68,9 +68,7 @@ export function usePresentation(preferences: UIPreferences) {
     document.documentElement.lang = locale;
     notifyAppearanceTheme(theme);
     notifyTypographyEnvironment();
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "dark" ? "#1e1e1e" : "#f6f6f3");
+    // theme-color 由外观运行时按有效色板发布，不能在这里覆回经典亮暗值。
   }, [theme, locale]);
   return { locale, theme, t, typography, appearance };
 }

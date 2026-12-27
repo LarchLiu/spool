@@ -88,6 +88,7 @@ export function createDocumentAppearance(
       : "light";
   let snapshot: AppearanceSnapshot;
   let disposed = false;
+  let appliedPaletteRevision = -1;
   let fontGeneration = 0;
   const listeners = new Set<() => void>();
   function refresh() {
@@ -123,6 +124,21 @@ export function createDocumentAppearance(
       () => {
         const root = surface.document.documentElement;
         // 与字号在同一布局批次应用；纯配色、形状和动效不会增加度量版本。
+        // Desktop 门控之前的 resolver 更新不代表色板已写入 DOM。
+        if (appliedPaletteRevision !== next.paletteRevision) {
+          appliedPaletteRevision = next.paletteRevision;
+          for (const [name, value] of Object.entries(next.palette.colors))
+            root.style.setProperty(name, value);
+          root.style.colorScheme = next.theme;
+          root.dataset.appearanceThemeStyle = next.palette.base;
+          root.dataset.appearancePaletteFallback = String(
+            next.palette.fallback,
+          );
+          const themeColor = surface.document.querySelector?.(
+            'meta[name="theme-color"]',
+          );
+          themeColor?.setAttribute("content", next.palette.colors["--surface"]);
+        }
         root.dataset.appearanceDensity = next.preferences.layout.density;
         root.dataset.appearanceCorner = next.preferences.layout.corner_style;
         root.dataset.appearanceReadingFont =

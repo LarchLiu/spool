@@ -113,9 +113,22 @@ export const paletteBindings = freeze({
   "thumb": "--thumb"
 } as const);
 export const paletteRules = freeze({
+  "accentHoverMix": 0.12,
+  "accentSelectedMix": 0.1,
   "algorithmVersion": 1,
+  "backgroundAtmosphereMix": 0.02,
+  "backgroundControlActiveMix": 0.12,
+  "backgroundControlHoverMix": 0.08,
+  "backgroundElevatedMix": 0,
+  "backgroundHoverMix": 0.06,
+  "backgroundInputMix": 0.015,
+  "backgroundSelectedMix": 0.08,
+  "backgroundSidebarMix": 0.035,
+  "backgroundSoftMix": 0.04,
   "enhancedTextContrast": 7,
   "gamutSearchIterations": 20,
+  "headerAlphaDark": 0.9,
+  "headerAlphaLight": 0.85,
   "minimumControlContrast": 3,
   "minimumLargeTextContrast": 3,
   "minimumTextContrast": 4.5,

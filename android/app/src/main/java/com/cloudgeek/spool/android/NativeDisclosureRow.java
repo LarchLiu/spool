@@ -277,7 +277,7 @@ final class NativeDisclosureRow extends FrameLayout {
     private void updateBackground() {
         NativeAppearanceSnapshot next = NativeCodePresentation.snapshot(ui);
         float radius = (work || group ? 6 : 5) * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style"));
-        setBackground(disclosureEnabled ? ui.states(0, radius, 0, new WebPalette(next.dark).hover, 0) : null);
+        setBackground(disclosureEnabled ? ui.states(0, radius, 0, next.palette.hover, 0) : null);
     }
 
     private void updateCaret() {

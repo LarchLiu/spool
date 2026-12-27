@@ -141,9 +141,9 @@ public class NativeTabsTest {
                 animation.setCurrentPlayTime(80);
                 int middleLeft = markerLeft(tabs, ui), target = tabs.button("history").getLeft();
                 assertTrue("The marker moves between tabs", middleLeft > first && middleLeft < target);
-                if (dark) { assertNotEquals(color, tabs.button("history").getCurrentTextColor()); assertNotEquals(ui.thumb, tabs.button("history").getCurrentTextColor()); }
+                if (dark) { assertNotEquals(color, tabs.button("history").getCurrentTextColor()); assertNotEquals(tabs.ui.text, tabs.button("history").getCurrentTextColor()); }
                 Bitmap middle = image(tabs); animation.end(); assertAligned(tabs, ui, "history");
-                assertEquals(dark ? ui.thumb : ui.text, tabs.button("history").getCurrentTextColor());
+                assertEquals("Selection animates to the calibrated text role, not the scrollbar thumb", tabs.ui.text, tabs.button("history").getCurrentTextColor());
                 Bitmap end = image(tabs);
                 try { screenshot(start, middle, end, size.name().toLowerCase(java.util.Locale.ROOT) + "-" + (dark ? "dark" : "light")); }
                 finally { start.recycle(); middle.recycle(); end.recycle(); }
@@ -179,7 +179,7 @@ public class NativeTabsTest {
             NativeUi ui = new NativeUi(activity.get(), true, "en"); FrameLayout page = new FrameLayout(activity.get()); activity.get().setContentView(page);
             NativeTabs tabs = tabs(ui, page, NativeTabs.Size.COMPACT);
             tabs.button("history").performClick(); layout(page, 360); assertAligned(tabs, ui, "history");
-            assertNull(ReflectionHelpers.getField(tabs, "animation")); assertEquals(ui.thumb, tabs.button("history").getCurrentTextColor());
+            assertNull(ReflectionHelpers.getField(tabs, "animation")); assertEquals(tabs.ui.text, tabs.button("history").getCurrentTextColor());
         } finally { ReflectionHelpers.callStaticMethod(ValueAnimator.class, "setDurationScale", ReflectionHelpers.ClassParameter.from(float.class, previous)); }
     }
 

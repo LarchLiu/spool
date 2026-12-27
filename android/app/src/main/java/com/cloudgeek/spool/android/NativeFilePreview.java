@@ -81,7 +81,7 @@ final class NativeFilePreview extends LinearLayout {
         presentation = new NativeDocumentPresentation(ui, this, scroll);
         shellPresentation.text(name, "text.ui"); shellPresentation.text(externalFile, "text.meta"); shellPresentation.text(size, "text.meta");
         shellPresentation.padding(header, 6, 6); shellPresentation.padding(mode, 8, 8);
-        shellPresentation.paint(header, next -> header.setBackgroundColor(new WebPalette(next.dark).soft));
+        shellPresentation.paint(header, next -> header.setBackgroundColor(next.palette.soft));
     }
 
     void identity(String identity) {
@@ -280,7 +280,7 @@ final class NativeFilePreview extends LinearLayout {
         TextView text = NativeDomainPresentation.label(ui, value, "text.secondary", 12, ui.noticeText);
         text.setPadding(ui.dp(14), ui.dp(9), ui.dp(14), ui.dp(9)); NativeDomainPresentation.bindPadding(ui, text, 9, 9); text.setBackgroundColor(ui.noticeBg);
         NativeDomainPresentation.bindPadding(ui, text, 9, 9);
-        var owner = NativeDomainPresentation.find(ui); if (owner != null) owner.paint(text, next -> text.setBackgroundColor(new WebPalette(next.dark).noticeBg));
+        var owner = NativeDomainPresentation.find(ui); if (owner != null) owner.paint(text, next -> text.setBackgroundColor(next.palette.noticeBg));
         text.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE); return text;
     }
 }

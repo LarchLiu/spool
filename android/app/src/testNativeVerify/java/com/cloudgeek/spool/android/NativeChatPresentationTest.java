@@ -144,19 +144,23 @@ public class NativeChatPresentationTest {
             assertEquals(before.typographyRevision, color.typographyRevision); assertEquals(before.layoutRevision, color.layoutRevision);
             assertEquals(measurements, session.measurements); assertEquals(applications, session.applications);
             assertSame(bodyLayout, body(user(activity)).getLayout());
-            assertEquals(new WebPalette(true).text, body(user(activity)).getCurrentTextColor());
-            assertEquals(new WebPalette(true).muted, user(activity).footer.time.getCurrentTextColor());
-            assertEquals(new WebPalette(true).text, composer.input.getCurrentTextColor());
-            assertEquals(new WebPalette(true).muted, composer.input.getCurrentHintTextColor());
-            assertEquals(new WebPalette(true).onPrimary, composer.send.getImageTintList().getDefaultColor());
+            WebPalette colors = color.palette;
+            assertTrue(NativeThemePalette.audit(color.themePalette.colors, false).isEmpty());
+            assertEquals(colors.text, body(user(activity)).getCurrentTextColor());
+            assertEquals(colors.muted, user(activity).footer.time.getCurrentTextColor());
+            assertEquals(colors.text, composer.input.getCurrentTextColor());
+            assertEquals(colors.muted, composer.input.getCurrentHintTextColor());
+            assertEquals(colors.onPrimary, composer.send.getImageTintList().getDefaultColor());
             Bitmap bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
-            try { composer.send.draw(new Canvas(bitmap)); assertEquals(new WebPalette(true).primary, bitmap.getPixel(16, 4)); }
+            try { composer.send.draw(new Canvas(bitmap)); assertEquals(colors.primary, bitmap.getPixel(16, 4)); }
             finally { bitmap.recycle(); }
             activity.updateAppearance("accessibility", new JSONObject("{\"contrast\":\"more\",\"transparency\":\"reduce\"}")); frames(activity, 360);
-            assertEquals(new WebPalette(true).text, user(activity).footer.time.getCurrentTextColor());
-            assertEquals(new WebPalette(true).text, composer.input.getCurrentHintTextColor());
-            assertEquals(new WebPalette(true).text, ReflectionHelpers.<Integer>getField(composer.box, "border").intValue());
-            assertEquals(new WebPalette(true).elevated, ((android.graphics.drawable.ColorDrawable) activity.typographyView("header").getBackground()).getColor());
+            NativeAppearanceSnapshot enhanced = activity.appearanceSnapshot();
+            assertTrue(NativeThemePalette.audit(enhanced.themePalette.colors, true).isEmpty());
+            assertEquals(enhanced.palette.muted, user(activity).footer.time.getCurrentTextColor());
+            assertEquals(enhanced.palette.muted, composer.input.getCurrentHintTextColor());
+            assertEquals(enhanced.palette.borderStrong, ReflectionHelpers.<Integer>getField(composer.box, "border").intValue());
+            assertEquals(enhanced.palette.header, ((android.graphics.drawable.ColorDrawable) activity.typographyView("header").getBackground()).getColor());
             assertEquals(measurements, session.measurements); assertSame(bodyLayout, body(user(activity)).getLayout());
             int padding = composer.input.getPaddingTop(), horizontal = composer.getPaddingLeft(), bottom = composer.getPaddingBottom();
             activity.updateAppearance("layout", new JSONObject("{\"density\":\"comfortable\"}")); frames(activity, 360);
@@ -177,9 +181,9 @@ public class NativeChatPresentationTest {
             assertEquals(measurements, session.measurements);
             assertSame(text, composer.input.getText()); assertEquals(1, composer.input.getSelectionStart()); assertEquals(6, composer.input.getSelectionEnd());
             assertEquals(32, composer.send.getHeight());
-            // 未校验的主题库和自定义配色不能偷偷变成生产 P4 色板。
+            // 新提交的显式低对比覆盖被拒绝，当前已校准色板与度量仍保持不变。
             activity.updateAppearance("palette", new JSONObject("{\"theme_style\":\"custom\",\"custom_colors\":{\"base\":\"spool\",\"dark\":{\"text\":\"#397257\"}}}"));
-            frames(activity, 360); assertEquals(new WebPalette(true).text, body(user(activity)).getCurrentTextColor());
+            frames(activity, 360); assertEquals(enhanced.palette.text, body(user(activity)).getCurrentTextColor());
             assertEquals(measurements, session.measurements);
         }
     }

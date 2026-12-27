@@ -99,11 +99,10 @@ final class NativeWikiReader extends Dialog {
         // The reader's explicit document ui already has local hooks, never the host chat's hooks.
         disclosureUi = ui;
         presentation.paint(shell, next -> {
-            WebPalette palette = new WebPalette(next.dark); shell.setBackgroundColor(palette.surface);
+            WebPalette palette = next.palette; shell.setBackgroundColor(palette.surface);
             Window window = getWindow();
             if (window != null) {
-                window.setStatusBarColor(palette.surface); window.setNavigationBarColor(palette.surface);
-                window.getDecorView().setSystemUiVisibility(next.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                NativeWindow.palette(window, palette);
             }
         });
         navigationButton = headerButton("menu", 17, ui.t("Documents"), this::toggleNavigation);
@@ -138,12 +137,12 @@ final class NativeWikiReader extends Dialog {
         });
         shellPresentation.text(notice, "text.meta"); shellPresentation.padding(notice, 9, 9);
         presentation.paint(body, this::bodyGeometry);
-        presentation.paint(toolbar, next -> toolbar.setBackground(ui.shape(new WebPalette(next.dark).sidebar,
+        presentation.paint(toolbar, next -> toolbar.setBackground(ui.shape(next.palette.sidebar,
                 8 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), 0)));
-        presentation.paint(notice, next -> notice.setBackgroundColor(new WebPalette(next.dark).sidebar));
+        presentation.paint(notice, next -> notice.setBackgroundColor(next.palette.sidebar));
         viewport.addView(shell,new FrameLayout.LayoutParams(-1,-1));setContentView(viewport); setCanceledOnTouchOutside(false);
         Window window = getWindow();
-        if (window != null) { window.setBackgroundDrawableResource(android.R.color.transparent); window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false); window.setStatusBarColor(ui.surface); window.setNavigationBarColor(ui.surface); window.getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR); }
+        if (window != null) { window.setBackgroundDrawableResource(android.R.color.transparent); window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false); NativeWindow.palette(window, ui.currentPalette()); }
         setOnKeyListener((dialog, code, event) -> {
             if (code != KeyEvent.KEYCODE_ESCAPE) return false;
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) back();
@@ -425,7 +424,7 @@ final class NativeWikiReader extends Dialog {
             NativeUi.IconButton button = headerButton(icon, 14, ui.t(tab), () -> selectTab(tab));
             button.setSelected(mode.equals(tab)); button.setEnabled(!documents.isEmpty());
             presentation.paint(button, next -> {
-                WebPalette palette = new WebPalette(next.dark);
+                WebPalette palette = next.palette;
                 button.setBackground(ui.states(button.isSelected() ? palette.surface : 0, 6 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), 0, palette.controlActive, 0));
             });
             toolbar.addView(button);
@@ -482,7 +481,7 @@ final class NativeWikiReader extends Dialog {
         command.setTextIsSelectable(true);
         command.setPadding(ui.dp(24), ui.dp(10), ui.dp(24), ui.dp(10));
         shellPresentation.padding(command, 10, 10);
-        presentation.paint(command, next -> command.setBackground(ui.shape(new WebPalette(next.dark).sidebar,
+        presentation.paint(command, next -> command.setBackground(ui.shape(next.palette.sidebar,
                 7 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), NativeDomainPresentation.color(next, "border"))));
         addEmptyRow(command, 23);
         addEmptyRow(emptyText(ui.t("Use / → Wiki → Create Wiki in the project chat.")), 23);
@@ -495,7 +494,7 @@ final class NativeWikiReader extends Dialog {
             int inset = ui.dp(23); icon.setPadding(inset, inset, inset, inset);
         }
         presentation.paint(icon, next -> {
-            WebPalette palette = new WebPalette(next.dark); icon.setImageTintList(android.content.res.ColorStateList.valueOf(palette.primary));
+            WebPalette palette = next.palette; icon.setImageTintList(android.content.res.ColorStateList.valueOf(palette.primary));
             if (framed) icon.setBackground(ui.shape(palette.sidebar, 22 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), NativeDomainPresentation.color(next, "border")));
         });
         return icon;
@@ -551,7 +550,7 @@ final class NativeWikiReader extends Dialog {
     }
     private void documentList(LinearLayout parent) {
         LinearLayout searchRow = ui.row(); searchRow.setPadding(ui.dp(10), 0, ui.dp(4), 0); searchRow.setBackground(ui.shape(ui.surface, 7, ui.line)); parent.addView(searchRow, new LinearLayout.LayoutParams(-1, -2));
-        presentation.paint(searchRow, next -> searchRow.setBackground(ui.shape(new WebPalette(next.dark).surface,
+        presentation.paint(searchRow, next -> searchRow.setBackground(ui.shape(next.palette.surface,
                 7 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), NativeDomainPresentation.color(next, "border"))));
         searchRow.addView(ui.decorativeIcon("search", 14));
         EditText search = new EditText(ui.context); search.setSingleLine(true); search.setTextSize(NativeTypography.resolve("text.ui", presentation.snapshot().textSize).fontSizeSp); search.setBackground(null); search.setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(10)); search.setTextColor(ui.text); search.setHintTextColor(ui.muted); search.setHint(ui.t("Search documents")); search.setContentDescription(ui.t("Search documents")); search.setText(query); shellPresentation.target(search); shellPresentation.text(search, "text.ui"); shellPresentation.padding(search, 10, 10); searchRow.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
@@ -579,7 +578,7 @@ final class NativeWikiReader extends Dialog {
                         Button entry = ui.quietButton(d.optString("title"), () -> open(d.optString("path")));
                         entry.setGravity(Gravity.CENTER_VERTICAL | Gravity.START); ui.setButtonIcon(entry, "file-text", 14, false); entry.setSelected(selected); shellPresentation.target(entry); shellPresentation.selectedText(entry, "text.ui", false);
                         presentation.paint(entry, next -> {
-                            WebPalette palette = new WebPalette(next.dark);
+                            WebPalette palette = next.palette;
                             entry.setBackground(ui.states(entry.isSelected() ? palette.selected : 0, 7 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), 0, palette.controlActive, 0));
                         });
                         content.addView(entry, new LinearLayout.LayoutParams(-1,-2)); shellPresentation.padding(entry, 8, 8);
@@ -779,7 +778,7 @@ final class NativeWikiReader extends Dialog {
             body.addView(fields[i], new LinearLayout.LayoutParams(-1, -2));
             NativeSelect field = fields[i]; shellPresentation.text((TextView) field.getChildAt(0), "text.ui"); shellPresentation.padding(field, 9, 9);
             presentation.paint(field, next -> {
-                WebPalette palette = new WebPalette(next.dark);
+                WebPalette palette = next.palette;
                 field.setBackground(ui.states(palette.input, 9 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style")), NativeDomainPresentation.color(next, "border"), palette.input, palette.input));
             });
         }
@@ -807,7 +806,7 @@ final class NativeWikiReader extends Dialog {
                 // links and markup must not become commands or source actions.
                 TextView original=requestText(request.optString("text"),ui.text);
                 original.setPadding(ui.dp(10),0,ui.dp(10),0); presentation.paint(original, next -> {
-                    original.setBackgroundColor(new WebPalette(next.dark).sidebar);
+                    original.setBackgroundColor(next.palette.sidebar);
                     original.setPadding(ui.dp(10), shellPresentation.spacing(next, 10), ui.dp(10), shellPresentation.spacing(next, 10));
                 });
                 content.addView(original,new LinearLayout.LayoutParams(-1,-2));
@@ -893,7 +892,7 @@ final class NativeWikiReader extends Dialog {
                 button.getPaddingBottom() / getContext().getResources().getDisplayMetrics().density);
         presentation.textColor(button, primary ? "onPrimary" : "text");
         presentation.paint(button, next -> {
-            WebPalette palette = new WebPalette(next.dark);
+            WebPalette palette = next.palette;
             float corner = 8 * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style"));
             button.setBackground(ui.states(primary ? palette.primary : 0, corner, 0, primary ? palette.primaryHover : palette.controlActive, primary ? palette.primary : 0));
         }); return button;

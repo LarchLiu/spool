@@ -1,4 +1,5 @@
 import { appBasePath } from "./app-path";
+import { validateThemePalette } from "./theme-palette";
 
 export const appearanceGroups = [
   "palette",
@@ -401,6 +402,25 @@ export function createAppearancePreferences(channel: AppearanceChannel) {
       snapshot.status !== "failed"
     )
       return queue;
+    if (
+      group === "palette" &&
+      clean !== null &&
+      (next.palette.theme_style === "custom" || clean.custom_colors != null)
+    ) {
+      // 旧数据读取可临时回退；用户主动提交则必须同时验证两变体，不能把回退冒充保存成功。
+      const palette =
+        clean.custom_colors != null
+          ? { ...next.palette, theme_style: "custom" as const }
+          : next.palette;
+      const variants = validateThemePalette(palette, {
+        moreContrast: next.accessibility.contrast === "more",
+        reduceTransparency: next.accessibility.transparency === "reduce",
+      });
+      if (variants.some((variant) => variant.fallback))
+        return Promise.reject(
+          new Error("配色未通过亮暗变体可读性检查，请调整冲突颜色后再应用。"),
+        );
+    }
     const id = ++requests;
     pending = true;
     const operation = queue.then(async () => {

@@ -17,7 +17,7 @@ final class NativeCommandNotice extends NativeSurface {
     NativeCommandNotice(NativeUi ui, String value, Runnable dismiss) {
         super(ui, ui.elevated, ui.line, 10, 0, 0, 0);
         chrome = new NativeDomainPresentation(ui, this);
-        chrome.paint(this, next -> { WebPalette palette = new WebPalette(next.dark); updateAppearance(palette.elevated, NativeDomainPresentation.color(next, "border"), chrome.corner(next, 10), palette.shadow); });
+        chrome.paint(this, next -> { WebPalette palette = next.palette; updateAppearance(palette.elevated, NativeDomainPresentation.color(next, "border"), chrome.corner(next, 10), palette.shadow); });
         setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1)); chrome.padding(this, 1, 1);
         ScrollView scroll = new ScrollView(ui.context);
         scroll.setVerticalScrollBarEnabled(false);

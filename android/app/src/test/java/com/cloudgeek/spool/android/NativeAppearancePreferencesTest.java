@@ -108,7 +108,7 @@ public class NativeAppearancePreferencesTest {
         assertEquals(NativeAppearancePreferences.Update.INVALID, prefs.update("reading", json("{\"reading_width\":null}")));
     }
     @Test public void directColorsAllowExplicitlyClearedThemeIDsButRejectNonNullSelections() throws Exception {
-        for (String colors : List.of("null", "{\"base\":\"paper\",\"light\":{\"text\":\"#aabbcc\"}}")) {
+        for (String colors : List.of("null", "{\"base\":\"paper\",\"light\":{\"text\":\"#223344\"}}")) {
             Storage storage = new Storage(); NativeAppearancePreferences prefs = new NativeAppearancePreferences(storage);
             prefs.update("palette", json("{\"theme_style\":\"custom\",\"active_theme_id\":\"selected\"}"));
             JSONObject patch = json("{\"custom_colors\":" + colors + ",\"active_theme_id\":null}");

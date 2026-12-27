@@ -50,7 +50,7 @@ class NativeFloatingWindow extends FrameLayout {
         sheet.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
         sheet.setClickable(true); addView(sheet);
         presentation.paint(sheet, next -> {
-            WebPalette palette = new WebPalette(next.dark);
+            WebPalette palette = next.palette;
             ((NativeSurface) sheet).updateAppearance(palette.elevated, NativeDomainPresentation.color(next, "border"), presentation.corner(next, 18), palette.shadow);
         });
         for (int i = 0; i < names.length; i++) { View edge = new View(ui.context) { @Override public boolean performClick() { super.performClick(); return true; } }; addView(edge); edges[i] = edge; gesture(edge, names[i]); }

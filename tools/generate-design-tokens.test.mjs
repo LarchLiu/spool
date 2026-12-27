@@ -8,6 +8,7 @@ import {
   generateDesignTokens,
   paletteHex,
   readPaletteModel,
+  readThemeModel,
   renderDesignTokens,
   validateDesignTokens,
 } from "./generate-design-tokens.mjs";
@@ -19,6 +20,23 @@ const source = JSON.parse(
 );
 const options = { root };
 const fresh = () => structuredClone(source);
+const themeIds = ["paper", "mist", "forest", "graphite"];
+const themeSource = Object.fromEntries(await Promise.all(themeIds.map(async (id) => [
+  id, JSON.parse(await fs.readFile(path.join(root, `ui/themes/${id}.json`), "utf8")),
+])));
+async function sourceFixture(t, { themes = true } = {}) {
+  const scratch = await createScratch("design-tokens-test");
+  t.after(() => fs.rm(scratch, { recursive: true, force: true }));
+  for (const file of [
+    "ui/design-tokens.json",
+    "ui/design-tokens.schema.json",
+    ...(themes ? themeIds.map((id) => `ui/themes/${id}.json`) : []),
+  ]) {
+    await fs.mkdir(path.dirname(path.join(scratch, file)), { recursive: true });
+    await fs.copyFile(path.join(root, file), path.join(scratch, file));
+  }
+  return scratch;
+}
 
 async function runtime(tokens, file = "typography") {
   const code = renderDesignTokens(tokens, options).get(
@@ -77,10 +95,17 @@ const legacyRootRules = {
   dark: { "color-scheme": "dark" },
   systemDark: { "color-scheme": "dark", background: "#242423", color: "#d0d0ce" },
 };
+const derivedRuleFixture = {
+  backgroundSidebarMix: 0.035, backgroundElevatedMix: 0, backgroundInputMix: 0.015,
+  backgroundSoftMix: 0.04, backgroundHoverMix: 0.06, backgroundControlHoverMix: 0.08,
+  backgroundControlActiveMix: 0.12, backgroundSelectedMix: 0.08, backgroundAtmosphereMix: 0.02,
+  accentSelectedMix: 0.10, accentHoverMix: 0.12, headerAlphaLight: 0.85, headerAlphaDark: 0.90,
+};
 const ruleFixture = {
   algorithmVersion: 1, minimumTextContrast: 4.5, minimumLargeTextContrast: 3,
   minimumControlContrast: 3, enhancedTextContrast: 7, neutralChromaEpsilon: 1e-7,
   gamutSearchIterations: 20,
+  ...derivedRuleFixture,
 };
 const javaDirectory = "android/app/src/main/java/com/cloudgeek/spool/android/";
 function javaAssignments(code) {
@@ -233,7 +258,12 @@ test("P4 颜色表达式、引用、兼容字段及算法常量严格校验", ()
     [(tokens) => { tokens.palette.themes = {}; }, /未知属性/],
   ];
   for (const key of Object.keys(ruleFixture)) {
-    cases.push([(tokens) => { tokens.palette.rules[key] *= 2; }, /palette.rules/]);
+    if (Object.hasOwn(derivedRuleFixture, key)) {
+      for (const value of [-0.01, 1.01, NaN, Infinity, "0.5", null])
+        cases.push([(tokens) => { tokens.palette.rules[key] = value; }, /palette.rules/]);
+    } else {
+      cases.push([(tokens) => { tokens.palette.rules[key] *= 2; }, /palette.rules/]);
+    }
     cases.push([(tokens) => { delete tokens.palette.rules[key]; }, /缺少必填值/]);
   }
   cases.push([(tokens) => { tokens.palette.rules.custom = 1; }, /未知属性/]);
@@ -242,6 +272,132 @@ test("P4 颜色表达式、引用、兼容字段及算法常量严格校验", ()
     change(tokens);
     assert.throws(() => renderDesignTokens(tokens, options), pattern);
   }
+});
+
+test("P4 共享派生系数允许有限的闭区间端点，不锁死为默认值", () => {
+  for (const key of Object.keys(derivedRuleFixture)) {
+    for (const value of [0, 0.5, 1]) {
+      const tokens = fresh();
+      tokens.palette.rules[key] = value;
+      assert.equal(validateDesignTokens(tokens, options).palette.rules[key], value);
+    }
+  }
+});
+
+test("P4 五套主题为冻结的经典差异，背景与强调色完整且语义状态色继承", async () => {
+  const { builtInThemes } = await runtime(source, "themes");
+  assert.deepEqual(builtInThemes, readThemeModel({ root }));
+  assert.deepEqual(Object.keys(builtInThemes), ["spool", ...themeIds]);
+  assert.deepEqual(builtInThemes.spool, { light: {}, dark: {} });
+  assert.ok(Object.isFrozen(builtInThemes));
+  const backgrounds = [
+    "--surface", "--sidebar", "--elevated", "--input", "--soft", "--hover",
+    "--control-hover", "--control-active", "--selected", "--header", "--atmosphere",
+    "--color-primary", "--color-primary-hover",
+  ];
+  const semantic = [
+    "--error-bg", "--error-border", "--error-text", "--notice-bg", "--notice-text",
+    "--notification-completed", "--notification-failed", "--notification-approval",
+  ];
+  for (const [id, theme] of Object.entries(builtInThemes)) {
+    assert.ok(Object.isFrozen(theme));
+    for (const mode of ["light", "dark"]) {
+      assert.ok(Object.isFrozen(theme[mode]));
+      assert.throws(() => { theme[mode]["--surface"] = "#123456"; }, TypeError);
+      if (id === "spool") continue;
+      assert.deepEqual(theme[mode], themeSource[id][mode]);
+      assert.ok(Object.keys(theme[mode]).length < Object.keys(legacyLight).length);
+      for (const name of backgrounds) assert.ok(Object.hasOwn(theme[mode], name), `${id}.${mode}.${name}`);
+      for (const value of Object.values(theme[mode])) assert.match(value, /^#[a-fA-F0-9]{6}$/);
+      for (const name of semantic) assert.equal(Object.hasOwn(theme[mode], name), false);
+    }
+  }
+  assert.equal(await fs.stat(path.join(root, "ui/themes/spool.json")).then(() => true, () => false), false);
+});
+
+test("P4 forest 暗色十类文字背景为增强 7:1 保留可达空间与交互层次", () => {
+  const backgrounds = [
+    "--surface", "--sidebar", "--elevated", "--input", "--soft", "--hover",
+    "--control-hover", "--control-active", "--selected", "--atmosphere",
+  ];
+  // 独立使用 WCAG sRGB 相对亮度公式，不调用运行时 solver 或颜色转换实现。
+  const luminance = (hex) => [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+    const channel = parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16) / 255;
+    return sum + weight * (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const dark = themeSource.forest.dark;
+  for (const name of backgrounds) {
+    const whiteContrast = 1.05 / (luminance(dark[name]) + 0.05);
+    assert.ok(whiteContrast >= 7, `${name} ${dark[name]} 白字对比度 ${whiteContrast}`);
+  }
+  assert.ok(luminance(dark["--control-active"]) > luminance(dark["--control-hover"]));
+  assert.ok(luminance(dark["--control-active"]) > luminance(dark["--selected"]));
+});
+
+test("P4 NativeThemeData 与 Web 的经典、主题差异和字段绑定逐项一致", async () => {
+  const outputs = renderDesignTokens(source, options);
+  const java = outputs.get(javaDirectory + "NativeThemeData.java");
+  const maps = Object.fromEntries([...java.matchAll(/private static final Map<String, String> (\w+) = map\(\n([\s\S]*?)\n    \);/g)]
+    .map(([, name, body]) => {
+      const entries = JSON.parse(`[${body}]`);
+      return [name, Object.fromEntries(Array.from({ length: entries.length / 2 }, (_, index) => entries.slice(index * 2, index * 2 + 2)))];
+    }));
+  const expected = {
+    CLASSIC_LIGHT: legacyLight,
+    CLASSIC_DARK: { ...legacyLight, ...legacyDarkOverrides },
+    BINDINGS: legacyBindings,
+  };
+  for (const id of themeIds)
+    for (const mode of ["light", "dark"])
+      expected[`${id.toUpperCase()}_${mode.toUpperCase()}`] = themeSource[id][mode];
+  assert.deepEqual(maps, expected);
+});
+
+test("P4 主题拒绝未知字段或角色、缺失变体、不透明长 hex 之外的值及全板复制", async (t) => {
+  const scratch = await sourceFixture(t);
+  const file = path.join(scratch, "ui/themes/paper.json");
+  const cases = [
+    [(theme) => { theme.version = 2; }, /version/],
+    [(theme) => { theme.label = "Paper"; }, /未知属性/],
+    [(theme) => { theme.id = "unknown"; }, /未知枚举/],
+    [(theme) => { theme.id = "spool"; }, /未知枚举/],
+    [(theme) => { theme.id = "mist"; }, /文件名一致/],
+    [(theme) => { delete theme.light; }, /缺少必填值/],
+    [(theme) => { delete theme.dark; }, /缺少必填值/],
+    [(theme) => { theme.dark = null; }, /必须为对象/],
+    [(theme) => { theme.light = []; }, /必须为对象/],
+    [(theme) => { theme.light["--unknown-role"] = "#123456"; }, /未知颜色变量/],
+    [(theme) => { theme.light.surface = "#123456"; }, /未知属性/],
+    [(theme) => { theme.light["--color-on-primary"] = "#FFFFFF"; }, /经典基线相同/],
+    [(theme) => { theme.dark["--color-on-primary"] = "#ffffff"; }, /经典基线相同/],
+    [(theme) => { theme.light = Object.fromEntries(Object.keys(legacyLight).map((name) => [name, "#123456"])); }, /全板复制/],
+  ];
+  for (const value of ["#abc", "#abcd", "#123456ff", "#12345G", "red", "var(--surface)",
+    "color-mix(in srgb, var(--color-primary) 50%, var(--surface))", "#123456;", "#123456\n", 123, null, {}])
+    cases.push([(theme) => { theme.light["--surface"] = value; }, /格式不符合|必须为字符串/]);
+  for (const [change, pattern] of cases) {
+    const theme = structuredClone(themeSource.paper);
+    change(theme);
+    await fs.writeFile(file, JSON.stringify(theme));
+    assert.throws(() => readThemeModel({ root: scratch }), pattern);
+    assert.throws(() => generateDesignTokens({ root: scratch }), pattern);
+  }
+  await fs.writeFile(file, JSON.stringify(themeSource.paper));
+  const duplicate = { ...themeSource.mist, id: "paper" };
+  await fs.writeFile(path.join(scratch, "ui/themes/mist.json"), JSON.stringify(duplicate));
+  assert.throws(() => readThemeModel({ root: scratch }), /重复主题 id/);
+});
+
+test("P4 主题只读取明确四条路径；经典模型不依赖主题夹具", async (t) => {
+  const scratch = await sourceFixture(t, { themes: false });
+  assert.deepEqual(readPaletteModel({ root: scratch }), readPaletteModel({ root }));
+  assert.throws(() => readThemeModel({ root: scratch }), /paper\.json/);
+  await fs.mkdir(path.join(scratch, "ui/themes"));
+  for (const id of themeIds)
+    await fs.writeFile(path.join(scratch, `ui/themes/${id}.json`), JSON.stringify(themeSource[id]));
+  await fs.writeFile(path.join(scratch, "ui/themes/unrelated.json"), "不是 JSON");
+  assert.deepEqual(readThemeModel({ root: scratch }), readThemeModel({ root }));
+  assert.deepEqual(renderDesignTokens(source, { root: scratch }), renderDesignTokens(source, options));
 });
 
 test("P4 var 继承、短透明 hex 和颜色变更同源生成，不污染排版产物", async () => {
@@ -261,7 +417,7 @@ test("P4 var 继承、短透明 hex 和颜色变更同源生成，不污染排�
 });
 
 test("设计定义和提交的生成物没有漂移", () => {
-  assert.equal(generateDesignTokens({ root, check: true }).length, 7);
+  assert.equal(generateDesignTokens({ root, check: true }).length, 9);
 });
 
 test("schema 与语义校验拒绝缺失、非法值、未知引用及字阶倒置", () => {
@@ -673,7 +829,7 @@ test("有效角色别名解析到同一基础引用，新增角色不另建字�
   assert.equal(note.lineHeight, 1.5);
 });
 
-test("生成稳定可复现，不依赖 JSON 对象的插入顺序", () => {
+test("生成稳定可复现，不依赖 token 或主题 JSON 对象的插入顺序", async (t) => {
   function reverse(value) {
     if (!value || typeof value !== "object") return value;
     if (Array.isArray(value)) return value.map(reverse);
@@ -683,22 +839,19 @@ test("生成稳定可复现，不依赖 JSON 对象的插入顺序", () => {
         .map(([key, item]) => [key, reverse(item)]),
     );
   }
+  const scratch = await sourceFixture(t);
+  for (const id of themeIds)
+    await fs.writeFile(path.join(scratch, `ui/themes/${id}.json`), JSON.stringify(reverse(themeSource[id])));
   assert.deepEqual(
     renderDesignTokens(source, options),
-    renderDesignTokens(reverse(source), options),
+    renderDesignTokens(reverse(source), { root: scratch }),
   );
+  generateDesignTokens({ root: scratch });
+  assert.equal(generateDesignTokens({ root: scratch, check: true }).length, 9);
 });
 
 test("--check 只比较；缺失和损坏文件不会被创建或改写", async (t) => {
-  const scratch = await createScratch("design-tokens-test");
-  t.after(() => fs.rm(scratch, { recursive: true, force: true }));
-  for (const file of [
-    "ui/design-tokens.json",
-    "ui/design-tokens.schema.json",
-  ]) {
-    await fs.mkdir(path.dirname(path.join(scratch, file)), { recursive: true });
-    await fs.copyFile(path.join(root, file), path.join(scratch, file));
-  }
+  const scratch = await sourceFixture(t);
   assert.throws(
     () => generateDesignTokens({ root: scratch, check: true }),
     /生成产物漂移/,
@@ -711,7 +864,7 @@ test("--check 只比较；缺失和损坏文件不会被创建或改写", async 
     false,
   );
   const files = generateDesignTokens({ root: scratch });
-  assert.equal(generateDesignTokens({ root: scratch, check: true }).length, 7);
+  assert.equal(generateDesignTokens({ root: scratch, check: true }).length, 9);
   const damaged = path.join(scratch, files[0]);
   await fs.writeFile(damaged, "合成损坏产物\n");
   assert.throws(

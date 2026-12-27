@@ -159,6 +159,8 @@ body:has(.tp-preview) {
   font-size: 0.75rem;
 }
 .tp-scenes {
+  /* 草稿和历史基线有局部色板，普通继承文字也必须在此重新解析。 */
+  color: var(--text);
   width: 100%;
   margin: 0 auto;
   min-width: 0;

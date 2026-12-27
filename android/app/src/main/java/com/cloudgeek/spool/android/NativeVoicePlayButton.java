@@ -23,7 +23,7 @@ final class NativeVoicePlayButton extends FrameLayout {
         addView(glyph, new LayoutParams(ui.dp(15), ui.dp(15), Gravity.CENTER));
         NativeDomainPresentation owner = NativeDomainPresentation.find(ui);
         if (owner != null) owner.paint(this, next -> {
-            WebPalette palette = new WebPalette(next.dark);
+            WebPalette palette = next.palette;
             setBackground(ui.shape(palette.text, owner.corner(next, 16), 0));
             glyph.setImageDrawable(NativeIcons.drawable(ui.context, playing ? "voice-pause" : "voice-play", palette.surface, ui.dp(15)));
             setContentDescription(ui.t(playing ? "Pause voice message" : "Play voice message"));
@@ -33,7 +33,7 @@ final class NativeVoicePlayButton extends FrameLayout {
 
     void playing(boolean playing) {
         this.playing = playing;
-        glyph.setImageDrawable(NativeIcons.drawable(ui.context, playing ? "voice-pause" : "voice-play", NativeDomainPresentation.find(ui) == null ? ui.surface : new WebPalette(NativeDomainPresentation.find(ui).snapshot().dark).surface, ui.dp(15)));
+        glyph.setImageDrawable(NativeIcons.drawable(ui.context, playing ? "voice-pause" : "voice-play", NativeDomainPresentation.find(ui) == null ? ui.surface : NativeDomainPresentation.find(ui).snapshot().palette.surface, ui.dp(15)));
         glyph.setTranslationX(playing ? 0 : ui.dp(1));
         setContentDescription(ui.t(playing ? "Pause voice message" : "Play voice message"));
     }

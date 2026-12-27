@@ -15,7 +15,7 @@ final class NativeMeetingPulse extends View {
     NativeMeetingPulse(NativeUi ui) {
         super(ui.context); this.ui = ui; ink = ui.notificationFailed;
         new NativeNavigationPresentation(ui).paint(this, next -> {
-            ink = new WebPalette(next.dark).notificationFailed; reduceMotion = next.reduceMotion; invalidate();
+            ink = next.palette.notificationFailed; reduceMotion = next.reduceMotion; invalidate();
         });
         setFocusable(true); setVisibility(GONE);
         setAccessibilityDelegate(new AccessibilityDelegate() {

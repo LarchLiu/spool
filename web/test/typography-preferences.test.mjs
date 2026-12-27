@@ -82,6 +82,23 @@ test("读取损坏或未来模式只回退字号，非法写入保留值，重�
   assert.equal(store.getSnapshot().textSize, "normal");
 });
 
+test("相同显示值的重置先重读存储，不等待跨页事件送达", async (t) => {
+  let value = { text_size: "normal" };
+  const writes = [];
+  const store = createTypographyPreferences({
+    read: () => value,
+    write: (mode) => { writes.push(mode); value = { text_size: mode }; },
+    subscribe: () => () => {},
+  });
+  t.after(store.destroy);
+  value = { text_size: "large" };
+  assert.equal(store.getSnapshot().textSize, "normal");
+  await store.reset();
+  assert.deepEqual(writes, ["normal"]);
+  assert.equal(value.text_size, "normal");
+  assert.equal(store.getSnapshot().textSize, "normal");
+});
+
 test("同页立即通知，外部更新只读不回写，取消订阅和销毁停止通知", async (t) => {
   const { store, writes, external } = fixture(t);
   const modes = [];

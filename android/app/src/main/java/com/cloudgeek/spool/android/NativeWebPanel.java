@@ -76,7 +76,7 @@ final class NativeWebPanel extends LinearLayout {
         externalButton.setVisibility(GONE);
         form.addView(externalButton, new LayoutParams(ui.dp(32), ui.dp(32)));
         presentation.padding(form, 10, 10); presentation.padding(error, 0, 8);
-        presentation.paint(header, next -> header.setBackgroundColor(new WebPalette(next.dark).sidebar));
+        presentation.paint(header, next -> header.setBackgroundColor(next.palette.sidebar));
         addView(form);
         error.setPadding(ui.dp(12), 0, ui.dp(12), ui.dp(8)); NativeDomainPresentation.bindPadding(ui, error, 0, 8); error.setVisibility(GONE); error.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE); addView(error);
         page = new FrameLayout(ui.context); page.setContentDescription(ui.t("Web page")); addView(page, new LayoutParams(-1, 0, 1));

@@ -96,6 +96,8 @@ export function createTypographyPreferences(channel: TypographyChannel) {
     if (disposed) return Promise.reject(new Error("排版偏好入口已关闭。"));
     if (!channel.write)
       return Promise.reject(new Error("此窗口只能读取宿主文字大小。"));
+    // 显式选择必须基于最新存储，不能让尚未送达的跨页事件吞掉重置。
+    if (!pending) refresh();
     if (value === snapshot.textSize && snapshot.status !== "failed")
       return pending ? latestOperation : queue;
     const id = ++request;

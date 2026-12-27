@@ -195,7 +195,7 @@ final class NativePopover {
         NativeDomainPresentation iconOwner = NativeDomainPresentation.find(ui);
         boolean danger = color != 0 && color == ui.error;
         if (iconOwner != null) iconOwner.paint(symbol, next -> symbol.setImageTintList(android.content.res.ColorStateList.valueOf(
-                danger ? NativeDomainPresentation.color(next, "error") : new WebPalette(next.dark).text)));
+                danger ? NativeDomainPresentation.color(next, "error") : next.palette.text)));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ui.dp(iconSize), ui.dp(iconSize));
         params.setMarginEnd(ui.dp(iconGap));
         row.addView(symbol, 0, params);
@@ -221,7 +221,7 @@ final class NativePopover {
         if (domain != null) {
             domain.text(label, "text.ui"); domain.padding(row, 8, 8);
             domain.paint(row, next -> {
-                int hover = new WebPalette(next.dark).controlHover;
+                int hover = next.palette.controlHover;
                 row.setBackground(ui.states(selected ? hover : 0x00000000, domain.corner(next, 6), 0, hover, 0x00000000,
                         selected ? hover : (hover & 0x00ffffff) | 0x80000000));
             });
@@ -238,7 +238,7 @@ final class NativePopover {
         if (selected) {
             android.widget.ImageView check = ui.decorativeIcon("check", 14);
             check.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
-            if (domain != null) domain.paint(check, next -> check.setImageTintList(android.content.res.ColorStateList.valueOf(new WebPalette(next.dark).text)));
+            if (domain != null) domain.paint(check, next -> check.setImageTintList(android.content.res.ColorStateList.valueOf(next.palette.text)));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14));
             params.setMarginStart(ui.dp(8));
             row.addView(check, params);

@@ -30,7 +30,7 @@ final class NativeServerTabs extends NativeTabs {
     NativeServerTabs(NativeUi parent, ServerProfiles profiles, Map<String, String> states, Consumer<String> choose, boolean includeDisabled, Runnable create, List<NativeFederation.Tab> trusted) {
         super(parent, parent.t("Servers")); NativeUi ui = super.ui; this.ui = ui; this.profiles = profiles; this.trusted = trusted;
         var domain = NativeDomainPresentation.find(ui);
-        domain.paint(this, next -> { setBackgroundColor(new WebPalette(next.dark).sidebar); refreshStatusInk(); });
+        domain.paint(this, next -> { setBackgroundColor(next.palette.sidebar); refreshStatusInk(); });
         setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
         // Desktop's 3px track padding plus its 1px border stay outside the scroll viewport.
         track.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));

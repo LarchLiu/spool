@@ -113,7 +113,7 @@ final class NativeReasoningSlider extends SeekBar {
     }
 
     @Override protected synchronized void onDraw(Canvas canvas) {
-        WebPalette palette = new WebPalette(chrome.snapshot().dark);
+        WebPalette palette = chrome.snapshot().palette;
         float y = getHeight() / 2f, height = ui.dp(22), radius = ui.dp(15);
         float fraction = getMax() == 0 ? 1 : (float) getProgress() / getMax();
         paint.setColor(palette.track);

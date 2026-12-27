@@ -110,7 +110,7 @@ final class NativeLogin extends FrameLayout {
         addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         presentation.padding(story, 25, 25); presentation.padding(panel, 35, 50);
         presentation.padding(submit, 13, 13); presentation.padding(error, 11, 11);
-        presentation.paint(this, next -> setBackgroundColor(new WebPalette(next.dark).surface));
+        presentation.paint(this, next -> setBackgroundColor(next.palette.surface));
         presentation.paint(error, next -> error.setBackground(ui.shape(ui.errorBg, presentation.corner(next, 10), ui.errorBorder)));
         preferences = ui.icon("settings", 20, ui.t("Settings"), settings);
         FrameLayout.LayoutParams top = new FrameLayout.LayoutParams(ui.dp(32), ui.dp(32), Gravity.TOP | Gravity.END);

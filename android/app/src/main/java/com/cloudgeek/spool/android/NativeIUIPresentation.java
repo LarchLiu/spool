@@ -112,9 +112,7 @@ final class NativeIUIPresentation implements AutoCloseable {
         paint.setColor(color(style.colorName, next));
     }
     int color(String name, NativeAppearanceSnapshot next) {
-        WebPalette palette = new WebPalette(next.dark);
-        // 沿用原 renderer 审定的 IUI 次要墨色，不在 P3 换成尚待 P4 校准的普通 muted。
-        return name.equals("muted") && !next.moreContrast ? next.dark ? 0xffa6aaa2 : 0xff62665e : palette.text;
+        return NativeDomainPresentation.color(next, name);
     }
     int spacing(float normal, NativeAppearanceSnapshot next) {
         return ui.dp(normal * NativeTypography.densitySpacing(next.preferences.value("layout", "density")));

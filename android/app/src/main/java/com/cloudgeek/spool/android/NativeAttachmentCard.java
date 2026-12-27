@@ -33,7 +33,7 @@ final class NativeAttachmentCard extends FrameLayout {
         NativeUi ui = chrome.ui;
         this.ui = ui;
         setBackground(ui.shape(ui.soft, 9, ui.borderStrong));
-        chrome.paint(this, next -> setBackground(ui.shape(new WebPalette(next.dark).soft, chrome.corner(next, 9), NativeDomainPresentation.color(next, "border"))));
+        chrome.paint(this, next -> setBackground(ui.shape(next.palette.soft, chrome.corner(next, 9), NativeDomainPresentation.color(next, "border"))));
         setClipToOutline(true);
         setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1)); NativeDomainPresentation.find(ui).padding(this, 1, 1);
         bind(name, mediaType, excerpt, preview);
@@ -44,7 +44,7 @@ final class NativeAttachmentCard extends FrameLayout {
             remove = ui.icon("close", 12, ui.t("Remove {name}", "name", name), removeFile);
             remove.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3)); NativeDomainPresentation.find(ui).padding(remove, 3, 3);
             remove.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
-            remove.setBackground(ui.states(ui.elevated, 99, ui.borderStrong, ui.hover, ui.elevated)); NativeDomainPresentation.find(ui).paint(remove, next -> remove.setBackground(ui.states(new WebPalette(next.dark).elevated, NativeDomainPresentation.find(ui).corner(next, 99), new WebPalette(next.dark).borderStrong, new WebPalette(next.dark).hover, new WebPalette(next.dark).elevated)));
+            remove.setBackground(ui.states(ui.elevated, 99, ui.borderStrong, ui.hover, ui.elevated)); NativeDomainPresentation.find(ui).paint(remove, next -> remove.setBackground(ui.states(next.palette.elevated, NativeDomainPresentation.find(ui).corner(next, 99), next.palette.borderStrong, next.palette.hover, next.palette.elevated)));
             remove.setElevation(ui.dp(2));
             LayoutParams close = new LayoutParams(ui.dp(20), ui.dp(20), Gravity.TOP | Gravity.END);
             close.topMargin = ui.dp(4);

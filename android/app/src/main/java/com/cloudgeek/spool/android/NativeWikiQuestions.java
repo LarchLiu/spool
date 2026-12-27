@@ -396,7 +396,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         }
         if (count == 0) rows.use("empty", "", () -> {
             LinearLayout panel = ui.column(); panel.setGravity(Gravity.CENTER); panel.setMinimumHeight(ui.dp(160));
-            ImageView icon=ui.decorativeIcon("book_open",25);presentation.paint(icon,next->icon.setImageTintList(android.content.res.ColorStateList.valueOf(new WebPalette(next.dark).primary)));panel.addView(icon);panel.addView(presentation.gap(10));
+            ImageView icon=ui.decorativeIcon("book_open",25);presentation.paint(icon,next->icon.setImageTintList(android.content.res.ColorStateList.valueOf(next.palette.primary)));panel.addView(icon);panel.addView(presentation.gap(10));
             TextView empty = presentation.heading(ui.t("What would you like to know?"));empty.setGravity(Gravity.CENTER);panel.addView(empty);panel.addView(presentation.gap(10));
             TextView hint=presentation.secondary(ui.t("Ask about features, business flows, or source evidence."));hint.setMaxWidth(ui.dp(280));hint.setGravity(Gravity.CENTER);panel.addView(hint,new LinearLayout.LayoutParams(-2,-2));
             return panel;

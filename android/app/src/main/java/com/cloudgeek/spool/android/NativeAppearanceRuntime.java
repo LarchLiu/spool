@@ -39,7 +39,8 @@ final class NativeAppearanceRuntime {
         if (p) paletteRevision++;
         paletteKey = palette; shapeKey = shape; motionKey = animation; statusKey = status;
         NativeAppearanceSnapshot next = new NativeAppearanceSnapshot(theme, text.textSize, dark, preferences, system,
-                snapshot == null ? 1 : snapshot.sequence + 1, paletteRevision, typography.revision(), typography.layoutRevision(), p, t, l, s, m);
+                snapshot == null ? 1 : snapshot.sequence + 1, paletteRevision, typography.revision(), typography.layoutRevision(), p, t, l, s, m,
+                p || snapshot == null ? null : snapshot.themePalette);
         snapshot = next;
         for (Consumer<NativeAppearanceSnapshot> listener : new ArrayList<>(listeners)) { if (snapshot != next) break; listener.accept(next); }
         return snapshot;

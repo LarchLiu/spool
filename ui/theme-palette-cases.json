@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "cases": [
+    { "id": "spool-light", "style": "spool", "dark": false, "more": false },
+    { "id": "spool-light-more", "style": "spool", "dark": false, "more": true },
+    { "id": "spool-dark", "style": "spool", "dark": true, "more": false },
+    { "id": "spool-dark-more", "style": "spool", "dark": true, "more": true },
+    { "id": "paper-light", "style": "paper", "dark": false, "more": false },
+    { "id": "paper-light-more", "style": "paper", "dark": false, "more": true },
+    { "id": "paper-dark", "style": "paper", "dark": true, "more": false },
+    { "id": "paper-dark-more", "style": "paper", "dark": true, "more": true },
+    { "id": "mist-light", "style": "mist", "dark": false, "more": false },
+    { "id": "mist-light-more", "style": "mist", "dark": false, "more": true },
+    { "id": "mist-dark", "style": "mist", "dark": true, "more": false },
+    { "id": "mist-dark-more", "style": "mist", "dark": true, "more": true },
+    { "id": "forest-light", "style": "forest", "dark": false, "more": false },
+    {
+      "id": "forest-light-more",
+      "style": "forest",
+      "dark": false,
+      "more": true
+    },
+    { "id": "forest-dark", "style": "forest", "dark": true, "more": false },
+    { "id": "forest-dark-more", "style": "forest", "dark": true, "more": true },
+    {
+      "id": "graphite-light",
+      "style": "graphite",
+      "dark": false,
+      "more": false
+    },
+    {
+      "id": "graphite-light-more",
+      "style": "graphite",
+      "dark": false,
+      "more": true
+    },
+    { "id": "graphite-dark", "style": "graphite", "dark": true, "more": false },
+    {
+      "id": "graphite-dark-more",
+      "style": "graphite",
+      "dark": true,
+      "more": true
+    },
+    {
+      "id": "white-background",
+      "style": "custom",
+      "dark": false,
+      "base": "spool",
+      "light": { "background": "#FFFFFF", "accent": "#0000FF" }
+    },
+    {
+      "id": "black-background",
+      "style": "custom",
+      "dark": true,
+      "base": "paper",
+      "night": { "background": "#000000", "accent": "#FFFF00" }
+    },
+    {
+      "id": "yellow-accent",
+      "style": "custom",
+      "dark": false,
+      "base": "mist",
+      "light": { "accent": "#FFFF00" }
+    },
+    {
+      "id": "bad-light",
+      "style": "custom",
+      "dark": false,
+      "base": "paper",
+      "light": {
+        "background": "#FFFFFF",
+        "text": "#FFFFFF",
+        "border": "#FFFFFF"
+      },
+      "night": {
+        "background": "#000000",
+        "accent": "#FFFFFF",
+        "text": "#FFFFFF"
+      }
+    },
+    {
+      "id": "independent-good-dark",
+      "style": "custom",
+      "dark": true,
+      "base": "paper",
+      "light": {
+        "background": "#FFFFFF",
+        "text": "#FFFFFF",
+        "border": "#FFFFFF"
+      },
+      "night": {
+        "background": "#000000",
+        "accent": "#FFFFFF",
+        "text": "#FFFFFF"
+      }
+    },
+    {
+      "id": "gray-enhanced",
+      "style": "custom",
+      "dark": false,
+      "more": true,
+      "base": "spool",
+      "light": { "background": "#808080" }
+    },
+    {
+      "id": "opaque-header",
+      "style": "custom",
+      "dark": false,
+      "reduce": true,
+      "base": "paper",
+      "light": { "background": "#F0E9D9", "accent": "#336699" }
+    },
+    {
+      "id": "explicit-roles",
+      "style": "custom",
+      "dark": true,
+      "base": "spool",
+      "night": {
+        "background": "#000000",
+        "accent": "#FFFFFF",
+        "sidebar": "#010101",
+        "elevated": "#020202",
+        "input": "#030303",
+        "text": "#FFFFFF",
+        "muted": "#EEEEEE",
+        "border": "#999999"
+      }
+    }
+  ]
+}

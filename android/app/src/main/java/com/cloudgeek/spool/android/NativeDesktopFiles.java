@@ -112,7 +112,7 @@ final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
         card.setFocusableInTouchMode(true);
         card.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(12)); NativeDomainPresentation.bindPadding(ui, card, 10, 12);
         presentation.padding(card, 10, 12);
-        presentation.paint(card, next -> card.updateAppearance(new WebPalette(next.dark).elevated, NativeDomainPresentation.color(next, "border"), presentation.corner(next, 18), new WebPalette(next.dark).shadow));
+        presentation.paint(card, next -> card.updateAppearance(next.palette.elevated, NativeDomainPresentation.color(next, "border"), presentation.corner(next, 18), next.palette.shadow));
         addView(card, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
 
         LinearLayout heading = ui.row(); heading.setPadding(ui.dp(2), ui.dp(2), 0, ui.dp(10));

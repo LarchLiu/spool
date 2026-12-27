@@ -55,7 +55,7 @@ final class NativeDrawer extends NativeSwipeLayout {
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setBackgroundColor(right ? ui.elevated : ui.sidebar);
         sheet.setClickable(true);
-        if (domain != null) domain.paint(sheet, next -> sheet.setBackgroundColor(right ? new WebPalette(next.dark).elevated : new WebPalette(next.dark).sidebar));
+        if (domain != null) domain.paint(sheet, next -> sheet.setBackgroundColor(right ? next.palette.elevated : next.palette.sidebar));
         sheet.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(sheet, new FrameLayout.LayoutParams(ui.dp(right ? 360 : 298), -1, right ? Gravity.END : Gravity.START));
     }

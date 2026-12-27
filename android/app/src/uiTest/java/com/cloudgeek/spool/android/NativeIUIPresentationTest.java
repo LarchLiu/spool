@@ -150,7 +150,8 @@ public class NativeIUIPresentationTest {
             style("Subheading", new float[]{14, 15, 18}[mode], "text.heading.sm", 600);
             style("Card", new float[]{14, 15, 18}[mode], "text.heading.sm", 600);
             style("Caption", new float[]{12, 13, 15}[mode], "text.secondary", 400);
-            assertEquals("保留 tone 卡片已审定的 IUI 次要墨色", 0xff62665e, text(renderer, "Caption").getCurrentTextColor());
+            assertEquals("IUI 次要角色使用当前已校准主题墨色", appearance.snapshot().palette.muted, text(renderer, "Caption").getCurrentTextColor());
+            assertTrue(NativeThemePalette.audit(appearance.snapshot().themePalette.colors, false).isEmpty());
             style("Muted", new float[]{12, 13, 15}[mode], "text.secondary", 400);
             style("Count", new float[]{12, 13, 15}[mode], "text.secondary", 400);
             style("128", new float[]{24, 26, 29}[mode], "text.title", 600);
@@ -342,8 +343,10 @@ public class NativeIUIPresentationTest {
                 NativeAppearanceSystem.Signals.defaults(), root.getResources().getConfiguration(), root.getResources().getDisplayMetrics(), 360, "en"); frames();
         assertSame(body, text(renderer, "Body")); assertEquals(size, body.getTextSize(), .01f);
         assertEquals(revision, appearance.snapshot().typographyRevision); assertTrue(appearance.snapshot().reduceMotion);
-        assertEquals(new WebPalette(true).text, body.getCurrentTextColor()); assertSame(slider, views(renderer, SeekBar.class).get(0));
-        assertEquals(progress, slider.getProgress()); assertEquals(new WebPalette(true).text, text(renderer, "A · 2 · 33.33%").getCurrentTextColor());
+        NativeAppearanceSnapshot enhanced = appearance.snapshot();
+        assertTrue(NativeThemePalette.audit(enhanced.themePalette.colors, true).isEmpty());
+        assertEquals(enhanced.palette.text, body.getCurrentTextColor()); assertSame(slider, views(renderer, SeekBar.class).get(0));
+        assertEquals(progress, slider.getProgress()); assertEquals(enhanced.palette.muted, text(renderer, "A · 2 · 33.33%").getCurrentTextColor());
         View card = (View) text(renderer, "Card").getParent().getParent().getParent();
         assertEquals("rounded", appearance.snapshot().preferences.value("layout", "corner_style"));
         assertEquals("Card binding attached=" + card.isAttachedToWindow() + ", background=" + card.getBackground().getClass(),
@@ -354,6 +357,26 @@ public class NativeIUIPresentationTest {
                 root.getResources().getDisplayMetrics(), 360, "en"); frames();
         assertTrue("System reduction wins over the application default", appearance.snapshot().reduceMotion);
         assertEquals(progress, slider.getProgress()); assertEquals(revision, appearance.snapshot().typographyRevision);
+        assertTrue(calls.isEmpty());
+    }
+    @Test public void primaryActionsAndCheckedGlyphsUseResolvedOnPrimaryWithoutReplayingTheTree() throws Exception {
+        JSONObject tree = node("Stack", new JSONObject(), node("Button", json("variant", "primary", "onClick", json("__iui_handler__", "apply")), "Apply"),
+                node("RadioGroup", control("Choice", "One").put("options", new JSONArray().put("One").put("Two"))));
+        handle(tree, 0); TextView action = text(renderer, "Apply"), choice = text(renderer, "One");
+        assertEquals(NativeAppearancePreferences.Update.SAVED, preferences.update("palette", new JSONObject(
+                "{\"theme_style\":\"custom\",\"custom_colors\":{\"base\":\"spool\",\"light\":{\"background\":\"#000000\",\"accent\":\"#FFFFFF\"},\"dark\":{\"background\":\"#FFFFFF\",\"accent\":\"#000000\"}}}")));
+        for (String theme : new String[] {"light", "dark"}) {
+            NativeAppearanceSnapshot snapshot = appearance.refresh(theme, new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(),
+                    NativeAppearanceSystem.Signals.defaults(), root.getResources().getConfiguration(), root.getResources().getDisplayMetrics(), 360, "en");
+            frames(); assertSame(action, text(renderer, "Apply")); assertSame(choice, text(renderer, "One"));
+            assertEquals(snapshot.palette.onPrimary, action.getCurrentTextColor());
+            assertTrue(NativePaletteColor.contrastRatio(String.format(java.util.Locale.ROOT, "#%06X", action.getCurrentTextColor() & 0xffffff),
+                    snapshot.themePalette.colors.get("--color-primary")) >= 4.5);
+            assertTrue(choice.createAccessibilityNodeInfo().isChecked());
+            Bitmap image = Bitmap.createBitmap(choice.getWidth(), choice.getHeight(), Bitmap.Config.ARGB_8888);
+            try { choice.draw(new Canvas(image)); assertEquals(snapshot.palette.onPrimary, image.getPixel(ui.dp(14), choice.getHeight() / 2)); }
+            finally { image.recycle(); }
+        }
         assertTrue(calls.isEmpty());
     }
     @Test public void detachedParkedClosedAndReplacementNodesCannotReceiveLateBindings() throws Exception {

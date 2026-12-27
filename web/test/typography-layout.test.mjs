@@ -5,6 +5,7 @@ import {
   captureTypographyAnchor,
   restoreTypographyAnchor,
   protectTypographyScroll,
+  preservingTypographyScroll,
   cancelTypographyScroll,
   updateTypographyLayout,
   subscribeTypographyMeasurements,
@@ -87,7 +88,9 @@ test("布局先保存后应用、合并快速切换、先重测后恢复，用�
     items[1].getBoundingClientRect = () => ({ top: 120, bottom: 400 });
   });
   t.after(stopMeasure);
+  assert.equal(preservingTypographyScroll(scroller), false);
   updateTypographyLayout("first", () => {
+    assert.equal(preservingTypographyScroll(scroller), true);
     items[1].getBoundingClientRect = () => ({ top: 80, bottom: 300 });
   });
   updateTypographyLayout("second");
@@ -98,11 +101,13 @@ test("布局先保存后应用、合并快速切换、先重测后恢复，用�
     180,
     "恢复第一轮更新前的锚点，不采用中间状态",
   );
+  assert.equal(preservingTypographyScroll(scroller), false);
   const version = typographyRevision();
   updateTypographyLayout("second", () => {});
   assert.equal(typographyRevision(), version, "同一度量下的绘制变化不失效测量");
   updateTypographyLayout("third");
   scroller.dispatchEvent(new Event("wheel"));
+  assert.equal(preservingTypographyScroll(scroller), false, "用户操作立即恢复跟随状态更新");
   scroller.scrollTop = 300;
   tick();
   tick();

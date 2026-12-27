@@ -71,7 +71,7 @@ final class NativeToolDetail extends LinearLayout {
         super(ui.context);
         chrome = new NativeDomainPresentation(ui, this); this.ui = ui; this.open = open;
         setOrientation(VERTICAL); setPadding(ui.dp(13), ui.dp(11), ui.dp(13), ui.dp(11)); chrome.padding(this, 11, 11);
-        setBackground(ui.shape(ui.input, 9, ui.borderStrong)); chrome.paint(this, next -> setBackground(ui.shape(new WebPalette(next.dark).input, chrome.corner(next, 9), NativeDomainPresentation.color(next, "border"))));
+        setBackground(ui.shape(ui.input, 9, ui.borderStrong)); chrome.paint(this, next -> setBackground(ui.shape(next.palette.input, chrome.corner(next, 9), NativeDomainPresentation.color(next, "border"))));
         between = chrome.gap(10);
         // 子任务执行较长的步骤且没有新输出时，只更新耗时。
         tick = () -> {

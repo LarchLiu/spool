@@ -112,7 +112,20 @@
       "minimumControlContrast": 3,
       "enhancedTextContrast": 7,
       "neutralChromaEpsilon": 1e-7,
-      "gamutSearchIterations": 20
+      "gamutSearchIterations": 20,
+      "backgroundSidebarMix": 0.035,
+      "backgroundElevatedMix": 0,
+      "backgroundInputMix": 0.015,
+      "backgroundSoftMix": 0.04,
+      "backgroundHoverMix": 0.06,
+      "backgroundControlHoverMix": 0.08,
+      "backgroundControlActiveMix": 0.12,
+      "backgroundSelectedMix": 0.08,
+      "backgroundAtmosphereMix": 0.02,
+      "accentSelectedMix": 0.10,
+      "accentHoverMix": 0.12,
+      "headerAlphaLight": 0.85,
+      "headerAlphaDark": 0.90
     },
     "rootRules": {
       "light": {

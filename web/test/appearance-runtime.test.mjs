@@ -82,6 +82,31 @@ test("文档环境区分宽高、字体和语言，销毁取消 resize/font/medi
   runtime.destroy(); const last = runtime.getSnapshot(); surface.innerWidth = 200; surface.dispatchEvent(new Event("resize")); fonts.dispatchEvent(new Event("loadingdone")); assert.equal(runtime.getSnapshot(), last);
 });
 
+test("Desktop 字号门控前的字体和尺寸更新不能吞掉首次 DOM 色板", t => {
+  const surface = new EventTarget(), document = new EventTarget(), fonts = new EventTarget();
+  const root = { dataset: { theme: "dark" }, lang: "en", style: documentStyle() };
+  const meta = new Map();
+  Object.assign(document, { documentElement: root, fonts, querySelector: () => ({ setAttribute: (key, value) => meta.set(key, value) }) });
+  Object.assign(surface, { spoolDesktop: true, document, innerWidth: 800, innerHeight: 600,
+    getComputedStyle: () => ({ fontFamily: "system", fontSize: "16px" }),
+    matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+  });
+  const preferences = createAppearancePreferences({ read: () => ({ preferences: patchAppearance(defaultAppearanceInput().preferences, "palette", { theme_style: "paper" }) }), subscribe: () => () => {} });
+  const typography = createTypographyPreferences({ read: () => ({ text_size: "normal" }), subscribe: () => () => {} });
+  t.after(preferences.destroy); t.after(typography.destroy);
+  const runtime = createDocumentAppearance(surface, preferences, typography); t.after(runtime.destroy);
+  fonts.dispatchEvent(new Event("loadingdone"));
+  surface.innerWidth = 400; surface.dispatchEvent(new Event("resize"));
+  assert.equal(runtime.getSnapshot().changes.palette, false);
+  assert.equal(root.style.getPropertyValue("--surface"), "", "未取得权威字号时不应用 DOM");
+  surface.spoolDesktopTypography = { text_size: "normal", sequence: 1 };
+  surface.dispatchEvent(new Event("spool:typography-changed"));
+  assert.equal(root.style.getPropertyValue("--surface"), runtime.getSnapshot().palette.colors["--surface"]);
+  assert.equal(root.style.colorScheme, "dark");
+  assert.equal(root.dataset.appearanceThemeStyle, "paper");
+  assert.equal(meta.get("content"), runtime.getSnapshot().palette.colors["--surface"]);
+});
+
 test("独立窗口使用自己的字号、布局通知和帧队列，不修改全局窗口", async t => {
   const previous = { window: globalThis.window, document: globalThis.document, getComputedStyle: globalThis.getComputedStyle };
   t.after(() => {

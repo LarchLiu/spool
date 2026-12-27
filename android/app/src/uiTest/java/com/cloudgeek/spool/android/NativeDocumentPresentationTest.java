@@ -189,6 +189,69 @@ public class NativeDocumentPresentationTest {
         }
     }
 
+    @Test public void migratedWikiAndDesktopWindowsKeepTheirContentAndUseResolvedSystemBarInk() throws Exception {
+        try (Environment env = new Environment()) {
+            JSONObject bundle = new JSONObject().put("project_id", "p").put("account_id", "a").put("project_name", "Example")
+                    .put("revision", new JSONObject().put("revision_id", "v1"))
+                    .put("documents", new JSONArray().put(new JSONObject().put("path", "index.md").put("title", "Wiki").put("content", "# Wiki\n\nRetained paragraph.")));
+            List<String> requests = new ArrayList<>(); List<Runnable> io = new ArrayList<>();
+            NativeDesktopConnection.Transport transport = new NativeDesktopConnection.Transport() {
+                public JSONObject request(String path, boolean post) { throw new AssertionError("Window palettes must not request remote content"); }
+                public NativeDesktopConnection.Wire open(String token, NativeDesktopConnection.Listener listener) { throw new AssertionError("No remote connection in a shell test"); }
+            };
+            for (boolean remote : new boolean[] {false, true}) {
+                env.preferences.update("palette", new JSONObject().put("theme_style", "spool")); env.publish();
+                android.app.Dialog dialog = remote ? new NativeDesktopDialog(env.ui, transport, io::add, () -> {})
+                        : new NativeWikiReader(env.ui, "p", "a", "Example", "Server", (path, done) -> { requests.add(path); done.done(bundle, null); }, link -> {});
+                dialog.show(); dialog.getWindow().setLayout(600, 800);
+                try {
+                    android.view.Window window = dialog.getWindow(); View decor = window.getDecorView();
+                    View content = ((ViewGroup) decor.findViewById(android.R.id.content)).getChildAt(0);
+                    frames(decor, 600, 800);
+                    TextView paragraph = remote ? null : text(content, "Retained paragraph");
+                    if (!remote) assertNotNull(paragraph);
+                    CharSequence buffer = paragraph == null ? null : paragraph.getText();
+                    int pendingIO = io.size(), reads = requests.size();
+                    int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    int retained = View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+                    decor.setSystemUiVisibility(decor.getSystemUiVisibility() | retained);
+                    for (String mode : new String[] {"dark", "light"}) {
+                        env.theme = mode; env.publish(); frames(decor, 600, 800); env.publish();
+                        long typography = env.typography.revision(), layout = env.typography.layoutRevision();
+                        float size = paragraph == null ? 0 : paragraph.getTextSize();
+                        String first = mode.equals("dark") ? "#FFFFFF" : "#000000", second = mode.equals("dark") ? "#000000" : "#FFFFFF";
+                        for (String background : new String[] {first, second, first}) {
+                            JSONObject variant = new JSONObject().put("background", background).put("accent", background.equals("#FFFFFF") ? "#000000" : "#FFFFFF");
+                            env.update("palette", new JSONObject().put("theme_style", "custom").put("custom_colors",
+                                    new JSONObject().put("base", "spool").put("light", variant).put("dark", variant)));
+                            int surface = android.graphics.Color.parseColor(background);
+                            assertFalse(env.appearance.snapshot().themePalette.fallback);
+                            // 透明系统栏后的窗口底层必须同步，不能只给已避开安全区的 shell 着色。
+                            int barColor = android.os.Build.VERSION.SDK_INT >= 35 ? android.graphics.Color.TRANSPARENT : surface;
+                            assertEquals(barColor, window.getStatusBarColor()); assertEquals(barColor, window.getNavigationBarColor());
+                            assertEquals(surface, ((android.graphics.drawable.ColorDrawable) decor.getBackground()).getColor());
+                            assertEquals(background.equals("#FFFFFF") ? light : 0, decor.getSystemUiVisibility() & light);
+                            assertEquals(retained, decor.getSystemUiVisibility() & retained);
+                            assertSame(content, ((ViewGroup) decor.findViewById(android.R.id.content)).getChildAt(0));
+                            assertEquals(typography, env.typography.revision()); assertEquals(layout, env.typography.layoutRevision());
+                            if (paragraph != null) { assertSame(buffer, paragraph.getText()); assertEquals(size, paragraph.getTextSize(), .01f); }
+                            frames(decor, 600, 800);
+                            boolean requested = content.isLayoutRequested(); NativeWindow.palette(window, env.appearance.snapshot().palette);
+                            assertEquals("重复系统栏绘制不能请求内容重新布局", requested, content.isLayoutRequested());
+                            if (remote) {
+                                NativeDesktopDialog desktop = (NativeDesktopDialog) dialog;
+                                desktop.setFullscreen(true); desktop.setFullscreen(false);
+                                assertEquals(background.equals("#FFFFFF") ? light : 0, decor.getSystemUiVisibility() & light);
+                                decor.setSystemUiVisibility(decor.getSystemUiVisibility() | retained);
+                            }
+                            assertEquals(pendingIO, io.size()); assertEquals(reads, requests.size());
+                        }
+                    }
+                } finally { dialog.dismiss(); }
+            }
+        }
+    }
+
     @Test public void filePreviewKeepsSourceTargetAndAxesThenReadingRootDuringPreferenceUpdates() throws Exception {
         try (Environment env = new Environment()) {
             NativeFilePreview preview = new NativeFilePreview(env.ui, "p", null, value -> {}, value -> {}, value -> {}, () -> {});

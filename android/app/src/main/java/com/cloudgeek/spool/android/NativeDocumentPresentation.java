@@ -51,7 +51,7 @@ final class NativeDocumentPresentation implements AutoCloseable {
         typography.beforeReflow = this::beforeReflow;
         typography.afterTypography = (view, role) -> {
             NativeCodePresentation.inlineText(view, snapshot);
-            WebPalette palette = new WebPalette(snapshot.dark);
+            WebPalette palette = snapshot.palette;
             view.setTextColor(NativeDomainPresentation.color(snapshot, colors.getOrDefault(view, "text")));
             view.setLinkTextColor(palette.primary);
         };
@@ -61,7 +61,7 @@ final class NativeDocumentPresentation implements AutoCloseable {
             public void onViewDetachedFromWindow(View view) { detach(); }
         });
         snapshot = appearance == null || appearance.snapshot() == null ? NativeCodePresentation.defaults(ui) : appearance.snapshot();
-        ui.refreshPresentation(snapshot.dark, ui.presentationLocale()); typography.refreshAppearance(snapshot);
+        ui.refreshPresentation(snapshot, ui.presentationLocale()); typography.refreshAppearance(snapshot);
         if (root.isAttachedToWindow()) attach();
     }
     private void attach() {
@@ -82,7 +82,7 @@ final class NativeDocumentPresentation implements AutoCloseable {
     private void refresh(NativeAppearanceSnapshot next) {
         if (closed) return;
         NativeTypographyProtection.Input input = new NativeTypographyProtection.Input(root);
-        snapshot = next; ui.refreshPresentation(next.dark, ui.presentationLocale()); typography.refreshAppearance(next);
+        snapshot = next; ui.refreshPresentation(next, ui.presentationLocale()); typography.refreshAppearance(next);
         java.util.List<Consumer<NativeAppearanceSnapshot>> visible = new ArrayList<>();
         for (java.util.List<Consumer<NativeAppearanceSnapshot>> bindings : painters.values()) visible.addAll(bindings);
         for (Consumer<NativeAppearanceSnapshot> painter : visible) painter.accept(next);
@@ -98,17 +98,20 @@ final class NativeDocumentPresentation implements AutoCloseable {
         typography.apply(view, role, reading, null, root.getWidth());
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View attached) {
-                if (!closed && id.equals(ids.get(view))) typography.bind(id, view, role, reading);
+                TextView target = (TextView) attached;
+                if (!closed && id.equals(ids.get(target))) typography.bind(id, target, role, reading);
             }
             public void onViewDetachedFromWindow(View detached) { typography.unbind(id); }
         };
         textListeners.put(view, listener); view.addOnAttachStateChangeListener(listener);
         if (view.isAttachedToWindow()) listener.onViewAttachedToWindow(view);
+        java.lang.ref.WeakReference<TextView> owner = new java.lang.ref.WeakReference<>(view);
         textPainters.put(view, paint(view, next -> {
-            if (!id.equals(ids.get(view))) return;
-            WebPalette palette = new WebPalette(next.dark);
-            view.setTextColor(NativeDomainPresentation.color(next, colors.getOrDefault(view, "text")));
-            view.setLinkTextColor(palette.primary);
+            TextView target = owner.get();
+            if (target == null || !id.equals(ids.get(target))) return;
+            WebPalette palette = next.palette;
+            target.setTextColor(NativeDomainPresentation.color(next, colors.getOrDefault(target, "text")));
+            target.setLinkTextColor(palette.primary);
         }));
     }
     private void unbindText(TextView view) {
@@ -122,11 +125,11 @@ final class NativeDocumentPresentation implements AutoCloseable {
         painter.accept(snapshot);
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View attached) {
-                if (!closed) { painters.computeIfAbsent(view, key -> new ArrayList<>()).add(painter); painter.accept(snapshot); }
+                if (!closed) { painters.computeIfAbsent(attached, key -> new ArrayList<>()).add(painter); painter.accept(snapshot); }
             }
             public void onViewDetachedFromWindow(View detached) {
-                java.util.List<Consumer<NativeAppearanceSnapshot>> bindings = painters.get(view);
-                if (bindings != null) { bindings.remove(painter); if (bindings.isEmpty()) painters.remove(view); }
+                java.util.List<Consumer<NativeAppearanceSnapshot>> bindings = painters.get(detached);
+                if (bindings != null) { bindings.remove(painter); if (bindings.isEmpty()) painters.remove(detached); }
             }
         };
         view.addOnAttachStateChangeListener(listener);

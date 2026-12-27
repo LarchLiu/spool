@@ -23,13 +23,14 @@ final class NativeAtmosphere extends Drawable {
     private final Paint bitmapPaint = new Paint(Paint.DITHER_FLAG);
     private Bitmap composedStory;
     private boolean renderedDark;
-    private int renderedColor;
+    private int renderedColor, renderedSidebar, renderedSoft, renderedElevated;
     private float renderedDensity;
 
     NativeAtmosphere(NativeUi ui, boolean story) { this.ui = ui; this.story = story; }
 
     @Override protected void onBoundsChange(Rect bounds) {
         renderedDark = ui.dark; renderedColor = ui.atmosphere;
+        renderedSidebar = ui.sidebar; renderedSoft = ui.soft; renderedElevated = ui.elevated;
         renderedDensity = ui.context.getResources().getDisplayMetrics().density;
         float width = bounds.width(), height = bounds.height();
         if (composedStory != null) { composedStory.recycle(); composedStory = null; }
@@ -63,8 +64,8 @@ final class NativeAtmosphere extends Drawable {
 
     @Override public void draw(Canvas canvas) {
         // 主题与显示密度可原地改变，旧渐变/合成背景不能只以 bounds 作为缓存键。
-        if (renderedDark != ui.dark || renderedColor != ui.atmosphere
-                || renderedDensity != ui.context.getResources().getDisplayMetrics().density) onBoundsChange(getBounds());
+        if (renderedDark != ui.dark || renderedColor != ui.atmosphere || renderedSidebar != ui.sidebar
+                || renderedSoft != ui.soft || renderedElevated != ui.elevated || renderedDensity != ui.context.getResources().getDisplayMetrics().density) onBoundsChange(getBounds());
         if (composedStory != null) { canvas.drawBitmap(composedStory, 0, 0, bitmapPaint); return; }
         drawSurface(canvas);
         if (story) drawOrbit(canvas);

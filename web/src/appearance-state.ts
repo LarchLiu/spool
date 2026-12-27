@@ -3,6 +3,7 @@ import {
   defaultAppearance,
 } from "./appearance-preferences";
 import type { TextSize } from "./generated/typography";
+import { resolveThemePalette, type ThemePalette } from "./theme-palette";
 
 export type AppearanceSystem = Readonly<{
   moreContrast: boolean;
@@ -29,6 +30,7 @@ export type AppearanceSnapshot = AppearanceInput &
     moreContrast: boolean;
     reduceMotion: boolean;
     reduceTransparency: boolean;
+    palette: ThemePalette;
     paletteRevision: number;
     typographyRevision: number;
     layoutRevision: number;
@@ -107,6 +109,10 @@ export class AppearanceRuntime {
       moreContrast: next.moreContrast,
       reduceMotion: next.reduceMotion,
       reduceTransparency: next.reduceTransparency,
+      palette:
+        changes.palette || !this.snapshot
+          ? resolveThemePalette(input.preferences.palette, input.theme, next)
+          : this.snapshot.palette,
       paletteRevision:
         (this.snapshot?.paletteRevision ?? 0) + Number(changes.palette),
       typographyRevision:

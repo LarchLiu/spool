@@ -833,7 +833,7 @@ final class NativeMeetingWindow extends Dialog {
             setBackground(background);
             setPadding(ui.dp(10), ui.dp(9), ui.dp(10), ui.dp(9)); presentation.padding(this, 9, 9);
             presentation.paint(this, next -> {
-                WebPalette palette = new WebPalette(next.dark);
+                WebPalette palette = next.palette;
                 setBackground(ui.states(isSelected() ? palette.selected : 0, presentation.corner(next, 8),
                         isSelected() ? NativeDomainPresentation.color(next, "border") : 0, palette.controlActive, isSelected() ? palette.selected : 0, palette.hover));
             });

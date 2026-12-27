@@ -76,7 +76,7 @@ final class NativeQueuedMessages extends ScrollView {
     }
 
     private void queueSurface(NativeAppearanceSnapshot next) {
-        WebPalette palette = new WebPalette(next.dark);
+        WebPalette palette = next.palette;
         android.graphics.drawable.GradientDrawable surface = ui.shape(palette.elevated, chrome.corner(next, 12), NativeDomainPresentation.color(next, "border"));
         float radius = ui.dp(chrome.corner(next, 12)); surface.setCornerRadii(new float[] {radius,radius,radius,radius,0,0,0,0});
         setBackground(new android.graphics.drawable.InsetDrawable(surface, 0, 0, 0, -ui.dp(1)) {
@@ -130,7 +130,7 @@ final class NativeQueuedMessages extends ScrollView {
                 View moving = dragRow;
                 // 绘制绑定属于这次拖动的行，不捕获随后会清空或换行的 dragRow 字段。
                 stopDragPainting = chrome.paint(moving, next -> moving.setBackground(ui.shape(
-                        new WebPalette(next.dark).elevated, chrome.corner(next, 9),
+                        next.palette.elevated, chrome.corner(next, 9),
                         NativeDomainPresentation.color(next, "border"))));
                 moving.setElevation(ui.dp(4));
             }
@@ -405,7 +405,7 @@ final class NativeQueuedMessages extends ScrollView {
                 float line = action instanceof NativeTextView ? ((NativeTextView) action).lineBox : action.getLineHeight();
                 int vertical = Math.max(ui.dp(4), (int) Math.ceil((ui.dp(26) - line) / 2));
                 action.setGravity(Gravity.CENTER); action.setPadding(ui.dp(8), vertical, ui.dp(8), vertical);
-                action.setBackground(ui.states(0, 7, 0, ui.hover, 0, ui.hover)); NativeDomainPresentation.find(ui).paint(action, next -> action.setBackground(ui.states(0, NativeDomainPresentation.find(ui).corner(next, 7), 0, new WebPalette(next.dark).hover, 0, new WebPalette(next.dark).hover)));
+                action.setBackground(ui.states(0, 7, 0, ui.hover, 0, ui.hover)); NativeDomainPresentation.find(ui).paint(action, next -> action.setBackground(ui.states(0, NativeDomainPresentation.find(ui).corner(next, 7), 0, next.palette.hover, 0, next.palette.hover)));
                 action.setFocusable(true); action.setEnabled(!busy); action.setAlpha(busy ? .5f : 1);
                 ui.buttonKeys(action);
                 action.setOnClickListener(view -> steer.accept(id));

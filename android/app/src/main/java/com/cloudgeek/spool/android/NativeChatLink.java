@@ -23,9 +23,9 @@ final class NativeChatLink extends LinearLayout {
     final TextView age;
     final String chatID;
     private final NativeUi ui;
-    private final String description;
+    private final String titleValue, originKey, originStatusKey;
     private final long updatedAt;
-    private String updatedTitle = "", notificationLabel = "";
+    private String updatedTitle = "", timestampLocale = "";
     private java.util.TimeZone timestampZone;
     private boolean pointerHovered;
     private float leading;
@@ -50,17 +50,17 @@ final class NativeChatLink extends LinearLayout {
         if (operators == null) {
             agent = new FrameLayout(ui.context); String backend = selected && !activeBackend.isEmpty() ? activeBackend : chat.optString("backend"); android.widget.ImageView icon = ui.decorativeIcon(NativeAgentPresentation.icon(backend), 14); icon.setColorFilter(ui.text); agent.addView(icon, new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER)); open.addView(agent, new LayoutParams(ui.dp(16), ui.dp(16)));
         } else agent = null;
-        String label = chat.optString("title"); if (label.equals("New chat")) label = ui.t("New chat");
+        titleValue = chat.optString("title");
+        String label = titleValue.equals("New chat") ? ui.t("New chat") : titleValue;
         title = ui.text(label, 13, ui.text); ui.fixedLineHeight(title, 21f / 13); ui.preciseText(title); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         ui.chatText(title, "text.ui", false);
         LayoutParams copy = new LayoutParams(0, ui.chatPresentation == null ? -1 : -2, 1); if (operators == null) copy.setMarginStart(ui.dp(9)); open.addView(title, copy);
         spinner = chat.optString("status").equals("running") ? new NativeSpinner(ui, 11, ui.t("Working"), true) : null;
         if (spinner != null) { LayoutParams at = new LayoutParams(ui.dp(11), ui.dp(11)); at.setMarginStart(ui.dp(13)); at.setMarginEnd(ui.dp(4)); open.addView(spinner, at); }
         JSONObject source = chat.optJSONObject("native_history");
-        String origin = source == null ? chat.optBoolean("local_session") ? ui.t("Local session") : ""
-                : ui.t(chat.optBoolean("local_session") && !NativeChatState.canEdit(chat) ? "Native history · Read only" : "Native history")
-                    + (NativeChatState.nativeHistoryStatusKey(source).isEmpty() ? "" : ", " + ui.t(NativeChatState.nativeHistoryStatusKey(source)));
-        description = label + (origin.isEmpty() ? "" : ", " + origin) + (spinner == null ? "" : ", " + ui.t("Working"));
+        originKey = source == null ? chat.optBoolean("local_session") ? "Local session" : ""
+                : chat.optBoolean("local_session") && !NativeChatState.canEdit(chat) ? "Native history · Read only" : "Native history";
+        originStatusKey = source == null ? "" : NativeChatState.nativeHistoryStatusKey(source);
         age = NativeMessageTime.sidebarAge(updatedAt, System.currentTimeMillis()) == null ? null : ui.text("", 11, ui.muted);
         if (age != null) {
             age.setTag("chat-updated-at"); age.setSingleLine(true); age.setGravity(Gravity.CENTER_VERTICAL); age.setFontFeatureSettings("tnum");
@@ -80,6 +80,7 @@ final class NativeChatLink extends LinearLayout {
             });
         }
         refreshTime(System.currentTimeMillis());
+        NativeLocalPresentation.onLocaleChange(ui, this, () -> refreshTime(System.currentTimeMillis()));
         open.setAccessibilityDelegate(new View.AccessibilityDelegate() { @Override public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) { super.onInitializeAccessibilityNodeInfo(view, info); info.setClassName("android.widget.Button"); info.setSelected(selected); } });
     }
 
@@ -105,8 +106,8 @@ final class NativeChatLink extends LinearLayout {
             String label = NativeMessageTime.sidebarAge(updatedAt, now);
             if (!age.getText().toString().equals(label)) age.setText(label);
             // 相对时间按已过时长计算，只有提示中的绝对时间取决于时区。
-            if (!zone.equals(timestampZone)) {
-                timestampZone = zone;
+            if (!zone.equals(timestampZone) || !ui.locale.equals(timestampLocale)) {
+                timestampZone = zone; timestampLocale = ui.locale;
                 NativeMessageTime time = NativeMessageTime.format(updatedAt, ui.locale, now, zone);
                 updatedTitle = time == null ? "" : time.title;
             }
@@ -123,6 +124,13 @@ final class NativeChatLink extends LinearLayout {
     private void updateAgeVisibility() {
         boolean idle = spinner == null && notificationKind.isEmpty();
         if (age != null) age.setVisibility(idle && !pointerHovered ? VISIBLE : GONE);
+        String label = titleValue.equals("New chat") ? ui.t("New chat") : titleValue;
+        String description = label + (originKey.isEmpty() ? "" : ", " + ui.t(originKey))
+                + (originStatusKey.isEmpty() ? "" : ", " + ui.t(originStatusKey))
+                + (spinner == null ? "" : ", " + ui.t("Working"));
+        String notificationLabel = notificationKind.isEmpty() ? "" : ui.t(notificationKind.equals("completed")
+                ? "Completed" : notificationKind.equals("failed") ? "Failed" : "Approval required");
+        if (notification != null) notification.setContentDescription(notificationLabel);
         String detail = notificationLabel.isEmpty() ? idle ? updatedTitle : "" : notificationLabel;
         String full = description + (detail.isEmpty() ? "" : ", " + detail);
         open.setContentDescription(full);
@@ -135,7 +143,7 @@ final class NativeChatLink extends LinearLayout {
         notificationKind = kind;
         if (kind.isEmpty()) {
             if (notification != null) open.removeView(notification);
-            notification = null; notificationLabel = ""; updateAgeVisibility(); return;
+            notification = null; updateAgeVisibility(); return;
         }
         if (notification == null) {
             notification = new ImageView(ui.context);
@@ -143,10 +151,8 @@ final class NativeChatLink extends LinearLayout {
             LayoutParams at = new LayoutParams(ui.dp(16), ui.dp(16)); at.setMarginStart(ui.dp(8));
             open.addView(notification, at);
         }
-        String label = ui.t(kind.equals("completed") ? "Completed" : kind.equals("failed") ? "Failed" : "Approval required");
-        notificationLabel = label;
         paintNotification();
-        notification.setTag("session-notification:" + kind); notification.setContentDescription(label);
+        notification.setTag("session-notification:" + kind);
         updateAgeVisibility();
     }
 

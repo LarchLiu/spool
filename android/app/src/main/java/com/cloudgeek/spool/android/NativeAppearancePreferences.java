@@ -153,7 +153,7 @@ final class NativeAppearancePreferences {
         JSONObject merged;
         try { merged = merge(group, snapshot.group(group), patch); }
         catch (IllegalArgumentException invalid) { return Update.INVALID; }
-        return save(group, merged);
+        return save(group, merged, group.equals("palette") && patch.has("custom_colors") && !patch.isNull("custom_colors"));
     }
     Update restoreGroup(String group) {
         requireMain(); if (!GROUPS.contains(group)) return Update.INVALID;
@@ -162,7 +162,15 @@ final class NativeAppearancePreferences {
         if (snapshot.state(group) == State.UNAVAILABLE) return Update.SAVE_FAILED;
         return save(group, defaults(group));
     }
-    private Update save(String group, JSONObject value) {
+    private Update save(String group, JSONObject value) { return save(group, value, false); }
+    private Update save(String group, JSONObject value, boolean validateNewCustom) {
+        if (group.equals("palette") && (value.optString("theme_style").equals("custom") || validateNewCustom)) {
+            JSONObject custom = value.optJSONObject("custom_colors");
+            if (custom != null) {
+                boolean more = snapshot.value("accessibility", "contrast").equals("more");
+                if (!NativeThemePalette.validate(custom, more)) return Update.INVALID;
+            }
+        }
         if (snapshot.groups.get(group).equals(value.toString()) && snapshot.state(group) == State.READY) return Update.UNCHANGED;
         JSONObject selections = new JSONObject(), defaults = defaults(group);
         for (String key : keys(value)) if (!value.opt(key).toString().equals(String.valueOf(defaults.opt(key)))) put(selections, key, value.opt(key));
@@ -225,7 +233,8 @@ final class NativeAppearancePreferences {
                 put(patch, field, value.has(field) ? value.opt(field) : JSONObject.NULL);
             }
             Update result;
-            try { result = save(group, merge(group, snapshot.group(group), patch)); }
+            try { result = save(group, merge(group, snapshot.group(group), patch),
+                    group.equals("palette") && patch.has("custom_colors") && !patch.isNull("custom_colors")); }
             catch (IllegalArgumentException invalid) { return Update.INVALID; }
             if (result == Update.SAVED || result == Update.UNCHANGED) { baseline = snapshot.groupSequence(group); closed = true; }
             return result;

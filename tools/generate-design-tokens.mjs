@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// 共享排版与经典色板的唯一生成入口；颜色与兼容映射只来自 design-tokens.json。
+// 共享排版、经典色板与主题差异的唯一生成入口；经典基线与主题文件分开保存。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,13 @@ const repository = path.resolve(
 );
 const sourcePath = "ui/design-tokens.json";
 const schemaPath = "ui/design-tokens.schema.json";
+// 固定读取内置主题，不扫描目录，避免将临时文件或任意 JSON 带入产物。
+const themePaths = [
+  "ui/themes/paper.json",
+  "ui/themes/mist.json",
+  "ui/themes/forest.json",
+  "ui/themes/graphite.json",
+];
 const readJSON = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const own = (value, key) => Object.hasOwn(value, key);
 const fail = (location, message) => {
@@ -206,6 +213,42 @@ function validatePalette(palette, schema) {
 // All build-time consumers share validation and the merged dark inheritance model.
 export function readPaletteModel({ root = repository } = {}) {
   return validateDesignTokens(readJSON(path.join(root, sourcePath)), { root }).palette;
+}
+
+function normalizedHex(value) {
+  if (!hexColor.test(value)) return value;
+  let hex = value.slice(1).toLowerCase();
+  if (hex.length <= 4) hex = [...hex].map((digit) => digit + digit).join("");
+  return hex.length === 6 ? hex + "ff" : hex;
+}
+function readThemes(root, palette, schema) {
+  validateSchemaDefinition(schema);
+  const themes = { spool: { light: {}, dark: {} } };
+  const ids = new Set(["spool"]);
+  for (const file of themePaths) {
+    const theme = readJSON(path.join(root, file));
+    validateSchema(theme, schema.$defs.theme, schema, file);
+    if (ids.has(theme.id)) fail(`${file}.id`, "重复主题 id");
+    ids.add(theme.id);
+    if (theme.id !== path.basename(file, ".json"))
+      fail(`${file}.id`, "主题 id 必须与文件名一致");
+    for (const mode of ["light", "dark"]) {
+      if (Object.keys(theme[mode]).length >= Object.keys(palette[mode]).length)
+        fail(`${file}.${mode}`, "主题只能保存差异，不能全板复制");
+      for (const [name, value] of Object.entries(theme[mode])) {
+        if (!own(palette[mode], name)) fail(`${file}.${mode}.${name}`, "未知颜色变量");
+        if (normalizedHex(value) === normalizedHex(palette[mode][name]))
+          fail(`${file}.${mode}.${name}`, "与经典基线相同的值不应保存为主题差异");
+      }
+    }
+    themes[theme.id] = { light: canonical(theme.light), dark: canonical(theme.dark) };
+  }
+  return freeze(themes);
+}
+
+// 主题读取独立于经典色板读取，兼容只提供 palette 的构建期夹具。
+export function readThemeModel({ root = repository } = {}) {
+  return readThemes(root, readPaletteModel({ root }), readJSON(path.join(root, schemaPath)));
 }
 
 export function validateDesignTokens(
@@ -650,6 +693,60 @@ export type ClassicPalette = Readonly<Record<PaletteMode, Readonly<Record<Palett
 `;
 }
 
+function renderThemeTypeScript(themes) {
+  return `// 由 tools/generate-design-tokens.mjs 生成，请修改 ui/themes/*.json，不要手工编辑。
+function freeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+// 经典主题没有覆盖；其余主题仅保存相对经典 CSS 变量的差异。
+export const builtInThemes = freeze(${JSON.stringify(themes, null, 2)} as const);
+export type BuiltInTheme = keyof typeof builtInThemes;
+`;
+}
+
+function renderThemeJava(palette, themes) {
+  const quote = (value) => JSON.stringify(value);
+  const map = (values) => `map(\n${Object.entries(values).map(([name, value]) => `        ${quote(name)}, ${quote(value)}`).join(",\n")}\n    )`;
+  const styles = Object.keys(themes).filter((style) => style !== "spool");
+  return `package com.cloudgeek.spool.android;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** 由 tools/generate-design-tokens.mjs 生成；经典基线来自 ui/design-tokens.json，主题差异来自 ui/themes。 */
+final class NativeThemeData {
+    private static final Map<String, String> CLASSIC_LIGHT = ${map(palette.light)};
+    private static final Map<String, String> CLASSIC_DARK = ${map(palette.dark)};
+    private static final Map<String, String> BINDINGS = ${map(palette.bindings)};
+${styles.map((style) => ["light", "dark"].map((mode) => `    private static final Map<String, String> ${style.toUpperCase()}_${mode.toUpperCase()} = ${map(themes[style][mode])};`).join("\n")).join("\n")}
+    static Map<String, String> classic(boolean dark) {
+        return dark ? CLASSIC_DARK : CLASSIC_LIGHT;
+    }
+    static Map<String, String> overrides(String style, boolean dark) {
+        if (style == null) throw new IllegalArgumentException("未知主题");
+        switch (style) {
+            case "spool": return Collections.emptyMap();
+${styles.map((style) => `            case ${quote(style)}: return dark ? ${style.toUpperCase()}_DARK : ${style.toUpperCase()}_LIGHT;`).join("\n")}
+            default: throw new IllegalArgumentException("未知主题: " + style);
+        }
+    }
+    static Map<String, String> bindings() { return BINDINGS; }
+    private static Map<String, String> map(String... entries) {
+        Map<String, String> values = new LinkedHashMap<>();
+        for (int index = 0; index < entries.length; index += 2)
+            values.put(entries[index], entries[index + 1]);
+        return Collections.unmodifiableMap(values);
+    }
+    private NativeThemeData() {}
+}
+`;
+}
+
 function argb(value) {
   let hex = value.slice(1);
   if (hex.length === 3 || hex.length === 4) hex = [...hex].map((digit) => digit + digit).join("");
@@ -663,6 +760,28 @@ class WebPalette {
 ${Object.keys(palette.bindings).map((name) => `    final int ${name};`).join("\n")}
     WebPalette(boolean dark) {
 ${Object.entries(palette.bindings).map(([field, name]) => `        ${field} = dark ? ${argb(paletteHex(palette.dark, name))} : ${argb(paletteHex(palette.light, name))};`).join("\n")}
+    }
+    WebPalette(boolean dark, java.util.Map<String, String> colors) {
+        WebPalette classic = new WebPalette(dark);
+${Object.entries(palette.bindings).map(([field, name]) => `        ${field} = color(colors, ${JSON.stringify(name)}, classic.${field});`).join("\n")}
+    }
+    // 输入是已解析的 CSS 十六进制色；缺项保留对应明暗模式的经典精确值。
+    private static int color(java.util.Map<String, String> colors, String name, int fallback) {
+        String value = colors == null ? null : colors.get(name);
+        if (value == null) return fallback;
+        if (!value.matches("#(?:[a-fA-F0-9]{3}|[a-fA-F0-9]{4}|[a-fA-F0-9]{6}|[a-fA-F0-9]{8})"))
+            throw new IllegalArgumentException("非法已解析颜色: " + name);
+        String hex = value.substring(1);
+        if (hex.length() <= 4) {
+            StringBuilder expanded = new StringBuilder();
+            for (int index = 0; index < hex.length(); index++)
+                expanded.append(hex.charAt(index)).append(hex.charAt(index));
+            hex = expanded.toString();
+        }
+        long bits = Long.parseLong(hex, 16);
+        // CSS 的透明通道在末尾，Android 的透明通道在开头。
+        return hex.length() == 8 ? (int) ((bits >>> 8) | ((bits & 0xffL) << 24))
+                : (int) (0xff000000L | bits);
     }
 }
 `;
@@ -681,6 +800,8 @@ ${Object.entries(palette.rules).map(([name, value]) => `    static final ${integ
 
 export function renderDesignTokens(tokens, options = {}) {
   const model = validateDesignTokens(tokens, options);
+  const root = options.root ?? repository;
+  const themes = readThemes(root, model.palette, options.schema ?? readJSON(path.join(root, schemaPath)));
   // 标准阅读值复用已有角色/宽度定义，人工源不保存第二份数字。
   const normalized = canonical({
     ...tokens,
@@ -712,6 +833,11 @@ export function renderDesignTokens(tokens, options = {}) {
     [
       "android/app/src/main/java/com/cloudgeek/spool/android/NativePaletteRules.java",
       renderPaletteRules(model.palette),
+    ],
+    ["web/src/generated/themes.ts", renderThemeTypeScript(themes)],
+    [
+      "android/app/src/main/java/com/cloudgeek/spool/android/NativeThemeData.java",
+      renderThemeJava(model.palette, themes),
     ],
   ]);
 }

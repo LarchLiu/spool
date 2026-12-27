@@ -257,10 +257,18 @@ export function updatePresentationLayout(
     });
   });
 }
-const scrollInteractions = new WeakMap<HTMLElement, Set<() => void>>();
+type ScrollProtection = { cancel(): void; pending(): boolean };
+const scrollInteractions = new WeakMap<HTMLElement, Set<ScrollProtection>>();
+// 布局钳制产生的 scroll 不能将原阅读状态改成贴底；用户操作会立即解除保护。
+export function preservingTypographyScroll(scroller: HTMLElement) {
+  return [...(scrollInteractions.get(scroller) ?? [])].some((value) =>
+    value.pending(),
+  );
+}
 // 主动导航可能来自滚动容器外，必须先取消旧阅读位置校正。
 export function cancelTypographyScroll(scroller: HTMLElement) {
-  for (const interacted of scrollInteractions.get(scroller) ?? []) interacted();
+  for (const protection of scrollInteractions.get(scroller) ?? [])
+    protection.cancel();
 }
 export function protectTypographyScroll(
   scroller: HTMLElement,
@@ -273,13 +281,18 @@ export function protectTypographyScroll(
 ) {
   let interaction = 0;
   let subscribed = true;
+  let prepared: { generation: number } | undefined;
   const interacted = () => {
     interaction++;
   };
+  const protection = {
+    cancel: interacted,
+    pending: () => subscribed && prepared?.generation === interaction,
+  };
   const interactions =
-    scrollInteractions.get(scroller) ?? new Set<() => void>();
+    scrollInteractions.get(scroller) ?? new Set<ScrollProtection>();
   scrollInteractions.set(scroller, interactions);
-  interactions.add(interacted);
+  interactions.add(protection);
   const events = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
   // 先于 Shadow DOM/表单控件处理事件，子控件停止冒泡也必须取消旧恢复。
   for (const event of events)
@@ -289,6 +302,8 @@ export function protectTypographyScroll(
     });
   const prepare = () => {
     const generation = interaction;
+    const current = { generation };
+    prepared = current;
     const latest = following();
     const anchor = latest
       ? null
@@ -306,6 +321,7 @@ export function protectTypographyScroll(
         if (anchors) anchors.restore(anchor, latest);
         else restoreTypographyAnchor(scroller, anchor, latest);
       }
+      if (prepared === current) prepared = undefined;
     };
   };
   const { participants } = presentationLayout(
@@ -314,7 +330,7 @@ export function protectTypographyScroll(
   participants.add(prepare);
   return () => {
     subscribed = false;
-    interactions.delete(interacted);
+    interactions.delete(protection);
     if (!interactions.size) scrollInteractions.delete(scroller);
     participants.delete(prepare);
     for (const event of events)

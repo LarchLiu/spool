@@ -104,6 +104,7 @@ final class NativeDomainPresentation implements AutoCloseable {
         ui.inherit(parent);
         owners.put(ui, new WeakReference<>(this));
         snapshot = appearance == null || appearance.snapshot() == null ? NativeCodePresentation.defaults(ui) : appearance.snapshot();
+        ui.refreshPresentation(snapshot, ui.presentationLocale());
         typography = new NativeTypographySession(root, ui, runtime);
         typography.detach();
         typography.beforeReflow = this::beforeReflow;
@@ -141,7 +142,7 @@ final class NativeDomainPresentation implements AutoCloseable {
         // 在文字和间距 painter 之前捕获；快速连续变化共享同一个待恢复锚点。
         if (next.typographyChanged || next.layoutChanged) beforeReflow();
         snapshot = next;
-        ui.refreshPresentation(next.dark, ui.presentationLocale());
+        ui.refreshPresentation(next, ui.presentationLocale());
         typography.refreshAppearance(next);
         var visible = new ArrayList<Consumer<NativeAppearanceSnapshot>>();
         for (var bindings : painters.values()) visible.addAll(bindings);
@@ -236,10 +237,13 @@ final class NativeDomainPresentation implements AutoCloseable {
     }
     private void foreground(TextView view, String role) {
         String family = typefaces.get(view);
-        if (family != null) view.setTypeface(android.graphics.Typeface.create(family, android.graphics.Typeface.NORMAL));
+        if (family != null) {
+            android.graphics.Typeface face = android.graphics.Typeface.create(family, android.graphics.Typeface.NORMAL);
+            if (!face.equals(view.getTypeface())) view.setTypeface(face);
+        }
         var custom = colors.get(view);
         int color = custom == null ? color(snapshot, NativeTypography.resolve(role, runtime.textSize()).colorName) : custom.applyAsInt(snapshot);
-        view.setTextColor(color); view.setLinkTextColor(new WebPalette(snapshot.dark).primary);
+        view.setTextColor(color); view.setLinkTextColor(snapshot.palette.primary);
         view.setCompoundDrawableTintList(ColorStateList.valueOf(color));
         if (tabs.containsKey(view)) {
             int weight = NativeTypography.resolve(view.isSelected() ? "text.heading.sm" : "text.ui", runtime.textSize()).fontWeight;
@@ -250,7 +254,12 @@ final class NativeDomainPresentation implements AutoCloseable {
     }
     void tab(Button view) {
         if (tabs.put(view, Boolean.TRUE) == null) {
-            text(view, "text.ui"); textColor(view, next -> color(next, view.isSelected() ? "text" : "muted"));
+            text(view, "text.ui");
+            WeakReference<Button> owner = new WeakReference<>(view);
+            textColor(view, next -> {
+                Button target = owner.get();
+                return color(next, target != null && target.isSelected() ? "text" : "muted");
+            });
         }
         foreground(view, "text.ui");
     }
@@ -260,14 +269,14 @@ final class NativeDomainPresentation implements AutoCloseable {
         view.setTextColor(ink); view.setCompoundDrawableTintList(ColorStateList.valueOf(ink));
     }
     static int color(NativeAppearanceSnapshot next, String name) {
-        WebPalette palette = new WebPalette(next.dark);
+        WebPalette palette = next.palette;
         switch (name) {
-            case "muted": return next.moreContrast ? palette.text : palette.muted;
+            case "muted": return palette.muted;
             case "primary": return palette.primary;
             case "onPrimary": return palette.onPrimary;
             case "error": return palette.error;
             case "success": return palette.notificationCompleted;
-            case "border": return next.moreContrast ? palette.text : palette.borderStrong;
+            case "border": return palette.borderStrong;
             default: return palette.text;
         }
     }
@@ -283,7 +292,7 @@ final class NativeDomainPresentation implements AutoCloseable {
     Button button(String value, boolean primary, Runnable click) {
         Button button = text(ui.button(value, primary, click), "text.ui");
         textColor(button, primary ? "onPrimary" : "text"); padding(button, button.getPaddingTop() / ui.context.getResources().getDisplayMetrics().density, button.getPaddingBottom() / ui.context.getResources().getDisplayMetrics().density);
-        paint(button, next -> { WebPalette palette = new WebPalette(next.dark);
+        paint(button, next -> { WebPalette palette = next.palette;
             button.setBackground(ui.states(primary ? palette.primary : palette.soft, corner(next, 8), primary ? 0 : color(next, "border"),
                     primary ? palette.primaryHover : palette.controlActive, primary ? palette.primary : palette.soft)); });
         return button;
@@ -301,7 +310,7 @@ final class NativeDomainPresentation implements AutoCloseable {
     }
     EditText field(String hint, boolean secret) {
         EditText input = text(ui.field(hint, secret), "text.input"); padding(input, input.getPaddingTop() / ui.context.getResources().getDisplayMetrics().density, input.getPaddingBottom() / ui.context.getResources().getDisplayMetrics().density);
-        paint(input, next -> { WebPalette palette = new WebPalette(next.dark); input.setHintTextColor(color(next, "muted"));
+        paint(input, next -> { WebPalette palette = next.palette; input.setHintTextColor(color(next, "muted"));
             input.setBackground(ui.states(palette.input, corner(next, 9), color(next, "border"), palette.input, palette.input)); });
         return input;
     }
@@ -355,7 +364,7 @@ final class NativeDomainPresentation implements AutoCloseable {
         if (at.topMargin != above || at.bottomMargin != below) { at.topMargin = above; at.bottomMargin = below; view.setLayoutParams(at); }
     }); }
     void surface(View view, String surface, float radius, boolean border) { paint(view, next -> {
-        WebPalette palette = new WebPalette(next.dark);
+        WebPalette palette = next.palette;
         int fill = surface.equals("sidebar") ? palette.sidebar : surface.equals("elevated") ? palette.elevated : palette.surface;
         view.setBackground(ui.shape(fill, corner(next, radius), border ? color(next, "border") : 0));
     }); }
@@ -375,7 +384,7 @@ final class NativeDomainPresentation implements AutoCloseable {
             if (oldColor == ui.error) owner.textColor(view, "error");
             else if (oldColor == ui.primary) owner.textColor(view, "primary");
             else if (oldColor == ui.onPrimary) owner.textColor(view, "onPrimary");
-            else if (oldColor == ui.noticeText) owner.textColor(view, next -> new WebPalette(next.dark).noticeText);
+            else if (oldColor == ui.noticeText) owner.textColor(view, next -> next.palette.noticeText);
         }
         return view;
     }
@@ -390,11 +399,15 @@ final class NativeDomainPresentation implements AutoCloseable {
     static void bindBackground(NativeUi ui, View view, java.util.function.Supplier<android.graphics.drawable.Drawable> background) { var owner = find(ui); if (owner != null) owner.paint(view, next -> view.setBackground(background.get())); }
     static void bindCanvas(NativeUi ui, View view, android.graphics.Paint paint, String role, Runnable metrics) {
         var owner = find(ui); if (owner == null) return;
+        boolean[] measured = {false};
         owner.paint(view, next -> {
             NativeTypography.TextStyle style = NativeTypography.resolve(role, next.textSize);
-            paint.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp, view.getResources().getDisplayMetrics()));
-            paint.setTypeface(NativeTypefaces.weight(style.fontWeight)); paint.setColor(color(next, style.colorName));
-            metrics.run(); view.requestLayout(); view.invalidate();
+            if (!measured[0] || next.typographyChanged || next.layoutChanged) {
+                measured[0] = true;
+                paint.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp, view.getResources().getDisplayMetrics()));
+                paint.setTypeface(NativeTypefaces.weight(style.fontWeight)); metrics.run(); view.requestLayout();
+            }
+            paint.setColor(color(next, style.colorName)); view.invalidate();
         });
     }
 

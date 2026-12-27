@@ -92,11 +92,11 @@ final class NativePushSettings extends Dialog {
         master.addView(summary); content.addView(master);
 
         permission = ui.padded(16, 16); presentation.padding(permission, 16, 16);
-        presentation.paint(permission, next -> permission.setBackground(ui.shape(new WebPalette(next.dark).noticeBg, presentation.corner(next, 12), 0)));
-        TextView permissionTitle = presentation.label(text(R.string.push_permission_title), "text.label"); presentation.textColor(permissionTitle, next -> new WebPalette(next.dark).noticeText);
+        presentation.paint(permission, next -> permission.setBackground(ui.shape(next.palette.noticeBg, presentation.corner(next, 12), 0)));
+        TextView permissionTitle = presentation.label(text(R.string.push_permission_title), "text.label"); presentation.textColor(permissionTitle, next -> next.palette.noticeText);
         permission.addView(permissionTitle); gap(permission, 6);
         TextView permissionHelp = presentation.label(text(R.string.push_denied), "text.secondary");
-        presentation.textColor(permissionHelp, next -> new WebPalette(next.dark).noticeText);
+        presentation.textColor(permissionHelp, next -> next.palette.noticeText);
         permission.addView(permissionHelp); gap(permission, 12);
         permission.addView(presentation.button(text(R.string.push_permission_action), false, permissionRequest));
         LinearLayout.LayoutParams permissionParams = new LinearLayout.LayoutParams(-1, -2); permissionParams.topMargin = ui.dp(12);
@@ -180,7 +180,7 @@ final class NativePushSettings extends Dialog {
         LinearLayout row = row(parent); icon(row, kind, ui.muted);
         LinearLayout copy = labels(row, text(title), text(subtitle));
         TextView blocked = presentation.label(text(R.string.push_channel_blocked), "text.secondary");
-        presentation.textColor(blocked, next -> new WebPalette(next.dark).noticeText);
+        presentation.textColor(blocked, next -> next.palette.noticeText);
         blocked.setPadding(0, ui.dp(5), 0, 0);
         presentation.padding(blocked, 5, 0); blocked.setVisibility(View.GONE); copy.addView(blocked);
         channelStatuses.put(channel, blocked);

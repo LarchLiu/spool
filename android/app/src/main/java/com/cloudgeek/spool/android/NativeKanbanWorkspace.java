@@ -599,13 +599,13 @@ final class NativeKanbanWorkspace extends Dialog {
   private TextView planningBadge(String state) {
     TextView label = presentation.label(ui.t(planningStatus(state)), "text.label");
     presentation.textColor(label, next -> {
-      WebPalette palette = new WebPalette(next.dark);
+      WebPalette palette = next.palette;
       return next.moreContrast ? palette.text : state.equals("done") ? palette.notificationCompleted
           : state.equals("review") || state.equals("blocked") ? palette.notificationApproval : palette.primary;
     });
     label.setPadding(ui.dp(6), ui.dp(3), ui.dp(6), ui.dp(3));
         presentation.padding(label, 3, 3);
-    presentation.paint(label, next -> label.setBackground(ui.shape(new WebPalette(next.dark).soft, presentation.corner(next, 5), 0)));
+    presentation.paint(label, next -> label.setBackground(ui.shape(next.palette.soft, presentation.corner(next, 5), 0)));
     return label;
   }
 

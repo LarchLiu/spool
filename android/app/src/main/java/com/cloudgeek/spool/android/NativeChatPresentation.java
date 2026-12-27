@@ -30,19 +30,19 @@ final class NativeChatPresentation implements AutoCloseable {
         typography = new NativeTypographySession(root, ui, runtime);
         ui.chatPresentation = this;
         subscription = appearance.subscribe(this::refresh);
-        snapshot = appearance.snapshot(); palette = new WebPalette(snapshot == null ? ui.dark : snapshot.dark);
+        snapshot = appearance.snapshot(); palette = snapshot == null ? ui.currentPalette() : snapshot.palette;
         typography.beforeReflow = () -> beforeReflow.run();
         // 延迟进入视口的角色完成度量后，也要恢复当前快照的颜色。
         typography.afterTypography = this::paintText;
-        if (snapshot != null) typography.refreshAppearance(snapshot);
+        if (snapshot != null) { ui.refreshPresentation(snapshot, ui.presentationLocale()); typography.refreshAppearance(snapshot); }
     }
 
     Runnable beforeReflow = () -> {};
 
     private void refresh(NativeAppearanceSnapshot next) {
         if (closed) return;
-        ui.refreshPresentation(next.dark, ui.presentationLocale());
-        snapshot = next; palette = new WebPalette(next.dark);
+        ui.refreshPresentation(next, ui.presentationLocale());
+        snapshot = next; palette = next.palette;
         if (next.layoutChanged) beforeReflow.run();
         typography.refreshAppearance(next);
         java.util.List<Consumer<NativeAppearanceSnapshot>> visible = new java.util.ArrayList<>();
@@ -132,7 +132,7 @@ final class NativeChatPresentation implements AutoCloseable {
     /** 新建和复用项应用完整初值，不能依赖最后一个事件恰好带有颜色或布局变化标记。 */
     private NativeAppearanceSnapshot initialPaint() {
         return new NativeAppearanceSnapshot(snapshot.theme, snapshot.textSize, snapshot.dark, snapshot.preferences, snapshot.system,
-                snapshot.sequence, snapshot.paletteRevision, snapshot.typographyRevision, snapshot.layoutRevision, true, false, true, true, true);
+                snapshot.sequence, snapshot.paletteRevision, snapshot.typographyRevision, snapshot.layoutRevision, true, false, true, true, true, snapshot.themePalette);
     }
 
     NativeTypographyRuntime runtime() { return runtime; }
@@ -263,14 +263,14 @@ final class NativeChatPresentation implements AutoCloseable {
         return root.getWidth() > 0 ? root.getWidth() : ui.dp(root.getResources().getConfiguration().screenWidthDp);
     }
 
-    /** P3 只消费经典 WebPalette；未校验的自定义配色和主题派生留待 P4。 */
+    /** 消费已校准的快照；显式自定义角色不能被 presentation 静默替换。 */
     int color(String role) {
         switch (role) {
             case "text": return palette.text;
-            case "muted": return snapshot != null && snapshot.moreContrast ? palette.text : palette.muted;
+            case "muted": return palette.muted;
             case "elevated": return palette.elevated;
             case "input": return palette.input;
-            case "border": return snapshot != null && snapshot.moreContrast ? palette.text : palette.borderStrong;
+            case "border": return palette.borderStrong;
             case "soft": return palette.soft;
             case "primary": return palette.primary;
             case "error": return palette.error;
@@ -278,7 +278,7 @@ final class NativeChatPresentation implements AutoCloseable {
             case "onPrimary": return palette.onPrimary;
             case "controlActive": return palette.controlActive;
             case "controlHover": return palette.controlHover;
-            case "header": return snapshot != null && snapshot.reduceTransparency ? palette.elevated : palette.header;
+            case "header": return palette.header;
             case "shadow": return palette.shadow;
             case "selected": return palette.selected;
             case "hover": return palette.hover;

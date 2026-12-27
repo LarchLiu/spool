@@ -29,7 +29,7 @@ final class NativePeopleConversations extends LinearLayout {
         super(parent.context);
         chrome = new NativeDomainPresentation(parent, this);
         NativeUi ui = chrome.ui; this.ui = ui; this.select = select;
-        setOrientation(VERTICAL); setBackgroundColor(ui.sidebar); chrome.paint(this, next -> { setBackgroundColor(new WebPalette(next.dark).sidebar); invalidate(); }); setPadding(0, 0, ui.dp(1), 0); setWillNotDraw(false);
+        setOrientation(VERTICAL); setBackgroundColor(ui.sidebar); chrome.paint(this, next -> { setBackgroundColor(next.palette.sidebar); invalidate(); }); setPadding(0, 0, ui.dp(1), 0); setWillNotDraw(false);
         setContentDescription(ui.t("People & groups"));
         heading = ui.row(); heading.setGravity(Gravity.CENTER); heading.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4)); NativeDomainPresentation.find(ui).padding(heading, 4, 4);
         heading.addView(ui.icon("plus", 15, ui.t("New group chat"), createGroup)); addView(heading, new LayoutParams(-1, ui.dp(40)));
@@ -52,7 +52,7 @@ final class NativePeopleConversations extends LinearLayout {
             row.setClipToPadding(false);
             row.setTag(id); row.setFocusable(true); row.setSelected(selected); row.setContentDescription(NativeAvatars.name(identity) + (group ? "" : " (" + label + ")"));
             row.setBackground(ui.states(selected ? palette.selection : 0, 9, selected ? palette.border : 0, ui.controlHover, 0));
-            chrome.paint(row, next -> { NativePeoplePalette colors = new NativePeoplePalette(next.dark); WebPalette tokens = new WebPalette(next.dark); row.setBackground(ui.states(row.isSelected() ? colors.selection : 0, chrome.corner(next, 9), row.isSelected() ? colors.border : 0, tokens.controlHover, 0)); });
+            chrome.paint(row, next -> { NativePeoplePalette colors = new NativePeoplePalette(next.dark); WebPalette tokens = next.palette; row.setBackground(ui.states(row.isSelected() ? colors.selection : 0, chrome.corner(next, 9), row.isSelected() ? colors.border : 0, tokens.controlHover, 0)); });
             row.setPadding(ui.dp(4), ui.dp(9), ui.dp(4), ui.dp(9)); NativeDomainPresentation.find(ui).padding(row, 9, 9);
             LinearLayout content = ui.column(); content.setGravity(Gravity.CENTER_HORIZONTAL);
             if (group) {
@@ -64,7 +64,7 @@ final class NativePeopleConversations extends LinearLayout {
                 FrameLayout avatar = new FrameLayout(ui.context); avatar.setClipChildren(false);
                 avatar.addView(ui.avatar(identity, 30), new FrameLayout.LayoutParams(ui.dp(30), ui.dp(30)));
                 View dot = new View(ui.context); dot.setBackground(ui.shape(state.equals("online") ? 0xff7a9b64 : state.equals("away") ? 0xffc1b487 : ui.subtle, 999, 0));
-                FrameLayout ring = new FrameLayout(ui.context); ring.setBackground(ui.shape(ui.sidebar, 999, 0)); NativeDomainPresentation.find(ui).paint(ring, next -> ring.setBackground(ui.shape(new WebPalette(next.dark).sidebar, NativeDomainPresentation.find(ui).corner(next, 999), 0)));
+                FrameLayout ring = new FrameLayout(ui.context); ring.setBackground(ui.shape(ui.sidebar, 999, 0)); NativeDomainPresentation.find(ui).paint(ring, next -> ring.setBackground(ui.shape(next.palette.sidebar, NativeDomainPresentation.find(ui).corner(next, 999), 0)));
                 ring.addView(dot, new FrameLayout.LayoutParams(ui.dp(6), ui.dp(6), Gravity.CENTER));
                 FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(ui.dp(10), ui.dp(10), Gravity.TOP | Gravity.END); position.topMargin = -ui.dp(1); position.rightMargin = -ui.dp(1); avatar.addView(ring, position);
                 content.addView(avatar, new LayoutParams(ui.dp(30), ui.dp(30)));
@@ -74,7 +74,7 @@ final class NativePeopleConversations extends LinearLayout {
             LayoutParams copy = new LayoutParams(-1, -2); copy.topMargin = ui.dp(5); content.addView(name, copy);
             row.addView(content, new FrameLayout.LayoutParams(-1, -2));
             int unread = model.unread.getOrDefault(id, 0);
-            if (unread > 0) { TextView badge = NativeDomainPresentation.find(ui).label(NativePeopleModel.badge(unread), "text.meta"); badge.setGravity(Gravity.CENTER); badge.setMinWidth(ui.dp(17)); badge.setPadding(ui.dp(4), 0, ui.dp(4), 0); NativeDomainPresentation.find(ui).padding(badge, 0, 0); badge.setBackground(ui.shape(ui.primary, 10, 0)); NativeDomainPresentation.find(ui).paint(badge, next -> badge.setBackground(ui.shape(new WebPalette(next.dark).primary, NativeDomainPresentation.find(ui).corner(next, 10), 0))); chrome.textColor(badge, "onPrimary"); badge.setMinimumHeight(ui.dp(17)); FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(-2, -2); at.leftMargin = -ui.dp(1); at.topMargin = -ui.dp(6); row.addView(badge, at); }
+            if (unread > 0) { TextView badge = NativeDomainPresentation.find(ui).label(NativePeopleModel.badge(unread), "text.meta"); badge.setGravity(Gravity.CENTER); badge.setMinWidth(ui.dp(17)); badge.setPadding(ui.dp(4), 0, ui.dp(4), 0); NativeDomainPresentation.find(ui).padding(badge, 0, 0); badge.setBackground(ui.shape(ui.primary, 10, 0)); NativeDomainPresentation.find(ui).paint(badge, next -> badge.setBackground(ui.shape(next.palette.primary, NativeDomainPresentation.find(ui).corner(next, 10), 0))); chrome.textColor(badge, "onPrimary"); badge.setMinimumHeight(ui.dp(17)); FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(-2, -2); at.leftMargin = -ui.dp(1); at.topMargin = -ui.dp(6); row.addView(badge, at); }
             row.setOnClickListener(view -> select.accept(id));
             row.setOnKeyListener((view, key, event) -> {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;

@@ -134,7 +134,7 @@ final class NativeLocalPresentation {
         int value;
         ImageInk(NativeUi ui, android.widget.ImageView view, String slot) {
             this.ui = new WeakReference<>(ui); drawable = new WeakReference<>(view.getDrawable());
-            this.slot = slot; value = color(new WebPalette(ui.dark), slot);
+            this.slot = slot; value = color(ui.currentPalette(), slot);
         }
     }
     private static final class Fill {
@@ -218,7 +218,7 @@ final class NativeLocalPresentation {
         catch (ReflectiveOperationException error) { throw new IllegalArgumentException(name, error); }
     }
     private static String slot(NativeUi ui, int value) {
-        WebPalette palette = new WebPalette(ui.dark);
+        WebPalette palette = ui.currentPalette();
         String found = null;
         WebPalette other = new WebPalette(!ui.dark);
         for (String name : slots) if (color(palette, name) == value) {
@@ -300,7 +300,7 @@ final class NativeLocalPresentation {
                 LocaleBinding binding = reference.get();
                 if (binding != null) binding.refresh();
             }
-            WebPalette palette = new WebPalette(ui.dark);
+            WebPalette palette = ui.currentPalette();
             for (var entry : new ArrayList<>(inks.entrySet())) {
                 TextView view = entry.getKey(); Ink ink = entry.getValue();
                 if (view == null || ink.ui.get() != ui || view.getCurrentTextColor() != ink.value) continue;

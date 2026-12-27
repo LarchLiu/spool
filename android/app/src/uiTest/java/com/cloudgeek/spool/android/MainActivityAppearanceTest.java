@@ -122,6 +122,62 @@ public class MainActivityAppearanceTest {
         }
     }
 
+    @Test public void customPaletteUpdatesSystemBarInkFromTheResolvedSurfaceWithoutReplacingInputOrLayout() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            MainActivityWorkspaceEventsTest.install(h); h.call("startWorkspace"); h.io.run();
+            MainActivityWorkspaceEventsTest.event("ready", "{}"); h.call("startChat");
+            View root = h.get("root"); NativeUi.Composer composer = h.composer();
+            composer.input.setText("Keep this system-bar composition"); composer.input.setSelection(5, 12);
+            composing(composer.input, 3, 15);
+            android.text.Editable editable = composer.input.getText();
+            NativeAppearancePreferences preferences = h.get("appearancePreferences");
+            NativeAppearanceRuntime runtime = h.get("appearanceRuntime");
+            android.view.Window window = h.activity.getWindow(); View decor = window.getDecorView();
+            int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int retained = View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility() | retained);
+            for (String mode : new String[] {"dark", "light"}) {
+                change(h, mode, "en");
+                for (int frame = 0; frame < 3; frame++) { layout(root); idle(); h.call("refreshTypographySnapshot"); }
+                NativeAppearanceSnapshot before = runtime.snapshot();
+                float textSize = composer.input.getTextSize(); int inputHeight = composer.input.getHeight();
+                android.text.Layout inputLayout = composer.input.getLayout();
+                assertNotNull(inputLayout);
+                // 同一 mode 内反复翻转最终底色，不能借切换明暗模式才刷新系统栏。
+                String first = mode.equals("dark") ? "#FFFFFF" : "#000000";
+                String second = mode.equals("dark") ? "#000000" : "#FFFFFF";
+                for (String background : new String[] {first, second, first}) {
+                    String accent = background.equals("#FFFFFF") ? "#000000" : "#FFFFFF";
+                    org.json.JSONObject variant = new org.json.JSONObject().put("background", background).put("accent", accent);
+                    org.json.JSONObject custom = new org.json.JSONObject().put("base", "spool").put("light", variant).put("dark", variant);
+                    MainActivityGoalTest.ShadowClient.calls.clear();
+                    assertEquals(NativeAppearancePreferences.Update.SAVED, preferences.update("palette", new org.json.JSONObject()
+                            .put("theme_style", "custom").put("custom_colors", custom)));
+                    NativeAppearanceSnapshot next = runtime.snapshot();
+                    int surface = android.graphics.Color.parseColor(background);
+                    assertFalse(next.themePalette.fallback); assertEquals(surface, next.palette.surface);
+                    assertEquals(mode.equals("dark"), next.dark); assertTrue(next.paletteChanged);
+                    assertFalse(next.typographyChanged); assertFalse(next.layoutChanged);
+                    assertEquals(before.typographyRevision, next.typographyRevision); assertEquals(before.layoutRevision, next.layoutRevision);
+                    // target 35+ 的系统栏由平台强制透明，最终底色来自窗口底层。
+                    int barColor = android.os.Build.VERSION.SDK_INT >= 35 ? android.graphics.Color.TRANSPARENT : surface;
+                    assertEquals(barColor, window.getStatusBarColor()); assertEquals(barColor, window.getNavigationBarColor());
+                    assertEquals(surface, ((android.graphics.drawable.ColorDrawable) decor.getBackground()).getColor());
+                    assertEquals(background.equals("#FFFFFF") ? light : 0, decor.getSystemUiVisibility() & light);
+                    assertEquals(retained, decor.getSystemUiVisibility() & retained);
+                    assertEquals(surface, ((android.graphics.drawable.ColorDrawable) root.getBackground()).getColor());
+                    assertSame(root, h.get("root")); assertSame(composer, h.composer()); assertSame(editable, composer.input.getText());
+                    assertSame(inputLayout, composer.input.getLayout()); assertEquals(textSize, composer.input.getTextSize(), .01f);
+                    assertEquals(5, composer.input.getSelectionStart()); assertEquals(12, composer.input.getSelectionEnd());
+                    assertEquals(3, android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editable));
+                    assertEquals(15, android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(editable));
+                    layout(root); idle(); assertEquals(inputHeight, composer.input.getHeight());
+                    assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+                }
+            }
+        }
+    }
+
     private void assertThemeSelection(NativeAppearanceSection appearance, String theme, NativeUi ui) {
         String[] values = {"light", "dark", "system"};
         for (int i = 0; i < values.length; i++) {

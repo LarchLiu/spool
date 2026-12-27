@@ -50,7 +50,7 @@ final class NativeThemeOption extends ViewGroup {
     private void refreshAppearance() {
         NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
         NativeAppearanceSnapshot next = domain == null ? null : domain.snapshot();
-        WebPalette palette = new WebPalette(next == null ? ui.dark : next.dark);
+        WebPalette palette = next == null ? ui.currentPalette() : next.palette;
         icon.setImageTintList(android.content.res.ColorStateList.valueOf(palette.text));
         check.setImageTintList(android.content.res.ColorStateList.valueOf(palette.primary));
         int border = isSelected() ? palette.primary : next == null ? palette.line : NativeDomainPresentation.color(next, "border");

@@ -493,8 +493,8 @@ final class NativeMarkdown {
             bound.geometryCleanup = geometry(contents, snapshot -> {
                 float body = rolePixels("text.body", snapshot);
                 contents.inset(px(3) + body, body * .25f, 0, body * .25f);
-                WebPalette palette = new WebPalette(snapshot.dark);
-                contents.leftBorder(px(3), snapshot.moreContrast ? palette.text : palette.borderStrong);
+                WebPalette palette = snapshot.palette;
+                contents.leftBorder(px(3), palette.borderStrong);
             });
             return element(contents, "blockquote");
         }
@@ -588,9 +588,9 @@ final class NativeMarkdown {
                     if (documentReading && ui.documentPresentation != null) ui.documentPresentation.paint(bullet, snapshot -> {
                         float size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
                                 NativeTypography.resolve("text.body", snapshot.textSize).fontSizeSp, ui.context.getResources().getDisplayMetrics());
-                        WebPalette palette = new WebPalette(snapshot.dark);
+                        WebPalette palette = snapshot.palette;
                         bullet.update(size, size * NativeTypography.readingSpacing(snapshot.preferences.value("reading", "reading_spacing")),
-                                color == ui.muted && !snapshot.moreContrast ? palette.muted : palette.text);
+                                color == ui.muted ? palette.muted : palette.text);
                     });
                     NativeDomainPresentation domain = NativeDomainPresentation.find(ui);
                     if (domain != null) domain.paint(bullet, snapshot -> {

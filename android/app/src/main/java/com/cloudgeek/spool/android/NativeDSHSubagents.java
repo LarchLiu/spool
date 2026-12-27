@@ -89,7 +89,7 @@ final class NativeDSHSubagents extends LinearLayout {
         toggle.setContentDescription(ui.t("Subagents"));
         addView(toggle);
         content = ui.column(); content.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); NativeDomainPresentation.find(ui).padding(content, 8, 8);
-        content.setBackground(ui.shape(ui.input, 9, ui.borderStrong)); NativeDomainPresentation.find(ui).paint(content, next -> content.setBackground(ui.shape(new WebPalette(next.dark).input, NativeDomainPresentation.find(ui).corner(next, 9), new WebPalette(next.dark).borderStrong)));
+        content.setBackground(ui.shape(ui.input, 9, ui.borderStrong)); NativeDomainPresentation.find(ui).paint(content, next -> content.setBackground(ui.shape(next.palette.input, NativeDomainPresentation.find(ui).corner(next, 9), next.palette.borderStrong)));
         addView(content);
         setVisibility(GONE);
     }

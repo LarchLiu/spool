@@ -78,7 +78,7 @@ final class NativeAvatarPicker extends NativeDialog {
         gradient.setCornerRadius(ui.dp(14));
         gradient.setStroke(ui.dp(1), ui.line);
         preview.setBackground(gradient);
-        presentation.paint(preview, next -> { WebPalette palette = new WebPalette(next.dark); GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {palette.soft, palette.elevated}); background.setCornerRadius(ui.dp(presentation.corner(next, 14))); background.setStroke(ui.dp(1), NativeDomainPresentation.color(next, "border")); preview.setBackground(background); });
+        presentation.paint(preview, next -> { WebPalette palette = next.palette; GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {palette.soft, palette.elevated}); background.setCornerRadius(ui.dp(presentation.corner(next, 14))); background.setStroke(ui.dp(1), NativeDomainPresentation.color(next, "border")); preview.setBackground(background); });
         preview.addView(avatar(style, seed, 80));
         LinearLayout description = ui.column();
         TextView name = NativeDomainPresentation.find(ui).label(NativeAvatars.name(person), "text.heading.sm");
@@ -110,7 +110,7 @@ final class NativeAvatarPicker extends NativeDialog {
                 option.setPadding(ui.dp(5), ui.dp(13), ui.dp(5), ui.dp(10)); NativeDomainPresentation.find(ui).padding(option, 13, 10);
                 option.setGravity(Gravity.CENTER_HORIZONTAL);
                 boolean selected = value.equals(style);
-                option.setBackground(ui.states(selected ? ui.soft : ui.input, 10, selected ? ui.primary : ui.line, ui.hover, ui.input)); presentation.paint(option, next -> { WebPalette palette = new WebPalette(next.dark); option.setBackground(ui.states(option.isSelected() ? palette.soft : palette.input, presentation.corner(next, 10), option.isSelected() ? palette.primary : NativeDomainPresentation.color(next, "border"), palette.hover, palette.input)); });
+                option.setBackground(ui.states(selected ? ui.soft : ui.input, 10, selected ? ui.primary : ui.line, ui.hover, ui.input)); presentation.paint(option, next -> { WebPalette palette = next.palette; option.setBackground(ui.states(option.isSelected() ? palette.soft : palette.input, presentation.corner(next, 10), option.isSelected() ? palette.primary : NativeDomainPresentation.color(next, "border"), palette.hover, palette.input)); });
                 option.addView(avatar(value, "", 38));
                 TextView text = NativeDomainPresentation.find(ui).label(label, "text.ui");
                 text.setGravity(Gravity.CENTER);
@@ -128,7 +128,7 @@ final class NativeAvatarPicker extends NativeDialog {
         space(16);
         LinearLayout automatic = ui.row();
         automatic.setPadding(ui.dp(11), ui.dp(11), ui.dp(11), ui.dp(11)); NativeDomainPresentation.find(ui).padding(automatic, 11, 11);
-        automatic.setBackground(ui.states(ui.input, 10, seed.isEmpty() ? ui.primary : ui.line, ui.hover, ui.input)); presentation.paint(automatic, next -> { WebPalette palette = new WebPalette(next.dark); automatic.setBackground(ui.states(palette.input, presentation.corner(next, 10), automatic.isSelected() ? palette.primary : NativeDomainPresentation.color(next, "border"), palette.hover, palette.input)); });
+        automatic.setBackground(ui.states(ui.input, 10, seed.isEmpty() ? ui.primary : ui.line, ui.hover, ui.input)); presentation.paint(automatic, next -> { WebPalette palette = next.palette; automatic.setBackground(ui.states(palette.input, presentation.corner(next, 10), automatic.isSelected() ? palette.primary : NativeDomainPresentation.color(next, "border"), palette.hover, palette.input)); });
         automatic.addView(avatar(style, "", 36));
         LinearLayout automaticCopy = ui.column();
         automaticCopy.addView(NativeDomainPresentation.find(ui).label(ui.label("Use my name", "使用我的名字"), "text.label"));
@@ -163,11 +163,11 @@ final class NativeAvatarPicker extends NativeDialog {
                 boolean selected = seed.equals(candidate);
                 FrameLayout option = new FrameLayout(ui.context);
                 option.setPadding(0, ui.dp(8), 0, ui.dp(8));
-                option.setBackground(ui.states(selected ? ui.soft : ui.input, 12, selected ? ui.primary : ui.line, ui.hover, ui.input)); presentation.paint(option, next -> { WebPalette palette = new WebPalette(next.dark); option.setBackground(ui.states(option.isSelected() ? palette.soft : palette.input, presentation.corner(next, 12), option.isSelected() ? palette.primary : NativeDomainPresentation.color(next, "border"), palette.hover, palette.input)); });
+                option.setBackground(ui.states(selected ? ui.soft : ui.input, 12, selected ? ui.primary : ui.line, ui.hover, ui.input)); presentation.paint(option, next -> { WebPalette palette = next.palette; option.setBackground(ui.states(option.isSelected() ? palette.soft : palette.input, presentation.corner(next, 12), option.isSelected() ? palette.primary : NativeDomainPresentation.color(next, "border"), palette.hover, palette.input)); });
                 option.addView(avatar(style, candidate, 48), new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.CENTER));
                 if (selected) {
                     View check = ui.decorativeIcon("check", 13);
-                    check.setBackground(ui.shape(ui.soft, 999, 0)); NativeDomainPresentation.find(ui).paint(check, next -> check.setBackground(ui.shape(new WebPalette(next.dark).soft, NativeDomainPresentation.find(ui).corner(next, 999), 0)));
+                    check.setBackground(ui.shape(ui.soft, 999, 0)); NativeDomainPresentation.find(ui).paint(check, next -> check.setBackground(ui.shape(next.palette.soft, NativeDomainPresentation.find(ui).corner(next, 999), 0)));
                     FrameLayout.LayoutParams checkParams = new FrameLayout.LayoutParams(ui.dp(13), ui.dp(13), Gravity.BOTTOM | Gravity.END);
                     checkParams.setMarginEnd(ui.dp(2));
                     option.addView(check, checkParams);

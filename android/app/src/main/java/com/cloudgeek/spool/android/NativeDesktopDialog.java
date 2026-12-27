@@ -90,8 +90,8 @@ final class NativeDesktopDialog extends Dialog {
         presentation.padding(heading, 6, 6); presentation.padding(status, 5, 5);
         presentation.textColor(status, next -> NativeDomainPresentation.color(next, ended ? "error" : "muted"));
         presentation.paint(shell, next -> {
-            shell.setBackgroundColor(fullscreen ? 0xff101010 : new WebPalette(next.dark).surface);
-            getWindow().setStatusBarColor(new WebPalette(next.dark).surface); getWindow().setNavigationBarColor(new WebPalette(next.dark).surface);
+            shell.setBackgroundColor(fullscreen ? 0xff101010 : next.palette.surface);
+            NativeWindow.palette(getWindow(), next.palette);
         });
         shell.addView(status);
         desktop = new NativeDesktopView(ui, this::send, reason -> main.post(() -> failed(reason)), this::updateControls,
@@ -140,8 +140,7 @@ final class NativeDesktopDialog extends Dialog {
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
-            window.setStatusBarColor(ui.surface); window.setNavigationBarColor(ui.surface);
-            window.getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            NativeWindow.palette(window, ui.currentPalette());
         }
         connection = new NativeDesktopConnection(transport, io, main, new NativeDesktopConnection.Events() {
             public void message(byte[] data, boolean binary) {
@@ -326,7 +325,7 @@ final class NativeDesktopDialog extends Dialog {
         } else {
             if (fullscreen) window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             else window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-            int appearance = ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int appearance = NativeWindow.barAppearance(ui.currentPalette());
             window.getDecorView().setSystemUiVisibility(appearance | (fullscreen ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                     | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION : 0));

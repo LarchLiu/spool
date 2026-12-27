@@ -306,7 +306,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
             LinearLayout existing = modelRows.get(key);
             if (existing == null) {
                 existing = NativePopover.modelOptionRow(ui, name, detail, false, true, click);
-                LinearLayout item = existing; chrome.paint(item, next -> { WebPalette palette = new WebPalette(next.dark); item.setBackground(ui.states(item.isSelected() ? palette.selected : 0, chrome.corner(next, 7), 0, palette.selected, 0)); }); modelRows.put(key, existing);
+                LinearLayout item = existing; chrome.paint(item, next -> { WebPalette palette = next.palette; item.setBackground(ui.states(item.isSelected() ? palette.selected : 0, chrome.corner(next, 7), 0, palette.selected, 0)); }); modelRows.put(key, existing);
             }
             // ID/value 保持行身份；选中图标预留宽度，焦点与触摸目标不卸载。
             ((TextView) existing.getChildAt(0)).setText(name);

@@ -117,7 +117,7 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
             NativeMarkdownFlow confirmation = new NativeMarkdownFlow(ui);
             confirmation.collapseTop = confirmation.collapseBottom = false;
             confirmation.inset(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
-            confirmation.setBackground(ui.shape(ui.errorBg, 8, ui.errorBorder)); NativeDomainPresentation.find(ui).paint(confirmation, next -> confirmation.setBackground(ui.shape(new WebPalette(next.dark).errorBg, NativeDomainPresentation.find(ui).corner(next, 8), new WebPalette(next.dark).errorBorder)));
+            confirmation.setBackground(ui.shape(ui.errorBg, 8, ui.errorBorder)); NativeDomainPresentation.find(ui).paint(confirmation, next -> confirmation.setBackground(ui.shape(next.palette.errorBg, NativeDomainPresentation.find(ui).corner(next, 8), next.palette.errorBorder)));
             confirmation.setTag("confirmation");
             TextView warning = text(description(ui, unrestrictedMode()), "text.secondary");
             FrameLayout warningInset = new FrameLayout(ui.context); warningInset.setPadding(ui.dp(9), 0, ui.dp(9), 0); NativeDomainPresentation.find(ui).padding(warningInset, 0, 0);

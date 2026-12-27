@@ -59,7 +59,7 @@ final class NativePdfPreview extends LinearLayout implements AutoCloseable {
         viewport.addView(page, new FrameLayout.LayoutParams(-1, -1));
         status = NativeFilePreview.empty(ui, ui.t("Loading file…"));
         status.setGravity(Gravity.CENTER); status.setBackgroundColor(ui.soft);
-        presentation.paint(status, snapshot -> status.setBackgroundColor(new WebPalette(snapshot.dark).soft));
+        presentation.paint(status, snapshot -> status.setBackgroundColor(snapshot.palette.soft));
         presentation.textColor(status, snapshot -> NativeDomainPresentation.color(snapshot, statusFailed ? "error" : "muted"));
         status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         viewport.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));

@@ -33,7 +33,7 @@ final class NativeFileHeader extends LinearLayout {
         // The browser owns the 1px left border; accumulate it with the 14px inset.
         setPadding(ui.dp(1 + 14) - ui.dp(1), 0, ui.dp(14), 0); NativeDomainPresentation.bindPadding(ui, this, 0, 0);
         setBackgroundColor(ui.sidebar); setClipChildren(false);
-        presentation.paint(this, next -> setBackgroundColor(new WebPalette(next.dark).sidebar));
+        presentation.paint(this, next -> setBackgroundColor(next.palette.sidebar));
         title = new LinearLayout(ui.context) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 measureTitle(widthSpec);

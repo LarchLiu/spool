@@ -32,7 +32,7 @@ final class NativePeopleMenu {
     }
     private TextView badge(int count) {
         TextView text = NativeDomainPresentation.find(ui).meta(NativePeopleModel.badge(count)); NativeDomainPresentation.find(ui).textColor(text, "onPrimary"); text.setMinimumHeight(ui.dp(17));
-        text.setMinWidth(ui.dp(17)); text.setPadding(ui.dp(4), 0, ui.dp(4), 0); NativeDomainPresentation.find(ui).padding(text, 0, 0); text.setGravity(Gravity.CENTER); text.setBackground(ui.shape(ui.primary, 10, 0)); NativeDomainPresentation.find(ui).paint(text, next -> text.setBackground(ui.shape(new WebPalette(next.dark).primary, NativeDomainPresentation.find(ui).corner(next, 10), 0)));
+        text.setMinWidth(ui.dp(17)); text.setPadding(ui.dp(4), 0, ui.dp(4), 0); NativeDomainPresentation.find(ui).padding(text, 0, 0); text.setGravity(Gravity.CENTER); text.setBackground(ui.shape(ui.primary, 10, 0)); NativeDomainPresentation.find(ui).paint(text, next -> text.setBackground(ui.shape(next.palette.primary, NativeDomainPresentation.find(ui).corner(next, 10), 0)));
         return text;
     }
     private void item(LinearLayout row, View child, int gap) {
@@ -59,7 +59,7 @@ final class NativePeopleMenu {
     }
     private void action(View view, String tag, String label, Runnable action) {
         view.setTag(tag); ui.focusOnPress(view); view.setContentDescription(label);
-        view.setBackground(ui.states(0, 4, 0, ui.controlHover, 0)); NativeDomainPresentation.find(ui).paint(view, next -> view.setBackground(ui.states(0, NativeDomainPresentation.find(ui).corner(next, 4), 0, new WebPalette(next.dark).controlHover, 0)));
+        view.setBackground(ui.states(0, 4, 0, ui.controlHover, 0)); NativeDomainPresentation.find(ui).paint(view, next -> view.setBackground(ui.states(0, NativeDomainPresentation.find(ui).corner(next, 4), 0, next.palette.controlHover, 0)));
         view.setOnClickListener(target -> { popover.dismiss(); action.run(); });
         view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View target, android.view.accessibility.AccessibilityNodeInfo info) { super.onInitializeAccessibilityNodeInfo(target, info); info.setClassName("android.widget.Button"); }

@@ -44,7 +44,7 @@ final class NativeApprovalActions extends ViewGroup {
         if (deny != null) {
             int fill = androidx.core.graphics.ColorUtils.blendARGB(ui.soft, ui.text, .20f);
             deny.setBackground(ui.states(fill, 9, ui.borderStrong, androidx.core.graphics.ColorUtils.blendARGB(ui.soft, ui.text, .24f), fill));
-            chrome.paint(deny, next -> { WebPalette palette = new WebPalette(next.dark); int base = androidx.core.graphics.ColorUtils.blendARGB(palette.soft, palette.text, .20f); deny.setBackground(ui.states(base, chrome.corner(next, 9), NativeDomainPresentation.color(next, "border"), androidx.core.graphics.ColorUtils.blendARGB(palette.soft, palette.text, .24f), base)); }); size(deny); addView(deny);
+            chrome.paint(deny, next -> { WebPalette palette = next.palette; int base = androidx.core.graphics.ColorUtils.blendARGB(palette.soft, palette.text, .20f); deny.setBackground(ui.states(base, chrome.corner(next, 9), NativeDomainPresentation.color(next, "border"), androidx.core.graphics.ColorUtils.blendARGB(palette.soft, palette.text, .24f), base)); }); size(deny); addView(deny);
         }
         if (request.optBoolean("default_to_no")) {
             for (JSONObject option : options) if (!contentRequired(option)) { selected = option; break; }
@@ -82,7 +82,7 @@ final class NativeApprovalActions extends ViewGroup {
     private android.graphics.drawable.Drawable splitBackground(boolean end) {
         android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
         float radius = ui.dp(chrome.corner(chrome.snapshot(), 9));
-        WebPalette palette = new WebPalette(chrome.snapshot().dark);
+        WebPalette palette = chrome.snapshot().palette;
         float[] corners = end ? new float[] {0,0,radius,radius,radius,radius,0,0} : new float[] {radius,radius,0,0,0,0,radius,radius};
         for (int i=0; i<4; i++) {
             android.graphics.drawable.GradientDrawable shape = ui.shape(i==1 || i==2 ? palette.primaryHover : palette.primary, 0, 0);

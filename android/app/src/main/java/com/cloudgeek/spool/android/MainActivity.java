@@ -3717,8 +3717,13 @@ public final class MainActivity extends Activity {
         if (typographyPreferences == null || appearancePreferences == null) return;
         int width = root != null && root.getWidth() > 0 ? root.getWidth() : getWindow().getDecorView().getWidth();
         if (width == 0) width = Math.round(getResources().getConfiguration().screenWidthDp * getResources().getDisplayMetrics().density);
-        appearanceRuntime.refresh(theme, typographyPreferences.snapshot(), appearancePreferences.snapshot(), appearanceSignals,
+        NativeAppearanceSnapshot snapshot = appearanceRuntime.refresh(theme, typographyPreferences.snapshot(), appearancePreferences.snapshot(), appearanceSignals,
                 getResources().getConfiguration(), getResources().getDisplayMetrics(), width, locale());
+        if (ui != null) ui.refreshPresentation(snapshot, locale());
+        if (root != null && snapshot.paletteChanged) {
+            root.setBackgroundColor(snapshot.palette.surface);
+            NativeWindow.palette(getWindow(), snapshot.palette);
+        }
     }
 
     /** 本地外观只更新存活的展示层，不能停止媒体、重连或重建历史与输入。 */
@@ -3726,16 +3731,13 @@ public final class MainActivity extends Activity {
         boolean dark = theme.equals("dark") || theme.equals("system")
                 && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         setTheme(dark ? R.style.SpoolDarkTheme : R.style.SpoolTheme);
-        if (ui != null) ui.refreshPresentation(dark, locale());
+        // 子窗口从父 UI 继承 locale；必须在组合快照通知之前提交语言，保留当前已解析色板。
+        if (ui != null && !ui.locale.equals(locale())) ui.refreshPresentation(ui.dark, locale());
         refreshTypographySnapshot();
         if (ui != null && root != null) {
             root.setBackgroundColor(ui.surface);
-            getWindow().setStatusBarColor(ui.surface);
-            getWindow().setNavigationBarColor(ui.surface);
-            View decor = getWindow().getDecorView();
-            int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            decor.setSystemUiVisibility(dark ? decor.getSystemUiVisibility() & ~light : decor.getSystemUiVisibility() | light);
-            root.requestApplyInsets(); root.requestLayout(); root.invalidate();
+            NativeWindow.palette(getWindow(), ui.currentPalette());
+            root.requestApplyInsets(); root.invalidate();
         }
         if (appearanceDialog != null) appearanceDialog.refreshPreferences(theme, language);
         if (settingsDialog != null) settingsDialog.refreshPreferences(theme, language);
@@ -9445,7 +9447,7 @@ public final class MainActivity extends Activity {
         presentation.padding(row, 16, 16); presentation.margins(row, 24, 0);
         presentation.margins(help, 5, 0); presentation.padding(pushSettingsEntryStatus, 6, 0);
         presentation.paint(row, snapshot -> {
-            WebPalette palette = new WebPalette(snapshot.dark);
+            WebPalette palette = snapshot.palette;
             row.setBackground(ui.states(palette.input, presentation.corner(snapshot, 12), NativeDomainPresentation.color(snapshot, "border"), palette.controlActive, palette.input));
             bell.setImageTintList(android.content.res.ColorStateList.valueOf(palette.text));
             arrow.setImageTintList(android.content.res.ColorStateList.valueOf(NativeDomainPresentation.color(snapshot, "muted")));

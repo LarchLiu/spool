@@ -111,7 +111,12 @@ class NativeTabs extends FrameLayout {
         if (presentation != null) {
             params.height = -2; tab.setMinimumHeight(ui.dp(tabHeight()));
             presentation.tab(tab);
-            presentation.textColor(tab, next -> next.moreContrast && !tab.isSelected() ? ui.text : textColor(tab.isSelected()));
+            java.lang.ref.WeakReference<Button> target = new java.lang.ref.WeakReference<>(tab);
+            presentation.textColor(tab, next -> {
+                Button button = target.get();
+                boolean selected = button != null && button.isSelected();
+                return next.moreContrast || selected || !next.dark ? next.palette.text : next.palette.muted;
+            });
             presentation.padding(tab, size == Size.COMPACT ? 6 : 8, size == Size.COMPACT ? 6 : 8);
             presentation.paint(tab, next -> tab.setBackground(buttonBackground(key, tab.isSelected())));
         }
@@ -123,7 +128,7 @@ class NativeTabs extends FrameLayout {
     void presentation(NativeDomainPresentation owner) {
         presentation = owner;
         owner.paint(this, next -> {
-            WebPalette palette = new WebPalette(next.dark);
+            WebPalette palette = next.palette;
             // 普通模式保留轨道原有分隔线；增强对比度再提高边框，不让机制接入提前改变经典颜色。
             track.updateAppearance(palette.soft, next.moreContrast ? palette.text : palette.line, owner.corner(next, 8), palette.shadow);
             indicator.setColor(next.dark ? palette.sidebar : palette.elevated);
@@ -176,7 +181,7 @@ class NativeTabs extends FrameLayout {
         return background;
     }
 
-    private int textColor(boolean selected) { return selected && ui.dark ? ui.thumb : selected || !ui.dark ? ui.text : ui.muted; }
+    private int textColor(boolean selected) { return selected || !ui.dark ? ui.text : ui.muted; }
 
     private void updateIndicator() {
         Button selected = buttons.get(selection);

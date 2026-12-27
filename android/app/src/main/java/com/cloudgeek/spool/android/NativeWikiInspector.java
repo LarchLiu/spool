@@ -46,7 +46,7 @@ final class NativeWikiInspector extends LinearLayout {
         super(ui.context); this.ui = ui; this.presentation = presentation;
         setOrientation(VERTICAL); setPadding(ui.dp(18), 0, ui.dp(18), 0);
         presentation.padding(this, 27, 20);
-        presentation.paint(this, next -> { snapshot = next; setBackgroundColor(new WebPalette(next.dark).surface); });
+        presentation.paint(this, next -> { snapshot = next; setBackgroundColor(next.palette.surface); });
         setContentDescription(ui.t("Contents")); addView(heading("On this page", "list"));
         LinearLayout toc = ui.column();
         for (int i = 0; i < headings.size(); i++) {
@@ -58,7 +58,7 @@ final class NativeWikiInspector extends LinearLayout {
             entry.setPadding(ui.dp(10 + (level - 2) * 10), 0, ui.dp(4), 0);
             entry.setMinimumHeight(ui.dp(27)); presentation.padding(entry, 5, 5);
             presentation.paint(entry, next -> {
-                WebPalette palette = new WebPalette(next.dark);
+                WebPalette palette = next.palette;
                 int[][] states = {{android.R.attr.state_selected}, {}};
                 StateListDrawable indicator = new StateListDrawable();
                 indicator.addState(states[0], new ColorDrawable(palette.primary));

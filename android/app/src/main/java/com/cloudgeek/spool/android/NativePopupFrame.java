@@ -38,10 +38,10 @@ final class NativePopupFrame extends FrameLayout {
     }
 
     private void updatePresentation(NativeAppearanceSnapshot next) {
-        WebPalette palette = new WebPalette(next.dark);
+        WebPalette palette = next.palette;
         float corner = normalRadius * NativeTypography.cornerScale(next.preferences.value("layout", "corner_style"));
         radius = corner * getResources().getDisplayMetrics().density;
-        int border = !bordered ? 0 : next.moreContrast ? palette.text : lineBorder ? palette.line : palette.borderStrong;
+        int border = !bordered ? 0 : lineBorder ? palette.line : palette.borderStrong;
         surface.updateAppearance(palette.elevated, border, corner, themedShadow ? palette.shadow : fixedShadow);
     }
 

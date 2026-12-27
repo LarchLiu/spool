@@ -63,6 +63,36 @@ test(
       window.spoolTypographyPreview.preferences.update("small"),
     );
     await frames(page);
+    const clampedReading = await page.evaluate(async () => {
+      const { protectTypographyScroll, preservingTypographyScroll, updateTypographyLayout } =
+        await import("/src/typography-layout.ts");
+      const scroller = document.createElement("div");
+      scroller.style.cssText = "position:fixed;left:0;top:0;width:250px;height:100px;overflow:auto;overflow-anchor:none;z-index:2147483647;background:white";
+      for (let i = 0; i < 30; i++) {
+        const row = document.createElement("div");
+        row.dataset.anchorId = `clamped:${i}`; row.style.height = "100px"; row.textContent = `Row ${i}`;
+        scroller.append(row);
+      }
+      document.body.append(scroller);
+      let following = false;
+      const onScroll = () => {
+        if (!preservingTypographyScroll(scroller))
+          following = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
+      };
+      scroller.addEventListener("scroll", onScroll);
+      scroller.scrollTop = 2000;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const stop = protectTypographyScroll(scroller, () => following);
+      try {
+        updateTypographyLayout("clamped-reading", () => {
+          for (const row of scroller.children) row.style.height = "30px";
+        });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        return { top: scroller.scrollTop, following };
+      } finally { stop(); scroller.remove(); }
+    });
+    assert.equal(clampedReading.top, 600, "布局钳制后仍恢复原来的可见消息");
+    assert.equal(clampedReading.following, false, "布局产生的 scroll 不能误开启跟随最新");
     const before = await editor.evaluate((el) => ({
       width: el.offsetWidth,
       height: el.offsetHeight,

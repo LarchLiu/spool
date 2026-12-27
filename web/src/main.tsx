@@ -94,7 +94,11 @@ import {
   type HistoryAnchor,
 } from "./history-loading";
 import { hasRunningTurn, runningTurn, stopReply } from "./turn-control";
-import { cancelTypographyScroll, protectTypographyScroll } from "./typography-layout";
+import {
+  cancelTypographyScroll,
+  protectTypographyScroll,
+  preservingTypographyScroll,
+} from "./typography-layout";
 import type {
   User,
   Project,
@@ -4230,7 +4234,7 @@ function App() {
           ref={history}
           onScroll={() => {
             const e = history.current;
-            if (e) {
+            if (e && !preservingTypographyScroll(e)) {
               follow.current =
                 e.scrollHeight - e.scrollTop - e.clientHeight < 90;
               setShowLatest(!follow.current);

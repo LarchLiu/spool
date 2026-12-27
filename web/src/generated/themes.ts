@@ -1,0 +1,200 @@
+// 由 tools/generate-design-tokens.mjs 生成，请修改 ui/themes/*.json，不要手工编辑。
+function freeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+// 经典主题没有覆盖；其余主题仅保存相对经典 CSS 变量的差异。
+export const builtInThemes = freeze({
+  "spool": {
+    "light": {},
+    "dark": {}
+  },
+  "paper": {
+    "light": {
+      "--atmosphere": "#F6EEDD",
+      "--border-strong": "#D6C8B2",
+      "--color-primary": "#9B603E",
+      "--color-primary-hover": "#804C30",
+      "--control-active": "#D6C7AD",
+      "--control-hover": "#E0D3BE",
+      "--elevated": "#FFF9EF",
+      "--header": "#FBF6EC",
+      "--hover": "#E9DFCE",
+      "--input": "#F7F0E3",
+      "--line": "#E6DDCE",
+      "--muted": "#81796C",
+      "--selected": "#E8D8C3",
+      "--sidebar": "#F0E8D9",
+      "--soft": "#EEE5D5",
+      "--subtle": "#A49B8D",
+      "--surface": "#FBF6EC",
+      "--text": "#39352E",
+      "--thumb": "#FFF9EF",
+      "--track": "#E7DCCB"
+    },
+    "dark": {
+      "--atmosphere": "#2E281F",
+      "--border-strong": "#514535",
+      "--color-primary": "#C7956F",
+      "--color-primary-hover": "#D5A581",
+      "--control-active": "#574832",
+      "--control-hover": "#493D2D",
+      "--elevated": "#302B23",
+      "--header": "#29251F",
+      "--hover": "#332D24",
+      "--input": "#2D281F",
+      "--line": "#3D352A",
+      "--muted": "#A79C8A",
+      "--selected": "#473A2C",
+      "--sidebar": "#221F19",
+      "--soft": "#393126",
+      "--subtle": "#807564",
+      "--surface": "#29251F",
+      "--text": "#DED5C7",
+      "--thumb": "#DED3BE",
+      "--track": "#4A4031"
+    }
+  },
+  "mist": {
+    "light": {
+      "--atmosphere": "#EEF5FA",
+      "--border-strong": "#C8D6E0",
+      "--color-primary": "#4C718C",
+      "--color-primary-hover": "#3B5D76",
+      "--control-active": "#C4D6E4",
+      "--control-hover": "#D2E1EC",
+      "--elevated": "#FAFCFE",
+      "--header": "#F5F9FC",
+      "--hover": "#E1EBF2",
+      "--input": "#F0F6FA",
+      "--line": "#DCE5EA",
+      "--muted": "#788892",
+      "--selected": "#D5E4EF",
+      "--sidebar": "#E9F0F5",
+      "--soft": "#E7EFF5",
+      "--subtle": "#9BA9B2",
+      "--surface": "#F5F9FC",
+      "--text": "#303A42",
+      "--thumb": "#FAFCFE",
+      "--track": "#DCE7EF"
+    },
+    "dark": {
+      "--atmosphere": "#23303B",
+      "--border-strong": "#3A5061",
+      "--color-primary": "#83A9C4",
+      "--color-primary-hover": "#94B9D3",
+      "--control-active": "#405C70",
+      "--control-hover": "#354B5C",
+      "--elevated": "#27323B",
+      "--header": "#202A32",
+      "--hover": "#293741",
+      "--input": "#232F38",
+      "--line": "#2C3A45",
+      "--muted": "#95A7B4",
+      "--selected": "#344A5B",
+      "--sidebar": "#1A232B",
+      "--soft": "#2C3B47",
+      "--subtle": "#6E8392",
+      "--surface": "#202A32",
+      "--text": "#D0DBE2",
+      "--thumb": "#DCE7EF",
+      "--track": "#3B4D5B"
+    }
+  },
+  "forest": {
+    "light": {
+      "--atmosphere": "#EEF6E9",
+      "--border-strong": "#C8D8BE",
+      "--color-primary": "#4B7356",
+      "--color-primary-hover": "#3B5E44",
+      "--control-active": "#C3D5B7",
+      "--control-hover": "#D2E1C8",
+      "--elevated": "#FAFDF8",
+      "--header": "#F5FAF3",
+      "--hover": "#E1EBD9",
+      "--input": "#F0F6EC",
+      "--line": "#DBE5D9",
+      "--muted": "#7A8A7B",
+      "--selected": "#D6E5CF",
+      "--sidebar": "#EAF1E6",
+      "--soft": "#E7EFDF",
+      "--subtle": "#9EAD9D",
+      "--surface": "#F5FAF3",
+      "--text": "#303C33",
+      "--thumb": "#FAFDF8",
+      "--track": "#DCE8D4"
+    },
+    "dark": {
+      "--atmosphere": "#263225",
+      "--border-strong": "#40563A",
+      "--color-primary": "#8BB580",
+      "--color-primary-hover": "#9FC794",
+      "--control-active": "#455C3C",
+      "--control-hover": "#3C5035",
+      "--elevated": "#29342A",
+      "--header": "#222C22",
+      "--hover": "#2B392A",
+      "--input": "#253025",
+      "--line": "#303E2D",
+      "--muted": "#98AB94",
+      "--selected": "#3B5035",
+      "--sidebar": "#1C251B",
+      "--soft": "#2F3D2C",
+      "--subtle": "#74866D",
+      "--surface": "#222C22",
+      "--text": "#D2DED0",
+      "--thumb": "#DCE8D4",
+      "--track": "#40513B"
+    }
+  },
+  "graphite": {
+    "light": {
+      "--atmosphere": "#F2F2F2",
+      "--border-strong": "#D1D1D1",
+      "--color-primary": "#626262",
+      "--color-primary-hover": "#4F4F4F",
+      "--control-active": "#CCCCCC",
+      "--control-hover": "#D9D9D9",
+      "--elevated": "#FDFDFD",
+      "--header": "#F8F8F8",
+      "--hover": "#E5E5E5",
+      "--input": "#F4F4F4",
+      "--line": "#E2E2E2",
+      "--muted": "#828282",
+      "--selected": "#DFDFDF",
+      "--sidebar": "#EEEEEE",
+      "--soft": "#EAEAEA",
+      "--subtle": "#A2A2A2",
+      "--surface": "#F8F8F8",
+      "--text": "#343434",
+      "--thumb": "#FDFDFD",
+      "--track": "#DFDFDF"
+    },
+    "dark": {
+      "--atmosphere": "#2A2A2A",
+      "--border-strong": "#454545",
+      "--color-primary": "#AAAAAA",
+      "--color-primary-hover": "#BDBDBD",
+      "--control-active": "#4D4D4D",
+      "--control-hover": "#404040",
+      "--elevated": "#2C2C2C",
+      "--header": "#242424",
+      "--hover": "#2E2E2E",
+      "--input": "#282828",
+      "--line": "#343434",
+      "--muted": "#9B9B9B",
+      "--selected": "#3F3F3F",
+      "--sidebar": "#1D1D1D",
+      "--soft": "#333333",
+      "--subtle": "#777777",
+      "--surface": "#242424",
+      "--text": "#D5D5D5",
+      "--thumb": "#E5E5E5",
+      "--track": "#474747"
+    }
+  }
+} as const);
+export type BuiltInTheme = keyof typeof builtInThemes;

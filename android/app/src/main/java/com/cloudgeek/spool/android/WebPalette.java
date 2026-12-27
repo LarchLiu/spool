@@ -66,4 +66,56 @@ class WebPalette {
         track = dark ? 0xff464a43 : 0xffe5e9e1;
         thumb = dark ? 0xffe6e9e2 : 0xffffffff;
     }
+    WebPalette(boolean dark, java.util.Map<String, String> colors) {
+        WebPalette classic = new WebPalette(dark);
+        text = color(colors, "--text", classic.text);
+        muted = color(colors, "--muted", classic.muted);
+        subtle = color(colors, "--subtle", classic.subtle);
+        line = color(colors, "--line", classic.line);
+        green = color(colors, "--green", classic.green);
+        primary = color(colors, "--color-primary", classic.primary);
+        primaryHover = color(colors, "--color-primary-hover", classic.primaryHover);
+        onPrimary = color(colors, "--color-on-primary", classic.onPrimary);
+        surface = color(colors, "--surface", classic.surface);
+        sidebar = color(colors, "--sidebar", classic.sidebar);
+        elevated = color(colors, "--elevated", classic.elevated);
+        soft = color(colors, "--soft", classic.soft);
+        hover = color(colors, "--hover", classic.hover);
+        controlHover = color(colors, "--control-hover", classic.controlHover);
+        controlActive = color(colors, "--control-active", classic.controlActive);
+        selected = color(colors, "--selected", classic.selected);
+        input = color(colors, "--input", classic.input);
+        header = color(colors, "--header", classic.header);
+        atmosphere = color(colors, "--atmosphere", classic.atmosphere);
+        borderStrong = color(colors, "--border-strong", classic.borderStrong);
+        error = color(colors, "--error-text", classic.error);
+        errorBg = color(colors, "--error-bg", classic.errorBg);
+        errorBorder = color(colors, "--error-border", classic.errorBorder);
+        noticeBg = color(colors, "--notice-bg", classic.noticeBg);
+        noticeText = color(colors, "--notice-text", classic.noticeText);
+        notificationCompleted = color(colors, "--notification-completed", classic.notificationCompleted);
+        notificationFailed = color(colors, "--notification-failed", classic.notificationFailed);
+        notificationApproval = color(colors, "--notification-approval", classic.notificationApproval);
+        shadow = color(colors, "--shadow", classic.shadow);
+        track = color(colors, "--track", classic.track);
+        thumb = color(colors, "--thumb", classic.thumb);
+    }
+    // 输入是已解析的 CSS 十六进制色；缺项保留对应明暗模式的经典精确值。
+    private static int color(java.util.Map<String, String> colors, String name, int fallback) {
+        String value = colors == null ? null : colors.get(name);
+        if (value == null) return fallback;
+        if (!value.matches("#(?:[a-fA-F0-9]{3}|[a-fA-F0-9]{4}|[a-fA-F0-9]{6}|[a-fA-F0-9]{8})"))
+            throw new IllegalArgumentException("非法已解析颜色: " + name);
+        String hex = value.substring(1);
+        if (hex.length() <= 4) {
+            StringBuilder expanded = new StringBuilder();
+            for (int index = 0; index < hex.length(); index++)
+                expanded.append(hex.charAt(index)).append(hex.charAt(index));
+            hex = expanded.toString();
+        }
+        long bits = Long.parseLong(hex, 16);
+        // CSS 的透明通道在末尾，Android 的透明通道在开头。
+        return hex.length() == 8 ? (int) ((bits >>> 8) | ((bits & 0xffL) << 24))
+                : (int) (0xff000000L | bits);
+    }
 }

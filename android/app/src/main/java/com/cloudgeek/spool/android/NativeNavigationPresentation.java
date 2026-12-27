@@ -41,23 +41,23 @@ final class NativeNavigationPresentation {
         if (texts.containsKey(view)) return;
         text(view, role);
         keepColors(view, next -> {
-            WebPalette palette = new WebPalette(next.dark);
+            WebPalette palette = next.palette;
             return new ColorStateList(new int[][]{{android.R.attr.state_selected}, {}},
-                    new int[]{palette.primary, muted && !next.moreContrast ? palette.muted : palette.text});
+                    new int[]{palette.primary, muted ? palette.muted : palette.text});
         });
     }
     /** Disclosure 的旧 hover/focus 回调不能覆盖已登记的界面角色颜色。 */
     void disclosureLabel(TextView view) {
         if (texts.containsKey(view)) return;
         text(view, "text.label");
-        keepColors(view, next -> ColorStateList.valueOf(new WebPalette(next.dark).text));
+        keepColors(view, next -> ColorStateList.valueOf(next.palette.text));
     }
     void panelTab(NativePanelAction view) {
         text(view, "text.ui");
         keepColors(view, next -> {
-            WebPalette palette = new WebPalette(next.dark);
+            WebPalette palette = next.palette;
             return new ColorStateList(new int[][]{{android.R.attr.state_selected}, {}},
-                    new int[]{palette.text, next.moreContrast ? palette.text : palette.muted});
+                    new int[]{palette.text, palette.muted});
         });
         beforeDraw(view, () -> panelSelection(view));
     }
