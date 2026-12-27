@@ -29,6 +29,11 @@ import {
   subscribeDesktopTypography,
 } from "./runtime";
 import { settingsCall } from "./settings-client";
+import { createThemeLibraryForSurface } from "./theme-library-runtime";
+import {
+  appearanceWithThemeLibrary,
+  type ThemeLibraryStore,
+} from "./theme-library";
 import {
   typographyPreferences,
   notifyAppearanceEnvironment,
@@ -48,6 +53,11 @@ export function appearancePreferences() {
     isDesktopChat()
       ? {
           read: () => desktopAppearancePreferences(),
+          selectSavedTheme:
+            window.location.pathname === "/desktop.html"
+              ? (record) =>
+                  settingsCall<StoredAppearance>("ApplySavedTheme", record.id)
+              : undefined,
           write:
             window.location.pathname === "/desktop.html"
               ? (group, patch) =>
@@ -85,7 +95,10 @@ export function createDocumentAppearance(
   surface: Window,
   store = appearancePreferences(),
   typography = typographyPreferences(),
+  library?: ThemeLibraryStore,
 ) {
+  const ownsLibrary = !library;
+  const localLibrary = library ?? createThemeLibraryForSurface(surface);
   const resolver = new AppearanceRuntime();
   let system: AppearanceSystem = defaultAppearanceSystem;
   let theme: "light" | "dark" =
@@ -104,7 +117,10 @@ export function createDocumentAppearance(
     const next = resolver.update({
       theme,
       textSize: typography.getSnapshot().textSize,
-      preferences: store.getSnapshot().preferences,
+      preferences: appearanceWithThemeLibrary(
+        store.getSnapshot().preferences,
+        localLibrary.getSnapshot(),
+      ),
       system,
       typographyEnvironment: JSON.stringify([
         root.lang,
@@ -194,6 +210,7 @@ export function createDocumentAppearance(
   surface.addEventListener("resize", refresh);
   surface.document.fonts?.addEventListener("loadingdone", fontsChanged);
   const stopPreferences = store.subscribe(refresh);
+  const stopLibrary = localLibrary.subscribe(refresh);
   const stopTypography = typography.subscribe(refresh);
   // normal 初值可能与默认值相同而不触发偏好发布，但仍须在门控解除后应用系统策略。
   const stopTypographyReady = isDesktopChat(surface)
@@ -229,6 +246,8 @@ export function createDocumentAppearance(
     destroy() {
       disposed = true;
       stopPreferences();
+      stopLibrary();
+      if (ownsLibrary) localLibrary.destroy();
       stopTypography();
       stopTypographyReady();
       stopSystem();

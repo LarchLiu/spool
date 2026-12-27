@@ -23,3 +23,11 @@ export function appearanceSettingsTextKeys(schema) {
   for (const message of schema.messages ?? []) add(message);
   return keys;
 }
+
+// 编辑器的颜色角色和提示也由共享模型提供，不扫描技术字段或颜色变量。
+export function themeEditorTextKeys(schema) {
+  return new Set([
+    ...(schema.roles ?? []).map(role => role.label),
+    ...(schema.messages ?? []),
+  ].filter(value => typeof value === 'string'));
+}

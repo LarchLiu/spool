@@ -17,6 +17,8 @@ import { CustomSelect } from "./custom-select";
 import type { AppearanceGroup } from "./appearance-preferences";
 import type { TextSize } from "./generated/typography";
 import type { MessageKey, Translator } from "./i18n";
+import type { ThemeLibraryStore } from "./theme-library";
+import { ThemeLibraryPanel } from "./theme-library-panel";
 import {
   personalizationSchema,
   personalizationTargets,
@@ -85,9 +87,11 @@ function ResetConfirmation({
 export function PersonalizationSettingsPanel({
   stores,
   t,
+  library,
 }: {
   stores: PersonalizationStores;
   t: Translator;
+  library?: ThemeLibraryStore;
 }) {
   const appearance = useSyncExternalStore(
     stores.appearance.subscribe,
@@ -300,6 +304,14 @@ export function PersonalizationSettingsPanel({
                 {translate(group.resetLabel)}
               </button>
             </fieldset>
+            {groupID === "palette" && library && (
+              <ThemeLibraryPanel
+                stores={stores}
+                library={library}
+                t={t}
+                disabled={saving || readOnly}
+              />
+            )}
           </details>
         );
       })}

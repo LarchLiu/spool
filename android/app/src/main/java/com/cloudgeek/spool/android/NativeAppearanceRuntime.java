@@ -13,6 +13,8 @@ final class NativeAppearanceRuntime {
     private NativeAppearanceSnapshot snapshot;
     private String paletteKey, shapeKey, motionKey, statusKey;
     private long paletteRevision;
+    private NativeThemeLibrary.Snapshot library;
+    void library(NativeThemeLibrary.Snapshot library) { this.library = library; }
     NativeAppearanceRuntime(NativeTypographyRuntime typography) { this.typography = typography; }
     NativeAppearanceSnapshot snapshot() { NativeAppearancePreferences.requireMain(); return snapshot; }
     NativeAppearancePreferences.Subscription subscribe(Consumer<NativeAppearanceSnapshot> listener) {
@@ -26,7 +28,9 @@ final class NativeAppearanceRuntime {
         boolean more = system.moreContrast || preferences.value("accessibility", "contrast").equals("more");
         boolean transparent = system.reduceTransparency || preferences.value("accessibility", "transparency").equals("reduce");
         boolean motion = system.reduceMotion || preferences.value("accessibility", "motion").equals("reduce");
-        String palette = dark + "|" + preferences.group("palette") + '|' + preferences.value("layout", "bubble_style")
+        boolean missing = preferences.value("palette", "theme_style").equals("custom")
+                && library != null && library.missing(preferences.value("palette", "active_theme_id"));
+        String palette = dark + "|" + missing + '|' + preferences.group("palette") + '|' + preferences.value("layout", "bubble_style")
                 + '|' + preferences.value("code", "code_theme") + '|' + more + '|' + transparent;
         String shape = preferences.value("layout", "corner_style"), animation = Boolean.toString(motion);
         String status = theme + "|" + preferences.sequence + '|' + system.motionSupported + '|' + system.contrastSupported + '|' + system.transparencySupported
@@ -40,7 +44,8 @@ final class NativeAppearanceRuntime {
         paletteKey = palette; shapeKey = shape; motionKey = animation; statusKey = status;
         NativeAppearanceSnapshot next = new NativeAppearanceSnapshot(theme, text.textSize, dark, preferences, system,
                 snapshot == null ? 1 : snapshot.sequence + 1, paletteRevision, typography.revision(), typography.layoutRevision(), p, t, l, s, m,
-                p || snapshot == null ? null : snapshot.themePalette);
+                missing ? NativeThemePalette.resolve("spool", dark, "spool", java.util.Map.of(), java.util.Map.of(), more, transparent)
+                        : p || snapshot == null ? null : snapshot.themePalette);
         snapshot = next;
         for (Consumer<NativeAppearanceSnapshot> listener : new ArrayList<>(listeners)) { if (snapshot != next) break; listener.accept(next); }
         return snapshot;

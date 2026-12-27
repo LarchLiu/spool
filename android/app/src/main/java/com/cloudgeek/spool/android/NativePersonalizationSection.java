@@ -29,6 +29,7 @@ final class NativePersonalizationSection extends LinearLayout implements AutoClo
     final NativeUi ui;
     final NativeSelect textSize;
     final Button resetTextSize, resetAll, retryReset;
+    final NativeThemeLibrarySection themes;
     final TextView status;
     final Map<String, GroupControls> groups = new LinkedHashMap<>();
     private final NativeAppearancePreferences appearance;
@@ -99,6 +100,9 @@ final class NativePersonalizationSection extends LinearLayout implements AutoClo
             card.addView(reset, new LayoutParams(-1, -2));
             addView(card, new LayoutParams(-1, -2));
         }
+        addView(gap(16));
+        themes = new NativeThemeLibrarySection(ui, appearance);
+        addView(themes, new LayoutParams(-1, -2));
         addView(gap(16));
         status = presentation.secondary("");
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -277,6 +281,7 @@ final class NativePersonalizationSection extends LinearLayout implements AutoClo
         if (closed) return;
         closed = true;
         unsubscribe();
+        themes.close();
         presentation.close();
     }
 }

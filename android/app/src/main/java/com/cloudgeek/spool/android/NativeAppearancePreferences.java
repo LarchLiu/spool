@@ -59,6 +59,21 @@ final class NativeAppearancePreferences {
     private final Handler main = new Handler(Looper.getMainLooper());
     private Snapshot snapshot;
     private boolean writing;
+    private boolean systemMoreContrast;
+    void systemMoreContrast(boolean more) { requireMain(); systemMoreContrast = more; }
+
+    /** 库选择只经权威记录验证后一次提交；普通 patch 仍禁止同时注入颜色与 ID。 */
+    Update applySavedTheme(NativeThemeLibrary library, String id, long expectedRevision) {
+        requireMain(); refresh();
+        if (snapshot.state("palette") == State.READ_ONLY) return Update.READ_ONLY;
+        if (snapshot.state("palette") == State.UNAVAILABLE) return Update.SAVE_FAILED;
+        NativeThemeLibrary.Record record;
+        try { record = library.expected(id, expectedRevision); }
+        catch (NativeThemeLibrary.Failure failure) { return Update.CONFLICT; }
+        JSONObject value = snapshot.group("palette");
+        put(value, "theme_style", "custom"); put(value, "custom_colors", NativeThemeLibrary.colors(record.theme)); put(value, "active_theme_id", record.id);
+        return save("palette", value, true);
+    }
     private final SharedPreferences.OnSharedPreferenceChangeListener changed = (prefs, key) -> {
         if (key != null && !GROUPS.contains(key)) return;
         Runnable refresh = () -> { if (!writing) refresh(); };
@@ -167,7 +182,7 @@ final class NativeAppearancePreferences {
         if (group.equals("palette") && (value.optString("theme_style").equals("custom") || validateNewCustom)) {
             JSONObject custom = value.optJSONObject("custom_colors");
             if (custom != null) {
-                boolean more = snapshot.value("accessibility", "contrast").equals("more");
+                boolean more = systemMoreContrast || snapshot.value("accessibility", "contrast").equals("more");
                 if (!NativeThemePalette.validate(custom, more)) return Update.INVALID;
             }
         }
@@ -220,15 +235,21 @@ final class NativeAppearancePreferences {
             requireMain(); checkOpen(); Map<String, String> groups = new LinkedHashMap<>(snapshot.groups); groups.put(group, value.toString());
             return new Snapshot(groups, snapshot.states, snapshot.sequences, snapshot.badFields, snapshot.sequence);
         }
-        Update commit(boolean confirmOverwrite) {
+        Update commit(boolean confirmOverwrite) { return commit(confirmOverwrite, Set.of()); }
+        /** 编辑器明确应用自定义配色，确认覆盖时也不能被外部内置风格选择吞掉。 */
+        Update commitPalette(boolean confirmOverwrite) {
+            if (!group.equals("palette")) return Update.INVALID;
+            return commit(confirmOverwrite, Set.of("theme_style", "custom_colors", "active_theme_id"));
+        }
+        private Update commit(boolean confirmOverwrite, Set<String> forced) {
             requireMain(); checkOpen(); refresh();
             if (baseline != snapshot.groupSequence(group) && !confirmOverwrite) return Update.CONFLICT;
             if (snapshot.state(group) == State.READ_ONLY) return Update.READ_ONLY;
             if (snapshot.state(group) == State.UNAVAILABLE) return Update.SAVE_FAILED;
             // 只提交相对打开时基线的编辑，确认冲突也不覆盖同组未编辑的外部字段。
-            JSONObject patch = new JSONObject(); Set<String> fields = new LinkedHashSet<>(keys(baselineValue)); fields.addAll(keys(value));
+            JSONObject patch = new JSONObject(); Set<String> fields = new LinkedHashSet<>(keys(baselineValue)); fields.addAll(keys(value)); fields.addAll(forced);
             for (String field : fields) {
-                if (baselineValue.has(field) == value.has(field)
+                if (!forced.contains(field) && baselineValue.has(field) == value.has(field)
                         && java.util.Objects.equals(String.valueOf(baselineValue.opt(field)), String.valueOf(value.opt(field)))) continue;
                 put(patch, field, value.has(field) ? value.opt(field) : JSONObject.NULL);
             }

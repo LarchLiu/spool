@@ -32,11 +32,12 @@ type desktopAppearanceResult struct {
 }
 
 type desktopAppearanceRequest struct {
-	group     string
-	patch     json.RawMessage
-	reset     bool
-	authorize func() error
-	reply     chan desktopAppearanceResult
+	group      string
+	patch      json.RawMessage
+	reset      bool
+	savedTheme string
+	authorize  func() error
+	reply      chan desktopAppearanceResult
 }
 
 // 与字号宿主一样，worker 请求串行入队，在 UI 线程保存前重新验证私有设置页。
@@ -86,7 +87,20 @@ func (h *desktopAppearanceHost) Snapshot() desktopAppearanceSnapshot {
 func (h *desktopAppearanceHost) enqueue(group string, patch json.RawMessage, reset bool, authorize func() error) <-chan desktopAppearanceResult {
 	reply := make(chan desktopAppearanceResult, 1)
 	h.queueMu.Lock()
-	h.pending = append(h.pending, desktopAppearanceRequest{group, append(json.RawMessage(nil), patch...), reset, authorize, reply})
+	h.pending = append(h.pending, desktopAppearanceRequest{group: group, patch: append(json.RawMessage(nil), patch...), reset: reset, authorize: authorize, reply: reply})
+	start := !h.scheduled
+	h.scheduled = true
+	h.queueMu.Unlock()
+	if start {
+		h.dispatch(h.drain)
+	}
+	return reply
+}
+
+func (h *desktopAppearanceHost) enqueueSavedTheme(id string, authorize func() error) <-chan desktopAppearanceResult {
+	reply := make(chan desktopAppearanceResult, 1)
+	h.queueMu.Lock()
+	h.pending = append(h.pending, desktopAppearanceRequest{savedTheme: id, group: "palette", authorize: authorize, reply: reply})
 	start := !h.scheduled
 	h.scheduled = true
 	h.queueMu.Unlock()
@@ -112,12 +126,12 @@ func (h *desktopAppearanceHost) drain() {
 			request.reply <- desktopAppearanceResult{h.Snapshot(), err}
 			continue
 		}
-		snapshot, err := h.set(request.group, request.patch, request.reset)
+		snapshot, err := h.set(request.group, request.patch, request.reset, request.savedTheme)
 		request.reply <- desktopAppearanceResult{snapshot, err}
 	}
 }
 
-func (h *desktopAppearanceHost) set(group string, patch json.RawMessage, reset bool) (desktopAppearanceSnapshot, error) {
+func (h *desktopAppearanceHost) set(group string, patch json.RawMessage, reset bool, savedTheme string) (desktopAppearanceSnapshot, error) {
 	h.stateMu.Lock()
 	if h.snapshot.ReadOnly {
 		snapshot := cloneDesktopAppearance(h.snapshot)
@@ -126,7 +140,15 @@ func (h *desktopAppearanceHost) set(group string, patch json.RawMessage, reset b
 	}
 	var preferences workspace.AppearancePreferences
 	var err error
-	if reset {
+	if savedTheme != "" {
+		if store, ok := h.store.(interface {
+			ApplyDesktopSavedTheme(string) (workspace.AppearancePreferences, error)
+		}); ok {
+			preferences, err = store.ApplyDesktopSavedTheme(savedTheme)
+		} else {
+			err = errors.New("desktop theme library is unavailable")
+		}
+	} else if reset {
 		preferences, err = h.store.ResetDesktopAppearance(group)
 	} else {
 		preferences, err = h.store.UpdateDesktopAppearance(group, patch)

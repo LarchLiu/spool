@@ -7,8 +7,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { labMix } from './css-lab.mjs';
 import { generateDesignTokens, paletteHex, readPaletteModel } from '../../tools/generate-design-tokens.mjs';
-import { hasSharedTranslation, appearanceSettingsTextKeys } from './shared-ui-text.mjs';
+import { hasSharedTranslation, appearanceSettingsTextKeys, themeEditorTextKeys } from './shared-ui-text.mjs';
 import { generateAppearanceSettings, readAppearanceSettings } from './appearance-settings.mjs';
+import { generateThemeEditor } from './theme-editor.mjs';
 import { chartPaletteOutputs, readChartPalette } from '../../tools/chart-palette.mjs';
 import { VoiceMessageIcon } from '../../web/src/voice-message-icon.tsx';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -23,6 +24,7 @@ const textOnly = process.argv.includes('--text-only');
 if (!textOnly) {
   generateDesignTokens({ root, check });
   generateAppearanceSettings({ root, check });
+  generateThemeEditor({ root, check });
 }
 // A text task may also add one shared icon without rewriting other assets.
 const textIcon = process.argv.find(arg => arg.startsWith('--icon='))?.slice('--icon='.length);
@@ -217,7 +219,8 @@ const japanese=JSON.parse(fs.readFileSync(path.join(root,'locales/ja.json'),'utf
 const catalogs=[english,chinese,japanese];
 const nativeSource=path.join(root,'android/app/src/main/java/com/cloudgeek/spool/android');
 const textKeys=new Set(['Default','Less','More','The next message creates a new chat with the selected agent and converted context.','Only sending with another agent creates a new chat. The original chat stays unchanged.',
-  ...appearanceSettingsTextKeys(readAppearanceSettings({ root }))]);
+  ...appearanceSettingsTextKeys(readAppearanceSettings({ root })),
+  ...themeEditorTextKeys(JSON.parse(fs.readFileSync(path.join(root, 'ui/theme-editor.json'), 'utf8')))]);
 // MCP approval status text comes from the server rather than native source literals.
 for (const key of [
  'This request uses a form that Spool cannot display yet.',

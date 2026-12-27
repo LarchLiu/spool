@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { appearancePreferences, documentAppearance } from "../appearance";
 import { typographyPreferences } from "../typography";
+import { themeLibrary } from "../theme-library-runtime";
 import { usePresentation } from "../use-presentation";
 import { PersonalizationSettingsPanel } from "../personalization-settings-panel";
 import { CustomSelect } from "../custom-select";
@@ -36,6 +37,7 @@ function PersonalizationPreview() {
     Object.assign(window, {
       spoolPersonalization: {
         ...stores,
+        library: themeLibrary(),
         snapshot: () => documentAppearance().getSnapshot(),
         setUI,
       },
@@ -84,7 +86,11 @@ function PersonalizationPreview() {
             options={languages.map(([value, label]) => ({ value, label }))}
           />
         </div>
-        <PersonalizationSettingsPanel stores={stores} t={t} />
+        <PersonalizationSettingsPanel
+          stores={stores}
+          library={themeLibrary()}
+          t={t}
+        />
       </section>
       <section
         className="personalization-preview-sample"

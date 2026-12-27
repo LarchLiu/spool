@@ -34,6 +34,7 @@ type panel struct {
 	windowChrome           windowChrome
 	typography             *desktopTypographyHost
 	appearance             *desktopAppearanceHost
+	themeLibrary           *desktopThemeLibraryHost
 	chatView               *mygo.WebView
 	chatPresentedView      *mygo.WebView
 	chatURL                string
@@ -283,6 +284,7 @@ func runDesktop() (runErr error) {
 	if err != nil {
 		return err
 	}
+	p.themeLibrary = newDesktopThemeLibraryHost(service.Store, func(fn func()) { p.window.Update(fn) }, p.broadcastDesktopThemeLibrary)
 	p.initUpdates()
 	assets, err := settingsAssets()
 	if err != nil {

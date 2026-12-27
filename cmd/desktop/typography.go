@@ -251,6 +251,7 @@ func watchDesktopTypographyPage(page desktopTypographyPageLifecycle, refresh fun
 
 func (p *panel) sendDesktopPresentation(page *mygo.Page) {
 	p.sendDesktopTypography(page)
+	p.sendDesktopThemeLibrary(page)
 	p.sendDesktopAppearancePreferences(page)
 }
 
@@ -277,6 +278,9 @@ func (p *panel) trackDesktopTypographyWindow(window *mygo.Window) {
 }
 
 func (p *panel) refreshDesktopTypography() {
+	if p.themeLibrary != nil {
+		p.broadcastDesktopThemeLibrary(p.themeLibrary.Snapshot())
+	}
 	if p.typography != nil {
 		p.broadcastDesktopTypography(p.typography.Snapshot())
 	}

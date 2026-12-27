@@ -1,0 +1,267 @@
+.theme-editor-dialog {
+  width: min(1080px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--elevated);
+  color: var(--text);
+  font-family: var(--text-ui-font-family);
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+}
+.theme-editor-dialog::backdrop {
+  background: #0007;
+}
+.theme-editor-dialog > p,
+.theme-editor-dialog li {
+  overflow-wrap: anywhere;
+}
+.theme-editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 330px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.theme-editor-controls {
+  min-width: 0;
+}
+.theme-editor-fields {
+  display: grid;
+  gap: 16px;
+}
+.theme-editor-dialog > footer {
+  position: sticky;
+  bottom: -24px;
+  padding: 16px 0;
+  background: var(--elevated);
+  border-top: 1px solid var(--line);
+  z-index: 2;
+}
+.theme-editor-fields > label,
+.theme-color-field > label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.theme-editor-fields input:not([type="color"]),
+.theme-editor-fields select,
+.theme-library-panel input:not([type="file"]) {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  min-height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+}
+.theme-editor-dialog input[aria-invalid="true"] {
+  outline: 2px solid var(--danger);
+}
+.theme-editor-dialog button,
+.theme-library-panel button {
+  min-width: 44px;
+  min-height: 44px;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.theme-editor-dialog button:not(:where(.theme-draft-preview *)) {
+  background: var(--input);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.theme-editor-dialog .icon {
+  padding: 8px;
+}
+.theme-editor-dialog
+  button:not(:where(.theme-draft-preview *)):hover:not(:disabled) {
+  background: var(--soft);
+}
+.theme-editor-dialog button[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  font-weight: var(--typography-weight-semibold);
+}
+.theme-variant-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.theme-variant-toggle legend {
+  margin-bottom: 10px;
+}
+.theme-color-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: end;
+  gap: 12px;
+  min-width: 0;
+}
+.theme-color-field > button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.theme-color-field input[type="color"] {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border-strong);
+  background: var(--input);
+  padding: 3px;
+}
+.theme-editor-fields > details {
+  padding: 12px;
+  border: 1px solid var(--line);
+}
+.theme-editor-fields > details > .theme-color-field {
+  margin-top: 12px;
+}
+.theme-editor-fields summary {
+  cursor: pointer;
+  min-height: 44px;
+}
+.theme-editor-previews {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+  position: sticky;
+  top: 0;
+}
+.theme-draft-preview {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.theme-draft-preview h4 {
+  color: var(--text);
+  margin: 0;
+}
+.theme-draft-preview .composer {
+  width: 100%;
+  box-sizing: border-box;
+}
+/* 预览沿用正式代码色板；跟随模式按局部亮暗变体解析，不继承文档的另一变体。 */
+.theme-editor-dialog
+  .theme-draft-preview
+  :is(.markdown-code-block, .markdown pre) {
+  --code-block-bg: var(--preview-code-bg);
+  --code-block-fg: var(--preview-code-fg);
+  --code-block-selection: var(--preview-code-selection);
+  color-scheme: var(--preview-code-color-scheme);
+}
+.theme-editor-dialog
+  .theme-draft-preview[data-preview-code="light"]
+  .markdown-code-token {
+  color: var(--code-light, inherit);
+  font-style: var(--code-light-font-style, normal);
+  font-weight: var(--code-light-font-weight, normal);
+  text-decoration: var(--code-light-text-decoration, none);
+}
+.theme-editor-dialog
+  .theme-draft-preview[data-preview-code="dark"]
+  .markdown-code-token {
+  color: var(--code-dark, inherit);
+  font-style: var(--code-dark-font-style, normal);
+  font-weight: var(--code-dark-font-weight, normal);
+  text-decoration: var(--code-dark-text-decoration, none);
+}
+.theme-editor-conflicts {
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  margin-top: 16px;
+}
+.theme-editor-conflicts ul {
+  max-height: 240px;
+  overflow: auto;
+  padding-left: 24px;
+}
+.theme-library-panel {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+}
+.theme-library-panel h3,
+.theme-library-panel p {
+  margin: 0;
+}
+.theme-library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.theme-library-list {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.theme-library-list > li {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.theme-library-list strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1;
+}
+.theme-library-list .theme-library-actions {
+  flex-basis: 100%;
+}
+@media (max-width: 850px) {
+  .theme-editor-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .theme-editor-previews {
+    position: static;
+  }
+}
+@media (max-width: 700px) {
+  .theme-editor-dialog > footer {
+    bottom: -16px;
+  }
+  .theme-editor-dialog {
+    padding: 16px;
+  }
+  .theme-editor-previews {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 420px) {
+  .theme-color-field {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .theme-color-field > button {
+    grid-column: 1 / -1;
+  }
+}
+@media (forced-colors: active) {
+  .theme-editor-dialog,
+  .theme-editor-dialog button,
+  .theme-color-field input[type="color"] {
+    border-color: ButtonText;
+  }
+}

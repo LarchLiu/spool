@@ -171,7 +171,8 @@ public final class MainActivity extends Activity {
     private NativeTypographyPreferences.Subscription typographySubscription;
     private final NativeTypographyRuntime typographyRuntime = new NativeTypographyRuntime();
     private NativeAppearancePreferences appearancePreferences;
-    private NativeAppearancePreferences.Subscription appearanceSubscription;
+    private NativeAppearancePreferences.Subscription appearanceSubscription, themeLibrarySubscription;
+    private NativeThemeLibrary themeLibrary;
     private final NativeAppearanceRuntime appearanceRuntime = new NativeAppearanceRuntime(typographyRuntime);
     private NativeAppearanceSystem appearanceSystem;
     private NativeChatPresentation chatPresentation;
@@ -710,6 +711,9 @@ public final class MainActivity extends Activity {
         language = getPreferences(MODE_PRIVATE).getString("language", "system");
         typographyPreferences = NativeTypographyPreferences.get(this);
         appearancePreferences = NativeAppearancePreferences.get(this);
+        themeLibrary = NativeThemeLibrary.get(this);
+        appearanceRuntime.library(themeLibrary.snapshot());
+        themeLibrarySubscription = themeLibrary.subscribe(snapshot -> { appearanceRuntime.library(snapshot); refreshTypographySnapshot(); });
         typographySubscription = typographyPreferences.subscribe(ignored -> refreshTypographySnapshot());
         appearanceSubscription = appearancePreferences.subscribe(ignored -> refreshTypographySnapshot());
         appearanceSystem = new NativeAppearanceSystem(this, signals -> {
@@ -3715,6 +3719,7 @@ public final class MainActivity extends Activity {
     /** 组合快照局部通知已登记的展示层；本地偏好与系统事件不调用 render()。 */
     private void refreshTypographySnapshot() {
         if (typographyPreferences == null || appearancePreferences == null) return;
+        appearancePreferences.systemMoreContrast(appearanceSignals.moreContrast);
         int width = root != null && root.getWidth() > 0 ? root.getWidth() : getWindow().getDecorView().getWidth();
         if (width == 0) width = Math.round(getResources().getConfiguration().screenWidthDp * getResources().getDisplayMetrics().density);
         NativeAppearanceSnapshot snapshot = appearanceRuntime.refresh(theme, typographyPreferences.snapshot(), appearancePreferences.snapshot(), appearanceSignals,
@@ -8350,6 +8355,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (NativeThemeDocuments.result(this, requestCode, resultCode, data)) return;
         if (requestCode == NativeChatAttachments.REQUEST) {
             if (wikiAttachments != null) wikiAttachments.result(resultCode, data);
             return;
@@ -10634,6 +10640,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (typographyPreferences != null) typographyPreferences.refresh();
         if (appearancePreferences != null) appearancePreferences.refresh();
+        if (themeLibrary != null) themeLibrary.refresh();
         if (appearanceSystem != null) appearanceSystem.refresh();
         refreshTypographySnapshot();
         refreshPushSettings();
@@ -10716,6 +10723,8 @@ public final class MainActivity extends Activity {
         if (chatPresentation != null) { chatPresentation.close(); chatPresentation = null; }
         if (typographySubscription != null) typographySubscription.close();
         if (appearanceSubscription != null) appearanceSubscription.close();
+        if (themeLibrarySubscription != null) themeLibrarySubscription.close();
+        NativeThemeDocuments.close(this);
         if (appearanceSystem != null) appearanceSystem.close();
         if (ui != null) ui.intelligentUI.reset();
         suspendAgentConfigDirectory();

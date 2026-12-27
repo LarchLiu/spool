@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "roles": [
+    {
+      "id": "accent",
+      "label": "Accent color",
+      "variable": "--color-primary",
+      "advanced": false
+    },
+    {
+      "id": "background",
+      "label": "Page background",
+      "variable": "--surface",
+      "advanced": false
+    },
+    {
+      "id": "sidebar",
+      "label": "Sidebar background",
+      "variable": "--sidebar",
+      "advanced": true
+    },
+    {
+      "id": "elevated",
+      "label": "Card background",
+      "variable": "--elevated",
+      "advanced": true
+    },
+    {
+      "id": "input",
+      "label": "Input background",
+      "variable": "--input",
+      "advanced": true
+    },
+    {
+      "id": "text",
+      "label": "Primary text",
+      "variable": "--text",
+      "advanced": true
+    },
+    {
+      "id": "muted",
+      "label": "Secondary text",
+      "variable": "--muted",
+      "advanced": true
+    },
+    {
+      "id": "border",
+      "label": "Control border",
+      "variable": "--border-strong",
+      "advanced": true
+    }
+  ],
+  "messages": [
+    "Edit custom colors",
+    "Edit theme",
+    "Theme name",
+    "Base style",
+    "Advanced colors",
+    "Inherit color",
+    "Light variant",
+    "Dark variant",
+    "Apply colors",
+    "Save to library",
+    "Save a copy",
+    "Local themes",
+    "Import theme",
+    "Export theme",
+    "Rename theme",
+    "Duplicate theme",
+    "Delete theme",
+    "No saved themes yet.",
+    "Apply theme",
+    "Theme library saved.",
+    "Theme library is read-only or unavailable.",
+    "The theme library could not be saved. Your draft is kept. Try again.",
+    "Theme files contain colors only. They do not include your account, chats, device settings, or paths.",
+    "Imported themes are previewed first. Saving creates a new theme, even when the name already exists.",
+    "Choose a JSON theme file (64 KiB maximum).",
+    "The theme file is invalid or larger than 64 KiB.",
+    "Theme changes have not been applied.",
+    "Both light and dark variants must pass the readability check.",
+    "This variant is using a readable base because its overrides conflict.",
+    "Other windows changed these colors. Your draft is kept. Reload or confirm overwrite.",
+    "Reload colors",
+    "Confirm overwrite",
+    "Could not apply colors. Your draft is kept. Try again.",
+    "Readability conflicts",
+    "{variant}: {role} on {background}, {ratio}:1; required {target}:1.",
+    "Suggested foreground: {color}",
+    "Adjust the background or remove the override.",
+    "Restore readable overrides",
+    "Undo correction",
+    "Correction removes these overrides: {roles}.",
+    "Enter an opaque color in #RRGGBB format.",
+    "Delete the active theme? The interface will return to classic colors.",
+    "Delete this saved theme?",
+    "The selected theme is missing. Classic colors are shown; your saved colors are kept.",
+    "A theme changed in another window. Reload the library before trying again.",
+    "Save theme",
+    "Theme draft preview",
+    "Preview only: your display mode and saved colors do not change.",
+    "Theme name must contain 1–64 characters and no control characters.",
+    "Selected"
+  ]
+}

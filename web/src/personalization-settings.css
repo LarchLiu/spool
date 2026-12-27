@@ -86,7 +86,7 @@
   margin: 0;
   gap: calc(12px * var(--chat-density-spacing, 1));
 }
-.personalization-settings button,
+.personalization-settings button:not(:where(.theme-draft-preview *)),
 .personalization-confirm button {
   min-height: 44px;
   min-width: 44px;
@@ -99,7 +99,8 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.personalization-settings button:hover:not(:disabled),
+.personalization-settings
+  button:not(:where(.theme-draft-preview *)):hover:not(:disabled),
 .personalization-confirm button:hover:not(:disabled) {
   background: var(--soft);
 }

@@ -6,6 +6,45 @@ import {
 import { appBasePath } from "./app-path.js";
 import { parseTextSize, type TextSize } from "./generated/typography.js";
 import type { StoredAppearance } from "./appearance-preferences.js";
+import type { StoredThemeLibrary } from "./theme-library.js";
+
+export function desktopThemeLibrary(
+  surface: unknown = globalThis,
+): StoredThemeLibrary | undefined {
+  if (!isDesktopChat(surface) || !("spoolDesktopThemeLibrary" in surface))
+    return;
+  const value = surface.spoolDesktopThemeLibrary;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("themes" in value) ||
+    !Array.isArray(value.themes) ||
+    !("sequence" in value) ||
+    typeof value.sequence !== "number" ||
+    !Number.isSafeInteger(value.sequence) ||
+    value.sequence < 1
+  )
+    return;
+  return {
+    themes: value.themes,
+    sequence: value.sequence,
+    read_only: "read_only" in value && value.read_only === true,
+    error:
+      "error" in value && typeof value.error === "string"
+        ? value.error
+        : undefined,
+  };
+}
+export function subscribeDesktopThemeLibrary(
+  listener: () => void,
+  surface: unknown = globalThis,
+): () => void {
+  return subscribeDesktopEvent(
+    "spool:theme-library-changed",
+    listener,
+    surface,
+  );
+}
 
 export function desktopAppearancePreferences(surface: unknown = globalThis): StoredAppearance | undefined {
   if (!isDesktopChat(surface) || !("spoolDesktopAppearancePreferences" in surface)) return;

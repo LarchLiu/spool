@@ -77,11 +77,47 @@ const desktopAppearancePreferencesPreload = `{
 }
 `
 
-// 截图编辑器只共享只读展示快照，不接入聊天的导航标记或新的动作权限。
-const desktopScreenshotPreload = desktopTypographyPreload + desktopAppearancePreferencesPreload + `Object.defineProperty(window, "spoolDesktop", {value: true});
+// 主题库只回放不可变声明式记录；受管页不会因此获得任何设置写权限。
+const desktopThemeLibraryPreload = `{
+  let snapshot;
+  Object.defineProperty(window, "spoolDesktopThemeLibrary", {get: () => snapshot});
+  const object = value => value && typeof value === "object" && !Array.isArray(value);
+  const exact = (value, keys) => object(value) && Object.keys(value).every(key => keys.includes(key));
+  const theme = value => {
+    if (!exact(value, ["version", "name", "base", "light", "dark"]) || value.version !== 1 ||
+        typeof value.name !== "string" || value.name.trim() !== value.name || Array.from(value.name).length < 1 || Array.from(value.name).length > 64 || /[\p{Cc}]/u.test(value.name) ||
+        !["spool", "paper", "mist", "forest", "graphite"].includes(value.base)) return;
+    const result = {version: 1, name: value.name, base: value.base};
+    for (const mode of ["light", "dark"]) {
+      if (!Object.hasOwn(value, mode)) continue;
+      if (!exact(value[mode], ["accent", "background", "sidebar", "elevated", "input", "text", "muted", "border"]) || Object.values(value[mode]).some(color => typeof color !== "string" || !/^#[0-9A-F]{6}$/.test(color))) return;
+      result[mode] = Object.freeze({...value[mode]});
+    }
+    return Object.freeze(result);
+  };
+  window.mygo?.on("spool:theme-library-changed", value => {
+    if (!exact(value, ["themes", "sequence", "read_only", "error"]) || !Array.isArray(value.themes) ||
+        !Number.isSafeInteger(value.sequence) || value.sequence < 1 || (snapshot && value.sequence <= snapshot.sequence) ||
+        (Object.hasOwn(value, "read_only") && typeof value.read_only !== "boolean") || (Object.hasOwn(value, "error") && typeof value.error !== "string")) return;
+    const ids = new Set(), records = [];
+    for (const valueRecord of value.themes) {
+      if (!exact(valueRecord, ["id", "theme", "revision"]) || typeof valueRecord.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(valueRecord.id) || ids.has(valueRecord.id) || !Number.isSafeInteger(valueRecord.revision) || valueRecord.revision < 1) return;
+      const parsed = theme(valueRecord.theme);
+      if (!parsed) return;
+      ids.add(valueRecord.id);
+      records.push(Object.freeze({id: valueRecord.id, theme: parsed, revision: valueRecord.revision}));
+    }
+    snapshot = Object.freeze({themes: Object.freeze(records), sequence: value.sequence, ...(value.read_only ? {read_only: true} : {}), ...(value.error ? {error: value.error} : {})});
+    window.dispatchEvent(new CustomEvent("spool:theme-library-changed", {detail: snapshot}));
+  });
+}
 `
 
-const desktopWindowPreload = desktopTypographyPreload + desktopAppearancePreferencesPreload + `Object.defineProperty(window, "spoolDesktop", {value: true});
+// 截图编辑器只共享只读展示快照，不接入聊天的导航标记或新的动作权限。
+const desktopScreenshotPreload = desktopTypographyPreload + desktopAppearancePreferencesPreload + desktopThemeLibraryPreload + `Object.defineProperty(window, "spoolDesktop", {value: true});
+`
+
+const desktopWindowPreload = desktopTypographyPreload + desktopAppearancePreferencesPreload + desktopThemeLibraryPreload + `Object.defineProperty(window, "spoolDesktop", {value: true});
 Object.defineProperty(window, "spoolServerNavigationAck", {value: true});
 Object.defineProperty(window, "spoolNativeWebPanel", {value: true});
 window.mygo?.on("spool:web-panel", state => {

@@ -95,13 +95,16 @@ final class NativeDomainPresentation implements AutoCloseable {
     private boolean attached, closed;
     private int nextId;
 
-    NativeDomainPresentation(NativeUi parent, View root) {
+    NativeDomainPresentation(NativeUi parent, View root) { this(parent, root, false); }
+    /** 隔离预览只接收显式快照，绝不订阅或发布实际应用外观。 */
+    NativeDomainPresentation(NativeUi parent, View root, boolean isolated) {
         this.root = root;
         NativeDomainPresentation owner = find(parent);
-        appearance = parent.appearanceRuntime != null ? parent.appearanceRuntime : owner != null ? owner.appearance : parent.documentPresentation != null ? parent.documentPresentation.appearance
+        appearance = isolated ? null : parent.appearanceRuntime != null ? parent.appearanceRuntime : owner != null ? owner.appearance : parent.documentPresentation != null ? parent.documentPresentation.appearance
                 : parent.chatPresentation == null ? null : parent.chatPresentation.appearanceRuntime();
         ui = new NativeUi(parent.context, parent.dark, parent.locale);
         ui.inherit(parent);
+        if (isolated) ui.appearanceRuntime = null;
         owners.put(ui, new WeakReference<>(this));
         snapshot = appearance == null || appearance.snapshot() == null ? NativeCodePresentation.defaults(ui) : appearance.snapshot();
         ui.refreshPresentation(snapshot, ui.presentationLocale());
@@ -136,6 +139,7 @@ final class NativeDomainPresentation implements AutoCloseable {
         if (subscription != null) { subscription.close(); subscription = null; }
         typography.detach();
     }
+    void preview(NativeAppearanceSnapshot next) { refresh(next); }
     private void refresh(NativeAppearanceSnapshot next) {
         if (closed) return;
         NativeTypographyProtection.Input input = new NativeTypographyProtection.Input(root);

@@ -1,5 +1,11 @@
 import { appBasePath } from "./app-path";
 import { validateThemePalette } from "./theme-palette";
+import {
+  readBrowserTheme,
+  withBrowserThemeLibraryLock,
+  type ThemeLibraryRecord,
+} from "./theme-library";
+import { parseThemeFile } from "./theme-file";
 
 export const appearanceGroups = [
   "palette",
@@ -263,8 +269,31 @@ export type AppearancePreferenceSnapshot = Readonly<{
   error: string;
   readOnlyGroups: readonly AppearanceGroup[];
 }>;
+// 已保存主题走专用原子通道；普通 patch 仍不能把任意配色关联到库 ID。
+export function applySavedThemePalette(
+  preferences: AppearancePreferences,
+  record: ThemeLibraryRecord,
+): AppearancePreferences {
+  const theme = parseThemeFile(JSON.stringify(record.theme));
+  validateAppearancePatch("palette", { active_theme_id: record.id });
+  return freeze({
+    ...preferences,
+    palette: {
+      theme_style: "custom",
+      custom_colors: {
+        base: theme.base,
+        ...(theme.light === undefined ? {} : { light: theme.light }),
+        ...(theme.dark === undefined ? {} : { dark: theme.dark }),
+      },
+      active_theme_id: record.id,
+    },
+  });
+}
 export type AppearanceChannel = {
   read: () => StoredAppearance | undefined;
+  selectSavedTheme?: (
+    record: ThemeLibraryRecord,
+  ) => StoredAppearance | Promise<StoredAppearance>;
   write?: (
     group: AppearanceGroup,
     patch: AppearancePatch | null,
@@ -370,6 +399,7 @@ export function createAppearancePreferences(channel: AppearanceChannel) {
   function update(
     group: AppearanceGroup,
     patch: AppearancePatch | null,
+    selected?: ThemeLibraryRecord,
   ): Promise<void> {
     let clean: AppearancePatch | null;
     try {
@@ -379,11 +409,12 @@ export function createAppearancePreferences(channel: AppearanceChannel) {
     } catch (error) {
       return Promise.reject(error);
     }
-    if (disposed || !channel.write)
+    if (disposed || !channel.write || (selected && !channel.selectSavedTheme))
       return Promise.reject(new Error("此外观配置只读。"));
     // 同一待保存请求共享真实结果，而非吞掉异常的串行调度队列。
     if (
       pending &&
+      !selected &&
       currentUpdate?.group === group &&
       JSON.stringify(currentUpdate.patch) === JSON.stringify(clean)
     )
@@ -392,12 +423,14 @@ export function createAppearancePreferences(channel: AppearanceChannel) {
     if (!pending) refresh();
     if (snapshot.readOnlyGroups.includes(group))
       return Promise.reject(new Error("此外观配置只读。"));
-    const next =
-      clean === null
+    const next = selected
+      ? applySavedThemePalette(snapshot.preferences, selected)
+      : clean === null
         ? freeze({ ...snapshot.preferences, [group]: defaultAppearance[group] })
         : patchAppearance(snapshot.preferences, group, clean);
     if (
       !pending &&
+      !selected &&
       JSON.stringify(next) === JSON.stringify(snapshot.preferences) &&
       snapshot.status !== "failed"
     )
@@ -425,7 +458,9 @@ export function createAppearancePreferences(channel: AppearanceChannel) {
     pending = true;
     const operation = queue.then(async () => {
       try {
-        const result = await channel.write!(group, clean);
+        const result = selected
+          ? await channel.selectSavedTheme!(selected)
+          : await channel.write!(group, clean);
         if (result) accept(result);
         else
           saved =
@@ -444,6 +479,7 @@ export function createAppearancePreferences(channel: AppearanceChannel) {
           );
         }
       } catch (error) {
+        if (selected) pageOnly = false;
         if (id === requests) {
           pending = false;
           publish(
@@ -458,7 +494,7 @@ export function createAppearancePreferences(channel: AppearanceChannel) {
       }
     });
     queue = operation.catch(() => {});
-    currentUpdate = { group, patch: clean, operation };
+    currentUpdate = selected ? undefined : { group, patch: clean, operation };
     publish(next, "pending");
     return operation;
   }
@@ -471,6 +507,8 @@ export function createAppearancePreferences(channel: AppearanceChannel) {
       };
     },
     update,
+    selectSavedTheme: (record: ThemeLibraryRecord) =>
+      update("palette", { theme_style: "custom" }, record),
     reset: (group: AppearanceGroup) => update(group, null),
     refresh,
     destroy() {
@@ -516,6 +554,29 @@ export function browserAppearanceChannel(surface: Window): AppearanceChannel {
   return {
     read,
     allowPageOnly: true,
+    async selectSavedTheme(record) {
+      return withBrowserThemeLibraryLock(surface, () => {
+        const before = read();
+        if (before.read_only_groups?.includes("palette"))
+          throw new Error("较新版本配置只读。");
+        const next = applySavedThemePalette(
+          before.preferences as AppearancePreferences,
+          readBrowserTheme(surface, record.id),
+        );
+        if (
+          validateThemePalette(next.palette, {
+            moreContrast: next.accessibility.contrast === "more",
+            reduceTransparency: next.accessibility.transparency === "reduce",
+          }).some((variant) => variant.fallback)
+        )
+          throw new Error("配色未通过亮暗变体可读性检查。");
+        storage!.setItem(
+          scopedAppearanceKey("palette", surface.location.pathname),
+          JSON.stringify({ version: 1, palette: next.palette }),
+        );
+        return read();
+      });
+    },
     write(group, patch) {
       const before = read();
       if (before.read_only_groups?.includes(group))
@@ -555,6 +616,13 @@ export function browserAppearanceChannel(surface: Window): AppearanceChannel {
       };
     },
   };
+}
+
+export function selectSavedTheme(
+  store: ReturnType<typeof createAppearancePreferences>,
+  record: ThemeLibraryRecord,
+): Promise<void> {
+  return store.selectSavedTheme(record);
 }
 
 // 草稿只维护编辑组，取消不写盘；提交时只发送相对基线的字段变化。
@@ -625,6 +693,15 @@ export function createAppearanceDraft(
           after = (value as Record<string, unknown>)[key];
         if (JSON.stringify(before) !== JSON.stringify(after))
           patch[key] = after ?? null;
+      }
+      if (group === "palette") {
+        const palette = value as AppearancePreferences["palette"];
+        if (palette.theme_style === "custom") {
+          // 编辑器应用表达完整配色意图：确认冲突后不能仅写颜色而沿用外部新选的内置风格。
+          patch.theme_style = "custom";
+          patch.custom_colors = palette.custom_colors ?? null;
+          patch.active_theme_id = null;
+        }
       }
       applying = true;
       try {
