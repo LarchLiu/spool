@@ -33,6 +33,8 @@ export function turnPresentation(parts: TranscriptPart[], running: boolean, live
     final = parts.filter((part, index) => index > lastUser && isAnswerText(part) &&
       (part.phase === "final_answer" || !part.phase && !!part.id && messageIDs.has(part.id)));
   }
+  // 流式正文不等于最终回复；只有显式最终回复才能提前收起工具过程。
+  const hasFinalAnswer = final.some(isText);
   if (!final.length && (!running || liveModelAnswer)) {
     // 没有 phase 的模型正文也在固定答案位置流式展示，完成时不迁移组件。
     // 工具之前的进度和显式 commentary 不能成为可执行答案。
@@ -60,5 +62,5 @@ export function turnPresentation(parts: TranscriptPart[], running: boolean, live
   }
   const allModelAnswer =
     final.length > 0 && final.every((part) => part.text_origin === "model" && !part.cut);
-  return { process, answer, answerParts: final, expanded: running && !final.length, allModelAnswer };
+  return { process, answer, answerParts: final, expanded: running && !hasFinalAnswer, allModelAnswer };
 }

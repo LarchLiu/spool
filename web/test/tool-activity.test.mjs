@@ -426,6 +426,33 @@ test("steering user inputs stay among tools, retain their files and do not inter
   assert.doesNotMatch(closed, /Follow up|Next input|Read a.txt|tool-progress-user/);
 });
 
+test("未标注阶段的模型消息不会在后续工具到来前自动收起工具过程", () => {
+  const first = tool("Read", '{"file_path":"a.txt"}');
+  const progress = { ...message("Still checking", undefined, "progress"), text_origin: "model" };
+  const next = tool("Read", '{"file_path":"b.txt"}');
+  const final = { ...message("Done", "final_answer", "final"), text_origin: "model" };
+  const snapshots = [
+    { parts: [first], answer: "", process: [first], expanded: true },
+    { parts: [first, progress], answer: progress.text, process: [first], expanded: true },
+    { parts: [first, progress, next], answer: "", process: [first, progress, next], expanded: true },
+    { parts: [first, progress, next, final], answer: final.text, process: [first, progress, next], expanded: false },
+  ];
+  for (const { parts, answer, process, expanded } of snapshots) {
+    const presentation = turnPresentation(parts, true, true);
+    assert.equal(presentation.answer, answer);
+    assert.deepEqual(presentation.process, process);
+    assert.equal(presentation.expanded, expanded);
+    const html = renderToStaticMarkup(createElement(TurnResponse, {
+      parts, t, running: true, summary: "Working for 5s",
+      intelligentUI: { scopeId: "tool-progress", allowEOFClose: false },
+    }));
+    assert.ok(html.includes(`class="work-label work-label-toggle" aria-expanded="${expanded}"`));
+    if (expanded) assert.match(html, /Read a\.txt/);
+    else assert.doesNotMatch(html, /Read a\.txt|Read b\.txt|Still checking/);
+  }
+  assert.equal(turnPresentation([first, progress], false, true).expanded, false);
+});
+
 test("final_answer collapses the process before turn completion and renders only the final outside it", () => {
   const progress = message("Hidden progress", "commentary", "progress");
   const final = message("**Final answer**", "final_answer", "final");

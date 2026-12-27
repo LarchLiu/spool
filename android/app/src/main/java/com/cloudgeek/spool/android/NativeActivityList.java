@@ -369,7 +369,7 @@ final class NativeActivityList extends LinearLayout {
     }
 
     void bindVirtual(NativeTurnPresentation presentation, UserInput input) {
-        bindVirtual(presentation, presentation.process, presentation.running && !presentation.answered, input);
+        bindVirtual(presentation, presentation.process, presentation.running && !presentation.hasFinalAnswer, input);
     }
 
     void bindVirtualTasks(NativeTurnPresentation presentation) {

@@ -5048,7 +5048,7 @@ public final class MainActivity extends Activity {
                 String id = turn.optString("id");
                 boolean refresh = rebinds == null || id.isEmpty() || rebinds.contains(id) || activityRebinds.contains(key);
                 NativeActivityList.State state = activityState(page, turn);
-                state.update(value.running && !value.answered, state.count);
+                state.update(value.running && !value.hasFinalAnswer, state.count);
                 NativeActivityList rows = null;
                 if (state.open && !value.process.isEmpty()) {
                     rows = virtualActivityRows.computeIfAbsent(key, ignored -> NativeActivityList.virtualRows(ui, state,

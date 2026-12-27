@@ -145,6 +145,29 @@ public class NativeTurnPresentationTest {
         turn.put("status", "stopped"); assertEquals("", NativeTurnPresentation.turn(parts, turn).error);
     }
 
+    @Test public void streamedModelProgressIsNotAnExplicitFinalAnswer() throws Exception {
+        JSONArray parts = new JSONArray().put(part("user", "Question"))
+                .put(new JSONObject("{role:'assistant',kind:'tool_use',id:'first',name:'read_file'}"))
+                .put(part("assistant", "Still checking").put("id", "progress").put("text_origin", "model"));
+        JSONObject turn = turn("turn", 0, parts.length()).put("status", "running");
+        NativeTurnPresentation value = NativeTurnPresentation.turn(parts, turn);
+        assertEquals("Still checking", value.answer); assertTrue(value.answered); assertTrue(value.allModelAnswer);
+        assertFalse(value.hasFinalAnswer); assertEquals(1, value.process.size());
+        parts.put(new JSONObject("{role:'assistant',kind:'tool_use',id:'next',name:'read_file'}"));
+        turn.put("part_end", parts.length()); value = NativeTurnPresentation.turn(parts, turn);
+        assertEquals("", value.answer); assertFalse(value.hasFinalAnswer); assertEquals(3, value.process.size());
+        parts.put(part("assistant", "Done").put("phase", "final_answer"));
+        turn.put("part_end", parts.length()); value = NativeTurnPresentation.turn(parts, turn);
+        assertEquals("Done", value.answer); assertTrue(value.hasFinalAnswer);
+        parts.put(part("user", "Next request")); turn.put("part_end", parts.length());
+        assertFalse("Earlier final answers do not close the new process", NativeTurnPresentation.turn(parts, turn).hasFinalAnswer);
+        JSONArray chunks = new JSONArray().put(part("assistant", " \n").put("phase", "final_answer").put("id", "answer"));
+        assertFalse(NativeTurnPresentation.response(chunks, 0, chunks.length(), turn).hasFinalAnswer);
+        chunks.put(part("assistant", "Done").put("id", "answer"));
+        assertTrue("Unphased chunks from the same final message belong to its answer",
+                NativeTurnPresentation.response(chunks, 0, chunks.length(), turn).hasFinalAnswer);
+    }
+
     @Test public void unphasedOutputBecomesAnAnswerOnlyAfterActivityCompletes() throws Exception {
         JSONArray parts = new JSONArray().put(part("user", "Question")).put(part("assistant", "Progress"))
                 .put(new JSONObject("{role:'assistant',kind:'tool_use'}")).put(part("assistant", "Result"));

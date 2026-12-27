@@ -98,6 +98,38 @@ public class NativeChatStatusTest {
         }
     }
 
+    @Test public void everyTranscriptRendererKeepsToolsOpenUntilAnExplicitFinalAnswer() throws Exception {
+        for (int mode = 0; mode < 3; mode++) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, mode == 2)) {
+            JSONArray parts = new JSONArray().put(new JSONObject("{role:'user',kind:'text',text:'Request'}"));
+            if (mode == 1) for (int i = 0; i < 257; i++) parts.put(new JSONObject("{role:'assistant',kind:'thinking',text:'Thinking'}"));
+            parts.put(new JSONObject("{role:'assistant',kind:'tool_use',id:'first',name:'read_file',text:'{\"file_path\":\"a.txt\"}'}"));
+            JSONObject turn = new JSONObject("{id:'turn',user_id:'alice',backend:'codex',status:'running',part_start:0,input_end:1,started_at:1000}")
+                    .put("part_end", parts.length());
+            JSONObject chat = h.chat("chat-one").put("status", "running").put("project_id", "project-one")
+                    .put("turns", new JSONArray().put(turn)).put("transcript", new JSONObject().put("parts", parts));
+            show(h, chat, mode == 2);
+            NativeActivityList.State state = ReflectionHelpers.callInstanceMethod(h.activity, "activityState",
+                    ReflectionHelpers.ClassParameter.from(JSONObject.class, chat), ReflectionHelpers.ClassParameter.from(JSONObject.class, turn));
+            assertTrue("Renderer " + mode + " starts with tools open", state.open);
+            parts.put(new JSONObject("{role:'assistant',kind:'text',id:'progress',text_origin:'model',text:'Still checking'}"));
+            turn.put("part_end", parts.length()); show(h, chat, mode == 2);
+            assertTrue("Renderer " + mode + " keeps tools open for unphased model progress", state.open);
+            parts.put(new JSONObject("{role:'assistant',kind:'tool_use',id:'next',name:'read_file',text:'{\"file_path\":\"b.txt\"}'}"));
+            turn.put("part_end", parts.length()); show(h, chat, mode == 2);
+            assertTrue("Renderer " + mode + " keeps tools open when the next tool arrives", state.open);
+            for (String status : new String[] {"completed", "stopped", "failed"}) {
+                turn.put("status", status); chat.put("status", status); show(h, chat, mode == 2);
+                assertFalse("Renderer " + mode + " folds completed tool work", state.open);
+                turn.put("status", "running"); chat.put("status", "running"); show(h, chat, mode == 2);
+                assertTrue(state.open);
+            }
+            parts.put(new JSONObject("{role:'assistant',kind:'text',phase:'final_answer',text_origin:'model',text:'Done'}"));
+            turn.put("part_end", parts.length()); show(h, chat, mode == 2);
+            assertFalse("Renderer " + mode + " folds tools for an explicit final answer", state.open);
+            assertEquals("running", turn.optString("status"));
+        }
+    }
+
     @Test public void everyTranscriptRendererKeepsTheIndicatorUntilTheTurnActuallyFinishes() throws Exception {
         for (int mode = 0; mode < 3; mode++) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, mode == 2)) {
             JSONArray parts = new JSONArray().put(new JSONObject("{role:'user',kind:'text',text:'Request'}"));

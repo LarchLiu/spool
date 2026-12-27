@@ -20,7 +20,7 @@ final class NativeTurnPresentation {
     final long inputTimestamp;
     final JSONArray attachments, actions;
     final JSONObject approval;
-    final boolean running, answered, allModelAnswer;
+    final boolean running, answered, hasFinalAnswer, allModelAnswer;
     final List<JSONObject> process, tasks, answerParts;
 
     private NativeTurnPresentation(JSONArray parts, int inputEnd, JSONObject turn) {
@@ -63,6 +63,8 @@ final class NativeTurnPresentation {
         answerParts = Collections.unmodifiableList(finals);
         allModelAnswer = !finals.isEmpty() && finals.stream().allMatch(part -> part.optString("text_origin").equals("model") && !part.optBoolean("cut"));
         answered = !finals.isEmpty();
+        // 流式正文不等于最终回复；只有显式最终回复才能提前收起工具过程。
+        hasFinalAnswer = finals.stream().anyMatch(part -> part.optString("phase").equals("final_answer"));
         Set<JSONObject> answers = Collections.newSetFromMap(new IdentityHashMap<>());
         answers.addAll(finals);
         List<JSONObject> activity = new ArrayList<>();

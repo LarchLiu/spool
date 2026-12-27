@@ -106,10 +106,11 @@ final class NativeTurn extends LinearLayout {
         CharSequence summary = summary(ui, current, configOptions, answered, System.currentTimeMillis());
         children.begin();
         NativeActivityList previous = activity;
+        boolean processLive = running && !value.hasFinalAnswer;
         activity = (NativeActivityList) children.use("activity", "activity",
                 () -> new NativeActivityList(ui, value.process, current.optString("backend"), summary,
-                        running && !answered, state, open, images, activityRowsChanged));
-        if (activity == previous) activity.bindParts(value.process, current.optString("backend"), summary, running && !answered);
+                        processLive, state, open, images, activityRowsChanged));
+        if (activity == previous) activity.bindParts(value.process, current.optString("backend"), summary, processLive);
         if (renderAnswer && !value.tasks.isEmpty()) {
             NativeActivityList tasks = (NativeActivityList) children.use("tasks", taskState,
                     () -> new NativeActivityList(ui, value.tasks, current.optString("backend"), null, true, taskState, open, images));
