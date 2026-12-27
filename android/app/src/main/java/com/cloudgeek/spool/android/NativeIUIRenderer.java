@@ -896,7 +896,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 presentation.text(input, "text.input", next);
                 input.setHintTextColor(presentation.color("muted", next));
                 presentation.padding(input, 7, 7, next); presentation.margin(input, 5, 0, next);
-                input.setBackground(focusBackground(palette.input, 9, next.moreContrast ? palette.text : palette.line));
+                input.setBackground(focusBackground(palette.input, 9, next.moreContrast ? palette.text : palette.borderStrong));
             }
             if (action != null) {
                 boolean primary = type.equals("Button") && props.optString("variant").equals("primary");
@@ -904,7 +904,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 presentation.text(action, "text.ui", next, -1, primary ? palette.onPrimary : palette.text);
                 presentation.padding(action, 7, 7, next); presentation.margin(action, type.equals("Select") ? 5 : 0, 0, next);
                 action.setBackground(focusBackground(primary ? palette.primary : ghost ? 0 : type.equals("Select") ? palette.input : palette.surface,
-                        type.equals("Select") ? 9 : 8, primary ? palette.primary : next.moreContrast ? palette.text : ghost ? 0 : palette.line, primary));
+                        type.equals("Select") ? 9 : 8, primary ? palette.primary : next.moreContrast ? palette.text : ghost ? 0 : palette.borderStrong, primary));
                 if (type.equals("Select")) action.setCompoundDrawableTintList(ColorStateList.valueOf(palette.text));
             }
             if (menu != null) {
@@ -921,7 +921,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             }
             if (choices != null) {
                 presentation.padding(choices, 5, 5, next); presentation.margin(choices, 5, 0, next);
-                choices.setBackground(ui.shape(0, presentation.corner(8, next), next.moreContrast ? palette.text : palette.line));
+                choices.setBackground(ui.shape(0, presentation.corner(8, next), next.moreContrast ? palette.text : palette.borderStrong));
                 if (choices instanceof Flow) ((Flow) choices).verticalGap = presentation.spacing(4, next);
             }
             for (int i = 0; i < optionsViews.size(); i++) {
@@ -1219,7 +1219,10 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         NativeAppearanceSnapshot next = presentation.snapshot(); WebPalette palette = next.palette;
         float radius = presentation.corner(normalRadius, next);
         StateListDrawable drawable = new StateListDrawable();
-        drawable.addState(new int[] {android.R.attr.state_focused}, ui.shape(fill, radius, next.themePalette.color("--focus-ring")));
+        drawable.addState(new int[] {-android.R.attr.state_enabled}, ui.shape(fill, radius, border));
+        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_pressed}, ui.focusShape(primary ? palette.primaryHover : palette.controlActive, radius));
+        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_hovered}, ui.focusShape(primary ? palette.primaryHover : palette.controlHover, radius));
+        drawable.addState(new int[] {android.R.attr.state_focused}, ui.focusShape(fill, radius));
         drawable.addState(new int[] {android.R.attr.state_pressed}, ui.shape(primary ? palette.primaryHover : palette.controlActive, radius, border));
         drawable.addState(new int[] {android.R.attr.state_hovered}, ui.shape(primary ? palette.primaryHover : palette.controlHover, radius, border));
         drawable.addState(new int[0], ui.shape(fill, radius, border)); return drawable;

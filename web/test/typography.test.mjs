@@ -66,6 +66,37 @@ test("共享解析器的七档、三模式及十一角色与独立预期一致",
   }
 });
 
+test("P4 定稿保留15/1.75正文、48em阅读上限和独立宽内容，不创建第二套运行时默认值", () => {
+  assert.equal(resolveTypography("text.body").fontSize, 15);
+  assert.equal(resolveTypography("text.body").lineHeight, 1.75);
+  assert.deepEqual(typographyTokens.spacing, {
+    paragraph: 0.9,
+    headingBefore: 1.2,
+    headingAfter: 0.55,
+    listItem: 0.25,
+  });
+  assert.deepEqual(typographyTokens.widths.readingMaxWidth, {
+    value: 48,
+    unit: "em",
+  });
+  for (const key of [
+    "contentMaxWidth",
+    "documentMaxWidth",
+    "wideContentMaxWidth",
+  ])
+    assert.deepEqual(typographyTokens.widths[key], { value: 900, unit: "px" });
+  assert.deepEqual(typographyTokens.presentation.readingSpacing, {
+    compact: 1.5,
+    normal: 1.75,
+    relaxed: 1.9,
+  });
+  assert.deepEqual(typographyTokens.presentation.readingWidth, {
+    narrow: 40,
+    normal: 48,
+    wide: 56,
+  });
+});
+
 test("未知读取回退 normal，直接非法解析拒绝，不修改基础数据", () => {
   assert.equal(defaultTextSize, "normal");
   for (const invalid of [null, undefined, "future", "", 1, {}, ["large"]])

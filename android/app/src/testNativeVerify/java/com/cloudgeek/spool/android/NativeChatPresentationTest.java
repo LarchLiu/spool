@@ -78,6 +78,76 @@ public class NativeChatPresentationTest {
         return result;
     }
     private TextView body(NativeMessage message) { return texts(message.content).get(0); }
+    private void assertComposerHint(NativeUi.Composer composer, NativeAppearanceSnapshot snapshot) {
+        String background = snapshot.themePalette.colors.get("--elevated");
+        String hint = String.format(java.util.Locale.ROOT, "#%06X", composer.input.getCurrentHintTextColor() & 0xffffff);
+        double target = snapshot.moreContrast ? 7 : 4.5;
+        double contrast = NativePaletteColor.contrastRatio(hint, background);
+        assertTrue("提示文字必须可读", contrast >= target);
+        assertTrue("提示文字应接近局部最低可读阈值", contrast < target + .15);
+        assertTrue("提示文字应弱于正文", contrast < NativePaletteColor.contrastRatio(snapshot.themePalette.colors.get("--text"), background));
+    }
+
+    private void assertComposerBorder(NativeUi.Composer composer, int expected) {
+        Bitmap bitmap = Bitmap.createBitmap(composer.box.getWidth(), composer.box.getHeight(), Bitmap.Config.ARGB_8888);
+        try { composer.box.draw(new Canvas(bitmap)); assertEquals(expected, bitmap.getPixel(bitmap.getWidth() / 2, 0)); }
+        finally { bitmap.recycle(); }
+    }
+
+    private int backgroundPixel(View view, int x, int y) {
+        Bitmap image = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+        try { view.getBackground().setBounds(0, 0, view.getWidth(), view.getHeight()); view.getBackground().draw(new Canvas(image)); return image.getPixel(x, y); }
+        finally { image.recycle(); }
+    }
+
+    @Test public void chatPickersKeepFocusAndActivationAndSendIconChangesKeepPrimaryHover() throws Exception {
+        try (ActivityController<NativeVisualProbeActivity> controller = scene(600)) {
+            NativeVisualProbeActivity activity = controller.get(); frames(activity, 600);
+            NativeUi.Composer composer = composer(activity);
+            for (String theme : new String[] {"light", "dark"}) {
+                activity.chatTheme(theme); frames(activity, 600);
+                NativeAppearanceSnapshot snapshot = activity.appearanceSnapshot(); WebPalette p = snapshot.palette;
+                for (NativeUi.ChoiceButton picker : new NativeUi.ChoiceButton[] {composer.model, composer.permission}) {
+                    picker.setEnabled(true); picker.setFocusableInTouchMode(true); assertTrue(picker.requestFocus());
+                    picker.refreshDrawableState();
+                    assertEquals(snapshot.themePalette.color("--focus-ring"), backgroundPixel(picker, picker.getWidth() / 2, 0));
+                    picker.setPressed(true); picker.refreshDrawableState();
+                    assertEquals(p.controlActive, backgroundPixel(picker, picker.getWidth() / 2, picker.getHeight() / 2));
+                    picker.setPressed(false); picker.setHovered(true); picker.refreshDrawableState();
+                    assertEquals(p.controlHover, backgroundPixel(picker, picker.getWidth() / 2, picker.getHeight() / 2));
+                    picker.setHovered(false); picker.setActivated(true); picker.refreshDrawableState();
+                    assertEquals(p.controlActive, backgroundPixel(picker, picker.getWidth() / 2, picker.getHeight() / 2));
+                    assertEquals(snapshot.themePalette.color("--focus-ring"), backgroundPixel(picker, picker.getWidth() / 2, 0));
+                    picker.setActivated(false); picker.clearFocus();
+                }
+                composer.send.setEnabled(true);
+                for (String kind : new String[] {"stop", "spinner"}) {
+                    composer.send.setKind(kind); composer.send.setHovered(true); composer.send.refreshDrawableState();
+                    assertEquals(p.primaryHover, backgroundPixel(composer.send, composer.send.getWidth() / 2, composer.send.getHeight() / 2));
+                    composer.send.setHovered(false);
+                }
+                composer.send.setKind("send");
+            }
+        }
+    }
+
+    @Test public void singleParagraphUserBubbleHasNoTrailingParagraphGap() throws Exception {
+        try (ActivityController<NativeVisualProbeActivity> controller = scene(600)) {
+            NativeVisualProbeActivity activity = controller.get(); frames(activity, 600);
+            assertTrue(history(activity).probePosition(0)); frames(activity, 600);
+            user(activity).bindSource("Single paragraph");
+            for (String mode : new String[] {"normal", "small", "large"}) {
+                activity.selectTypography(mode); frames(activity, 600);
+                NativeMessage message = user(activity);
+                ViewGroup flow = (ViewGroup) message.content.getChildAt(0);
+                assertEquals(1, flow.getChildCount()); assertEquals(1, body(message).getLineCount());
+                View paragraph = flow.getChildAt(0);
+                assertEquals(0, paragraph.getTop()); assertEquals(flow.getHeight(), paragraph.getBottom(), 1f);
+                assertEquals(flow.getHeight(), message.content.getHeight());
+                assertEquals(message.bubble.getPaddingTop() + message.content.getHeight() + message.bubble.getPaddingBottom(), message.bubble.getHeight());
+            }
+        }
+    }
 
     @Test public void threeModesAtNarrowAndWideWidthsUseIndependentProductionRoleExpectations() throws Exception {
         for (int width : new int[] {360, 600, 1000}) try (ActivityController<NativeVisualProbeActivity> controller = scene(width)) {
@@ -96,8 +166,8 @@ public class NativeChatPresentationTest {
                 assertEquals(bodies[i], body(user(activity)).getTextSize(), .01f);
                 assertEquals(inputs[i], composer.input.getTextSize(), .01f);
                 if (width >= 400) {
-                    assertEquals(controls[i], composer.model.label.getTextSize(), .01f);
-                    assertEquals(controls[i], composer.permission.label.getTextSize(), .01f);
+                    assertEquals(metadata[i], composer.model.label.getTextSize(), .01f);
+                    assertEquals(metadata[i], composer.permission.label.getTextSize(), .01f);
                 } else {
                     // 360dp 沿用正式 Composer 的图标收起策略，隐藏文字在显示时再消费当前版本。
                     assertEquals(View.GONE, composer.model.label.getVisibility()); assertEquals(View.GONE, composer.permission.label.getVisibility());
@@ -133,9 +203,11 @@ public class NativeChatPresentationTest {
             NativeVisualProbeActivity activity = controller.get(); frames(activity, 360);
             history(activity).probePosition(0); frames(activity, 360);
             NativeTypographySession session = activity.chatTypography();
-            NativeUi.Composer composer = composer(activity); Editable text = composer.input.getText();
+            NativeUi.Composer composer = composer(activity); Editable text = composer.input.getText(); String draft = text.toString();
             composer.input.requestFocus(); composer.input.setSelection(1, 6);
             NativeAppearanceSnapshot before = activity.appearanceSnapshot();
+            assertComposerHint(composer, before);
+            assertComposerBorder(composer, NativeSyntaxEngine.color(NativeThemeData.classic(false).get("--border-strong")));
             int measurements = session.measurements, applications = session.applications;
             android.text.Layout bodyLayout = body(user(activity)).getLayout();
             activity.chatTheme("dark"); frames(activity, 360);
@@ -149,7 +221,8 @@ public class NativeChatPresentationTest {
             assertEquals(colors.text, body(user(activity)).getCurrentTextColor());
             assertEquals(colors.muted, user(activity).footer.time.getCurrentTextColor());
             assertEquals(colors.text, composer.input.getCurrentTextColor());
-            assertEquals(colors.muted, composer.input.getCurrentHintTextColor());
+            assertComposerHint(composer, color);
+            assertComposerBorder(composer, NativeSyntaxEngine.color(NativeThemeData.classic(true).get("--border-strong")));
             assertEquals(colors.onPrimary, composer.send.getImageTintList().getDefaultColor());
             Bitmap bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
             try { composer.send.draw(new Canvas(bitmap)); assertEquals(colors.primary, bitmap.getPixel(16, 4)); }
@@ -158,8 +231,8 @@ public class NativeChatPresentationTest {
             NativeAppearanceSnapshot enhanced = activity.appearanceSnapshot();
             assertTrue(NativeThemePalette.audit(enhanced.themePalette.colors, true).isEmpty());
             assertEquals(enhanced.palette.muted, user(activity).footer.time.getCurrentTextColor());
-            assertEquals(enhanced.palette.muted, composer.input.getCurrentHintTextColor());
-            assertEquals(enhanced.palette.borderStrong, ReflectionHelpers.<Integer>getField(composer.box, "border").intValue());
+            assertComposerHint(composer, enhanced);
+            assertComposerBorder(composer, enhanced.palette.borderStrong);
             assertEquals(enhanced.palette.header, ((android.graphics.drawable.ColorDrawable) activity.typographyView("header").getBackground()).getColor());
             assertEquals(measurements, session.measurements); assertSame(bodyLayout, body(user(activity)).getLayout());
             int padding = composer.input.getPaddingTop(), horizontal = composer.getPaddingLeft(), bottom = composer.getPaddingBottom();
@@ -179,7 +252,8 @@ public class NativeChatPresentationTest {
             assertArrayEquals(new float[] {29,29,29,29,8,8,29,29}, ((android.graphics.drawable.GradientDrawable) user(activity).bubble.getBackground()).getCornerRadii(), .01f);
             assertEquals(layout.layoutRevision, activity.appearanceSnapshot().layoutRevision);
             assertEquals(measurements, session.measurements);
-            assertSame(text, composer.input.getText()); assertEquals(1, composer.input.getSelectionStart()); assertEquals(6, composer.input.getSelectionEnd());
+            assertSame(composer, composer(activity)); assertSame(text, composer.input.getText()); assertEquals(draft, text.toString());
+            assertEquals(1, composer.input.getSelectionStart()); assertEquals(6, composer.input.getSelectionEnd());
             assertEquals(32, composer.send.getHeight());
             // 新提交的显式低对比覆盖被拒绝，当前已校准色板与度量仍保持不变。
             activity.updateAppearance("palette", new JSONObject("{\"theme_style\":\"custom\",\"custom_colors\":{\"base\":\"spool\",\"dark\":{\"text\":\"#397257\"}}}"));

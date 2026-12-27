@@ -5,7 +5,10 @@ import {
   ChatComposer,
   ChatComposerInput,
   ChatComposerControls,
+  ComposerModelPicker,
 } from "../chat-composer";
+import { PermissionPicker } from "../permission-picker";
+import type { ModelSelection } from "../model-selection";
 import { UserMessage } from "../user-message";
 import { ComposerSendButton } from "../composer-send-button";
 import { MarkdownMessage } from "../markdown-message";
@@ -13,10 +16,7 @@ import { MessageFooter } from "../message-footer";
 import { SidebarChatTime } from "../sidebar-chat-list";
 import { usePresentation } from "../use-presentation";
 import { typographyPreferences } from "../typography";
-import {
-  appearancePreferences,
-  documentAppearance,
-} from "../appearance";
+import { appearancePreferences, documentAppearance } from "../appearance";
 import { createLatestScroll } from "../latest-scroll";
 import {
   protectTypographyScroll,
@@ -37,8 +37,19 @@ function ChatPresentationPreview() {
   const { t, locale } = usePresentation(ui);
   const sample = fixtures.samples[locale];
   const [draft, setDraft] = useState(sample.input);
+  const [userMessage, setUserMessage] = useState<string | null>(null);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [permissionOpen, setPermissionOpen] = useState(false);
+  const [permissionMode, setPermissionMode] = useState("auto");
+  const [selection, setSelection] = useState<ModelSelection>({
+    backend: "codex",
+    model: "preview",
+    effort: "",
+  });
   const history = useRef<HTMLDivElement>(null);
-  const latestScroll = useRef<ReturnType<typeof createLatestScroll> | null>(null);
+  const latestScroll = useRef<ReturnType<typeof createLatestScroll> | null>(
+    null,
+  );
   const [submitted, setSubmitted] = useState(0);
   useLayoutEffect(() => {
     const controller = createLatestScroll(history.current!);
@@ -62,6 +73,7 @@ function ChatPresentationPreview() {
         typography: typographyPreferences(),
         appearance: appearancePreferences(),
         snapshot: () => documentAppearance().getSnapshot(),
+        setUserMessage,
         setUI,
         submitted: () => submitted,
       },
@@ -119,10 +131,14 @@ function ChatPresentationPreview() {
                 <div className="user-row">
                   <div className="user-message">
                     <UserMessage
-                      text={Array.from(
-                        { length: 10 },
-                        () => sample.paragraph,
-                      ).join("\n\n")}
+                      text={
+                        index === 0 && userMessage !== null
+                          ? userMessage
+                          : Array.from(
+                              { length: 10 },
+                              () => sample.paragraph,
+                            ).join("\n\n")
+                      }
                       t={t}
                     />
                     <MessageFooter
@@ -171,6 +187,7 @@ function ChatPresentationPreview() {
           >
             <ChatComposerInput
               aria-label="P3 合成草稿"
+              placeholder="输入消息…"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onSubmitAction={() => setSubmitted((value) => value + 1)}
@@ -179,12 +196,64 @@ function ChatPresentationPreview() {
               tools={<span className="composer-hint">{sample.secondary}</span>}
               actions={
                 <>
-                  <button type="button" className="picker-summary">
-                    <span>Codex</span>
-                  </button>
-                  <button type="button" className="permission-summary">
-                    {sample.action}
-                  </button>
+                  <ComposerModelPicker
+                    open={modelOpen}
+                    onOpen={setModelOpen}
+                    disabled={false}
+                    selection={selection}
+                    onChange={(next) => {
+                      setSelection(next);
+                      setModelOpen(false);
+                    }}
+                    agents={[
+                      {
+                        backend: "codex",
+                        enabled: true,
+                        installed: true,
+                        catalog: {
+                          defaultModel: "preview",
+                          defaultEffort: "",
+                          models: [
+                            {
+                              model: "preview",
+                              displayName: "Default (recommended)",
+                              defaultReasoningEffort: "",
+                              supportedReasoningEfforts: [],
+                            },
+                          ],
+                        },
+                      },
+                    ]}
+                    t={t}
+                  />
+                  <PermissionPicker
+                    backend="codex"
+                    open={permissionOpen}
+                    onOpen={setPermissionOpen}
+                    disabled={false}
+                    t={t}
+                    value={{
+                      mode: permissionMode,
+                      catalog: {
+                        backend: "codex",
+                        modes: [
+                          { id: "ask", available: true },
+                          { id: "auto", available: true },
+                        ],
+                      },
+                      loading: false,
+                      failed: false,
+                      saving: false,
+                      saveError: "",
+                      ready: true,
+                      choose: async (mode) => {
+                        setPermissionMode(mode);
+                        return true;
+                      },
+                      retry: () => {},
+                      adoptChat: () => {},
+                    }}
+                  />
                   <ComposerSendButton
                     active={false}
                     stopping={false}

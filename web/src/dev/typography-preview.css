@@ -79,16 +79,12 @@
   }
 }
 
-/* 未迁移组件仍在开发候选区域验证，不代表生产绑定完成。 */
+/* 正式组件已经完成角色迁移；实验只覆盖阅读维度，不再维护候选组件映射。 */
 .tp-scenes[data-configuration="candidate"] {
   background: var(--surface);
-}
-.tp-scenes[data-configuration="candidate"]
-  :is(.assistant-text, .wiki-article)
-  :is(p, ul, ol, blockquote) {
-  font-family: var(--tp-reading-font);
-  max-width: min(100%, var(--tp-reading-width));
-  line-height: var(--tp-reading-line-height);
+  --chat-reading-font: var(--tp-reading-font);
+  --chat-reading-width: var(--tp-reading-width);
+  --chat-reading-line-height: var(--tp-reading-line-height);
 }
 .tp-scenes[data-configuration="candidate"][data-density="compact"] .tp-section {
   padding-block: 12px;
@@ -225,76 +221,21 @@ body:has(.tp-preview) {
   min-height: 0;
 }
 
-/* 独立实验维度：不设置根字号、不使用 zoom，也不写入正式偏好。 */
-.tp-scenes[data-configuration="candidate"] .assistant-text,
-.tp-scenes[data-configuration="candidate"] .user-bubble,
-.tp-scenes[data-configuration="candidate"] .wiki-article,
-.tp-scenes[data-configuration="candidate"] .wiki-article .markdown {
-  font-size: var(--text-body-font-size);
-  line-height: var(--tp-reading-line-height);
-}
-.tp-scenes[data-configuration="candidate"]
-  :is(.assistant-text, .wiki-article)
+.tp-scenes[data-body-candidate="reading-16"][data-configuration="candidate"]
+  :is(.assistant-text, .user-bubble-content, .wiki-article > .markdown),
+.tp-scenes[data-body-candidate="reading-16"][data-configuration="candidate"]
+  :is(.assistant-text, .user-bubble-content, .wiki-article)
   > .markdown
-  > p,
-.tp-scenes[data-configuration="candidate"] .wiki-article > p {
-  max-width: min(100%, var(--tp-reading-width));
-  font-family: var(--tp-reading-font);
-}
-.tp-scenes[data-configuration="candidate"] :is(.markdown, .wiki-article) h1 {
-  font-size: var(--text-heading-lg-font-size);
-}
-.tp-scenes[data-configuration="candidate"] :is(.markdown, .wiki-article) h2 {
-  font-size: var(--text-heading-md-font-size);
-}
-.tp-scenes[data-configuration="candidate"]
-  :is(.markdown, .wiki-article)
-  :is(h3, h4, h5, h6) {
-  font-size: var(--text-heading-sm-font-size);
-}
-.tp-scenes[data-configuration="candidate"] :is(.markdown, .wiki-article) code {
-  font-size: var(--text-code-font-size);
-}
-.tp-scenes[data-configuration="candidate"] .composer {
-  --composer-input-font-size: var(--text-input-editor-font-size);
-}
-.tp-scenes[data-configuration="candidate"]
-  :is(.settings-row-label > span, .iui-label) {
-  font-size: var(--text-label-font-size);
-}
-.tp-scenes[data-configuration="candidate"]
-  :is(.settings-row-label p, .iui-card-subtitle, .tool-detail-label) {
-  font-size: var(--text-secondary-font-size);
-}
-.tp-scenes[data-configuration="candidate"]
-  :is(
-    .nav-chat-title,
-    .iui-select-trigger,
-    .iui-button,
-    .tool-activity-summary,
-    .kanban-app button
+  :is(p, ul, ol, blockquote):where(
+    :not(
+      .markdown-code-block *,
+      .markdown-table *,
+      .iui-root *,
+      .iui-block-panel *
+    )
   ) {
-  font-size: var(--text-ui-font-size);
-}
-.tp-scenes[data-configuration="candidate"]
-  :is(.settings-row-control input, .settings-row-control textarea, .iui-input) {
-  font-size: var(--text-input-editor-font-size);
-}
-.tp-scenes[data-configuration="candidate"]
-  :is(.nav-chat-time, .meeting-timestamp) {
-  font-size: var(--text-meta-font-size);
-  font-variant-numeric: tabular-nums;
-}
-.tp-scenes[data-configuration="candidate"] .iui-card-title {
-  font-size: var(--text-heading-sm-font-size);
-}
-.tp-scenes[data-configuration="candidate"] .meeting-transcript p {
-  font-size: var(--text-body-font-size);
-  line-height: var(--tp-reading-line-height);
-}
-.tp-scenes[data-configuration="candidate"] .tool-diff {
-  --diffs-font-size: var(--text-code-font-size);
-  --diffs-line-height: var(--text-code-line-height);
+  /* 只在开发场景比较 16/1.6；不改根字号、输入、代码、IUI 或共享 token。 */
+  font-size: var(--tp-reading-font-size);
 }
 .tp-scenes[data-configuration="candidate"][data-density="comfortable"]
   .tp-section {

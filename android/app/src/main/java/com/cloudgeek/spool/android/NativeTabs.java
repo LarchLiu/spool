@@ -175,6 +175,9 @@ class NativeTabs extends FrameLayout {
         float radius = NativeDomainPresentation.corner(ui, tabRadius(key));
         StateListDrawable background = new StateListDrawable();
         background.addState(new int[] {-android.R.attr.state_enabled}, ui.shape(ui.controlActive, radius, 0));
+        background.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_pressed}, ui.focusShape(selected ? 0 : ui.hover, radius));
+        background.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_hovered}, ui.focusShape(selected ? 0 : ui.controlHover, radius));
+        background.addState(new int[] {android.R.attr.state_focused}, ui.focusShape(0, radius));
         background.addState(new int[] {android.R.attr.state_pressed}, ui.shape(selected ? 0 : ui.hover, radius, 0));
         background.addState(new int[] {android.R.attr.state_hovered}, ui.shape(selected ? 0 : ui.controlHover, radius, 0));
         background.addState(new int[0], ui.shape(0, radius, 0));

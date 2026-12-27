@@ -3235,7 +3235,7 @@ a.attachment-open {
   container: composer / inline-size;
   max-width: var(--typography-content-max-width);
   margin: auto;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--composer-border-color, var(--border-strong));
   border-radius: calc(19px * var(--chat-corner-scale));
   background: var(--elevated);
   box-shadow: 0 8px 32px var(--shadow);
@@ -3280,8 +3280,17 @@ a.attachment-open {
   line-height: var(--composer-input-line-height);
   letter-spacing: var(--text-input-letter-spacing);
 }
+/* 输入区与工具栏共用圆角外框，不给内部编辑区另画半截焦点框。 */
+.composer textarea:focus-visible {
+  outline: none !important;
+}
+.composer:has(textarea:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .composer textarea::placeholder {
-  color: var(--text-secondary-color);
+  color: var(--composer-placeholder-color, var(--text-secondary-color));
+  opacity: 1;
 }
 .slash-command-menu {
   position: absolute;
@@ -6792,5 +6801,20 @@ option {
   letter-spacing: var(--text-ui-letter-spacing);
 }
 
-/* Focus moves normally; controls use their existing hover/selection surfaces. */
-:is(:focus, :focus-visible, :focus-within) { outline: none !important; }
+/* 键盘焦点是独立状态，不能用悬停/选中底色替代或全局清除。 */
+:where(button, input, select, textarea, summary, a[href], [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring) !important;
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  :where(button, input, select, textarea, summary, a[href], [tabindex]):focus-visible {
+    outline-color: Highlight !important;
+  }
+  .composer:has(textarea:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .composer textarea::placeholder {
+    color: GrayText;
+  }
+}

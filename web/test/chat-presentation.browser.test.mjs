@@ -10,6 +10,7 @@ import { createTestViteServer } from "./vite-fixture.mjs";
 import { readDesktopPreload } from "./desktop-preload-fixture.mjs";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
 import { defaultAppearance } from "../.test-build/appearance-preferences.js";
+import { contrastRatio } from "../src/palette-color.ts";
 
 const chrome = process.env.CHROME_BIN;
 const frames = (page) =>
@@ -76,6 +77,7 @@ async function measure(page) {
       ui: style(".nav-chat-title"),
       meta: style(".message-footer time"),
       label: style(".permission-summary"),
+      model: style(".picker-summary"),
       toggle: style(".user-message-toggle"),
       link: style(".assistant-text a"),
       composer: style(".composer"),
@@ -169,8 +171,11 @@ test(
             );
             assert.equal(report.ui.fontSize, `${ui}px`);
             assert.equal(report.meta.fontSize, `${meta}px`);
-            assert.equal(report.label.fontSize, `${ui}px`);
-            assert.equal(report.label.fontWeight, "400");
+            for (const summary of [report.label, report.model]) {
+              assert.equal(summary.fontSize, `${meta}px`);
+              assert.equal(summary.fontWeight, "400");
+              assert.ok(summary.height >= 32, "紧凑摘要不缩小点击目标");
+            }
             assert.equal(report.toggle.fontSize, `${ui}px`);
             assert.equal(report.toggle.color, report.ui.color);
             assert.equal(
@@ -209,6 +214,370 @@ test(
       JSON.stringify(reports, null, 2),
     );
     await page.screenshot({ path: `${artifacts}/chat.png` });
+  },
+);
+
+test(
+  "用户气泡首尾不叠加阅读段距，保留段间距与长消息折叠",
+  { skip: !chrome, timeout: 120000 },
+  async (t) => {
+    const { context, url } = await start(t),
+      page = await context.newPage();
+    await page.goto(url);
+    await page.waitForFunction(() => window.spoolChatPresentation);
+    await page.evaluate(() =>
+      window.spoolChatPresentation.setUserMessage("这是一条消息。"),
+    );
+    const row = page.locator('[data-anchor-id="turn-0"] > .user-row').first();
+    const bubble = row.locator(".user-bubble");
+    const edges = () =>
+      bubble.evaluate((el) => {
+        const content = el.querySelector(".user-bubble-content"),
+          markdown = content.querySelector(".markdown"),
+          first = markdown.firstElementChild.getBoundingClientRect(),
+          last = markdown.lastElementChild.getBoundingClientRect(),
+          box = el.getBoundingClientRect(),
+          style = getComputedStyle(el);
+        return {
+          height: box.height,
+          firstTop: first.top - box.top,
+          lastBottom: box.bottom - last.bottom,
+          paddingTop: parseFloat(style.paddingTop),
+          paddingBottom: parseFloat(style.paddingBottom),
+          listTopMargin: markdown.firstElementChild.matches("ul, ol")
+            ? parseFloat(
+                getComputedStyle(markdown.firstElementChild.firstElementChild)
+                  .marginTop,
+              )
+            : 0,
+          listBottomMargin: markdown.lastElementChild.matches("ul, ol")
+            ? parseFloat(
+                getComputedStyle(markdown.lastElementChild.lastElementChild)
+                  .marginBottom,
+              )
+            : 0,
+          firstMargin: parseFloat(
+            getComputedStyle(markdown.firstElementChild).marginTop,
+          ),
+          lastMargin: parseFloat(
+            getComputedStyle(markdown.lastElementChild).marginBottom,
+          ),
+          paragraphMargin: parseFloat(
+            getComputedStyle(
+              markdown.querySelector("p") ?? markdown.firstElementChild,
+            ).marginBottom,
+          ),
+        };
+      });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(
+        (theme) =>
+          window.spoolChatPresentation.setUI({ theme, language: "zh-CN" }),
+        theme,
+      );
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 1000 });
+        for (const mode of ["small", "normal", "large"])
+          for (const spacing of ["compact", "normal", "relaxed"]) {
+            await page.evaluate(
+              async ({ mode, spacing }) => {
+                await window.spoolChatPresentation.typography.update(mode);
+                await window.spoolChatPresentation.appearance.update(
+                  "reading",
+                  { reading_spacing: spacing },
+                );
+              },
+              { mode, spacing },
+            );
+            await frames(page);
+            const value = await edges();
+            assert.equal(
+              value.lastMargin,
+              0,
+              `${theme}/${width}/${mode}/${spacing} 末段不残留段距`,
+            );
+            assert.ok(
+              Math.abs(value.firstTop - value.paddingTop) < 1,
+              "顶部只有气泡 padding",
+            );
+            assert.ok(
+              Math.abs(value.lastBottom - value.paddingBottom) < 1,
+              "底部只有气泡 padding，不叠加段距",
+            );
+            assert.equal(
+              await bubble.locator(".user-message-toggle").count(),
+              0,
+              "短消息不误判为折叠内容",
+            );
+          }
+      }
+    }
+    for (const text of [
+      "第一段。\n\n第二段。",
+      "# 标题\n\n正文。",
+      "> 引用内容。",
+      "- 项目一\n- 项目二",
+    ]) {
+      await page.evaluate(
+        (text) => window.spoolChatPresentation.setUserMessage(text),
+        text,
+      );
+      await frames(page);
+      const value = await edges();
+      assert.equal(value.firstMargin, 0);
+      assert.equal(value.lastMargin, 0);
+      // 列表项自身的 .25em 间距保留，不把它误当成段落尾部留白。
+      assert.ok(
+        Math.abs(value.firstTop - value.paddingTop - value.listTopMargin) < 1,
+        `${text}: ${JSON.stringify(value)}`,
+      );
+      assert.ok(
+        Math.abs(
+          value.lastBottom - value.paddingBottom - value.listBottomMargin,
+        ) < 1,
+        `${text}: ${JSON.stringify(value)}`,
+      );
+      if (text.startsWith("第一段"))
+        assert.ok(value.paragraphMargin > 0, "仍保留真实段落之间的间距");
+    }
+    await page.evaluate(() => {
+      window.spoolChatPresentation.setUserMessage("这是一条消息。");
+      window.spoolChatPresentation.typography.update("normal");
+      window.spoolChatPresentation.appearance.update("reading", {
+        reading_spacing: "normal",
+      });
+    });
+    await page.setViewportSize({ width: 420, height: 1000 });
+    await frames(page);
+    await row.scrollIntoViewIfNeeded();
+    const artifacts = fileURLToPath(
+      new URL("../../build/artifacts/composer-style/", import.meta.url),
+    );
+    await mkdir(artifacts, { recursive: true });
+    await row.screenshot({ path: `${artifacts}/user-message.png` });
+  },
+);
+
+test(
+  "聊天输入区：一体化焦点、柔和可读提示语与紧凑摘要，不改变展开菜单",
+  { skip: !chrome, timeout: 120000 },
+  async (t) => {
+    const { context, url } = await start(t),
+      page = await context.newPage(),
+      errors = [],
+      requests = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.startsWith("/api/"))
+        requests.push(request.url());
+    });
+    await page.goto(url);
+    await page.waitForFunction(() => window.spoolChatPresentation);
+    const input = page.getByRole("textbox", { name: "P3 合成草稿" });
+    await input.fill("");
+    const hex = (color) =>
+      "#" +
+      color
+        .match(/[\d.]+/g)
+        .slice(0, 3)
+        .map((part) => Number(part).toString(16).padStart(2, "0"))
+        .join("");
+    const metrics = () =>
+      input.evaluate((el) => {
+        const style = getComputedStyle(el),
+          hint = getComputedStyle(el, "::placeholder");
+        const shell = getComputedStyle(el.closest(".composer"));
+        return {
+          ink: style.color,
+          hint: hint.color,
+          opacity: hint.opacity,
+          background: shell.backgroundColor,
+          border: shell.borderTopColor,
+          borderWidth: shell.borderTopWidth,
+          borderStyle: shell.borderTopStyle,
+          outline: style.outlineStyle,
+          shellOutline: shell.outlineStyle,
+          shellOutlineWidth: parseFloat(shell.outlineWidth),
+          width: el.getBoundingClientRect().width,
+          height: el.getBoundingClientRect().height,
+          padding: style.padding,
+          radius: shell.borderRadius,
+          shown: el.matches(":placeholder-shown"),
+          focused: el === document.activeElement,
+          sameInput: el === window.composerStyleInput,
+        };
+      });
+    await input.evaluate((el) => {
+      window.composerStyleInput = el;
+      el.blur();
+    });
+    const resting = await metrics();
+    await input.click();
+    const focused = await metrics();
+    for (const key of ["width", "height", "padding", "radius"])
+      assert.equal(focused[key], resting[key], `聚焦不改变输入区 ${key}`);
+    assert.equal(focused.outline, "none", "不再单独圈出上半编辑区");
+    assert.equal(
+      focused.shellOutline,
+      "solid",
+      "普通模式也在完整输入区显示焦点",
+    );
+    assert.equal(focused.shellOutlineWidth, 2);
+    const artifacts = fileURLToPath(
+      new URL("../../build/artifacts/composer-style/", import.meta.url),
+    );
+    await mkdir(artifacts, { recursive: true });
+    const reports = [];
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(
+        (theme) =>
+          window.spoolChatPresentation.setUI({ theme, language: "zh-CN" }),
+        theme,
+      );
+      for (const theme_style of [
+        "spool",
+        "paper",
+        "mist",
+        "forest",
+        "graphite",
+      ])
+        for (const more of [false, true]) {
+          await page.evaluate(
+            async ({ theme_style, more }) => {
+              const appearance = window.spoolChatPresentation.appearance;
+              await appearance.update("palette", { theme_style });
+              await appearance.update("accessibility", {
+                contrast: more ? "more" : "system",
+              });
+            },
+            { theme_style, more },
+          );
+          await frames(page);
+          const report = await metrics(),
+            target = more ? 7 : 4.5;
+          const hintContrast = contrastRatio(
+            hex(report.hint),
+            hex(report.background),
+          );
+          assert.equal(report.shown, true);
+          assert.equal(report.opacity, "1", "不靠透明度绕过可读性校准");
+          assert.equal(report.focused, true);
+          assert.equal(report.sameInput, true);
+          assert.equal(report.outline, "none");
+          assert.equal(report.borderWidth, "1px");
+          assert.equal(report.borderStyle, "solid");
+          if (more)
+            assert.equal(
+              report.border,
+              report.ink,
+              "增强模式继续使用高对比外框",
+            );
+          else if (theme_style === "spool")
+            assert.equal(
+              hex(report.border).toUpperCase(),
+              theme === "dark" ? "#41423D" : "#DADDD3",
+              "普通模式恢复原来的淡细边框",
+            );
+          assert.ok(
+            hintContrast >= target,
+            `${theme}/${theme_style}/${more}/${hintContrast}`,
+          );
+          assert.ok(
+            hintContrast <
+              contrastRatio(hex(report.ink), hex(report.background)),
+            "提示语明显低于实际输入的强调度",
+          );
+          reports.push({ theme, theme_style, more, hintContrast, ...report });
+          if (theme_style === "spool" && !more)
+            await page
+              .locator(".composer")
+              .screenshot({ path: `${artifacts}/${theme}.png` });
+        }
+    }
+    await input.press("Tab");
+    const toolbarFocus = await page
+      .locator(".picker-summary")
+      .evaluate((el) => ({
+        focused: el === document.activeElement,
+        outline: getComputedStyle(el).outlineStyle,
+        width: parseFloat(getComputedStyle(el).outlineWidth),
+      }));
+    assert.equal(toolbarFocus.focused, true);
+    assert.equal(toolbarFocus.outline, "solid", "其他控件仍保留键盘焦点环");
+    assert.ok(toolbarFocus.width >= 2);
+    for (const [mode, ui, meta] of [
+      ["small", 13, 11],
+      ["normal", 14, 12],
+      ["large", 16, 13],
+    ]) {
+      await page.evaluate(
+        (mode) => window.spoolChatPresentation.typography.update(mode),
+        mode,
+      );
+      await page.locator(".picker-summary").click();
+      await frames(page);
+      assert.equal(
+        await page
+          .locator(".agent-model-option")
+          .first()
+          .evaluate((el) => getComputedStyle(el).fontSize),
+        `${ui}px`,
+      );
+      assert.equal(
+        await page
+          .locator(".picker-summary")
+          .evaluate((el) => getComputedStyle(el).fontSize),
+        `${meta}px`,
+      );
+      await page.keyboard.press("Escape");
+      await page.locator(".permission-summary").click();
+      await frames(page);
+      assert.equal(
+        await page
+          .locator(".permission-option strong")
+          .first()
+          .evaluate((el) => getComputedStyle(el).fontSize),
+        `${ui}px`,
+      );
+      await page.keyboard.press("Escape");
+    }
+    await page.evaluate(async () => {
+      const appearance = window.spoolChatPresentation.appearance;
+      await appearance.update("accessibility", { contrast: "system" });
+      await appearance.update("palette", {
+        theme_style: "custom",
+        custom_colors: {
+          base: "paper",
+          dark: { border: "#CCCCCC" },
+        },
+      });
+    });
+    await frames(page);
+    assert.equal(
+      hex((await metrics()).border).toUpperCase(),
+      "#CCCCCC",
+      "合法自定义外框仍由用户选择",
+    );
+    await page.emulateMedia({ forcedColors: "active", colorScheme: "dark" });
+    await input.click();
+    await frames(page);
+    const forced = await metrics();
+    assert.equal(forced.outline, "none");
+    assert.equal(forced.shellOutline, "solid", "强制色焦点放在完整输入区外框");
+    assert.equal(forced.shellOutlineWidth, 2);
+    assert.notEqual(forced.hint, forced.ink, "系统提示语色与输入文字区分");
+    await page
+      .locator(".composer")
+      .screenshot({ path: `${artifacts}/forced-dark.png` });
+    await input.fill("已输入文字，不是提示语");
+    assert.equal((await metrics()).shown, false);
+    assert.equal((await metrics()).sameInput, true);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(requests, []);
+    await writeFile(
+      `${artifacts}/metrics.json`,
+      JSON.stringify(reports, null, 2),
+    );
   },
 );
 

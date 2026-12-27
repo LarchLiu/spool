@@ -155,7 +155,7 @@ public class MainActivityChatPresentationTest {
             assertSame(owner, h.<NativeUi>get("ui").intelligentUI); assertSame(client, h.get("client")); assertSame(editable, composer.input.getText());
             assertEquals(2, composer.input.getSelectionStart()); assertEquals(8, composer.input.getSelectionEnd());
             assertEquals(3, editable.getSpanStart(composition)); assertEquals(6, editable.getSpanEnd(composition)); assertTrue(composer.input.hasFocus());
-            assertEquals(18f, composer.input.getTextSize(), .01f); assertEquals(16f, composer.model.label.getTextSize(), .01f);
+            assertEquals(18f, composer.input.getTextSize(), .01f); assertEquals(13f, composer.model.label.getTextSize(), .01f);
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
         }
     }

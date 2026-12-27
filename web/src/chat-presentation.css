@@ -89,32 +89,33 @@
 }
 :is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll, .wiki-question-message, .wiki-change-summary, .tool-detail, .tool-progress-message)
   > .markdown
-  p:not(
+  p:where(:not(
     li > p,
     .markdown-code-block *,
     .markdown-table *,
     .iui-root *,
     .iui-block-panel *
-  ) {
+  )) {
+  /* 排除项不增加优先级，首尾归零规则必须能覆盖阅读段距。 */
   margin-bottom: var(--typography-spacing-paragraph);
 }
 :is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll, .wiki-question-message, .wiki-change-summary, .tool-detail, .tool-progress-message)
   > .markdown
-  li:not(
+  li:where(:not(
     .markdown-code-block *,
     .markdown-table *,
     .iui-root *,
     .iui-block-panel *
-  ) {
+  )) {
   margin-block: var(--typography-spacing-list-item);
 }
 :is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll, .wiki-question-message, .wiki-change-summary, .tool-detail, .tool-progress-message)
   > .markdown
-  :is(h1, h2, h3, h4, h5, h6):not(
+  :is(h1, h2, h3, h4, h5, h6):where(:not(
     .markdown-code-block *,
     .iui-root *,
     .iui-block-panel *
-  ) {
+  )) {
   margin-block: var(--typography-spacing-heading-before)
     var(--typography-spacing-heading-after);
   font-family: var(--chat-heading-font-family);
@@ -199,13 +200,14 @@
   margin-bottom: 0;
 }
 
-/* 密度不缩小原有按钮目标；文字增大时控件允许自然增高。 */
+/* 摘要使用紧凑字号，菜单仍沿用 UI 字号；不缩小原有按钮点击目标。 */
 .composer :is(.picker-summary, .permission-summary) {
-  font-family: var(--text-ui-font-family);
-  font-size: var(--text-ui-font-size);
-  font-weight: var(--text-ui-font-weight);
-  line-height: var(--text-ui-line-height);
-  letter-spacing: var(--text-ui-letter-spacing);
+  min-height: 32px;
+  font-family: var(--text-meta-font-family);
+  font-size: var(--text-meta-font-size);
+  font-weight: var(--text-meta-font-weight);
+  line-height: var(--text-meta-line-height);
+  letter-spacing: var(--text-meta-letter-spacing);
 }
 .composer :is(.composer-hint, .composer-shortcut) {
   color: var(--text-meta-color);
@@ -215,7 +217,7 @@
   line-height: var(--text-meta-line-height);
 }
 :root[data-appearance-contrast="more"] {
-  /* P4 校准前先引用现有正文色，不在这里增加一套色值。 */
+  /* 增强模式强化辅助信息层级；与正式解析器的 7:1 校准共同生效。 */
   --typography-color-secondary: var(--text);
   --typography-color-tertiary: var(--text);
 }

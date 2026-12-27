@@ -294,7 +294,8 @@ final class NativeDomainPresentation implements AutoCloseable {
         textColor(button, primary ? "onPrimary" : "text"); padding(button, button.getPaddingTop() / ui.context.getResources().getDisplayMetrics().density, button.getPaddingBottom() / ui.context.getResources().getDisplayMetrics().density);
         paint(button, next -> { WebPalette palette = next.palette;
             button.setBackground(ui.states(primary ? palette.primary : palette.soft, corner(next, 8), primary ? 0 : color(next, "border"),
-                    primary ? palette.primaryHover : palette.controlActive, primary ? palette.primary : palette.soft)); });
+                    primary ? palette.primaryHover : palette.controlActive, primary ? palette.primary : palette.soft,
+                    primary ? palette.primaryHover : palette.controlHover)); });
         return button;
     }
     Button quiet(String value, Runnable click) { Button button = text(ui.quietButton(value, click), "text.ui"); padding(button, button.getPaddingTop() / ui.context.getResources().getDisplayMetrics().density, button.getPaddingBottom() / ui.context.getResources().getDisplayMetrics().density); return button; }

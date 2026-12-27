@@ -1,4 +1,7 @@
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { SegmentedTabs } from "../src/segmented-tabs";
+import "../src/segmented-tabs.css";
 import { MarkdownMessage } from "../src/markdown-message";
 import { PieChart } from "../src/intelligent-ui/charts";
 
@@ -7,6 +10,31 @@ import type { Locale } from "../src/preferences";
 import { typographyPreferences } from "../src/typography";
 import { appearancePreferences, documentAppearance } from "../src/appearance";
 import "../src/style.css";
+
+/** 正式 tabs 用于退出检查；不复制组件的键盘、选中或滚动实现。 */
+export function mountExitTabs() {
+  const host = document.createElement("div");
+  host.style.padding = "12px";
+  document.body.append(host);
+  function Tabs() {
+    const [value, setValue] = useState("one");
+    return (
+      <SegmentedTabs
+        label="P4 tabs"
+        value={value}
+        onChange={setValue}
+        options={[
+          { value: "one", label: "First 中文 日本語" },
+          {
+            value: "two",
+            label: "Second long accessible tab name 中文 日本語",
+          },
+        ]}
+      />
+    );
+  }
+  createRoot(host).render(<Tabs />);
+}
 
 /** 复用正式图表验证业务数据过滤，不通过重新挂载来切配色。 */
 export function mountChartIdentity() {

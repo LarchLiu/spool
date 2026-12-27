@@ -17,14 +17,10 @@
 :is(.segmented-tabs, [role="tablist"]) :is(button, a, [tabindex]) {
   -webkit-tap-highlight-color: transparent;
 }
-:is(.segmented-tabs, [role="tablist"], [role="tab"]):is(
-    :focus,
-    :focus-visible,
-    :focus-within
-  ),
-:is(.segmented-tabs, [role="tablist"]) :is(:focus, :focus-visible, :focus-within) {
-  outline: none !important;
-  box-shadow: none !important;
+/* 焦点在滚动裁切区内绘制，与选中指示器独立，鼠标点击不强制显示。 */
+.segmented-tabs :is(button, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring) !important;
+  outline-offset: -2px;
 }
 .segmented-tabs-viewport {
   min-width: 0;
@@ -111,4 +107,23 @@
   .segmented-tab.selected {
   background: var(--sidebar);
   border-color: var(--border-strong);
+}
+@media (forced-colors: active) {
+  .segmented-tabs :is(button, a, [tabindex]):focus-visible {
+    outline-color: Highlight !important;
+  }
+  .segmented-tabs .segmented-tab.selected,
+  .segmented-tabs .segmented-tab.selected:hover:not(:disabled) {
+    background: Canvas;
+    color: CanvasText;
+    border-color: Highlight;
+  }
+  .segmented-tabs .segmented-tab.selected .segmented-tab-label {
+    background: Canvas;
+    color: CanvasText;
+  }
+  /* 选中实线与键盘虚线分别表达状态，焦点位于控件内部避免滚动裁切。 */
+  .segmented-tabs .segmented-tab.selected:focus-visible {
+    outline-style: dashed !important;
+  }
 }

@@ -20,7 +20,7 @@
     var(--text-secondary-line-height) var(--text-secondary-font-family);
   letter-spacing: var(--text-secondary-letter-spacing);
 }
-/* tone 卡片沿用已校验的 IUI 次要墨色；共享 muted 在其渐变上不足 4.5:1。 */
+/* 状态浅底与中性墨色已成套校准，语义角色不再另混出低对比色。 */
 .markdown .iui-root .iui-text-muted,
 .iui-root :is(.iui-card-subtitle, .iui-stat-label) {
   color: var(--iui-muted);
@@ -255,5 +255,75 @@
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto;
+  }
+}
+
+/* 系统会替换普通填色；用配对系统色保留控件身份，不禁止强制色调整。 */
+@media (forced-colors: active) {
+  .iui-root
+    :is(
+      .iui-card,
+      .iui-stat,
+      .iui-input,
+      .iui-select-trigger,
+      .iui-select-menu,
+      .iui-radio-group
+    ),
+  .iui-root .iui-button {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+  .iui-root .iui-choice .iui-choice-mark {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+  .iui-root .iui-choice[aria-checked="true"] .iui-choice-mark,
+  .iui-root .iui-select-options [role="option"][aria-selected="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .iui-root .iui-select-options [role="option"][aria-selected="true"] > svg {
+    color: HighlightText;
+  }
+  /* 分段按钮保留系统正文墨色，以实线边界和字重表示选中，避免文字背板遮字。 */
+  .iui-root .iui-segmented > .iui-choice[aria-checked="true"] {
+    background: Canvas;
+    color: CanvasText;
+    border: 2px solid Highlight;
+    font-weight: 600;
+  }
+  .iui-root
+    .iui-segmented
+    > .iui-choice[aria-checked="true"]
+    .iui-choice-label {
+    background: Canvas;
+    color: CanvasText;
+  }
+  .iui-root .iui-radio[aria-checked="true"] .iui-choice-mark::after,
+  .iui-root .iui-switch[aria-checked="true"] .iui-switch-thumb {
+    background: HighlightText;
+  }
+  .iui-root .iui-switch-thumb {
+    background: CanvasText;
+  }
+  .iui-root :focus-visible,
+  .ui-chart button:focus-visible {
+    outline-color: Highlight !important;
+  }
+  .ui-chart .ui-chart-pie-boundary,
+  .ui-chart pattern path {
+    stroke: CanvasText;
+  }
+  .ui-chart pattern path {
+    opacity: 1;
+  }
+  .ui-chart button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+    font-weight: 600;
   }
 }

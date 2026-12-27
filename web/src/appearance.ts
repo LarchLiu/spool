@@ -2,7 +2,12 @@ import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { PostRenderPhase } from "@pierre/diffs";
 import { codeFontSize } from "./code-presentation";
 import { codeThemePalette } from "./code-highlight";
-import { derivedIUIColors, derivedPeopleColors } from "./derived-iui-palette";
+import {
+  composerBorderColor,
+  derivedComposerColors,
+  derivedIUIColors,
+  derivedPeopleColors,
+} from "./derived-iui-palette";
 import {
   browserAppearanceChannel,
   createAppearancePreferences,
@@ -130,6 +135,12 @@ export function createDocumentAppearance(
           appliedPaletteRevision = next.paletteRevision;
           const drawingColors = {
             ...next.palette.colors,
+            ...derivedComposerColors(next.palette.colors, next.moreContrast),
+            "--composer-border-color": composerBorderColor(
+              next.palette,
+              next.preferences.palette,
+              next.moreContrast,
+            ),
             ...derivedPeopleColors(next.palette.colors, next.moreContrast),
             ...derivedIUIColors(
               next.palette.colors,

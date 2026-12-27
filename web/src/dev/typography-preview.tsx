@@ -29,7 +29,12 @@ import {
 } from "../appearance";
 import type { AppearancePreferences } from "../appearance-preferences";
 import { resolveThemePalette } from "../theme-palette";
-import { derivedIUIColors, derivedPeopleColors } from "../derived-iui-palette";
+import {
+  composerBorderColor,
+  derivedComposerColors,
+  derivedIUIColors,
+  derivedPeopleColors,
+} from "../derived-iui-palette";
 import { resolvePaletteColors } from "../palette-audit";
 import { classicPalette } from "../generated/palette";
 import {
@@ -107,7 +112,9 @@ function Preview() {
   const [lineHeight, setLineHeight] = useState(
     String(typographyTokens.lineHeights.reading),
   );
-  const [readingWidth, setReadingWidth] = useState("100%");
+  const sharedReadingWidth = `${typographyTokens.widths.readingMaxWidth.value}em`;
+  const [readingWidth, setReadingWidth] = useState(sharedReadingWidth);
+  const [bodyCandidate, setBodyCandidate] = useState("shared");
   const [density, setDensity] = useState("normal");
   const [viewportWidth, setViewportWidth] = useState("auto");
   const sample = fixtures.samples[locale];
@@ -130,6 +137,7 @@ function Preview() {
       configuration: PreviewConfiguration;
       locale: Locale;
       lineHeight: string;
+      bodyCandidate: string;
       readingWidth: string;
       density: string;
       viewportWidth: string;
@@ -142,6 +150,7 @@ function Preview() {
         next.configuration ?? configuration,
         next.locale ?? locale,
         next.lineHeight ?? lineHeight,
+        next.bodyCandidate ?? bodyCandidate,
       ]),
       JSON.stringify([
         next.readingWidth ?? readingWidth,
@@ -153,7 +162,15 @@ function Preview() {
   };
   useLayoutEffect(() => {
     updatePreviewEnvironment({}, () => {});
-  }, [configuration, locale, lineHeight, readingWidth, density, viewportWidth]);
+  }, [
+    configuration,
+    locale,
+    lineHeight,
+    bodyCandidate,
+    readingWidth,
+    density,
+    viewportWidth,
+  ]);
   const wiki = useMemo<WikiHost>(() => {
     const revision = {
       revision_id: "typography-baseline",
@@ -228,21 +245,23 @@ function Preview() {
     [palette, theme, appearance.moreContrast, appearance.reduceTransparency],
   );
   const variables: CSSProperties & Record<string, string> = {
+    "--tp-reading-font-size":
+      bodyCandidate === "reading-16" ? "1rem" : "var(--text-body-font-size)",
     "--tp-reading-line-height":
       effectiveAppearance.reading.reading_spacing === "compact"
-        ? "1.5"
+        ? String(typographyTokens.presentation.readingSpacing.compact)
         : effectiveAppearance.reading.reading_spacing === "relaxed"
-          ? "1.9"
+          ? String(typographyTokens.presentation.readingSpacing.relaxed)
           : lineHeight,
     "--tp-reading-width":
-      effectiveAppearance.reading.reading_width === "narrow"
-        ? "40em"
-        : effectiveAppearance.reading.reading_width === "wide"
-          ? "56em"
-          : readingWidth,
+      effectiveAppearance.reading.reading_width !== "normal"
+        ? `calc(${typographyTokens.presentation.readingWidth[effectiveAppearance.reading.reading_width]} * var(--tp-reading-font-size))`
+        : readingWidth === "100%"
+          ? readingWidth
+          : `calc(${typographyTokens.widths.readingMaxWidth.value} * var(--tp-reading-font-size))`,
     "--tp-reading-font":
       effectiveAppearance.reading.reading_font === "serif"
-        ? 'ui-serif, "Noto Serif CJK SC", serif'
+        ? typographyTokens.fonts.serif.web
         : typographyTokens.fonts.system.web,
     "--text-code-font-size": `${typographyTokens.fontSizes[tiers[codeIndex]][mode] / 16}rem`,
   };
@@ -252,6 +271,15 @@ function Preview() {
     configuration === "candidate"
       ? {
           ...resolvedPalette.colors,
+          "--composer-border-color": composerBorderColor(
+            resolvedPalette,
+            palette,
+            appearance.moreContrast,
+          ),
+          ...derivedComposerColors(
+            resolvedPalette.colors,
+            appearance.moreContrast,
+          ),
           ...derivedPeopleColors(
             resolvedPalette.colors,
             appearance.moreContrast,
@@ -264,6 +292,15 @@ function Preview() {
         }
       : {
           ...classicPalette[theme === "dark" ? "dark" : "light"],
+          "--composer-border-color":
+            classicPalette[theme === "dark" ? "dark" : "light"][
+              "--border-strong"
+            ],
+          ...derivedComposerColors(
+            resolvePaletteColors(
+              classicPalette[theme === "dark" ? "dark" : "light"],
+            ),
+          ),
           ...derivedPeopleColors(
             resolvePaletteColors(
               classicPalette[theme === "dark" ? "dark" : "light"],
@@ -306,9 +343,10 @@ function Preview() {
   return (
     <div className="tp-preview">
       <header className="tp-controls">
-        <h1>Spool 排版开发预览 · P0</h1>
+        <h1>Spool 排版开发预览 · P4 校准</h1>
         <p>
-          仅合成数据，不访问真实账号或偏好。候选仅用于实验，不代表生产字号设置。
+          仅合成数据，不访问真实账号或偏好。对照历史基线与共享定稿；本页实验不是
+          P5 设置入口。
         </p>
         <div className="tp-control-row">
           <label>
@@ -323,10 +361,8 @@ function Preview() {
                 );
               }}
             >
-              <option value="baseline">当前基线（不覆写字阶）</option>
-              <option value="candidate">
-                候选实验（共享 token，待 P4 校准）
-              </option>
+              <option value="baseline">历史基线（迁移前样式）</option>
+              <option value="candidate">共享定稿（可做局部对比）</option>
             </select>
           </label>
           <label>
@@ -371,6 +407,31 @@ function Preview() {
             </select>
           </label>
           <label>
+            正文方案
+            <select
+              aria-label="正文方案"
+              disabled={configuration === "baseline"}
+              value={bodyCandidate}
+              onChange={(e) => {
+                const value = e.target.value;
+                const nextLineHeight =
+                  value === "reading-16"
+                    ? "1.6"
+                    : String(typographyTokens.lineHeights.reading);
+                updatePreviewEnvironment(
+                  { lineHeight: nextLineHeight, bodyCandidate: value },
+                  () => {
+                    setBodyCandidate(value);
+                    setLineHeight(nextLineHeight);
+                  },
+                );
+              }}
+            >
+              <option value="shared">共享字阶 / 共享行高</option>
+              <option value="reading-16">仅阅读对比：16px / 1.6</option>
+            </select>
+          </label>
+          <label>
             正文行高
             <select
               aria-label="正文行高"
@@ -402,7 +463,9 @@ function Preview() {
               }}
             >
               <option value="100%">现有宽度</option>
-              <option value="48em">48em 实验</option>
+              <option value={sharedReadingWidth}>
+                {sharedReadingWidth} 共享上限
+              </option>
             </select>
           </label>
           <label>
@@ -463,8 +526,8 @@ function Preview() {
         </div>
         <p role="status">
           {configuration === "baseline"
-            ? "当前基线：使用生产组件原有字号、行高和间距。"
-            : `候选实验：${mode}；七档 ${candidateSizes[mode].join(" / ")}；正文行高 ${lineHeight}；阅读宽度 ${readingWidth}；场景间距 ${density}。`}
+            ? "历史基线：仅在开发场景还原迁移前的字号、行高和间距。"
+            : `共享方案局部预览：${mode}；七档 ${candidateSizes[mode].join(" / ")}；正文行高 ${lineHeight}；阅读宽度 ${readingWidth}；场景间距 ${density}。`}
         </p>
         {preference.error && <p role="alert">{preference.error}</p>}
         <AppearancePreviewControls
@@ -482,6 +545,7 @@ function Preview() {
         id="typography-scenes"
         className="tp-scenes"
         data-configuration={configuration}
+        data-body-candidate={bodyCandidate}
         data-text-size={mode}
         data-density={
           effectiveAppearance.layout.density === "normal"
@@ -498,7 +562,9 @@ function Preview() {
       >
         <section className="tp-section">
           <h2>字阶与角色 · 实验展示</h2>
-          <p>字阶样本始终显示候选值；下方生产场景只有在“候选实验”中覆写。</p>
+          <p>
+            字阶样本引用共享定义；下方场景可切回历史基线，或局部比较阅读参数。
+          </p>
           <div className="tp-tier-list">
             {tiers.map((tier, index) => (
               <p

@@ -1,11 +1,86 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  composerBorderColor,
+  derivedComposerColors,
   derivedIUIColors,
   derivedPeopleColors,
 } from "../src/derived-iui-palette.ts";
 import { resolveThemePalette } from "../src/theme-palette.ts";
 import { contrastRatio, mixColor } from "../src/palette-color.ts";
+
+for (const [theme_style, light, dark] of [
+  ["spool", "#DADDD3", "#41423D"],
+  ["paper", "#D6C8B2", "#514535"],
+  ["mist", "#C8D6E0", "#3A5061"],
+  ["forest", "#C8D8BE", "#40563A"],
+  ["graphite", "#D1D1D1", "#454545"],
+])
+  for (const [mode, expected] of [
+    ["light", light],
+    ["dark", dark],
+  ])
+    test(`输入区外框：${theme_style}/${mode} 恢复原始装饰边框但不降低必要边界`, () => {
+      const preferences = { theme_style };
+      const palette = resolveThemePalette(preferences, mode);
+      assert.equal(
+        composerBorderColor(palette, preferences).toUpperCase(),
+        expected,
+      );
+      assert.ok(
+        contrastRatio(
+          palette.colors["--border-strong"],
+          palette.colors["--elevated"],
+        ) >= 3,
+      );
+      assert.equal(
+        composerBorderColor(palette, preferences, true),
+        palette.colors["--border-strong"],
+      );
+    });
+
+test("输入区外框：合法自定义边框保持用户选择，不覆盖成经典色", () => {
+  const preferences = {
+    theme_style: "custom",
+    custom_colors: { base: "paper", dark: { border: "#CCCCCC" } },
+  };
+  const palette = resolveThemePalette(preferences, "dark");
+  assert.equal(palette.fallback, false);
+  assert.equal(composerBorderColor(palette, preferences), "#CCCCCC");
+});
+
+test("输入区外框：无效自定义回退到有效基底的装饰边框", () => {
+  const preferences = {
+    theme_style: "custom",
+    custom_colors: { base: "paper", dark: { text: "#000000" } },
+  };
+  const palette = resolveThemePalette(preferences, "dark");
+  assert.equal(palette.fallback, true);
+  assert.equal(composerBorderColor(palette, preferences), "#514535");
+});
+
+for (const mode of ["light", "dark"])
+  for (const moreContrast of [false, true])
+    for (const theme_style of ["spool", "paper", "mist", "forest", "graphite"])
+      test(`输入提示语：${theme_style}/${mode}/${moreContrast} 低强调且可读`, () => {
+        const palette = resolveThemePalette({ theme_style }, mode, {
+          moreContrast,
+        });
+        const before = JSON.stringify(palette.colors);
+        const derived = derivedComposerColors(palette.colors, moreContrast);
+        const hint = derived["--composer-placeholder-color"];
+        const background = palette.colors["--elevated"];
+        const target = moreContrast ? 7 : 4.5;
+        const ratio = contrastRatio(hint, background);
+        assert.ok(ratio >= target, `${hint}/${background}/${target}`);
+        assert.ok(
+          ratio < target + 0.15,
+          "在实际单一表面上保持柔和，不沿用过亮的跨背景文字色",
+        );
+        assert.ok(ratio < contrastRatio(palette.colors["--text"], background));
+        assert.equal(JSON.stringify(palette.colors), before);
+        assert.ok(Object.isFrozen(derived));
+      });
 
 for (const mode of ["light", "dark"])
   for (const moreContrast of [false, true])

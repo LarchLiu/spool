@@ -230,6 +230,93 @@ public class NativeComponentsTest {
         }
     }
 
+    private void assertComposerBorder(NativeUi.Composer composer, int expected) {
+        Bitmap bitmap = Bitmap.createBitmap(composer.box.getWidth(), composer.box.getHeight(), Bitmap.Config.ARGB_8888);
+        try { composer.box.draw(new Canvas(bitmap)); assertEquals(expected, bitmap.getPixel(bitmap.getWidth() / 2, 0)); }
+        finally { bitmap.recycle(); }
+    }
+
+    @Test public void domainComposerUsesMetadataAndLocalReadableHintsWithoutReplacingDraftOrSelection() throws Exception {
+        RuntimeEnvironment.setQualifiers("w600dp-h800dp-mdpi");
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            java.util.Map<String, String> stored = new java.util.LinkedHashMap<>();
+            NativeAppearancePreferences preferences = new NativeAppearancePreferences(new NativeAppearancePreferences.Storage() {
+                public String read(String group) { return stored.get(group); }
+                public boolean save(String group, String value) { stored.put(group, value); return true; }
+            });
+            NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+            NativeAppearanceSnapshot initial = runtime.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(),
+                    NativeAppearanceSystem.Signals.defaults(), activity.getResources().getConfiguration(), activity.getResources().getDisplayMetrics(), 600, "en");
+            NativeUi parent = new NativeUi(activity, false, "en"); parent.appearanceRuntime = runtime; parent.refreshPresentation(initial, "en");
+            LinearLayout root = parent.column(); activity.setContentView(root);
+            try (NativeDomainPresentation domain = new NativeDomainPresentation(parent, root)) {
+                NativeUi.Composer composer = domain.ui.new Composer("Message", () -> {}, () -> {}, () -> {}, () -> {});
+                composer.model.bind("Model", "codex", "Choose model"); composer.permission.bind("Ask for approval", "shield-question", "Permissions");
+                root.addView(composer);
+                composer.input.setText("Unsubmitted draft 中文"); composer.input.requestFocus(); composer.input.setSelection(2, 9);
+                android.text.Editable draft = composer.input.getText();
+                Object composing = new Object(); draft.setSpan(composing, 3, 7, Spanned.SPAN_COMPOSING | Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                composer.model.setDanger(true);
+                Runnable frames = () -> {
+                    for (int frame = 0; frame < 3; frame++) {
+                        root.measure(View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
+                        root.layout(0, 0, 600, 800); root.getViewTreeObserver().dispatchOnPreDraw();
+                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                    }
+                };
+                String[] modes = {"small", "normal", "large"}; float[] metadata = {11, 12, 13}; int index = 0;
+                for (String theme : new String[] {"light", "dark"}) for (boolean more : new boolean[] {false, true}) {
+                    assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
+                    for (String style : new String[] {"spool", "paper", "mist", "forest", "graphite"}) {
+                        assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("palette", new JSONObject().put("theme_style", style)));
+                        int mode = index++ % modes.length;
+                        NativeAppearanceSnapshot snapshot = runtime.refresh(theme, new NativeTypographyPreferences.Snapshot(modes[mode], index), preferences.snapshot(),
+                                NativeAppearanceSystem.Signals.defaults(), activity.getResources().getConfiguration(), activity.getResources().getDisplayMetrics(), 600, "en");
+                        frames.run();
+                        java.util.Map<String, String> original = new java.util.LinkedHashMap<>(NativeThemeData.classic(snapshot.dark));
+                        original.putAll(NativeThemeData.overrides(style, snapshot.dark));
+                        assertComposerBorder(composer, more ? snapshot.palette.borderStrong : NativeSyntaxEngine.color(original.get("--border-strong")));
+                        String background = snapshot.themePalette.colors.get("--elevated");
+                        String hint = String.format(java.util.Locale.ROOT, "#%06X", composer.input.getCurrentHintTextColor() & 0xffffff);
+                        double target = more ? 7 : 4.5, contrast = NativePaletteColor.contrastRatio(hint, background);
+                        assertTrue(theme + "/" + style + " 提示文字必须可读", contrast >= target);
+                        assertTrue("提示文字应接近局部最低可读阈值", contrast < target + .15);
+                        assertTrue("提示文字应弱于正文", contrast < NativePaletteColor.contrastRatio(snapshot.themePalette.colors.get("--text"), background));
+                        assertEquals(snapshot.palette.text, composer.input.getCurrentTextColor());
+                        assertEquals(metadata[mode], composer.model.label.getTextSize(), .01f); assertEquals(metadata[mode], composer.permission.label.getTextSize(), .01f);
+                        assertEquals(snapshot.palette.primary, composer.model.label.getCurrentTextColor()); assertEquals(snapshot.palette.muted, composer.permission.label.getCurrentTextColor());
+                        assertTrue(composer.model.getHeight() >= 30); assertTrue(composer.permission.getHeight() >= 32); assertTrue(composer.bottom.getHeight() >= 49);
+                        assertSame(composer, root.getChildAt(0)); assertSame(draft, composer.input.getText()); assertEquals("Unsubmitted draft 中文", draft.toString());
+                        assertEquals(2, composer.input.getSelectionStart()); assertEquals(9, composer.input.getSelectionEnd());
+                        assertEquals(3, draft.getSpanStart(composing)); assertEquals(7, draft.getSpanEnd(composing)); assertTrue(composer.input.hasFocus());
+                    }
+                }
+                assertEquals(NativeAppearancePreferences.Update.SAVED, preferences.update("accessibility", new JSONObject().put("contrast", "system")));
+                for (boolean explicit : new boolean[] {false, true}) {
+                    JSONObject colors = new JSONObject(); if (explicit) colors.put("border", "#FFFFFF");
+                    assertEquals(NativeAppearancePreferences.Update.SAVED, preferences.update("palette", new JSONObject().put("theme_style", "custom")
+                            .put("custom_colors", new JSONObject().put("base", "paper").put("dark", colors))));
+                    NativeAppearanceSnapshot custom = runtime.refresh("dark", new NativeTypographyPreferences.Snapshot("normal", index++), preferences.snapshot(),
+                            NativeAppearanceSystem.Signals.defaults(), activity.getResources().getConfiguration(), activity.getResources().getDisplayMetrics(), 600, "en");
+                    frames.run(); assertFalse(custom.themePalette.fallback); assertComposerBorder(composer, custom.palette.borderStrong);
+                    assertNotEquals(NativeSyntaxEngine.color(NativeThemeData.overrides("paper", true).get("--border-strong")), custom.palette.borderStrong);
+                }
+                // 模拟已保存的旧自定义稿；新提交仍由正式偏好校验拒绝低对比正文。
+                stored.put("palette", new JSONObject().put("version", 1).put("palette", new JSONObject().put("theme_style", "custom")
+                        .put("custom_colors", new JSONObject().put("base", "paper").put("dark", new JSONObject().put("text", "#000000")))).toString());
+                preferences.refresh();
+                NativeAppearanceSnapshot fallback = runtime.refresh("dark", new NativeTypographyPreferences.Snapshot("normal", index), preferences.snapshot(),
+                        NativeAppearanceSystem.Signals.defaults(), activity.getResources().getConfiguration(), activity.getResources().getDisplayMetrics(), 600, "en");
+                frames.run(); assertTrue(fallback.themePalette.fallback);
+                assertComposerBorder(composer, NativeSyntaxEngine.color(NativeThemeData.overrides("paper", true).get("--border-strong")));
+                assertSame(composer, root.getChildAt(0)); assertSame(draft, composer.input.getText()); assertEquals("Unsubmitted draft 中文", draft.toString());
+                assertEquals(2, composer.input.getSelectionStart()); assertEquals(9, composer.input.getSelectionEnd());
+                assertEquals(3, draft.getSpanStart(composing)); assertEquals(7, draft.getSpanEnd(composing)); assertTrue(composer.input.hasFocus());
+            }
+        }
+    }
+
     @Test public void everySharedVectorDrawsWithoutFallbackGeometry() throws Exception {
         RuntimeEnvironment.setQualifiers("w412dp-h800dp-mdpi");
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
