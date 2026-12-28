@@ -57,7 +57,7 @@
   font: inherit;
   color: inherit;
   background: var(--input);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-strong);
   border-radius: calc(6px * var(--chat-corner-scale));
   padding: calc(6px * var(--chat-density-spacing)) 10px
     calc(6px * var(--chat-density-spacing)) 10px;

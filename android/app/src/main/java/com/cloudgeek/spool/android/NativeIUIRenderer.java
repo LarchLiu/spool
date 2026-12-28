@@ -514,7 +514,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                         }
                     });
                     ui.setButtonIcon(action, "chevron-down", 14, true);
-                    action.setBackground(focusBackground(ui.input, 9, ui.line));
+                    action.setBackground(fieldBackground(presentation.snapshot()));
                     menu = ui.column(); menu.setVisibility(GONE); menu.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
                     menu.setBackground(ui.shape(ui.elevated, 10, ui.borderStrong));
                     LayoutParams menuParams = new LayoutParams(-1, -2); menuParams.topMargin = ui.dp(7); field.addView(menu, menuParams);
@@ -554,7 +554,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 input.setInputType(InputType.TYPE_CLASS_TEXT | (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : InputType.TYPE_TEXT_FLAG_CAP_SENTENCES));
                 input.setSingleLine(!multiline);
                 input.setImeOptions(multiline ? EditorInfo.IME_FLAG_NO_ENTER_ACTION : EditorInfo.IME_ACTION_DONE);
-                input.setBackground(focusBackground(ui.input, 9, ui.line));
+                input.setBackground(fieldBackground(presentation.snapshot()));
                 if (multiline) { input.setMinimumHeight(ui.dp(64)); input.setGravity(Gravity.TOP | Gravity.START); input.boundHeight(ui.dp(320)); input.setVerticalScrollBarEnabled(true); }
                 LayoutParams inputParams = new LayoutParams(-1, -2); inputParams.topMargin = ui.dp(5); field.addView(input, inputParams);
                 if (type.equals("NumberInput")) {
@@ -899,8 +899,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 presentation.text(input, "text.input", next);
                 input.setHintTextColor(presentation.color("muted", next));
                 presentation.padding(input, 7, 7, next); presentation.margin(input, 5, 0, next);
-                input.setBackground(next.moreContrast ? focusBackground(palette.input, 9, palette.text)
-                        : ui.controlStates(palette.input, presentation.corner(9, next), palette.controlActive, palette.input, palette.controlHover));
+                input.setBackground(fieldBackground(next));
             }
             if (action != null) {
                 boolean primary = type.equals("Button") && props.optString("variant").equals("primary");
@@ -909,7 +908,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 presentation.padding(action, 7, 7, next); presentation.margin(action, type.equals("Select") ? 5 : 0, 0, next);
                 int fill = primary ? palette.primary : ghost ? 0 : type.equals("Select") ? palette.input : palette.surface;
                 float radius = type.equals("Select") ? 9 : 8;
-                action.setBackground(!next.moreContrast && !primary && !ghost
+                action.setBackground(type.equals("Select") ? fieldBackground(next) : !next.moreContrast && !primary && !ghost
                         ? ui.controlStates(fill, presentation.corner(radius, next), palette.controlActive, fill, palette.controlHover)
                         : focusBackground(fill, radius, primary ? palette.primary : next.moreContrast ? palette.text : 0, primary));
                 if (type.equals("Select")) action.setCompoundDrawableTintList(ColorStateList.valueOf(palette.text));
@@ -1223,6 +1222,11 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
     private int muted() { return presentation.color("muted", presentation.snapshot()); }
     private int tone(String tone) { return tone(tone, presentation.snapshot()); }
     private int tone(String tone, NativeAppearanceSnapshot next) { return presentation.palette(next).foreground(tone); }
+    private android.graphics.drawable.Drawable fieldBackground(NativeAppearanceSnapshot next) {
+        WebPalette palette = next.palette;
+        return next.moreContrast ? focusBackground(palette.input, 9, palette.text)
+                : ui.fieldStates(palette.input, presentation.corner(9, next), palette.controlActive, palette.input, palette.controlHover);
+    }
     private StateListDrawable focusBackground(int fill, float normalRadius, int border) {
         return focusBackground(fill, normalRadius, border, false);
     }

@@ -1035,7 +1035,7 @@ input[type="checkbox"]:disabled {
 .queued-voice-editor textarea {
   width: 100%;
   padding: calc(11px * var(--chat-density-spacing)) 12px;
-  border: 1px solid var(--control-border-strong, var(--border-strong));
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--input);
   font-family: var(--text-input-font-family);
@@ -1334,7 +1334,7 @@ input[type="checkbox"]:disabled {
   min-width: 0;
   min-height: 40px;
   padding: calc(9px * var(--chat-density-spacing)) 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-strong);
   border-radius: 9px;
   background: var(--input);
   color: var(--text);
@@ -1826,7 +1826,7 @@ input[type="checkbox"]:disabled {
   min-width: 0;
   padding: calc(8px * var(--chat-density-spacing)) 10px;
   resize: none;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-strong);
   border-radius: 9px;
   background: var(--input);
   color: var(--text);
@@ -4053,7 +4053,7 @@ a.attachment-open {
 .approval-field textarea {
   width: 100%; box-sizing: border-box; resize: vertical; padding: 8px;
   color: var(--text); background: var(--elevated);
-  border: 1px solid var(--control-border-strong, var(--border-strong)); border-radius: 7px;
+  border: 1px solid var(--border-strong); border-radius: 7px;
   font: inherit;
 }
 .approval-field textarea[spellcheck="false"] {
@@ -4089,7 +4089,7 @@ a.attachment-open {
   padding: 8px;
   color: var(--text);
   background: var(--elevated);
-  border: 1px solid var(--control-border-strong, var(--border-strong));
+  border: 1px solid var(--border-strong);
   border-radius: 7px;
 }
 .approval-card > div:last-child {
@@ -4439,7 +4439,7 @@ a.attachment-open {
 .model-popover label input {
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--control-border-strong, var(--border-strong));
+  border: 1px solid var(--border-strong);
   background: var(--input);
   border-radius: 9px;
   padding: calc(8px * var(--chat-density-spacing)) 8px;
@@ -4718,7 +4718,7 @@ a.attachment-open {
   letter-spacing: var(--text-label-letter-spacing);
 }
 .login-panel input {
-  border: 1px solid var(--control-border-strong, var(--border-strong));
+  border: 1px solid var(--border-strong);
   background: var(--input);
   border-radius: 9px;
   padding: 12px 13px;
@@ -5125,7 +5125,7 @@ option {
   min-height: 34px;
   margin: 0;
   padding: calc(8px * var(--chat-density-spacing)) 11px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-strong);
   border-radius: 9px;
   background: var(--input);
   color: var(--text);
@@ -5148,7 +5148,7 @@ option {
   flex-shrink: 0;
 }
 .custom-select-trigger:hover:not(:disabled) {
-  border-color: var(--control-border-strong, var(--border-strong));
+  border-color: var(--border-strong);
 }
 .custom-select-menu {
   position: fixed;
@@ -5709,7 +5709,7 @@ option {
   min-width: 0;
   height: 32px;
   align-items: center;
-  border: 1px solid var(--control-border-strong, var(--border-strong));
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--elevated);
 }

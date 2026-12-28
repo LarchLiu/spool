@@ -177,6 +177,12 @@ async function text(page, selector) {
 }
 async function captureInput(page, selector, value = "Draft 中文 日本語 I/l/1") {
   const input = page.locator(selector).first();
+  assert.equal(await input.evaluate(node => {
+    const probe = document.createElement("span"); probe.style.color = "var(--border-strong)";
+    node.parentElement.append(probe); const frame = getComputedStyle(probe).color; probe.remove();
+    const style = getComputedStyle(node);
+    return style.borderTopColor === frame && style.borderTopWidth === "1px" && style.borderTopStyle === "solid";
+  }), true, "独立页面普通输入框沿用模型、权限弹窗的柔和细边框");
   await input.fill(value);
   await input.evaluate((el) => {
     el.focus({ preventScroll: true });

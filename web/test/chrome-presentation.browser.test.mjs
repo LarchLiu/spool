@@ -346,29 +346,51 @@ test(
 );
 
 test(
-  "必要控件边界：审批字段与 Git 暂存复选框和装饰外框分开校准",
+  "输入框边界：普通文本字段采用弹窗柔和细边框，Git 暂存复选框仍独立校准",
   options,
   async (t) => {
     const { page, errors, external } = await start(t, "approval");
+    await mkdir(artifacts, { recursive: true });
     for (const [name, selector] of [
       ["approval", '.approval-field textarea, .approval-field input:not([type="checkbox"]):not([type="hidden"])'],
+      ["layout", ".file-sidebar-search"],
+      ["wiki", ".wiki-search"],
+      ["login", ".login-panel input"],
+      ["group", ".people-group-name input"],
+      ["direct", ".direct-message-composer textarea"],
+      ["web", ".web-panel-address input"],
       ["git", ".git-stage-box"],
     ]) {
       await domain(page, name);
+      if (name === "layout") await page.getByRole("button", { name: "Search files", exact: true }).click();
       const fields = page.locator(selector);
       await fields.first().waitFor();
       assert.ok(await fields.count() > 0);
       for (const mode of ["light", "dark"]) {
         await theme(page, mode);
-        for (const style of ["spool", "paper", "mist", "forest", "graphite"]) {
-          await change(page, "normal", { palette: { theme_style: style } });
+        for (const [style, contrast] of [
+          ["spool", "system"], ["paper", "system"], ["mist", "system"],
+          ["forest", "system"], ["graphite", "system"], ["spool", "more"], ["custom", "system"],
+        ]) {
+          await change(page, "normal", { palette: { theme_style: style,
+            ...(style === "custom" ? { custom_colors: { base: "spool", light: { border: "#767676" }, dark: { border: "#aaaaaa" } } } : {}),
+          }, accessibility: { contrast } });
           const borders = await fields.evaluateAll(nodes => nodes.map(node => {
             const computed = getComputedStyle(node);
-            return { border: computed.borderTopColor, background: computed.backgroundColor };
+            const probe = document.createElement("span");
+            probe.style.color = "var(--border-strong)"; node.parentElement.append(probe);
+            const frame = getComputedStyle(probe).color; probe.remove();
+            return { border: computed.borderTopColor, background: computed.backgroundColor,
+              width: computed.borderTopWidth, style: computed.borderTopStyle, frame };
           }));
           const hex = color => "#" + color.match(/\d+/g).slice(0, 3).map(channel => Number(channel).toString(16).padStart(2, "0")).join("");
-          for (const { border, background } of borders)
-            assert.ok(contrastRatio(hex(border), hex(background)) >= 3, `${name}/${mode}/${style}: ${border}/${background}`);
+          for (const { border, background, width, style: kind, frame } of borders) {
+            assert.deepEqual([width, kind], ["1px", "solid"]);
+            if (name === "git") assert.ok(contrastRatio(hex(border), hex(background)) >= 3, `${name}/${mode}/${style}: ${border}/${background}`);
+            else assert.equal(border, frame, `${name}/${mode}/${style} 基础边框与模型、权限弹窗共用颜色`);
+          }
+          if (style === "spool" && contrast === "system" && ["approval", "login"].includes(name))
+            await page.screenshot({ path: artifacts + `ordinary-input-${name}-${mode}.png` });
         }
       }
     }

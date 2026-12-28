@@ -38,13 +38,13 @@ final class NativeSelect extends LinearLayout {
         int vertical = languageChoice ? 11 : 9;
         setPadding(ui.dp(12), ui.dp(vertical), ui.dp(12), ui.dp(vertical));
         setMinimumHeight(ui.dp(34));
-        setBackground(ui.states(ui.input, 9, ui.line, ui.input, ui.input));
+        setBackground(ui.fieldStates(ui.input, 9));
         selected = ui.text("", 12, ui.text);
         ui.typography(selected, 12, ui.text, 500);
         ui.fixedLineHeight(selected, 1.2f);
         NativeDomainPresentation.bindText(ui, selected, "text.ui");
         NativeDomainPresentation.bindPadding(ui, this, vertical, vertical);
-        NativeDomainPresentation.bindBackground(ui, this, () -> ui.states(ui.input, NativeDomainPresentation.corner(ui, 9), ui.line, ui.input, ui.input));
+        NativeDomainPresentation.bindBackground(ui, this, () -> ui.fieldStates(ui.input, NativeDomainPresentation.corner(ui, 9)));
         selected.setSingleLine(true);
         selected.setEllipsize(android.text.TextUtils.TruncateAt.END);
         addView(selected, new LayoutParams(0, -2, 1));

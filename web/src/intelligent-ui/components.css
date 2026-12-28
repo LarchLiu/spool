@@ -424,7 +424,7 @@
   box-sizing: border-box;
   padding: 6px 10px;
   border-radius: 9px;
-  border: 1px solid var(--control-border-strong, var(--border-strong));
+  border: 1px solid var(--border-strong);
   background: var(--input, var(--surface));
   color: var(--text);
   font-size: var(--text-input-font-size);
@@ -472,7 +472,7 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  border: 1px solid var(--control-border-strong, var(--border-strong));
+  border: 1px solid var(--border-strong);
   border-radius: 9px;
   background: var(--input, var(--surface));
   color: var(--text);
@@ -496,7 +496,7 @@
 }
 
 .iui-select-trigger:hover:not(:disabled) {
-  border-color: var(--control-border-strong, var(--border-strong));
+  border-color: var(--border-strong);
 }
 
 .iui-select-trigger:disabled {

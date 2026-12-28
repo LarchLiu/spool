@@ -134,7 +134,7 @@
   padding: 0 10px 0 10px;
   gap: 7px 7px;
   row-gap: calc(7px * var(--chat-density-spacing));
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-strong);
   border-radius: calc(7px * var(--chat-corner-scale));
   background: var(--surface);
   color: var(--muted);

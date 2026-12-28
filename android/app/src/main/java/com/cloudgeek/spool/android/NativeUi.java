@@ -283,21 +283,26 @@ final class NativeUi {
     }
 
     Drawable fieldStates(int color, float radius) {
-        return controlStates(color, radius, color, color, controlHover);
+        return fieldStates(color, radius, color, color, controlHover);
+    }
+
+    // 普通文本框与弹窗共用装饰边框；必要控件仍保留 controlBorder 的校准色。
+    Drawable fieldStates(int color, float radius, int pressed, int disabled, int hovered) {
+        return states(color, radius, borderStrong, pressed, shape(disabled, radius, borderStrong), hovered, "borderStrong");
     }
 
     Drawable controlStates(int color, float radius, int pressed, int disabled, int hovered) {
         int border = controlBorder();
-        return states(color, radius, border, pressed, shape(disabled, radius, border), hovered, true);
+        return states(color, radius, border, pressed, shape(disabled, radius, border), hovered, "controlBorder");
     }
 
     private Drawable states(int color, float radius, int border, int pressed, GradientDrawable disabled, int hovered) {
-        return states(color, radius, border, pressed, disabled, hovered, false);
+        return states(color, radius, border, pressed, disabled, hovered, null);
     }
 
-    private Drawable states(int color, float radius, int border, int pressed, GradientDrawable disabled, int hovered, boolean controlStroke) {
+    private Drawable states(int color, float radius, int border, int pressed, GradientDrawable disabled, int hovered, String strokeSlot) {
         java.util.function.UnaryOperator<GradientDrawable> bind = shape -> {
-            if (controlStroke) NativeLocalPresentation.controlStroke(this, shape);
+            if (strokeSlot != null) NativeLocalPresentation.controlStroke(this, shape, strokeSlot);
             return shape;
         };
         StateListDrawable drawable = new StateListDrawable();

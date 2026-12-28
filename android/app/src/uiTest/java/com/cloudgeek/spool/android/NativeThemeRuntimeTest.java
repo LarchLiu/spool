@@ -284,7 +284,7 @@ public class NativeThemeRuntimeTest {
     @Test public void unboundComposerPrimaryIconsFollowThemesWithoutChangingOtherControls() throws Exception {
         composerIconsFollowThemes("legacy");
     }
-    @Test public void necessaryFieldBordersStayCalibratedAcrossLiveThemesAndDisabledStates() throws Exception {
+    @Test public void ordinaryFieldBordersFollowFramesLiveWhileCustomBordersAndAccessibleFocusStayIntact() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             Activity activity = controller.get();
             NativeAppearancePreferences preferences = new NativeAppearancePreferences(new Storage());
@@ -296,9 +296,13 @@ public class NativeThemeRuntimeTest {
             parent.refreshPresentation(refresh.apply(false), "en");
             LinearLayout root = parent.column(); activity.setContentView(root);
             EditText local = parent.field("Local field", false);
+            android.graphics.drawable.Drawable localBackground = local.getBackground();
             root.addView(local, new LinearLayout.LayoutParams(-1, 60));
             try (NativeDomainPresentation domain = new NativeDomainPresentation(parent, root)) {
                 EditText bound = domain.field("Domain field", false);
+                bound.setSingleLine(false);
+                bound.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                bound.setText("unsent\ndraft"); bound.setSelection(1, 4); Editable draft = bound.getText();
                 root.addView(bound, new LinearLayout.LayoutParams(-1, 60));
                 for (String style : new String[] {"spool", "paper", "mist", "forest", "graphite"}) {
                     assertNotEquals(NativeAppearancePreferences.Update.INVALID,
@@ -306,14 +310,33 @@ public class NativeThemeRuntimeTest {
                     for (boolean dark : new boolean[] {false, true}) {
                         NativeAppearanceSnapshot snapshot = refresh.apply(dark);
                         parent.refreshPresentation(snapshot, "en"); frame(root);
-                        int border = snapshot.themePalette.color("--control-border-strong");
                         for (EditText field : new EditText[] {local, bound}) {
                             field.clearFocus(); field.setEnabled(true);
-                            assertFrameBorder(field, border);
-                            field.setEnabled(false); assertFrameBorder(field, border);
+                            assertFrameBorder(field, snapshot.palette.borderStrong);
+                            field.setEnabled(false); assertFrameBorder(field, snapshot.palette.borderStrong);
                             field.setEnabled(true);
                         }
-                        assertNotEquals(snapshot.palette.borderStrong, border);
+                        assertSame(localBackground, local.getBackground()); assertSame(draft, bound.getText());
+                        assertEquals("unsent\ndraft", draft.toString()); assertEquals(1, bound.getSelectionStart()); assertEquals(4, bound.getSelectionEnd());
+                        assertNotEquals(snapshot.palette.borderStrong, snapshot.themePalette.color("--control-border-strong"));
+                    }
+                }
+                assertEquals(NativeAppearancePreferences.Update.SAVED, preferences.update("palette", new JSONObject().put("theme_style", "custom")
+                        .put("custom_colors", new JSONObject().put("base", "spool").put("light", new JSONObject().put("border", "#667788")))));
+                for (boolean more : new boolean[] {false, true, false}) {
+                    assertNotEquals(NativeAppearancePreferences.Update.INVALID,
+                            preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
+                    NativeAppearanceSnapshot snapshot = refresh.apply(false); parent.refreshPresentation(snapshot, "en"); frame(root);
+                    assertFalse(snapshot.themePalette.fallback); assertEquals(0xff667788, snapshot.palette.borderStrong);
+                    for (EditText field : new EditText[] {local, bound}) {
+                        android.graphics.drawable.Drawable background = field.getBackground();
+                        android.graphics.Bitmap ordinary = renderBackground(background, 80, 40, android.R.attr.state_enabled);
+                        android.graphics.Bitmap focused = renderBackground(background, 80, 40, android.R.attr.state_enabled, android.R.attr.state_focused);
+                        try {
+                            assertEquals(snapshot.palette.borderStrong, ordinary.getPixel(40, 0));
+                            assertEquals("基础边框仍只占 1dp", snapshot.palette.input, ordinary.getPixel(40, 1));
+                            assertEquals("自定义细边框不会在普通模式重引入焦点外圈", !more, ordinary.sameAs(focused));
+                        } finally { ordinary.recycle(); focused.recycle(); background.setState(field.getDrawableState()); }
                     }
                 }
             }

@@ -777,17 +777,28 @@ public class NativeIUIRendererTest {
 
     @Test @Config(sdk = {26, 35}) public void selectAccessibilityIncludesCurrentOptionAndExpansionState() throws Exception {
         for (String[] state : new String[][] {{"en", "Collapsed", "Expanded"}, {"zh-CN", "已折叠", "已展开"}, {"ja", "折りたたみ済み", "展開済み"}}) {
-            renderer.close(); ui = new NativeUi(activity.get(), false, state[0]); renderer = create(ui); activity.get().setContentView(renderer);
+            renderer.close(); ui = new NativeUi(activity.get(), false, state[0]);
+            ui.refreshPresentation(NativeCodePresentation.defaults(ui), ui.locale);
+            renderer = create(ui); activity.get().setContentView(renderer);
             calls.clear(); handlers.clear();
             assertSelectAccessibility(state[1], state[2]);
         }
+    }
+
+    private void assertSelectBorder(View trigger) {
+        Bitmap border = Bitmap.createBitmap(trigger.getWidth(), trigger.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            trigger.draw(new Canvas(border));
+            assertEquals("选择框与普通文本框使用相同装饰边框", ui.borderStrong, border.getPixel(trigger.getWidth() / 2, 0));
+            assertEquals("基础边框保持 1dp", ui.input, border.getPixel(trigger.getWidth() / 2, 1));
+        } finally { border.recycle(); }
     }
 
     private void assertSelectAccessibility(String collapsed, String expanded) throws Exception {
         JSONArray options = new JSONArray().put(new JSONObject().put("value", "basic").put("label", "Basic plan"))
                 .put(new JSONObject().put("value", "pro").put("label", "Pro plan"));
         JSONObject p = props("basic").put("label", "Plan").put("options", options), tree = node("Select", p);
-        render(tree, 0); Button trigger = descendant(renderer, Button.class);
+        render(tree, 0); Button trigger = descendant(renderer, Button.class); assertSelectBorder(trigger);
         AccessibilityNodeInfo info = trigger.createAccessibilityNodeInfo();
         assertEquals("Plan · Basic plan", info.getContentDescription().toString());
         assertEquals(collapsed, AccessibilityNodeInfoCompat.wrap(info).getStateDescription().toString());
@@ -812,7 +823,7 @@ public class NativeIUIRendererTest {
         assertEquals(collapsed + " · " + ui.t("Pending"), AccessibilityNodeInfoCompat.wrap(info).getStateDescription().toString());
         assertFalse(info.isEnabled()); assertFalse(trigger.performAccessibilityAction(AccessibilityNodeInfo.ACTION_EXPAND, null));
         assertFalse(info.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND));
-        p.put("value", "pro"); render(tree, 1);
+        p.put("value", "pro"); render(tree, 1); assertSelectBorder(trigger);
         assertEquals("Plan · Pro plan", trigger.getContentDescription().toString());
         assertEquals(collapsed, AccessibilityNodeInfoCompat.wrap(trigger.createAccessibilityNodeInfo()).getStateDescription().toString());
         assertTrue(trigger.performAccessibilityAction(AccessibilityNodeInfo.ACTION_EXPAND, null));
@@ -884,23 +895,31 @@ public class NativeIUIRendererTest {
         renderer.close(); ui = new NativeUi(activity.get(), false); ui.appearanceRuntime = runtime; ui.refreshPresentation(refresh.get(), "en");
         renderer = create(ui); activity.get().setContentView(renderer);
         render(node("Stack", new JSONObject(), node("Input", props("draft").put("label", "Draft")),
+                node("Textarea", props("multiline\ndraft").put("label", "Multiline draft")),
                 node("Button", new JSONObject().put("label", "Action").put("onClick", handler("click")))), 0);
-        EditText input = descendant(renderer, EditText.class); Button action = (Button) textView(renderer, "Action");
+        EditText input = descendant(renderer, EditText.class), textarea = (EditText) textView(renderer, "multiline\ndraft");
+        Button action = (Button) textView(renderer, "Action");
+        Editable multiline = textarea.getText(); textarea.setSelection(1, 4);
         for (boolean more : new boolean[] {false, true, false}) {
             assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
             NativeAppearanceSnapshot next = refresh.get(); ui.refreshPresentation(next, "en"); frame();
-            for (View control : new View[] {input, action}) {
+            for (View control : new View[] {input, textarea, action}) {
                 android.graphics.drawable.Drawable background = control.getBackground(); background.setBounds(0, 0, 80, 40);
                 Bitmap focused = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888), ordinary = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888);
                 try {
                     background.setState(new int[] {android.R.attr.state_enabled, android.R.attr.state_focused}); background.draw(new Canvas(focused));
                     background.setState(new int[] {android.R.attr.state_enabled}); background.draw(new Canvas(ordinary));
                     assertEquals("普通焦点保留原组件边框，无障碍显示才叠加外圈", !more, focused.sameAs(ordinary));
-                    if (!more) assertEquals(next.themePalette.color("--control-border-strong"), focused.getPixel(40, 0));
+                    if (!more) {
+                        assertEquals(control instanceof EditText ? next.palette.borderStrong : next.themePalette.color("--control-border-strong"), focused.getPixel(40, 0));
+                        assertEquals("基础边框仍只占 1dp", control instanceof EditText ? next.palette.input : next.palette.surface, ordinary.getPixel(40, 1));
+                    }
                 } finally { focused.recycle(); ordinary.recycle(); }
                 inputMode(false); assertTrue(control.isFocusable()); assertTrue(control.requestFocus()); assertTrue(control.hasFocus());
             }
             assertSame(input, descendant(renderer, EditText.class)); assertEquals("draft", input.getText().toString());
+            assertSame(multiline, textarea.getText()); assertEquals("multiline\ndraft", multiline.toString());
+            assertEquals(1, textarea.getSelectionStart()); assertEquals(4, textarea.getSelectionEnd());
             assertTrue(calls.isEmpty());
         }
         key(action, KeyEvent.KEYCODE_SPACE); assertEquals(1, calls.size());

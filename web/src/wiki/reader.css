@@ -577,7 +577,7 @@
   margin: 0 16px 14px;
   padding: 0 10px;
   gap: 7px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-strong);
   border-radius: 7px;
   background: var(--surface);
   color: var(--muted);

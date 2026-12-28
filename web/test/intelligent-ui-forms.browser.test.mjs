@@ -142,6 +142,15 @@ test(
           exact: true,
         });
         await backup.waitFor();
+        for (const field of [amount, notes]) {
+          assert.equal(await field.evaluate(node => {
+            const probe = document.createElement("span");
+            probe.style.color = "var(--border-strong)"; node.parentElement.append(probe);
+            const expected = getComputedStyle(probe).color; probe.remove();
+            const style = getComputedStyle(node);
+            return style.borderTopColor === expected && style.borderTopWidth === "1px" && style.borderTopStyle === "solid";
+          }), true, "IUI 单行、多行输入框使用宿主弹窗的柔和细边框");
+        }
         await checked(summary, true);
         const identity = await notes.elementHandle();
         await backup.focus();

@@ -69,6 +69,12 @@ public class NativeAppearanceTest {
             controller.get().setContentView(content);
             layout(content, 322);
             NativeSelect select = content.appearance.language;
+            Bitmap border = Bitmap.createBitmap(select.getWidth(), select.getHeight(), Bitmap.Config.ARGB_8888);
+            try {
+                select.draw(new Canvas(border));
+                assertEquals("选择框与普通文本框使用相同装饰边框", ui.borderStrong, border.getPixel(select.getWidth() / 2, 0));
+                assertEquals("基础边框保持 1dp", ui.input, border.getPixel(select.getWidth() / 2, 1));
+            } finally { border.recycle(); }
             select.performClick();
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertNotNull(ui.activePopover);

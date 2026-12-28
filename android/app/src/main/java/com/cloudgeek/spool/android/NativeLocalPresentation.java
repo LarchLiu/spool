@@ -253,10 +253,10 @@ final class NativeLocalPresentation {
     static void controlBorder(NativeUi ui, GradientDrawable view) {
         synchronized (lock) { fills.put(view, new Fill(ui, "controlBorder", null, ui.controlBorder())); }
     }
-    static void controlStroke(NativeUi ui, GradientDrawable view) {
+    static void controlStroke(NativeUi ui, GradientDrawable view, String slot) {
         synchronized (lock) {
             Fill fill = fills.get(view);
-            fills.put(view, new Fill(ui, fill == null ? null : fill.fill, "controlBorder", view.getColor().getDefaultColor()));
+            fills.put(view, new Fill(ui, fill == null ? null : fill.fill, slot, view.getColor().getDefaultColor()));
         }
     }
     private static void descriptions(View view, Map<View, Boolean> visited) {

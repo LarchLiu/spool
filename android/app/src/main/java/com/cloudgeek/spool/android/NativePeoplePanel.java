@@ -71,7 +71,7 @@ final class NativePeoplePanel extends NativeFloatingWindow {
         };
          editor.setGravity(Gravity.TOP | Gravity.START); editor.setSingleLine(false); editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         ui.preciseText(editor); editor.setHorizontallyScrolling(false);
-        editor.setPadding(ui.dp(11), ui.dp(9), ui.dp(11), ui.dp(9)); NativeDomainPresentation.find(ui).padding(editor, 9, 9); editor.setBackground(ui.shape(ui.input, 9, ui.line)); NativeDomainPresentation.find(ui).paint(editor, next -> editor.setBackground(ui.shape(next.palette.input, NativeDomainPresentation.find(ui).corner(next, 9), next.palette.line)));
+        editor.setPadding(ui.dp(11), ui.dp(9), ui.dp(11), ui.dp(9)); NativeDomainPresentation.find(ui).padding(editor, 9, 9); editor.setBackground(ui.shape(ui.input, 9, ui.borderStrong)); NativeDomainPresentation.find(ui).paint(editor, next -> editor.setBackground(ui.shape(next.palette.input, NativeDomainPresentation.find(ui).corner(next, 9), next.palette.borderStrong)));
         editor.setHintTextColor(ui.muted); editor.setImeOptions(EditorInfo.IME_ACTION_SEND); editor.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
         presentation.paint(editor, next -> editor.setHintTextColor(NativeDomainPresentation.color(next, "muted")));
         presentation.text(editor, "text.input");

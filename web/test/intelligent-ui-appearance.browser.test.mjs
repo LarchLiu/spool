@@ -99,13 +99,17 @@ async function readable(page) {
   );
   const borders = await page.locator('.iui-button:not(.iui-button-primary):not(.iui-button-ghost):not(:disabled), .iui-input, .iui-select-trigger').evaluateAll(nodes =>
     nodes.map(node => {
-      const style = getComputedStyle(node);
-      return { border: style.borderTopColor, background: style.backgroundColor };
+      const style = getComputedStyle(node), field = node.matches(".iui-input, .iui-select-trigger");
+      const probe = document.createElement("span"); probe.style.color = "var(--border-strong)";
+      node.parentElement.append(probe); const frame = getComputedStyle(probe).color; probe.remove();
+      return { border: style.borderTopColor, background: style.backgroundColor, field, frame };
     }),
   );
   const hex = color => "#" + color.match(/\d+/g).slice(0, 3).map(channel => Number(channel).toString(16).padStart(2, "0")).join("");
-  for (const { border, background } of borders)
-    assert.ok(contrastRatio(hex(border), hex(background)) >= 3, `Necessary control boundary: ${border}/${background}`);
+  for (const { border, background, field, frame } of borders) {
+    if (field) assert.equal(border, frame, "普通输入基础边框与宿主弹窗一致");
+    else assert.ok(contrastRatio(hex(border), hex(background)) >= 3, `Necessary control boundary: ${border}/${background}`);
+  }
 }
 
 async function contained(page) {
