@@ -334,13 +334,15 @@ export function Sidebar(props: Props) {
       inert={!props.active}
     >
       <div className="brand">
+        <img
+          className={`brand-mark${isMacDesktop() ? " desktop-sidebar-brand" : ""}`}
+          src={appURL("/logo.png")}
+          alt=""
+        />
         {!isMacDesktop() && (
-          <>
-            <img className="brand-mark" src={appURL("/logo.png")} alt="" />
-            <span className="brand-name" title={`Spool · ${props.serverName}`}>
-              Spool · {props.serverName}
-            </span>
-          </>
+          <span className="brand-name" title={`Spool · ${props.serverName}`}>
+            Spool · {props.serverName}
+          </span>
         )}
         <button
           className="icon sidebar-collapse"

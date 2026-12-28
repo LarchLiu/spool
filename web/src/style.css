@@ -189,6 +189,12 @@ input[type="checkbox"]:disabled {
   object-fit: contain;
   -webkit-user-drag: none;
 }
+.desktop-sidebar-brand {
+  display: none;
+  width: 28px;
+  height: 28px;
+  -webkit-user-drag: none;
+}
 :root[data-desktop-platform="darwin"]
   :is(
     .sidebar > .brand,
@@ -211,8 +217,16 @@ input[type="checkbox"]:disabled {
   padding-left: calc(var(--desktop-controls-left, 80px) + 64px);
 }
 @media (max-width: 900px) {
-  :root[data-desktop-platform="darwin"] .app > .workspace > header {
-    padding-left: calc(var(--desktop-controls-left, 80px) + 64px);
+  :root:has(.app) .desktop-window-brand {
+    display: none;
+  }
+  .desktop-sidebar-brand {
+    display: block;
+  }
+  :root[data-desktop-platform="darwin"] .app > .sidebar > .brand,
+  :root[data-desktop-platform="darwin"] .app > .workspace > header,
+  :root[data-desktop-platform="darwin"] .app.left-collapsed > .workspace > header {
+    padding-left: calc(var(--desktop-controls-left, 80px) + 14px);
   }
 }
 .eyebrow {
