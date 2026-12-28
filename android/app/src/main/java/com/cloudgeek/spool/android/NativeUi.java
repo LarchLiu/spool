@@ -776,7 +776,11 @@ final class NativeUi {
             };
             titleAction.setGravity(Gravity.CENTER_VERTICAL);
             titleAction.setMinimumHeight(dp(24));
-            titleAction.setBackground(states(0x00000000, 6, 0, controlActive, 0x00000000));
+            titleAction.setBackground(titleBackground(6, controlActive));
+            // 用文字下划线标识焦点，保留无外框设计且不改变标题尺寸。
+            titleAction.setOnFocusChangeListener((view, focused) -> title.setPaintFlags(focused
+                    ? title.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG
+                    : title.getPaintFlags() & ~android.graphics.Paint.UNDERLINE_TEXT_FLAG));
             titleAction.addView(title, new LinearLayout.LayoutParams(-2, -2));
             titleChevron = decorativeIcon("chevron_down", 13);
             LinearLayout.LayoutParams arrow = new LinearLayout.LayoutParams(dp(13), dp(13));
@@ -837,12 +841,22 @@ final class NativeUi {
                         titleChevron.setImageTintList(ColorStateList.valueOf(chatColor("muted", muted)));
                     }
                     if (snapshot.paletteChanged || snapshot.shapeChanged) {
-                        titleAction.setBackground(states(0, chatPresentation.corner(6), 0, chatColor("controlActive", controlActive), 0));
+                        titleAction.setBackground(titleBackground(chatPresentation.corner(6), chatColor("controlActive", controlActive)));
                         online.setBackground(states(0, chatPresentation.corner(9), 0, chatColor("controlActive", controlActive), 0));
                     }
                     if (snapshot.layoutChanged) setPadding(dp(16), 0, dp(16), 0);
                 });
             }
+        }
+
+        // 标题保留按下与悬停反馈，但聚焦不绘制外框；其他按钮仍使用通用焦点背景。
+        private Drawable titleBackground(float radius, int active) {
+            StateListDrawable background = new StateListDrawable();
+            background.addState(new int[] {-android.R.attr.state_enabled}, shape(0, radius, 0));
+            background.addState(new int[] {android.R.attr.state_pressed}, shape(active, radius, 0));
+            background.addState(new int[] {android.R.attr.state_hovered}, shape(controlHover, radius, 0));
+            background.addState(new int[0], shape(0, radius, 0));
+            return background;
         }
 
         void chatOptions(boolean visible, boolean enabled, Runnable open) {

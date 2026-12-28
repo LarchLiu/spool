@@ -9,6 +9,7 @@ import { WikiQuestionWindow } from "../src/wiki/question-window";
 import { WikiLoginDialog } from "../src/wiki/login-dialog";
 import { GitPanel } from "../src/git-panel";
 import { WebPanel } from "../src/web-panel";
+import { FileSidebarHeader } from "../src/file-sidebar-header";
 import { Sidebar } from "../src/sidebar";
 import { DesktopServerTabBar } from "../src/desktop-servers";
 import { DirectMessagePanel } from "../src/direct-message-panel";
@@ -376,6 +377,7 @@ function App() {
     language: "en" as const,
   });
   const [draft, setDraft] = useState("");
+  const [fileSearchOpen, setFileSearchOpen] = useState(false);
   const [selected, select] = useState("chat-0");
   const [collapsed, collapse] = useState({
     pinned: false,
@@ -666,7 +668,33 @@ function App() {
         onDiscardLocalMeeting={close}
       />
       <section className="workspace">
-        <DesktopServerTabBar
+        {domain === "layout" ? (
+          <header>
+            <div className="heading">
+              <div className="heading-copy has-agent">
+                <div className="chat-heading">
+                  <ChatTitleMenu
+                    title="Chat 中文 日本語 LongEnglishName"
+                    t={t}
+                    pinned={false}
+                    onTogglePin={close}
+                    onRename={async () => {}}
+                    onArchive={async () => {}}
+                    onDelete={async () => {}}
+                    onError={close}
+                  />
+                </div>
+                <span className="heading-project">
+                  <span className="heading-project-name">{project.name}</span>
+                  <button className="heading-project-new icon" aria-label="New project chat" onClick={close}>+</button>
+                </span>
+              </div>
+            </div>
+            <div className="header-actions">
+              <button className="icon" aria-label="Latest" onClick={close}>↓</button>
+            </div>
+          </header>
+        ) : <DesktopServerTabBar
           t={t}
           servers={
             {
@@ -682,8 +710,21 @@ function App() {
               ],
             } as never
           }
-        />
+        />}
       </section>
+      {domain === "layout" && <aside className="file-sidebar">
+        <FileSidebarHeader
+          name="Files 中文 日本語"
+          t={t}
+          search={{
+            isOpen: fileSearchOpen,
+            onOpen: () => setFileSearchOpen(true),
+            onClose: () => setFileSearchOpen(false),
+            onChange: () => {},
+          }}
+          onClose={close}
+        />
+      </aside>}
     </div>
   );
 }

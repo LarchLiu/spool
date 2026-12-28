@@ -70,11 +70,13 @@ final class NativeGitHistoryRow extends LinearLayout {
             return Math.round((label == null ? ui.dp(11) : copy.measureText(label) + ui.dp(16)) + ui.dp(6));
         }
         @Override public void draw(Canvas canvas, CharSequence text, int start, int end, float x, int top, int y, int bottom, Paint paint) {
-            Paint ink = ink(paint); float width = getSize(paint, text, start, end, null), height = Math.max(ui.dp(15), ink.descent() - ink.ascent() + NativeDomainPresentation.spacing(ui, 4));
-            float center = y + (paint.ascent() + paint.descent()) / 2, at = center - height / 2;
-            ink.setStyle(Paint.Style.STROKE); ink.setStrokeWidth(ui.dp(1)); ink.setColor(label == null ? ui.borderStrong : color());
+            Paint ink = ink(paint); float width = getSize(paint, text, start, end, null);
+            float height = Math.min(bottom - top, Math.max(ui.dp(15), ink.descent() - ink.ascent() + NativeDomainPresentation.spacing(ui, 4)));
+            float center = (top + bottom) / 2f, at = center - height / 2, stroke = ui.dp(1), inset = stroke / 2;
+            ink.setStyle(Paint.Style.STROKE); ink.setStrokeWidth(stroke); ink.setColor(label == null ? ui.borderStrong : color());
             float radius = ui.dp(NativeDomainPresentation.corner(ui, 3));
-            canvas.drawRoundRect(x, at, x + width, at + height, radius, radius, ink);
+            // 描边居中于路径，须内缩半个笔宽，并按真实行框居中，避免顶部与左边被裁切。
+            canvas.drawRoundRect(x + inset, at + inset, x + width - inset, at + height - inset, radius, radius, ink);
             int iconSize = ui.dp(label == null ? 11 : 10);
             android.graphics.drawable.Drawable icon = NativeIcons.drawable(ui.context, label == null ? "arrow_up" : "tag", color(), iconSize);
             int save = canvas.save(); canvas.translate(x + ui.dp(3), center - iconSize / 2f); icon.draw(canvas); canvas.restoreToCount(save);

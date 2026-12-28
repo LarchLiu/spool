@@ -44,10 +44,6 @@
   letter-spacing: var(--text-input-letter-spacing);
   min-height: 32px;
 }
-.web-panel-address input:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
 .web-panel-frame {
   flex: 1;
   min-height: 0;

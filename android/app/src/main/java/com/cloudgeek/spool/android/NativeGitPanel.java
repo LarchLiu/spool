@@ -84,6 +84,7 @@ final class NativeGitPanel extends LinearLayout {
         remoteArea = ui.column(); presentation.paint(remoteArea, next -> remoteArea.setBackgroundColor(androidx.core.graphics.ColorUtils.blendARGB(ui.elevated, ui.soft, .4f))); addView(remoteArea);
         commitInput = new NativeAutosizeInput(ui, ui.t("Enter commit message"), 12, 1.5f, 6);
         presentation.text(commitInput, "text.input"); presentation.padding(commitInput, 10, 10);
+        presentation.paint(commitInput, next -> commitInput.setHintTextColor(NativeDomainPresentation.color(next, "muted")));
         commitInput.setContentDescription(ui.t("Commit message")); commitInput.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10)); NativeDomainPresentation.bindPadding(ui, commitInput, 10, 10);
         commitInput.setBackgroundColor(ui.elevated); commitInput.setDefaultFocusHighlightEnabled(false);
         commitInput.addTextChangedListener(new android.text.TextWatcher() {
@@ -635,12 +636,15 @@ final class NativeGitPanel extends LinearLayout {
             stats = untracked ? "" : file.optBoolean("binary") ? ui.t("Binary file") : additions + "  " + deletions;
             NativeDomainPresentation.bindCanvas(ui, this, ink, "text.meta", () -> {
                 palette = new NativeDiffPalette(ui.dark); addWidth = Math.round(ink.measureText(additions));
-                setPadding(ui.dp(12), getPaddingTop(), Math.round(ink.measureText(stats)) + ui.dp(18), getPaddingBottom());
+                setPadding(ui.dp(12), getPaddingTop(), stats.isEmpty() ? ui.dp(12) : Math.round(ink.measureText(stats)) + ui.dp(18), getPaddingBottom());
+                // 同步通用间距基线，挂载与纯配色更新不能覆盖统计区的右侧留白。
+                NativeDomainPresentation.bindPadding(ui, this, 4, 4);
             });
         }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas); float x = getWidth() - ui.dp(12) - ink.measureText(stats), y = (getHeight() - ink.ascent() - ink.descent()) / 2;
-            ink.setColor(palette.added); canvas.drawText(stats, x, y, ink);
+            palette = new NativeDiffPalette(ui.dark);
+            ink.setColor(stats.startsWith("+") ? palette.added : ui.text); canvas.drawText(stats, x, y, ink);
             if (stats.startsWith("+")) { ink.setColor(palette.deleted); canvas.drawText(deletions, getWidth() - ui.dp(12) - ink.measureText(deletions), y, ink); }
         }
     }

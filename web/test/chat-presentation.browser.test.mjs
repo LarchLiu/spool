@@ -359,7 +359,7 @@ test(
 );
 
 test(
-  "聊天输入区：一体化焦点、柔和可读提示语与紧凑摘要，不改变展开菜单",
+  "聊天输入区：无聚焦外框、柔和可读提示语与紧凑摘要，不改变展开菜单",
   { skip: !chrome, timeout: 120000 },
   async (t) => {
     const { context, url } = await start(t),
@@ -417,12 +417,7 @@ test(
     for (const key of ["width", "height", "padding", "radius"])
       assert.equal(focused[key], resting[key], `聚焦不改变输入区 ${key}`);
     assert.equal(focused.outline, "none", "不再单独圈出上半编辑区");
-    assert.equal(
-      focused.shellOutline,
-      "solid",
-      "普通模式也在完整输入区显示焦点",
-    );
-    assert.equal(focused.shellOutlineWidth, 2);
+    assert.equal(focused.shellOutline, "none", "输入区聚焦不额外显示外框");
     const artifacts = fileURLToPath(
       new URL("../../build/artifacts/composer-style/", import.meta.url),
     );
@@ -464,6 +459,7 @@ test(
           assert.equal(report.focused, true);
           assert.equal(report.sameInput, true);
           assert.equal(report.outline, "none");
+          assert.equal(report.shellOutline, "none");
           assert.equal(report.borderWidth, "1px");
           assert.equal(report.borderStyle, "solid");
           if (more)
@@ -563,8 +559,7 @@ test(
     await frames(page);
     const forced = await metrics();
     assert.equal(forced.outline, "none");
-    assert.equal(forced.shellOutline, "solid", "强制色焦点放在完整输入区外框");
-    assert.equal(forced.shellOutlineWidth, 2);
+    assert.equal(forced.shellOutline, "none", "强制色也不额外圈出完整输入区");
     assert.notEqual(forced.hint, forced.ink, "系统提示语色与输入文字区分");
     await page
       .locator(".composer")
@@ -1199,7 +1194,7 @@ test(
 );
 
 test(
-  "P3：Desktop 首次使用宿主字号与阅读初值，拒绝迟到快照并兼容 normal 同值",
+  "P3：Desktop 先接收字号再接收阅读设置，动态跟随正文偏好并拒绝迟到快照",
   { skip: !chrome, timeout: 120000 },
   async (t) => {
     const { context, url } = await start(t),
@@ -1211,6 +1206,10 @@ test(
     await frames(page);
     assert.equal(await page.locator(".composer").count(), 0);
     await page.evaluate(() => {
+      window.chatNativeEvents.get("spool:typography-changed")({
+        text_size: "large",
+        sequence: 4,
+      });
       window.chatNativeEvents.get("spool:appearance-preferences-changed")({
         preferences: {
           ...window.chatNativeDefaults,
@@ -1221,10 +1220,6 @@ test(
           },
         },
         sequence: 7,
-      });
-      window.chatNativeEvents.get("spool:typography-changed")({
-        text_size: "large",
-        sequence: 4,
       });
     });
     await page.waitForFunction(() => window.spoolChatPresentation);
@@ -1269,5 +1264,25 @@ test(
     await page.waitForFunction(() => window.spoolChatPresentation);
     await frames(page);
     assert.equal((await measure(page)).input.fontSize, "15px");
+    for (const [sequence, font, width, spacing] of [
+      [8, "serif", "wide", "relaxed"],
+      [9, "system", "normal", "normal"],
+    ]) {
+      await page.evaluate(({ sequence, font, width, spacing }) => {
+        window.chatNativeEvents.get("spool:appearance-preferences-changed")({
+          preferences: {
+            ...window.chatNativeDefaults,
+            reading: { reading_font: font, reading_width: width, reading_spacing: spacing },
+          },
+          sequence,
+        });
+      }, { sequence, font, width, spacing });
+      await frames(page);
+      const current = await measure(page);
+      assert.equal(current.assistant.fontFamily.includes("ui-serif"), font === "serif", "正文实际段落跟随宿主阅读字体，不仅检查外层容器");
+      assert.ok(Math.abs(parseFloat(current.assistant.lineHeight) - 15 * (spacing === "relaxed" ? 1.9 : 1.75)) < .001);
+      assert.equal(current.assistant.width, 15 * (width === "wide" ? 56 : 48));
+      assert.equal(current.input.fontFamily.includes("ui-serif"), false, "阅读字体不传播到输入控件");
+    }
   },
 );

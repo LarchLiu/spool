@@ -217,7 +217,8 @@ test(
         await page.keyboard.press("End");
         await checked(details, true);
         await page.keyboard.press("Shift+Tab");
-        await focusVisible(notes);
+        assert.equal(await notes.evaluate(el => document.activeElement === el && el.matches(":focus-visible")), true);
+        assert.equal(await notes.evaluate(el => getComputedStyle(el).outlineStyle), "none", "文本输入保留真实键盘焦点，但不显示额外外框");
         await page.evaluate(() => window.iuiForms.complete());
         await page.getByLabel("Read-only number", { exact: true }).waitFor();
         assert.equal(

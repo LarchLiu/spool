@@ -111,6 +111,75 @@ public class NativeWikiPresentationTest {
                 "documents", new JSONArray().put(json("path", "index.md", "title", "Overview", "content", source))
                         .put(json("path", "flows/login.md", "title", "Login", "content", "# Login\n\nReady")));
     }
+    private static float lineCenter(TextView view) {
+        return view.getTop() + view.getTotalPaddingTop()
+                + (view.getLayout().getLineTop(0) + view.getLayout().getLineBottom(0)) / 2f;
+    }
+    @Test public void navigationGroupTitlesAlignWithCountsAndCountsFollowThemeMetadata() throws Exception {
+        for (float scale : new float[] {1, 1.3f}) try (Environment env = new Environment(scale)) {
+            env.locale = "zh-CN"; env.publish();
+            JSONObject value = bundle("# Overview\n\nText");
+            value.getJSONArray("documents").put(json("path", "start.md", "title", "Start", "content", "# Start"));
+            List<String> reads = new ArrayList<>();
+            NativeWikiReader reader = new NativeWikiReader(env.ui, "p", "a", "Example", "Server",
+                    (path, done) -> { reads.add(path); done.done(value, null); }, link -> fail());
+            reader.show(); reader.getWindow().setLayout(360, 900);
+            try {
+                View root = (View) reader.shell.getParent(); frames(root, 360, 900);
+                control(reader.header, NativeText.translate("Documents", env.locale)).performClick();
+                frames(root, 360, 900);
+                NativeDisclosureRow group = reader.navigation.findViewWithTag("wiki:Overview");
+                assertNotNull(group);
+                TextView count = text(group, "2");
+                int requests = reads.size();
+                for (String theme : new String[] {"light", "dark"}) for (String mode : NativeTypography.modes()) for (String density : DENSITIES) {
+                    env.theme = theme; env.mode = mode;
+                    env.update("layout", json("density", density)); frames(root, 360, 900);
+                    assertEquals(NativeText.translate("Overview", env.locale), group.label.getText().toString());
+                    role(group.label, "text.label", mode); role(count, "text.meta", mode);
+                    assertEquals("标题与数量的真实文字行框应居中对齐", lineCenter(group.label), lineCenter(count), env.ui.dp(2));
+                    assertTrue(group.label.getRight() <= count.getLeft());
+                    assertEquals(NativeTypography.color(env.appearance.snapshot().palette, NativeTypography.resolve("text.meta", mode).colorRole), count.getCurrentTextColor());
+                    if (count.getText() instanceof Spanned) assertEquals(0, ((Spanned) count.getText()).getSpans(0, count.length(), android.text.style.ForegroundColorSpan.class).length);
+                    assertSame(count, text(group, "2")); assertTrue(group.isSelected()); assertEquals(requests, reads.size());
+                }
+                group.performClick(); frames(root, 360, 900); assertFalse(group.isSelected());
+                group.performClick(); frames(root, 360, 900); assertTrue(group.isSelected());
+                assertEquals(requests, reads.size());
+            } finally { reader.dismiss(); }
+        }
+    }
+    @Test public void wikiCountModeDoesNotChangeToolOutcomeOrDiffStatistics() throws Exception {
+        try (Environment env = new Environment(1)) {
+            String statistics = "Exit code 2 +12 -3";
+            NativeDisclosureRow tool = new NativeDisclosureRow(env.ui, "Tool", "file-text", statistics, false, false, true, () -> fail());
+            NativeDisclosureRow wiki = new NativeDisclosureRow(env.ui, "Overview", "file-text", "2", false, true, true, () -> fail());
+            wiki.useMetadataStatistics(); wiki.useMetadataStatistics();
+            env.root.addView(tool); env.root.addView(wiki);
+            TextView summary = text(tool, statistics);
+            CharSequence buffer = summary.getText();
+            for (String theme : new String[] {"light", "dark"}) {
+                env.theme = theme; env.publish(); frames(env.root, 360, 900);
+                assertSame(buffer, summary.getText());
+                Spanned rendered = (Spanned) summary.getText();
+                assertEquals(3, rendered.getSpans(0, rendered.length(), android.text.style.ForegroundColorSpan.class).length);
+                String[] tokens = {"Exit code 2", "+12", "-3"};
+                NativeDiffPalette diff = new NativeDiffPalette(theme.equals("dark"));
+                int[] colors = {env.appearance.snapshot().palette.error, diff.added, diff.deleted};
+                for (int i = 0; i < tokens.length; i++) {
+                    int start = statistics.indexOf(tokens[i]);
+                    android.text.style.ForegroundColorSpan[] spans = rendered.getSpans(start, start + tokens[i].length(), android.text.style.ForegroundColorSpan.class);
+                    assertEquals(1, spans.length);
+                    android.text.TextPaint ink = new android.text.TextPaint(summary.getPaint());
+                    spans[0].updateDrawState(ink); assertEquals(colors[i], ink.getColor());
+                }
+                wiki.bind("Overview", "file-text", "3"); frames(env.root, 360, 900);
+                CharSequence count = text(wiki, "3").getText();
+                if (count instanceof Spanned) assertEquals(0, ((Spanned) count).getSpans(0, count.length(), android.text.style.ForegroundColorSpan.class).length);
+                assertTrue(tool.isSelected()); assertTrue(wiki.isSelected());
+            }
+        }
+    }
     @Test public void emptyReaderUsesRolesDensityCornersAndSystemSpWithoutReplacingNodesOrRequesting() throws Exception {
         for (float scale : new float[] {1, 1.3f}) try (Environment env = new Environment(scale)) {
             JSONObject empty = bundle("").put("documents", new JSONArray()); List<String> reads = new ArrayList<>();
@@ -225,7 +294,8 @@ public class NativeWikiPresentationTest {
                     assertTrue(related.isSelected()); assertTrue(evidence.isSelected()); assertEquals(nodes, views(inspector, View.class)); assertEquals(requests, reads.size());
                 }
                 env.theme = "dark"; env.update("accessibility", json("contrast", "more", "motion", "reduce")); frames(root, 1000, 1200);
-                assertEquals(new WebPalette(true).primary, first.getCurrentTextColor()); assertEquals(new WebPalette(true).text, source.getCurrentTextColor()); assertEquals(nodes, views(inspector, View.class));
+                WebPalette palette = env.appearance.snapshot().palette;
+                assertEquals(palette.primary, first.getCurrentTextColor()); assertEquals(palette.muted, source.getCurrentTextColor()); assertEquals(nodes, views(inspector, View.class));
                 TextView baseline = text(inspector, "Source baseline · 12345678 · Working changes included");
                 for (String locale : new String[] {"zh-CN", "ja", "en"}) {
                     env.locale = locale; env.publish(); frames(root, 1000, 1200);
@@ -279,7 +349,8 @@ public class NativeWikiPresentationTest {
                 NativeCodeBlock code = views(window.log, NativeCodeBlock.class).get(0); CharSequence codeBuffer = code.code.getText();
                 for (String mode : NativeTypography.modes()) for (String density : DENSITIES) for (boolean reading : new boolean[] {false, true}) {
                     env.mode = mode; env.update("layout", json("density", density)); env.update("reading", reading(reading)); frames(env.root, 1000, 1200);
-                    role(window.editor, "text.input", mode); role(window.composer.model.label, "text.ui", mode); role(window.composer.permission.label, "text.ui", mode); role(paragraph, "text.body", mode); role(text(window.log, "Answer"), "text.heading.md", mode);
+                    // 输入区模型、权限摘要沿用聊天输入区的紧凑元信息角色，不采用展开菜单的字号。
+                    role(window.editor, "text.input", mode); role(window.composer.model.label, "text.meta", mode); role(window.composer.permission.label, "text.meta", mode); role(paragraph, "text.body", mode); role(text(window.log, "Answer"), "text.heading.md", mode);
                     role(text(window.toolbar, "Ask Wiki"), "text.heading.sm", mode); role(text(window.scope, "Current document · Overview"), "text.ui", mode); role(text(window.log, "You"), "text.meta", mode); role(text(window.log, "Load older messages"), "text.ui", mode);
                     assertEquals("Formal body reading family", Typeface.create(reading ? "serif" : "sans-serif", Typeface.NORMAL), paragraph.getTypeface()); assertEquals("IUI input excludes reading family", NativeTypefaces.weight(400), input.getTypeface()); assertEquals(Typeface.MONOSPACE, code.code.getTypeface());
                     assertSame(codeBuffer, code.code.getText()); assertSame(iui, input.getText()); assertEquals("IUI draft", iui.toString()); assertEquals(1, input.getSelectionStart()); assertEquals(5, input.getSelectionEnd());
@@ -290,7 +361,7 @@ public class NativeWikiPresentationTest {
                     assertEquals(mount.getString("scopeId"), transport.latest().getString("scopeId"));
                 }
                 env.theme = "dark"; env.update("accessibility", json("contrast", "more", "motion", "reduce")); frames(env.root, 1000, 1200);
-                assertEquals(new WebPalette(true).text, paragraph.getCurrentTextColor()); assertEquals(new WebPalette(true).text, text(window.log, "You").getCurrentTextColor());
+                assertEquals(env.appearance.snapshot().palette.text, paragraph.getCurrentTextColor()); assertEquals(env.appearance.snapshot().palette.muted, text(window.log, "You").getCurrentTextColor());
                 assertEquals(nodes, views(window.log, View.class)); assertEquals(requests, reads.size()); assertEquals(mutations, writes.size()); assertEquals(messages, transport.sent.size());
                 TextView scopeLabel = text(window.scope, "Current document · Overview");
                 for (String locale : new String[] {"zh-CN", "ja", "en"}) {

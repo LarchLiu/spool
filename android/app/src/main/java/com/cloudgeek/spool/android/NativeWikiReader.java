@@ -687,6 +687,7 @@ final class NativeWikiReader extends Dialog {
         content.setPadding(ui.dp(12),ui.dp(6),0,ui.dp(14));
         content.setVisibility(expanded?View.VISIBLE:View.GONE);
         NativeDisclosureRow toggle=NativeLocalPresentation.observe(ui,new NativeDisclosureRow(disclosureUi,ui.t(label),symbol,String.valueOf(count),false,true,expanded,()->{}));
+        toggle.useMetadataStatistics();
         toggle.setTag("wiki:"+label);
         toggle.setContentDescription(NativeLocalPresentation.compose(ui, ui.t(label), " · ", String.valueOf(count)));
         toggle.setOnClickListener(view->{
@@ -695,9 +696,15 @@ final class NativeWikiReader extends Dialog {
             content.setVisibility(next?View.VISIBLE:View.GONE);
         });
         shellPresentation.disclosureLabel(toggle.label); toggle.label.setMinimumHeight(ui.dp(36));
+        toggle.label.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         for (int i = 0; i < toggle.getChildCount(); i++) {
             View child = toggle.getChildAt(i);
-            if (child instanceof TextView && child != toggle.label) shellPresentation.text((TextView) child, "text.meta");
+            if (child instanceof TextView && child != toggle.label) {
+                TextView statistic = (TextView) child;
+                shellPresentation.text(statistic, "text.meta");
+                statistic.setMinimumHeight(toggle.label.getMinimumHeight());
+                statistic.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            }
         }
         shellPresentation.padding(toggle, 8, 8); shellPresentation.padding(content, 6, 14);
         parent.addView(toggle,new LinearLayout.LayoutParams(-1,-2));

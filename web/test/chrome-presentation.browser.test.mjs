@@ -26,7 +26,7 @@ const settle = (page) =>
         ),
       ),
   );
-async function start(t, domain, params = {}) {
+async function start(t, domain, params = {}, launchOptions = {}) {
   const server = await createTestViteServer(t, {
     root: fileURLToPath(new URL("..", import.meta.url)),
     configFile: false,
@@ -99,6 +99,7 @@ async function start(t, domain, params = {}) {
       headless: true,
       viewport: { width: 1280, height: 920 },
       locale: "en-US",
+      ...launchOptions,
     });
   } catch (error) {
     await rm(profile, { recursive: true, force: true });
@@ -145,6 +146,171 @@ async function start(t, domain, params = {}) {
   await settle(page);
   return { page, context, origin, errors, external, remote };
 }
+test(
+  "三栏顶栏：Web/PWA 与 Desktop 字号、密度和文件搜索变化后分割线保持对齐",
+  options,
+  async (t) => {
+    const { page, errors } = await start(t, "layout");
+    const geometry = () => page.evaluate(() => {
+      const headers = [".sidebar > .brand", ".workspace > header", ".file-sidebar-header"]
+        .map(selector => document.querySelector(selector).getBoundingClientRect());
+      const main = headers[1];
+      const children = [...document.querySelectorAll(".workspace > header .chat-title-trigger, .heading-project-new, .file-sidebar-header input")]
+        .map(node => node.getBoundingClientRect());
+      return {
+        tops: headers.map(rect => rect.top),
+        bottoms: headers.map(rect => rect.bottom),
+        children: children.map(rect => ({ top: rect.top, bottom: rect.bottom })),
+        contentsFit: children.every(rect => rect.top >= main.top && rect.bottom <= main.bottom),
+      };
+    });
+    for (const client of ["Web/PWA", "Desktop"]) {
+      await page.evaluate(client => {
+        if (client === "Desktop") document.documentElement.dataset.desktopPlatform = "darwin";
+        else delete document.documentElement.dataset.desktopPlatform;
+      }, client);
+      for (const rootSize of [16, 32]) {
+        await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, rootSize);
+        for (const appearance of ["light", "dark"]) {
+          await theme(page, appearance);
+          for (const [mode] of modes) for (const density of ["compact", "normal", "comfortable"]) {
+            await change(page, mode, { layout: { density } });
+            const result = await geometry();
+            assert.ok(Math.max(...result.tops) - Math.min(...result.tops) <= 1, JSON.stringify({ client, rootSize, mode, density, result }));
+            assert.ok(Math.max(...result.bottoms) - Math.min(...result.bottoms) <= 1, JSON.stringify({ client, rootSize, mode, density, result }));
+            assert.equal(result.contentsFit, true, "不能靠裁掉标题、项目按钮或搜索输入来对齐：" + JSON.stringify({ client, rootSize, mode, density, result }));
+          }
+        }
+      }
+    }
+    const title = page.locator(".chat-title-trigger");
+    await title.focus();
+    assert.equal(await title.evaluate(node => {
+      const style = getComputedStyle(node), rect = node.getBoundingClientRect();
+      const header = node.closest("header").getBoundingClientRect();
+      const outset = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      return style.outlineStyle === "solid" && rect.top - outset >= header.top && rect.bottom + outset <= header.bottom;
+    }), true, "顶边标题的完整键盘焦点描边必须留在窗口内");
+    await page.getByRole("button", { name: "Search files", exact: true }).click();
+    const search = page.getByRole("searchbox", { name: "Search files", exact: true });
+    await search.fill("中文 draft");
+    await change(page, "large", { layout: { density: "comfortable" } });
+    const result = await geometry();
+    assert.ok(Math.max(...result.bottoms) - Math.min(...result.bottoms) <= 1);
+    assert.equal(result.contentsFit, true);
+    assert.equal(await search.inputValue(), "中文 draft");
+    assert.equal(await search.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await search.count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Search files", exact: true }).evaluate(node => node === document.activeElement), true);
+    assert.deepEqual(errors, []);
+    await mkdir(artifacts, { recursive: true });
+    await page.screenshot({ path: artifacts + "aligned-chat-headers.png" });
+  },
+);
+
+test(
+  "三栏顶栏：浏览器最小字号扩大真实行框时仍完整显示内容",
+  options,
+  async (t) => {
+    const { page, errors } = await start(t, "layout", {}, {
+      args: ["--blink-settings=minimumFontSize=24,minimumLogicalFontSize=24"],
+    });
+    const measure = () => page.evaluate(() => {
+      const headers = [".sidebar > .brand", ".workspace > header", ".file-sidebar-header"]
+        .map(selector => document.querySelector(selector).getBoundingClientRect());
+      const content = [...document.querySelectorAll(".chat-title-trigger strong, .heading-project-name, .file-sidebar-title strong")]
+        .map(node => {
+          const range = document.createRange(); range.selectNodeContents(node);
+          const rect = range.getBoundingClientRect();
+          const header = node.closest("header").getBoundingClientRect();
+          return { height: rect.height, fits: rect.top >= header.top && rect.bottom <= header.bottom };
+        });
+      return { bottoms: headers.map(rect => rect.bottom), content };
+    });
+    assert.ok((await measure()).content[0].height > 20, "必须实际启用浏览器最小字号，而非只改根 rem");
+    for (const [mode] of modes) for (const density of ["compact", "normal", "comfortable"]) {
+      await change(page, mode, { layout: { density } });
+      const result = await measure();
+      assert.ok(Math.max(...result.bottoms) - Math.min(...result.bottoms) <= 1, JSON.stringify(result));
+      assert.ok(result.content.every(item => item.fits), JSON.stringify({ mode, density, result }));
+    }
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "输入框：搜索、登录、地址、Git 与群名称聚焦不画外圈，按钮仍保留键盘焦点",
+  options,
+  async (t) => {
+    const { page, errors } = await start(t, "layout");
+    const cases = [
+      ["layout", ".file-sidebar-search input"],
+      ["login", ".login-panel input"],
+      ["web", ".web-panel-address input"],
+      ["git", ".git-commit-message"],
+      ["group", ".people-group-name input"],
+    ];
+    for (const forced of [false, true]) {
+      await page.emulateMedia({ forcedColors: forced ? "active" : "none" });
+      for (const [name, selector] of cases) {
+        await domain(page, name);
+        if (name === "layout") {
+          const trigger = page.getByRole("button", { name: "Search files", exact: true });
+          if (await trigger.count()) await trigger.click();
+        }
+        const field = page.locator(selector).first();
+        await field.waitFor();
+        await field.fill("Draft 中文");
+        await field.evaluate(node => node.blur());
+        const measure = () => field.evaluate((node, forced) => {
+          const style = getComputedStyle(node), rect = node.getBoundingClientRect();
+          const shell = node.closest(".file-sidebar-search");
+          return {
+            focused: document.activeElement === node,
+            outline: style.outlineStyle,
+            width: rect.width, height: rect.height,
+            border: ["Top", "Right", "Bottom", "Left"].map(side => {
+              const width = style[`border${side}Width`], kind = style[`border${side}Style`];
+              // 强制色允许系统调整原有边框颜色，但不能增加边框宽度或额外外圈。
+              return [width, kind, !forced && parseFloat(width) > 0 && kind !== "none" ? style[`border${side}Color`] : null];
+            }),
+            shadow: style.boxShadow,
+            ink: style.color,
+            hint: getComputedStyle(node, "::placeholder").color,
+            hintOpacity: getComputedStyle(node, "::placeholder").opacity,
+            hasHint: !!node.getAttribute("placeholder"),
+            shellOutline: shell ? getComputedStyle(shell).outlineStyle : "none",
+          };
+        }, forced);
+        const before = await measure();
+        await page.keyboard.press("Tab");
+        await field.focus();
+        const after = await measure();
+        assert.equal(after.focused, true);
+        assert.equal(after.outline, "none", `${name}/${forced} 不额外描边`);
+        assert.equal(after.shellOutline, "none");
+        if (after.hasHint) {
+          assert.notEqual(after.hint, after.ink, `${name}/${forced} 的提示语不能像已输入正文`);
+          assert.equal(after.hintOpacity, "1", "不用降低整体透明度伪造提示色");
+        }
+        for (const key of ["width", "height", "border", "shadow"])
+          assert.deepEqual(after[key], before[key], `${name}/${forced} 聚焦不改变 ${key}`);
+        assert.equal(await field.inputValue(), "Draft 中文");
+        await field.evaluate(node => { node.readOnly = true; node.blur(); });
+        await page.keyboard.press("Tab");
+        await field.focus();
+        assert.equal(await field.evaluate(node => document.activeElement === node && node.matches(":focus-visible") && getComputedStyle(node).outlineStyle === "solid" && parseFloat(getComputedStyle(node).outlineWidth) >= 2), true, `${name}/${forced} 只读字段不能依赖不会出现的编辑光标表示焦点`);
+        assert.equal(await field.inputValue(), "Draft 中文");
+      }
+    }
+    const button = page.getByRole("button").filter({ visible: true }).first();
+    await button.focus();
+    assert.equal(await button.evaluate(node => document.activeElement === node && getComputedStyle(node).outlineStyle === "solid" && parseFloat(getComputedStyle(node).outlineWidth) >= 2), true);
+    assert.deepEqual(errors, []);
+  },
+);
+
 async function change(page, mode, patch = {}) {
   await page.evaluate(
     ([mode, patch]) => window.chromeFixture.change(mode, patch),

@@ -57,6 +57,116 @@ public class MainActivityChatManagementTest {
         throw new AssertionError("Missing menu action: " + label);
     }
 
+    private int[] backgroundPixels(View view) {
+        android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(view.getWidth(), view.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            view.getBackground().setBounds(0, 0, view.getWidth(), view.getHeight());
+            view.getBackground().draw(new android.graphics.Canvas(bitmap));
+            int[] pixels = new int[bitmap.getWidth() * bitmap.getHeight()];
+            bitmap.getPixels(pixels, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
+            return pixels;
+        } finally { bitmap.recycle(); }
+    }
+
+    private int[] titlePixels(View title) {
+        android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(title.getWidth(), title.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            title.draw(new android.graphics.Canvas(bitmap));
+            int[] pixels = new int[bitmap.getWidth() * bitmap.getHeight()];
+            bitmap.getPixels(pixels, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
+            return pixels;
+        } finally { bitmap.recycle(); }
+    }
+
+    private void transparentTitleBackground(View title) {
+        for (int pixel : backgroundPixels(title)) assertEquals("标题背景不能绘制外框或底色", 0, pixel >>> 24);
+    }
+
+    private void titleStates(NativeUi.Header header) {
+        View title = header.titleAction;
+        title.clearFocus(); title.setPressed(false); title.setHovered(false);
+        transparentTitleBackground(title);
+        int[] restingTitle = titlePixels(header.title);
+        assertTrue(title.requestFocusFromTouch()); assertTrue(title.hasFocus());
+        assertFalse(title.getDefaultFocusHighlightEnabled());
+        transparentTitleBackground(title);
+        assertFalse("无外框标题仍有可见的文字焦点提示", java.util.Arrays.equals(restingTitle, titlePixels(header.title)));
+        title.clearFocus();
+        assertArrayEquals("失去焦点后恢复标题显示", restingTitle, titlePixels(header.title));
+        title.setPressed(true);
+        int[] pressed = backgroundPixels(title);
+        assertTrue("按下标题仍有背景反馈", java.util.Arrays.stream(pressed).anyMatch(pixel -> pixel >>> 24 != 0));
+        assertTrue(title.requestFocusFromTouch());
+        assertArrayEquals("按下时聚焦不能新增外框", pressed, backgroundPixels(title));
+        title.setPressed(false); title.clearFocus(); title.setHovered(true);
+        int[] hovered = backgroundPixels(title);
+        assertTrue("悬停标题仍有背景反馈", java.util.Arrays.stream(hovered).anyMatch(pixel -> pixel >>> 24 != 0));
+        assertTrue(title.requestFocusFromTouch());
+        assertArrayEquals("悬停时聚焦不能新增外框", hovered, backgroundPixels(title));
+        title.setHovered(false); title.setEnabled(false);
+        transparentTitleBackground(title);
+        title.setEnabled(true); title.clearFocus();
+    }
+
+    @Test public void chatTitleStaysBorderlessThroughFocusAndAppearanceUpdates() throws Exception {
+        for (boolean dark : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            NativeAppearancePreferences preferences = h.get("appearancePreferences");
+            preferences.update("palette", new JSONObject().put("theme_style", "spool"));
+            preferences.update("layout", new JSONObject().put("corner_style", "normal"));
+            h.set("theme", dark ? "dark" : "light"); seed(h, "codex");
+            NativeUi.Header header = h.get("workspaceHeader");
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("Original title", header.title.getText().toString());
+            assertEquals(View.VISIBLE, header.titleChevron.getVisibility());
+            int titleWidth = header.title.getWidth(), titleHeight = header.title.getHeight();
+            titleStates(header);
+            assertEquals(NativeAppearancePreferences.Update.SAVED, preferences.update("palette", new JSONObject().put("theme_style", "graphite")));
+            titleStates(header);
+            assertEquals(NativeAppearancePreferences.Update.SAVED, preferences.update("layout", new JSONObject().put("corner_style", "rounded")));
+            titleStates(header);
+            assertSame(header, h.get("workspaceHeader"));
+            assertEquals("Original title", header.title.getText().toString());
+            assertEquals(titleWidth, header.title.getWidth()); assertEquals(titleHeight, header.title.getHeight());
+            for (View button : new View[] {header.getChildAt(0), header.filesButton, header.newChatButton, header.online}) {
+                assertTrue(header.titleAction.requestFocusFromTouch()); assertFalse(button.hasFocus());
+                int[] normal = backgroundPixels(button);
+                assertTrue(button.requestFocusFromTouch()); assertTrue(button.hasFocus());
+                assertFalse("其他顶栏按钮仍绘制键盘焦点提示", java.util.Arrays.equals(normal, backgroundPixels(button)));
+                button.clearFocus();
+            }
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    @Test public void standaloneChatTitleKeepsFirstTapAndKeyboardMenuSemanticsWithoutFrame() throws Exception {
+        try (var controller = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()) {
+            android.app.Activity activity = controller.get(); NativeUi ui = new NativeUi(activity, false, "zh-CN");
+            NativeUi.Header header = ui.new Header("测试会话", "测试项目", () -> {}, () -> {}, () -> {});
+            int[] clicks = {0}; header.chatOptions(true, true, () -> clicks[0]++);
+            activity.setContentView(header);
+            header.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(50, View.MeasureSpec.EXACTLY));
+            header.layout(0, 0, 360, 50);
+            titleStates(header);
+            android.view.accessibility.AccessibilityNodeInfo info = header.titleAction.createAccessibilityNodeInfo();
+            assertEquals("android.widget.Button", info.getClassName()); assertTrue(info.isClickable());
+            assertEquals(ui.t("Chat options") + ": 测试会话", info.getContentDescription());
+            for (int action : new int[] {android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP}) {
+                android.view.MotionEvent event = android.view.MotionEvent.obtain(0, 10, action, 10, 10, 0);
+                try { assertTrue(header.titleAction.dispatchTouchEvent(event)); } finally { event.recycle(); }
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("第一次点击即打开菜单", 1, clicks[0]); assertTrue(header.titleAction.hasFocus());
+            transparentTitleBackground(header.titleAction);
+            for (int action : new int[] {android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP})
+                assertTrue(header.titleAction.dispatchKeyEvent(new android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_SPACE)));
+            assertEquals(2, clicks[0]); transparentTitleBackground(header.titleAction);
+            header.chatOptions(false, true, () -> clicks[0]++);
+            assertFalse(header.titleAction.isFocusable()); assertFalse(header.titleAction.isClickable());
+            assertEquals(View.GONE, header.titleChevron.getVisibility()); assertEquals("测试会话", header.title.getText().toString());
+        }
+    }
+
     @Test public void acpPrepareRemainsExplicitWithoutTechnicalClearActions() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             seed(h, "acp:antigravity"); h.set("backend", "acp:antigravity");

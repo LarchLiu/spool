@@ -241,6 +241,9 @@ async function checkModalTabCycle(page, dialog) {
         index: controls.indexOf(active),
         visible: active.matches(":focus-visible"),
         outline: parseFloat(style.outlineWidth),
+        outlineStyle: style.outlineStyle,
+        textEntry: !active.readOnly && (active.matches("textarea") || (active.matches("input") && ["text", "search", "email", "url", "tel", "password", "number"].includes(active.type))),
+        caret: style.caretColor,
       };
     });
     // 原生模态框仍允许进入浏览器工具栏；这时文档失焦且 activeElement 为 BODY。
@@ -268,10 +271,14 @@ async function checkModalTabCycle(page, dialog) {
       focus.inside && focus.index >= 0,
       "页面焦点不能落到模态窗口外：" + JSON.stringify(focus),
     );
-    assert.ok(
-      focus.visible && focus.outline >= 2,
-      "键盘焦点必须可见：" + JSON.stringify(focus),
-    );
+    assert.ok(focus.visible, "必须保留真实键盘焦点：" + JSON.stringify(focus));
+    if (focus.textEntry) {
+      assert.equal(focus.outlineStyle, "none", "文本输入不额外画外圈");
+      assert.notEqual(focus.caret, "transparent", "输入位置保留可见光标");
+      assert.notEqual(focus.caret, "rgba(0, 0, 0, 0)");
+    } else {
+      assert.ok(focus.outline >= 2, "按钮和选择器的键盘焦点必须可见：" + JSON.stringify(focus));
+    }
     if (visited.has(focus.index)) {
       completed = true;
       break;

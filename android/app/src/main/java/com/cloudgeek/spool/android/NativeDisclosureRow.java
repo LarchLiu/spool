@@ -33,6 +33,7 @@ final class NativeDisclosureRow extends FrameLayout {
     private CharSequence boundTitle;
     private int outcomeColor;
     private boolean outcomeFailed = true;
+    private boolean metadataStatistics;
     private TaskPreview taskPreview;
 
     private final class TaskPreview implements Runnable {
@@ -235,7 +236,15 @@ final class NativeDisclosureRow extends FrameLayout {
         return view;
     }
 
+    /** 目录数量是元信息，不沿用工具失败结果的状态色。 */
+    void useMetadataStatistics() {
+        if (metadataStatistics) return;
+        metadataStatistics = true;
+        if (stats != null) stats.setText(statisticsText(stats.getText().toString()));
+    }
+
     private CharSequence statisticsText(String statistics) {
+        if (metadataStatistics) return statistics;
         java.util.regex.Matcher match = CHANGE_STATS.matcher(statistics);
         boolean changes = match.find();
         SpannableString text = new SpannableString(statistics);

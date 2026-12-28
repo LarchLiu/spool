@@ -58,6 +58,11 @@ select,
 textarea {
   font: inherit;
 }
+/* 提示文字使用主题次要色；输入文字的正文色与各控件的基础边框保持不变。 */
+:is(input, textarea)::placeholder {
+  color: var(--text-secondary-color);
+  opacity: 1;
+}
 button {
   appearance: none;
   -webkit-appearance: none;
@@ -3284,14 +3289,6 @@ a.attachment-open {
   line-height: var(--composer-input-line-height);
   letter-spacing: var(--text-input-letter-spacing);
 }
-/* 输入区与工具栏共用圆角外框，不给内部编辑区另画半截焦点框。 */
-.composer textarea:focus-visible {
-  outline: none !important;
-}
-.composer:has(textarea:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
 .composer textarea::placeholder {
   color: var(--composer-placeholder-color, var(--text-secondary-color));
   opacity: 1;
@@ -5513,7 +5510,20 @@ option {
 
 /* Reserve space for the labeled composer; sidebars can shrink or fold. */
 .app {
-  --workspace-header-height: 54px;
+  --workspace-header-min-height: 54px;
+  --workspace-header-padding: max(5px, calc(4px * var(--chat-density-spacing)));
+  /* 三栏共用完整标题、项目行及图标所需高度；大字时一起增高，不裁切正文。 */
+  --workspace-header-height: max(
+    var(--workspace-header-min-height),
+    calc(
+      max(
+        32px,
+        var(--text-label-font-size) * var(--text-label-line-height) +
+          max(20px, var(--text-meta-font-size) * var(--text-meta-line-height)) + 4px,
+        2lh + 4px
+      ) + var(--workspace-header-padding) * 2 + 1px
+    )
+  );
   --left-track: clamp(220px, var(--left-panel-width, 298px), 30vw);
   --right-track: clamp(
     280px,
@@ -5530,6 +5540,18 @@ option {
   height: var(--workspace-header-height);
   min-height: var(--workspace-header-height);
   flex-shrink: 0;
+}
+.app > .sidebar > .brand,
+.app > .workspace > header,
+.app > .file-sidebar > .file-sidebar-header {
+  height: var(--workspace-header-height);
+  padding-block: var(--workspace-header-padding);
+  /* lh 在三栏使用同一个 UI 行框；品牌字标在子元素保留独立字号。 */
+  font-size: var(--text-ui-font-size);
+  line-height: var(--text-ui-line-height);
+}
+.app > .sidebar > .brand > .brand-name {
+  font-size: 17px;
 }
 .app.left-collapsed {
   --left-track: 0px;
@@ -5647,10 +5669,6 @@ option {
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--elevated);
-}
-.file-sidebar-search:focus-within {
-  outline: 1px solid var(--focus-ring);
-  outline-offset: 1px;
 }
 .file-sidebar-search input {
   flex: 1;
@@ -6134,7 +6152,7 @@ option {
   .app,
   .app.left-collapsed,
   .app.right-collapsed {
-    --workspace-header-height: 50px;
+    --workspace-header-min-height: 50px;
     display: block;
   }
   .chat-heading > .agent-icon {
@@ -6805,20 +6823,29 @@ option {
   letter-spacing: var(--text-ui-letter-spacing);
 }
 
-/* 键盘焦点是独立状态，不能用悬停/选中底色替代或全局清除。 */
+/* 按钮、选择器与菜单保留键盘焦点；文本输入沿用基础边框，不额外画外圈。 */
 :where(button, input, select, textarea, summary, a[href], [tabindex]):focus-visible {
   outline: 2px solid var(--focus-ring) !important;
   outline-offset: 2px;
+}
+/* 只读输入没有编辑光标，必须像按钮一样保留可见的键盘焦点。 */
+:is(
+  input:is(:not([type]), [type="text"], [type="search"], [type="email"], [type="url"], [type="tel"], [type="password"], [type="number"]):not([readonly]),
+  textarea:not([readonly]),
+  [contenteditable="true"],
+  [contenteditable="plaintext-only"]
+):is(:focus, :focus-visible) {
+  outline: none !important;
+}
+/* 标题按钮的负外边距会贴到窗口顶边，焦点描边应留在按钮内部。 */
+.chat-title-trigger:focus-visible {
+  outline-offset: -2px;
 }
 @media (forced-colors: active) {
   :where(button, input, select, textarea, summary, a[href], [tabindex]):focus-visible {
     outline-color: Highlight !important;
   }
-  .composer:has(textarea:focus-visible) {
-    outline: 2px solid Highlight;
-    outline-offset: 2px;
-  }
-  .composer textarea::placeholder {
+  :is(input, textarea)::placeholder {
     color: GrayText;
   }
 }

@@ -44,8 +44,9 @@ public class NativeGitPanelTest {
         for (int i = 0; i < requests.size(); i++) if (requests.get(i).path.contains(suffix)) return requests.remove(i);
         throw new AssertionError("Missing " + suffix + ": " + requests.stream().map(item -> item.path).toList());
     }
-    private static void layout(View view) {
-        view.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY)); view.layout(0, 0, 360, 800);
+    private static void layout(View view) { layout(view, 360); }
+    private static void layout(View view, int width) {
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY)); view.layout(0, 0, width, 800);
     }
     private static View find(View view, String text) {
         if (view instanceof TextView && ((TextView) view).getText().toString().contains(text)) return view;
@@ -85,6 +86,217 @@ public class NativeGitPanelTest {
     private static int historyRows(NativeGitPanel panel) {
         int count = 0; for (int i = 0; i < panel.content.getChildCount(); i++) if (panel.content.getChildAt(i) instanceof NativeGitHistoryRow) count++; return count;
     }
+    private static NativeAppearancePreferences preferences() {
+        return new NativeAppearancePreferences(new NativeAppearancePreferences.Storage() {
+            public String read(String group) { return null; }
+            public boolean save(String group, String value) { return true; }
+        });
+    }
+
+    private static boolean sameInk(int pixel, int color) {
+        return android.graphics.Color.alpha(pixel) > 32 && Math.abs(android.graphics.Color.red(pixel) - android.graphics.Color.red(color)) <= 3
+                && Math.abs(android.graphics.Color.green(pixel) - android.graphics.Color.green(color)) <= 3
+                && Math.abs(android.graphics.Color.blue(pixel) - android.graphics.Color.blue(color)) <= 3;
+    }
+
+    private static int statisticsInk(TextView row, int color) {
+        Bitmap bitmap = Bitmap.createBitmap(row.getWidth(), row.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            row.draw(new Canvas(bitmap)); int pixels = 0;
+            for (int y = 0; y < bitmap.getHeight(); y++)
+                for (int x = bitmap.getWidth() - row.getPaddingRight(); x < bitmap.getWidth(); x++)
+                    if (sameInk(bitmap.getPixel(x, y), color)) pixels++;
+            return pixels;
+        } finally { bitmap.recycle(); }
+    }
+
+    @Test public void changeStatisticsFollowThemeOnlyUpdatesAndKeepMetadataNeutral() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), false, "en");
+            NativeAppearanceRuntime appearance = new NativeAppearanceRuntime(new NativeTypographyRuntime()); ui.appearanceRuntime = appearance;
+            NativeAppearancePreferences preferences = preferences();
+            appearance.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                    activity.get().getResources().getConfiguration(), activity.get().getResources().getDisplayMetrics(), 360, "en");
+            JSONObject listing = changes().put("writable", true).put("files", new JSONArray()
+                    .put(new JSONObject().put("path", "change.txt").put("status", "M").put("unstaged", true).put("additions", 1234).put("deletions", 567))
+                    .put(new JSONObject().put("path", "binary.dat").put("status", "M").put("unstaged", true).put("binary", true))
+                    .put(new JSONObject().put("path", "fresh.txt").put("status", "??").put("untracked", true)));
+            NativeFileModel model = new NativeFileModel("p", "c"); model.workspace = workspace("/synthetic/repo");
+            NativeGitPanel panel = new NativeGitPanel(ui, model, (path, done) -> done.done(listing, null), value -> {});
+            activity.get().setContentView(panel); panel.activate(true);
+            try {
+                layout(panel);
+                TextView changed = (TextView) action(panel.content, "change.txt · M");
+                TextView binary = (TextView) action(panel.content, "binary.dat · M");
+                TextView fresh = (TextView) action(panel.content, "fresh.txt · ??");
+                for (String theme : new String[] {"dark", "light"}) {
+                    NativeAppearanceSnapshot snapshot = appearance.refresh(theme, new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                            activity.get().getResources().getConfiguration(), activity.get().getResources().getDisplayMetrics(), 360, "en");
+                    assertFalse(snapshot.typographyChanged); assertFalse(snapshot.layoutChanged);
+                    layout(panel); NativeDiffPalette palette = new NativeDiffPalette(theme.equals("dark"));
+                    assertSame(changed, action(panel.content, "change.txt · M"));
+                    assertTrue("新增统计使用当前主题色", statisticsInk(changed, palette.added) > 0);
+                    assertTrue("删除统计使用当前主题色", statisticsInk(changed, palette.deleted) > 0);
+                    assertTrue("二进制提示沿用 Web 的中性文字色", statisticsInk(binary, snapshot.palette.text) > 0);
+                    assertEquals("二进制提示不能显示成新增统计", 0, statisticsInk(binary, palette.added));
+                    assertEquals("无统计的文件名使用全部可用宽度", fresh.getWidth() - fresh.getTotalPaddingLeft() - ui.dp(12), fresh.getLayout().getEllipsizedWidth());
+                }
+            } finally { panel.activate(false); }
+        }
+    }
+
+    @Test public void longChangeRowsKeepTextStatisticsAndActionsSeparateAcrossWidthsAndTextSizes() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), false, "en");
+            NativeAppearanceRuntime appearance = new NativeAppearanceRuntime(new NativeTypographyRuntime()); ui.appearanceRuntime = appearance;
+            NativeAppearancePreferences preferences = preferences();
+            appearance.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                    activity.get().getResources().getConfiguration(), activity.get().getResources().getDisplayMetrics(), 360, "en");
+            String[] paths = {"synthetic/deep/directory/VeryLongFileNameThatMustBeTruncatedWithoutCoveringStatistics.java",
+                    "synthetic/very/long/directory/that/also/must/not/cover/the/statistics/file.ts"};
+            JSONObject listing = changes().put("writable", true).put("files", new JSONArray());
+            for (String path : paths) listing.getJSONArray("files").put(new JSONObject().put("path", path).put("status", "M")
+                    .put("unstaged", true).put("additions", 1234).put("deletions", 567));
+            NativeFileModel model = new NativeFileModel("p", "c"); model.workspace = workspace("/synthetic/repo");
+            NativeGitPanel panel = new NativeGitPanel(ui, model, (path, done) -> done.done(listing, null), value -> {});
+            panel.write = (path, body, done) -> fail("布局检查不能执行 Git 写入");
+            activity.get().setContentView(panel); panel.activate(true);
+            int revision = 0;
+            for (int width : new int[] {280, 320, 360}) for (String size : new String[] {"small", "normal", "large"}) {
+                appearance.refresh("light", new NativeTypographyPreferences.Snapshot(size, ++revision), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                        activity.get().getResources().getConfiguration(), activity.get().getResources().getDisplayMetrics(), width, "en");
+                for (int frame = 0; frame < 3; frame++) {
+                    layout(panel, width); panel.getViewTreeObserver().dispatchOnPreDraw(); Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                }
+                // 纯配色发布也会重绑通用间距，统计留白不能被旧基线覆盖。
+                preferences.update("palette", new JSONObject().put("theme_style", revision % 2 == 0 ? "paper" : "graphite"));
+                appearance.refresh("light", new NativeTypographyPreferences.Snapshot(size, revision), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                        activity.get().getResources().getConfiguration(), activity.get().getResources().getDisplayMetrics(), width, "en");
+                layout(panel, width);
+                for (String path : paths) {
+                    TextView row = (TextView) action(panel.content, path + " · M"); assertNotNull(row);
+                    assertEquals(NativeTypography.resolve("text.ui", size).fontSizeSp, row.getTextSize(), .01f);
+                    assertEquals(1, row.getLineCount()); assertTrue("长文件名或目录保持单行截断", row.getLayout().getEllipsisCount(0) > 0);
+                    android.graphics.Paint ink = org.robolectric.util.ReflectionHelpers.getField(row, "ink");
+                    float statsLeft = row.getWidth() - ui.dp(12) - ink.measureText("+1234  −567");
+                    float textRight = row.getTotalPaddingLeft() + row.getLayout().getLineRight(0);
+                    assertTrue(width + "/" + size + " 文件文字与统计不能相交", textRight + ui.dp(6) <= statsLeft + 1);
+                    View stage = action(panel.content, "Stage " + path), discard = action(panel.content, "Discard " + path);
+                    assertTrue(row.getRight() <= stage.getLeft()); assertTrue(stage.getRight() <= discard.getLeft());
+                    assertTrue(discard.getRight() <= ((View) row.getParent()).getWidth());
+                    assertTrue(stage.isShown()); assertTrue(discard.isShown()); assertTrue(stage.getWidth() >= ui.dp(30)); assertTrue(discard.getWidth() >= ui.dp(30));
+                    Bitmap bitmap = Bitmap.createBitmap(row.getWidth(), row.getHeight(), Bitmap.Config.ARGB_8888);
+                    try {
+                        row.draw(new Canvas(bitmap)); NativeDiffPalette palette = new NativeDiffPalette(false); int added = 0, deleted = 0;
+                        for (int y = 0; y < bitmap.getHeight(); y++) for (int x = 0; x < bitmap.getWidth(); x++) {
+                            int pixel = bitmap.getPixel(x, y);
+                            boolean addInk = sameInk(pixel, palette.added);
+                            boolean deleteInk = android.graphics.Color.alpha(pixel) > 32 && android.graphics.Color.red(pixel) > android.graphics.Color.green(pixel) * 1.5f
+                                    && android.graphics.Color.red(pixel) > android.graphics.Color.blue(pixel) + 20;
+                            if (addInk || deleteInk) {
+                                assertTrue("增删数字完整留在统计区", x >= Math.floor(statsLeft) && x < row.getWidth() - ui.dp(12));
+                                if (addInk) added++; else deleted++;
+                            }
+                        }
+                        assertTrue("新增数字可见", added > 0); assertTrue("删除数字可见", deleted > 0);
+                    } finally { bitmap.recycle(); }
+                }
+            }
+            panel.activate(false);
+        }
+    }
+
+    private static void badgeBordersFitTheirAllocatedLine(TextView heading) {
+        Spanned text = (Spanned) heading.getText(); android.text.Layout layout = heading.getLayout();
+        android.text.style.ReplacementSpan[] badges = text.getSpans(0, text.length(), android.text.style.ReplacementSpan.class);
+        assertEquals(2, badges.length);
+        for (android.text.style.ReplacementSpan badge : badges) {
+            int start = text.getSpanStart(badge), end = text.getSpanEnd(badge), line = layout.getLineForOffset(start);
+            int width = badge.getSize(heading.getPaint(), text, start, end, null);
+            int top = layout.getLineTop(line), bottom = layout.getLineBottom(line), height = bottom - top, margin = 8;
+            Bitmap bitmap = Bitmap.createBitmap(width + margin * 2, height + margin * 2, Bitmap.Config.ARGB_8888);
+            try {
+                Canvas canvas = new Canvas(bitmap); canvas.translate(margin, margin - top);
+                badge.draw(canvas, text, start, end, 0, top, layout.getLineBaseline(line), bottom, heading.getPaint());
+                android.graphics.Rect bounds = new android.graphics.Rect();
+                for (int y = 0; y < bitmap.getHeight(); y++) for (int x = 0; x < bitmap.getWidth(); x++) if (android.graphics.Color.alpha(bitmap.getPixel(x, y)) > 32) {
+                    assertTrue("徽标左右描边不能越出分配宽度", x >= margin && x < margin + width);
+                    assertTrue("徽标上下描边不能越出真实行框", y >= margin && y < margin + height);
+                    bounds.union(x, y, x + 1, y + 1);
+                }
+                assertFalse(bounds.isEmpty());
+                int centerX = margin + width / 2, centerY = bounds.centerY();
+                for (int[] point : new int[][] {{centerX, bounds.top}, {centerX, bounds.bottom - 1}, {bounds.left, centerY}, {bounds.right - 1, centerY}})
+                    assertTrue("徽标四边均完整绘制", android.graphics.Color.alpha(bitmap.getPixel(point[0], point[1])) > 32);
+            } finally { bitmap.recycle(); }
+        }
+    }
+
+    @Test public void historyBadgeBordersStayInsideTheirLinesAndKeepTheRowFocusFrame() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), false, "en"); NativeAppearancePreferences preferences = preferences();
+            NativeAppearanceRuntime appearance = new NativeAppearanceRuntime(new NativeTypographyRuntime()); ui.appearanceRuntime = appearance;
+            appearance.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                    activity.get().getResources().getConfiguration(), activity.get().getResources().getDisplayMetrics(), 360, "en");
+            android.widget.LinearLayout root = ui.column(); activity.get().setContentView(root);
+            try (NativeDomainPresentation presentation = new NativeDomainPresentation(ui, root)) {
+                JSONObject commit = new JSONObject().put("id", "a".repeat(40)).put("subject", "Synthetic commit with a wrapped heading")
+                        .put("author", "Synthetic author").put("tags", new JSONArray().put("v0.1.55")).put("unpushed", true);
+                NativeTextView badgesOnly = NativeGitHistoryRow.heading(presentation.ui, commit, ""); root.addView(badgesOnly);
+                NativeGitHistoryRow row = new NativeGitHistoryRow(presentation.ui, commit, () -> {}); root.addView(row);
+                int revision = 0;
+                for (String theme : new String[] {"light", "dark"}) for (String size : new String[] {"small", "normal", "large"})
+                    for (String density : new String[] {"normal", "comfortable"}) {
+                        preferences.update("layout", new JSONObject().put("density", density));
+                        appearance.refresh(theme, new NativeTypographyPreferences.Snapshot(size, ++revision), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                                activity.get().getResources().getConfiguration(), activity.get().getResources().getDisplayMetrics(), 280, "en");
+                        for (int frame = 0; frame < 3; frame++) { layout(root, 280); root.getViewTreeObserver().dispatchOnPreDraw(); Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); }
+                        badgeBordersFitTheirAllocatedLine(badgesOnly); badgeBordersFitTheirAllocatedLine((TextView) row.getChildAt(0));
+                        assertTrue(row.requestFocusFromTouch()); assertTrue(row.hasFocus());
+                        Bitmap bitmap = Bitmap.createBitmap(row.getWidth(), row.getHeight(), Bitmap.Config.ARGB_8888);
+                        try {
+                            row.draw(new Canvas(bitmap));
+                            assertTrue("历史行保留完整顶部焦点框", android.graphics.Color.alpha(bitmap.getPixel(row.getWidth() / 2, 0)) > 32);
+                            assertTrue("历史行保留完整左侧焦点框", android.graphics.Color.alpha(bitmap.getPixel(0, row.getHeight() / 2)) > 32);
+                        } finally { bitmap.recycle(); }
+                    }
+            }
+        }
+    }
+
+    @Test public void commitHintUsesTheSharedSecondaryInkWithoutChangingDraftTextAcrossThemes() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), false, "en"); NativeAppearancePreferences preferences = preferences();
+            NativeAppearanceRuntime appearance = new NativeAppearanceRuntime(new NativeTypographyRuntime()); ui.appearanceRuntime = appearance;
+            appearance.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                    activity.get().getResources().getConfiguration(), activity.get().getResources().getDisplayMetrics(), 360, "en");
+            NativeFileModel model = new NativeFileModel("p", "c"); model.workspace = workspace("/synthetic/repo"); JSONObject listing = changes().put("writable", true);
+            NativeGitPanel panel = new NativeGitPanel(ui, model, (path, done) -> done.done(listing, null), value -> {});
+            activity.get().setContentView(panel); panel.activate(true);
+            android.widget.EditText standard = panel.presentation.field("Synthetic placeholder", false); panel.content.addView(standard);
+            NativeAutosizeInput editor = panel.commitInput;
+            int revision = 0;
+            for (String theme : new String[] {"light", "dark"}) for (String style : new String[] {"paper", "graphite", "spool"}) {
+                preferences.update("palette", new JSONObject().put("theme_style", style));
+                NativeAppearanceSnapshot snapshot = appearance.refresh(theme, new NativeTypographyPreferences.Snapshot("normal", ++revision), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                        activity.get().getResources().getConfiguration(), activity.get().getResources().getDisplayMetrics(), 360, "en");
+                layout(panel);
+                assertSame(editor, panel.commitInput); assertEquals(snapshot.palette.text, editor.getCurrentTextColor());
+                assertEquals("提交提示语与共享输入框使用相同次要色", standard.getHintTextColors().getDefaultColor(), editor.getHintTextColors().getDefaultColor());
+                assertEquals(snapshot.palette.muted, editor.getHintTextColors().getDefaultColor()); assertNotEquals(editor.getCurrentTextColor(), editor.getHintTextColors().getDefaultColor());
+                assertEquals(1f, editor.getAlpha(), 0f);
+                if (revision == 1) { assertEquals("", editor.getText().toString()); assertEquals("Enter commit message", editor.getHint().toString()); }
+                else { assertEquals("Synthetic commit draft", editor.getText().toString()); assertEquals(2, editor.getSelectionStart()); assertEquals(6, editor.getSelectionEnd()); }
+                editor.setText("Synthetic commit draft"); editor.setSelection(2, 6);
+            }
+            panel.activate(false);
+        }
+    }
+
     @Test public void changeRowsKeepFeedbackAcrossFileGroupAndIndependentActions() throws Exception {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         for (boolean dark : new boolean[]{false, true}) try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
