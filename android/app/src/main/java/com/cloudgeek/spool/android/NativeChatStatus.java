@@ -10,6 +10,8 @@ import android.view.animation.PathInterpolator;
 import android.widget.LinearLayout;
 
 /** 九点状态保留原节奏；局部外观更新不重建状态或重新开始动画。 */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeChatStatus extends View {
     private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final PathInterpolator ease = new PathInterpolator(.42f, 0, .58f, 1);

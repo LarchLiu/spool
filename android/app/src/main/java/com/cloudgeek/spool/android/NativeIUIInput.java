@@ -9,6 +9,8 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 
 /** 在平台修改 composing span 前保护草稿，不能由 TextWatcher 提前提交组字。 */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeIUIInput extends EditText {
     interface Changes {
         void edited(String text);

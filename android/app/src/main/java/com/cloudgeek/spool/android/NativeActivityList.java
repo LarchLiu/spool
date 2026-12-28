@@ -16,6 +16,8 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /** Native ToolActivityList with Web-keyed groups/items and conditional detail lifetimes. */
+// 依赖 NativeUi、活动展开状态与业务回调，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeActivityList extends LinearLayout {
     interface UserInput { void bind(NativeUserRow row, List<org.json.JSONObject> parts); }
     static final class State {
@@ -598,6 +600,8 @@ final class NativeActivityList extends LinearLayout {
         return detailViewport(ui, text);
     }
 
+    // 仅协调详情独立滚动，始终透传触摸；内容保留原生点击／选择，视口保留读屏滚动。
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     static ScrollView detailViewport(NativeUi ui, View content) {
         ScrollView viewport = new ScrollView(ui.context) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {

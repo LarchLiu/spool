@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /** A shared rounded track with inset server tabs and live connection indicators. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeServerTabs extends NativeTabs {
     final NativeUi.IconButton add;
     private final NativeUi ui;

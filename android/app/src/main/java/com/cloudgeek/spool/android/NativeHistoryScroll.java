@@ -54,8 +54,14 @@ final class NativeHistoryScroll implements ViewTreeObserver.OnPreDrawListener {
             if (pending || restoring || disposed) return;
             updatePosition();
         });
-        view.setOnTouchListener((v, event) -> { if (event.getActionMasked() == MotionEvent.ACTION_DOWN) cancelAnimation(); return false; });
+        bindTouchCancellation();
         content.addOnLayoutChangeListener(resized); view.addOnLayoutChangeListener(resized);
+    }
+
+    // 仅在按下时停止自有动画，不消费点击；宿主保留原生滚动与子项的键盘／读屏操作。
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private void bindTouchCancellation() {
+        view.setOnTouchListener((v, event) -> { if (event.getActionMasked() == MotionEvent.ACTION_DOWN) cancelAnimation(); return false; });
     }
 
     void onFollowing(Consumer<Boolean> listener) { following = listener; following.accept(state.following); }

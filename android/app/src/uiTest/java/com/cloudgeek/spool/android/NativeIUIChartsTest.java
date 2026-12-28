@@ -215,7 +215,11 @@ public class NativeIUIChartsTest {
 
     private static final class TickCanvas extends Canvas {
         final ArrayList<String> labels = new ArrayList<>();
+        final ArrayList<android.graphics.Path> bars = new ArrayList<>();
         TickCanvas(Bitmap image) { super(image); }
+        @Override public void drawPath(android.graphics.Path path, Paint paint) {
+            bars.add(new android.graphics.Path(path)); super.drawPath(path, paint);
+        }
         @Override public void drawText(String text, float x, float y, Paint paint) {
             if (paint.getTextAlign() == Paint.Align.RIGHT) labels.add(text);
             super.drawText(text, x, y, paint);
@@ -255,6 +259,40 @@ public class NativeIUIChartsTest {
         for (int i = 0; i < values.length; i++) { rows[i * 2] = "Q" + i; rows[i * 2 + 1] = values[i]; }
         show(kind, props("", rows));
         assertEquals(Arrays.asList(expected), drawnTicks());
+    }
+
+    @Test public void mixedSignBarsKeepRoundedDataEndsAndSeparatePathsAcrossFrames() throws Exception {
+        show("BarChart", props("", "Positive", 2, "Negative", -2));
+        HorizontalScrollView scroll = null;
+        for (int i = 0; i < chart.getChildCount(); i++)
+            if (chart.getChildAt(i) instanceof HorizontalScrollView) scroll = (HorizontalScrollView) chart.getChildAt(i);
+        assertNotNull(scroll); View plot = scroll.getChildAt(0);
+        for (int frame = 0; frame < 3; frame++) {
+            if (frame == 2) bind(props("", "Positive", -1, "Negative", 3));
+            Bitmap pixels = Bitmap.createBitmap(plot.getWidth(), plot.getHeight(), Bitmap.Config.ARGB_8888);
+            try {
+                TickCanvas canvas = new TickCanvas(pixels); plot.draw(canvas);
+                assertEquals("每个非零数值只绘制自己的柱形", 2, canvas.bars.size());
+                float previousRight = -1;
+                for (int i = 0; i < canvas.bars.size(); i++) {
+                    android.graphics.Path actualPath = canvas.bars.get(i);
+                    android.graphics.RectF bounds = new android.graphics.RectF(); actualPath.computeBounds(bounds, true);
+                    assertTrue("复用路径不能累积前一个柱形", bounds.left > previousRight); previousRight = bounds.right;
+                    float radius = 4 * plot.getResources().getDisplayMetrics().density;
+                    boolean positive = frame < 2 ? i == 0 : i == 1;
+                    android.graphics.Path expectedPath = new android.graphics.Path();
+                    expectedPath.addRoundRect(bounds, positive ? new float[] {radius,radius,radius,radius,0,0,0,0}
+                            : new float[] {0,0,0,0,radius,radius,radius,radius}, android.graphics.Path.Direction.CW);
+                    Bitmap actual = Bitmap.createBitmap(pixels.getWidth(), pixels.getHeight(), Bitmap.Config.ARGB_8888);
+                    Bitmap expected = Bitmap.createBitmap(pixels.getWidth(), pixels.getHeight(), Bitmap.Config.ARGB_8888);
+                    try {
+                        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                        new Canvas(actual).drawPath(actualPath, paint); new Canvas(expected).drawPath(expectedPath, paint);
+                        assertTrue("正负柱形只在数据端圆角，基线端保持直角", actual.sameAs(expected));
+                    } finally { actual.recycle(); expected.recycle(); }
+                }
+            } finally { pixels.recycle(); }
+        }
     }
 
     @Test public void canvasTicksKeepPositiveNegativeSmallDecimalsAndUsualValuesDistinct() throws Exception {

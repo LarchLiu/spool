@@ -11,6 +11,8 @@ import java.util.function.Consumer;
 import org.json.JSONObject;
 
 /** Inline project file preview; no system AlertDialog, remote HTML document or browser image loader. */
+// 预览依赖工作区、文件目标和回调，只通过原生代码构造，不供 XML 反射创建。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeFilePreview extends LinearLayout {
     final LinearLayout header, mode;
     final ScrollView scroll;
@@ -122,7 +124,7 @@ final class NativeFilePreview extends LinearLayout {
         this.file = file; this.target = target;
         if (file == null || file.optBoolean("truncated")) clearIntelligentUI();
         String title = file == null ? target == null ? "" : target.path.substring(target.path.lastIndexOf('/') + 1) : file.optString("name");
-        name.setText(title + (file != null && target != null && target.line > 0 ? ":" + target.line : "")); download.setVisibility(file == null ? GONE : VISIBLE);
+        name.setText(NativeLocalPresentation.compose(ui, title, file != null && target != null && target.line > 0 ? ":" + target.line : "")); download.setVisibility(file == null ? GONE : VISIBLE);
         size.setVisibility(file == null ? GONE : VISIBLE);
         externalFile.setVisibility(file != null && file.optBoolean("external") ? VISIBLE : GONE);
         name.setContentDescription(target == null ? title : (file == null ? target.path : file.optString("path")) + (target.line > 0 ? ":" + target.line : ""));

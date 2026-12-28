@@ -162,6 +162,8 @@ final class NativeDomainPresentation implements AutoCloseable {
     }
     static android.widget.ScrollView scroll(NativeUi ui) { return new Scroll(ui); }
     /** 各域视口独立保护段落／字符位置；用户操作和业务导航优先于旧布局恢复。 */
+    // 仅由 scroll(NativeUi) 程序化创建，需从 NativeUi 绑定所属窗口的阅读锚点，不供 XML 膨胀。
+    @android.annotation.SuppressLint("ViewConstructor")
     static class Scroll extends android.widget.ScrollView {
         private final ScrollScope scope;
         private boolean layingOut;
@@ -423,6 +425,8 @@ final class NativeDomainPresentation implements AutoCloseable {
     }
     void chrome(AlertDialog dialog) {
         NativeDomainPresentation owner = this;
+        // 平台标题只有内部资源名，没有公开 R.id；只查系统标题槽位，找不到就跳过绑定。
+        @android.annotation.SuppressLint("DiscouragedApi")
         int titleID = ui.context.getResources().getIdentifier("alertTitle", "id", "android");
         TextView title = dialog.findViewById(titleID), message = dialog.findViewById(android.R.id.message);
         if (title != null) owner.text(title, "text.heading.md");

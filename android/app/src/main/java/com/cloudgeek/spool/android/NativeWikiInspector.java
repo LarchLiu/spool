@@ -23,6 +23,8 @@ import java.util.function.IntConsumer;
 import org.json.JSONObject;
 
 /** Wiki's compact contents, relations, evidence and version note, matching the Web inspector. */
+// 目录侧栏需要文档、标题节点和导航回调，只程序化构造，不供 XML 反射创建。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeWikiInspector extends LinearLayout {
     static final class State { boolean relatedExpanded, referencesExpanded; }
     private final NativeUi ui;
@@ -41,6 +43,8 @@ final class NativeWikiInspector extends LinearLayout {
             IntConsumer jump, Consumer<String> open, Consumer<NativeWikiModel.Ref> source) {
         this(ui, new NativeNavigationPresentation(ui), document, bundle, headings, state, jump, open, source);
     }
+    // 目录轨迹和选中标记沿用 Web wiki-toc 的物理左边界，不按界面语言镜像。
+    @android.annotation.SuppressLint("RtlHardcoded")
     NativeWikiInspector(NativeUi ui, NativeNavigationPresentation presentation, JSONObject document, JSONObject bundle,
             List<View> headings, State state, IntConsumer jump, Consumer<String> open, Consumer<NativeWikiModel.Ref> source) {
         super(ui.context); this.ui = ui; this.presentation = presentation;

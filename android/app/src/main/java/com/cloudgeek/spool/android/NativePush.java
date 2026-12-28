@@ -183,6 +183,8 @@ final class NativePush {
     static boolean setServerEnabled(Context context, String server, boolean enabled) {
         return setServerEnabled(context, prefs(context), server, enabled);
     }
+    // 通知静音依赖落盘结果；失败须在投递锁释放前同步回滚路由与通知状态。
+    @android.annotation.SuppressLint("ApplySharedPref")
     static synchronized boolean setServerEnabled(Context context, SharedPreferences prefs, String server, boolean enabled) {
         String muted = "muted:" + server;
         Map<String, ?> before = prefs.getAll();
@@ -215,6 +217,8 @@ final class NativePush {
     static String text(Context context, String language, int id) {
         if (language.isEmpty() || language.equals("system")) return context.getString(id);
         android.content.res.Configuration config = new android.content.res.Configuration(context.getResources().getConfiguration());
+        // 通知文案来自完整随包语言资源；Gradle 已关闭语言拆分，不需 Play Core 下载。
+        //noinspection AppBundleLocaleChanges
         config.setLocale(java.util.Locale.forLanguageTag(language));
         return context.createConfigurationContext(config).getString(id);
     }
@@ -274,6 +278,8 @@ final class NativePush {
         }
         return route;
     }
+    // 退出时须同步丢弃本地密钥并保存远端撤销任务，不能把安全边界延后到异步写入。
+    @android.annotation.SuppressLint("ApplySharedPref")
     static synchronized void revoke(Context context, String server) {
         SharedPreferences prefs = prefs(context);
         SharedPreferences.Editor edit = prefs.edit();
@@ -324,6 +330,8 @@ final class NativePush {
     static synchronized boolean revoking(Context context, Revocation pending) {
         return pending.stamp.equals(prefs(context).getString("revoke:" + pending.route, null));
     }
+    // 只同步移除已确认的这一代撤销记录，避免退出后尚有异步落盘影响重启恢复。
+    @android.annotation.SuppressLint("ApplySharedPref")
     static synchronized void revoked(Context context, Revocation pending) {
         if (revoking(context, pending)) prefs(context).edit().remove("revoke:" + pending.route).commit();
     }

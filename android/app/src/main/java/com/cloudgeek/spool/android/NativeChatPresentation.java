@@ -151,6 +151,8 @@ final class NativeChatPresentation implements AutoCloseable {
     }
 
     /** 只限制正文叶子的宽度；含原生宽内容的列表/引用保持可用宽度。 */
+    // 阅读容器依赖排版控制器与正文 TextView，由 Markdown 渲染器创建，不用于 XML 或布局编辑器反射构造。
+    @android.annotation.SuppressLint("ViewConstructor")
     static final class ReadingBox extends android.widget.FrameLayout implements NativeMarkdownFlowBox {
         final TextView text;
         final java.util.function.Function<String, String> choice;

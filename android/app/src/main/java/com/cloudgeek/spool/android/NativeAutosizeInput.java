@@ -7,6 +7,8 @@ import android.text.Spanned;
 import android.widget.EditText;
 
 /** Editable CSS line boxes, bounded like Web AutosizeTextarea without disturbing history scroll. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeAutosizeInput extends EditText {
     Runnable selectionChanged;
     @Override protected void onSelectionChanged(int start,int end) { super.onSelectionChanged(start,end); if(selectionChanged!=null)selectionChanged.run(); }

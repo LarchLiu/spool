@@ -10,9 +10,8 @@ final class NativeIUIEngine implements AutoCloseable {
     private long runtime, dispatcher;
 
     static {
-        String hostLibrary = System.getProperty("spool.iui.library");
-        if (hostLibrary == null || hostLibrary.isEmpty()) System.loadLibrary("spool-iui");
-        else System.load(hostLibrary);
+        // Android 只加载随 APK 发布的固定库；宿主 JNI 验证通过 java.library.path 指定自有构建目录。
+        System.loadLibrary("spool-iui");
     }
 
     NativeIUIEngine(String trustedSource, Sink sink) {

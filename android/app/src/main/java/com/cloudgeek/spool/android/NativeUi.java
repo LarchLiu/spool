@@ -136,6 +136,8 @@ final class NativeUi {
         if (activePopover != null) activePopover.dismiss();
     }
 
+    // 仅在按下时获取焦点，始终透传点击；调用方的 performClick 和键盘／读屏按钮操作保持原样。
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     void focusOnPress(View view) {
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
@@ -382,6 +384,12 @@ final class NativeUi {
         return (float) Math.floor(usedSize * multiplier * 64) / 64 * density;
     }
 
+    /** SIMPLE 与 API 23 的 Layout 常量同值；编译期内联，不加载 API 29 的 LineBreaker。 */
+    @android.annotation.SuppressLint("InlinedApi")
+    static void simpleBreakStrategy(TextView view) {
+        view.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
+    }
+
     void fixedLineHeight(TextView view, float multiplier) {
         lineHeight(view, multiplier);
         if (view instanceof NativeTextView) {
@@ -496,6 +504,15 @@ final class NativeUi {
         ActionButton(Context context) { super(context); }
         /** 仅纯文字单行选项卡选择光学居中，保留行框、测量、背景与图标几何。 */
         void opticalLabelCenter() { centerLabelInk = true; invalidate(); }
+        private java.util.function.UnaryOperator<Drawable> topIcon;
+        void transformTopIcon(java.util.function.UnaryOperator<Drawable> transform) { topIcon = transform; }
+        @Override public void setCompoundDrawables(Drawable left, Drawable top, Drawable right, Drawable bottom) {
+            super.setCompoundDrawables(left, top != null && topIcon != null ? topIcon.apply(top) : top, right, bottom);
+        }
+        @Override public void setCompoundDrawablesRelative(Drawable start, Drawable top, Drawable end, Drawable bottom) {
+            // 图标替换不一定改变父布局尺寸，必须在设置时绑定，而不是等下一次 onLayout。
+            super.setCompoundDrawablesRelative(start, top != null && topIcon != null ? topIcon.apply(top) : top, end, bottom);
+        }
         @Override protected void onDraw(Canvas canvas) {
             if (!centerLabelInk || length() == 0 || getLayout() == null || getLayout().getLineCount() != 1) {
                 super.onDraw(canvas); return;
@@ -594,6 +611,8 @@ final class NativeUi {
         return view;
     }
 
+    // 依赖 NativeUi、图标与发送按钮语义，仅程序化构造，不支持 XML 布局加载。
+    @android.annotation.SuppressLint("ViewConstructor")
     static final class IconButton extends ImageView {
         private final NativeUi ui;
         private String kind;
@@ -1133,6 +1152,8 @@ final class NativeUi {
             return NativePaletteColor.contrastRatio(hint, background) >= target ? NativeSyntaxEngine.color(hint) : snapshot.palette.text;
         }
 
+        // 按住录音的松手只结束录音，不能补发点击而发送消息；voiceBar 的读屏／键盘点击可开始或结束录音。
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
         private void bindVoiceGesture(Runnable start, Runnable finish, Runnable cancel) {
             int slop = ViewConfiguration.get(context).getScaledTouchSlop();
             View.OnTouchListener hold = (view, event) -> {

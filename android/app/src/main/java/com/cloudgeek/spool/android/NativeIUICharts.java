@@ -23,6 +23,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** 图形仅作增强；完整标签、原值和占比始终能用键盘及读屏访问。 */
+// 依赖 NativeUi、图表类型与展示绑定，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeIUICharts extends LinearLayout {
     private final NativeUi ui;
     private final NativeIUIPresentation presentation;
@@ -214,7 +216,7 @@ final class NativeIUICharts extends LinearLayout {
     }
     private void select(int index) {
         if (index < 0 || index >= data.size()) return;
-        Datum point = data.get(index); selected = point.label; reading.setText(point.label + " · " + point.display);
+        Datum point = data.get(index); selected = point.label; reading.setText(NativeLocalPresentation.compose(ui, point.label, " · ", point.display));
         for (int i = 0; i < values.getChildCount(); i++) {
             View button = values.getChildAt(i); button.setSelected(i == index);
             paintSelection(button, presentation.snapshot());
@@ -255,6 +257,9 @@ final class NativeIUICharts extends LinearLayout {
 
     private final class Plot extends View {
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final RectF barBounds = new RectF();
+        final Path bar = new Path();
+        final float[] positiveRadii = new float[8], negativeRadii = new float[8];
         float left, top, bottom, labelBaseline;
         int plotHeight = ui.dp(180);
         Plot() { super(ui.context); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
@@ -302,6 +307,9 @@ final class NativeIUICharts extends LinearLayout {
             float zero = (float) (top + hi / range * (bottom - top));
             paint.setColor(presentation.color("muted", next)); canvas.drawLine(left, zero, right, zero, paint);
             float step = (right - left) / data.size(), previousX = 0, previousY = 0;
+            // 复用圆角数组，每帧仍使用当前屏幕密度，保持原有数据端圆角。
+            float radius = ui.dp(4);
+            for (int corner = 0; corner < 4; corner++) { positiveRadii[corner] = radius; negativeRadii[corner + 4] = radius; }
             for (int i = 0; i < data.size(); i++) {
                 double ratio = scale == 0 ? 0 : data.get(i).value / scale;
                 float x = left + (i + .5f) * step, y = (float) (top + (hi - ratio) / range * (bottom - top));
@@ -314,11 +322,9 @@ final class NativeIUICharts extends LinearLayout {
                     canvas.drawCircle(x, zero, ui.dp(4), paint);
                 } else {
                     float half = Math.min(ui.dp(12), step * .29f);
-                    RectF rect = new RectF(x - half, Math.min(y, zero), x + half, Math.max(y, zero));
-                    Path bar = new Path();
-                    float radius = ui.dp(4);
-                    bar.addRoundRect(rect, ratio > 0 ? new float[] {radius,radius,radius,radius,0,0,0,0}
-                            : new float[] {0,0,0,0,radius,radius,radius,radius}, Path.Direction.CW);
+                    barBounds.set(x - half, Math.min(y, zero), x + half, Math.max(y, zero));
+                    bar.rewind();
+                    bar.addRoundRect(barBounds, ratio > 0 ? positiveRadii : negativeRadii, Path.Direction.CW);
                     canvas.drawPath(bar, paint);
                 }
                 paint.setAlpha(255); paint.setColor(palette.text); paint.setTextAlign(Paint.Align.CENTER);

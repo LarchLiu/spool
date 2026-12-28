@@ -9,6 +9,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** 本地库操作不隐含应用；每个已有记录的操作携带打开时的修订号。 */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeThemeLibrarySection extends LinearLayout implements AutoCloseable {
     final NativeThemeLibrary library;
     final LinearLayout records;

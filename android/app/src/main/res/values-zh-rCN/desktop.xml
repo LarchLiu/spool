@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="desktop_title">远程桌面</string>
-    <string name="desktop_section">远程连接</string>
-    <string name="desktop_connect">连接桌面</string>
     <string name="desktop_disconnect">断开桌面</string>
     <string name="desktop_connecting">正在连接…</string>
     <string name="desktop_ended">桌面连接已断开，关闭窗口后可重新连接。</string>

@@ -125,6 +125,8 @@ public class NativeWikiReaderTest {
         RuntimeEnvironment.setQualifiers("w390dp-h850dp-mdpi");
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false, "en");
+            // 阅读页会克隆并校准正式主题；参考墨色必须来自同一快照，而非 classic 构造色。
+            ui.refreshPresentation(NativeCodePresentation.defaults(ui), ui.locale);
             String filler = "A line of article content.\n\n".repeat(36);
             StringBuilder markdown = new StringBuilder("# Wiki\n\n## First section\n\n" + filler);
             for (int i = 1; i <= 36; i++) markdown.append("## End note ").append(i).append("\n\nShort section.\n\n");

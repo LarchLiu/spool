@@ -53,11 +53,15 @@ final class NativeDesktopDialog extends Dialog {
 
     final NativeDomainPresentation presentation;
 
+    // 所有界面语言均随 APK 打包，Gradle 已关闭语言拆分，无需 Play Core 下载。
+    @android.annotation.SuppressLint("AppBundleLocaleChanges")
     NativeDesktopDialog(NativeUi parent, NativeDesktopConnection.Transport transport, Executor io, Runnable dismissed, String serverName) {
         super(parent.context);
         presentation = new NativeDomainPresentation(parent, getWindow().getDecorView());
         NativeUi ui = presentation.ui; this.ui = ui;
         Configuration config = new Configuration(ui.context.getResources().getConfiguration());
+        // 局部标签读取完整随包语言资源；此延后报告的检查需要在调用行声明例外。
+        //noinspection AppBundleLocaleChanges
         config.setLocale(Locale.forLanguageTag(ui.locale));
         labels = ui.context.createConfigurationContext(config);
         documents = new NativeDesktopDocuments((android.app.Activity) ui.context, this::pickingDocument);

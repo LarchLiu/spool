@@ -15,9 +15,12 @@ import android.widget.OverScroller;
 import java.util.ArrayList;
 
 /** Continuous, width-fitted PDF canvas. Only visible/adjacent pages retain bitmaps. */
+// 依赖 NativeUi 与页面变更回调，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativePdfPages extends View {
     static final int PREFETCH_PAGE_BUDGET = 3;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF pageBounds = new RectF();
     private final GestureDetector gestures;
     private final ScaleGestureDetector pinch;
     private final OverScroller fling;
@@ -179,13 +182,15 @@ final class NativePdfPages extends View {
         for (int i = pageAt(y / zoom); i < sizes.length; i++) {
             float top = tops[i] * zoom - y;
             if (top >= getHeight()) break;
-            RectF bounds = new RectF(left, top, left + width, top + width * sizes[i].height / sizes[i].width);
-            paint.setColor(Color.WHITE); canvas.drawRect(bounds, paint);
+            pageBounds.set(left, top, left + width, top + width * sizes[i].height / sizes[i].width);
+            paint.setColor(Color.WHITE); canvas.drawRect(pageBounds, paint);
             Rendered value = rendered.get(i);
-            if (value != null) canvas.drawBitmap(value.page.bitmap, null, bounds, paint);
+            if (value != null) canvas.drawBitmap(value.page.bitmap, null, pageBounds, paint);
         }
     }
 
+    // 单击由手势检测器调用 performClick，拖动／缩放不追加点击；读屏滚动与工具栏翻页、缩放仍可用。
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
         pinch.onTouchEvent(event); gestures.onTouchEvent(event); return true;

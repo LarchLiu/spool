@@ -8,6 +8,8 @@ import java.util.List;
 import org.json.JSONObject;
 
 /** Same overlap, order, border, and three-person cap as Web AvatarStack. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeAvatarStack extends FrameLayout {
     enum Style { NORMAL, COMPACT, GROUP }
 

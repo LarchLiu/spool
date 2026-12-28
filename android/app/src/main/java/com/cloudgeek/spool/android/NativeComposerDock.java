@@ -6,6 +6,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageView;
 
 /** Absolute composer-relative action: it consumes neither history nor footer layout space. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeComposerDock extends NativeSwipeLayout {
     final NativeSurface latest;
     final ImageView arrow;

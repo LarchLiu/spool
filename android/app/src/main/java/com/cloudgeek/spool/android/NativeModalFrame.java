@@ -13,6 +13,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
 /** Centered CSS dialog border box with independent shadow room and current-window size limits. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeModalFrame extends FrameLayout {
     enum Profile {
         APPEARANCE(430, 38, 40, 1, 1, 18, 20, 100, 0x44000000, 7f / 15),

@@ -5,6 +5,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** 复用正式聊天组件的只读业务预览；每个变体仅拥有自己的内存运行时。 */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeThemeDraftPreview extends LinearLayout implements AutoCloseable {
     final NativeUi ui;
     final NativeAppearanceRuntime runtime;

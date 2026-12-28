@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Native block flow: collapse adjacent CSS margins and round cumulative positions once. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 class NativeMarkdownFlow extends LinearLayout implements NativeMarkdownFlowBox {
     static final class Item {
         final View view;

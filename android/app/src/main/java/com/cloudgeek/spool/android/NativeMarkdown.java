@@ -699,7 +699,7 @@ final class NativeMarkdown {
                 text.setPadding(ui.dp(12), ui.dp(7), ui.dp(12), ui.dp(8));
                 text.setBackgroundColor(cell.isHeader() ? ui.soft : 0x00000000);
             }
-            text.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
+            NativeUi.simpleBreakStrategy(text);
             text.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
             // These platform setters call setText themselves. Configure the empty view first,
             // so CJK fallback spans and selectable documents are built only once per block.

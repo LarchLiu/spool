@@ -47,6 +47,8 @@ public final class IUINativeHostCheck {
                 + ",\"instanceId\":" + quote(instance) + ",\"handlerId\":" + quote(handler) + ",\"eventSeq\":" + event + ",\"args\":[]}");
     }
     public static void main(String[] args) throws Exception {
+        // 旧测试属性不能再把任意绝对路径当作代码加载；即使指向 JS 文件，固定 JNI 库仍应正常加载。
+        System.setProperty("spool.iui.library", Path.of(args[0]).toAbsolutePath().toString());
         String runtime = Files.readString(Path.of(args[0]));
         String counter = "export default function App(){const [n,setN]=useValue('count',0);return <Stack><Text>{n}</Text><Button onClick={()=>setN(n+1)}>Increment</Button></Stack>}";
         try (NativeIUIEngine engine = new NativeIUIEngine(runtime, output::add)) {

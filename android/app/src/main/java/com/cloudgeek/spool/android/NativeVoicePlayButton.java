@@ -6,6 +6,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 /** Web's 32dp voice control with a filled 15dp glyph and optical play centering. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeVoicePlayButton extends FrameLayout {
     private final NativeUi ui;
     private final ImageView glyph;

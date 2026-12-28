@@ -185,6 +185,8 @@ public class NativePopupTest {
             for (boolean dark : new boolean[] {false, true}) {
                 try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
                     NativeUi ui = new NativeUi(controller.get(), dark);
+                    // 菜单内部使用正式主题快照；保持 Web 半径／边框／阴影契约，但不引用旧 classic 色。
+                    ui.refreshPresentation(NativeCodePresentation.defaults(ui), ui.locale);
                     View anchor = ui.button("Menu", false, () -> {});
                     page(controller.get(), ui, anchor);
                     for (int mode = 0; mode < 5; mode++) {

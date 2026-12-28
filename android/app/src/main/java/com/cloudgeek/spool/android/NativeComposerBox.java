@@ -4,6 +4,8 @@ import android.view.View;
 import android.widget.LinearLayout;
 
 /** CSS border/content flow keeps fractional density until each cumulative edge is laid out. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeComposerBox extends NativeSurface {
     private final float density;
     NativeAttachmentDrop fileDrop;

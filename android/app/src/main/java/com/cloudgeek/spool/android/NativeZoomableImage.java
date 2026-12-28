@@ -10,6 +10,8 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 /** 有界图片视口支持原始尺寸适配、焦点缩放与拖拽，并保留原生动画生命周期。 */
+// 依赖 NativeUi 的原生图片展示，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeZoomableImage extends NativeImageView {
     private final Matrix transform = new Matrix();
     private final NativeImageGesture gesture = new NativeImageGesture();
@@ -123,6 +125,8 @@ final class NativeZoomableImage extends NativeImageView {
         fitImage();
     }
 
+    // 单击由手势检测器调用 performClick，避免拖拽／双击结束误点；平移另有键盘与读屏滚动操作。
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN && getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);

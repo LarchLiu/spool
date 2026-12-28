@@ -235,7 +235,7 @@ try {
         "-Xcheck:jni",
         "-Xss4m",
         `-Djava.io.tmpdir=${buildDir}`,
-        `-Dspool.iui.library=${builtLibrary}`,
+        `-Djava.library.path=${buildDir}`,
         "-cp",
         buildDir,
         "com.cloudgeek.spool.android.IUINativeHostCheck",

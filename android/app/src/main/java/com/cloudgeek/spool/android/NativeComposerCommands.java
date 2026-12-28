@@ -368,7 +368,7 @@ final class NativeComposerCommands {
             dismissed = true; hide(); composer.input.requestFocus(); return;
         }
         if (command.local && clientMenu != null) { clientMenu.select(command); refresh(); composer.input.requestFocus(); return; }
-        composer.input.setText("/" + command.name + " "); composer.input.setSelection(composer.input.length());
+        composer.input.setText(NativeSlashCommand.prefix(command.name)); composer.input.setSelection(composer.input.length());
         if (command.name.equals("wiki")) { dismissed = false; refresh(); composer.input.requestFocus(); return; }
         dismissed = false; hide(); composer.input.requestFocus();
     }

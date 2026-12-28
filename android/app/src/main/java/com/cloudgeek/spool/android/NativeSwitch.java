@@ -5,6 +5,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.widget.Switch;
 
 /** Native switch for a setting whose label is laid out separately on its left. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeSwitch extends Switch {
     NativeSwitch(NativeUi ui, String label) {
         super(ui.context);

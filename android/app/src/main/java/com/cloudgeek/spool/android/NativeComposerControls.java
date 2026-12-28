@@ -4,6 +4,8 @@ import android.view.View;
 import android.view.ViewGroup;
 
 /** The composer's two CSS flex groups, including proportional shrink on narrow windows. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeComposerControls extends ViewGroup {
     private final NativeUi ui;
     private final View add, voice, send;

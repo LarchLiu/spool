@@ -63,6 +63,13 @@ public class NativeTypographyMechanismTest {
         return activity.snapshot().getJSONObject("typography");
     }
 
+    @Test @Config(sdk = {26, 35}) public void simpleBreakStrategyKeepsTheStableLegacyValue() {
+        TextView view = new TextView(RuntimeEnvironment.getApplication());
+        view.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
+        NativeUi.simpleBreakStrategy(view);
+        assertEquals(Layout.BREAK_STRATEGY_SIMPLE, view.getBreakStrategy());
+    }
+
     @Test public void metricRevisionRejectsStaleContentWidthAndVersionButIgnoresColors() {
         NativeTypographyRuntime runtime = new NativeTypographyRuntime();
         Configuration config = new Configuration(RuntimeEnvironment.getApplication().getResources().getConfiguration());

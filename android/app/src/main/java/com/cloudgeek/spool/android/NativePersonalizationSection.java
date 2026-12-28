@@ -14,6 +14,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /** P5 独立分组入口；正式门控关闭时仍可在隔离测试中完整实例化。 */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativePersonalizationSection extends LinearLayout implements AutoCloseable {
     static final class GroupControls {
         final NativeAppearanceSettings.Group model;

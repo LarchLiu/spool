@@ -5,6 +5,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** A turn's error can be dismissed until that turn reports another failure. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeTurnError extends LinearLayout {
     private final NativeDomainPresentation chrome;
     static final class State {

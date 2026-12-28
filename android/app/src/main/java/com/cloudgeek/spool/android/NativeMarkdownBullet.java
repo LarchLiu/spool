@@ -5,6 +5,8 @@ import android.graphics.Paint;
 import android.view.View;
 
 /** Browser list symbols are geometry, not the smaller font-dependent U+2022 glyph. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeMarkdownBullet extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float size, lineHeight;

@@ -238,6 +238,7 @@ public class NativeImagePreviewTest {
     @Test public void draggingAndCancelledOrOutsideEndingImageGesturesNeverDismissTheModal() {
         try (Fixture fixture = new Fixture(640, 360)) {
             NativeZoomableImage image = fixture.dialog.content.image;
+            AtomicInteger clicks = new AtomicInteger(); image.setOnClickListener(view -> clicks.incrementAndGet());
             RectF before = drawnBounds(image);
             fixture.image(MotionEvent.ACTION_DOWN, 100, 150);
             fixture.image(MotionEvent.ACTION_MOVE, 140, 120);
@@ -245,7 +246,9 @@ public class NativeImagePreviewTest {
             RectF moved = drawnBounds(image);
             assertEquals(before.left + 40, moved.left, .001f); assertEquals(before.top - 30, moved.top, .001f);
             assertEquals(before.width(), moved.width(), .001f); assertTrue(fixture.dialog.isShowing());
+            assertEquals("取消拖动不能触发点击", 0, clicks.get());
             fixture.tap(100, 150); assertTrue(fixture.dialog.isShowing());
+            assertEquals("一次单击只分发一次点击", 1, clicks.get());
             fixture.events.time += 500;
             fixture.image(MotionEvent.ACTION_DOWN, 100, 150);
             fixture.image(MotionEvent.ACTION_MOVE, -40, 150);

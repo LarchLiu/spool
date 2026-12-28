@@ -90,6 +90,24 @@ public class NativeMarkwonInteractionTest {
         }
     }
 
+    @Test @Config(sdk = {26, 34, 35}) public void accessibilitySelectionPreparesCopyableMarkdownWithoutClickingLinks() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.source("Before [File](docs/guide.md) after."); f.ready();
+            NativeMarkwonTextView text = (NativeMarkwonTextView) text(f, "Before");
+            // API 26 的 TextView 只对已获得输入焦点的文本复制选区，模拟读屏编辑的实际目标。
+            assertTrue(text.requestFocusFromTouch());
+            android.os.Bundle selection = new android.os.Bundle();
+            selection.putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 7);
+            selection.putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, 11);
+            assertTrue(text.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_SELECTION, selection));
+            assertEquals(7, text.getSelectionStart()); assertEquals(11, text.getSelectionEnd());
+            assertTrue("设置选区不能打开链接", f.opened.isEmpty());
+            assertTrue(text.onTextContextMenuItem(android.R.id.copy));
+            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) f.controller.get().getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+            assertEquals("File", clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+        }
+    }
+
     @Test @Config(sdk = {26, 34, 35}) public void fileLinksStillRespondToTouchAfterRecyclingAndReferenceUpdates() throws Exception {
         try (Fixture f = new Fixture()) {
             String paragraphs = "\n\nText with no link. ".repeat(100);

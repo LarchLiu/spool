@@ -37,6 +37,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** 只绑定已发布的原语与 props；不反射、不解释 HTML，也不打开 guest URL。 */
+// 依赖 NativeUi 与业务事件分发器，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
     interface Events { long dispatch(String handlerId, JSONArray args); }
     static final Set<String> TYPES = new HashSet<>(Arrays.asList("Stack", "Row", "Card", "Text", "Stat", "Badge",
@@ -758,9 +760,10 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             if (signature.toString().equals(optionsSignature)) return;
             optionsSignature = signature.toString();
             String focused = null;
+            // 选择行只安装点击和键盘监听器，没有需要解除的触摸监听器。
             for (Choice choice : optionsViews) {
                 if (choice.hasFocus()) focused = choice.option;
-                choice.setOnClickListener(null); choice.setOnKeyListener(null); choice.setOnTouchListener(null);
+                choice.setOnClickListener(null); choice.setOnKeyListener(null);
             }
             optionsViews.clear();
             ViewGroup group = type.equals("Select") ? menu : choices; group.removeAllViews();
@@ -941,7 +944,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             if (input != null) input.close();
             if (slider != null) slider.setOnSeekBarChangeListener(null);
             if (action != null) { action.setOnClickListener(null); action.setOnKeyListener(null); }
-            for (Choice choice : optionsViews) { choice.setOnClickListener(null); choice.setOnKeyListener(null); choice.setOnTouchListener(null); }
+            for (Choice choice : optionsViews) { choice.setOnClickListener(null); choice.setOnKeyListener(null); }
             super.close();
         }
     }
@@ -950,6 +953,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
     private final class Choice extends TextView {
         final String kind;
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final RectF box = new RectF();
         final android.graphics.drawable.Drawable selectionIcon;
         boolean checked, busy, tabStop = true;
         String option = "", failure = "";
@@ -993,7 +997,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
             boolean toggle = kind.equals("Switch"), radio = kind.equals("RadioGroup");
             float size = ui.dp(toggle ? 19 : 18), stroke = ui.dp(1.5f);
             float width = toggle ? ui.dp(32) : size, radius = radio ? size / 2 : toggle ? ui.dp(10) : ui.dp(4);
-            RectF box = new RectF(left + stroke / 2, centerY - size / 2 + stroke / 2, left + width - stroke / 2, centerY + size / 2 - stroke / 2);
+            box.set(left + stroke / 2, centerY - size / 2 + stroke / 2, left + width - stroke / 2, centerY + size / 2 - stroke / 2);
             paint.setColor(checked ? palette.primary : toggle ? blend(presentation.color("muted", next), palette.surface, .15f) : palette.surface); paint.setStyle(Paint.Style.FILL);
             canvas.drawRoundRect(box, radius, radius, paint);
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(ui.dp(1.5f)); paint.setColor(checked ? palette.primary : presentation.color("muted", next)); canvas.drawRoundRect(box, radius, radius, paint);
@@ -1013,19 +1017,22 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         int gap = ui.dp(4), verticalGap = ui.dp(4); boolean wrap = true; String align = "center";
         final ArrayList<RectF> boxes = new ArrayList<>();
         Flow() { super(ui.context); }
+        // 子项变化时准备几何槽；每次测量重写坐标，避免布局阶段重新分配。
+        @Override public void onViewAdded(View child) { super.onViewAdded(child); boxes.add(new RectF()); }
+        @Override public void onViewRemoved(View child) { super.onViewRemoved(child); boxes.remove(boxes.size() - 1); }
         private int basis(View child) {
             return child instanceof Choice && ((Choice) child).kind.equals("Segmented") ? ui.dp(72) : flexBases.getOrDefault(child, 0);
         }
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int available = Math.max(0, MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight());
-            int x = 0, y = 0, lineHeight = 0; boxes.clear();
+            int x = 0, y = 0, lineHeight = 0;
             for (int i = 0; i < getChildCount(); i++) {
                 View child = getChildAt(i); int basis = basis(child);
                 child.measure(MeasureSpec.makeMeasureSpec(basis == 0 ? available : Math.min(available, basis), basis == 0 ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
                 int width = Math.min(available, child.getMeasuredWidth()), height = child.getMeasuredHeight();
                 if (wrap && x > 0 && x + width > available) { y += lineHeight + verticalGap; x = 0; lineHeight = 0; }
-                boxes.add(new RectF(x, y, x + width, y + height)); x += width + gap; lineHeight = Math.max(lineHeight, height);
+                boxes.get(i).set(x, y, x + width, y + height); x += width + gap; lineHeight = Math.max(lineHeight, height);
             }
             if (!wrap && x - gap > available && !boxes.isEmpty()) {
                 int actualGap = Math.min(gap, available / Math.max(1, getChildCount() - 1));
@@ -1036,7 +1043,7 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                     int width = i == getChildCount() - 1 ? Math.max(0, available - x)
                             : total == 0 ? 0 : (int) (content * boxes.get(i).width() / total);
                     View child = getChildAt(i); child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-                    boxes.set(i, new RectF(x, 0, x + width, child.getMeasuredHeight())); x += width + actualGap;
+                    boxes.get(i).set(x, 0, x + width, child.getMeasuredHeight()); x += width + actualGap;
                     lineHeight = Math.max(lineHeight, child.getMeasuredHeight());
                 }
             }

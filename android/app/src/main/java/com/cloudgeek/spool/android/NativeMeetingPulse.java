@@ -7,6 +7,8 @@ import android.os.SystemClock;
 import android.view.View;
 
 /** Compact, independently reachable indicator placed immediately after the project label. */
+// 依赖 NativeUi 的主题与会议状态绑定，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeMeetingPulse extends View {
     private final NativeUi ui;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -39,7 +41,7 @@ final class NativeMeetingPulse extends View {
         paint.setColor(ink);
         float dot = ui.dp(3);
         if (paused) {
-            for (int i : new int[] {-1, 1}) canvas.drawRoundRect(x + i * dot - 1, y - dot, x + i * dot + 1, y + dot, 1, 1, paint);
+            for (int i = -1; i <= 1; i += 2) canvas.drawRoundRect(x + i * dot - 1, y - dot, x + i * dot + 1, y + dot, 1, 1, paint);
         } else {
             canvas.drawCircle(x, y, dot, paint);
             if (!reduceMotion && ValueAnimator.areAnimatorsEnabled() && isShown() && getWindowVisibility() == VISIBLE) {

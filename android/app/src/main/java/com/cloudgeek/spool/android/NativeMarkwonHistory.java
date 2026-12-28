@@ -43,6 +43,8 @@ import org.commonmark.node.IndentedCodeBlock;
 import org.json.JSONObject;
 
 /** Chat history with the official Markwon block adapter inside one native RecyclerView. */
+// 仅由聊天流程程序化创建，必须传入 NativeUi、历史状态与打开链接回调，不供 XML 膨胀。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeMarkwonHistory extends RecyclerView {
     private final NativeUi ui;
     private final NativeChatPresentation presentation;
@@ -466,11 +468,13 @@ final class NativeMarkwonHistory extends RecyclerView {
         text.setTextLocale(java.util.Locale.forLanguageTag(ui.locale));
         text.setTypeface(NativeTypefaces.weight(400));
         text.setLineSpacing(text.getTextSize() * .6f, 1);
-        text.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
+        NativeUi.simpleBreakStrategy(text);
         text.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
     }
 
     /** Its document origin stays local when RecyclerView offsets the item during scrolling. */
+    // 仅由历史适配器程序化创建，需 NativeUi 的窗口上下文，不供 XML 膨胀。
+    @android.annotation.SuppressLint("ViewConstructor")
     static final class ChromeRow extends LinearLayout {
         ChromeRow(NativeUi ui) { super(ui.context); setOrientation(VERTICAL); }
     }

@@ -9,13 +9,11 @@
     <string name="push_approvals">承認待ち</string>
     <string name="push_messages">チャットメッセージ</string>
     <string name="push_enable">通知を有効にする</string>
-    <string name="push_system">通知チャンネルとサウンド</string>
     <string name="push_denied">通知を受け取るには Android の設定で通知を許可してください。</string>
     <string name="push_pending">サーバーへの接続を待っています。</string>
     <string name="push_syncing">通知を登録しています</string>
     <string name="push_ready">通知が有効です</string>
     <string name="push_unavailable">通知を利用できません。Relay のプッシュ設定を確認してください。</string>
-    <string name="push_disable">通知を無効にする</string>
     <string name="push_disabled">通知は無効です</string>
     <string name="push_intro">タスクの結果、承認待ち、チャットの通知を、別のサーバーを選択中でも受け取れます。</string>
     <string name="push_scope_short">この端末で通知を受け取る</string>

@@ -6,6 +6,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** 输入框顶部共用的透明描边胶囊：空间足够时同行，否则按实际宽度换行。 */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeComposerChips extends LinearLayout {
     final NativeDomainPresentation presentation;
     private final int gap;
@@ -20,6 +22,8 @@ final class NativeComposerChips extends LinearLayout {
         chrome.paint(this, next -> { verticalGap = owner.spacing(next, 6); requestLayout(); });
     }
 
+    // 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+    @android.annotation.SuppressLint("ViewConstructor")
     static final class Pill extends LinearLayout {
         private TextView label;
         private final NativeDomainPresentation chrome;

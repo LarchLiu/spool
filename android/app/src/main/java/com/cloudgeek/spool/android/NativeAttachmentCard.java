@@ -12,6 +12,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Native AttachmentCards tile; media identity determines image layout even while loading/failing. */
+// 仅由原生附件流程程序化创建，必须传入 NativeUi、媒体身份与预览／移除回调，不供 XML 膨胀。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeAttachmentCard extends FrameLayout {
     private final NativeDomainPresentation chrome;
     ImageView image;
@@ -144,7 +146,7 @@ final class NativeAttachmentCard extends FrameLayout {
                     excerptText.setTypeface(Typeface.MONOSPACE);
                      excerptText.setGravity(Gravity.TOP);
                     excerptText.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8)); NativeDomainPresentation.find(ui).padding(excerptText, 8, 8);
-                    excerptText.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
+                    NativeUi.simpleBreakStrategy(excerptText);
                     placeholder.addView(excerptText, new LayoutParams(-1, -1));
                 }
                 if (!android.text.TextUtils.equals(excerptText.getText(), excerpt)) excerptText.setText(excerpt);

@@ -4,6 +4,8 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 
 /** Shared file-row selection and pointer feedback. */
+// 树行基类依赖 NativeUi，由文件树行通过 super(ui) 初始化，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 class NativeTreeRow extends NativeMiddleTruncate {
     private final NativeUi ui;
     private final float density;

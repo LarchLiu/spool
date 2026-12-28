@@ -9,6 +9,8 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 
 /** Thread disclosure and its independent new-chat action, with touch and pointer controls. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeKanbanThreadRow extends LinearLayout {
     final Button toggle;
     final NativeUi.IconButton create;

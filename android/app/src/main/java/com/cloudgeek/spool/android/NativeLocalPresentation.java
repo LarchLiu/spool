@@ -75,6 +75,8 @@ final class NativeLocalPresentation {
                 Context source = context.get();
                 if (source == null) return null;
                 Configuration config = new Configuration(source.getResources().getConfiguration());
+                // 只读取随包语言资源；Gradle 已关闭语言拆分。此延后报告的检查只识别行级例外。
+                //noinspection AppBundleLocaleChanges
                 config.setLocale(Locale.forLanguageTag(locale));
                 return source.createConfigurationContext(config).getString(resource, arguments);
             }

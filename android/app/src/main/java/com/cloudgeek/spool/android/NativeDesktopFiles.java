@@ -28,6 +28,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Native, view-scoped shared-folder browser. Transfers stream directly through SAF. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeDesktopFiles extends FrameLayout implements AutoCloseable {
     interface Transport {
         JSONObject list(String path) throws Exception;

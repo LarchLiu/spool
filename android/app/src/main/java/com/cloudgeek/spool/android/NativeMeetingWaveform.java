@@ -7,6 +7,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.Arrays;
 
 /** 只读麦克风电平，最新一格显示在右侧。 */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeMeetingWaveform extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float maxBarWidth, minBarHeight;

@@ -25,6 +25,8 @@ import java.util.function.Consumer;
 import org.json.JSONObject;
 
 /** Web mobile ProjectFiles: lazy directory tree, loaded-entry search and inline resizable preview. */
+// 依赖 NativeUi、文件状态与业务读写回调，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeFileBrowser extends LinearLayout {
     interface Completion { void done(JSONObject value, Exception error); }
     interface Read { void read(String relativeAPIPath, Completion completion); }
@@ -130,13 +132,7 @@ final class NativeFileBrowser extends LinearLayout {
                 }
             }
         });
-        list.setOnTouchListener((view, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) uploadLongPressed = false;
-            longPress.onTouchEvent(event);
-            boolean consumed = uploadLongPressed;
-            if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) uploadLongPressed = false;
-            return consumed;
-        });
+        bindUploadGesture(longPress);
         list.setOnKeyListener((view, code, event) -> key(code, event));
         list.setOnFocusChangeListener((view, focused) -> adapter.notifyDataSetChanged());
         treeSection.addView(list, new FrameLayout.LayoutParams(-1, -1));
@@ -181,6 +177,18 @@ final class NativeFileBrowser extends LinearLayout {
             treePane.setPadding(0, 0, 0, 0);
             empty.setText(ui.t("Choose a project to browse its files."));
         }
+    }
+
+    // 仅补充留白处长按，普通点击仍由 ListView 处理；行与空目录另有原生／读屏长按上传操作。
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private void bindUploadGesture(GestureDetector longPress) {
+        list.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) uploadLongPressed = false;
+            longPress.onTouchEvent(event);
+            boolean consumed = uploadLongPressed;
+            if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) uploadLongPressed = false;
+            return consumed;
+        });
     }
 
     void start() {
@@ -484,6 +492,21 @@ final class NativeFileBrowser extends LinearLayout {
             icon = NativeIcons.drawable(ui.context, data.entry.directory ? "tree-chevron" : NativeTreeIcons.file(data.entry.path), selected && data.entry.directory ? ui.text : 0xff84848a, ui.dp(16));
             if (android.os.Build.VERSION.SDK_INT >= 30) setStateDescription(data.entry.directory ? data.expanded ? ui.label("Expanded", "已展开") : ui.label("Collapsed", "已折叠") : selected ? ui.label("Selected", "已选择") : "");
             invalidate();
+        }
+        @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            if (data != null) {
+                info.setLongClickable(true);
+                info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK);
+            }
+        }
+        @Override public boolean performAccessibilityAction(int action, android.os.Bundle arguments) {
+            if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK && data != null) {
+                // 读屏复用真实列表长按处理器，不改变触摸分发或直接执行上传。
+                int position = list.getPositionForView(this);
+                return list.getOnItemLongClickListener().onItemLongClick(list, this, position, position);
+            }
+            return super.performAccessibilityAction(action, arguments);
         }
         @Override protected void drawLeading(Canvas canvas) {
             if (data == null) return;

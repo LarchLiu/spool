@@ -83,7 +83,7 @@ public class NativeProjectUploadTest {
     private static final class Fixture implements AutoCloseable {
         { org.robolectric.RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi"); }
         final ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup().visible();
-        final NativeUi ui = new NativeUi(activity.get(), false, "en");
+        final NativeUi ui;
         final NativeFileModel state = new NativeFileModel("project-one", "chat-one");
         final NativeFileBrowser browser;
         final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
@@ -97,11 +97,13 @@ public class NativeProjectUploadTest {
             state.accept(".", json("{entries:[{name:'src',path:'src',kind:'directory'},{name:'root.txt',path:'root.txt',kind:'file'}]}"));
             state.accept("src", json("{entries:[{name:'nested.txt',path:'src/nested.txt',kind:'file'}]}"));
             state.expanded.add("src"); state.requested.add("."); state.requested.add("src");
-            browser = new NativeFileBrowser(ui, "Project", state, null, (path, done) -> {
+            browser = new NativeFileBrowser(new NativeUi(activity.get(), false, "en"), "Project", state, null, (path, done) -> {
                 reads.add(path);
                 if (path.endsWith("/workspace")) done.done(json("{path:'/repo/work tree',available:true}"), null);
                 else done.done(json("{entries:[]}"), null);
             }, file -> {}, link -> {}, () -> {}, split -> {});
+            // 弹层属于文件浏览器的实际窗口上下文，不属于构造时的父 NativeUi。
+            ui = browser.shellPresentation.ui;
             activity.get().setContentView(browser); layout(browser);
             activity.windowFocusChanged(true);
             upload = new NativeProjectUpload(activity.get(), ui, browser, jobs::add, () -> transport,
@@ -155,6 +157,17 @@ public class NativeProjectUploadTest {
             } finally { image.recycle(); }
             assertTrue(f.state.expanded.contains("src")); assertNull(f.state.target);
             f.chooseMenu(target == 2 ? "." : "src");
+        }
+    }
+
+    @Test public void accessibilityLongClickOpensFolderUploadWithoutActivatingTheRow() {
+        try (Fixture f = new Fixture()) {
+            View row = f.browser.list.getChildAt(0);
+            assertTrue(row.createAccessibilityNodeInfo().isLongClickable());
+            assertTrue(row.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, null));
+            idle(); f.menu();
+            assertTrue("读屏长按不折叠目录或打开预览", f.state.expanded.contains("src"));
+            assertNull(f.state.target); f.chooseMenu("src");
         }
     }
 

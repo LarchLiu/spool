@@ -22,6 +22,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Shared Go preview JSON to native Word blocks and paged Excel cells. */
+// 文档预览需要路径和读取回调，只程序化构造，不供 XML 反射创建。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeOfficePreview extends LinearLayout implements AutoCloseable {
     final LinearLayout toolbar;
     NativeSelect sheets;
@@ -146,6 +148,8 @@ final class NativeOfficePreview extends LinearLayout implements AutoCloseable {
     }
 
     static boolean validColor(String color) { return color.matches("#[0-9a-fA-F]{6}"); }
+    // 文档 JSON 的 left/right 是原文件的物理对齐，不应按界面语言镜像。
+    @android.annotation.SuppressLint("RtlHardcoded")
     private static int gravity(String align) { return Gravity.TOP | (align.equals("center") ? Gravity.CENTER_HORIZONTAL : align.equals("right") ? Gravity.RIGHT : Gravity.LEFT); }
     static void style(TextView text, JSONObject style) {
         if (style == null) return;

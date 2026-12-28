@@ -168,6 +168,8 @@ final class NativeMeetingCapture {
     }
 
     static final ServerConnections<Client> CONNECTIONS = new ServerConnections<>();
+    // 录音与待上传任务属于应用进程；单例只经 get() 传入 Application 上下文，不持有 Activity。
+    @android.annotation.SuppressLint("StaticFieldLeak")
     private static NativeMeetingCapture instance;
     static NativeMeetingCapture get(Context context) {
         if (instance == null) instance = new NativeMeetingCapture(context.getApplicationContext());

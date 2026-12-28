@@ -16,6 +16,8 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /** Browsing a connection tab preserves the active route until Connect is pressed. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeConnectionSettings extends LinearLayout {
     final Map<ConnectionMode, Row> rows = new EnumMap<>(ConnectionMode.class);
     final TextView diagnostics, note;

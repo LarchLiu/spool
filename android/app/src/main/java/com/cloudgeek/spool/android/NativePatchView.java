@@ -19,6 +19,8 @@ import com.cloudgeek.spool.android.NativeDiffLayout.Cell;
 import com.cloudgeek.spool.android.NativeDiffLayout.Row;
 
 /** Unified file diffs with custom viewport drawing and complete selectable raw source. */
+// 差异视图需要完整源文和展开状态，只由 render 工厂构造，不供 XML 反射创建。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativePatchView extends LinearLayout {
     static final class State {
         byte[] sourceHash;
@@ -173,7 +175,7 @@ final class NativePatchView extends LinearLayout {
         Runnable update = () -> {
             // Native <details>: hiding its body does not unmount the selectable source.
             raw.setVisibility(state.rawOpen ? VISIBLE : GONE);
-            toggle.setText((state.rawOpen ? "\u25bc " : "\u25b6 ") + title);
+            toggle.setText(NativeLocalPresentation.compose(ui, state.rawOpen ? "\u25bc " : "\u25b6 ", title));
             if (android.os.Build.VERSION.SDK_INT >= 30) toggle.setStateDescription(ui.label(state.rawOpen ? "Expanded" : "Collapsed", state.rawOpen ? "已展开" : "已折叠"));
         };
         toggle.setOnClickListener(view -> { ui.beforeDisclosure.accept(view); state.rawOpen = !state.rawOpen; update.run(); });

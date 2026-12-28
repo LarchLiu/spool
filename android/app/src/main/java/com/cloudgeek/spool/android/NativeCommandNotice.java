@@ -7,6 +7,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** 高度受限且可选择文本的控制结果区域，独立于历史回合。 */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeCommandNotice extends NativeSurface {
     private final NativeDomainPresentation chrome;
     final TextView text;

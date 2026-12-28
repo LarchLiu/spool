@@ -7,6 +7,8 @@ import android.graphics.Typeface;
 import android.view.Gravity;
 
 /** 原生可选源码保持不换行，只绘制视口内行号，并让行号沟槽随水平滚动保持固定。 */
+// 仅由文件查看器程序化创建，必须传入 NativeUi、源码与定位行，不供 XML 膨胀。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeFileSource extends NativeTextView {
     private final NativeUi ui;
     private final Paint number = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint();
@@ -32,7 +34,7 @@ final class NativeFileSource extends NativeTextView {
         setTypeface(Typeface.MONOSPACE); getPaint().setLinearText(true); getPaint().setSubpixelText(true);
         setIncludeFontPadding(false); setGravity(Gravity.TOP | Gravity.START);
         setHorizontallyScrolling(true); setTextIsSelectable(true);
-        setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
+        NativeUi.simpleBreakStrategy(this);
         number.setTypeface(Typeface.MONOSPACE); number.setLinearText(true); number.setSubpixelText(true);
         number.setTextAlign(Paint.Align.RIGHT);
         NativeCodeTabs.setText(this, contents);

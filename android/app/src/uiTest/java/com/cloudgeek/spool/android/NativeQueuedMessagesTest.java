@@ -446,6 +446,8 @@ public class NativeQueuedMessagesTest {
             RuntimeEnvironment.setQualifiers("w" + width + "dp-h420dp-" + density);
             for (boolean dark : new boolean[] {false, true}) try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
                 NativeUi ui = new NativeUi(controller.get(), dark);
+                // 队列和输入框共享正式主题边框，像素参考不能停留在 classic 构造色。
+                ui.refreshPresentation(NativeCodePresentation.defaults(ui), ui.locale);
                 LinearLayout page = ui.column(); page.setBackgroundColor(ui.surface);
                 page.addView(new View(ui.context), new LinearLayout.LayoutParams(-1, 0, 1));
                 NativeUi.Composer composer = ui.new Composer("Message Codex", () -> {}, () -> {}, () -> {}, () -> {});

@@ -12,6 +12,8 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 /** CSS flex disclosure row: shrink the label, not the icon/caret/stats, without stretching the label. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeDisclosureRow extends FrameLayout {
     private static final java.util.regex.Pattern CHANGE_STATS = java.util.regex.Pattern.compile("(?:^|\\s)(\\+\\d+)\\s+(-\\d+)$");
     final TextView label;

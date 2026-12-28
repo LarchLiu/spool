@@ -58,6 +58,17 @@ public class NativeBehaviorTest {
         assertEquals(expected.getString("effort"), actual.effort);
     }
 
+    @Test public void commandPrefixesRemainProtocolSyntaxAcrossInterfaceLanguages() {
+        for (String locale : new String[] {"en", "zh-CN", "ja"}) {
+            NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, locale);
+            android.widget.EditText input = ui.field("", false);
+            input.setText(NativeSlashCommand.prefix("wiki"));
+            assertEquals("/wiki ", input.getText().toString());
+            NativeSlashCommand.Input command = NativeSlashCommand.parse(input.getText().toString());
+            assertNotNull(command); assertEquals("wiki", command.name); assertEquals("", command.arguments);
+        }
+    }
+
     @Test public void nativeModelDefaultsAndClaudeResetMatchActualWebVectors() throws Exception {
         JSONObject fixtures = fixtures();
         JSONArray models = fixtures.getJSONArray("models");
@@ -342,12 +353,17 @@ public class NativeBehaviorTest {
             assertEquals(0, text.getSpans(0, text.length(), ClickableSpan.class).length);
             assertTrue(text.getSpans(0, text.length(), StyleSpan.class).length >= 2);
             JSONObject turn = new JSONObject("{status:'running',started_at:1000,backend:'codex',model:'gpt-6.1',reasoning_effort:'high'}");
-            assertEquals("Working for 5s · Codex · gpt-6.1 · High", NativeTurn.summary(ui, turn, false, 6000).toString());
-            assertEquals("Worked for 5s · Codex · gpt-6.1 · High", NativeTurn.summary(ui, turn, true, 6000).toString());
+            // 与 Web 一致：阶段性答复不能结束工作文案，只有回合状态决定时态。
+            for (boolean answered : new boolean[] {false, true}) {
+                assertEquals("Working for 5s · Codex · gpt-6.1 · High", NativeTurn.summary(ui, turn, answered, 6000).toString());
+                assertEquals("Working for 1m 1s · Codex · gpt-6.1 · High", NativeTurn.summary(ui, turn, answered, 62000).toString());
+            }
             turn.put("compacting", true);
-            assertEquals("Compacting context… · Codex · gpt-6.1 · High", NativeTurn.summary(ui, turn, false, 6000).toString());
+            for (boolean answered : new boolean[] {false, true})
+                assertEquals("Compacting context… · Codex · gpt-6.1 · High", NativeTurn.summary(ui, turn, answered, 6000).toString());
             turn.put("status", "completed").put("finished_at", 6000);
-            assertEquals("Worked for 5s · Codex · gpt-6.1 · High", NativeTurn.summary(ui, turn, false, 9000).toString());
+            for (boolean answered : new boolean[] {false, true})
+                assertEquals("Worked for 5s · Codex · gpt-6.1 · High", NativeTurn.summary(ui, turn, answered, 9000).toString());
             assertEquals("Completed", NativeTurn.summary(ui, new JSONObject("{status:'completed'}"), false, 6000).toString());
         }
     }

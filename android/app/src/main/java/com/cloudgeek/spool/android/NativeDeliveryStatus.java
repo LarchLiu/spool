@@ -6,6 +6,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Small acknowledgement marker shared by queued rows and steering bubbles. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeDeliveryStatus extends LinearLayout {
     NativeDeliveryStatus(NativeUi parent, String status, Runnable edit) {
         super(parent.context);

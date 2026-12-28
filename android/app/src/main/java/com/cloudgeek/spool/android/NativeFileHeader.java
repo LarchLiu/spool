@@ -7,6 +7,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** FileSidebarHeader's native title/search/actions, with one CSS flex remainder. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeFileHeader extends LinearLayout {
     final LinearLayout title;
     final NativeSearchField searchField;
@@ -57,10 +59,10 @@ final class NativeFileHeader extends LinearLayout {
         LayoutParams infoParams = new LayoutParams(ui.dp(22), ui.dp(24)); infoParams.setMarginStart(ui.dp(8)); title.addView(info, infoParams);
         LayoutParams titleParams = new LayoutParams(0, -2, 1); titleParams.setMarginEnd(ui.dp(8)); addView(title, titleParams);
         searchField = new NativeSearchField(ui, ui.t("Search files"), ui.t("Clear file search")); search = searchField.input;
-        presentation.text(search, "text.input");
+        presentation.text(search, "text.ui");
         LayoutParams searchParams = new LayoutParams(0, ui.dp(32)); searchParams.setMarginEnd(ui.dp(8)); addView(searchField, searchParams);
         presentation.paint(searchField, next -> {
-            NativeTypography.TextStyle style = NativeTypography.resolve("text.input", next.textSize, true, null);
+            NativeTypography.TextStyle style = NativeTypography.resolve("text.ui", next.textSize, true, null);
             float size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp, getResources().getDisplayMetrics());
             int height = Math.max(ui.dp(32), (int) Math.ceil(size * style.lineHeight) + ui.dp(2));
             if (searchParams.height != height) { searchParams.height = height; searchField.setLayoutParams(searchParams); }

@@ -5,6 +5,8 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 /** CSS two-row theme tile; auto grid tracks share surplus height when a sibling label wraps. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeThemeOption extends ViewGroup {
     private final NativeUi ui;
     private final ImageView icon, check;

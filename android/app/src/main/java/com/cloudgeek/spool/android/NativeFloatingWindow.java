@@ -8,6 +8,8 @@ import android.widget.LinearLayout;
 import java.util.function.Consumer;
 
 /** Nonmodal native floating-window shell using Web's viewport fit/move/eight-edge resize rules. */
+// 浮窗基类依赖 NativeUi、窗口边界与变更回调，由业务子类初始化，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 class NativeFloatingWindow extends FrameLayout {
     static final class Bounds {
         final double x, y, width, height;

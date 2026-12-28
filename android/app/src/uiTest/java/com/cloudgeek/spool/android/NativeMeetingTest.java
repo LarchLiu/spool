@@ -638,6 +638,8 @@ public class NativeMeetingTest {
         ReflectionHelpers.setField(capture, "active", take);
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false, "en");
+            // 会议窗口使用经过对比度校准的默认快照，不能以父级原始 WebPalette 为像素期望。
+            int primary = NativeCodePresentation.defaults(ui).palette.primary;
             take.mode = NativeMeetingCapture.Mode.RECORDING;
             short[] pcm = new short[NativeMeetingSpool.RATE];
             NativeMeetingWindow window = meetingWindow(ui, capture, "local-meeting", "local-meeting");
@@ -661,14 +663,14 @@ public class NativeMeetingTest {
                 assertText(root, "Uploaded 00:00  ·  Pending upload 00:01");
                 assertEquals(0f, meter.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), 0f);
                 Bitmap silence = drawMeter(meter);
-                assertEquals(ui.primary, silence.getPixel(316, 15));
+                assertEquals(primary, silence.getPixel(316, 15));
                 assertEquals(0, silence.getPixel(316, 2));
 
                 Arrays.fill(pcm, (short) -1024);
                 take.captured(pcm, 0, pcm.length - 1280);
                 idle(250);
                 assertEquals(.21f, meter.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), 0f);
-                assertEquals(ui.primary, drawMeter(meter).getPixel(316, 13));
+                assertEquals(primary, drawMeter(meter).getPixel(316, 13));
                 capture.control(take.token, MeetingRecorderService.PAUSE);
                 assertText(root, ui.t("meetings.statusPausing"));
                 assertText(root, "00:01");
@@ -686,7 +688,7 @@ public class NativeMeetingTest {
                 assertNotNull(pausedMeter);
                 assertEquals(1f, pausedMeter.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), 0f);
                 Bitmap paused = drawMeter(pausedMeter);
-                assertEquals(ui.primary, paused.getPixel(316, 2));
+                assertEquals(primary, paused.getPixel(316, 2));
                 idle(1250);
                 assertText(pausedRoot, "Paused");
                 assertText(pausedRoot, "00:02");
@@ -1386,7 +1388,7 @@ public class NativeMeetingTest {
                 assertFalse(confirm.isEnabled());
                 NativeSelect count = (NativeSelect) find(picker.body, v -> v instanceof NativeSelect);
                 assertEquals("2", count.value());
-                selectDialogueCount(ui, count, "4");
+                selectDialogueCount(picker, count, "4");
                 View toggle = assertText(picker.body, ui.t("meetings.dialogueSpeakerNames"));
                 toggle.performClick();
                 assertText(picker.body, ui.t("meetings.dialogueSpeakerNameHint"));
@@ -1404,14 +1406,14 @@ public class NativeMeetingTest {
                 toggle.performClick();
                 assertText(picker.error, "Speaker 4 — " + longName);
                 toggle.performClick();
-                selectDialogueCount(ui, count, "3");
+                selectDialogueCount(picker, count, "3");
                 assertTrue(confirm.isEnabled());
-                selectDialogueCount(ui, count, "4");
+                selectDialogueCount(picker, count, "4");
                 assertEquals("𠮷".repeat(81), dialogueNameField(picker, "Speaker 4").getText().toString());
                 assertFalse(confirm.isEnabled());
                 fourth.setText("\u0085" + "𠮷".repeat(80) + " ");
                 assertTrue(confirm.isEnabled());
-                selectDialogueCount(ui, count, "3");
+                selectDialogueCount(picker, count, "3");
                 var clipboard = controller.get().getSystemService(android.content.ClipboardManager.class);
                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Speaker name", "Al\tice"));
                 assertTrue(second.onTextContextMenuItem(android.R.id.pasteAsPlainText));
@@ -1617,12 +1619,16 @@ public class NativeMeetingTest {
         }
     }
 
-    private static void selectDialogueCount(NativeUi ui, NativeSelect count, String value) {
+    private static void selectDialogueCount(NativeDialog dialog, NativeSelect count, String value) {
         count.performClick(); idle(0);
-        assertNotNull(ui.activePopover);
-        View option = find(ui.activePopover.content, v -> value.equals(v.getContentDescription()));
+        // 人数选择菜单属于生成弹窗，不应读取外层会议页面或最初父级的菜单槽位。
+        NativePopover menu = dialog.ui.activePopover;
+        assertNotNull(menu);
+        assertTrue(menu.isShowing());
+        View option = find(menu.content, v -> value.equals(v.getContentDescription()));
         assertNotNull(option);
         assertTrue(option.performClick()); idle(0);
+        assertNull(dialog.ui.activePopover);
         assertEquals(value, count.value());
     }
 

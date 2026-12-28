@@ -7,6 +7,8 @@ import android.view.Gravity;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 /** Panel action with application-painted feedback, without a platform button skin. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 class NativePanelAction extends NativeTextView {
     final NativeUi ui;
     private final Paint background = new Paint(Paint.ANTI_ALIAS_FLAG);

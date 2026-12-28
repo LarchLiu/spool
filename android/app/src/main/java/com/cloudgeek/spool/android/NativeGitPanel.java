@@ -18,6 +18,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Directory-scoped Git operations, custom actions and a resizable unified diff. */
+// Git 面板需要目录状态和读写回调，只程序化构造，不供 XML 反射创建。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeGitPanel extends LinearLayout {
     final NativeTabs tabs;
     final NativeFileSplit split;
@@ -336,7 +338,7 @@ final class NativeGitPanel extends LinearLayout {
         if (item != null) {
             long time = item.optLong("time"); String stamp = time == 0 ? "" : java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.MEDIUM).format(new java.util.Date(time * 1000));
             NativeTextView metadata = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, metadata, "text.meta");
-            metadata.setText(item.optString("author") + (stamp.isEmpty() ? "" : " · " + stamp)); metadata.setPadding(0, ui.dp(6), 0, 0); presentation.padding(metadata, 6, 0); detail.addView(metadata, new LayoutParams(-1, -2));
+            metadata.setText(NativeLocalPresentation.compose(ui, item.optString("author"), stamp.isEmpty() ? "" : " · ", stamp)); metadata.setPadding(0, ui.dp(6), 0, 0); presentation.padding(metadata, 6, 0); detail.addView(metadata, new LayoutParams(-1, -2));
             NativeTextView message = new NativeTextView(ui.context); NativeDomainPresentation.bindText(ui, message, "text.ui");
             message.setText(item.optString("message", item.optString("subject"))); message.setPadding(0, ui.dp(8), 0, 0); presentation.padding(message, 8, 0); detail.addView(message, new LayoutParams(-1, -2));
         }
@@ -663,6 +665,8 @@ final class NativeGitPanel extends LinearLayout {
         }
     }
 
+    // 提交摘要依赖 NativeUi 和后续 Git 绑定，只由面板构造，不供 XML 反射创建。
+    @android.annotation.SuppressLint("ViewConstructor")
     static final class NativeLastCommit extends NativePanelAction {
         final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
         String sha = "";

@@ -357,6 +357,23 @@ public class NativeMermaidTest {
         }
     }
 
+    @Test public void nativeVectorTapClicksOnceAndCancelledDragDoesNotClick() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeMermaidImage image = new NativeMermaidImage(ui, true); image.bind(NativeMermaidCache.decode(VECTOR));
+            controller.get().setContentView(image); image.layout(0, 0, 400, 300);
+            java.util.concurrent.atomic.AtomicInteger clicks = new java.util.concurrent.atomic.AtomicInteger();
+            image.setOnClickListener(view -> clicks.incrementAndGet());
+            touch(image, android.view.MotionEvent.ACTION_DOWN, 150, 150);
+            touch(image, android.view.MotionEvent.ACTION_MOVE, 190, 150);
+            touch(image, android.view.MotionEvent.ACTION_CANCEL, 190, 150);
+            assertEquals(0, clicks.get());
+            touch(image, android.view.MotionEvent.ACTION_DOWN, 150, 150);
+            touch(image, android.view.MotionEvent.ACTION_UP, 150, 150);
+            assertEquals("手势检测器的单击不能被 onTouchEvent 重复分发", 1, clicks.get());
+        }
+    }
+
     @Test public void buttonsAndFitRebaseAnActiveVectorPinch() throws Exception {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false, "en");

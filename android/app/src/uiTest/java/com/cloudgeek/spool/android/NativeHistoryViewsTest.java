@@ -48,6 +48,12 @@ public class NativeHistoryViewsTest {
     private void close(List<String> failures, String label, double expected, double actual) {
         if (Math.abs(expected - actual) > 1) failures.add(label + ": " + actual + " vs " + expected);
     }
+    private int webColor(String color) {
+        assertTrue("浏览器参考必须提供不透明的实际 RGB 墨色", color.startsWith("rgb(") && color.endsWith(")"));
+        String[] channels = color.substring(4, color.length() - 1).split(","); assertEquals(3, channels.length);
+        return android.graphics.Color.rgb(Integer.parseInt(channels[0].trim()),
+                Integer.parseInt(channels[1].trim()), Integer.parseInt(channels[2].trim()));
+    }
 
     @Test public void originalWebHistoryNoticesMatchAllLocalesThemesWidthsAndDensities() throws Exception {
         JSONArray cases = reference(), records = new JSONArray(); List<String> failures = new ArrayList<>(); assertEquals(150, cases.length());
@@ -57,7 +63,10 @@ public class NativeHistoryViewsTest {
             boolean dark = item.getString("theme").equals("dark");
             RuntimeEnvironment.setQualifiers("w" + width + "dp-h800dp-" + (density == 1 ? "mdpi" : density == 3 ? "xxhdpi" : "420dpi"));
             try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
-                NativeUi ui = new NativeUi(controller.get(), dark, locale); ui.cjkFonts = NativeCjkFallbackTest.runtimeFonts();
+                NativeUi ui = new NativeUi(controller.get(), dark, locale);
+                // 历史提示按当前正式主题渲染；Web 参考保留精确布局，不能引用旧 classic 中性墨色。
+                ui.refreshPresentation(NativeCodePresentation.defaults(ui), ui.locale);
+                ui.cjkFonts = NativeCjkFallbackTest.runtimeFonts();
                 NativeHistoryNotice notice = new NativeHistoryNotice(ui, id.startsWith("unavailable"), id.contains("loading") || id.contains("retry"), id.contains("retry"), () -> {});
                 FrameLayout root = new FrameLayout(controller.get()); root.setBackgroundColor(ui.surface);
                 FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(ui.dp(width - 36), -2); params.leftMargin = ui.dp(18); params.topMargin = ui.dp(25); root.addView(notice, params);
@@ -73,7 +82,10 @@ public class NativeHistoryViewsTest {
                     close(failures, id + "/" + locale + "/" + density + " height", web.getDouble("height") * density, nativeText.getHeight());
                     assertEquals(web.getString("text"), nativeText.getText().toString()); assertEquals((float) web.getDouble("fontSize") * density, nativeText.getTextSize(), .001f);
                     assertEquals(ui.muted, nativeText.getCurrentTextColor());
+                    assertEquals(webColor(web.getString("color")), nativeText.getCurrentTextColor());
                     assertEquals(Math.round(web.getDouble("paddingLeft") * density), nativeText.getPaddingLeft());
+                    if (web.getString("tag").equals("BUTTON"))
+                        assertEquals("水平留白总量只取整一次", ui.dp(24), nativeText.getPaddingLeft() + nativeText.getPaddingRight());
                     assertEquals(Math.round(web.getDouble("paddingTop") * density), nativeText.getPaddingTop());
                     actual.put(box);
                 }

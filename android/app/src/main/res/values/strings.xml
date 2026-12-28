@@ -9,13 +9,11 @@
     <string name="push_approvals">Approval required</string>
     <string name="push_messages">Chat messages</string>
     <string name="push_enable">Enable notifications</string>
-    <string name="push_system">Notification channels and sounds</string>
     <string name="push_denied">Allow notifications in Android settings to receive alerts.</string>
     <string name="push_pending">Waiting for a server connection.</string>
     <string name="push_syncing">Setting up notifications</string>
     <string name="push_ready">Notifications enabled</string>
     <string name="push_unavailable">Notifications unavailable. Check that Relay push is enabled.</string>
-    <string name="push_disable">Disable notifications</string>
     <string name="push_disabled">Notifications disabled</string>
     <string name="push_intro">Receive task results, approval requests and chat alerts, even when another server is selected.</string>
     <string name="push_scope_short">Receive alerts on this phone</string>

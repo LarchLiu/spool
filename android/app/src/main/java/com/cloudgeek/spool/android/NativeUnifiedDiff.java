@@ -11,6 +11,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** One custom-painted unified column; only the rows in the viewport are drawn. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeUnifiedDiff extends View implements NativeDocumentAnchor.Lines {
     static final class Row {
         final String text; final char kind; final int old, next;

@@ -19,6 +19,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Native DirectMessagePanel: nonmodal Web floating shell, people rail, log and autosizing composer. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativePeoplePanel extends NativeFloatingWindow {
     final NativePeopleConversations conversations;
     final LinearLayout body, main, toolbar, log, notices, composer;

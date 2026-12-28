@@ -52,6 +52,7 @@ public final class AdbShareService extends Service {
     private final Runnable notificationCheck = this::checkNotification;
     private final BroadcastReceiver notificationChanges = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
+            if (Build.VERSION.SDK_INT < 28) return;
             if (NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED.equals(intent.getAction())) {
                 String channel = intent.getStringExtra(NotificationManager.EXTRA_NOTIFICATION_CHANNEL_ID);
                 if (!CHANNEL.equals(channel)) return;
@@ -203,10 +204,13 @@ public final class AdbShareService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         clearOrphanedNotifications(this);
-        IntentFilter filter = new IntentFilter(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED);
-        filter.addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED);
-        // The system sends these to the affected app; don't accept other apps' broadcasts.
-        ContextCompat.registerReceiver(this, notificationChanges, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        if (Build.VERSION.SDK_INT >= 28) {
+            IntentFilter filter = new IntentFilter(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED);
+            filter.addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED);
+            // The system sends these to the affected app; don't accept other apps' broadcasts.
+            ContextCompat.registerReceiver(this, notificationChanges, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        }
+        // Android 8 没有渠道阻止广播，仍由 checkNotification 定时检查通知可用性。
     }
 
     private void checkNotification() {
@@ -283,7 +287,7 @@ public final class AdbShareService extends Service {
     }
 
     @Override public void onDestroy() {
-        unregisterReceiver(notificationChanges);
+        if (Build.VERSION.SDK_INT >= 28) unregisterReceiver(notificationChanges);
         main.removeCallbacks(notificationCheck);
         if (running == this) endAll(false);
         super.onDestroy();

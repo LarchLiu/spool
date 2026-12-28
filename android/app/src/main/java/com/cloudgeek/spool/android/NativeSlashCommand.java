@@ -53,6 +53,9 @@ final class NativeSlashCommand {
         return commands;
     }
 
+    /** 命令前缀属于协议语法，不随界面语言翻译。 */
+    static String prefix(String name) { return "/" + name + " "; }
+
     static boolean supportedPolicy(String policy) {
         return "none".equals(policy) || "optional_off".equals(policy) || "plan".equals(policy) || "optional_token".equals(policy) || "required_text".equals(policy) || "goal_control".equals(policy) || "goal".equals(policy);
     }

@@ -22,6 +22,8 @@ import java.util.Map;
  * Messages waiting for the running turn, attached to the top of the composer box. A long queue
  * scrolls within the height the Web composer gives it, so it never pushes the composer away.
  */
+// 依赖 NativeUi 与队列业务操作回调，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeQueuedMessages extends ScrollView {
     private final NativeDomainPresentation chrome;
     static final int MAX_HEIGHT_DP = 132, ROW_HEIGHT_DP = 34;
@@ -39,6 +41,7 @@ final class NativeQueuedMessages extends ScrollView {
     private float dragStartY, dragY;
     private Map<String, Float> positions;
     private final Runnable dragScroll = this::scrollDrag;
+    private final android.view.animation.DecelerateInterpolator reorderInterpolator = new android.view.animation.DecelerateInterpolator();
     private NativePopover menu;
     private String shown = "";
 
@@ -210,7 +213,7 @@ final class NativeQueuedMessages extends ScrollView {
             float offset = i > from && i <= to ? -dragRow.getHeight()
                     : i < from && i >= to ? dragRow.getHeight() : 0;
             if (android.animation.ValueAnimator.areAnimatorsEnabled())
-                row.animate().translationY(offset).setDuration(180).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                row.animate().translationY(offset).setDuration(180).setInterpolator(reorderInterpolator).start();
             else { row.animate().cancel(); row.setTranslationY(offset); }
         }
     }
@@ -248,7 +251,7 @@ final class NativeQueuedMessages extends ScrollView {
             Float previous = positions.get(row.getTag());
             row.setTranslationY(previous == null ? 0 : previous - row.getTop());
             if (android.animation.ValueAnimator.areAnimatorsEnabled())
-                row.animate().translationY(0).setDuration(180).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                row.animate().translationY(0).setDuration(180).setInterpolator(reorderInterpolator).start();
             else row.setTranslationY(0);
         }
         positions = null;

@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /** Native TurnResponse follows Web turnPresentation and preserves live activity disclosure state. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeTurn extends LinearLayout {
     NativeActivityList activity;
     private boolean running, answered;

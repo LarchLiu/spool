@@ -2100,7 +2100,7 @@ final class NativeMeetingWindow extends Dialog {
         setTextIfChanged(uploaded, ui.t("meetings.uploaded") + " " + time(synced)
                 + (live != null && duration > synced ? "  ·  " + ui.t("meetings.pending") + " " + time(duration - synced) : ""));
         if (seek != null && !dragging && !seek.isPressed()) seek.setProgress((int) playPosition);
-        if (playbackTime != null) playbackTime.setText(time(playPosition) + " / " + time(playbackDuration()));
+        if (playbackTime != null) playbackTime.setText(NativeLocalPresentation.compose(ui, time(playPosition), " / ", time(playbackDuration())));
         if (playButton != null) {
             String label = playing ? ui.t("meetings.pausePlayback") : ui.t("meetings.play");
             if (!label.contentEquals(playButton.getText())) {

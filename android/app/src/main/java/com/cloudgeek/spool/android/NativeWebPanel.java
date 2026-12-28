@@ -16,6 +16,8 @@ import java.util.Locale;
 import java.util.function.Consumer;
 
 /** Native controls around the system WebView; no authenticated workspace bridge. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeWebPanel extends LinearLayout {
     private static final IDNA WEB_IDNA = IDNA.getUTS46Instance(
             IDNA.NONTRANSITIONAL_TO_ASCII | IDNA.CHECK_BIDI | IDNA.CHECK_CONTEXTJ);

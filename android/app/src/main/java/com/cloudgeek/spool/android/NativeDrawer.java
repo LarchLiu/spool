@@ -12,6 +12,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
 /** Full-screen mobile sidebars slide over the workspace without a dimming layer. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeDrawer extends NativeSwipeLayout {
     final LinearLayout sheet;
     private final boolean right;

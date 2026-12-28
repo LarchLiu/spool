@@ -9,13 +9,11 @@
     <string name="push_approvals">待审批</string>
     <string name="push_messages">聊天消息</string>
     <string name="push_enable">开启通知</string>
-    <string name="push_system">通知频道与声音</string>
     <string name="push_denied">请在 Android 设置中允许通知，以接收提醒。</string>
     <string name="push_pending">等待服务器连接。</string>
     <string name="push_syncing">正在登记通知</string>
     <string name="push_ready">已开启通知</string>
     <string name="push_unavailable">通知暂不可用，请检查 Relay 是否已开启推送。</string>
-    <string name="push_disable">关闭通知</string>
     <string name="push_disabled">通知已关闭</string>
     <string name="push_intro">任务结果、待审批和聊天消息，切换服务器后也能及时收到。</string>
     <string name="push_scope_short">在这台手机上接收提醒</string>

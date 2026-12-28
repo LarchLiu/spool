@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="desktop_title">リモートデスクトップ</string>
-    <string name="desktop_section">リモート接続</string>
-    <string name="desktop_connect">デスクトップに接続</string>
     <string name="desktop_disconnect">切断</string>
     <string name="desktop_connecting">接続中…</string>
     <string name="desktop_ended">接続が切れました。ウィンドウを閉じて再接続してください。</string>

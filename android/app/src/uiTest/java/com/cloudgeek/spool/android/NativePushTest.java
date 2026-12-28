@@ -49,6 +49,32 @@ public class NativePushTest {
         System.arraycopy(iv, 0, all, 0, 12); System.arraycopy(encrypted, 0, all, 12, encrypted.length);
         return Map.of("route", route.getString("route"), "payload", Base64.encodeToString(all, B64));
     }
+    @Test public void namedProjectTokenRevalidationReplacesOnlyTheRotatedRegistration() {
+        var first = new NativePush.FirebaseConfig("1:100:android:abcd1234", "oneKey", "project-one", "100");
+        var second = new NativePush.FirebaseConfig("1:200:android:abcd1234", "twoKey", "project-two", "200");
+        Map<NativePush.FirebaseConfig, String> latest = new java.util.HashMap<>(Map.of(first, "first-token", second, "second-token"));
+        var deletes = new java.util.ArrayList<NativePush.FirebaseConfig>();
+        var tokens = new NativePush.Tokens(new NativePush.TokenProvider() {
+            public com.google.android.gms.tasks.Task<String> get(Context context, NativePush.FirebaseConfig config) {
+                return com.google.android.gms.tasks.Tasks.forResult(latest.get(config));
+            }
+            public com.google.android.gms.tasks.Task<Void> delete(Context context, NativePush.FirebaseConfig config) {
+                deletes.add(config); return com.google.android.gms.tasks.Tasks.forResult(null);
+            }
+        });
+        var oldFirst = tokens.get(context, first).getResult();
+        var other = tokens.get(context, second).getResult();
+        assertSame(oldFirst, tokens.get(context, first).getResult());
+        latest.put(first, "rotated-first-token");
+        var replacement = tokens.get(context, first).getResult();
+        assertEquals("rotated-first-token", replacement.token());
+        assertFalse(tokens.current(oldFirst)); assertTrue(tokens.current(replacement)); assertTrue(tokens.current(other));
+        assertSame(other, tokens.get(context, second).getResult());
+        tokens.renew(context, oldFirst);
+        assertTrue("A stale token response must not delete a replacement or another project's token", deletes.isEmpty());
+        assertTrue(com.google.firebase.FirebaseApp.getApps(context).isEmpty());
+    }
+
     @Test public void persistedDataMessagesReachTheServiceWithNoFirebaseApp() throws Exception {
         assertTrue(com.google.firebase.FirebaseApp.getApps(context).isEmpty());
         JSONObject first = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");

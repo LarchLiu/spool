@@ -5,6 +5,8 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 /** List markers sit outside the li content box, as CSS list-style-position: outside does. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeMarkdownListItem extends ViewGroup implements NativeMarkdownFlowBox {
     private final NativeMarkdownFlow content;
     private float markerWidth;

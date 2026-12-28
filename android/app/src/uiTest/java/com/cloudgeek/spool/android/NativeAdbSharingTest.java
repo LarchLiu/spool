@@ -387,8 +387,9 @@ public class NativeAdbSharingTest {
         }
     }
 
-    @Test public void blockingTheChannelEndsAnAlreadyOnlineShare() {
+    @Test @Config(sdk = {28, 35}) public void blockingTheChannelEndsAnAlreadyOnlineShare() {
         Owner owner = new Owner();
+        Shadows.shadowOf(owner.app).grantPermissions(owner.app.getPackageName() + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION");
         owner.share.phase = AdbShare.Phase.ONLINE;
         NotificationManager manager = owner.app.getSystemService(NotificationManager.class);
         ServiceController<AdbShareService> controller = Robolectric.buildService(AdbShareService.class).create();
@@ -432,7 +433,7 @@ public class NativeAdbSharingTest {
         } finally { AdbShareService.end(home.app, home); AdbShareService.end(office.app, office); controller.destroy(); }
     }
 
-    @Test public void disablingAppNotificationsWithoutABroadcastEndsTheShare() {
+    @Test @Config(sdk = {26, 27, 35}) public void disablingAppNotificationsWithoutABroadcastEndsTheShare() {
         Owner owner = new Owner();
         owner.share.phase = AdbShare.Phase.ONLINE;
         NotificationManager manager = owner.app.getSystemService(NotificationManager.class);

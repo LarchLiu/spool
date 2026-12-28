@@ -11,6 +11,8 @@ import android.widget.HorizontalScrollView;
 import java.util.function.IntPredicate;
 
 /** Horizontal page navigation that leaves scrolling and editing gestures with their children. */
+// 滑动容器依赖 NativeUi，由抽屉和输入区子类初始化，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 class NativeSwipeLayout extends FrameLayout {
     interface SwipeListener {
         default void drag(int direction, float distance) {}

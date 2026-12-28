@@ -10,6 +10,8 @@ import android.view.MotionEvent;
 import android.view.View;
 
 /** Native vector display and modal pan/zoom; scrolling history never runs JavaScript. */
+// 依赖 NativeUi 与内联／展开模式，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeMermaidImage extends View {
     private final NativeUi ui;
     private final boolean expanded;
@@ -108,6 +110,8 @@ final class NativeMermaidImage extends View {
         canvas.drawPicture(image.picture); canvas.restoreToCount(save);
     }
 
+    // 单击由手势检测器调用 performClick，避免松手重复触发；平移另有键盘与读屏滚动操作。
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (!expanded || image == null) return super.onTouchEvent(event);
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN && getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);

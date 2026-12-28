@@ -126,6 +126,74 @@ public class NativeTabsTest {
         } finally { strip.recycle(); }
     }
 
+    @Test public void iconOnlyTabKeepsItsGlyphCenteredAcrossRelayoutAndReplacement() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), false, "en");
+            FrameLayout page = new FrameLayout(activity.get()); activity.get().setContentView(page);
+            NativeTabs tabs = new NativeTabs(ui, "Servers");
+            android.widget.Button tab = tabs.addTab("home", "", () -> tabs.select("home"));
+            page.addView(tabs); tabs.select("home");
+            for (String setter : new String[] {"relative", "absolute", "relative-intrinsic", "absolute-intrinsic"})
+            for (int color : new int[] {android.graphics.Color.RED, android.graphics.Color.GREEN}) {
+                android.graphics.drawable.GradientDrawable glyph = ui.shape(color, 0, 0); glyph.setSize(12, 12); glyph.setBounds(0, 0, 12, 12);
+                switch (setter) {
+                    case "absolute": tab.setCompoundDrawables(null, glyph, null, null); break;
+                    case "relative-intrinsic": tab.setCompoundDrawablesRelativeWithIntrinsicBounds(null, glyph, null, null); break;
+                    case "absolute-intrinsic": tab.setCompoundDrawablesWithIntrinsicBounds(null, glyph, null, null); break;
+                    default: tab.setCompoundDrawablesRelative(null, glyph, null, null);
+                }
+                for (int height : new int[] {40, 80, 40}) {
+                    tab.setMinimumHeight(height); tab.requestLayout(); layout(page, 360);
+                    Bitmap pixels = image(tab);
+                    try {
+                        int top = pixels.getHeight(), bottom = -1;
+                        // 原生主题会给图标着色，尺寸断言必须读取实际显示的语义颜色。
+                        int ink = tab.getCompoundDrawableTintList() == null ? color
+                                : tab.getCompoundDrawableTintList().getColorForState(tab.getDrawableState(), color);
+                        for (int y = 0; y < pixels.getHeight(); y++) for (int x = 0; x < pixels.getWidth(); x++) {
+                            if (pixels.getPixel(x, y) == ink) { top = Math.min(top, y); bottom = Math.max(bottom, y); }
+                        }
+                        if (bottom < top) {
+                            java.nio.file.Path directory = java.nio.file.Path.of(System.getProperty("spool.ui.artifacts")).getParent().resolve("android-lint-warning-cleanup");
+                            Files.createDirectories(directory);
+                            try (java.io.OutputStream output = Files.newOutputStream(directory.resolve("tabs-icon-api" + android.os.Build.VERSION.SDK_INT + ".png"))) {
+                                pixels.compress(Bitmap.CompressFormat.PNG, 100, output);
+                            }
+                            System.out.println("Icon bounds=" + tab.getCompoundDrawablesRelative()[1].getBounds() + "; tint=" + Integer.toHexString(ink)
+                                    + "; padding=" + tab.getPaddingTop() + "; height=" + tab.getHeight());
+                        }
+                        assertEquals("原始图标尺寸不能随重复布局改变", 12, bottom - top + 1);
+                        assertEquals("空标签的图标始终按实际按钮高度居中", tab.getHeight() / 2f, (top + bottom + 1) / 2f, 1f);
+                    } finally { pixels.recycle(); }
+                }
+            }
+        }
+    }
+
+    @Test public void iconOnlyTabPreservesInstalledLevelsAndForwardsLaterLevelChanges() {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), false, "en");
+            NativeTabs tabs = new NativeTabs(ui, "Views");
+            android.widget.Button tab = tabs.addTab("home", "", () -> {});
+            for (int initial : new int[] {1, 0}) {
+                android.graphics.drawable.LevelListDrawable glyph = new android.graphics.drawable.LevelListDrawable();
+                android.graphics.drawable.Drawable zero = ui.shape(android.graphics.Color.RED, 0, 0);
+                android.graphics.drawable.Drawable one = ui.shape(android.graphics.Color.GREEN, 0, 0);
+                glyph.addLevel(0, 0, zero); glyph.addLevel(1, 1, one);
+                glyph.setBounds(0, 0, 12, 12); glyph.setLevel(initial);
+                tab.setCompoundDrawablesRelative(null, glyph, null, null);
+                android.graphics.drawable.Drawable installed = tab.getCompoundDrawablesRelative()[1];
+                assertEquals(initial, installed.getLevel()); assertEquals(initial, glyph.getLevel());
+                assertSame(initial == 0 ? zero : one, glyph.getCurrent());
+                installed.setLevel(1 - initial);
+                assertEquals(1 - initial, glyph.getLevel());
+                assertSame(initial == 0 ? one : zero, glyph.getCurrent());
+            }
+        }
+    }
+
     @Test public void selectionSlidesAndTextColorsTransitionInBothSharedSizes() throws Exception {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         for (boolean dark : new boolean[]{false, true}) for (NativeTabs.Size size : NativeTabs.Size.values())

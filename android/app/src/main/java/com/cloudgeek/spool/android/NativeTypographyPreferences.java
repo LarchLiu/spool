@@ -57,6 +57,8 @@ final class NativeTypographyPreferences {
                 try { return prefs.getString(KEY, null); }
                 catch (ClassCastException corrupt) { return null; }
             }
+            // 字号选择只发布已确认的持久化结果；同步回滚保留最后成功的值。
+            @android.annotation.SuppressLint("ApplySharedPref")
             public boolean save(String value) {
                 Object old = prefs.getAll().get(KEY);
                 try {

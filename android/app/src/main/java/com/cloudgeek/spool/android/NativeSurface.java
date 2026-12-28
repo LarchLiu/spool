@@ -12,6 +12,8 @@ import android.graphics.Rect;
 import android.widget.LinearLayout;
 
 /** Rounded CSS border box with a cached, theme-colored shadow, not platform elevation. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 class NativeSurface extends LinearLayout {
     private float radius;
     private final float stroke, offsetX, offsetY, sigma, density;

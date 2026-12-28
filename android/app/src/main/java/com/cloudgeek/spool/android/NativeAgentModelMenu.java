@@ -17,6 +17,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Reusable native counterpart of Web AgentModelMenu, with independent agent rail and model list scrolling. */
+// 依赖 NativeUi、模型目录和业务选择回调，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeAgentModelMenu extends LinearLayout {
     private final NativeDomainPresentation chrome;
     private final NativeUi ui;
@@ -116,6 +118,8 @@ final class NativeAgentModelMenu extends LinearLayout {
         render();
     }
 
+    // 仅协调独立滚动，不消费点击；ScrollView 保留读屏滚动，目录按钮保留键盘与点击操作。
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     private static ScrollView independentScrollColumn(NativeUi ui) {
         ScrollView scroll = new ScrollView(ui.context) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {

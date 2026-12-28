@@ -13,6 +13,8 @@ import java.util.Arrays;
 import java.util.function.Consumer;
 
 /** Rounded vertical-bar audio waveform supporting both playback seek and live recording levels. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeVoiceWaveformView extends View {
     private final NativeUi ui;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);

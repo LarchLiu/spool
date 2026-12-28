@@ -88,6 +88,54 @@ public class NativeFileSearchTest {
         }
     }
 
+    @Test public void clearControlAndReservedSlotFollowTheLogicalEndEdge() {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        android.content.pm.ApplicationInfo info = RuntimeEnvironment.getApplication().getApplicationInfo();
+        int flags = info.flags;
+        // 为可复用控件建立支持 RTL 的合成宿主，不改变应用的语言支持配置。
+        info.flags |= android.content.pm.ApplicationInfo.FLAG_SUPPORTS_RTL;
+        try {
+            for (int direction : new int[] {View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL}) {
+                try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+                    NativeUi ui = new NativeUi(controller.get(), false, "en");
+                    NativeSearchField field = new NativeSearchField(ui, ui.t("Search files"), ui.t("Clear file search"));
+                    FrameLayout root = new FrameLayout(ui.context); root.setLayoutDirection(direction); field.setLayoutDirection(direction);
+                    root.addView(field, new FrameLayout.LayoutParams(ui.dp(200), ui.dp(32)));
+                    controller.get().setContentView(root); layout(root, ui.dp(360), ui.dp(800));
+                    assertEquals(direction, field.getLayoutDirection());
+                    assertTrue(field.input.requestFocusFromTouch()); field.input.setText("query"); layout(root, ui.dp(360), ui.dp(800));
+                    android.view.ViewGroup body = (android.view.ViewGroup) field.clear.getParent();
+                    if (direction == View.LAYOUT_DIRECTION_RTL) assertEquals(ui.dp(11), field.clear.getLeft());
+                    else assertEquals(body.getWidth() - ui.dp(11), field.clear.getRight());
+                    android.graphics.drawable.Drawable slot = field.input.getCompoundDrawablesRelative()[2];
+                    assertNotNull(slot);
+                    assertSame(slot, field.input.getCompoundDrawables()[direction == View.LAYOUT_DIRECTION_RTL ? 0 : 2]);
+                    assertTrue(field.clear.performClick()); assertEquals("", field.input.getText().toString());
+                    assertTrue(field.input.hasFocus());
+                }
+            }
+        } finally { info.flags = flags; }
+    }
+
+    @Test public void clearControlFollowsFontSizeWithoutReplacingTheDraft() {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeSearchField field = new NativeSearchField(ui, ui.t("Search files"), ui.t("Clear file search"));
+            FrameLayout root = new FrameLayout(ui.context);
+            root.addView(field, new FrameLayout.LayoutParams(200, 32)); controller.get().setContentView(root);
+            field.input.setText("draft"); field.input.setSelection(1, 3);
+            android.text.Editable document = field.input.getText();
+            for (int[] step : new int[][] {{12, 8}, {14, 10}, {18, 12}, {12, 8}}) {
+                field.input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, step[0]); layout(root, 360, 800);
+                assertEquals(step[1], field.clear.getWidth()); assertEquals(step[1], field.clear.getHeight());
+                assertEquals(step[1] + 4, field.input.getCompoundDrawablesRelative()[2].getBounds().width());
+                assertSame(document, field.input.getText()); assertEquals("draft", document.toString());
+                assertEquals(1, field.input.getSelectionStart()); assertEquals(3, field.input.getSelectionEnd());
+            }
+        }
+    }
+
     @Test public void originalCancelImagesKeepTheirDensityAndPressedThemeState() {
         for (String qualifier : new String[] {"mdpi", "420dpi", "xxhdpi"}) for (boolean dark : new boolean[] {false, true}) {
             RuntimeEnvironment.setQualifiers("w360dp-h800dp-" + qualifier);

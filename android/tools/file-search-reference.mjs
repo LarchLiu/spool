@@ -13,8 +13,13 @@ export async function renderFileSearchReferences({browser,url,output,fontCSS,pro
    const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(String(error)));
    await page.goto(`${url}?screen=files-fonts&locale=${locale}&theme=${theme}`);
    await page.waitForFunction(()=>document.querySelector('file-tree-container')?.shadowRoot?.querySelectorAll('[data-type="item"]').length===2);
-   await page.evaluate(({locale,theme})=>{document.documentElement.lang=locale;document.documentElement.dataset.theme=theme;},{locale,theme});
-   await page.addStyleTag({content:fontCSS+`file-tree-container{--trees-font-family-override:AndroidRoboto,${locale==='ja'?'AndroidCjkJP':'AndroidCjkSC'},sans-serif}`});await page.evaluate(()=>document.fonts.ready);
+   // 与正式客户端一致启用外观运行时，不能用旧版静态 CSS 色板冒充当前主题。
+   await page.evaluate(async({locale,theme})=>{
+    document.documentElement.lang=locale;document.documentElement.dataset.theme=theme;
+    const {notifyAppearanceTheme}=await import('/src/appearance.ts');notifyAppearanceTheme(theme);
+   },{locale,theme});
+   await page.waitForFunction(()=>document.documentElement.dataset.appearanceThemeStyle==='spool'&&document.documentElement.dataset.appearancePaletteFallback==='false');
+   await page.addStyleTag({content:fontCSS+`:root{--typography-font-system:AndroidRoboto,${locale==='ja'?'AndroidCjkJP':'AndroidCjkSC'},sans-serif}file-tree-container{--trees-font-family-override:AndroidRoboto,${locale==='ja'?'AndroidCjkJP':'AndroidCjkSC'},sans-serif}`});await page.evaluate(()=>document.fonts.ready);
    const client=await context.newCDPSession(page);await client.send('DOM.enable');let layers=[];
    if(probe) {client.on('LayerTree.layerTreeDidChange',event=>{if(event.layers)layers=event.layers;});await client.send('LayerTree.enable');}
    const records=[];
@@ -27,10 +32,13 @@ export async function renderFileSearchReferences({browser,url,output,fontCSS,pro
      return {panel:rect(document.querySelector('.file-sidebar')),header:rect(document.querySelector('.file-sidebar-header')),
       search:rect(search),input:rect(input),focused:!!input&&document.activeElement===input,value:input?.value??'',hint:input?.placeholder??'',
       style:s?{radius:parseFloat(s.borderRadius),border:parseFloat(s.borderWidth),borderColor:rgba(s.borderColor),fill:rgba(s.backgroundColor),
-       outline:parseFloat(s.outlineWidth),outlineStyle:s.outlineStyle,offset:parseFloat(s.outlineOffset),outlineColor:rgba(s.outlineColor),fontSize:parseFloat(i.fontSize),
+       outline:parseFloat(s.outlineWidth),outlineStyle:s.outlineStyle,offset:parseFloat(s.outlineOffset),outlineColor:rgba(s.outlineColor),fontSize:parseFloat(i.fontSize),fontFamily:i.fontFamily,
        textColor:rgba(i.color),hintColor:rgba(getComputedStyle(input,'::placeholder').color),paddingLeft:parseFloat(i.paddingLeft),paddingRight:parseFloat(i.paddingRight)}:null,
       actions:[...document.querySelectorAll('.file-sidebar-actions button')].map(button=>({box:rect(button),icon:rect(button.querySelector('svg')),label:button.getAttribute('aria-label'),expanded:button.getAttribute('aria-expanded')}))};
     });
+    if(geometry.input&&(!geometry.style.fontFamily.startsWith('AndroidRoboto,')
+      ||!geometry.style.fontFamily.includes(locale==='ja'?'AndroidCjkJP':'AndroidCjkSC')))
+     throw new Error('Search roles must use byte-matched Android fixture fonts: '+geometry.style.fontFamily);
     const ua=[];
     if(geometry.input) {
      const {root}=await client.send('DOM.getDocument',{depth:-1,pierce:true});

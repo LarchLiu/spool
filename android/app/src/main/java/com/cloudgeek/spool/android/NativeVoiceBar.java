@@ -6,6 +6,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Voice-mode hint, live recording, or an unsent clip above the composer controls. */
+// 语音条需要录制/播放回调和当前 NativeUi，只程序化构造，不供 XML 反射创建。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeVoiceBar extends LinearLayout {
     private final NativeDomainPresentation chrome;
     final NativeUi.IconButton cancelButton;
@@ -114,8 +116,8 @@ final class NativeVoiceBar extends LinearLayout {
     }
 
     void updateElapsed(int elapsedMs) {
-        timerView.setText(NativeVoiceRecorder.formatDuration(elapsedMs)
-                + " / " + NativeVoiceRecorder.formatDuration(maxDurationMs));
+        timerView.setText(NativeLocalPresentation.compose(ui, NativeVoiceRecorder.formatDuration(elapsedMs),
+                " / ", NativeVoiceRecorder.formatDuration(maxDurationMs)));
     }
 
     void pushLevel(int level) {

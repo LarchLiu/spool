@@ -719,6 +719,20 @@ public class MainActivityPushTest {
             }
         }
     }
+    @Test @Config(sdk = 26) public void legacyNotificationPermissionActionOpensSettingsWithoutRuntimePermission() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            var shadow = Shadows.shadowOf(h.activity);
+            shadow.clearNextStartedActivities();
+            h.call("requestPushPermission");
+            assertNull(shadow.getLastRequestedPermission());
+            Intent opened = shadow.getNextStartedActivity();
+            assertNotNull(opened);
+            assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, opened.getAction());
+            assertEquals(h.activity.getPackageName(), opened.getStringExtra(android.provider.Settings.EXTRA_APP_PACKAGE));
+            assertFalse(h.<Boolean>get("pushPermissionPending"));
+        }
+    }
+
     @Test @Config(sdk = 35) public void dismissedPermissionPromptDoesNotForceSystemSettings() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             String permission = android.Manifest.permission.POST_NOTIFICATIONS;

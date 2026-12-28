@@ -138,7 +138,10 @@ public class NativeIUIRendererTest {
 
     @Test @Config(sdk = {26, 35}) public void coreControlsUseIuiTypographySpacingAndThemeInks() throws Exception {
         for (boolean dark : new boolean[] {false, true}) {
-            renderer.close(); ui = new NativeUi(activity.get(), dark); renderer = create(ui); activity.get().setContentView(renderer);
+            renderer.close(); ui = new NativeUi(activity.get(), dark);
+            NativeAppearanceSnapshot appearance = NativeCodePresentation.defaults(ui);
+            ui.refreshPresentation(appearance, ui.locale);
+            renderer = create(ui); activity.get().setContentView(renderer);
             render(node("Stack", new JSONObject(), node("Text", new JSONObject(), "Body"),
                     node("Text", new JSONObject().put("variant", "muted"), "Muted"),
                     node("Card", new JSONObject().put("title", "Card title").put("subtitle", "Caption"),
@@ -148,16 +151,25 @@ public class NativeIUIRendererTest {
                     node("Badge", new JSONObject().put("tone", "warning"), "Review"),
                     node("Input", props("saved").put("label", "Name")),
                     node("Slider", props(50).put("label", "Capacity").put("unit", "%"))), 0);
-            // P3 有意用共享角色替代旧 IUI 私有小数字阶。
-            assertEquals(15f, textView(renderer, "Body").getTextSize(), .01f);
-            assertEquals(13f, textView(renderer, "Muted").getTextSize(), .01f);
-            assertEquals(15f, textView(renderer, "Card title").getTextSize(), .01f);
-            assertEquals(13f, textView(renderer, "Caption").getTextSize(), .01f);
-            assertEquals(12f, textView(renderer, "+6%").getTextSize(), .01f);
-            assertEquals(dark ? 0xff86efac : 0xff0f5b28, textView(renderer, "Ready").getCurrentTextColor());
-            assertEquals(dark ? 0xfffde68a : 0xff7c350b, textView(renderer, "Review").getCurrentTextColor());
-            Button apply = (Button) textView(renderer, "Apply"); assertEquals(14, apply.getTextSize(), .01f);
-            assertEquals(dark ? 0xff080808 : 0xffffffff, apply.getCurrentTextColor()); assertTrue(apply.getHeight() >= 34);
+            // 每种控件保留正式共享角色，不另设 IUI 私有数字字阶。
+            assertEquals(NativeTypography.resolve("text.body", appearance.textSize).fontSizeSp, textView(renderer, "Body").getTextSize(), .01f);
+            assertEquals(NativeTypography.resolve("text.secondary", appearance.textSize).fontSizeSp, textView(renderer, "Muted").getTextSize(), .01f);
+            assertEquals(NativeTypography.resolve("text.heading.sm", appearance.textSize).fontSizeSp, textView(renderer, "Card title").getTextSize(), .01f);
+            assertEquals(NativeTypography.resolve("text.secondary", appearance.textSize).fontSizeSp, textView(renderer, "Caption").getTextSize(), .01f);
+            assertEquals(NativeTypography.resolve("text.meta", appearance.textSize).fontSizeSp, textView(renderer, "+6%").getTextSize(), .01f);
+            // 状态墨色沿用 Web 的正式 IUI 派生色，不再固定旧私有 Badge 色值。
+            NativeIUIPalette tones = new NativeIUIPalette(appearance);
+            for (String[] badge : new String[][] {{"Ready", "success"}, {"Review", "warning"}}) {
+                int ink = textView(renderer, badge[0]).getCurrentTextColor();
+                assertEquals(tones.foreground(badge[1]), ink);
+                for (int background : new int[] {appearance.palette.surface, appearance.palette.elevated,
+                        appearance.palette.input, tones.soft(badge[1])})
+                    assertTrue("状态文字在正式主题背景上保持可读", androidx.core.graphics.ColorUtils.calculateContrast(ink, background)
+                            >= NativePaletteRules.minimumTextContrast);
+            }
+            Button apply = (Button) textView(renderer, "Apply");
+            assertEquals(NativeTypography.resolve("text.ui", appearance.textSize).fontSizeSp, apply.getTextSize(), .01f);
+            assertEquals(appearance.palette.onPrimary, apply.getCurrentTextColor()); assertTrue(apply.getHeight() >= 34);
             EditText input = descendant(renderer, EditText.class); assertEquals(16, input.getTextSize(), .01f); assertTrue(input.getHeight() >= 34);
             TextView label = textView(renderer, "Name"); assertEquals(5, input.getTop() - label.getBottom());
             TextView capacity = textView(renderer, "Capacity"), reading = textView(renderer, "50 %");
@@ -196,6 +208,30 @@ public class NativeIUIRendererTest {
         assertTrue(Math.abs(one.getWidth() - three.getWidth()) <= 1); assertEquals(4, two.getLeft() - one.getRight());
         assertEquals(group.getWidth() - group.getPaddingRight(), three.getRight()); fit(renderer);
         one.performClick(); assertTrue(calls.isEmpty()); two.performClick(); assertEquals("two", calls.get(0).getString(0));
+    }
+
+    @Test public void flowGeometryStaysBoundedAfterChildRemovalAdditionAndRepeatedResize() throws Exception {
+        JSONObject row = node("Row", new JSONObject().put("gap", "sm"),
+                node("Text", new JSONObject(), "First"), node("Text", new JSONObject(), "Second"), node("Text", new JSONObject(), "Third"));
+        render(row, 0);
+        row.getJSONArray("children").remove(1); render(row, 0);
+        row.getJSONArray("children").put(node("Text", new JSONObject(), "Added")); render(row, 0);
+        for (boolean wrap : new boolean[] {true, false}) {
+            row.getJSONObject("props").put("wrap", wrap); render(row, 0);
+            for (int width : new int[] {35, 320, 35, 320}) {
+                measure(renderer, width);
+                TextView first = textView(renderer, "First"), third = textView(renderer, "Third"), added = textView(renderer, "Added");
+                ViewGroup flow = (ViewGroup) first.getParent();
+                assertEquals(3, flow.getChildCount());
+                assertTrue(first.getLeft() <= third.getLeft() || first.getTop() < third.getTop());
+                assertTrue(third.getLeft() <= added.getLeft() || third.getTop() < added.getTop());
+                for (View child : new View[] {first, third, added}) {
+                    assertTrue(child.getLeft() >= flow.getPaddingLeft());
+                    assertTrue(child.getRight() <= flow.getWidth() - flow.getPaddingRight());
+                    assertTrue(child.getBottom() <= flow.getHeight() - flow.getPaddingBottom());
+                }
+            }
+        }
     }
 
     @Test @Config(sdk = {26, 35}) public void touchChoicesDoNotMoveKeyboardFocusWhileSelectingOrOpeningMenus() throws Exception {

@@ -45,6 +45,8 @@ final class NativeImagePreview extends Dialog {
         };
     }
 
+    // 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+    @android.annotation.SuppressLint("ViewConstructor")
     static final class Content extends NativeSurface {
         final NativeZoomableImage image;
         final NativeUi.IconButton zoomOut, fit, zoomIn, close, download;

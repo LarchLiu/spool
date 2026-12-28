@@ -23,6 +23,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Reusable inset tabs on one rounded track. Callers own selection and content. */
+// 依赖 NativeUi、标签和尺寸语义，仅程序化构造，不支持 XML 布局加载。
+@android.annotation.SuppressLint("ViewConstructor")
 class NativeTabs extends FrameLayout {
     enum Size { REGULAR, COMPACT }
     final LinearLayout tabs;
@@ -106,6 +108,11 @@ class NativeTabs extends FrameLayout {
             return true;
         });
         buttons.put(key, tab);
+        CenteredIcon centered = new CenteredIcon(tab);
+        ((NativeUi.ActionButton) tab).transformTopIcon(icon -> {
+            if (tab.length() != 0 || icon instanceof CenteredIcon) return icon;
+            centered.bind(icon); return centered;
+        });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, ui.dp(tabHeight()), 1);
         params.setMarginEnd(ui.dp(4));
         if (presentation != null) {
@@ -266,9 +273,14 @@ class NativeTabs extends FrameLayout {
     /** A top icon in an empty tab must follow the real, naturally measured target. */
     private static final class CenteredIcon extends Drawable implements Drawable.Callback {
         private final Button tab;
-        private final Drawable icon;
-        CenteredIcon(Button tab, Drawable icon) {
-            this.tab = tab; this.icon = icon; setBounds(icon.getBounds()); icon.setCallback(this);
+        private Drawable icon;
+        CenteredIcon(Button tab) { this.tab = tab; }
+        void bind(Drawable next) {
+            if (icon != null) icon.setCallback(null);
+            icon = next; setBounds(next.getBounds()); next.setCallback(this);
+            // 新图标保留调用方选择的 level；复用包装器时宿主状态仍须立即继承。
+            setLevel(next.getLevel());
+            next.setState(getState()); next.setVisible(isVisible(), false);
         }
         @Override public void draw(Canvas canvas) {
             int save = canvas.save();
@@ -281,6 +293,7 @@ class NativeTabs extends FrameLayout {
         @Override public void setTintList(android.content.res.ColorStateList colors) { icon.setTintList(colors); }
         @Override public boolean isStateful() { return icon.isStateful(); }
         @Override protected boolean onStateChange(int[] states) { return icon.setState(states); }
+        @Override protected boolean onLevelChange(int level) { return icon.setLevel(level); }
         @Override public int getOpacity() { return icon.getOpacity(); }
         @Override public int getIntrinsicWidth() { return icon.getIntrinsicWidth(); }
         @Override public int getIntrinsicHeight() { return icon.getIntrinsicHeight(); }
@@ -291,11 +304,6 @@ class NativeTabs extends FrameLayout {
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
-        for (Button tab : buttons.values()) {
-            Drawable[] icons = tab.getCompoundDrawablesRelative();
-            if (tab.length() == 0 && icons[1] != null && !(icons[1] instanceof CenteredIcon))
-                tab.setCompoundDrawablesRelative(icons[0], new CenteredIcon(tab, icons[1]), icons[2], icons[3]);
-        }
         if (revealSelection) {
             int previousScroll = scroll.getScrollX();
             revealTab(selection);

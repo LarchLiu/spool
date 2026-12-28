@@ -415,6 +415,26 @@ public class NativeVoiceTest {
         }
     }
 
+    @Test public void accessibilityClicksStartAndFinishVoiceRecordingWithoutSending() {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            AtomicInteger starts = new AtomicInteger(), finishes = new AtomicInteger(), sends = new AtomicInteger();
+            NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {},
+                    sends::incrementAndGet, () -> {}, starts::incrementAndGet, finishes::incrementAndGet, () -> {}, () -> {});
+            controller.get().setContentView(composer);
+            composer.bindVoice(true, true, false, null); composer.bindVoiceHoldAction();
+            assertEquals("android.widget.Button", composer.voiceBar.createAccessibilityNodeInfo().getClassName());
+            assertTrue(composer.voiceBar.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null));
+            assertEquals(1, starts.get()); assertEquals(0, finishes.get());
+            composer.bindVoice(true, true, true, null); composer.bindVoiceHoldAction();
+            assertTrue(composer.voiceBar.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null));
+            assertEquals(1, starts.get()); assertEquals(1, finishes.get()); assertEquals(0, sends.get());
+            NativeVoiceRecorder.RecordedVoice clip = new NativeVoiceRecorder.RecordedVoice(new byte[0], 3000, new int[] {25}, null);
+            composer.bindVoice(true, true, false, clip); composer.bindVoiceHoldAction();
+            assertFalse(composer.voiceBar.isClickable()); assertEquals(0, sends.get());
+        }
+    }
+
     @Test
     public void fullVoiceInputKeepsTheTextHeightAndHandlesHoldWithoutSending() {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {

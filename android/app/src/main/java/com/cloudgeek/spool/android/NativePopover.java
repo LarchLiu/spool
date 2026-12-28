@@ -120,13 +120,7 @@ final class NativePopover {
         window.setBackgroundDrawable(new ColorDrawable(0x00000000));
         window.setOutsideTouchable(true);
         window.setElevation(0);
-        window.setTouchInterceptor((view, event) -> {
-            if (event.getActionMasked() == android.view.MotionEvent.ACTION_OUTSIDE
-                    || event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN && !frame.hitsPanel(event.getX(), event.getY())) {
-                dismiss(); return true;
-            }
-            return false;
-        });
+        bindOutsideDismissal();
         window.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
         window.setOnDismissListener(() -> {
             // Some production popovers (session workspace) reopen the same controls.
@@ -145,6 +139,18 @@ final class NativePopover {
             if (!window.isShowing() || bottom - top == oldBottom - oldTop) return;
             scroll.removeCallbacks(resize);
             scroll.post(resize);
+        });
+    }
+
+    // 仅拦截面板外触摸关闭菜单，不处理菜单项点击；键盘 Esc／系统返回亦可关闭，菜单项保留读屏操作。
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private void bindOutsideDismissal() {
+        window.setTouchInterceptor((view, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_OUTSIDE
+                    || event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN && !frame.hitsPanel(event.getX(), event.getY())) {
+                dismiss(); return true;
+            }
+            return false;
         });
     }
 
@@ -337,6 +343,8 @@ final class NativePopover {
     }
 
     /** Shared permission option row used by both native PermissionPicker and agent configuration popover. */
+    // 依赖 NativeUi、权限状态与业务点击回调，仅程序化构造，不支持 XML 布局加载。
+    @android.annotation.SuppressLint("ViewConstructor")
     static final class PermissionOption extends android.widget.FrameLayout implements NativeMarkdownFlowBox {
         private final NativeUi ui;
         final TextView title, detail;
@@ -478,6 +486,8 @@ final class NativePopover {
         });
     }
 
+    // windowX 来自屏幕物理左坐标，改用 START 会在 RTL 下改变定位原点。
+    @android.annotation.SuppressLint("RtlHardcoded")
     private void place(View anchor, Rect viewport, int x, int y, int width, int height) {
         if (viewport.isEmpty() || width <= 0 || height <= 0) { dismiss(); return; }
         Rect bounds = frame.place(viewport, x, y, width, height);

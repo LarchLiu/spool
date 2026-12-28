@@ -9,7 +9,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Collapsed table borders and shared columns, without double-stroking adjacent cells. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeMarkdownTable extends ViewGroup implements NativeMarkdownFlowBox {
+    // 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+    @android.annotation.SuppressLint("ViewConstructor")
     static final class Row extends ViewGroup {
         final List<TextView> cells = new ArrayList<>();
         float y, height;

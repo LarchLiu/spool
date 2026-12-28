@@ -9,6 +9,8 @@ import java.util.function.BiConsumer;
 import java.util.function.IntConsumer;
 
 /** Offers this phone to the selected server's adb. Shown only to users the server allows. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeAdbSettings extends LinearLayout {
     final TextView status, detail, usage;
     final EditText port, pairingCode, pairingPort;

@@ -49,6 +49,8 @@ final class NativeThemeLibrary {
             SharedPreferences prefs = context.getApplicationContext().getSharedPreferences(NAMESPACE, Context.MODE_PRIVATE);
             shared = new NativeThemeLibrary(new Storage() {
                 public String read() { return prefs.getString("library", null); }
+                // 库操作依赖同步落盘结果；失败回滚必须先恢复原文，再保留失败草稿。
+                @android.annotation.SuppressLint("ApplySharedPref")
                 public boolean save(String value) {
                     String before = prefs.getString("library", null);
                     try { if (prefs.edit().putString("library", value).commit()) return true; }

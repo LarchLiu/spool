@@ -100,6 +100,32 @@ public class NativeDomainPresentationTest {
                 .put("items", new JSONArray().put(new JSONObject().put("id", "thread").put("number", 12).put("title", "Review 界面 output")
                         .put("status", "draft").put("priority", "P1").put("assignee", "owner").put("labels", new JSONArray().put("delivery"))));
     }
+    @Test public void platformAlertTitleMessageAndButtonsUpdateInPlaceWithoutReplayingActions() throws Exception {
+        try (var controller = scene()) {
+            var activity = controller.get(); List<String> actions = new ArrayList<>();
+            android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(activity)
+                    .setTitle("Confirmation 日本語").setMessage("Review this draft")
+                    .setPositiveButton("Apply", (ignored, which) -> actions.add("apply"))
+                    .setNegativeButton("Cancel", (ignored, which) -> actions.add("cancel")).create();
+            dialog.show(); NativeDomainPresentation owner = NativeDomainPresentation.alert(ui(activity), dialog);
+            try {
+                frames(dialog, 420); View root = dialog.getWindow().getDecorView();
+                TextView title = text(root, "Confirmation 日本語"), message = dialog.findViewById(android.R.id.message);
+                var apply = dialog.getButton(Dialog.BUTTON_POSITIVE);
+                for (String mode : NativeTypography.modes()) {
+                    activity.selectTypography(mode); frames(dialog, 420);
+                    role(title, "text.heading.md", mode); role(message, "text.secondary", mode); role(apply, "text.ui", mode);
+                    assertSame(title, text(root, "Confirmation 日本語"));
+                    assertSame(message, dialog.findViewById(android.R.id.message));
+                    assertSame(apply, dialog.getButton(Dialog.BUTTON_POSITIVE));
+                    assertTrue(dialog.isShowing()); assertTrue(actions.isEmpty());
+                }
+                apply.performClick(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertEquals(List.of("apply"), actions);
+            } finally { owner.close(); dialog.dismiss(); }
+        }
+    }
+
     @Test public void boardCardsPagerAndTableUpdateInPlaceWithoutReadsOrSelectionChanges() throws Exception {
         try (var controller = scene()) {
             var activity = controller.get(); List<String> reads = new ArrayList<>(); JSONObject data = board();
@@ -161,9 +187,10 @@ public class NativeDomainPresentationTest {
             window.show();
             try {
                 frames(window, 600); var content = window.content; var modal = window.modal; NativeSelect select = content.appearance.language;
+                assertNotNull(content.personalization);
                 select.performClick(); Shadows.shadowOf(Looper.getMainLooper()).idle(); NativePopover menu = window.presentationUi().activePopover; assertNotNull(menu);
                 for (String mode : NativeTypography.modes()) {
-                    activity.selectTypography(mode); frames(window, 600); role(content.title, "text.heading.md", mode); role(content.version, "text.meta", mode);
+                    activity.selectTypography(mode); frames(window, 600); role(content.title, "text.heading.md", mode);
                     role(text(content.appearance, "Theme"), "text.label", mode); role(first(select, TextView.class), "text.ui", mode);
                     role(text(menu.content, "日本語"), "text.ui", mode); assertSame(modal, window.modal); assertSame(content, window.content);
                     assertSame(menu, window.presentationUi().activePopover); assertTrue(content.appearance.themes.getChildAt(2).isSelected()); assertTrue(writes.isEmpty());
@@ -172,6 +199,16 @@ public class NativeDomainPresentationTest {
                     activity.updateAppearance("layout", new JSONObject().put("density", density)); frames(window, 600);
                     assertEquals(Math.round(25 * NativeTypography.densitySpacing(density)), content.getPaddingTop());
                     assertEquals(25, content.getPaddingLeft()); assertSame(menu, window.presentationUi().activePopover);
+                }
+                // P5 设置将版本行推到屏外；关闭菜单后真实滚动到页尾，验证延迟字阶消费。
+                menu.dismiss();
+                var viewport = (android.widget.ScrollView) content.getParent();
+                TextView version = content.version;
+                for (String mode : NativeTypography.modes()) {
+                    activity.selectTypography(mode); viewport.scrollTo(0, content.getHeight()); frames(window, 600);
+                    assertTrue("Version must enter the visible settings viewport", version.getGlobalVisibleRect(new android.graphics.Rect()));
+                    role(version, "text.meta", mode); assertSame(version, content.version);
+                    assertSame(modal, window.modal); assertSame(content, window.content); assertTrue(writes.isEmpty());
                 }
             } finally { window.dismiss(); }
         }

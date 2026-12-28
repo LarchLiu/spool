@@ -41,6 +41,8 @@ public final class NativeMarkwonTextView extends TextView {
                 MeasureSpec.makeMeasureSpec(getHeight(), MeasureSpec.EXACTLY));
     }
 
+    // 仅准备可选择文本，点击仍由 TextView 处理；键盘、长按及读屏设置选区均走相同准备路径。
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) prepareSelection();
         return super.onTouchEvent(event);

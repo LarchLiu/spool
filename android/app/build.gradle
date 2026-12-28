@@ -77,7 +77,12 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    bundle { language { enableSplit = false } }
+    // 应用内切换语言必须保留全部语言资源，不依赖 Play Core 下载。
+    bundle {
+        language {
+            enableSplit false
+        }
+    }
 
     sourceSets.test.java.srcDir 'src/uiTest/java'
     sourceSets.main.jniLibs.srcDir '../../build/android/syntax/jni'

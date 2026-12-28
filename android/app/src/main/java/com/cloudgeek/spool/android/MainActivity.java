@@ -6966,7 +6966,7 @@ public final class MainActivity extends Activity {
         }
         if (slash != null) {
             if (slash.name.equalsIgnoreCase("wiki") && slash.arguments.isEmpty()) {
-                composer.setText("/wiki "); updateComposer(); return;
+                composer.setText(NativeSlashCommand.prefix("wiki")); updateComposer(); return;
             }
             String wikiError = NativeWikiCommands.error(submitted.text);
             if (!wikiError.isEmpty()) { goalError = ui.t(wikiError); updateComposer(); return; }
@@ -7814,7 +7814,7 @@ public final class MainActivity extends Activity {
             goalError = ui.t("No matching agent commands"); updateComposer(); return;
         }
         if (slash != null && slash.name.equalsIgnoreCase("wiki") && slash.arguments.isEmpty()) {
-            composer.setText("/wiki "); updateComposer(); return;
+            composer.setText(NativeSlashCommand.prefix("wiki")); updateComposer(); return;
         }
         String wikiError = NativeWikiCommands.error(submitted.text);
         if (!wikiError.isEmpty()) { goalError = ui.t(wikiError); updateComposer(); return; }
@@ -9463,14 +9463,16 @@ public final class MainActivity extends Activity {
 
     private void requestPushPermission() {
         if (pushPermissionPending) return;
-        String permission = android.Manifest.permission.POST_NOTIFICATIONS;
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            boolean rationale = shouldShowRequestPermissionRationale(permission);
-            if (rationale || !getPreferences(MODE_PRIVATE).getBoolean("push_permission_blocked", false)) {
-                pushPermissionPending = true;
-                pushPermissionHadRationale = rationale;
-                requestPermissions(new String[] {permission}, NativePush.PERMISSION);
-                return;
+        if (Build.VERSION.SDK_INT >= 33) {
+            String permission = android.Manifest.permission.POST_NOTIFICATIONS;
+            if (checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                boolean rationale = shouldShowRequestPermissionRationale(permission);
+                if (rationale || !getPreferences(MODE_PRIVATE).getBoolean("push_permission_blocked", false)) {
+                    pushPermissionPending = true;
+                    pushPermissionHadRationale = rationale;
+                    requestPermissions(new String[] {permission}, NativePush.PERMISSION);
+                    return;
+                }
             }
         }
         openSystemPushSettings("");

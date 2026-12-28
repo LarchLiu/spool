@@ -15,6 +15,8 @@ import java.util.function.Consumer;
 
 /** Long histories retain data/heights, not thousands of offscreen text/layout/syntax trees. */
 final class NativeTranscriptViewport implements ViewTreeObserver.OnPreDrawListener {
+    // 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+    @android.annotation.SuppressLint("ViewConstructor")
     static final class Row extends LinearLayout {
         private NativeKeyedViews children, cached;
         private Consumer<NativeKeyedViews> render;

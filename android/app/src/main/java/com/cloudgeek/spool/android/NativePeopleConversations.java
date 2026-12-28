@@ -17,6 +17,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Web's 72px people/group rail, shared by all native people-chat conversations. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativePeopleConversations extends LinearLayout {
     private final NativeDomainPresentation chrome;
     final LinearLayout heading, items;

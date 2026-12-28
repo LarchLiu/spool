@@ -157,6 +157,33 @@ public class NativePdfPreviewTest {
         }
     }
 
+    @Test public void pdfSingleTapClicksOnceAndAccessibilityScrollDoesNotClick() throws Exception {
+        RuntimeEnvironment.setQualifiers("w390dp-h760dp-mdpi");
+        ArrayDeque<Runnable> worker = new ArrayDeque<>(); Document document = new Document(); NativeFileData bytes = fixture();
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false);
+            NativePdfPreview pdf = new NativePdfPreview(ui, worker::add, path -> bytes, NativeFileData.filePath("project", "chat", "a.pdf", "download"), (cache, data) -> document);
+            controller.get().setContentView(pdf); layout(pdf); drain(worker, pdf);
+            java.util.concurrent.atomic.AtomicInteger clicks = new java.util.concurrent.atomic.AtomicInteger();
+            pdf.page.setOnClickListener(view -> clicks.incrementAndGet());
+            long time = SystemClock.uptimeMillis();
+            for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                MotionEvent event = MotionEvent.obtain(time, time + (action == MotionEvent.ACTION_DOWN ? 0 : 16), action, 180, 300, 0);
+                try { assertTrue(pdf.page.dispatchTouchEvent(event)); } finally { event.recycle(); }
+            }
+            assertEquals(1, clicks.get());
+            android.view.accessibility.AccessibilityNodeInfo info = pdf.page.createAccessibilityNodeInfo();
+            assertTrue(info.getActionList().contains(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD));
+            assertTrue(pdf.page.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
+            drain(worker, pdf); assertTrue(pdf.page.scrollOffset() > 0);
+            assertTrue(pdf.page.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null));
+            drain(worker, pdf); assertEquals(0, pdf.page.scrollOffset(), .001f);
+            drag(pdf.page, 500, 200); drain(worker, pdf);
+            assertEquals("读屏滚动和取消拖动不能追加点击", 1, clicks.get());
+            pdf.close(); drain(worker, pdf);
+        }
+    }
+
     @Test public void longPdfLazilyRendersNearbyPagesAndDropsStaleCompletions() throws Exception {
         RuntimeEnvironment.setQualifiers("w390dp-h760dp-mdpi");
         ArrayDeque<Runnable> worker = new ArrayDeque<>(); NativeFileData bytes = fixture();

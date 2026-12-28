@@ -10,6 +10,8 @@ import android.widget.TextView;
 import java.util.concurrent.Executor;
 
 /** Authenticated PDF loading and off-main-thread page rendering; stale completions never bind. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativePdfPreview extends LinearLayout implements AutoCloseable {
     interface Factory { NativePdfPreview create(NativeUi ui, String relativeAPIPath); }
     interface Open { NativePdfDocument open(java.io.File cache, NativeFileData file) throws Exception; }

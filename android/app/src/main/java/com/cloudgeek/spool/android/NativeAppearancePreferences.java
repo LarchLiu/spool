@@ -94,6 +94,8 @@ final class NativeAppearancePreferences {
                 catch (ClassCastException corrupt) { return "invalid preference type"; }
             }
             @SuppressWarnings("unchecked")
+            // 成功必须确认落盘；失败后的回滚也须同步完成，不能异步发布失败值。
+            @android.annotation.SuppressLint("ApplySharedPref")
             public boolean save(String group, String value) {
                 Map<String, ?> before = prefs.getAll();
                 Object old = before.get(group);

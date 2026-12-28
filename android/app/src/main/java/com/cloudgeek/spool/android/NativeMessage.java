@@ -9,6 +9,8 @@ import android.widget.FrameLayout;
 import java.util.function.Consumer;
 
 /** Reusable UserMessage + MessageFooter; no HTML renderer or platform dialog styling. */
+// 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+@android.annotation.SuppressLint("ViewConstructor")
 final class NativeMessage extends LinearLayout {
     private final boolean mine;
     private final NativeUi ui;
@@ -179,6 +181,8 @@ final class NativeMessage extends LinearLayout {
     }
 
     /** CSS 8lh clips the complete block layout, not eight lines of one TextView. */
+    // 该控件的有效初始化依赖 NativeUi，专供代码构造，不用于 XML 或布局编辑器反射构造。
+    @android.annotation.SuppressLint("ViewConstructor")
     static final class ClipContent extends FrameLayout {
         private final int maximum;
         private final NativeUi ui;
