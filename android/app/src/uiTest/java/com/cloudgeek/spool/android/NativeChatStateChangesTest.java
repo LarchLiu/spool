@@ -143,6 +143,99 @@ public class NativeChatStateChangesTest {
         }
     }
 
+    private static JSONObject acpOverlapSnapshot(JSONArray parts, int updatedAt, String status) throws Exception {
+        return new JSONObject().put("id", "c").put("backend", "acp:antigravity").put("updated_at", updatedAt).put("status", status)
+                .put("history", new JSONObject().put("before", "older-cursor").put("has_more", true))
+                .put("turns", new JSONArray().put(new JSONObject().put("id", "turn-1").put("status", status)
+                        .put("part_start", 0).put("input_end", 0).put("part_end", parts.length())))
+                .put("transcript", new JSONObject().put("source", "acp-spool").put("source_id", "stable-source").put("parts", parts));
+    }
+
+    private static JSONObject confirmedACPPart() throws Exception {
+        return part("assistant", "confirmed answer").put("id", "stable-answer").put("phase", "final_answer").put("text_origin", "model");
+    }
+
+    @Test public void olderACPOverlapPreservesConfirmedBodyAndOriginWhileLiveSnapshotsReplace() throws Exception {
+        for (String status : new String[] {"running", "ready"}) {
+            JSONObject confirmed = confirmedACPPart();
+            JSONObject previous = acpOverlapSnapshot(new JSONArray().put(confirmed), 10, status);
+            for (String text : new String[] {"confirmed answer", "confirmed", null}) {
+                JSONArray incoming = new JSONArray();
+                if (text != null) incoming.put(part("assistant", text).put("id", "stable-answer"));
+                JSONObject page = acpOverlapSnapshot(incoming, 9, status).put("history", new JSONObject().put("has_more", false));
+                JSONObject merged = NativeChatState.prependTracked(previous, page).chat;
+                JSONArray actual = merged.getJSONObject("transcript").getJSONArray("parts");
+                assertEquals(1, actual.length()); assertTrue(NativeChatState.equivalent(confirmed, actual.get(0)));
+                JSONObject turn = merged.getJSONArray("turns").getJSONObject(0);
+                assertEquals(0, turn.getInt("part_start")); assertEquals(0, turn.getInt("input_end")); assertEquals(1, turn.getInt("part_end"));
+                assertTrue(NativeTurnPresentation.turn(actual, turn).allModelAnswer);
+                assertEquals(10, merged.getInt("updated_at"));
+                assertTrue(NativeChatState.equivalent(page.get("history"), merged.get("history")));
+                assertEquals("model", confirmed.getString("text_origin")); assertEquals("confirmed answer", confirmed.getString("text"));
+                JSONObject live = NativeChatState.reconcile(previous, copy(page).put("updated_at", 11));
+                assertTrue("实时权威快照不能恢复旧正文或来源", NativeChatState.equivalent(incoming, live.getJSONObject("transcript").get("parts")));
+            }
+        }
+    }
+
+    @Test public void olderACPOverlapDeduplicatesTurnsAndRebasesInputRanges() throws Exception {
+        JSONObject previous = chat().put("backend", "acp:antigravity");
+        previous.getJSONObject("transcript").put("source", "acp-spool").put("source_id", "stable-source");
+        JSONObject confirmed = previous.getJSONObject("transcript").getJSONArray("parts").getJSONObject(1);
+        confirmed.put("id", "stable-answer").put("text_origin", "model");
+        JSONObject page = copy(previous).put("updated_at", 9);
+        page.getJSONArray("turns").remove(2);
+        page.getJSONArray("turns").getJSONObject(0).put("id", "older");
+        page.getJSONArray("turns").getJSONObject(1).put("id", "t0");
+        JSONArray incoming = page.getJSONObject("transcript").getJSONArray("parts");
+        incoming.remove(5); incoming.remove(4);
+        incoming.put(3, part("assistant", "Answer").put("id", "stable-answer"));
+        NativeChatState.Merge merge = NativeChatState.prependTracked(previous, page);
+        JSONArray turns = merge.chat.getJSONArray("turns"), parts = merge.chat.getJSONObject("transcript").getJSONArray("parts");
+        String[] order = {"older", "t0", "t1", "t2"};
+        assertEquals(order.length, turns.length());
+        for (int i = 0; i < order.length; i++) {
+            JSONObject turn = turns.getJSONObject(i);
+            assertEquals(order[i], turn.getString("id"));
+            assertEquals(i * 2, turn.getInt("part_start")); assertEquals(i * 2 + 1, turn.getInt("input_end")); assertEquals(i * 2 + 2, turn.getInt("part_end"));
+        }
+        assertEquals("Answer 0", parts.getJSONObject(3).getString("text")); assertEquals("model", parts.getJSONObject(3).getString("text_origin"));
+        for (int i = 2; i < 6; i++) assertSame(previous.getJSONObject("transcript").getJSONArray("parts").get(i), parts.get(i + 2));
+        assertTrue(merge.changedTurns.contains("older")); assertFalse(merge.changedTurns.contains("t1")); assertFalse(merge.changedTurns.contains("t2"));
+        assertTrue(merge.reordered);
+    }
+
+    @Test public void olderACPOverlapDoesNotAttributeUnknownOrConflictingBodies() throws Exception {
+        JSONObject previous = acpOverlapSnapshot(new JSONArray().put(confirmedACPPart()), 10, "ready");
+        JSONObject[] incoming = {
+            part("assistant", "confirmed answer plus unknown").put("id", "stable-answer"),
+            part("assistant", "untrusted answer").put("id", "stable-answer"),
+            part("assistant", "changed").put("id", "stable-answer"),
+            part("assistant", "confirmed answer").put("id", "different-answer"),
+            part("assistant", "command").put("id", "stable-answer").put("text_origin", "local_command")
+        };
+        for (JSONObject part : incoming) {
+            JSONObject withTail = acpOverlapSnapshot(new JSONArray().put(confirmedACPPart()).put(confirmedACPPart().put("id", "tail")), 10, "ready");
+            for (JSONObject before : new JSONObject[] {previous, withTail}) {
+                JSONObject merged = NativeChatState.prepend(before, acpOverlapSnapshot(new JSONArray().put(part), 9, "ready"));
+                JSONArray parts = merged.getJSONObject("transcript").getJSONArray("parts");
+                assertEquals(1, parts.length());
+                JSONObject actual = parts.getJSONObject(0);
+                assertEquals(part.getString("text"), actual.getString("text"));
+                assertEquals(part.optString("text_origin"), actual.optString("text_origin"));
+                if (part.getString("text").equals("changed")) assertFalse(actual.has("phase"));
+                assertFalse(NativeTurnPresentation.turn(parts, merged.getJSONArray("turns").getJSONObject(0)).allModelAnswer);
+            }
+        }
+        JSONObject unknown = confirmedACPPart(); unknown.remove("text_origin");
+        JSONObject prefix = confirmedACPPart().put("text", "confirmed");
+        JSONObject merged = NativeChatState.prepend(acpOverlapSnapshot(new JSONArray().put(unknown), 10, "ready"),
+                acpOverlapSnapshot(new JSONArray().put(prefix), 9, "ready"));
+        JSONObject actual = merged.getJSONObject("transcript").getJSONArray("parts").getJSONObject(0);
+        assertEquals(unknown.getString("text"), actual.getString("text"));
+        assertFalse("已确认的短前缀不能为旧未知后缀补来源", actual.has("text_origin"));
+    }
+
     @Test public void canonicalACPSnapshotsReplaceShorterEmptyAndRemovedParts() throws Exception {
         for (String status : new String[] {"running", "ready"}) {
             JSONObject previous = chat().put("backend", "acp:test").put("status", status);

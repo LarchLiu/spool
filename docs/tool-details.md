@@ -128,14 +128,27 @@ benchmark; it does show that Markdown construction alone does not explain the
 observed initial wait. Full hydration still reaches over 3,000 mounted views
 and approximately 846 MB of native allocations, so memory/scroll work remains.
 
-## Remaining Work
+## Append Cache and Remaining Work
 
-An actively appended large file can still invalidate the entire native cache
-generation during parsing; three retries can end in `errHistoryChanged`.
-The original unfrozen profile reproduced this (~33 s). Incremental append
-index/cache reuse is not implemented here and must preserve rewrite/truncate
-invalidation. The profile's frozen-source measurements do not prove this case
-fixed. Server restarts also still require an initial parse.
+Plain JSONL history now resumes its index after verifying the complete cached
+prefix with SHA-256 and checking file identity. Unchanged turns reuse parsed
+parts; appended records can invalidate any earlier turn through the provider's
+parent/prompt chains. A source that grows during reading returns the fixed
+complete-record prefix rather than exhausting three retries. Partial final
+records wait for completion; a complete JSON object at EOF without a newline
+remains readable, but is not a resumable append boundary. Rewrite, truncation,
+replacement and same-size edits still invalidate cached content; late readers
+cannot republish a cleared cache or overwrite a newer generation. The byte
+budget also includes approximate retained index/continuation costs, even for
+index-only reads; one oversized session may remain while others are LRU-evicted.
+
+The original unfrozen profile reproduced the former retry failure (~33 s).
+Deterministic regression tests now cover append reuse and stable-prefix reads,
+not a new device-performance measurement. Prefix verification still reads the
+cached bytes (including on warm plain-file reads), so this avoids old JSON/body
+parsing, not all file I/O. Compressed sources still use generation invalidation,
+and server restarts still require an initial parse. The frozen-source timings
+above must not be treated as measurements of the new verification path.
 
 The compact protocol requires the updated server as well as the updated
 clients. Native/Web raster parity and real-device finger-to-photon/scroll

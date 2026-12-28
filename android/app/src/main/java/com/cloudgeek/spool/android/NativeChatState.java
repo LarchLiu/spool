@@ -542,11 +542,23 @@ final class NativeChatState {
         return result == null ? parts : result;
     }
 
+    private static boolean compatiblePartPrefix(JSONObject before, JSONObject after) {
+        for (String key : new String[] {"role", "kind", "name", "model", "id"})
+            if (!before.optString(key).equals(after.optString(key))) return false;
+        String oldOrigin = before.optString("text_origin"), newOrigin = after.optString("text_origin");
+        return (oldOrigin.isEmpty() || newOrigin.isEmpty() || oldOrigin.equals(newOrigin))
+                && before.optString("text").startsWith(after.optString("text"));
+    }
+
     private static JSONArray mergeParts(JSONArray old, JSONArray next) {
-        JSONArray kept = settled(old);
-        if (kept.length() > settled(next).length()) return old;
+        JSONArray kept = settled(old), incoming = settled(next);
+        if (kept.length() > incoming.length()) {
+            boolean compatible = true;
+            for (int i = 0; i < incoming.length(); i++) compatible &= compatiblePartPrefix(part(kept, i), part(incoming, i));
+            if (compatible) return old;
+        }
         JSONArray parts = slice(next, 0, next.length());
-        for (int i = 0; i < kept.length(); i++) {
+        for (int i = 0; i < Math.min(kept.length(), parts.length()); i++) {
             JSONObject before = part(kept, i), after = part(parts, i);
             if (equivalent(before, after)) {
                 try { parts.put(i, before); } catch (Exception error) { throw new IllegalArgumentException(error); }
@@ -556,13 +568,16 @@ final class NativeChatState {
             for (String key : new String[] {"role", "kind", "name", "model", "id"}) same &= before.optString(key).equals(after.optString(key));
             String oldOrigin = before.optString("text_origin"), newOrigin = after.optString("text_origin");
             if (!same || !oldOrigin.isEmpty() && !newOrigin.isEmpty() && !oldOrigin.equals(newOrigin)) continue;
+            if (!before.optString("text").startsWith(after.optString("text")) && !after.optString("text").startsWith(before.optString("text"))) continue;
             after = shallow(after);
             if (!oldOrigin.isEmpty() && newOrigin.isEmpty() && before.optString("text").startsWith(after.optString("text")))
                 put(after, "text_origin", oldOrigin);
             if (!before.optString("phase").isEmpty() && after.optString("phase").isEmpty()) put(after, "phase", before.opt("phase"));
             if (before.optString("text").length() > after.optString("text").length()) {
                 put(after, "text", before.optString("text")); put(after, "cut", before.opt("cut"));
-                if (!oldOrigin.isEmpty()) put(after, "text_origin", oldOrigin);
+                // 短前缀的来源不能覆盖保留下来的未知后缀。
+                if (oldOrigin.isEmpty()) after.remove("text_origin");
+                else put(after, "text_origin", oldOrigin);
             }
             try { parts.put(i, after); } catch (Exception error) { throw new IllegalArgumentException(error); }
         }
@@ -616,7 +631,8 @@ final class NativeChatState {
         List<String> incomingIDs = new ArrayList<>(); boolean newServerTurn = false;
         JSONObject transcript = next.optJSONObject("transcript");
         boolean nativeSource = transcript != null && transcript.optString("source").endsWith("-native");
-        boolean canonicalACP = transcript != null && transcript.optString("source").equals("acp-spool");
+        // 旧分页可能与已显示的回合重叠，不能按实时权威快照清空正文或来源。
+        boolean canonicalACP = !older && transcript != null && transcript.optString("source").equals("acp-spool");
         for (int i = 0; i < incoming.length(); i++) {
             JSONObject turn = part(incoming, i); String id = turn.optString("id"); incomingIDs.add(id);
             String oldID = entries.containsKey(id) ? id : aliases.get(turn.optString("native_turn_id"));

@@ -6,12 +6,92 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	chatmodel "spool/internal/model"
 )
+
+func TestNativeSessionIndexAppendMatchesFullIndex(t *testing.T) {
+	review, err := os.ReadFile("testdata/codex-review.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name    string
+		backend chatmodel.Backend
+		data    string
+	}{
+		{"codex-review", chatmodel.BackendCodex, string(review)},
+		{"codex-legacy", chatmodel.BackendCodex, `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"preamble"}]}}
+{"type":"session_meta","payload":{"title":"title","cwd":"/workspace"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"question"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"reply"}]}}
+`},
+		{"claude-delayed", chatmodel.BackendClaude, `{"type":"custom-title","customTitle":"renamed"}
+{"type":"user","uuid":"one","promptId":"first","cwd":"/new","message":{"content":"first question"}}
+{"type":"user","uuid":"two","promptId":"second","cwd":"/current","message":{"content":"second question"}}
+{"type":"assistant","uuid":"late","parentUuid":"one","cwd":"/old","message":{"model":"late-model","content":"first reply"}}
+{"type":"assistant","uuid":"now","parentUuid":"two","message":{"content":"second reply"}}
+`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for end := 0; end <= len(test.data); end++ {
+				if end > 0 && test.data[end-1] != '\n' {
+					continue
+				}
+				prefix, err := IndexSessionReader(test.backend, strings.NewReader(test.data[:end]))
+				if err != nil || !prefix.CanAppend(test.backend, int64(end)) {
+					t.Fatalf("prefix %d: %v", end, err)
+				}
+				before, _ := IndexSessionReader(test.backend, strings.NewReader(test.data[:end]))
+				for repeat := range 2 {
+					appended, err := AppendSessionIndex(test.backend, prefix, strings.NewReader(test.data[end:]))
+					full, fullErr := IndexSessionReader(test.backend, strings.NewReader(test.data))
+					if err != nil || fullErr != nil || !reflect.DeepEqual(appended, full) || !reflect.DeepEqual(prefix, before) {
+						t.Fatalf("append at %d (repeat %d) differs or mutates its prefix: %v %v", end, repeat, err, fullErr)
+					}
+				}
+			}
+			index, _ := IndexSessionReader(test.backend, strings.NewReader(""))
+			for _, line := range strings.SplitAfter(test.data, "\n") {
+				index, err = AppendSessionIndex(test.backend, index, strings.NewReader(line))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			full, _ := IndexSessionReader(test.backend, strings.NewReader(test.data))
+			if !reflect.DeepEqual(index, full) {
+				t.Fatal("successive record appends differ from a full index")
+			}
+		})
+	}
+}
+
+func TestNativeSessionIndexAppendRejectsUnterminatedRecords(t *testing.T) {
+	for _, test := range []struct {
+		backend chatmodel.Backend
+		record  string
+	}{
+		{chatmodel.BackendCodex, `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"question"}]}}`},
+		{chatmodel.BackendClaude, `{"type":"user","uuid":"one","message":{"content":"question"}}`},
+	} {
+		for _, end := range []int{len(test.record) / 2, len(test.record)} {
+			prefix, err := IndexSessionReader(test.backend, strings.NewReader(test.record[:end]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if prefix.CanAppend(test.backend, int64(end)) {
+				t.Fatalf("%s advertised an unterminated record as resumable at %d", test.backend, end)
+			}
+			if _, err := AppendSessionIndex(test.backend, prefix, strings.NewReader(test.record[end:]+"\n")); err == nil {
+				t.Fatalf("%s accepted an unterminated prefix at %d", test.backend, end)
+			}
+		}
+	}
+}
 
 func TestCodexInternalReviewUsesRootCompletionAndSettings(t *testing.T) {
 	path := "testdata/codex-review.jsonl"

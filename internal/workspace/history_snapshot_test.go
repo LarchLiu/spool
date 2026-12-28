@@ -165,7 +165,7 @@ func TestHistoryLoadsAllNativeTurnsWithoutSQLiteRows(t *testing.T) {
 	}
 	appendNativeTurns(t, path, 25, 1, 18)
 	updated, _ := store.Get(chat.ID)
-	if len(updated.Turns) != 26 || updated.Turns[0].Prompt != "prompt-000" || updated.Turns[25].Prompt != "prompt-025" || indexes.Load() != 2 || reads.Load() != 51 {
+	if len(updated.Turns) != 26 || updated.Turns[0].Prompt != "prompt-000" || updated.Turns[25].Prompt != "prompt-025" || indexes.Load() != 1 || reads.Load() != 26 {
 		t.Fatal("append did not refresh the complete native history")
 	}
 	assertNoTurnTables(t, store)

@@ -136,7 +136,9 @@ func TestClaudeFinishTurnRechecksPathBeforeBindingActor(t *testing.T) {
 	var want string
 	// Simulate a second reader finding the worktree while the finisher is
 	// indexing the root copy, before its write transaction starts.
-	store.historyCache.index = func(backend chatmodel.Backend, path string, input io.Reader) (agent.NativeSessionIndex, error) {
+	// beginTurnBy 已索引根文件前缀；追加路径仍须保留完整索引时的定位器 CAS
+	// 与 actor 绑定不变量。
+	store.historyCache.appendIndex = func(backend chatmodel.Backend, path string, previous agent.NativeSessionIndex, input io.Reader) (agent.NativeSessionIndex, error) {
 		if path == root && want == "" {
 			want = claudeTranscriptFixture(t, worktree, native, "worktree-turn", "moving prompt", turn.StartedAt)
 			now := time.Now()
@@ -147,7 +149,7 @@ func TestClaudeFinishTurnRechecksPathBeforeBindingActor(t *testing.T) {
 				t.Fatalf("concurrent locator selected %q, %v; want %s", path, err, want)
 			}
 		}
-		return agent.IndexSessionReader(backend, input)
+		return agent.AppendSessionIndex(backend, previous, input)
 	}
 	if err := store.FinishTurn(chat.ID, turn.ID, agent.AgentResult{}, nil, chatmodel.StatusCompleted); err != nil {
 		t.Fatal(err)

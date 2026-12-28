@@ -12,6 +12,7 @@ import {
   reconcileMetadata,
   prependHistory,
 } from "../.test-build/chat-state.js";
+import { turnPresentation } from "../.test-build/turn-presentation.js";
 
 test("all task assignees can control chat, while regular shared chats stay owner-only", () => {
   const task = {
@@ -202,6 +203,96 @@ test("ACP 替换不会丢失已补载的早先分页回合", () => {
   const merged = reconcile(loaded, next);
   assert.deepEqual(merged.turns.map(turn => turn.id), ["older", "turn-1"]);
   assert.deepEqual(merged.transcript.parts.map(part => part.text), ["Hello", "older reply", "Hello", ""]);
+});
+
+function acpOverlapSnapshot(parts, updated_at = 10, status = "ready") {
+  return {
+    ...chat([{ ...running, status, input_end: 0, part_end: parts.length }], updated_at,
+      { source: "acp-spool", source_id: "stable-source", parts }),
+    backend: "acp:antigravity",
+    history: { before: "older-cursor", has_more: true },
+  };
+}
+
+const confirmedACPPart = {
+  ...answerPart, id: "stable-answer", text: "confirmed answer",
+  phase: "final_answer", text_origin: "model",
+};
+
+test("ACP 重叠旧页保留已确认正文和来源，实时快照仍可权威替换", () => {
+  for (const status of ["running", "ready"]) {
+    const previous = acpOverlapSnapshot([confirmedACPPart], 10, status);
+    for (const text of [confirmedACPPart.text, "confirmed", null]) {
+      const parts = text === null ? [] : [{ ...answerPart, id: confirmedACPPart.id, text }];
+      const page = acpOverlapSnapshot(parts, 9, status);
+      page.history = { has_more: false };
+      const merged = prependHistory(previous, page);
+      assert.equal(merged.transcript.parts.length, 1);
+      assert.equal(merged.transcript.parts[0].text, confirmedACPPart.text);
+      assert.equal(merged.transcript.parts[0].text_origin, "model");
+      assert.equal(merged.transcript.parts[0].phase, "final_answer");
+      assert.equal(turnPresentation(merged.transcript.parts, status === "running").allModelAnswer, true);
+      assert.equal(merged.turns[0].part_start, 0);
+      assert.equal(merged.turns[0].input_end, 0);
+      assert.equal(merged.turns[0].part_end, 1);
+      assert.equal(merged.updated_at, 10);
+      assert.deepEqual(merged.history, page.history);
+      assert.deepEqual(previous.transcript.parts, [confirmedACPPart], "归并不能修改原快照");
+      assert.deepEqual(reconcile(previous, { ...page, updated_at: 11 }).transcript.parts, parts,
+        "实时权威快照不能恢复旧正文或来源");
+    }
+  }
+});
+
+test("ACP 重叠旧页按文件顺序去重并重排输入和正文范围", () => {
+  const previous = {
+    ...acpOverlapSnapshot([userPart, confirmedACPPart, userPart, answerPart]),
+    turns: [
+      { ...running, status: "ready" },
+      { ...running, id: "tail", status: "ready", part_start: 2, input_end: 3, part_end: 4 },
+    ],
+  };
+  const page = {
+    ...acpOverlapSnapshot([userPart, answerPart, userPart,
+      { ...answerPart, id: confirmedACPPart.id, text: "confirmed" }], 9),
+    turns: [{ ...running, id: "older", status: "ready" },
+      { ...running, status: "ready", part_start: 2, input_end: 3, part_end: 4 }],
+  };
+  const actual = prependHistory(previous, page);
+  assert.deepEqual(actual.turns.map(turn => [turn.id, turn.part_start, turn.input_end, turn.part_end]),
+    [["older", 0, 1, 2], ["turn-1", 2, 3, 4], ["tail", 4, 5, 6]]);
+  assert.equal(actual.transcript.parts[3].text, confirmedACPPart.text);
+  assert.equal(actual.transcript.parts[3].text_origin, "model");
+  assert.equal(actual.transcript.parts[4], previous.transcript.parts[2]);
+  assert.equal(actual.transcript.parts[5], previous.transcript.parts[3]);
+});
+
+test("ACP 重叠旧页不把新增、改写、身份变化或冲突来源提升为模型正文", () => {
+  const previous = acpOverlapSnapshot([confirmedACPPart]);
+  for (const part of [
+    { ...answerPart, id: confirmedACPPart.id, text: "confirmed answer plus unknown" },
+    { ...answerPart, id: confirmedACPPart.id, text: "untrusted answer" },
+    { ...answerPart, id: confirmedACPPart.id, text: "changed" },
+    { ...answerPart, id: "different-answer", text: confirmedACPPart.text },
+    { ...answerPart, id: confirmedACPPart.id, text: "command", text_origin: "local_command" },
+  ]) {
+    const withTail = acpOverlapSnapshot([confirmedACPPart, { ...confirmedACPPart, id: "tail" }]);
+    for (const before of [previous, withTail]) {
+      const parts = prependHistory(before, acpOverlapSnapshot([part], 9)).transcript.parts;
+      assert.equal(parts.length, 1);
+      const actual = parts[0];
+      assert.equal(actual.text, part.text);
+      assert.equal(actual.text_origin, part.text_origin);
+      if (part.text === "changed") assert.equal(actual.phase, undefined);
+      assert.equal(turnPresentation([actual], false).allModelAnswer, false);
+    }
+  }
+  const unknown = { ...confirmedACPPart };
+  delete unknown.text_origin;
+  const attributedPrefix = { ...confirmedACPPart, text: "confirmed" };
+  const actual = prependHistory(acpOverlapSnapshot([unknown]), acpOverlapSnapshot([attributedPrefix], 9)).transcript.parts[0];
+  assert.equal(actual.text, unknown.text);
+  assert.equal(actual.text_origin, undefined, "已确认的短前缀不能为旧未知后缀补来源");
 });
 
 test("历史续聊来源切换保留确认回合的展示身份，但正文和分页仍完全采用新来源", () => {

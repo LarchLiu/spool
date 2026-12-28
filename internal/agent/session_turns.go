@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,6 +47,105 @@ type NativeSessionIndex struct {
 	Turns     []NativeTurn
 	Title     string
 	Directory string
+	state     *nativeIndexState
+}
+
+// 续接状态保留 EOF 展示收尾之前的解析上下文；Claude 父链或 prompt 链可将
+// 追加记录归入任意旧回合。返回后不再修改，追加解析先克隆它。
+type nativeIndexState struct {
+	backend                   chatmodel.Backend
+	start, position           int64
+	terminated                bool
+	metadata                  nativeSessionMetadata
+	turns                     []NativeTurn
+	carryNotes                bool
+	model, effort             string
+	lastStamp                 int64
+	codexExplicit, nestedTurn bool
+	roots                     map[string]string
+	byPrompt, byUUID          map[string]int
+	current                   int
+}
+
+func cloneNativeTurns(turns []NativeTurn) []NativeTurn {
+	out := slices.Clone(turns)
+	for i := range out {
+		out[i].IDs = slices.Clone(out[i].IDs)
+		out[i].Ranges = slices.Clone(out[i].Ranges)
+	}
+	return out
+}
+
+// RetainedBytes 近似计算索引和续接状态的保留成本，包含两份回合、切片容量
+// 及父链映射。共享字符串可能重复计入；预算估算不依赖精确分配跟踪。
+func (index NativeSessionIndex) RetainedBytes() int {
+	bytes := 64 + nativeTurnsBytes(index.Turns) + len(index.Title) + len(index.Directory)
+	if state := index.state; state != nil {
+		bytes += 256 + nativeTurnsBytes(state.turns) + len(state.metadata.title.text) + len(state.metadata.directory) + len(state.model) + len(state.effort)
+		bytes += 3 * 256 // 包含映射头、桶及小映射的固定开销。
+		for key, value := range state.roots {
+			bytes += 80 + len(key) + len(value)
+		}
+		for _, owners := range []map[string]int{state.byPrompt, state.byUUID} {
+			for key := range owners {
+				bytes += 64 + len(key)
+			}
+		}
+	}
+	return bytes
+}
+
+func nativeTurnsBytes(turns []NativeTurn) int {
+	bytes := cap(turns) * 320
+	for _, turn := range turns {
+		bytes += len(turn.Backend) + len(turn.ID) + len(turn.PromptID) + len(turn.ParentID) + len(turn.Model) + len(turn.Status) + len(turn.ReasoningEffort) + len(turn.Error)
+		bytes += cap(turn.IDs)*16 + cap(turn.Ranges)*16
+		for _, id := range turn.IDs {
+			bytes += len(id)
+		}
+	}
+	return bytes
+}
+
+// CanAppend 判断索引是否保留了 end 对应的续接状态。
+func (index NativeSessionIndex) CanAppend(backend chatmodel.Backend, end int64) bool {
+	return index.state != nil && index.state.backend == backend && index.state.position == end && index.state.terminated
+}
+
+// AppendSessionIndex 在调用者验证记录前缀未变后续接索引；input 恰好从该前缀
+// 末尾开始，不是文件开头。旧续接状态与已发布回合均保持不变。
+func AppendSessionIndex(backend chatmodel.Backend, previous NativeSessionIndex, input io.Reader) (NativeSessionIndex, error) {
+	if previous.state == nil || previous.state.backend != backend || !previous.state.terminated {
+		return NativeSessionIndex{}, fmt.Errorf("native history index cannot be resumed")
+	}
+	state := *previous.state
+	state.turns = cloneNativeTurns(state.turns)
+	state.roots = maps.Clone(state.roots)
+	state.byPrompt, state.byUUID = maps.Clone(state.byPrompt), maps.Clone(state.byUUID)
+	return state.read(input)
+}
+
+func (state *nativeIndexState) read(input io.Reader) (NativeSessionIndex, error) {
+	var err error
+	if state.backend == chatmodel.BackendClaude {
+		err = indexClaudeTurns(input, state)
+	} else {
+		err = indexCodexTurns(input, state)
+	}
+	if err != nil {
+		return NativeSessionIndex{}, err
+	}
+	turns := cloneNativeTurns(state.turns)
+	if state.backend == chatmodel.BackendCodex && len(turns) > 0 {
+		last := &turns[len(turns)-1]
+		last.End = state.position
+		if !state.codexExplicit && last.FinishedAt == 0 {
+			last.FinishedAt, last.Status = state.lastStamp, chatmodel.StatusCompleted
+		}
+	} else if len(turns) == 0 && state.position > state.start {
+		turns = append(turns, NativeTurn{Backend: state.backend, Start: state.start, End: state.position, CarryNotes: state.carryNotes, Status: chatmodel.StatusCompleted})
+	}
+	return NativeSessionIndex{Turns: turns, Title: state.metadata.title.text, Directory: state.metadata.directory, state: state}, nil
 }
 
 type nativeSessionMetadata struct {
@@ -140,29 +240,22 @@ func IndexSessionReader(backend chatmodel.Backend, reader io.Reader) (NativeSess
 }
 
 func indexTranscript(backend chatmodel.Backend, input io.Reader, offset int64, carry bool) (NativeSessionIndex, error) {
-	var metadata nativeSessionMetadata
-	var turns []NativeTurn
-	var err error
-	if backend == chatmodel.BackendClaude {
-		turns, err = indexClaudeTurns(input, offset, &metadata)
-	} else {
-		turns, err = indexCodexTurns(input, offset, carry, &metadata)
-	}
-	return NativeSessionIndex{Turns: turns, Title: metadata.title.text, Directory: metadata.directory}, err
+	state := &nativeIndexState{backend: backend, start: offset, position: offset, terminated: true, carryNotes: carry, current: -1,
+		roots: map[string]string{}, byPrompt: map[string]int{}, byUUID: map[string]int{}}
+	return state.read(input)
 }
 
-func indexCodexTurns(input io.Reader, offset int64, carryNotes bool, metadata *nativeSessionMetadata) ([]NativeTurn, error) {
+func indexCodexTurns(input io.Reader, state *nativeIndexState) error {
 	backend := chatmodel.BackendCodex
-	var turns []NativeTurn
-	position := offset
-	model, effort := "", ""
-	lastStamp := int64(0)
-	codexExplicit := false
-	nestedTurn := false
-	roots := map[string]string{}
+	turns, position, metadata := state.turns, state.position, &state.metadata
+	model, effort, carryNotes := state.model, state.effort, state.carryNotes
+	lastStamp, codexExplicit, nestedTurn, roots := state.lastStamp, state.codexExplicit, state.nestedTurn, state.roots
 	reader := bufio.NewReader(input)
 	for {
 		line, readErr := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			state.terminated = line[len(line)-1] == '\n'
+		}
 		start := position
 		position += int64(len(line))
 		var record map[string]any
@@ -270,21 +363,15 @@ func indexCodexTurns(input io.Reader, offset int64, carryNotes bool, metadata *n
 		}
 		if readErr != nil {
 			if readErr != io.EOF {
-				return nil, readErr
+				return readErr
 			}
 			break
 		}
 	}
-	if len(turns) > 0 {
-		turns[len(turns)-1].End = position
-		if !codexExplicit && turns[len(turns)-1].FinishedAt == 0 {
-			turns[len(turns)-1].FinishedAt, turns[len(turns)-1].Status = lastStamp, chatmodel.StatusCompleted
-		}
-	} else if position > offset {
-		// Old or output-only native files have no explicit input boundary.
-		turns = append(turns, NativeTurn{Backend: backend, Start: offset, End: position, CarryNotes: carryNotes, Status: chatmodel.StatusCompleted})
-	}
-	return turns, nil
+	state.turns, state.position = turns, position
+	state.model, state.effort, state.carryNotes = model, effort, carryNotes
+	state.lastStamp, state.codexExplicit, state.nestedTurn = lastStamp, codexExplicit, nestedTurn
+	return nil
 }
 
 func genuineUserContent(content any) bool {
@@ -338,14 +425,16 @@ func ReadSessionTurnAt(backend chatmodel.Backend, file io.ReaderAt, turn NativeT
 	return parseTranscriptReader(backend, io.NewSectionReader(file, turn.Start, turn.End-turn.Start), turn.Model, turn.CarryNotes)
 }
 
-func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMetadata) ([]NativeTurn, error) {
-	var turns []NativeTurn
-	byPrompt, byUUID := map[string]int{}, map[string]int{}
+func indexClaudeTurns(input io.Reader, state *nativeIndexState) error {
+	turns, metadata := state.turns, &state.metadata
+	byPrompt, byUUID := state.byPrompt, state.byUUID
 	reader := bufio.NewReader(input)
-	position := offset
-	current := -1
+	position, current := state.position, state.current
 	for {
 		line, readErr := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			state.terminated = line[len(line)-1] == '\n'
+		}
 		start := position
 		position += int64(len(line))
 		var record map[string]any
@@ -450,15 +539,13 @@ func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMeta
 		}
 		if readErr != nil {
 			if readErr != io.EOF {
-				return nil, readErr
+				return readErr
 			}
 			break
 		}
 	}
-	if len(turns) == 0 && position > offset {
-		turns = append(turns, NativeTurn{Backend: chatmodel.BackendClaude, Start: offset, End: position, Status: chatmodel.StatusCompleted})
-	}
-	return turns, nil
+	state.turns, state.position, state.current = turns, position, current
+	return nil
 }
 
 // 只识别历史中的后台输入；通知本身仍由正文解析器隐藏，不成为用户消息。

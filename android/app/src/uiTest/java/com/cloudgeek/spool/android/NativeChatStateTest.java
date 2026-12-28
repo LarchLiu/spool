@@ -45,6 +45,13 @@ public class NativeChatStateTest {
         incoming.put("text", "command").put("text_origin", "local_command");
         JSONObject changed = NativeChatState.reconcile(before, stale).getJSONObject("transcript").getJSONArray("parts").getJSONObject(0);
         assertEquals("command", changed.getString("text")); assertEquals("local_command", changed.getString("text_origin"));
+        JSONObject unknown = NativeChatState.copy(before);
+        unknown.getJSONObject("transcript").getJSONArray("parts").getJSONObject(0).remove("text_origin");
+        JSONObject prefix = NativeChatState.copy(unknown).put("updated_at", 2);
+        prefix.getJSONObject("transcript").getJSONArray("parts").getJSONObject(0).put("text", "long").put("text_origin", "model");
+        JSONObject retained = NativeChatState.reconcile(unknown, prefix).getJSONObject("transcript").getJSONArray("parts").getJSONObject(0);
+        assertEquals("long model answer", retained.getString("text"));
+        assertFalse("已确认的前缀不能提升旧未知正文的来源", retained.has("text_origin"));
     }
 
     @Test public void commandOperationsRemainSeparateFromTurnsAndLateReceiptsCannotReviveTerminalResults() throws Exception {

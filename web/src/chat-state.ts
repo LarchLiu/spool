@@ -184,14 +184,22 @@ function settledParts(parts: TranscriptPart[]): TranscriptPart[] {
     : parts;
 }
 
+function compatiblePartPrefix(previous: TranscriptPart, next: TranscriptPart): boolean {
+  return previous.role === next.role && previous.kind === next.kind &&
+    previous.name === next.name && previous.model === next.model && previous.id === next.id &&
+    (!previous.text_origin || !next.text_origin || previous.text_origin === next.text_origin) &&
+    previous.text.startsWith(next.text);
+}
+
 function mergeTranscript(previous: Transcript, next: Transcript): Transcript {
   // Metadata-only snapshots are expected while a turn is running. They must
   // not erase the live transcript when a status refresh arrives before the
   // provider's native session has been hydrated.
   const kept = settledParts(previous.parts);
-  if (kept.length > settledParts(next.parts).length) return previous;
+  const incoming = settledParts(next.parts);
+  if (kept.length > incoming.length && incoming.every((part, i) => compatiblePartPrefix(kept[i], part))) return previous;
   const parts = next.parts.slice();
-  for (let i = 0; i < kept.length; i++) {
+  for (let i = 0; i < Math.min(kept.length, parts.length); i++) {
     const oldPart = kept[i];
     const newPart = parts[i];
     if (
@@ -202,7 +210,8 @@ function mergeTranscript(previous: Transcript, next: Transcript): Transcript {
       oldPart.id === newPart.id &&
       (!oldPart.text_origin ||
         !newPart.text_origin ||
-        oldPart.text_origin === newPart.text_origin)
+        oldPart.text_origin === newPart.text_origin) &&
+      (oldPart.text.startsWith(newPart.text) || newPart.text.startsWith(oldPart.text))
     ) {
       if (oldPart.phase && !newPart.phase) {
         parts[i] = { ...parts[i], phase: oldPart.phase };

@@ -710,9 +710,9 @@ sh android/tools/run.sh bun android/tools/device-iui-probe.mjs --serial DEVICE_S
 - [x] 第三轮经授权覆盖安装，保留数据，设备 APK 摘要与已核验的 Debug 包一致。同一页面按上述 **6 次**交替滚动条件做两轮无追踪复测：卡顿帧 46/1646（2.79%）、45/1653（2.72%），合计 91/3299（2.76%），较第二轮的 3.79% 下降 1.03 个百分点；p95 为 20/18ms，p99 为 34/30ms。`textSets` 分别增加 62、61 次，合计比第二轮减少 77.6%。两轮首行和顶部偏移路径都与上轮一致，停滚后每轮 4 次采样均为 17/0，未观察到回跳。仍存在慢帧，短测不覆盖所有手势或页面。无正文汇总见 `build/artifacts/android-iui-scroll/fling-third.json`。
 - 仅保留无正文的最新对照报告于 `build/artifacts/android-iui-scroll/`；真实会话截图位于自有临时 run，查看后清理。此修复针对 Android 原生测量/Recycler 生命周期，Desktop/Web/PWA 无对应改动；不改变来源准入、配额、离屏 guest 释放或旧 handler 拒绝。上方容量、系统交互和发布设备门禁仍未关闭。
 
-#### 后续评估：ACP 重叠历史页的来源保留
+#### ACP 重叠历史页的来源保留
 
-- [ ] 对齐并验证 ACP 旧页重叠的归并语义。当前 [Web `reconcileTurns`](../web/src/chat-state.ts) 仅对非旧页的 `acp-spool` 快照启用权威替换；[Android `mergeTurnsTracked`](../android/app/src/main/java/com/cloudgeek/spool/android/NativeChatState.java) 未排除 `older`。若旧页与已加载回合重叠、同一正文的新片段缺少 `text_origin`，Android 的直接替换可能丢失先前确认的来源，而 Web 普通归并可以保留。该差异来自静态代码对照，尚未补充生产路径复现或确认实际 ACP 影响；后续需覆盖旧页重叠、来源缺失/冲突、正文缩短/重写以及实时权威替换，不得将未知来源默认视为 `model`。此项独立于 Codex 原生历史的不渲染排查，本轮仅记录，不修改 ACP 行为。
+- [x] 2026-12-28 对齐 ACP 旧页重叠的客户端归并语义。[Web `reconcileTurns`](../web/src/chat-state.ts) 与 [Android `mergeTurnsTracked`](../android/app/src/main/java/com/cloudgeek/spool/android/NativeChatState.java) 均仅对非旧页的 `acp-spool` 快照启用权威替换。补载旧页不会清空已显示的重叠回合；同身份的相同正文或较短片段缺少 `text_origin` 时，保留已有正文及已确认来源。新增未知后缀、改写、消息身份变化或显式来源冲突不继承旧来源；短前缀的新来源不能覆盖保留下来的旧未知后缀。实时权威快照仍可缩短或清空正文并更新来源，来源切换仍拒绝旧页。两端生产归并入口的合成回归覆盖上述边界；当前 ACP 投影主动标注模型正文，本次不将合成来源缺失场景声称为真实模型分页的数据丢失复现。此项独立于 Codex 原生历史的不渲染排查，不改变来源准入、权限或 API 契约。
 
 #### 无设备复现
 
