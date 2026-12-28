@@ -293,7 +293,9 @@ test("people management shows who may share devices, separately from remote desk
       t,
     }),
   );
-  const [alice, bob, carol, dave] = html.match(/<li>.*?<\/li>/g);
+  const rows = html.match(/<li\b[^>]*>[\s\S]*?<\/li>/g) ?? [];
+  assert.equal(rows.length, 4);
+  const [alice, bob, carol, dave] = rows;
   assert.match(alice, /aria-label="ADB bridge allowed"/);
   assert.doesNotMatch(alice, /Remote desktop allowed|settings-remote-count/);
   assert.match(bob, /aria-label="ADB bridge allowed"/);

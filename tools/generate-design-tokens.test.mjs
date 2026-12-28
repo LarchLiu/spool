@@ -4,6 +4,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   generateDesignTokens,
   paletteHex,
@@ -162,10 +164,67 @@ test("P4 经典源、CSS、TS、Android 逐项等同独立旧色板", async () =
   assert.ok(Object.isFrozen(webPaletteBindings));
 });
 
-test("P4 people/source 原生派生色保持独立旧结果", async () => {
+test("P4 people/source 原生派生色执行真实 JVM，保留经典色与对比度回退", { timeout: 60_000 }, async (t) => {
+  const javaHome = [process.env.JAVA_HOME, "/Applications/Android Studio.app/Contents/jbr/Contents/Home"]
+    .find((home) => home && existsSync(path.join(home, "bin/javac")) && existsSync(path.join(home, "bin/java")));
+  const javac = javaHome ? path.join(javaHome, "bin/javac") : Bun.which("javac");
+  const java = javaHome ? path.join(javaHome, "bin/java") : Bun.which("java");
+  const processOptions = { encoding: "utf8", timeout: 15_000 };
+  const version = javac && spawnSync(javac, ["-version"], processOptions);
+  assert.ifError(version?.error);
+  const major = version && /javac (\d+)/.exec(version.stdout + version.stderr);
+  if (!java || !major || version.status !== 0 || Number(major[1]) < 17) {
+    t.skip("Native palette integration requires an installed JDK 17 or later");
+    return;
+  }
+  const scratch = await createScratch("native-palette-test");
+  t.after(() => fs.rm(scratch, { recursive: true, force: true }));
+  const probe = path.join(scratch, "NativeDerivedPaletteProbe.java");
+  // Snapshot is only an input holder; all palette and contrast logic comes from production.
+  await fs.writeFile(probe, `package com.cloudgeek.spool.android;
+public final class NativeDerivedPaletteProbe {
+    private static void dump(String name, String mode, Object palette) throws Exception {
+        for (java.lang.reflect.Field field : palette.getClass().getDeclaredFields())
+            System.out.printf("%s %s %s 0x%08x%n", name, mode, field.getName(), field.getInt(palette));
+    }
+    public static void main(String[] args) throws Exception {
+        for (boolean dark : new boolean[] {false, true}) {
+            String mode = dark ? "dark" : "light";
+            dump("NativePeoplePalette", mode, new NativePeoplePalette(dark));
+            dump("NativeSourcePalette", mode, new NativeSourcePalette(dark));
+        }
+        WebPalette custom = new WebPalette(false, java.util.Map.of(
+            "--elevated", "#FFFFFF", "--color-primary", "#000000", "--text", "#000000"));
+        dump("custom", "light", new NativePeoplePalette(custom));
+        dump("enhanced", "light", new NativePeoplePalette(new NativeAppearanceSnapshot(new WebPalette(false), true)));
+    }
+}
+final class NativeAppearanceSnapshot {
+    final WebPalette palette;
+    final boolean moreContrast;
+    NativeAppearanceSnapshot(WebPalette palette, boolean moreContrast) {
+        this.palette = palette; this.moreContrast = moreContrast;
+    }
+}
+`);
+  const compile = spawnSync(javac, ["-encoding", "UTF-8", "-d", scratch, probe,
+    ...["WebPalette", "NativePaletteRules", "NativePaletteColor", "NativePeoplePalette", "NativeSourcePalette"]
+      .map((name) => path.join(root, javaDirectory + name + ".java")),
+  ], processOptions);
+  assert.ifError(compile.error);
+  assert.equal(compile.status, 0, compile.stderr);
+  const result = spawnSync(java, ["-cp", scratch, "com.cloudgeek.spool.android.NativeDerivedPaletteProbe"], processOptions);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const actual = {};
+  for (const line of result.stdout.trim().split("\n")) {
+    const [name, mode, field, value] = line.trim().split(/\s+/);
+    ((actual[name] ??= {})[field] ??= {})[mode] = value;
+  }
   const expected = {
     NativePeoplePalette: {
-      selection: { light: "0xfff9efec", dark: "0xff39322d" },
+      // Half the mix reaches 4.5:1 in light mode; both dark mixes fail and use elevated.
+      selection: { light: "0xfffcf7f6", dark: "0xff2b2b29" },
       own: { light: "0xfff7ece8", dark: "0xff3c332e" },
       border: { light: "0x2eb74e2d", dark: "0x2eca7657" },
     },
@@ -175,9 +234,18 @@ test("P4 people/source 原生派生色保持独立旧结果", async () => {
       gutterSelection: { light: "0xfff3d2c7", dark: "0xff68483b" },
       selectedNumber: { light: "0xff20649e", dark: "0xff72b6ff" },
     },
+    custom: {
+      selection: { light: "0xffe8e8e8" },
+      own: { light: "0xffe3e3e3" },
+      border: { light: "0x2e000000" },
+    },
+    enhanced: {
+      selection: { light: "0xffffffff" },
+      own: { light: "0xfff7ece8" },
+      border: { light: "0x2eb74e2d" },
+    },
   };
-  for (const [name, values] of Object.entries(expected))
-    assert.deepEqual(javaAssignments(await fs.readFile(path.join(root, javaDirectory + name + ".java"), "utf8")), values);
+  assert.deepEqual(actual, expected);
 });
 
 test("P4 规则在 JSON、只读 TS 与普通 JVM 常量中只有一个源", async () => {

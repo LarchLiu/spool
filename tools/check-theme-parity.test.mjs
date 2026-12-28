@@ -27,12 +27,18 @@ test("一致性检查要求完整输入，验证每个色值、回退与未舍�
   const dump = fixtureDump(),
     summary = checkThemeParity(dump, fixture);
   assert.equal(summary.cases, 28);
-  assert.equal(summary.colorChecks, 924);
+  assert.equal(summary.colorChecks, 952);
   assert.ok(summary.conflictChecks > 0);
   for (const change of [
     (value) => value.cases.pop(),
     (value) => {
       value.cases[0].colors["--text"] = "#112233";
+    },
+    (value) => {
+      delete value.cases[0].colors["--control-border-strong"];
+    },
+    (value) => {
+      value.cases[0].colors["--control-border-strong"] = "#112233";
     },
     (value) => {
       value.cases[0].fallback = true;

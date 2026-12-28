@@ -183,6 +183,19 @@ test("CI preserves test and vet child failures and signal exit codes", posix, (t
 });
 
 for (const workflow of workflows) {
+  test(`${workflow.name} installs Web dependencies before tooling and frontend checks`, () => {
+    const steps = workflow.jobs.prepare.steps;
+    const installs = steps.map((step, index) => ({ step, index }))
+      .filter(({ step }) => step.run === "bun run --bun --cwd web bun install --frozen-lockfile");
+    assert.equal(installs.length, 1);
+    const install = installs[0].index;
+    const setup = steps.findIndex((step) => step.uses?.startsWith("oven-sh/setup-bun@"));
+    const tools = steps.findIndex((step) => step.run === "make test-tools");
+    const frontend = steps.findIndex((step) => step.name === "Build and test frontend");
+    assert.ok(setup >= 0 && setup < install);
+    assert.ok(install < tools && tools < frontend);
+  });
+
   test(`${workflow.name} YAML keeps both fail-fast Go groups ahead of all build and publication paths`, () => {
     const { jobs } = workflow;
     const check = jobs["go-check"];

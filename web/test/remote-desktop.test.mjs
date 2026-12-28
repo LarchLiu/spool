@@ -278,7 +278,9 @@ test("people management shows live per-user remote connection counts and a separ
       t,
     }),
   );
-  const [aliceRow, bobRow, charlieRow] = html.match(/<li>.*?<\/li>/g);
+  const rows = html.match(/<li\b[^>]*>[\s\S]*?<\/li>/g) ?? [];
+  assert.equal(rows.length, 3);
+  const [aliceRow, bobRow, charlieRow] = rows;
   assert.match(aliceRow, /role="img" aria-label="Remote desktop allowed"/);
   assert.match(
     aliceRow,
