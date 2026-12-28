@@ -823,8 +823,8 @@ final class NativeText {
             case "Read-only": return "只读";
             case "Readability conflicts": return "可读性冲突";
             case "Reading font": return "正文字体";
+            case "Reading font and spacing affect prose, not controls, inputs, code, or wide tables.": return "正文字体和行距仅影响正文，不影响控件、输入框、代码或宽表格。";
             case "Reading line spacing": return "正文行距";
-            case "Reading settings affect prose, not controls, input fields, code, or wide tables. Width is limited by the available screen space.": return "阅读设置仅影响正文，不影响控件、输入框、代码或宽表格。阅读宽度受可用屏幕空间限制。";
             case "Reading width": return "阅读宽度";
             case "Ready": return "待执行";
             case "Reasoning effort": return "推理强度";
@@ -2230,8 +2230,8 @@ final class NativeText {
             case "Read-only": return "読み取り専用";
             case "Readability conflicts": return "読みやすさの問題";
             case "Reading font": return "本文フォント";
+            case "Reading font and spacing affect prose, not controls, inputs, code, or wide tables.": return "本文フォントと行間は本文にのみ適用され、操作部品、入力欄、コード、幅の広い表には影響しません。";
             case "Reading line spacing": return "本文の行間";
-            case "Reading settings affect prose, not controls, input fields, code, or wide tables. Width is limited by the available screen space.": return "読みやすさの設定は本文にのみ適用され、操作部品、入力欄、コード、幅の広い表には影響しません。表示幅は画面の空き領域に制限されます。";
             case "Reading width": return "本文の表示幅";
             case "Ready": return "実行待ち";
             case "Reasoning effort": return "推論の強度";

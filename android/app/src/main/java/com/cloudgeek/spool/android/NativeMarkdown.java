@@ -305,7 +305,8 @@ final class NativeMarkdown {
             }
             View block = bound.view;
             if (chatMessage && ui.chatPresentation != null && (node instanceof Paragraph || node instanceof HtmlBlock && preserveRawHtml)) {
-                if (bound.readingBox == null) bound.readingBox = new NativeChatPresentation.ReadingBox(ui.chatPresentation, (TextView) block, true);
+                // 助手正文与工具信息对齐；用户消息沿用气泡容器，限宽由统一门控决定。
+                if (bound.readingBox == null) bound.readingBox = new NativeChatPresentation.ReadingBox(ui.chatPresentation, (TextView) block, preserveRawHtml);
                 block = bound.readingBox;
             }
             if (documentReading && ui.documentPresentation != null && node instanceof Paragraph) {

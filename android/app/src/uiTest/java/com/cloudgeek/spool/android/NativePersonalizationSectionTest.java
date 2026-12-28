@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.os.Looper;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -81,7 +82,12 @@ public class NativePersonalizationSectionTest {
         final NativePersonalizationSection section;
         final ScrollView scroll;
         Harness() { this("en"); }
-        Harness(String locale) {
+        Harness(String locale) { this(locale, null); }
+        Harness(String locale, String readingWidth) {
+            if (readingWidth != null) {
+                storage.values.put("reading", "{\"version\":1,\"reading\":{\"reading_width\":\"" + readingWidth + "\"}}");
+                appearance.refresh();
+            }
             RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
             controller = Robolectric.buildActivity(Activity.class).setup();
             parent = new NativeUi(controller.get(), false, locale);
@@ -162,7 +168,38 @@ public class NativePersonalizationSectionTest {
         }
     }
 
-    @Test public void everySchemaOptionSavesThroughActualSelectControlsWithoutChangingTextSize() {
+    private static void assertNoLabel(View view, String label) {
+        assertNotEquals(label, view.getContentDescription());
+        if (view instanceof TextView) assertNotEquals(label, ((TextView) view).getText().toString());
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++)
+            assertNoLabel(((ViewGroup) view).getChildAt(i), label);
+    }
+
+    @Test public void disabledReadingWidthIsAbsentAndAllLegacyValuesSurviveOtherSettings() throws Exception {
+        assertFalse(NativeAppearanceSettings.fieldEnabled("reading", "reading_width"));
+        assertTrue(NativeAppearanceSettings.fieldEnabled("reading", "reading_font"));
+        assertFalse(NativeAppearanceSettings.fieldEnabled("reading", "unknown"));
+        assertFalse(NativeAppearanceSettings.fieldEnabled("unknown", "reading_width"));
+        for (String locale : List.of("en", "zh-CN", "ja")) for (String width : List.of("narrow", "normal", "wide"))
+            try (Harness h = new Harness(locale, width)) {
+                assertNull(h.field("reading", "reading_width"));
+                assertNoLabel(h.section, h.section.ui.t("Reading width"));
+                assertEquals(width, h.appearance.snapshot().value("reading", "reading_width"));
+                assertEquals(0, h.storage.writes);
+                h.choose("reading", "reading_font", "serif");
+                h.choose("reading", "reading_spacing", "relaxed");
+                h.choose("palette", "theme_style", "forest");
+                h.choose(h.section.textSize, "large");
+                assertEquals(width, h.appearance.snapshot().value("reading", "reading_width"));
+                assertEquals(width, new NativeAppearancePreferences(h.storage).snapshot().value("reading", "reading_width"));
+                if (!width.equals("normal"))
+                    assertEquals(width, new JSONObject(h.storage.values.get("reading")).getJSONObject("reading").getString("reading_width"));
+                assertNull(h.field("reading", "reading_width"));
+                assertNoLabel(h.section, h.section.ui.t("Reading width"));
+            }
+    }
+
+    @Test public void everyEnabledSchemaOptionSavesThroughActualSelectControlsWithoutChangingTextSize() {
         try (Harness h = new Harness()) {
             assertEquals(NativeAppearancePreferences.GROUPS, new ArrayList<>(h.section.groups.keySet()));
             List<String> styles = new ArrayList<>();
@@ -171,9 +208,10 @@ public class NativePersonalizationSectionTest {
             assertEquals(NativeAppearancePreferences.STYLES, styles);
             h.choose(h.section.textSize, "large");
             for (NativeAppearanceSettings.Group group : NativeAppearanceSettings.GROUPS) {
-                assertEquals(group.fields.size(), h.section.groups.get(group.id).fields.size());
+                assertEquals(group.fields.stream().filter(field -> field.enabled).count(), h.section.groups.get(group.id).fields.size());
                 for (NativeAppearanceSettings.Field field : group.fields) {
                     NativeSelect original = h.field(group.id, field.id);
+                    if (!field.enabled) { assertNull(original); continue; }
                     assertEquals(h.section.ui.t(field.label), original.getContentDescription());
                     for (NativeAppearanceSettings.Option option : field.options) {
                         h.choose(group.id, field.id, option.value);
@@ -199,6 +237,7 @@ public class NativePersonalizationSectionTest {
                 var controls = h.section.groups.get(model.id);
                 assertEquals(NativeText.translate(model.resetLabel, locale), controls.reset.getText().toString());
                 for (NativeAppearanceSettings.Field field : model.fields) {
+                    if (!field.enabled) { assertNull(controls.fields.get(field.id)); continue; }
                     assertEquals(NativeText.translate(field.label, locale), controls.fields.get(field.id).getContentDescription());
                     h.choose(model.id, field.id, field.options.get(0).value);
                 }
@@ -212,12 +251,13 @@ public class NativePersonalizationSectionTest {
     }
 
     @Test public void groupAndSizeResetsDoNotChangeOtherGroupsOrRebuildControls() {
-        try (Harness h = new Harness()) {
+        try (Harness h = new Harness("en", "wide")) {
             h.choose(h.section.textSize, "large");
             h.choose("palette", "theme_style", "forest");
             h.choose("reading", "reading_font", "serif");
             h.choose("reading", "reading_spacing", "relaxed");
-            h.choose("reading", "reading_width", "wide");
+            assertEquals("wide", h.appearance.snapshot().value("reading", "reading_width"));
+            assertNull(h.field("reading", "reading_width"));
             h.choose("code", "code_theme", "dark");
             NativeSelect original = h.field("reading", "reading_font");
             h.section.groups.get("reading").reset.performClick();

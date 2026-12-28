@@ -87,6 +87,7 @@ final class NativePersonalizationSection extends LinearLayout implements AutoClo
             GroupControls controls = new GroupControls(model, groupStatus, reset);
             groups.put(model.id, controls);
             for (NativeAppearanceSettings.Field field : model.fields) {
+                if (!field.enabled) continue;
                 card.addView(gap(12));
                 if (model.fields.size() != 1 || !field.label.equals(model.label)) {
                     card.addView(label(ui.t(field.label)));

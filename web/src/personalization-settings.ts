@@ -1,6 +1,7 @@
 import schema from "../../ui/appearance-settings.json";
 import {
   appearanceGroups,
+  appearanceFieldEnabled,
   type AppearanceGroup,
   type createAppearancePreferences,
 } from "./appearance-preferences";
@@ -32,7 +33,10 @@ export function setPersonalizationField(
   const setting = schema.groups
     .find((entry) => entry.id === group)
     ?.fields.find((entry) => entry.id === field);
-  if (!setting?.options.some((entry) => entry.value === value))
+  if (
+    !appearanceFieldEnabled(group, field) ||
+    !setting?.options.some((entry) => entry.value === value)
+  )
     return Promise.reject(new Error("非法的个性化设置选项。"));
   return stores.appearance.update(
     group,

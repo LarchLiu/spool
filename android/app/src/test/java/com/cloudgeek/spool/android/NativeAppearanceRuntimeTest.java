@@ -65,7 +65,15 @@ public class NativeAppearanceRuntimeTest {
         assertEquals(before.typographyRevision, geometry.typographyRevision); assertFalse(typography.accepts(ticket, "same", 320));
         width = 360; config.screenWidthDp = 360; refresh(); assertFalse(typography.accepts(ticket, "same", 320));
         ticket = typography.measurement("same", 320); assertFalse(typography.accepts(ticket, "edited", 320)); assertFalse(typography.accepts(ticket, "same", 319));
-        update("reading", "{\"reading_width\":\"narrow\"}"); NativeAppearanceSnapshot narrow = refresh(); assertTrue(narrow.layoutChanged); assertFalse(narrow.typographyChanged);
+        before = refresh();
+        for (String choice : List.of("narrow", "normal", "wide", "narrow")) {
+            update("reading", "{\"reading_width\":\"" + choice + "\"}"); NativeAppearanceSnapshot after = refresh();
+            assertEquals(choice, after.preferences.value("reading", "reading_width"));
+            assertFalse(after.layoutChanged); assertFalse(after.typographyChanged); assertFalse(after.paletteChanged);
+            assertEquals(before.layoutRevision, after.layoutRevision); assertEquals(before.typographyRevision, after.typographyRevision);
+            assertTrue("屏蔽字段不使正文度量票据失效", typography.accepts(ticket, "same", 320));
+            before = after;
+        }
         update("layout", "{\"density\":\"compact\"}"); assertTrue(refresh().layoutChanged);
         config.fontScale += .2f; assertTrue(refresh().typographyChanged);
         config.setLocales(new LocaleList(Locale.JAPANESE)); locale = "ja"; assertTrue(refresh().typographyChanged);

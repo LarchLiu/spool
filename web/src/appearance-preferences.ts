@@ -1,4 +1,5 @@
 import { appBasePath } from "./app-path";
+import settingsSchema from "../../ui/appearance-settings.json";
 import { validateThemePalette } from "./theme-palette";
 import {
   readBrowserTheme,
@@ -6,6 +7,19 @@ import {
   type ThemeLibraryRecord,
 } from "./theme-library";
 import { parseThemeFile } from "./theme-file";
+
+// 屏蔽只影响设置入口和呈现，不删除旧字段、枚举或已保存的数据。
+export function appearanceFieldEnabled(group: string, field: string) {
+  const setting = settingsSchema.groups
+    .find((entry) => entry.id === group)
+    ?.fields.find((entry) => entry.id === field) as
+    { enabled?: boolean } | undefined;
+  return !!setting && setting.enabled !== false;
+}
+export const readingWidthEnabled = appearanceFieldEnabled(
+  "reading",
+  "reading_width",
+);
 
 export const appearanceGroups = [
   "palette",
@@ -308,7 +322,8 @@ function validatePaletteUpdate(
 ) {
   if (
     patch === null ||
-    (preferences.palette.theme_style !== "custom" && patch.custom_colors == null)
+    (preferences.palette.theme_style !== "custom" &&
+      patch.custom_colors == null)
   )
     return;
   // 保存自定义颜色时，即使尚未选用 custom 也必须检查其完整配色意图。

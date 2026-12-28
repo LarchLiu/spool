@@ -30,7 +30,7 @@ test("组合只读快照区分颜色、文字、布局、形状和动效，同�
   input = { ...input, preferences: patchAppearance(input.preferences, "reading", { reading_font: "serif", reading_spacing: "relaxed", reading_width: "narrow" }) };
   const mixed = runtime.update(input);
   assert.equal(mixed.typographyRevision, palette.typographyRevision + 1);
-  assert.equal(mixed.layoutRevision, palette.layoutRevision + 1);
+  assert.equal(mixed.layoutRevision, palette.layoutRevision);
   input = { ...input, preferences: patchAppearance(input.preferences, "layout", { corner_style: "rounded" }) };
   const shape = runtime.update(input);
   assert.equal(shape.changes.shape, true); assert.equal(shape.changes.typography, false); assert.equal(shape.changes.layout, false);
@@ -38,6 +38,25 @@ test("组合只读快照区分颜色、文字、布局、形状和动效，同�
   const motion = runtime.update(input);
   assert.equal(motion.changes.motion, true); assert.equal(motion.reduceMotion, true); assert.equal(motion.layoutRevision, shape.layoutRevision);
   assert.equal(runtime.update(input), motion);
+});
+test("屏蔽阅读宽度保留合法旧值，但不改变任何呈现版本", () => {
+  const runtime = new AppearanceRuntime();
+  let input = defaultAppearanceInput();
+  const initial = runtime.update(input);
+  for (const reading_width of ["narrow", "normal", "wide"]) {
+    input = {
+      ...input,
+      preferences: patchAppearance(input.preferences, "reading", {
+        reading_width,
+      }),
+    };
+    const snapshot = runtime.update(input);
+    assert.equal(snapshot.preferences.reading.reading_width, reading_width);
+    assert.equal(snapshot.typographyRevision, initial.typographyRevision);
+    assert.equal(snapshot.layoutRevision, initial.layoutRevision);
+    assert.equal(snapshot.paletteRevision, initial.paletteRevision);
+    assert.equal(snapshot.changes.layout, false);
+  }
 });
 test("字号保持独立；代码字号改变文字度量，纯代码配色和系统色仅改变颜色版本", () => {
   const runtime = new AppearanceRuntime(); let input = defaultAppearanceInput(); let before = runtime.update(input);

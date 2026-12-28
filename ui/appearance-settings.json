@@ -34,7 +34,7 @@
       "label": "Text and reading",
       "icon": "book-open",
       "resetLabel": "Restore this group",
-      "help": "Reading settings affect prose, not controls, input fields, code, or wide tables. Width is limited by the available screen space.",
+      "help": "Reading font and spacing affect prose, not controls, inputs, code, or wide tables.",
       "fields": [
         {
           "id": "reading_font",
@@ -56,6 +56,7 @@
         {
           "id": "reading_width",
           "label": "Reading width",
+          "enabled": false,
           "options": [
             { "value": "narrow", "label": "Narrow" },
             { "value": "normal", "label": "Normal" },

@@ -93,6 +93,87 @@ public class NativeDocumentPresentationTest {
     private static JSONObject reading() throws Exception { return new JSONObject("{reading_font:serif,reading_spacing:relaxed,reading_width:narrow}"); }
     private static JSONObject code(String size, String theme) throws Exception { return new JSONObject().put("code_size", size).put("code_theme", theme); }
 
+    @Test @Config(qualifiers = "w1000dp-h800dp-mdpi")
+    public void chatWikiAndUserFillTheirContainersRegardlessOfLegacyReadingWidth() throws Exception {
+        try (Environment env = new Environment()) {
+            LinearLayout column = env.ui.column(); env.root.addView(column, new FrameLayout.LayoutParams(-1, -2));
+            LinearLayout assistant = NativeMarkdown.chatAssistantMessage(env.ui, "Assistant paragraph. ".repeat(20), link -> fail());
+            LinearLayout user = NativeMarkdown.chatUserMessage(env.ui, "User paragraph. ".repeat(20), link -> fail());
+            NativeActivityModel.Activity activity = new NativeActivityModel.Activity();
+            activity.kind = "read"; activity.label = "Read example.ts";
+            NativeActivityList tools = new NativeActivityList(env.ui, List.of(activity), "Completed tools", false, new NativeActivityList.State(), link -> fail());
+            column.addView(tools); column.addView(assistant); column.addView(user); frames(env.root, 1000, 800);
+            TextView paragraph = text(assistant, "Assistant paragraph."), userParagraph = text(user, "User paragraph.");
+            Spannable buffer = (Spannable) paragraph.getText(); Selection.setSelection(buffer, 1, 8);
+            JSONObject bundle = new JSONObject().put("project_id", "p").put("account_id", "a").put("project_name", "Example")
+                    .put("revision", new JSONObject().put("revision_id", "v1"))
+                    .put("documents", new JSONArray().put(new JSONObject().put("path", "index.md").put("title", "Wiki").put("content", "Wiki paragraph. ".repeat(20))));
+            NativeWikiReader reader = new NativeWikiReader(env.ui, "p", "a", "Example", "Server", (path, done) -> done.done(bundle, null), link -> fail());
+            reader.show(); reader.getWindow().setLayout(1000, 800);
+            try {
+                View wikiRoot = (View) reader.shell.getParent(); frames(wikiRoot, 1000, 800);
+                TextView wiki = text(reader.body, "Wiki paragraph."); assertNotNull(wiki);
+                Spannable wikiBuffer = (Spannable) wiki.getText(), userBuffer = (Spannable) userParagraph.getText();
+                Selection.setSelection(wikiBuffer, 1, 8); Selection.setSelection(userBuffer, 1, 8);
+                NativeDocumentPresentation document = ReflectionHelpers.getField(reader, "presentation");
+                for (String mode : NativeTypography.modes()) {
+                    env.mode = mode; env.publish();
+                    frames(env.root, 1000, 800); frames(wikiRoot, 1000, 800);
+                    long typographyRevision = env.typography.revision(), layoutRevision = env.typography.layoutRevision();
+                    long documentTypography = document.runtime.revision(), documentLayout = document.runtime.layoutRevision();
+                    int assistantLines = paragraph.getLineCount(), wikiLines = wiki.getLineCount(), userLines = userParagraph.getLineCount();
+                    for (String width : List.of("narrow", "normal", "wide")) {
+                        env.preferences.update("reading", new JSONObject().put("reading_width", width)); env.publish();
+                        frames(env.root, 1000, 800); frames(wikiRoot, 1000, 800);
+                        assertEquals("助手正文与工具外层使用同一列宽", tools.getWidth(), paragraph.getWidth());
+                        assertEquals(assistant.getWidth(), paragraph.getWidth());
+                        assertEquals("Wiki 正文填满可用容器", ((View) wiki.getParent()).getWidth(), wiki.getWidth());
+                        assertEquals("用户正文填满可用容器", ((View) userParagraph.getParent()).getWidth(), userParagraph.getWidth());
+                        assertEquals(assistantLines, paragraph.getLineCount()); assertEquals(wikiLines, wiki.getLineCount()); assertEquals(userLines, userParagraph.getLineCount());
+                        assertEquals(typographyRevision, env.typography.revision()); assertEquals(layoutRevision, env.typography.layoutRevision());
+                        assertEquals(documentTypography, document.runtime.revision()); assertEquals(documentLayout, document.runtime.layoutRevision());
+                        assertEquals(width, env.preferences.snapshot().value("reading", "reading_width"));
+                        assertSame(buffer, paragraph.getText()); assertSame(wikiBuffer, wiki.getText()); assertSame(userBuffer, userParagraph.getText());
+                        assertEquals(1, paragraph.getSelectionStart()); assertEquals(8, paragraph.getSelectionEnd());
+                        assertEquals(1, wiki.getSelectionStart()); assertEquals(8, wiki.getSelectionEnd());
+                        assertEquals(1, userParagraph.getSelectionStart()); assertEquals(8, userParagraph.getSelectionEnd());
+                    }
+                }
+            } finally { reader.dismiss(); }
+        }
+    }
+    @Test @Config(qualifiers = "w1000dp-h800dp-mdpi")
+    public void userBubbleKeepsOriginalCapPaddingAndFoldAcrossLegacyWidthValues() throws Exception {
+        try (Environment env = new Environment()) {
+            env.update("reading", new JSONObject().put("reading_width", "narrow"));
+            NativeMessage message = new NativeMessage(env.ui, "User paragraph with readable words. ".repeat(160), true, "User", 0, false, link -> fail());
+            env.root.addView(message, new FrameLayout.LayoutParams(-1, -2)); frames(env.root, 1000, 800);
+            TextView paragraph = text(message.content, "User paragraph"); assertNotNull(paragraph);
+            Spannable buffer = (Spannable) paragraph.getText(); Selection.setSelection(buffer, 1, 8); frames(env.root, 1000, 800);
+            assertEquals(env.ui.dp(680), message.bubble.getWidth());
+            assertEquals(env.ui.dp(17), message.bubble.getPaddingLeft()); assertEquals(env.ui.dp(17), message.bubble.getPaddingRight());
+            assertEquals(env.ui.dp(13), message.bubble.getPaddingTop()); assertEquals(env.ui.dp(13), message.bubble.getPaddingBottom());
+            assertEquals(Math.round(env.chat.readingLineBox() * 8), message.content.getHeight());
+            android.widget.Button toggle = message.toggle;
+            for (boolean expanded : new boolean[] {false, true}) {
+                if (expanded) { toggle.performClick(); frames(env.root, 1000, 800); }
+                int bubbleWidth = message.bubble.getWidth(), bubbleHeight = message.bubble.getHeight(), clipHeight = message.content.getHeight();
+                if (expanded) assertTrue(clipHeight > Math.round(env.chat.readingLineBox() * 8));
+                for (String width : List.of("normal", "wide", "narrow")) {
+                    env.preferences.update("reading", new JSONObject().put("reading_width", width)); env.publish(); frames(env.root, 1000, 800);
+                    assertEquals(bubbleWidth, message.bubble.getWidth()); assertEquals(bubbleHeight, message.bubble.getHeight());
+                    assertEquals(clipHeight, message.content.getHeight()); assertEquals(expanded, message.content.expanded);
+                    assertEquals(env.ui.dp(17), message.bubble.getPaddingLeft()); assertEquals(env.ui.dp(13), message.bubble.getPaddingTop());
+                    assertEquals(((View) paragraph.getParent()).getWidth(), paragraph.getWidth());
+                    assertSame(toggle, message.toggle); assertSame(message.bubble, toggle.getParent()); assertEquals(View.VISIBLE, toggle.getVisibility());
+                    assertSame(buffer, paragraph.getText()); assertEquals(1, paragraph.getSelectionStart()); assertEquals(8, paragraph.getSelectionEnd());
+                }
+            }
+            toggle.performClick(); frames(env.root, 1000, 800);
+            assertFalse(message.content.expanded); assertEquals(Math.round(env.chat.readingLineBox() * 8), message.content.getHeight());
+        }
+    }
+
     @Test public void fallbackGeometryUsesCurrentRolePixelsWithoutReplacingBlocksOrSelections() throws Exception {
         for (float scale : new float[] {1f, 1.3f}) try (Environment env = new Environment()) {
             android.content.res.Resources resources = env.root.getResources();
@@ -180,7 +261,7 @@ public class NativeDocumentPresentationTest {
                 reader.getWindow().setLayout(1000, 800);
                 reader.scroll.scrollTo(0, 0); frames(root, 1000, 800);
                 assertEquals(android.graphics.Typeface.create("serif", android.graphics.Typeface.NORMAL), paragraph.getTypeface());
-                assertEquals(Math.round(paragraph.getTextSize() * NativeTypography.readingWidth("narrow")), paragraph.getWidth(), 1);
+                assertEquals("旧 narrow 值不再限制 Wiki 正文宽度", ((View) paragraph.getParent()).getWidth(), paragraph.getWidth());
                 assertTrue(paragraph.getLayout().getLineTop(1) - paragraph.getLayout().getLineTop(0)
                         >= paragraph.getTextSize() * NativeTypography.readingSpacing("relaxed") - 2);
                 assertEquals(mainLayout, env.typography.layoutRevision());
@@ -275,6 +356,37 @@ public class NativeDocumentPresentationTest {
             Object paragraphBuffer = paragraph.getText(); env.update("reading", reading()); frames(env.root, 600, 800);
             assertSame(markdown, preview.scroll.getChildAt(0)); assertSame(paragraphBuffer, paragraph.getText());
             assertTrue(preview.mode.getChildAt(1).isSelected());
+        }
+    }
+
+    @Test @Config(qualifiers = "w1000dp-h800dp-mdpi")
+    public void filePreviewProseIgnoresLegacyWidthsAndRetainsInsetSelectionAndReadingPosition() throws Exception {
+        try (Environment env = new Environment()) {
+            env.update("reading", new JSONObject().put("reading_width", "narrow"));
+            NativeFilePreview preview = new NativeFilePreview(env.ui, "p", null, value -> {}, value -> {}, value -> {}, () -> {});
+            env.root.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+            JSONObject file = new JSONObject().put("kind", "text").put("path", "README.md").put("name", "README.md")
+                    .put("content", "Readable paragraph with stable words. ".repeat(160));
+            preview.bind(file, new NativeFileTarget("README.md", 0, 0), ""); preview.mode.getChildAt(1).performClick(); frames(env.root, 1000, 800);
+            View markdown = preview.scroll.getChildAt(0); TextView paragraph = text(markdown, "Readable paragraph"); assertNotNull(paragraph);
+            Spannable buffer = (Spannable) paragraph.getText(); Selection.setSelection(buffer, 1, 6); frames(env.root, 1000, 800);
+            ((NativeDocumentScroll) preview.scroll).userMoved.run(); preview.scroll.scrollTo(0, 220); frames(env.root, 1000, 800);
+            NativeDocumentPresentation presentation = ReflectionHelpers.getField(preview, "presentation");
+            long typographyRevision = presentation.runtime.revision(), layoutRevision = presentation.runtime.layoutRevision();
+            int lines = paragraph.getLineCount(), height = paragraph.getHeight(), position = preview.scroll.getScrollY();
+            View box = (View) paragraph.getParent();
+            assertEquals(env.ui.dp(18), box.getLeft()); assertEquals(env.ui.dp(8), box.getTop());
+            for (String width : List.of("normal", "wide", "narrow")) {
+                env.preferences.update("reading", new JSONObject().put("reading_width", width)); env.publish(); frames(env.root, 1000, 800);
+                assertEquals("文档预览正文填满原有 inset 内的容器", box.getWidth(), paragraph.getWidth());
+                assertEquals(markdown.getWidth() - env.ui.dp(36), box.getWidth());
+                assertEquals(env.ui.dp(18), box.getLeft()); assertEquals(env.ui.dp(8), box.getTop());
+                assertEquals(lines, paragraph.getLineCount()); assertEquals(height, paragraph.getHeight()); assertEquals(position, preview.scroll.getScrollY());
+                assertEquals(typographyRevision, presentation.runtime.revision()); assertEquals(layoutRevision, presentation.runtime.layoutRevision());
+                assertSame(markdown, preview.scroll.getChildAt(0)); assertSame(buffer, paragraph.getText());
+                assertEquals(1, paragraph.getSelectionStart()); assertEquals(6, paragraph.getSelectionEnd());
+                assertEquals(width, env.preferences.snapshot().value("reading", "reading_width"));
+            }
         }
     }
 

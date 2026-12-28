@@ -212,6 +212,8 @@ public class NativeP4ExitMatrixTest {
                         float expected = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, NativeTypography.resolve(role, mode).fontSizeSp, label.getResources().getDisplayMetrics());
                         assertEquals("Visible " + role + " must consume " + mode, expected, label.getTextSize(), .02f);
                     }
+                    assertEquals("narrow", snapshot.preferences.value("reading", "reading_width"));
+                    assertEquals("旧窄宽度不能限制聊天正文列", markdown.getWidth(), body.getWidth());
                     assertEquals(body.getTextSize() * 1.75f, ((NativeTextView) body).lineBox, .02f);
                     env.show(tabs);
                     for (String key : new String[] {"first", "second"}) {

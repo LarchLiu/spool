@@ -269,24 +269,42 @@ public class NativeWikiPresentationTest {
     }
     @Test public void inspectorOwnsLazyBindingsAndRetainsSelectionExpansionAndSemanticColors() throws Exception {
         try (Environment env = new Environment(1)) {
-            JSONObject value = bundle("# Overview\n\n" + "Introductory words for the original reading position. ".repeat(100) + "\n\n## First\n\n" + "Paragraph words below the selected heading. ".repeat(100) + "\n\n### Second\n\n[Login](flows/login.md)\n\n[ref: src/main.go:2]"); List<String> reads = new ArrayList<>();
+            // 满宽正文较短；保留足够合成尾部，让最小字号也能把 First 的真实标题行滚到顶部。
+            JSONObject value = bundle("# Overview\n\n" + "Introductory words for the original reading position. ".repeat(100) + "\n\n## First\n\n" + "Paragraph words below the selected heading. ".repeat(220) + "\n\n### Second\n\n[Login](flows/login.md)\n\n[ref: src/main.go:2]"); List<String> reads = new ArrayList<>();
             NativeWikiReader reader = new NativeWikiReader(env.ui, "p", "a", "Example", "Server", (path, done) -> { reads.add(path); done.done(value, null); }, link -> fail());
             reader.show(); reader.getWindow().setLayout(1000, 1200);
             try {
                 View root = (View) reader.shell.getParent(); frames(root, 1000, 1200);
                 TextView documentHeading = text(reader.body, "First");
+                Spannable headingBuffer = (Spannable) documentHeading.getText(); Selection.setSelection(headingBuffer, 1, 3); frames(root, 1000, 1200);
+                ((NativeDocumentScroll) reader.scroll).userMoved.run();
                 // Anchor the actual heading line, not the previous paragraph's collapsing margin.
-                reader.scroll.scrollTo(0, top(documentHeading, reader.scroll)); frames(root, 1000, 1200);
+                int requestedScroll = top(documentHeading, reader.scroll);
+                assertTrue("目标标题位置必须可达，不能被底部夹住", requestedScroll <= reader.body.getHeight() - reader.scroll.getHeight());
+                reader.scroll.scrollTo(0, requestedScroll); frames(root, 1000, 1200);
+                assertEquals(requestedScroll, reader.scroll.getScrollY());
                 control(reader.header, "Contents").performClick(); reader.inspector.show(false); frames(root, 1000, 1200);
                 NativeWikiInspector inspector = views(reader.inspector, NativeWikiInspector.class).get(0);
                 View related = inspector.findViewWithTag("wiki:Related content"), evidence = inspector.findViewWithTag("wiki:Source evidence");
                 assertFalse(related.isSelected()); assertFalse(evidence.isSelected()); assertTrue(views(inspector, ScrollView.class).isEmpty());
                 related.performClick(); evidence.performClick(); frames(root, 1000, 1200);
                 TextView first = text(inspector, "First"), reason = text(inspector, "Document link"), source = text(inspector, "main.go:2"); List<View> nodes = views(inspector, View.class); int requests = reads.size();
+                NativeDocumentAnchor anchor = NativeDocumentAnchor.capture(reader.scroll); assertNotNull(anchor);
+                java.lang.ref.WeakReference<View> leaf = ReflectionHelpers.getField(anchor, "leaf");
+                assertSame("开始必须锚住真实标题节点", documentHeading, leaf.get());
+                assertTrue("开始 TOC 应选中真实标题", first.isSelected());
                 for (String mode : NativeTypography.modes()) for (String density : DENSITIES) {
                     env.mode = mode; env.update("layout", json("density", density)); env.update("reading", reading(true)); frames(root, 1000, 1200);
                     role(first, "text.ui", mode); role(reason, "text.secondary", mode); role(source, "text.meta", mode);
                     assertEquals(NativeTypefaces.weight(400), first.getTypeface());
+                    int line = documentHeading.getLayout().getLineForOffset(anchor.character);
+                    assertEquals("必须保留原标题逻辑行的像素偏移", anchor.offset, top(documentHeading, reader.scroll) + documentHeading.getPaddingTop()
+                            + documentHeading.getLayout().getLineTop(line) - documentHeading.getScrollY() - reader.scroll.getScrollY(), 2);
+                    assertTrue("更新后的标题目标也必须可达", top(documentHeading, reader.scroll) <= reader.body.getHeight() - reader.scroll.getHeight());
+                    NativeDocumentAnchor after = NativeDocumentAnchor.capture(reader.scroll); assertNotNull(after);
+                    java.lang.ref.WeakReference<View> afterLeaf = ReflectionHelpers.getField(after, "leaf");
+                    assertSame(documentHeading, afterLeaf.get()); assertEquals(anchor.character, after.character);
+                    assertSame(headingBuffer, documentHeading.getText()); assertEquals(1, documentHeading.getSelectionStart()); assertEquals(3, documentHeading.getSelectionEnd());
                     assertTrue(mode + "/" + density + " selected First at scroll " + reader.scroll.getScrollY() + ", heading " + top(documentHeading, reader.scroll), first.isSelected());
                     assertTrue("TOC minimum touch height", first.getHeight() >= 27);
                     assertEquals(env.ui.dp(27 * NativeTypography.densitySpacing(density)), inspector.getPaddingTop());

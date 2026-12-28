@@ -21,6 +21,7 @@ import { VoiceMessageBubble } from "../src/voice-message";
 import { ChatTitleMenu } from "../src/chat-title-menu";
 import { ActivityDetail } from "../src/tool-activity";
 import { FileDownloadStatus } from "../src/use-file-download";
+import { ReleaseHistoryVersions } from "../src/release-notes";
 import type { Chat, ApprovalRequest } from "../src/types";
 import type { WikiHost } from "../src/wiki/host";
 import type { WikiBundle } from "../src/wiki/model";
@@ -50,6 +51,17 @@ Object.defineProperty(window, "sessionStorage", {
   value: memory(),
   configurable: true,
 });
+const savedReadingWidth = new URLSearchParams(location.search).get(
+  "saved-reading-width",
+);
+if (savedReadingWidth)
+  localStorage.setItem(
+    "spool.appearance.v1.reading",
+    JSON.stringify({
+      version: 1,
+      reading: { reading_width: savedReadingWidth },
+    }),
+  );
 const requests: string[] = [],
   operations: string[] = [];
 const t = translator("en");
@@ -409,6 +421,28 @@ function App() {
     },
   });
   const close = () => operations.push("close");
+  if (domain === "release")
+    return (
+      <section className="desktop-settings-shell">
+        <ReleaseHistoryVersions
+          t={t}
+          history={{
+            current_version: "1.0.0",
+            target_version: "1.0.1",
+            releases: [
+              {
+                version: "1.0.1",
+                name: "Synthetic release",
+                url: "https://example.invalid/release",
+                published_at: "",
+                prerelease: false,
+                body: prose + "\n\n- " + prose + "\n\n> " + prose,
+              },
+            ],
+          }}
+        />
+      </section>
+    );
   if (domain === "wiki") return <WikiReader host={host} />;
   if (domain === "question")
     return (

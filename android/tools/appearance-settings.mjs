@@ -13,7 +13,8 @@ export function readAppearanceSettings({ root = repository } = {}) {
   const text = value => typeof value === 'string' && value.length > 0;
   const fields = new Set(), groups = new Set();
   function validateField(field, id) {
-    if (!field || !text(field.label) || !Array.isArray(field.options) || !field.options.length)
+    if (!field || !text(field.label) || !Array.isArray(field.options) || !field.options.length
+        || (field.enabled !== undefined && typeof field.enabled !== 'boolean'))
       throw new Error(`Invalid appearance settings field: ${id}`);
     const values = new Set();
     for (const option of field.options) {
@@ -39,7 +40,7 @@ export function readAppearanceSettings({ root = repository } = {}) {
 export function appearanceSettingsJava(schema) {
   const quote = JSON.stringify;
   const field = (value, id = value.id) => `new Field(${quote(id)}, ${quote(value.label)}, List.of(${value.options
-    .map(option => `new Option(${quote(option.value)}, ${quote(option.label)})`).join(', ')}))`;
+    .map(option => `new Option(${quote(option.value)}, ${quote(option.label)})`).join(', ')}), ${value.enabled !== false})`;
   return `package com.cloudgeek.spool.android;
 
 import java.util.List;
@@ -53,8 +54,9 @@ final class NativeAppearanceSettings {
     static final class Field {
         final String id, label;
         final List<Option> options;
-        Field(String id, String label, List<Option> options) {
-            this.id = id; this.label = label; this.options = options;
+        final boolean enabled;
+        Field(String id, String label, List<Option> options, boolean enabled) {
+            this.id = id; this.label = label; this.options = options; this.enabled = enabled;
         }
     }
     static final class Group {
@@ -70,6 +72,11 @@ final class NativeAppearanceSettings {
 ${schema.groups.map(group => `        new Group(${[group.id, group.label, group.icon, group.resetLabel, group.help].map(quote).join(', ')}, List.of(
 ${group.fields.map(value => `            ${field(value)}`).join(',\n')}))`).join(',\n')}
     );
+    static boolean fieldEnabled(String groupId, String fieldId) {
+        for (Group group : GROUPS) if (group.id.equals(groupId))
+            for (Field field : group.fields) if (field.id.equals(fieldId)) return field.enabled;
+        return false;
+    }
 }
 `;
 }

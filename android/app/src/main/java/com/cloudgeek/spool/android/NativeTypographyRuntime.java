@@ -39,7 +39,8 @@ final class NativeTypographyRuntime {
     void configure(NativeAppearancePreferences.Snapshot appearance) {
         typographyChoices = appearance.value("reading", "reading_font") + '|' + appearance.value("reading", "reading_spacing")
                 + '|' + appearance.value("code", "code_size");
-        layoutChoices = appearance.value("reading", "reading_width") + '|' + appearance.value("layout", "density");
+        layoutChoices = (NativeAppearanceSettings.fieldEnabled("reading", "reading_width")
+                ? appearance.value("reading", "reading_width") : "") + '|' + appearance.value("layout", "density");
     }
 
     long layoutRevision() { return layoutRevision; }

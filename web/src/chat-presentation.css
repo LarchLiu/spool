@@ -62,7 +62,7 @@
   line-height: var(--chat-reading-line-height);
   letter-spacing: var(--text-body-letter-spacing);
 }
-:is(.assistant-text, .user-bubble-content, .wiki-article, .file-preview-scroll, .wiki-question-message, .wiki-change-summary, .tool-detail, .tool-progress-message)
+:is(.user-bubble-content, .wiki-article, .file-preview-scroll, .wiki-question-message, .wiki-change-summary)
   > .markdown
   :is(p, ul, ol, blockquote):not(
     .markdown-code-block *,
@@ -70,6 +70,7 @@
     .iui-root *,
     .iui-block-panel *
   ):not(:has(.markdown-code-block, .markdown-table)) {
+  /* 会话助手与工具共用消息列宽；其余限宽代码保留，当前由统一开关屏蔽。 */
   /* 上限按正文字号而非嵌套 em 累乘；含宽内容的祖先不能将其收窄。 */
   max-width: min(100%, var(--chat-reading-width));
   box-sizing: border-box;

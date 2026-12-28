@@ -40,6 +40,35 @@ test("共享设置模型生成确定且检查可检测产物漂移", async (t) =
   );
 });
 
+test("可选 enabled 只接受布尔值，缺省开启且关闭字段仍保留生成模型", async (t) => {
+  const root = await fixture(t, (schema) => {
+    delete schema.textSize.enabled;
+    const reading = schema.groups.find((group) => group.id === "reading");
+    reading.fields.find((field) => field.id === "reading_font").enabled = true;
+    reading.fields.find((field) => field.id === "reading_width").enabled = false;
+  });
+  const schema = readAppearanceSettings({ root });
+  const width = schema.groups.find((group) => group.id === "reading")
+    .fields.find((field) => field.id === "reading_width");
+  assert.equal(width.enabled, false);
+  assert.deepEqual(width.options.map((option) => option.value), ["narrow", "normal", "wide"]);
+  const generated = appearanceSettingsJava(schema);
+  for (const [id, enabled] of [["text_size", true], ["reading_font", true], ["reading_width", false]]) {
+    const constructor = generated.split("\n").find((line) => line.includes(`new Field("${id}",`));
+    assert.ok(constructor);
+    assert.match(constructor, new RegExp(`, ${enabled}\\)`));
+  }
+  generateAppearanceSettings({ root });
+  generateAppearanceSettings({ root, check: true });
+  for (const enabled of [null, "false", 0, {}]) for (const textSize of [false, true]) {
+    const invalid = await fixture(t, (schema) => {
+      const field = textSize ? schema.textSize : schema.groups[0].fields[0];
+      field.enabled = enabled;
+    });
+    assert.throws(() => readAppearanceSettings({ root: invalid }), /Invalid appearance settings field/);
+  }
+});
+
 test("模型拒绝未知版本、重复组、重复字段和重复选项，避免跨端不一致", async (t) => {
   for (const change of [
     (schema) => {

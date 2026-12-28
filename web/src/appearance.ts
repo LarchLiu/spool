@@ -11,6 +11,7 @@ import {
 import {
   browserAppearanceChannel,
   createAppearancePreferences,
+  readingWidthEnabled,
   type StoredAppearance,
 } from "./appearance-preferences";
 import {
@@ -184,6 +185,10 @@ export function createDocumentAppearance(
           next.preferences.reading.reading_spacing;
         root.dataset.appearanceReadingWidth =
           next.preferences.reading.reading_width;
+        // 保留限宽规则和旧偏好；统一中和会话、文档及其他正文的消费点。
+        if (readingWidthEnabled)
+          root.style.removeProperty("--chat-reading-width");
+        else root.style.setProperty("--chat-reading-width", "100%");
         root.style.setProperty(
           "--presentation-code-font-size",
           `${codeFontSize(next.textSize, next.preferences.code.code_size) / 16}rem`,

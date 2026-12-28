@@ -23,6 +23,22 @@ async function start(t, query = "") {
     configFile: fileURLToPath(
       new URL("../typography-preview.config.mjs", import.meta.url),
     ),
+    plugins: [
+      {
+        name: "saved-reading-width-fixture",
+        transform(code, id) {
+          if (!id.endsWith("/src/dev/typography-bootstrap.ts")) return;
+          // 在隔离存储建立后、生产组件挂载前放入合成旧偏好。
+          return code.replace(
+            'if (location.pathname === "/dev/personalization")',
+            `
+          const oldWidth = new URLSearchParams(location.search).get("saved-reading-width");
+          if (oldWidth) localStorage.setItem("spool.appearance.v1.reading", JSON.stringify({version: 1, reading: {reading_width: oldWidth}}));
+          if (location.pathname === "/dev/personalization")`,
+          );
+        },
+      },
+    ],
     server: { port: 0, strictPort: false },
   });
   await server.listen();
@@ -145,6 +161,10 @@ const metrics = (page) =>
     };
     return {
       root: getComputedStyle(document.documentElement).fontSize,
+      available:
+        root.clientWidth -
+        parseFloat(getComputedStyle(root).paddingLeft) -
+        parseFloat(getComputedStyle(root).paddingRight),
       paragraph: style("p"),
       list: style("li li"),
       quote: style("blockquote p"),
@@ -158,6 +178,60 @@ const metrics = (page) =>
       overflow: document.documentElement.scrollWidth > innerWidth + 1,
     };
   });
+
+test(
+  "屏蔽正文宽度：Wiki 与文件预览加载三档旧值后均恢复原容器布局且不改存储",
+  { skip: !chrome, timeout: 120000 },
+  async (t) => {
+    const { page, errors, requests } = await start(
+      t,
+      "?saved-reading-width=narrow",
+    );
+    const base = new URL(page.url());
+    for (const viewport of [320, 1280]) {
+      await page.setViewportSize({ width: viewport, height: 1000 });
+      for (const name of ["wiki", "markdown"]) {
+        let original;
+        for (const width of ["narrow", "normal", "wide"]) {
+          base.searchParams.set("saved-reading-width", width);
+          await page.goto(base.href);
+          await page.waitForFunction(() => !!window.spoolDocumentPresentation);
+          await surface(page, name);
+          if (name === "markdown")
+            await page
+              .getByRole("button", { name: "Preview", exact: true })
+              .click();
+          await frames(page);
+          const m = await metrics(page);
+          assert.ok(
+            Math.abs(m.paragraph.width - m.available) < 1,
+            `${name}/${viewport}/${width}`,
+          );
+          const geometry = [
+            m.available,
+            m.paragraph.width,
+            m.list.width,
+            m.quote.width,
+          ];
+          if (original) assert.deepEqual(geometry, original);
+          else original = geometry;
+          const saved = await page.evaluate(() => ({
+            storage: JSON.parse(
+              localStorage.getItem("spool.appearance.v1.reading"),
+            ).reading.reading_width,
+            snapshot:
+              window.spoolDocumentPresentation.appearance.getSnapshot()
+                .preferences.reading.reading_width,
+          }));
+          assert.deepEqual(saved, { storage: width, snapshot: width });
+          assert.equal(m.overflow, false);
+        }
+      }
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(requests, []);
+  },
+);
 
 test(
   "P3 文档：正式 Wiki 和文件 Markdown 共用正文/六级标题，阅读选项不侵入代码或宽内容",
@@ -219,7 +293,7 @@ test(
               assert.equal(m.italicInline.fontStyle, "italic");
               assert.equal(m.table.family.includes("ui-serif"), false);
               assert.equal(m.overflow, false);
-              assert.ok(m.paragraph.width <= body * 40 + 1);
+              assert.ok(Math.abs(m.paragraph.width - m.available) < 1);
             }
         }
       }

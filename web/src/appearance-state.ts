@@ -1,6 +1,7 @@
 import {
   type AppearancePreferences,
   defaultAppearance,
+  readingWidthEnabled,
 } from "./appearance-preferences";
 import type { TextSize } from "./generated/typography";
 import { resolveThemePalette, type ThemePalette } from "./theme-palette";
@@ -71,7 +72,7 @@ export function appearanceSignatures(input: AppearanceInput) {
       input.typographyEnvironment,
     ]),
     layout: JSON.stringify([
-      p.reading.reading_width,
+      readingWidthEnabled ? p.reading.reading_width : "",
       p.layout.density,
       input.layoutEnvironment,
     ]),

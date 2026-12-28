@@ -11,7 +11,7 @@ const options = { skip: !chrome, timeout: 90000 };
 const artifacts = fileURLToPath(
   new URL("../../build/artifacts/web-p3-domains/", import.meta.url),
 );
-async function fixture(t, domain, desktop = false) {
+async function fixture(t, domain, desktop = false, params = {}) {
   const server = await createTestViteServer(t, {
     root: fileURLToPath(new URL("..", import.meta.url)),
     configFile: false,
@@ -114,6 +114,7 @@ async function fixture(t, domain, desktop = false) {
       project: "project-fixture",
       account: "account-fixture",
       meeting: "meeting-0000",
+      ...params,
     });
   await page.goto(url);
   await page.waitForFunction(() => !!window.domainFixture);
@@ -577,6 +578,49 @@ test(
       before,
       "presentation does not extract, save or reload threads",
     );
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
+  "屏蔽正文宽度：会议加载旧偏好后保持原段落宽度、换行与存储",
+  options,
+  async (t) => {
+    const { page, errors, external, url } = await fixture(
+      t,
+      "meetings",
+      false,
+      { "saved-reading-width": "narrow" },
+    );
+    let original;
+    for (const width of ["narrow", "normal", "wide"]) {
+      const target = new URL(url);
+      target.searchParams.set("saved-reading-width", width);
+      await page.goto(target.href);
+      await page.locator(".meeting-transcript p").first().waitFor();
+      await settle(page);
+      const geometry = await page
+        .locator(".meeting-transcript p")
+        .evaluateAll((nodes) =>
+          nodes
+            .slice(0, 8)
+            .map((node) => ({
+              width: node.getBoundingClientRect().width,
+              height: node.getBoundingClientRect().height,
+            })),
+        );
+      if (original) assert.deepEqual(geometry, original);
+      else original = geometry;
+      assert.equal(
+        await page.evaluate(
+          () =>
+            JSON.parse(localStorage.getItem("spool.appearance.v1.reading"))
+              .reading.reading_width,
+        ),
+        width,
+      );
+    }
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
   },

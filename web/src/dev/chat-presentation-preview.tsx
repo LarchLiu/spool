@@ -12,6 +12,7 @@ import type { ModelSelection } from "../model-selection";
 import { UserMessage } from "../user-message";
 import { ComposerSendButton } from "../composer-send-button";
 import { MarkdownMessage } from "../markdown-message";
+import { TurnResponse } from "../tool-activity";
 import { MessageFooter } from "../message-footer";
 import { SidebarChatTime } from "../sidebar-chat-list";
 import { usePresentation } from "../use-presentation";
@@ -167,6 +168,49 @@ function ChatPresentationPreview() {
                       : `${sample.paragraph}\n\n${sample.paragraph}\n\n[${sample.heading}](https://example.invalid)\n\n> ${sample.quote}\n\n**${sample.secondary}**`}
                   </MarkdownMessage>
                 </div>
+                {index === 0 &&
+                  new URLSearchParams(location.search).has(
+                    "aligned-response",
+                  ) && (
+                    <div className="cp-aligned-response">
+                      <TurnResponse
+                        parts={[
+                          {
+                            id: "progress",
+                            role: "assistant",
+                            kind: "text",
+                            phase: "commentary",
+                            text: sample.paragraph,
+                          },
+                          {
+                            id: "read",
+                            role: "assistant",
+                            kind: "tool_use",
+                            name: "read_file",
+                            text: "",
+                            tool: {
+                              kind: "read",
+                              path: "example.ts",
+                              version: "synthetic-v1",
+                              bytes: 0,
+                            },
+                          },
+                          {
+                            id: "answer",
+                            role: "assistant",
+                            kind: "text",
+                            phase: "final_answer",
+                            text_origin: "model",
+                            text: sample.paragraph,
+                          },
+                        ]}
+                        backend="codex"
+                        t={t}
+                        running={false}
+                        summary="Synthetic tool process"
+                      />
+                    </div>
+                  )}
                 <MessageFooter
                   role="assistant"
                   text={sample.paragraph}

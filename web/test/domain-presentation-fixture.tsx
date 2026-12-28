@@ -29,6 +29,15 @@ Object.defineProperty(window, "sessionStorage", {
   value: memory(),
   configurable: true,
 });
+const savedReadingWidth = query.get("saved-reading-width");
+if (savedReadingWidth)
+  localStorage.setItem(
+    "spool.appearance.v1.reading",
+    JSON.stringify({
+      version: 1,
+      reading: { reading_width: savedReadingWidth },
+    }),
+  );
 localStorage.setItem(
   "spool.ui-preferences.v1",
   JSON.stringify({ theme: "light", language: "en" }),

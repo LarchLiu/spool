@@ -2311,7 +2311,7 @@
   "Graphite": "Graphite",
   "Text and reading": "Text and reading",
   "Restore this group": "Restore this group",
-  "Reading settings affect prose, not controls, input fields, code, or wide tables. Width is limited by the available screen space.": "Reading settings affect prose, not controls, input fields, code, or wide tables. Width is limited by the available screen space.",
+  "Reading font and spacing affect prose, not controls, inputs, code, or wide tables.": "Reading font and spacing affect prose, not controls, inputs, code, or wide tables.",
   "Reading font": "Reading font",
   "System font": "System font",
   "Serif": "Serif",

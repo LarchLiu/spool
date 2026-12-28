@@ -27,7 +27,10 @@ import {
   useAppearancePreferences,
   notifyAppearanceTheme,
 } from "../appearance";
-import type { AppearancePreferences } from "../appearance-preferences";
+import {
+  readingWidthEnabled,
+  type AppearancePreferences,
+} from "../appearance-preferences";
 import { resolveThemePalette } from "../theme-palette";
 import {
   composerBorderColor,
@@ -254,6 +257,7 @@ function Preview() {
           ? String(typographyTokens.presentation.readingSpacing.relaxed)
           : lineHeight,
     "--tp-reading-width":
+      readingWidthEnabled &&
       effectiveAppearance.reading.reading_width !== "normal"
         ? `calc(${typographyTokens.presentation.readingWidth[effectiveAppearance.reading.reading_width]} * var(--tp-reading-font-size))`
         : readingWidth === "100%"

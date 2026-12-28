@@ -2311,7 +2311,7 @@
   "Graphite": "石墨",
   "Text and reading": "文字与阅读",
   "Restore this group": "恢复本组默认",
-  "Reading settings affect prose, not controls, input fields, code, or wide tables. Width is limited by the available screen space.": "阅读设置仅影响正文，不影响控件、输入框、代码或宽表格。阅读宽度受可用屏幕空间限制。",
+  "Reading font and spacing affect prose, not controls, inputs, code, or wide tables.": "正文字体和行距仅影响正文，不影响控件、输入框、代码或宽表格。",
   "Reading font": "正文字体",
   "System font": "系统字体",
   "Serif": "衬线字体",

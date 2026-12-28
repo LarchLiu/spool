@@ -43,13 +43,13 @@ test("外观 P2：真实候选布局、纯色不重测、隔离草稿应用/取�
     return { typography: typographyRevision(), layout: layoutRevision(), same: el === window.appearanceOriginalInput, active: document.activeElement === el, selection: [el.selectionStart, el.selectionEnd], value: el.value };
   });
   assert.equal(density.typography, painted.typography); assert.ok(density.layout > painted.layout); assert.equal(density.same, true); assert.equal(density.active, true); assert.deepEqual(density.selection, [2, 7]); assert.match(density.value, /未提交/);
-  await page.getByLabel("阅读字体", { exact: true }).selectOption("serif"); await page.getByLabel("阅读行距", { exact: true }).selectOption("relaxed"); await page.getByLabel("阅读栏宽", { exact: true }).selectOption("narrow"); await frames(page);
+  await page.getByLabel("阅读字体", { exact: true }).selectOption("serif"); await page.getByLabel("阅读行距", { exact: true }).selectOption("relaxed"); assert.equal(await page.getByLabel("阅读栏宽", { exact: true }).count(), 0); await page.evaluate(() => window.appearanceExperiment.update("reading", { reading_width: "narrow" })); await frames(page);
   const reading = await page.evaluate(async () => {
     const { typographyRevision, layoutRevision } = await import("/src/typography-layout.ts");
     const paragraph = document.querySelector(".assistant-text .markdown p");
     return { typography: typographyRevision(), layout: layoutRevision(), family: getComputedStyle(paragraph).fontFamily, fontSize: getComputedStyle(paragraph).fontSize, lineHeight: getComputedStyle(paragraph).lineHeight, maxWidth: getComputedStyle(paragraph).maxWidth };
   });
-  assert.ok(reading.typography > density.typography); assert.ok(reading.layout > density.layout); assert.match(reading.family, /serif/); assert.ok(reading.maxWidth.includes(`${40 * parseFloat(reading.fontSize)}px`));
+  assert.ok(reading.typography > density.typography); assert.equal(reading.layout, density.layout); assert.match(reading.family, /serif/); assert.equal(reading.maxWidth, "none");
   const storage = () => page.evaluate(() => Array.from({ length: localStorage.length }, (_, index) => { const key = localStorage.key(index); return [key, localStorage.getItem(key)]; }));
   await page.getByRole("button", { name: "编辑配色草稿", exact: true }).click(); const beforeDraft = await storage();
   await page.getByLabel("草稿背景", { exact: true }).fill("#dddddd"); await frames(page);

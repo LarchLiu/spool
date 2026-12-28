@@ -201,11 +201,46 @@ test(
       window.previewInput = node;
       node.setSelectionRange(2, 8);
     });
+    await page.evaluate(() =>
+      window.spoolPersonalization.appearance.update("reading", {
+        reading_width: "wide",
+      }),
+    );
+    assert.equal(
+      await page
+        .locator('[data-personalization-field="reading_width"]')
+        .count(),
+      0,
+    );
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Reading width", exact: true })
+        .count(),
+      0,
+    );
+    const readingSummary = page
+      .locator("details")
+      .filter({
+        has: page.locator('[data-personalization-field="reading_font"]'),
+      })
+      .locator("summary");
+    assert.doesNotMatch(await readingSummary.textContent(), /Wide/);
     await choose(page, "text_size", "large");
     for (const group of schema.groups)
-      for (const field of group.fields)
+      for (const field of group.fields.filter(
+        (field) => field.enabled !== false,
+      ))
         for (const option of field.options)
           await choose(page, field.id, option.value);
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.spoolPersonalization.appearance.getSnapshot().preferences
+            .reading.reading_width,
+      ),
+      "wide",
+      "修改其他可见设置保留旧宽度值",
+    );
     assert.equal(await input.inputValue(), "synthetic draft to keep");
     assert.equal(
       await input.evaluate((node) => node === window.previewInput),
@@ -312,11 +347,14 @@ test(
       window.personalizationWrites = [];
     });
     await page.getByRole("button", { name: "Retry", exact: true }).click();
-    await page.waitForFunction(
-      () =>
-        window.spoolPersonalization.appearance.getSnapshot().preferences.code
-          .code_size === "inherit",
-    );
+    await page.waitForFunction(() => {
+      const snapshot = window.spoolPersonalization.appearance.getSnapshot();
+      // 偏好先发布 pending 预览，再异步写盘；重试断言必须等真实保存结束。
+      return (
+        snapshot.status === "saved" &&
+        snapshot.preferences.code.code_size === "inherit"
+      );
+    });
     assert.deepEqual(await page.evaluate(() => window.personalizationWrites), [
       "spool.appearance.v1.code",
     ]);

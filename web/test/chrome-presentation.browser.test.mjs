@@ -147,6 +147,69 @@ async function start(t, domain, params = {}, launchOptions = {}) {
   return { page, context, origin, errors, external, remote };
 }
 test(
+  "屏蔽正文宽度：Wiki 问答、私聊、语音与更新说明的旧值不改变原布局",
+  options,
+  async (t) => {
+    const { page, origin, errors, external } = await start(t, "wiki");
+    for (const [domain, selector] of [
+      ["wiki", ".wiki-article p"],
+      ["question", ".wiki-question-message p"],
+      ["direct", ".direct-message p"],
+      ["voice", ".voice-transcript"],
+      [
+        "release",
+        ".settings-release-markdown p, .settings-release-markdown li, .settings-release-markdown blockquote",
+      ],
+    ]) {
+      let original;
+      for (const width of ["narrow", "normal", "wide"]) {
+        await page.goto(
+          origin +
+            "chrome-fixture?" +
+            new URLSearchParams({ domain, "saved-reading-width": width }),
+        );
+        if (domain === "voice")
+          await page
+            .getByRole("button", { name: "Show transcript", exact: true })
+            .click();
+        await page.locator(selector).first().waitFor();
+        await settle(page);
+        const geometry = await page
+          .locator(selector)
+          .evaluateAll((nodes) =>
+            nodes
+              .slice(0, 8)
+              .map((node) => ({
+                width: node.getBoundingClientRect().width,
+                height: node.getBoundingClientRect().height,
+              })),
+          );
+        if (original)
+          assert.deepEqual(geometry, original, domain + "/" + width);
+        else original = geometry;
+        assert.equal(
+          await page.evaluate(
+            () =>
+              JSON.parse(localStorage.getItem("spool.appearance.v1.reading"))
+                .reading.reading_width,
+          ),
+          width,
+        );
+        assert.equal(
+          await page.evaluate(
+            () =>
+              window.chromeFixture.snapshot().preferences.reading.reading_width,
+          ),
+          width,
+        );
+      }
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
   "三栏顶栏：Web/PWA 与 Desktop 字号、密度和文件搜索变化后分割线保持对齐",
   options,
   async (t) => {

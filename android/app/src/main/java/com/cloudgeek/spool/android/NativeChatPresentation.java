@@ -154,6 +154,7 @@ final class NativeChatPresentation implements AutoCloseable {
     // 阅读容器依赖排版控制器与正文 TextView，由 Markdown 渲染器创建，不用于 XML 或布局编辑器反射构造。
     @android.annotation.SuppressLint("ViewConstructor")
     static final class ReadingBox extends android.widget.FrameLayout implements NativeMarkdownFlowBox {
+        private static final boolean WIDTH_ENABLED = NativeAppearanceSettings.fieldEnabled("reading", "reading_width");
         final TextView text;
         final java.util.function.Function<String, String> choice;
         boolean reading;
@@ -169,7 +170,8 @@ final class NativeChatPresentation implements AutoCloseable {
         }
         @Override protected void onMeasure(int width, int height) {
             int available = MeasureSpec.getSize(width);
-            int cap = reading ? Math.round(text.getPaint().getTextSize()
+            // 暂时屏蔽阅读限宽；保留实现与旧偏好，所有正文按容器可用宽度布局。
+            int cap = reading && WIDTH_ENABLED ? Math.round(text.getPaint().getTextSize()
                     * NativeTypography.readingWidth(choice.apply("reading_width"))) : available;
             int used = Math.min(available, cap);
             text.measure(MeasureSpec.makeMeasureSpec(used, MeasureSpec.getMode(width)),

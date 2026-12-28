@@ -2311,7 +2311,7 @@
   "Graphite": "グラファイト",
   "Text and reading": "文字と読みやすさ",
   "Restore this group": "このグループを既定に戻す",
-  "Reading settings affect prose, not controls, input fields, code, or wide tables. Width is limited by the available screen space.": "読みやすさの設定は本文にのみ適用され、操作部品、入力欄、コード、幅の広い表には影響しません。表示幅は画面の空き領域に制限されます。",
+  "Reading font and spacing affect prose, not controls, inputs, code, or wide tables.": "本文フォントと行間は本文にのみ適用され、操作部品、入力欄、コード、幅の広い表には影響しません。",
   "Reading font": "本文フォント",
   "System font": "システムフォント",
   "Serif": "セリフ体",

@@ -72,6 +72,7 @@ async function measure(page) {
     return {
       root: getComputedStyle(document.documentElement).fontSize,
       assistant: style(".assistant-text .markdown p"),
+      assistantColumn: style(".assistant-text > .markdown"),
       user: style(".user-bubble"),
       input: style(".composer textarea"),
       ui: style(".nav-chat-title"),
@@ -912,7 +913,7 @@ test(
 );
 
 test(
-  "P3 第二批：正式富文本阅读选项作用于段落/列表/引用，宽内容与界面不被收窄或换字体",
+  "聊天阅读：字体与行距作用于正文，宽度始终跟随消息列，宽内容与界面保持独立",
   { skip: !chrome, timeout: 180000 },
   async (t) => {
     const { context, url } = await start(t),
@@ -999,19 +1000,15 @@ test(
               assert.equal(reading.size, body);
               assert.ok(Math.abs(reading.line - body * lineHeight) < 0.001);
               assert.equal(reading.font.includes("ui-serif"), font === "serif");
-              if (reading.wide)
-                assert.equal(reading.maxWidth, "none", "含宽内容的祖先不收窄");
-              else
-                assert.ok(
-                  reading.width <= Math.min(result.available, body * em) + 1,
-                );
+              assert.equal(
+                reading.maxWidth,
+                "none",
+                "助手正文与工具信息共用消息列，不额外限制阅读宽度",
+              );
+              assert.ok(reading.width <= result.available + 1);
             }
             const paragraph = result.reading[0];
-            assert.ok(
-              Math.abs(
-                paragraph.width - Math.min(result.available, body * em),
-              ) < 1,
-            );
+            assert.ok(Math.abs(paragraph.width - result.available) < 1);
             if (width === "narrow")
               for (const wide of result.wide)
                 assert.ok(
@@ -1074,7 +1071,157 @@ test(
 );
 
 test(
-  "P3 第二批：阅读更新沿用原消息和输入、保留段落锚点与贴底，宽度仅推进布局版本",
+  "屏蔽正文宽度：用户气泡保留原布局和节点，旧值不改变正文换行",
+  { skip: !chrome, timeout: 90000 },
+  async (t) => {
+    const { context, url } = await start(t);
+    const page = await context.newPage();
+    await page.goto(url);
+    await page.waitForFunction(() => !!window.spoolChatPresentation);
+    await page.evaluate(() => {
+      window.originalUserReading = document.querySelector(
+        ".cp-rich-user .user-bubble-content",
+      );
+    });
+    for (const viewport of [320, 768, 1280]) {
+      await page.setViewportSize({ width: viewport, height: 1000 });
+      let original;
+      for (const width of ["narrow", "normal", "wide"]) {
+        await page.evaluate(
+          (width) =>
+            window.spoolChatPresentation.appearance.update("reading", {
+              reading_width: width,
+            }),
+          width,
+        );
+        await frames(page);
+        const result = await page.evaluate(() => ({
+          same:
+            window.originalUserReading ===
+            document.querySelector(".cp-rich-user .user-bubble-content"),
+          geometry: [
+            ...document.querySelectorAll(
+              ".cp-rich-user .markdown p, .cp-rich-user .markdown ul, .cp-rich-user .markdown blockquote",
+            ),
+          ].map((node) => ({
+            width: node.getBoundingClientRect().width,
+            height: node.getBoundingClientRect().height,
+          })),
+          saved:
+            window.spoolChatPresentation.appearance.getSnapshot().preferences
+              .reading.reading_width,
+        }));
+        assert.equal(result.same, true);
+        assert.equal(result.saved, width);
+        assert.ok(result.geometry.length > 0);
+        if (original) {
+          assert.equal(result.geometry.length, original.length);
+          for (let index = 0; index < original.length; index++) {
+            for (const dimension of ["width", "height"]) {
+              assert.ok(
+                Math.abs(
+                  result.geometry[index][dimension] - original[index][dimension],
+                ) < 0.001,
+                `${viewport}/${width} 节点 ${index} 的 ${dimension} 不变（忽略浮点舍入）`,
+              );
+            }
+          }
+        } else original = result.geometry;
+      }
+    }
+  },
+);
+
+test(
+  "会话列宽：正式助手与工具信息在各档阅读宽度下使用同一消息列",
+  { skip: !chrome, timeout: 120000 },
+  async (t) => {
+    const { context, url } = await start(t),
+      page = await context.newPage();
+    await page.goto(url + "?aligned-response");
+    await page.waitForFunction(() => window.spoolChatPresentation);
+    const response = page.locator(".cp-aligned-response");
+    await response
+      .getByRole("button", { name: "Synthetic tool process" })
+      .click();
+    await page.evaluate(() => {
+      window.columnParagraph = document.querySelector(
+        ".cp-aligned-response .assistant-text p",
+      );
+      window.columnTool = document.querySelector(
+        ".cp-aligned-response .tool-progress-message p",
+      );
+    });
+    for (const viewport of [320, 768, 1280]) {
+      await page.setViewportSize({ width: viewport, height: 1000 });
+      for (const mode of ["small", "normal", "large"])
+        for (const width of ["narrow", "normal", "wide"]) {
+          await page.evaluate(
+            async ({ mode, width }) => {
+              window.spoolChatPresentation.typography.update(mode);
+              await window.spoolChatPresentation.appearance.update("reading", {
+                reading_width: width,
+              });
+            },
+            { mode, width },
+          );
+          await frames(page);
+          const result = await response.evaluate((root) => {
+            const paragraph = root.querySelector(".assistant-text p"),
+              tool = root.querySelector(".tool-progress-message p");
+            const bounds = (el) => {
+              const r = el.getBoundingClientRect();
+              return { left: r.left, right: r.right, width: r.width };
+            };
+            const toolBox = tool.closest(".tool-progress-message"),
+              toolStyle = getComputedStyle(toolBox);
+            return {
+              column: bounds(root),
+              paragraph: bounds(paragraph),
+              toolBox: bounds(toolBox),
+              tool: bounds(tool),
+              toolPadding:
+                parseFloat(toolStyle.paddingLeft) +
+                parseFloat(toolStyle.paddingRight),
+              paragraphMax: getComputedStyle(paragraph).maxWidth,
+              toolMax: getComputedStyle(tool).maxWidth,
+              retained:
+                paragraph === window.columnParagraph &&
+                tool === window.columnTool,
+              overflow: document.documentElement.scrollWidth > innerWidth + 1,
+            };
+          });
+          assert.ok(
+            Math.abs(result.paragraph.width - result.column.width) < 1,
+            `${viewport}/${mode}/${width} 正文填满消息列`,
+          );
+          assert.ok(
+            Math.abs(result.toolBox.width - result.column.width) < 1,
+            "工具外层与回复使用同一列宽",
+          );
+          assert.ok(
+            Math.abs(
+              result.tool.width + result.toolPadding - result.column.width,
+            ) < 1,
+            "工具正文只保留原有内边距，不额外收窄",
+          );
+          assert.equal(result.paragraphMax, "none");
+          assert.equal(result.toolMax, "none");
+          assert.equal(result.retained, true);
+          assert.equal(result.overflow, false);
+        }
+    }
+    await response.scrollIntoViewIfNeeded();
+    const artifacts = fileURLToPath(
+      new URL("../../build/artifacts/chat-column-width/", import.meta.url),
+    );
+    await mkdir(artifacts, { recursive: true });
+    await response.screenshot({ path: artifacts + "aligned-response.png" });
+  },
+);
+
+test(
+  "P3 第二批：阅读更新沿用原消息和输入、保留段落锚点与贴底，已屏蔽宽度不推进版本",
   { skip: !chrome, timeout: 120000 },
   async (t) => {
     const { context, url } = await start(t),
@@ -1131,7 +1278,7 @@ test(
       return { typography: typographyRevision(), layout: layoutRevision() };
     });
     assert.equal(width.typography, before.typography);
-    assert.ok(width.layout > before.layout);
+    assert.equal(width.layout, before.layout);
     await page.evaluate(() =>
       window.spoolChatPresentation.appearance.update("reading", {
         reading_font: "serif",
@@ -1233,7 +1380,11 @@ test(
     assert.ok(
       Math.abs(parseFloat(initial.assistant.lineHeight) - 18 * 1.9) < 0.001,
     );
-    assert.equal(initial.assistant.width, 18 * 40);
+    assert.equal(
+      initial.assistant.width,
+      initial.assistantColumn.width,
+      "宿主的窄阅读设置不收窄会话回复",
+    );
     assert.equal(initial.headings[0].fontFamily.includes("ui-serif"), false);
     await page.evaluate(() =>
       window.chatNativeEvents.get("spool:appearance-preferences-changed")({
@@ -1268,21 +1419,45 @@ test(
       [8, "serif", "wide", "relaxed"],
       [9, "system", "normal", "normal"],
     ]) {
-      await page.evaluate(({ sequence, font, width, spacing }) => {
-        window.chatNativeEvents.get("spool:appearance-preferences-changed")({
-          preferences: {
-            ...window.chatNativeDefaults,
-            reading: { reading_font: font, reading_width: width, reading_spacing: spacing },
-          },
-          sequence,
-        });
-      }, { sequence, font, width, spacing });
+      await page.evaluate(
+        ({ sequence, font, width, spacing }) => {
+          window.chatNativeEvents.get("spool:appearance-preferences-changed")({
+            preferences: {
+              ...window.chatNativeDefaults,
+              reading: {
+                reading_font: font,
+                reading_width: width,
+                reading_spacing: spacing,
+              },
+            },
+            sequence,
+          });
+        },
+        { sequence, font, width, spacing },
+      );
       await frames(page);
       const current = await measure(page);
-      assert.equal(current.assistant.fontFamily.includes("ui-serif"), font === "serif", "正文实际段落跟随宿主阅读字体，不仅检查外层容器");
-      assert.ok(Math.abs(parseFloat(current.assistant.lineHeight) - 15 * (spacing === "relaxed" ? 1.9 : 1.75)) < .001);
-      assert.equal(current.assistant.width, 15 * (width === "wide" ? 56 : 48));
-      assert.equal(current.input.fontFamily.includes("ui-serif"), false, "阅读字体不传播到输入控件");
+      assert.equal(
+        current.assistant.fontFamily.includes("ui-serif"),
+        font === "serif",
+        "正文实际段落跟随宿主阅读字体，不仅检查外层容器",
+      );
+      assert.ok(
+        Math.abs(
+          parseFloat(current.assistant.lineHeight) -
+            15 * (spacing === "relaxed" ? 1.9 : 1.75),
+        ) < 0.001,
+      );
+      assert.equal(
+        current.assistant.width,
+        current.assistantColumn.width,
+        "阅读宽度变化后回复仍填满消息列",
+      );
+      assert.equal(
+        current.input.fontFamily.includes("ui-serif"),
+        false,
+        "阅读字体不传播到输入控件",
+      );
     }
   },
 );

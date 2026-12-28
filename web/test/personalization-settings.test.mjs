@@ -75,6 +75,13 @@ test("统一模型完整覆盖五组及独立字号，每个选项经过正式�
           (option) => option.value === defaultAppearance[group.id][field.id],
         ),
       );
+      if (field.enabled === false) {
+        for (const option of field.options)
+          await assert.rejects(
+            setPersonalizationField(stores, group.id, field.id, option.value),
+          );
+        continue;
+      }
       for (const option of field.options) {
         await setPersonalizationField(stores, group.id, field.id, option.value);
         assert.equal(
@@ -295,4 +302,8 @@ test("正式外观弹窗保留模式语言入口并默认开放 P5", () => {
   assert.match(html, /aria-label="Text size"/);
   assert.match(html, /data-personalization-field="theme_style"/);
   assert.ok(html.includes('class="theme-library-panel"'));
+  assert.doesNotMatch(
+    html,
+    /data-personalization-field="reading_width"|Reading width/,
+  );
 });

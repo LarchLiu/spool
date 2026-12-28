@@ -14,7 +14,10 @@ import {
   PanelsTopLeft,
 } from "lucide-react";
 import { CustomSelect } from "./custom-select";
-import type { AppearanceGroup } from "./appearance-preferences";
+import {
+  appearanceFieldEnabled,
+  type AppearanceGroup,
+} from "./appearance-preferences";
 import type { TextSize } from "./generated/typography";
 import type { MessageKey, Translator } from "./i18n";
 import type { ThemeLibraryStore } from "./theme-library";
@@ -234,6 +237,7 @@ export function PersonalizationSettingsPanel({
               <span>{translate(group.label)}</span>
               <span className="personalization-summary">
                 {group.fields
+                  .filter((field) => appearanceFieldEnabled(groupID, field.id))
                   .map((field) =>
                     translate(
                       field.options.find(
@@ -261,45 +265,47 @@ export function PersonalizationSettingsPanel({
               aria-describedby={helpID}
               aria-label={translate(group.label)}
             >
-              {group.fields.map((field) => {
-                const options = field.options.map((option) => ({
-                  value: option.value,
-                  label: translate(option.label),
-                  disabled: false,
-                }));
-                if (groupID === "palette" && values[field.id] === "custom")
-                  options.push({
-                    value: "custom",
-                    label: t("Custom colors"),
-                    disabled: true,
-                  });
-                return (
-                  <div
-                    key={field.id}
-                    className="personalization-row"
-                    data-personalization-field={field.id}
-                  >
-                    <span>{translate(field.label)}</span>
-                    <CustomSelect
-                      label={translate(field.label)}
-                      value={values[field.id]}
-                      menuClassName="personalization-select-menu"
-                      options={options}
-                      disabled={saving || readOnly}
-                      onChange={(value) =>
-                        void perform(() =>
-                          setPersonalizationField(
-                            stores,
-                            groupID,
-                            field.id,
-                            value,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                );
-              })}
+              {group.fields
+                .filter((field) => appearanceFieldEnabled(groupID, field.id))
+                .map((field) => {
+                  const options = field.options.map((option) => ({
+                    value: option.value,
+                    label: translate(option.label),
+                    disabled: false,
+                  }));
+                  if (groupID === "palette" && values[field.id] === "custom")
+                    options.push({
+                      value: "custom",
+                      label: t("Custom colors"),
+                      disabled: true,
+                    });
+                  return (
+                    <div
+                      key={field.id}
+                      className="personalization-row"
+                      data-personalization-field={field.id}
+                    >
+                      <span>{translate(field.label)}</span>
+                      <CustomSelect
+                        label={translate(field.label)}
+                        value={values[field.id]}
+                        menuClassName="personalization-select-menu"
+                        options={options}
+                        disabled={saving || readOnly}
+                        onChange={(value) =>
+                          void perform(() =>
+                            setPersonalizationField(
+                              stores,
+                              groupID,
+                              field.id,
+                              value,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
+                  );
+                })}
               <button type="button" onClick={() => void restore([groupID])}>
                 {translate(group.resetLabel)}
               </button>

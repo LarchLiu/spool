@@ -9,6 +9,7 @@ import {
 } from "../appearance";
 import {
   appearanceGroups,
+  appearanceFieldEnabled,
   createAppearanceDraft,
   type AppearancePreferences,
   type AppearanceGroup,
@@ -61,27 +62,31 @@ export function AppearancePreviewControls({
             ))}
           </select>
         </label>
-        {fields.map(([group, field, label, options]) => (
-          <label key={field}>
-            {label}
-            <select
-              aria-label={label}
-              disabled={!enabled}
-              value={
-                (preference.preferences[group] as Record<string, string>)[field]
-              }
-              onChange={(event) => {
-                void store
-                  .update(group, { [field]: event.target.value })
-                  .catch(() => {});
-              }}
-            >
-              {options.map((option) => (
-                <option key={option}>{option}</option>
-              ))}
-            </select>
-          </label>
-        ))}
+        {fields
+          .filter(([group, field]) => appearanceFieldEnabled(group, field))
+          .map(([group, field, label, options]) => (
+            <label key={field}>
+              {label}
+              <select
+                aria-label={label}
+                disabled={!enabled}
+                value={
+                  (preference.preferences[group] as Record<string, string>)[
+                    field
+                  ]
+                }
+                onChange={(event) => {
+                  void store
+                    .update(group, { [field]: event.target.value })
+                    .catch(() => {});
+                }}
+              >
+                {options.map((option) => (
+                  <option key={option}>{option}</option>
+                ))}
+              </select>
+            </label>
+          ))}
         <button
           type="button"
           disabled={!enabled || editing}
