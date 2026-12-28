@@ -98,7 +98,9 @@ const start = (page, mode) =>
 async function idle(page) {
   await page.waitForFunction(() => {
     const m = window.iuiCapacity.metrics();
-    return m.inFlight === 0 && m.pendingEvents === 0;
+    return (
+      m.inFlight === 0 && m.pendingEvents === 0 && m.unacknowledgedEvents === 0
+    );
   });
   // 跨过两个绘制帧，让真实观察器、React effects 和空位通知完成。
   await page.evaluate(
@@ -109,7 +111,9 @@ async function idle(page) {
   );
   await page.waitForFunction(() => {
     const m = window.iuiCapacity.metrics();
-    return m.inFlight === 0 && m.pendingEvents === 0;
+    return (
+      m.inFlight === 0 && m.pendingEvents === 0 && m.unacknowledgedEvents === 0
+    );
   });
 }
 
@@ -475,8 +479,12 @@ async function dragging(page) {
     "必须通过异步 Worker 回包持续联动另一个真实块",
   );
   assert.ok(
-    beforeUnmount.maxPendingEvents <= 1,
-    `单Slider排队事件峰值 ${beforeUnmount.maxPendingEvents}`,
+    beforeUnmount.maxUnacknowledgedEvents <= 1,
+    `单 Slider 未确认事件峰值 ${beforeUnmount.maxUnacknowledgedEvents}`,
+  );
+  assert.ok(
+    beforeUnmount.maxPendingEvents <= 2,
+    `单 Slider 未结束事件峰值 ${beforeUnmount.maxPendingEvents}：仅允许一个已确认但尚未 done 的请求和一个后续事件`,
   );
   assert.ok(beforeUnmount.requests.event <= beforeUnmount.trustedInputs + 1);
   for (let round = 0; round < 3; round++) {
@@ -617,7 +625,7 @@ test(
       boundaries: [
         "真实React UIBlock、生产CSS、QuickJS module Worker与原生IntersectionObserver",
         "测试夹具文档布局，不包含完整聊天/Wiki路由、原生WebView、Android真机或PWA离线切换",
-        "排队峰值来自公开sendEvent接收至真实Worker done的未完成计数，不读取私有队列",
+        "未确认事件从公开sendEvent接收计至带ackSeq的render/ack/error；未结束事件计至Worker done，不读取私有队列",
         "延迟为浏览器公开事件发送至Worker done，不等于生产基准或内存峰值",
       ],
       scenarios: {},
@@ -679,11 +687,18 @@ test(
                 maxSubscriptions: value.maxSubscriptions,
                 maxWorkerInstances: value.maxWorkerInstances,
                 maxPendingEvents: value.maxPendingEvents,
+                maxUnacknowledgedEvents: value.maxUnacknowledgedEvents,
                 requests: value.requests,
                 eventLatencyMs: value.eventLatencyMs,
               },
             ]),
           ),
+          failure: report.failure && {
+            message: report.failure.message,
+            metrics: report.failure.metrics
+              ? summary(report.failure.metrics)
+              : null,
+          },
           reportPath,
         }),
       );

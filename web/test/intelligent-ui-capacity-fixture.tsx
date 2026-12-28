@@ -36,6 +36,8 @@ function freshAudit() {
     maxInFlight: 0,
     pendingEvents: 0,
     maxPendingEvents: 0,
+    unacknowledgedEvents: 0,
+    maxUnacknowledgedEvents: 0,
     trustedInputs: 0,
     untrustedInputs: 0,
     trustedKeys: 0,
@@ -58,8 +60,13 @@ function createHost(options: RuntimeHostOptions = {}) {
   const instances = new Map<string, string>();
   const requests = new Map<number, WorkerRequest>();
   const pending = new Map<string, number>();
+  const unacknowledged = new Set<string>();
   const eventKey = (scope: string, instance: string, seq: number) =>
     `${scope}\0${instance}\0${seq}`;
+  const acknowledge = (key: string) => {
+    unacknowledged.delete(key);
+    current.unacknowledgedEvents = unacknowledged.size;
+  };
   const nextHost = new IntelligentUIRuntimeHost({
     ...options,
     createWorker() {
@@ -99,6 +106,18 @@ function createHost(options: RuntimeHostOptions = {}) {
       };
       native.onmessage = (event: MessageEvent<WorkerResponse>) => {
         const response = event.data;
+        // The control can send its next value after acknowledgement, before
+        // sibling renders and done finish the previous Worker request.
+        if (
+          (response.type === "render" ||
+            response.type === "ack" ||
+            response.type === "error") &&
+          typeof response.ackSeq === "number"
+        ) {
+          acknowledge(
+            eventKey(response.scopeId, response.instanceId, response.ackSeq),
+          );
+        }
         if (response.type === "error" || response.type === "boot_error") {
           current.errors.push(response.message);
         } else if (response.type === "commit") {
@@ -117,6 +136,7 @@ function createHost(options: RuntimeHostOptions = {}) {
               request.instanceId,
               request.eventSeq,
             );
+            acknowledge(key);
             const started = pending.get(key);
             if (started !== undefined) {
               current.eventLatencyMs.push(performance.now() - started);
@@ -179,11 +199,18 @@ function createHost(options: RuntimeHostOptions = {}) {
   nextHost.sendEvent = (scope, block, instance, handler, args, config) => {
     const seq = sendEvent(scope, block, instance, handler, args, config);
     if (seq !== null) {
-      pending.set(eventKey(scope, instance, seq), performance.now());
+      const key = eventKey(scope, instance, seq);
+      pending.set(key, performance.now());
+      unacknowledged.add(key);
       current.pendingEvents = pending.size;
       current.maxPendingEvents = Math.max(
         current.maxPendingEvents,
         pending.size,
+      );
+      current.unacknowledgedEvents = unacknowledged.size;
+      current.maxUnacknowledgedEvents = Math.max(
+        current.maxUnacknowledgedEvents,
+        unacknowledged.size,
       );
     }
     return seq;
