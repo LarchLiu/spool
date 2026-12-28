@@ -228,6 +228,8 @@ func testSlashCommandsBrowser(t *testing.T, libraryOnly bool) {
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/smoke/preferences.js":
+					serveBrowserSmokePreferences(w)
 				case "/smoke/agents":
 					releaseCatalog()
 					w.WriteHeader(http.StatusNoContent)
@@ -303,7 +305,7 @@ func testSlashCommandsBrowser(t *testing.T, libraryOnly bool) {
 						w.Header()[key] = values
 					}
 					w.Header().Del("Content-Length")
-					w.Write(bytes.Replace(recorder.Body.Bytes(), []byte("</body>"), []byte(`<script>localStorage.setItem("spool.ui-preferences.v1",JSON.stringify({theme:"dark",language:"en"}));</script><script src="/smoke/probe.js"></script></body>`), 1))
+					w.Write(browserSmokePage(recorder.Body.Bytes()))
 				default:
 					a.ServeHTTP(w, r)
 				}

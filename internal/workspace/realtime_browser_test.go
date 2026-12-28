@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -61,6 +60,9 @@ func TestRealtimeBrowser(t *testing.T) {
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/smoke/preferences.js":
+					serveBrowserSmokePreferences(w)
+					return
 				case "/smoke/browser":
 					var commands []browserCommand
 					if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&commands); err != nil ||
@@ -157,7 +159,7 @@ func TestRealtimeBrowser(t *testing.T) {
 						w.Header()[key] = value
 					}
 					w.Header().Del("Content-Length")
-					w.Write(bytes.Replace(recorder.Body.Bytes(), []byte("</body>"), []byte(`<script src="/smoke/probe.js"></script></body>`), 1))
+					w.Write(browserSmokePage(recorder.Body.Bytes()))
 					return
 				}
 				a.ServeHTTP(w, r)

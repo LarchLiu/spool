@@ -260,11 +260,17 @@
       const threadChips = [...threadGroup.querySelectorAll(".kanban-reference-chip")];
       const threadRects = threadChips.map(chip => chip.getBoundingClientRect());
       const threadBounds = threadGroup.getBoundingClientRect();
-      require(Math.abs(threadRects[0].top - threadRects[1].top) <= 1, "短 thread 标签在空间足够时应保持同行");
-      require(window.smokeWidth !== 390 || threadRects[2].top > threadRects[0].bottom, "窄屏长 thread 标签应换行而非横向滚动");
       const flowStyle = getComputedStyle(threadGroup);
       const availableWidth = threadBounds.width - parseFloat(flowStyle.paddingLeft) - parseFloat(flowStyle.paddingRight);
-      const singleRowWidth = threadRects.reduce((sum, rect) => sum + rect.width, 0) + 2 * parseFloat(flowStyle.columnGap);
+      const columnGap = parseFloat(flowStyle.columnGap);
+      report.threadChipGeometry = { availableWidth, columnGap, chips: threadRects.map(({ width, top }) => ({ width, top })) };
+      // System fonts differ across platforms; use the rendered widths to decide
+      // whether these titles fit together, rather than assuming that short means fit.
+      const shortRowWidth = threadRects[0].width + threadRects[1].width + columnGap;
+      require(shortRowWidth > availableWidth + 1 || Math.abs(threadRects[0].top - threadRects[1].top) <= 1, "短 thread 标签在空间足够时应保持同行");
+      require(shortRowWidth <= availableWidth + 1 || threadRects[1].top >= threadRects[0].bottom, "空间不足时短 thread 标签应换行");
+      require(window.smokeWidth !== 390 || threadRects[2].top > threadRects[0].bottom, "窄屏长 thread 标签应换行而非横向滚动");
+      const singleRowWidth = threadRects.reduce((sum, rect) => sum + rect.width, 0) + 2 * columnGap;
       require(singleRowWidth > availableWidth + 1 || Math.abs(threadRects[2].top - threadRects[0].top) <= 1, "空间足够时标签不应强制纵向排列");
       require(threadRects.every(rect => rect.left >= threadBounds.left && rect.right <= threadBounds.right && rect.bottom <= threadBounds.bottom) && threadBounds.bottom <= group().getBoundingClientRect().top, "thread 胶囊不应溢出，且仍位于 MCP 上方");
       const threadStyle = getComputedStyle(threadChips[0]), mcpStyle = getComputedStyle(group().querySelector(".composer-library-mcp"));

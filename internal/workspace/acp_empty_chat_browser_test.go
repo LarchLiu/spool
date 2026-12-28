@@ -31,6 +31,8 @@ func TestACPPreparedEmptyChatBrowser(t *testing.T) {
 	reports := make(chan map[string]any, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/smoke/preferences.js":
+			serveBrowserSmokePreferences(w)
 		case "/smoke/login":
 			http.SetCookie(w, cookie)
 			http.Redirect(w, r, "/", http.StatusFound)
@@ -70,7 +72,7 @@ func TestACPPreparedEmptyChatBrowser(t *testing.T) {
 					w.Header()[key] = values
 				}
 				w.Header().Del("Content-Length")
-				_, _ = w.Write(bytes.Replace(recorder.Body.Bytes(), []byte("</body>"), []byte(`<script>localStorage.setItem("spool.ui-preferences.v1",JSON.stringify({theme:"dark",language:"en"}));</script><script src="/smoke/probe.js"></script></body>`), 1))
+				_, _ = w.Write(browserSmokePage(recorder.Body.Bytes()))
 				return
 			}
 			app.ServeHTTP(w, r)

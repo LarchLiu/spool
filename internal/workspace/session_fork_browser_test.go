@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -66,6 +65,8 @@ func TestNativeForkBrowser(t *testing.T) {
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/smoke/preferences.js":
+					serveBrowserSmokePreferences(w)
 				case "/smoke/login":
 					http.SetCookie(w, cookie)
 					http.Redirect(w, r, "/", http.StatusFound)
@@ -114,7 +115,7 @@ func TestNativeForkBrowser(t *testing.T) {
 						w.Header()[key] = values
 					}
 					w.Header().Del("Content-Length")
-					w.Write(bytes.Replace(recorder.Body.Bytes(), []byte("</body>"), []byte(`<script>localStorage.setItem("spool.ui-preferences.v1",JSON.stringify({theme:"dark",language:"en"}));</script><script src="/smoke/probe.js"></script></body>`), 1))
+					w.Write(browserSmokePage(recorder.Body.Bytes()))
 				default:
 					if r.Method == "POST" && r.URL.Path == "/api/chats/"+chat.ID+"/fork" {
 						recorder := httptest.NewRecorder()

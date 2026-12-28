@@ -20,6 +20,8 @@ async function runPushBrowserSmoke(otherChat, width, owner, peer, group) {
     [...document.querySelectorAll(".notification-actions button")].find(
       (item) => item.textContent === label,
     );
+  const settingsControl = () =>
+    document.querySelector(".sidebar [aria-label='Settings']");
   await wait(
     () => document.querySelector(".chat-heading strong"),
     "chat loaded",
@@ -111,10 +113,10 @@ async function runPushBrowserSmoke(otherChat, width, owner, peer, group) {
     .querySelector(".appearance-dialog [aria-label='Close settings']")
     ?.click();
   await wait(
-    () => document.querySelector("[aria-label='Appearance and language']"),
-    "appearance control " + JSON.stringify({ languages: navigator.languages, desktop: window.spoolDesktop === true }),
+    settingsControl,
+    "settings control " + JSON.stringify({ languages: navigator.languages, desktop: window.spoolDesktop === true }),
   );
-  document.querySelector("[aria-label='Appearance and language']").click();
+  settingsControl().click();
   await wait(
     () =>
       document
@@ -176,7 +178,7 @@ async function runPushBrowserSmoke(otherChat, width, owner, peer, group) {
       );
       failingPath = path;
       finishFailure = undefined;
-      document.querySelector("[aria-label='Appearance and language']").click();
+      settingsControl().click();
       await wait(() => finishFailure, "pending notification state query");
       if (
         document

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,18 @@ import (
 
 	"github.com/coder/websocket"
 )
+
+func serveBrowserSmokePreferences(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/javascript")
+	_, _ = w.Write([]byte(`localStorage.setItem("spool.ui-preferences.v1",JSON.stringify({theme:"dark",language:"en"}));`))
+}
+
+// A synchronous same-origin script sets the fixture language before application
+// modules run, while preserving the production CSP prohibition on inline scripts.
+func browserSmokePage(page []byte) []byte {
+	page = bytes.Replace(page, []byte("<head>"), []byte(`<head><script src="/smoke/preferences.js"></script>`), 1)
+	return bytes.Replace(page, []byte("</body>"), []byte(`<script src="/smoke/probe.js"></script></body>`), 1)
+}
 
 type browserCommand struct {
 	Method string         `json:"method"`

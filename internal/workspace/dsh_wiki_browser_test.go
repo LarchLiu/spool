@@ -181,8 +181,7 @@ func TestDSHWikiRecoveryBrowser(t *testing.T) {
 			http.SetCookie(w, cookie)
 			http.Redirect(w, request, "/wiki.html?project="+project.ID+"&account="+ordinary.UserID+"&conversation="+chat.ID, http.StatusFound)
 		case "/smoke/preferences.js":
-			w.Header().Set("Content-Type", "text/javascript")
-			_, _ = w.Write([]byte(`localStorage.setItem("spool.ui-preferences.v1",JSON.stringify({theme:"dark",language:"en"}));`))
+			serveBrowserSmokePreferences(w)
 		case "/smoke/probe.js":
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(probe)
@@ -219,9 +218,7 @@ func TestDSHWikiRecoveryBrowser(t *testing.T) {
 			}
 			w.Header().Del("Content-Length")
 			w.WriteHeader(recorder.Code)
-			// 同源同步脚本先于应用 module 执行，保留生产 CSP 对内联脚本的限制。
-			page := bytes.Replace(recorder.Body.Bytes(), []byte("<head>"), []byte(`<head><script src="/smoke/preferences.js"></script>`), 1)
-			_, _ = w.Write(bytes.Replace(page, []byte("</body>"), []byte(`<script src="/smoke/probe.js"></script></body>`), 1))
+			_, _ = w.Write(browserSmokePage(recorder.Body.Bytes()))
 		default:
 			app.ServeHTTP(w, request)
 		}
