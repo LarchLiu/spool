@@ -226,18 +226,31 @@ final class NativeUi {
         return snapshot == null ? borderStrong : snapshot.themePalette.color("--control-border-strong");
     }
 
-    /** Focus is an explicit semantic border, never guessed from an equal-valued palette slot. */
+    // 默认不增加外圈；快照已合并用户偏好与系统强制无障碍，不能在此覆盖系统信号。
+    boolean moreContrast() {
+        NativeAppearanceSnapshot snapshot = appearanceRuntime == null ? appearanceSnapshot : appearanceRuntime.snapshot();
+        return snapshot != null && snapshot.moreContrast;
+    }
+
     GradientDrawable focusShape(int color, float radius) {
+        return focusShape(color, radius, 0);
+    }
+
+    /** 焦点强调与组件自身细边框分开绘制，普通模式及本地颜色刷新不改变边框几何。 */
+    GradientDrawable focusShape(int color, float radius, int border) {
         GradientDrawable drawable = new GradientDrawable() {
-            private final GradientDrawable inner = new GradientDrawable();
+            private final GradientDrawable outer = new GradientDrawable(), inner = new GradientDrawable();
             private int focus, fill;
             private boolean needsInner;
             // 普通 GradientState 无法重建这个语义化焦点绘制器。
             @Override public ConstantState getConstantState() { return null; }
             @Override public void draw(Canvas canvas) {
+                super.draw(canvas);
+                if (!moreContrast()) return;
                 int next = focusRing(), background = getColor().getDefaultColor();
                 if (next != focus || background != fill) {
-                    focus = next; fill = background; setStroke(dp(2), next);
+                    focus = next; fill = background;
+                    outer.setColor(0); outer.setStroke(dp(2), next); outer.setCornerRadius(dp(radius));
                     String base = String.format(java.util.Locale.ROOT, "#%06X", (background >>> 24 == 0 ? surface : background) & 0xffffff);
                     needsInner = NativePaletteColor.contrastRatio(String.format(java.util.Locale.ROOT, "#%06X", next & 0xffffff), base) < NativePaletteRules.minimumControlContrast;
                     if (needsInner) {
@@ -245,8 +258,8 @@ final class NativeUi {
                         inner.setColor(0); inner.setStroke(dp(2), ink); inner.setCornerRadius(Math.max(0, dp(radius) - dp(2)));
                     }
                 }
-                super.draw(canvas);
-                // An accent-colored border alone disappears inside a primary button.
+                outer.setBounds(getBounds()); outer.draw(canvas);
+                // 主动作同色背景需要内侧对比描边；它也只属于无障碍焦点强调。
                 if (needsInner) {
                     android.graphics.Rect bounds = getBounds(); int inset = dp(2);
                     inner.setBounds(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset); inner.draw(canvas);
@@ -254,7 +267,8 @@ final class NativeUi {
             }
         };
         drawable.setColor(color); drawable.setCornerRadius(dp(radius));
-        NativeLocalPresentation.fill(this, drawable, color, 0);
+        if (border != 0) drawable.setStroke(dp(1), border);
+        NativeLocalPresentation.fill(this, drawable, color, border);
         return drawable;
     }
 
@@ -288,9 +302,9 @@ final class NativeUi {
         };
         StateListDrawable drawable = new StateListDrawable();
         drawable.addState(new int[] {-android.R.attr.state_enabled}, bind.apply(disabled));
-        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_pressed}, bind.apply(focusShape(pressed, radius)));
-        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_hovered}, bind.apply(focusShape(hovered, radius)));
-        drawable.addState(new int[] {android.R.attr.state_focused}, bind.apply(focusShape(color, radius)));
+        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_pressed}, bind.apply(focusShape(pressed, radius, border)));
+        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_hovered}, bind.apply(focusShape(hovered, radius, border)));
+        drawable.addState(new int[] {android.R.attr.state_focused}, bind.apply(focusShape(color, radius, border)));
         drawable.addState(new int[] {android.R.attr.state_pressed}, bind.apply(shape(pressed, radius, border)));
         drawable.addState(new int[] {android.R.attr.state_hovered}, bind.apply(shape(hovered, radius, border)));
         drawable.addState(new int[0], bind.apply(shape(color, radius, border)));

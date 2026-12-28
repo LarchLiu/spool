@@ -9,6 +9,7 @@
 @import "./intelligent-ui/presentation.css";
 @import "./generated/palette.css";
 @import "./scrollbar.css";
+@import "./interaction-outlines.css";
 
 .application-error {
   min-height: 100dvh;
@@ -116,7 +117,7 @@ input[type="checkbox"]:indeterminate {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
 }
 input[type="checkbox"]:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring);
   outline-offset: 2px;
 }
 input[type="checkbox"]:disabled {
@@ -1373,7 +1374,7 @@ input[type="checkbox"]:disabled {
   background: var(--hover);
 }
 .people-group-members label:has(:checked) {
-  border-color: color-mix(in srgb, var(--color-primary) 25%, transparent);
+  border-color: var(--selection-border-color, color-mix(in srgb, var(--color-primary) 25%, transparent));
   background: color-mix(in srgb, var(--color-primary) 8%, var(--elevated));
 }
 .people-group-members label:has(:disabled) {
@@ -1697,7 +1698,7 @@ input[type="checkbox"]:disabled {
   background: var(--control-hover);
 }
 .direct-message-conversations button[aria-selected="true"] {
-  border-color: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  border-color: var(--selection-border-color, color-mix(in srgb, var(--color-primary) 18%, transparent));
   background: var(
     --appearance-people-selection,
     color-mix(in srgb, var(--color-primary) 9%, var(--elevated))
@@ -1705,7 +1706,7 @@ input[type="checkbox"]:disabled {
   color: var(--color-primary);
 }
 .direct-message-conversations button:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring);
   outline-offset: -2px;
 }
 .direct-message-status {
@@ -1914,7 +1915,7 @@ input[type="checkbox"]:disabled {
 }
 .direct-message-drag:focus-visible,
 .direct-message-edge:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring);
   outline-offset: -2px;
 }
 .direct-message-panel[data-operation] {
@@ -5085,7 +5086,7 @@ option {
   letter-spacing: var(--text-ui-letter-spacing);
 }
 .theme-options button[aria-pressed="true"] {
-  border-color: var(--color-primary);
+  border-color: var(--selection-control-border-color, var(--line));
   background: var(--soft);
 }
 .selected-check {
@@ -5181,7 +5182,7 @@ option {
   background: color-mix(in srgb, var(--control-hover) 50%, transparent);
 }
 .custom-select-menu button:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring);
   outline-offset: -2px;
 }
 .language-choice .custom-select-trigger {
@@ -5380,7 +5381,7 @@ option {
 }
 .avatar-styles button[aria-pressed="true"],
 .avatar-grid button[aria-pressed="true"] {
-  border-color: var(--color-primary);
+  border-color: var(--selection-control-border-color, var(--line));
   background: var(--soft);
 }
 .avatar-automatic {
@@ -5400,7 +5401,7 @@ option {
   letter-spacing: var(--text-ui-letter-spacing);
 }
 .avatar-automatic[aria-pressed="true"] {
-  border-color: var(--color-primary);
+  border-color: var(--selection-control-border-color, var(--line));
 }
 .avatar-automatic > span {
   flex: 1;
@@ -6830,12 +6831,12 @@ option {
   letter-spacing: var(--text-ui-letter-spacing);
 }
 
-/* 按钮、选择器与菜单保留键盘焦点；文本输入沿用基础边框，不额外画外圈。 */
+/* 键盘焦点仍正常移动；额外外圈统一由无障碍显示 token 控制。 */
 :where(button, input, select, textarea, summary, a[href], [tabindex]):focus-visible {
-  outline: 2px solid var(--focus-ring) !important;
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring) !important;
   outline-offset: 2px;
 }
-/* 只读输入没有编辑光标，必须像按钮一样保留可见的键盘焦点。 */
+/* 可编辑文本沿用基础边框和光标；只读输入像按钮一样遵循无障碍外圈策略。 */
 :is(
   input:is(:not([type]), [type="text"], [type="search"], [type="email"], [type="url"], [type="tel"], [type="password"], [type="number"]):not([readonly]),
   textarea:not([readonly]),

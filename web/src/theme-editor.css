@@ -86,7 +86,7 @@
   background: var(--soft);
 }
 .theme-editor-dialog button[aria-pressed="true"] {
-  border-color: var(--color-primary);
+  border-color: var(--selection-control-border-color, var(--border-strong));
   font-weight: var(--typography-weight-semibold);
 }
 .theme-variant-toggle {

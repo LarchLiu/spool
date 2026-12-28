@@ -19,7 +19,7 @@
 }
 /* 焦点在滚动裁切区内绘制，与选中指示器独立，鼠标点击不强制显示。 */
 .segmented-tabs :is(button, a, [tabindex]):focus-visible {
-  outline: 2px solid var(--focus-ring) !important;
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring) !important;
   outline-offset: -2px;
 }
 .segmented-tabs-viewport {
@@ -106,7 +106,7 @@
   .segmented-tabs:not([data-positioned])
   .segmented-tab.selected {
   background: var(--sidebar);
-  border-color: var(--border-strong);
+  border-color: var(--selection-border-color, var(--border-strong));
 }
 @media (forced-colors: active) {
   .segmented-tabs :is(button, a, [tabindex]):focus-visible {

@@ -53,8 +53,8 @@ final class NativePeopleConversations extends LinearLayout {
             FrameLayout row = new FrameLayout(ui.context);
             row.setClipToPadding(false);
             row.setTag(id); row.setFocusable(true); row.setSelected(selected); row.setContentDescription(NativeAvatars.name(identity) + (group ? "" : " (" + label + ")"));
-            row.setBackground(ui.states(selected ? palette.selection : 0, 9, selected ? palette.border : 0, ui.controlHover, 0));
-            chrome.paint(row, next -> { NativePeoplePalette colors = new NativePeoplePalette(next); WebPalette tokens = next.palette; row.setBackground(ui.states(row.isSelected() ? colors.selection : 0, chrome.corner(next, 9), row.isSelected() ? colors.border : 0, tokens.controlHover, 0)); });
+            row.setBackground(ui.states(selected ? palette.selection : 0, 9, selected && ui.moreContrast() ? palette.border : 0, ui.controlHover, 0));
+            chrome.paint(row, next -> { NativePeoplePalette colors = new NativePeoplePalette(next); WebPalette tokens = next.palette; row.setBackground(ui.states(row.isSelected() ? colors.selection : 0, chrome.corner(next, 9), row.isSelected() && next.moreContrast ? colors.border : 0, tokens.controlHover, 0)); });
             row.setPadding(ui.dp(4), ui.dp(9), ui.dp(4), ui.dp(9)); NativeDomainPresentation.find(ui).padding(row, 9, 9);
             LinearLayout content = ui.column(); content.setGravity(Gravity.CENTER_HORIZONTAL);
             if (group) {

@@ -321,7 +321,11 @@ export function useCodeThemeOptions<T extends object>(
         :where(*)::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
         :where(*)::-webkit-scrollbar-track, :where(*)::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
         :where(*)::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--scrollbar-radius); }
-        @media (forced-colors: active) { :host, :where(*) { scrollbar-color: auto; } }
+        :where(:focus-visible) { outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring) !important; outline-offset: -2px; }
+        @media (forced-colors: active) {
+          :host, :where(*) { scrollbar-color: auto; }
+          :where(:focus-visible) { outline-color: Highlight !important; }
+        }
       `,
       onPostRender(
         node: HTMLElement,

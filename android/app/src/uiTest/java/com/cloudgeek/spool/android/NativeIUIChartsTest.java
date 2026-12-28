@@ -115,6 +115,45 @@ public class NativeIUIChartsTest {
         target.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
     }
 
+    @Test @Config(sdk = {26, 35}) public void focusedCategoryOnlyAddsABorderInMoreContrastAndKeepsSelection() throws Exception {
+        java.util.Map<String, String> values = new java.util.HashMap<>();
+        NativeAppearancePreferences preferences = new NativeAppearancePreferences(new NativeAppearancePreferences.Storage() {
+            public String read(String group) { return values.get(group); }
+            public boolean save(String group, String value) { values.put(group, value); return true; }
+        });
+        NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+        java.util.function.Supplier<NativeAppearanceSnapshot> refresh = () -> runtime.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0),
+                preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(), activity.get().getResources().getConfiguration(),
+                activity.get().getResources().getDisplayMetrics(), 320, "en");
+        NativeUi ui = new NativeUi(activity.get(), false); ui.appearanceRuntime = runtime; ui.refreshPresentation(refresh.get(), "en");
+        for (String kind : KINDS) {
+            if (chart != null) chart.close(); chart = new NativeIUICharts(ui, kind);
+            android.widget.LinearLayout content = ui.column(); Button outside = ui.button("Outside chart", false, () -> {});
+            content.addView(chart); content.addView(outside); activity.get().setContentView(content);
+            bind(props("kg", "A", 3, "B", 7)); keyboardMode(); Button category = button("B");
+            assertTrue(category.requestFocus()); category.performClick();
+            for (boolean more : new boolean[] {false, true, false}) {
+                assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
+                refresh.get(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+                var background = category.getBackground(); background.setBounds(0, 0, 80, 40);
+                Bitmap image = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888);
+                try {
+                    background.draw(new Canvas(image));
+                    assertEquals("普通分类焦点不增加描边，选中背景保留", !more, image.getPixel(40, 0) == image.getPixel(40, 20));
+                } finally { image.recycle(); }
+                assertSame(category, button("B")); assertSame(category, chart.findFocus()); assertSelected("B");
+                assertTrue(category.getText().toString().contains("7 kg"));
+                assertTrue(outside.requestFocus()); assertFalse(category.hasFocus()); assertSelected("B");
+                background = category.getBackground(); background.setBounds(0, 0, 80, 40);
+                Bitmap blurred = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888);
+                try {
+                    background.draw(new Canvas(blurred));
+                    assertEquals("离开图表后不能留下旧焦点描边，选中底色仍保留", blurred.getPixel(40, 20), blurred.getPixel(40, 0));
+                } finally { blurred.recycle(); }
+                assertTrue(category.requestFocus());
+            }
+        }
+    }
     @Test @Config(sdk = {26, 35}) public void valueUpdatesPreserveKeyboardFocusSelectionAndCurrentValues() throws Exception {
         for (String kind : KINDS) {
             show(kind, props("", "A", 1, "B", 2, "C", 3));

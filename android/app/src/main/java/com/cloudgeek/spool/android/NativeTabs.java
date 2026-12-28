@@ -54,7 +54,7 @@ class NativeTabs extends FrameLayout {
         if (presentation == null) presentation = new NativeDomainPresentation(parent, this);
         NativeUi ui = presentation.ui; this.ui = ui;
         setDefaultFocusHighlightEnabled(false);
-        indicator = ui.shape(ui.dark ? ui.sidebar : ui.elevated, 4, ui.dark ? ui.borderStrong : 0);
+        indicator = ui.shape(ui.dark ? ui.sidebar : ui.elevated, 4, ui.dark && ui.moreContrast() ? ui.borderStrong : 0);
         track = new NativeSurface(ui, ui.soft, ui.line, 8, 0, 0, 0);
         track.setDefaultFocusHighlightEnabled(false);
         addView(track, new FrameLayout.LayoutParams(-1, -2));
@@ -139,6 +139,7 @@ class NativeTabs extends FrameLayout {
             // 普通模式保留轨道原有分隔线；增强对比度再提高边框，不让机制接入提前改变经典颜色。
             track.updateAppearance(palette.soft, next.moreContrast ? palette.text : palette.line, owner.corner(next, 8), palette.shadow);
             indicator.setColor(next.dark ? palette.sidebar : palette.elevated);
+            indicator.setStroke(next.dark && next.moreContrast ? ui.dp(1) : 0, palette.borderStrong);
             reduceMotion = next.reduceMotion;
             if (reduceMotion) { stopAnimation(); animateSelection = false; indicatorBounds.set(indicatorTarget); finishTextColors(); tabs.invalidate(); }
         });

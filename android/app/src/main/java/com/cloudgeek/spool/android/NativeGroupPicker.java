@@ -92,8 +92,14 @@ final class NativeGroupPicker extends Dialog {
             NativeCheckbox check = new NativeCheckbox(ui); check.setChecked(selected.contains(id)); check.setEnabled(!busy && (selected.contains(id) || selected.size() < limit)); check.setContentDescription(NativeAvatars.name(person));
             row.addView(check, new LinearLayout.LayoutParams(-2, -2));
             int fill = selected.contains(id) ? androidx.core.graphics.ColorUtils.blendARGB(ui.elevated, ui.primary, .08f) : 0;
-            int border = selected.contains(id) ? androidx.core.graphics.ColorUtils.setAlphaComponent(ui.primary, 64) : 0;
+            int border = selected.contains(id) && ui.moreContrast() ? androidx.core.graphics.ColorUtils.setAlphaComponent(ui.primary, 64) : 0;
             row.setBackground(ui.states(fill, 9, border, ui.controlActive, fill)); row.setAlpha(check.isEnabled() ? 1 : .55f);
+            chrome.paint(row, next -> {
+                WebPalette palette = next.palette;
+                int selectedFill = check.isChecked() ? androidx.core.graphics.ColorUtils.blendARGB(palette.elevated, palette.primary, .08f) : 0;
+                int selectedBorder = check.isChecked() && next.moreContrast ? androidx.core.graphics.ColorUtils.setAlphaComponent(palette.primary, 64) : 0;
+                row.setBackground(ui.states(selectedFill, chrome.corner(next, 9), selectedBorder, palette.controlActive, selectedFill));
+            });
             LinearLayout.LayoutParams avatar = new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)); avatar.setMarginStart(ui.dp(10) - focusInset); row.addView(ui.avatar(person, 26), avatar);
             LinearLayout.LayoutParams label = new LinearLayout.LayoutParams(0, -2, 1); label.setMarginStart(ui.dp(10)); row.addView(NativeDomainPresentation.find(ui).label(NativeAvatars.name(person), "text.ui"), label);
             check.setOnCheckedChangeListener((view, checked) -> { if (checked) selected.add(id); else selected.remove(id); rows(); }); row.setOnClickListener(view -> { if (check.isEnabled()) check.toggle(); }); memberRows.addView(row);

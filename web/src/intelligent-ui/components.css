@@ -361,15 +361,15 @@
 .iui-table-wrap:focus-visible,
 .iui-select-trigger:focus-visible,
 .iui-select-menu [role="option"]:focus-visible {
-  /* 应用全局隐藏 outline；沙箱控件单独保留可见键盘焦点。 */
-  outline: 2px solid var(--focus-ring) !important;
+  /* 沙箱控件与宿主共用无障碍显示的外圈策略。 */
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring) !important;
   outline-offset: 1px;
 }
 
 .iui-select-trigger:focus-visible,
 .iui-select-menu [role="option"]:focus-visible {
-  /* 受限选择列表独立保留键盘焦点，不依赖宿主的全局 outline 策略。 */
-  outline: 2px solid var(--focus-ring) !important;
+  /* 保持列表内部描边位置，显示与否由共享策略决定。 */
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring) !important;
   outline-offset: -2px;
 }
 
@@ -460,7 +460,7 @@
 .iui-segmented > .iui-choice[aria-checked="true"] {
   background: var(--selected);
   color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
+  box-shadow: inset 0 0 0 var(--selection-outline-width, 0px) var(--border-strong);
   font-weight: 600;
 }
 
@@ -686,7 +686,7 @@
 }
 
 .iui-choice:focus-visible {
-  outline: 2px solid var(--focus-ring) !important;
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring) !important;
   outline-offset: 1px;
 }
 

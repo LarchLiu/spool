@@ -1231,9 +1231,9 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
         float radius = presentation.corner(normalRadius, next);
         StateListDrawable drawable = new StateListDrawable();
         drawable.addState(new int[] {-android.R.attr.state_enabled}, ui.shape(fill, radius, border));
-        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_pressed}, ui.focusShape(primary ? palette.primaryHover : palette.controlActive, radius));
-        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_hovered}, ui.focusShape(primary ? palette.primaryHover : palette.controlHover, radius));
-        drawable.addState(new int[] {android.R.attr.state_focused}, ui.focusShape(fill, radius));
+        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_pressed}, ui.focusShape(primary ? palette.primaryHover : palette.controlActive, radius, border));
+        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_hovered}, ui.focusShape(primary ? palette.primaryHover : palette.controlHover, radius, border));
+        drawable.addState(new int[] {android.R.attr.state_focused}, ui.focusShape(fill, radius, border));
         drawable.addState(new int[] {android.R.attr.state_pressed}, ui.shape(primary ? palette.primaryHover : palette.controlActive, radius, border));
         drawable.addState(new int[] {android.R.attr.state_hovered}, ui.shape(primary ? palette.primaryHover : palette.controlHover, radius, border));
         drawable.addState(new int[0], ui.shape(fill, radius, border)); return drawable;

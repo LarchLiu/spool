@@ -37,7 +37,7 @@
   background: var(--selected);
 }
 .file-panel-button:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--color-primary);
   outline-offset: -2px;
 }
 .file-panel-button:disabled {
@@ -96,7 +96,7 @@
 }
 .file-panel-tabs.segmented [aria-selected="true"] {
   background: var(--soft);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 var(--selection-outline-width, 0px) var(--line);
 }
 .git-panel .file-tree-pane {
   overflow: auto;

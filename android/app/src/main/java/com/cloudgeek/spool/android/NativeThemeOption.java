@@ -55,7 +55,8 @@ final class NativeThemeOption extends ViewGroup {
         WebPalette palette = next == null ? ui.currentPalette() : next.palette;
         icon.setImageTintList(android.content.res.ColorStateList.valueOf(palette.text));
         check.setImageTintList(android.content.res.ColorStateList.valueOf(palette.primary));
-        int border = isSelected() ? palette.primary : next == null ? palette.line : NativeDomainPresentation.color(next, "border");
+        // 选中背景和勾选始终保留，强调描边仅在无障碍显示开启时替代组件细边框。
+        int border = isSelected() && ui.moreContrast() ? palette.primary : next == null ? palette.line : NativeDomainPresentation.color(next, "border");
         setBackground(ui.states(isSelected() ? palette.soft : palette.input,
                 domain == null ? 11 : domain.corner(next, 11), border, palette.controlActive, palette.input));
     }

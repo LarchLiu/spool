@@ -148,6 +148,76 @@ async function start(t, domain, params = {}, launchOptions = {}) {
   return { page, context, origin, errors, external, remote };
 }
 test(
+  "无障碍外框：默认关闭，通过正式设置开启和关闭后立即更新选中与键盘描边",
+  options,
+  async (t) => {
+    const { page, errors, external } = await start(t, "settings");
+    await page.locator(".side-foot").getByRole("button", { name: "Settings", exact: true }).click();
+    const dialog = page.locator(".appearance-dialog");
+    await dialog.waitFor();
+    await page.locator(".personalization-settings summary").filter({ hasText: "Accessibility display" }).click();
+    const selected = page.locator('.theme-options button[aria-pressed="true"]');
+    const screenshots = fileURLToPath(new URL("../../build/artifacts/accessibility-outlines/", import.meta.url));
+    await mkdir(screenshots, { recursive: true });
+    for (const mode of ["light", "dark"]) {
+      await theme(page, mode);
+      const geometry = await selected.evaluate(node => {
+        window.selectedOutlineNode = node;
+        const rect = node.getBoundingClientRect();
+        return { width: rect.width, height: rect.height };
+      });
+      for (const state of ["initial", "on", "off"]) {
+        if (state !== "initial") {
+          await page.getByRole("button", { name: "Increased contrast", exact: true }).click();
+          await page.getByRole("option", { name: state === "on" ? "More contrast" : "Follow system", exact: true }).click();
+        }
+        const enabled = state === "on";
+        await page.waitForFunction(enabled => document.documentElement.dataset.appearanceContrast === (enabled ? "more" : "system"), enabled);
+        await page.keyboard.press("Tab");
+        await selected.focus();
+        const result = await selected.evaluate(node => {
+          const style = getComputedStyle(node), rect = node.getBoundingClientRect();
+          return {
+            same: node === window.selectedOutlineNode,
+            active: node === document.activeElement,
+            keyboard: node.matches(":focus-visible"),
+            outline: style.outlineStyle,
+            outlineWidth: parseFloat(style.outlineWidth),
+            border: style.borderTopColor,
+            ordinaryBorder: getComputedStyle(node.parentElement.querySelector('button[aria-pressed="false"]')).borderTopColor,
+            checked: !!node.querySelector(".selected-check"),
+            width: rect.width, height: rect.height,
+          };
+        });
+        assert.deepEqual([result.same, result.active, result.keyboard, result.checked], [true, true, true, true]);
+        assert.equal(result.outline, enabled ? "solid" : "none");
+        assert.equal(result.outlineWidth, enabled ? 2 : 0);
+        assert.notEqual(result.border, "rgba(0, 0, 0, 0)", "组件自身细边框始终保留");
+        assert.equal(result.border === result.ordinaryBorder, !enabled, "仅选中强调色与键盘外圈同时受控");
+        assert.deepEqual({ width: result.width, height: result.height }, geometry, "开关不改变控件几何或重建节点");
+        await page.screenshot({ path: screenshots + `${mode}-${state}.png` });
+      }
+    }
+    await page.emulateMedia({ forcedColors: "active" });
+    await selected.focus();
+    assert.equal(await selected.evaluate(node => getComputedStyle(node).outlineStyle), "solid", "系统强制无障碍显示仍优先");
+    await page.emulateMedia({ forcedColors: "none" });
+    await domain(page, "group");
+    const member = page.locator(".people-group-members label").first();
+    await member.locator('input[type="checkbox"]').check();
+    await member.evaluate(node => { window.outlineMemberNode = node; });
+    for (const contrast of ["system", "more", "system"]) {
+      await change(page, "normal", { accessibility: { contrast } });
+      assert.equal(await member.evaluate(node => getComputedStyle(node).borderTopColor === "rgba(0, 0, 0, 0)"), contrast === "system");
+      assert.equal(await member.evaluate(node => node === window.outlineMemberNode), true);
+      assert.equal(await member.locator('input[type="checkbox"]').isChecked(), true);
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
   "滚动条：侧栏与文件预览统一细条、亮暗配色和圆角，不影响滚动与主题控件",
   options,
   async (t) => {
@@ -639,6 +709,7 @@ test(
         }
       }
     }
+    await change(page, "large", { accessibility: { contrast: "more" } });
     const title = page.locator(".chat-title-trigger");
     await title.focus();
     assert.equal(await title.evaluate(node => {
@@ -756,7 +827,10 @@ test(
         await field.evaluate(node => { node.readOnly = true; node.blur(); });
         await page.keyboard.press("Tab");
         await field.focus();
-        assert.equal(await field.evaluate(node => document.activeElement === node && node.matches(":focus-visible") && getComputedStyle(node).outlineStyle === "solid" && parseFloat(getComputedStyle(node).outlineWidth) >= 2), true, `${name}/${forced} 只读字段不能依赖不会出现的编辑光标表示焦点`);
+        assert.deepEqual(await field.evaluate(node => {
+          const style = getComputedStyle(node);
+          return [document.activeElement === node, node.matches(":focus-visible"), style.outlineStyle, parseFloat(style.outlineWidth)];
+        }), [true, true, forced ? "solid" : "none", forced ? 2 : 0], `${name}/${forced} 只读字段保留真实焦点，外圈遵循无障碍模式`);
         assert.equal(await field.inputValue(), "Draft 中文");
       }
     }

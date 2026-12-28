@@ -1,0 +1,27 @@
+/* 额外选中描边和键盘焦点外圈默认关闭，复用无障碍显示的增强对比度设置。 */
+:root {
+  --focus-outline-width: 0px;
+  --focus-outline-style: none;
+  --selection-outline-width: 0px;
+  --selection-border-color: transparent;
+  /* 带自身细边框的控件使用各自的普通边框色，不随选中强调一起消失。 */
+  --selection-control-border-color: initial;
+}
+:root[data-appearance-contrast="more"] {
+  --focus-outline-width: 2px;
+  --focus-outline-style: solid;
+  --selection-outline-width: 1px;
+  /* 无效自定义属性值让各控件采用自身的主题描边色。 */
+  --selection-border-color: initial;
+  --selection-control-border-color: var(--color-primary);
+}
+@media (forced-colors: active) {
+  :root,
+  :root[data-appearance-contrast="more"] {
+    --focus-outline-width: 2px;
+    --focus-outline-style: solid;
+    --selection-outline-width: 1px;
+    --selection-border-color: initial;
+    --selection-control-border-color: Highlight;
+  }
+}

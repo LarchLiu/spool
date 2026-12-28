@@ -180,15 +180,61 @@ public class NativePeopleTest {
                     picker.heading.requestFocus();
                     layout(picker.modal, ui.dp(360), ui.dp(800));
                     LinearLayout row = (LinearLayout) picker.memberRows.getChildAt(0);
-                    assertMemberCheckbox(row, false, ui.input);
+                    WebPalette palette = NativeCodePresentation.defaults(ui).palette;
+                    assertMemberCheckbox(row, false, palette.input);
                     assertTrue(row.performClick());
                     layout(picker.modal, ui.dp(360), ui.dp(800));
-                    assertMemberCheckbox((LinearLayout) picker.memberRows.getChildAt(0), true, ui.primary);
+                    assertMemberCheckbox((LinearLayout) picker.memberRows.getChildAt(0), true, palette.primary);
                 } finally { picker.dismiss(); }
             }
         }
     }
 
+    private Bitmap rowBackground(View row) {
+        android.graphics.drawable.Drawable background = row.getBackground();
+        background.setState(new int[] {android.R.attr.state_enabled}); background.setBounds(0, 0, 80, 60);
+        Bitmap image = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888); background.draw(new Canvas(image)); return image;
+    }
+    @Test public void selectedMembersAndConversationsOnlyAddBordersInMoreContrastWithoutReplacingRows() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            java.util.Map<String, String> values = new java.util.HashMap<>();
+            NativeAppearancePreferences preferences = new NativeAppearancePreferences(new NativeAppearancePreferences.Storage() {
+                public String read(String group) { return values.get(group); }
+                public boolean save(String group, String value) { values.put(group, value); return true; }
+            });
+            NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+            java.util.function.Supplier<NativeAppearanceSnapshot> refresh = () -> runtime.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0),
+                    preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(), controller.get().getResources().getConfiguration(),
+                    controller.get().getResources().getDisplayMetrics(), 360, "en");
+            NativeUi ui = new NativeUi(controller.get(), false); ui.appearanceRuntime = runtime; ui.refreshPresentation(refresh.get(), "en");
+            JSONObject fixture = fixtures(); JSONArray profiles = fixture.getJSONArray("peopleProfiles"), online = fixture.getJSONArray("peopleOnline");
+            NativePeopleModel model = new NativePeopleModel(); model.open("bob", profiles);
+            List<String> chosen = new ArrayList<>();
+            NativePeopleConversations rail = new NativePeopleConversations(ui, chosen::add, () -> {});
+            controller.get().setContentView(rail); rail.bind("alice", model, online, true, id -> person(profiles, id)); layout(rail, 72, 800); idle();
+            View conversation = null;
+            for (int i = 0; i < rail.items.getChildCount(); i++) if (rail.items.getChildAt(i).isSelected()) conversation = rail.items.getChildAt(i);
+            assertNotNull(conversation);
+            NativeGroupPicker picker = new NativeGroupPicker(ui, null, (name, members, completion) -> {}, group -> {});
+            try {
+                picker.selected.add("bob"); picker.bind(new JSONArray().put(person(profiles, "bob")), null); picker.show(); idle();
+                View member = picker.memberRows.getChildAt(0);
+                for (boolean more : new boolean[] {false, true, false}) {
+                    assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
+                    refresh.get(); idle();
+                    for (View row : new View[] {member, conversation}) {
+                        Bitmap image = rowBackground(row);
+                        try { assertEquals("普通选中行仅保留背景，无障碍模式增加描边", !more, image.getPixel(40, 0) == image.getPixel(40, 30)); }
+                        finally { image.recycle(); }
+                    }
+                    assertSame(member, picker.memberRows.getChildAt(0)); assertTrue(((CheckBox) ((LinearLayout) member).getChildAt(0)).isChecked());
+                    assertTrue(conversation.isSelected()); assertTrue(conversation.isFocusable()); assertTrue(chosen.isEmpty());
+                }
+                assertTrue(conversation.performClick()); assertEquals(List.of("bob"), chosen);
+                assertTrue(member.performClick()); assertTrue(picker.selected.isEmpty());
+            } finally { picker.dismiss(); }
+        }
+    }
     @Test public void groupPickerPrunesDepartedMembersAndIgnoresClosedAsyncResults() throws Exception {
         JSONObject fixture = fixtures(); JSONArray profiles = fixture.getJSONArray("peopleProfiles"); RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         List<NativeGroupPicker.Completion> pending = new ArrayList<>(); java.util.concurrent.atomic.AtomicInteger completed = new java.util.concurrent.atomic.AtomicInteger();
@@ -214,7 +260,8 @@ public class NativePeopleTest {
                         picker.modal.layout(0, 0, ui.dp(width), picker.modal.getMeasuredHeight());
                         assertFalse(picker.submit.isEnabled());
                         assertEquals(1, picker.count.getLineCount());
-                        assertEquals(ui.muted, picker.notice.getCurrentTextColor());
+                        // 子窗口使用生产快照的校准色，不把父级旧 WebPalette 别名当成最终颜色。
+                        assertEquals(NativeCodePresentation.defaults(ui).palette.muted, picker.notice.getCurrentTextColor());
                         android.widget.TextView notice = roleText(ui, picker.notice.getText().toString(), "text.secondary");
                         notice.measure(View.MeasureSpec.makeMeasureSpec(picker.notice.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
                         assertEquals(notice.getTextSize(), picker.notice.getTextSize(), .01f);

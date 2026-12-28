@@ -829,7 +829,7 @@ final class NativeMeetingWindow extends Dialog {
             setOrientation(HORIZONTAL);
             StateListDrawable background = new StateListDrawable();
             background.addState(new int[]{android.R.attr.state_pressed}, ui.shape(ui.controlActive, 8, 0));
-            background.addState(new int[]{android.R.attr.state_selected}, ui.shape(ui.selected, 8, ui.borderStrong));
+            background.addState(new int[]{android.R.attr.state_selected}, ui.shape(ui.selected, 8, ui.moreContrast() ? ui.borderStrong : 0));
             background.addState(new int[]{android.R.attr.state_hovered}, ui.shape(ui.hover, 8, 0));
             background.addState(new int[0], ui.shape(0, 8, 0));
             setBackground(background);
@@ -837,7 +837,7 @@ final class NativeMeetingWindow extends Dialog {
             presentation.paint(this, next -> {
                 WebPalette palette = next.palette;
                 setBackground(ui.states(isSelected() ? palette.selected : 0, presentation.corner(next, 8),
-                        isSelected() ? NativeDomainPresentation.color(next, "border") : 0, palette.controlActive, isSelected() ? palette.selected : 0, palette.hover));
+                        isSelected() && next.moreContrast ? NativeDomainPresentation.color(next, "border") : 0, palette.controlActive, isSelected() ? palette.selected : 0, palette.hover));
             });
             setBaselineAligned(false);
             ImageView icon = ui.decorativeIcon("audio_lines", 14);

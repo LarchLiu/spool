@@ -24,13 +24,14 @@ async function focused(locator) {
       width: parseFloat(style.outlineWidth),
       style: style.outlineStyle,
       color: style.outlineColor,
+      enabled: document.documentElement.dataset.appearanceContrast === "more" || matchMedia("(forced-colors: active)").matches,
     };
   });
   assert.ok(
     indicator.visible &&
-      indicator.width >= 2 &&
-      indicator.style !== "none" &&
-      indicator.color !== "rgba(0, 0, 0, 0)",
+      (indicator.enabled
+        ? indicator.width >= 2 && indicator.style !== "none" && indicator.color !== "rgba(0, 0, 0, 0)"
+        : indicator.width === 0 || indicator.style === "none"),
     `Visible keyboard focus: ${JSON.stringify(indicator)}`,
   );
 }
@@ -234,6 +235,13 @@ test(
           exact: true,
         });
         await focused(source);
+        const node = await source.evaluate(el => { window.outlineSourceNode = el; return el.textContent; });
+        for (const contrast of ["more", "system"]) {
+          await page.evaluate(contrast => window.iuiPresentation.appearance.update("accessibility", { contrast }), contrast);
+          await page.waitForFunction(contrast => document.documentElement.dataset.appearanceContrast === contrast, contrast);
+          await focused(source);
+          assert.equal(await source.evaluate(el => el === window.outlineSourceNode && el.textContent), node, "无障碍外圈切换不重建 IUI 按钮或改变状态");
+        }
         assert.equal(await source.locator("svg.lucide-code-xml").count(), 1);
         assert.equal(await source.getAttribute("aria-pressed"), "false");
         await page.keyboard.press("Enter");

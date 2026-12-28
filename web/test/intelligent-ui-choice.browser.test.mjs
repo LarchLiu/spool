@@ -33,7 +33,9 @@ async function focused(locator) {
       (el) =>
         document.activeElement === el &&
         el.matches(":focus-visible") &&
-        parseFloat(getComputedStyle(el).outlineWidth) >= 2,
+        (document.documentElement.dataset.appearanceContrast === "more" || matchMedia("(forced-colors: active)").matches
+          ? parseFloat(getComputedStyle(el).outlineWidth) >= 2
+          : getComputedStyle(el).outlineStyle === "none"),
     ),
     true,
   );

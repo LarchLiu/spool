@@ -152,7 +152,10 @@ final class NativeIUICharts extends LinearLayout {
                 button.setText(text); button.setContentDescription(text);
                 // 分类可能重排，所有监听器都必须使用本次数据的下标。
                 button.setOnClickListener(view -> select(index));
-                button.setOnFocusChangeListener((view, focus) -> { if (focus) select(index); });
+                button.setOnFocusChangeListener((view, focus) -> {
+                    if (focus) select(index);
+                    else paintSelection(view, presentation.snapshot());
+                });
                 button.setOnHoverListener((view, event) -> { if (event.getActionMasked() == MotionEvent.ACTION_HOVER_ENTER) select(index); return false; });
                 button.setOnKeyListener((view, key, event) -> {
                     if (event.getAction() != KeyEvent.ACTION_DOWN || !event.hasNoModifiers()) return false;
@@ -203,9 +206,8 @@ final class NativeIUICharts extends LinearLayout {
     private void paintSelection(View button, NativeAppearanceSnapshot next) {
         WebPalette palette = next.palette;
         int selectedFill = palette.selected;
-        int focus = next.themePalette.color("--focus-ring");
         button.setBackground(ui.shape(button.isSelected() ? selectedFill : 0, presentation.corner(6, next),
-                button.hasFocus() ? next.moreContrast ? palette.text : focus : 0));
+                button.hasFocus() && next.moreContrast ? palette.text : 0));
     }
 
     private static boolean textValid(String value, int max) { return value.length() <= max && !NativeIUIRenderer.trim(value).isEmpty(); }

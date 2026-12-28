@@ -12,7 +12,9 @@ final class NativeSwitch extends Switch {
         super(ui.context);
         setText(""); setShowText(false); setSplitTrack(false);
         setContentDescription(label);
-        setBackground(null);
+        setDefaultFocusHighlightEnabled(false);
+        setBackground(ui.states(0, 99, 0, 0, 0, 0));
+        NativeLocalPresentation.observe(ui, this);
         setSwitchMinWidth(ui.dp(40)); setSwitchPadding(0);
         setMinHeight(ui.dp(36)); setMinimumHeight(ui.dp(36));
         setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));

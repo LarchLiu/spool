@@ -871,6 +871,40 @@ public class NativeIUIRendererTest {
         }
     }
 
+    @Test public void inputAndActionKeepThinBordersAndKeyboardFocusWhileOnlyAccessibleOutlinesToggle() throws Exception {
+        java.util.Map<String, String> values = new java.util.HashMap<>();
+        NativeAppearancePreferences preferences = new NativeAppearancePreferences(new NativeAppearancePreferences.Storage() {
+            public String read(String group) { return values.get(group); }
+            public boolean save(String group, String value) { values.put(group, value); return true; }
+        });
+        NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+        java.util.function.Supplier<NativeAppearanceSnapshot> refresh = () -> runtime.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0),
+                preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(), activity.get().getResources().getConfiguration(),
+                activity.get().getResources().getDisplayMetrics(), 320, "en");
+        renderer.close(); ui = new NativeUi(activity.get(), false); ui.appearanceRuntime = runtime; ui.refreshPresentation(refresh.get(), "en");
+        renderer = create(ui); activity.get().setContentView(renderer);
+        render(node("Stack", new JSONObject(), node("Input", props("draft").put("label", "Draft")),
+                node("Button", new JSONObject().put("label", "Action").put("onClick", handler("click")))), 0);
+        EditText input = descendant(renderer, EditText.class); Button action = (Button) textView(renderer, "Action");
+        for (boolean more : new boolean[] {false, true, false}) {
+            assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
+            NativeAppearanceSnapshot next = refresh.get(); ui.refreshPresentation(next, "en"); frame();
+            for (View control : new View[] {input, action}) {
+                android.graphics.drawable.Drawable background = control.getBackground(); background.setBounds(0, 0, 80, 40);
+                Bitmap focused = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888), ordinary = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888);
+                try {
+                    background.setState(new int[] {android.R.attr.state_enabled, android.R.attr.state_focused}); background.draw(new Canvas(focused));
+                    background.setState(new int[] {android.R.attr.state_enabled}); background.draw(new Canvas(ordinary));
+                    assertEquals("普通焦点保留原组件边框，无障碍显示才叠加外圈", !more, focused.sameAs(ordinary));
+                    if (!more) assertEquals(next.themePalette.color("--control-border-strong"), focused.getPixel(40, 0));
+                } finally { focused.recycle(); ordinary.recycle(); }
+                inputMode(false); assertTrue(control.isFocusable()); assertTrue(control.requestFocus()); assertTrue(control.hasFocus());
+            }
+            assertSame(input, descendant(renderer, EditText.class)); assertEquals("draft", input.getText().toString());
+            assertTrue(calls.isEmpty());
+        }
+        key(action, KeyEvent.KEYCODE_SPACE); assertEquals(1, calls.size());
+    }
     @Test public void chartsAndTableExposeEquivalentTextAndRejectInvalidWholeChart() throws Exception {
         JSONArray data = new JSONArray().put(new JSONObject().put("label", "negative").put("value", -Double.MAX_VALUE))
                 .put(new JSONObject().put("label", "positive").put("value", Double.MAX_VALUE));

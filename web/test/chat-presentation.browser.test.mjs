@@ -161,9 +161,10 @@ test(
       // 用真实键盘输入进入 focus-visible；鼠标打开后仅调用 focus() 不应强制显示键盘外圈。
       await page.keyboard.press("Tab");
       await focus.focus();
-      assert.equal(await focus.evaluate(node => document.activeElement === node && node.matches(":focus-visible") && getComputedStyle(node).outlineStyle === "solid"), true);
+      assert.equal(await focus.evaluate(node => document.activeElement === node && node.matches(":focus-visible") && getComputedStyle(node).outlineStyle === "none"), true, "默认关闭键盘外圈，但保留真实焦点");
       await page.evaluate(() => window.spoolChatPresentation.appearance.update("accessibility", { contrast: "more" }));
       await frames(page);
+      assert.equal(await focus.evaluate(node => document.activeElement === node && getComputedStyle(node).outlineStyle === "solid"), true, "开启增强对比度后立即显示键盘外圈");
       assert.equal(await popup.evaluate(node => {
         const probe = document.createElement("span"); probe.style.color = "var(--control-border-strong)"; node.append(probe);
         const color = getComputedStyle(probe).color; probe.remove();

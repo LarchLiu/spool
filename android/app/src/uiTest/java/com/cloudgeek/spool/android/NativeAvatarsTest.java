@@ -230,6 +230,44 @@ public class NativeAvatarsTest {
         assertEquals("spool:1", NativeAvatars.choices("\n", 0).get(0));
     }
 
+    @Test public void selectedAvatarKeepsBackgroundChecksAndLabelsWhileOnlyAccessibleBordersToggle() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            java.util.Map<String, String> values = new java.util.HashMap<>();
+            NativeAppearancePreferences preferences = new NativeAppearancePreferences(new NativeAppearancePreferences.Storage() {
+                public String read(String group) { return values.get(group); }
+                public boolean save(String group, String value) { values.put(group, value); return true; }
+            });
+            NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+            java.util.function.Supplier<NativeAppearanceSnapshot> refresh = () -> runtime.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0),
+                    preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(), controller.get().getResources().getConfiguration(),
+                    controller.get().getResources().getDisplayMetrics(), 360, "en");
+            NativeUi ui = new NativeUi(controller.get(), false); ui.appearanceRuntime = runtime; ui.refreshPresentation(refresh.get(), "en");
+            NativeAvatarPicker picker = new NativeAvatarPicker(ui, new JSONObject("{id:'alice',nickname:'Mobile user'}"),
+                    (avatar, done) -> fail("外观刷新不能保存头像"), ignored -> {});
+            try {
+                picker.show(); View root = picker.getWindow().getDecorView();
+                label(root, "Pixel Art").performClick(); label(root, "Avatar 1").performClick();
+                View preset = label(root, "Pixel Art"), avatar = label(root, "Avatar 1");
+                for (boolean more : new boolean[] {false, true, false}) {
+                    assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
+                    NativeAppearanceSnapshot next = refresh.get(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+                    for (View selected : new View[] {preset, avatar}) {
+                        assertTrue(selected.isSelected()); assertTrue(selected.isFocusable());
+                        android.graphics.drawable.Drawable background = selected.getBackground(); background.setState(new int[] {android.R.attr.state_enabled}); background.setBounds(0, 0, 80, 60);
+                        Bitmap image = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888);
+                        try {
+                            background.draw(new Canvas(image));
+                            assertEquals("普通选中头像保留组件细边框", more ? next.palette.primary : NativeDomainPresentation.color(next, "border"), image.getPixel(40, 0));
+                            assertEquals(next.palette.soft, image.getPixel(40, 30));
+                        } finally { image.recycle(); }
+                    }
+                    assertSame(preset, label(root, "Pixel Art")); assertSame(avatar, label(root, "Avatar 1"));
+                    assertEquals("选中头像的勾选标记仍在", 2, ((ViewGroup) avatar).getChildCount());
+                    assertEquals("Avatar 1", avatar.getContentDescription());
+                }
+            } finally { picker.dismiss(); }
+        }
+    }
     @Test public void assistantPickerOffersOnlyFourRobotPresetsAndSavesSharedOptions() throws Exception {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false);

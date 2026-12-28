@@ -72,7 +72,7 @@
     summary,
     [role="tabpanel"]
   ):focus-visible {
-  outline: 2px solid var(--color-primary-focus);
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--color-primary-focus);
   outline-offset: 3px;
 }
 .settings-sidebar {
@@ -1538,7 +1538,7 @@
   text-decoration: none;
 }
 .settings-release-version a:focus-visible {
-  outline: 2px solid var(--color-primary-focus);
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--color-primary-focus);
   outline-offset: 3px;
 }
 .settings-release-name {

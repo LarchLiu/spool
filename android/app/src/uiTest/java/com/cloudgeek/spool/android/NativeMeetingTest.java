@@ -832,6 +832,16 @@ public class NativeMeetingTest {
         ReflectionHelpers.setField(capture, "active", take);
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             var ui = new NativeUi(controller.get(), false, "en");
+            java.util.Map<String, String> values = new java.util.HashMap<>();
+            NativeAppearancePreferences preferences = new NativeAppearancePreferences(new NativeAppearancePreferences.Storage() {
+                public String read(String group) { return values.get(group); }
+                public boolean save(String group, String value) { values.put(group, value); return true; }
+            });
+            NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+            java.util.function.Supplier<NativeAppearanceSnapshot> refresh = () -> runtime.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0),
+                    preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(), controller.get().getResources().getConfiguration(),
+                    controller.get().getResources().getDisplayMetrics(), 360, "en");
+            ui.appearanceRuntime = runtime; ui.refreshPresentation(refresh.get(), "en");
             var remote = new JSONObject().put("id", "local-meeting").put("title", take.title)
                     .put("status", "recording").put("duration_ms", 1000).put("created_at", 1760000000000L);
             var window = new NativeMeetingWindow(ui, project, capture, "Project", () -> auth, Runnable::run,
@@ -853,6 +863,17 @@ public class NativeMeetingTest {
                 View drawer = find(root, v -> v instanceof NativeDrawer);
                 ViewGroup row = archiveRow(drawer, take.title);
                 assertTrue(row.isSelected()); assertText(row, "00:01");
+                for (boolean more : new boolean[] {false, true, false}) {
+                    assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
+                    refresh.get(); idle(0);
+                    var background = row.getBackground(); background.setState(new int[] {android.R.attr.state_enabled}); background.setBounds(0, 0, 80, 60);
+                    Bitmap image = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888);
+                    try {
+                        background.draw(new Canvas(image));
+                        assertEquals("普通选中会议仅保留背景，无障碍显示才增加描边", !more, image.getPixel(40, 0) == image.getPixel(40, 30));
+                    } finally { image.recycle(); }
+                    assertSame(row, archiveRow(drawer, take.title)); assertTrue(row.isSelected());
+                }
                 take.captured(second, 0, second.length); idle(250);
                 assertSame(row, archiveRow(drawer, take.title)); assertText(row, "00:02");
                 layoutMeeting(root, 360);

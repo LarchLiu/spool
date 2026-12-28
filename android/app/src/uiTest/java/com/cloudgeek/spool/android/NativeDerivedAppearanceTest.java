@@ -248,7 +248,8 @@ public class NativeDerivedAppearanceTest {
                 Object diagramView = preview.diagram, rows = unified.rows; long typography = env.appearance.snapshot().typographyRevision, layout = env.appearance.snapshot().layoutRevision;
                 for (String style : new String[] {"paper", "mist", "forest", "graphite", "spool"}) {
                     NativeAppearanceSnapshot next = env.update("palette", new JSONObject().put("theme_style", style));
-                    assertEquals(next.palette.input, background(block.getBackground(), 300, 5));
+                    // NativeSurface 由 onDraw 绘制基础表面，不要求额外的 background Drawable。
+                    assertEquals(next.palette.input, pixel(block, block.getWidth() / 2, 5));
                     assertEquals(next.palette.muted, block.language.getCurrentTextColor()); readable(block.language.getCurrentTextColor(), next.palette.input);
                     assertEquals(next.palette.borderStrong, background(patch.getChildAt(0).getBackground(), 300, 0));
                     NativeSurface surface = first(preview.getWindow().getDecorView(), NativeSurface.class); assertNotNull(surface);

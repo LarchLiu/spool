@@ -261,7 +261,7 @@ body,
   color: #ffb4ab;
 }
 .capture-toolbar button:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--color-primary);
   outline-offset: 2px;
 }
 .capture-toolbar .capture-confirm {

@@ -78,8 +78,8 @@
 .iui-block-header .markdown-code-copy:focus-visible,
 .iui-block-retry:focus-visible,
 .iui-source:focus-visible {
-  /* 仅为这些键盘控件覆盖应用级 outline reset。 */
-  outline: 2px solid var(--focus-ring) !important;
+  /* 保持键盘操作，额外外圈遵循共享无障碍显示策略。 */
+  outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring) !important;
   outline-offset: 1px;
 }
 

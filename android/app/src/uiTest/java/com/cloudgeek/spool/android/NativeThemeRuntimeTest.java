@@ -163,6 +163,118 @@ public class NativeThemeRuntimeTest {
             }
         }
     }
+    private android.graphics.Bitmap renderBackground(android.graphics.drawable.Drawable drawable, int width, int height, int... states) {
+        drawable.setState(states);
+        drawable.setBounds(0, 0, width, height);
+        android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888);
+        drawable.draw(new android.graphics.Canvas(bitmap));
+        return bitmap;
+    }
+    @Test public void focusOutlinesDefaultOffKeepThinBordersAndFollowUserAndSystemContrastLive() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            for (boolean dark : new boolean[] {false, true}) {
+                NativeAppearancePreferences preferences = new NativeAppearancePreferences(new Storage());
+                NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+                NativeUi ui = new NativeUi(activity, dark, "en"); ui.appearanceRuntime = runtime;
+                android.graphics.drawable.Drawable[] focused = null, ordinary = null;
+                // 默认关闭 → 用户开启 → 用户恢复默认 → 系统强制开启 → 系统恢复。
+                for (int step = 0; step < 5; step++) {
+                    assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("accessibility",
+                            new JSONObject().put("contrast", step == 1 ? "more" : "system")));
+                    NativeAppearanceSnapshot snapshot = runtime.refresh(dark ? "dark" : "light", new NativeTypographyPreferences.Snapshot("normal", 0),
+                            preferences.snapshot(), new NativeAppearanceSystem.Signals(false, step == 3, false, true, true, false),
+                            activity.getResources().getConfiguration(), activity.getResources().getDisplayMetrics(), 600, "en");
+                    ui.refreshPresentation(snapshot, "en");
+                    assertEquals(step == 1 || step == 3, ui.moreContrast());
+                    if (focused == null) {
+                        focused = new android.graphics.drawable.Drawable[] {ui.states(ui.input, 8, ui.line, ui.controlActive, ui.soft),
+                                ui.states(0, 8, 0, ui.controlActive, 0), ui.states(ui.primary, 8, 0, ui.primaryHover, ui.soft)};
+                        ordinary = new android.graphics.drawable.Drawable[] {ui.states(ui.input, 8, ui.line, ui.controlActive, ui.soft),
+                                ui.states(0, 8, 0, ui.controlActive, 0), ui.states(ui.primary, 8, 0, ui.primaryHover, ui.soft)};
+                    }
+                    // 本地颜色登记只能更新组件细边框，不能在普通模式重新引入焦点外圈。
+                    NativeLocalPresentation.refresh(ui);
+                    for (int index = 0; index < focused.length; index++) for (int extra : new int[] {0, android.R.attr.state_pressed, android.R.attr.state_hovered}) {
+                        int[] focusStates = extra == 0 ? new int[] {android.R.attr.state_enabled, android.R.attr.state_focused}
+                                : new int[] {android.R.attr.state_enabled, android.R.attr.state_focused, extra};
+                        int[] normalStates = extra == 0 ? new int[] {android.R.attr.state_enabled} : new int[] {android.R.attr.state_enabled, extra};
+                        android.graphics.Bitmap actual = renderBackground(focused[index], 80, 40, focusStates);
+                        android.graphics.Bitmap expected = renderBackground(ordinary[index], 80, 40, normalStates);
+                        try {
+                            assertEquals("焦点只在无障碍显示开启时增加描边", !snapshot.moreContrast, actual.sameAs(expected));
+                            if (index == 0 && !snapshot.moreContrast)
+                                assertEquals("普通焦点仍保留组件细边框", snapshot.palette.line, actual.getPixel(40, 0));
+                        } finally { actual.recycle(); expected.recycle(); }
+                    }
+                    android.graphics.Bitmap disabledFocus = renderBackground(focused[0], 80, 40, android.R.attr.state_focused);
+                    android.graphics.Bitmap disabled = renderBackground(ordinary[0], 80, 40);
+                    try { assertTrue("禁用态不绘制焦点强调", disabledFocus.sameAs(disabled)); }
+                    finally { disabledFocus.recycle(); disabled.recycle(); }
+                }
+            }
+        }
+    }
+    @Test public void selectedThemeCheckboxSwitchAndKeyboardKeepSemanticsWhenOutlinesToggle() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            NativeAppearancePreferences preferences = new NativeAppearancePreferences(new Storage());
+            NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+            java.util.function.Supplier<NativeAppearanceSnapshot> refresh = () -> runtime.refresh("light", new NativeTypographyPreferences.Snapshot("normal", 0),
+                    preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(), activity.getResources().getConfiguration(), activity.getResources().getDisplayMetrics(), 600, "en");
+            NativeUi parent = new NativeUi(activity, false, "en"); parent.appearanceRuntime = runtime; parent.refreshPresentation(refresh.get(), "en");
+            LinearLayout root = parent.column(); activity.setContentView(root);
+            try (NativeDomainPresentation domain = new NativeDomainPresentation(parent, root)) {
+                NativeUi ui = domain.ui;
+                java.util.concurrent.atomic.AtomicInteger clicks = new java.util.concurrent.atomic.AtomicInteger();
+                android.widget.Button action = ui.button("Action", false, clicks::incrementAndGet);
+                NativeThemeOption theme = ui.themeOption("Light", "sun", true, clicks::incrementAndGet);
+                NativeCheckbox checkbox = new NativeCheckbox(ui); checkbox.setChecked(true);
+                NativeSwitch toggle = new NativeSwitch(ui, "Enabled"); toggle.setChecked(true);
+                NativeSelect select = new NativeSelect(ui, "Choice", "one", new String[] {"one"}, new String[] {"One"}, false, ignored -> {});
+                root.addView(action); root.addView(theme, new LinearLayout.LayoutParams(120, 110)); root.addView(checkbox); root.addView(toggle); root.addView(select);
+                frame(root);
+                int height = theme.getHeight(), checkboxWidth = checkbox.getWidth(), padding = checkbox.getCompoundPaddingLeft();
+                android.graphics.Bitmap switchView = android.graphics.Bitmap.createBitmap(toggle.getWidth(), toggle.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+                try {
+                    toggle.draw(new android.graphics.Canvas(switchView)); toggle.draw(new android.graphics.Canvas(switchView));
+                    assertFalse(toggle.isDirty()); NativeLocalPresentation.refresh(ui);
+                    assertTrue("已绘制开关必须随共享外观刷新失效，不能只在手工 draw 时读到新外圈", toggle.isDirty());
+                } finally { switchView.recycle(); }
+                for (boolean more : new boolean[] {false, true, false}) {
+                    assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
+                    NativeAppearanceSnapshot snapshot = refresh.get(); frame(root);
+                    android.graphics.Bitmap tile = renderBackground(theme.getBackground(), 120, 110, android.R.attr.state_enabled);
+                    android.graphics.Bitmap glyph = renderBackground(checkbox.getButtonDrawable(), 24, 24, android.R.attr.state_enabled, android.R.attr.state_focused);
+                    android.graphics.Bitmap switchFocus = renderBackground(toggle.getBackground(), 80, 40, android.R.attr.state_enabled, android.R.attr.state_focused);
+                    try {
+                        assertEquals("选中卡片的普通细边框不使用强调色", more ? snapshot.palette.primary : NativeDomainPresentation.color(snapshot, "border"), tile.getPixel(60, 0));
+                        assertEquals("选中背景保留", snapshot.palette.soft, tile.getPixel(60, 55));
+                        assertEquals("勾选标记保留", View.VISIBLE, theme.getChildAt(2).getVisibility());
+                        assertEquals("复选框只在无障碍模式绘制外侧焦点环", more, (glyph.getPixel(1, 12) >>> 24) != 0);
+                        assertEquals("开关只在无障碍模式绘制焦点环", more, (switchFocus.getPixel(40, 0) >>> 24) != 0);
+                    } finally { tile.recycle(); glyph.recycle(); switchFocus.recycle(); }
+                    assertTrue(theme.isSelected()); assertTrue(checkbox.isChecked()); assertTrue(toggle.isChecked());
+                    assertEquals(height, theme.getHeight()); assertEquals(checkboxWidth, checkbox.getWidth()); assertEquals(padding, checkbox.getCompoundPaddingLeft());
+                    Object viewRoot = org.robolectric.util.ReflectionHelpers.callInstanceMethod(root, "getViewRootImpl");
+                    org.robolectric.util.ReflectionHelpers.callInstanceMethod(viewRoot, "ensureTouchMode",
+                            org.robolectric.util.ReflectionHelpers.ClassParameter.from(boolean.class, false));
+                    for (View control : new View[] {action, theme, checkbox, toggle, select}) {
+                        assertTrue("关闭外圈不关闭键盘焦点", control.isFocusable());
+                        assertTrue(control.getClass().getSimpleName(), control.requestFocus()); assertTrue(control.hasFocus());
+                    }
+                    assertTrue(action.requestFocus());
+                    action.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_SPACE));
+                    action.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_SPACE));
+                    assertTrue(checkbox.requestFocus());
+                    checkbox.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_SPACE));
+                    checkbox.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_SPACE));
+                    assertFalse("空格仍切换复选框", checkbox.isChecked()); checkbox.setChecked(true);
+                }
+                assertEquals(3, clicks.get());
+            }
+        }
+    }
     @Test public void chatComposerPrimaryIconsFollowThemesWithoutChangingOtherControls() throws Exception {
         composerIconsFollowThemes("chat");
     }
@@ -324,6 +436,18 @@ public class NativeThemeRuntimeTest {
                     snapshot.themePalette.colors.get("--sidebar")) >= 4.5);
             tabs.select("second"); frame(root); Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250)); frame(root);
             assertEquals(snapshot.palette.text, tabs.button("second").getCurrentTextColor());
+            for (boolean more : new boolean[] {false, true, false}) {
+                assertNotEquals(NativeAppearancePreferences.Update.INVALID, preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
+                runtime.refresh("dark", new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                        activity.getResources().getConfiguration(), activity.getResources().getDisplayMetrics(), 600, "en");
+                frame(root);
+                android.graphics.drawable.Drawable indicator = org.robolectric.util.ReflectionHelpers.getField(tabs, "indicator");
+                android.graphics.Bitmap rendered = renderBackground(indicator, 80, 40);
+                try {
+                    assertEquals("暗色选中指示器的额外描边也遵循共享无障碍设置", !more, rendered.getPixel(40, 0) == rendered.getPixel(40, 20));
+                } finally { rendered.recycle(); }
+                assertTrue(tabs.button("second").isSelected());
+            }
         }
     }
     @Test public void invalidSavedVariantFallsBackButNewUpdatesAndDraftCommitsDoNotWriteOrPublish() throws Exception {

@@ -76,7 +76,7 @@ final class NativeCheckbox extends CheckBox {
                 canvas.drawRoundRect(0, 0, size, size, radius, radius, paint);
                 paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1); paint.setColor(edge);
                 canvas.drawRoundRect(.5f, .5f, size - .5f, size - .5f, Math.max(0, radius - .5f), Math.max(0, radius - .5f), paint);
-                if (!readOnly && enabled && focused) {
+                if (!readOnly && enabled && focused && ui.moreContrast()) {
                     paint.setStrokeWidth(2); paint.setColor(focus());
                     canvas.drawRoundRect(-3, -3, size + 3, size + 3, radius + 3, radius + 3, paint);
                 }
