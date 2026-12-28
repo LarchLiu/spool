@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import { createTestViteServer } from "./vite-fixture.mjs";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
 import { readDesktopPreload } from "./desktop-preload-fixture.mjs";
 import { defaultAppearance } from "../.test-build/appearance-preferences.js";
+import { assertThinScrollbars } from "./scrollbar-assertions.mjs";
 
 const chrome = process.env.CHROME_BIN;
 const frames = (page) =>
@@ -17,7 +19,7 @@ const frames = (page) =>
         ),
       ),
   );
-async function start(t, query = "") {
+async function start(t, query = "", launchOptions = {}) {
   requireRunTemp();
   const server = await createTestViteServer(t, {
     configFile: fileURLToPath(
@@ -45,6 +47,7 @@ async function start(t, query = "") {
   const browser = await chromium.launch({
     executablePath: chrome,
     headless: true,
+    ...launchOptions,
   });
   t.after(() => browser.close());
   const page = await browser.newPage({
@@ -178,6 +181,53 @@ const metrics = (page) =>
       overflow: document.documentElement.scrollWidth > innerWidth + 1,
     };
   });
+
+test(
+  "统一滚动条：文件源码与 Wiki 差异 Shadow DOM 保持细条、实际滚动和文本选区",
+  { skip: !chrome, timeout: 90000 },
+  async (t) => {
+    const { page, errors, requests } = await start(t, "", {
+      ignoreDefaultArgs: ["--hide-scrollbars"],
+    });
+    await page.setViewportSize({ width: 640, height: 420 });
+    const screenshots = fileURLToPath(
+      new URL("../../build/artifacts/unified-scrollbars/", import.meta.url),
+    );
+    await mkdir(screenshots, { recursive: true });
+    for (const name of ["source", "wiki"]) {
+      await surface(page, name);
+      if (name === "wiki") {
+        await page.getByRole("button", { name: "History", exact: true }).click();
+        await page.getByRole("button", { name: "Compare", exact: true }).click();
+      }
+      await page.waitForFunction(() => {
+        const host = document.querySelector("diffs-container");
+        return host && !host.closest("[hidden]") &&
+          host.shadowRoot?.querySelector("[data-code]")?.textContent.trim();
+      });
+      await frames(page);
+      await selectShadowSource(page);
+      for (const mode of ["light", "dark"]) {
+        await page.evaluate(theme => {
+          window.spoolDocumentPresentation.setUI({ theme, language: "en" });
+        }, mode);
+        await frames(page);
+        const scrollers = await assertThinScrollbars(page, mode);
+        if (name === "wiki") {
+          assert.ok(scrollers.some(entry => entry.shadow && entry.horizontal), "Wiki 差异必须覆盖真实 Shadow DOM 横向溢出");
+        }
+        await retainedShadowSource(page);
+        const scroller = page.locator(name === "source" ? ".file-preview-scroll" : "diffs-container [data-code]").first();
+        await scroller.evaluate(node => { node.scrollLeft = 100; });
+        assert.ok(await scroller.evaluate(node => node.scrollLeft > 0), `${name} 横向滚动仍可用`);
+        await scroller.hover();
+        await page.screenshot({ path: screenshots + `${name}-code-${mode}.png` });
+      }
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(requests, []);
+  },
+);
 
 test(
   "屏蔽正文宽度：Wiki 与文件预览加载三档旧值后均恢复原容器布局且不改存储",

@@ -32,6 +32,24 @@ public class NativeThemePaletteTest {
                 assertEquals(palette.colors.get("--focus-ring"), palette.colors.get("--color-primary-focus"));
             }
     }
+    @Test public void ordinaryFramesRetainRawBordersWhileControlsAndMoreContrastStayCalibrated() {
+        for (String style : List.of("spool", "paper", "mist", "forest", "graphite"))
+            for (boolean dark : new boolean[] {false, true}) {
+                Map<String, String> raw = new LinkedHashMap<>(NativeThemeData.classic(dark));
+                raw.putAll(NativeThemeData.overrides(style, dark));
+                String frame = NativeThemePalette.expressions(raw).get("--border-strong");
+                NativeThemePalette.Result ordinary = resolve(style, dark, false), enhanced = resolve(style, dark, true);
+                assertEquals(style + "/" + dark, frame, ordinary.colors.get("--border-strong"));
+                assertEquals(ordinary.color("--border-strong"), ordinary.palette.borderStrong);
+                assertNotEquals(frame, ordinary.colors.get("--control-border-strong"));
+                assertEquals(enhanced.colors.get("--control-border-strong"), enhanced.colors.get("--border-strong"));
+                assertEquals(ordinary.colors.get("--control-border-strong"), enhanced.colors.get("--border-strong"));
+                for (String background : List.of("--surface", "--input", "--elevated")) {
+                    assertTrue(NativePaletteColor.contrastRatio(ordinary.colors.get("--control-border-strong"), ordinary.colors.get(background)) >= 3);
+                    assertTrue(NativePaletteColor.contrastRatio(enhanced.colors.get("--border-strong"), enhanced.colors.get(background)) >= 3);
+                }
+            }
+    }
     @Test public void customSeedsAreDerivedAndAuditedIncludingBlackWhiteGrayAndSaturatedColors() {
         for (String seed : List.of("#000000", "#FFFFFF", "#808080", "#00FF00", "#FF00FF", "#0000FF"))
             for (boolean dark : new boolean[] {false, true}) {
@@ -43,6 +61,7 @@ public class NativeThemePaletteTest {
                     assertEquals(seed, palette.colors.get("--surface"));
                     assertEquals(seed, palette.colors.get("--elevated"));
                     assertEquals(palette.colors.get("--control-active"), palette.colors.get("--line"));
+                    assertEquals(palette.colors.get("--control-active"), palette.colors.get("--border-strong"));
                     assertEquals(palette.colors.get("--control-hover"), palette.colors.get("--track"));
                 }
             }
@@ -74,9 +93,24 @@ public class NativeThemePaletteTest {
         assertFalse(palette.fallback);
         for (String role : List.of("sidebar", "elevated", "input", "text", "muted", "border"))
             assertEquals(roles.get(role), palette.colors.get(role.equals("border") ? "--border-strong" : "--" + role));
+        assertEquals(roles.get("border"), palette.colors.get("--control-border-strong"));
         assertEquals("#000000", palette.colors.get("--header"));
         assertTrue(NativePaletteColor.contrastRatio(palette.colors.get("--color-on-primary"), "#FFFFFF") >= 4.5);
         assertNotEquals("#FFFFFF", palette.colors.get("--color-on-primary"));
+    }
+    @Test public void invalidExplicitBordersKeepPublicConflictRolesAndBuiltinFallback() {
+        Map<String, String> roles = Map.of("background", "#FFFFFF", "accent", "#000000", "border", "#FFFFFF");
+        NativeThemePalette.Result palette = NativeThemePalette.resolve("custom", false, "paper", roles, Map.of(), false, false);
+        assertTrue(palette.fallback);
+        assertEquals(resolve("paper", false, false).colors, palette.colors);
+        assertEquals(3, palette.conflicts.size());
+        for (NativeThemePalette.Conflict conflict : palette.conflicts) {
+            assertTrue(List.of("border.surface", "border.input", "border.elevated").contains(conflict.id));
+            assertEquals("--border-strong", conflict.foreground);
+            assertEquals(3, conflict.target, 0);
+            assertNotNull(conflict.suggestion);
+            assertTrue(NativePaletteColor.contrastRatio(conflict.suggestion, "#FFFFFF") >= 3);
+        }
     }
     @Test public void expressionsRejectUnknownReferencesCyclesAndExecutableCss() {
         assertEquals("#808080", NativeThemePalette.expressions(Map.of("--a", "#000", "--b", "#FFF", "--c", "color-mix(in srgb, var(--a) 50%, var(--b))")).get("--c"));

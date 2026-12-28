@@ -29,7 +29,7 @@ for (const [theme_style, light, dark] of [
       );
       assert.ok(
         contrastRatio(
-          palette.colors["--border-strong"],
+          palette.colors["--control-border-strong"],
           palette.colors["--elevated"],
         ) >= 3,
       );

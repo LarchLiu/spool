@@ -28,8 +28,8 @@ final class NativeThemePalette {
             this.id = ink.equals("color-primary") ? "link." + surface : ink.equals("color-on-primary") ? "action." + surface
                     : ink.equals("error-text") ? "error.message" : ink.equals("notice-text") ? "notice.message"
                     : ink.equals("focus-ring") ? "focus." + surface : ink.startsWith("notification-") ? "notification." + ink.substring(13)
-                    : ink.equals("border-strong") ? "border." + surface : ink + "." + surface;
-            this.foreground = foreground; this.background = background;
+                    : ink.equals("control-border-strong") ? "border." + surface : ink + "." + surface;
+            this.foreground = ink.equals("control-border-strong") ? "--border-strong" : foreground; this.background = background;
             this.ratio = ratio; this.target = target; this.suggestion = suggestion;
         }
     }
@@ -150,6 +150,7 @@ final class NativeThemePalette {
         return result;
     }
     private static void calibrate(Map<String, String> colors, Set<String> explicit, boolean more, boolean reduceTransparency) {
+        String frameBorder = colors.get("--border-strong");
         if (reduceTransparency) colors.put("--header", NativePaletteColor.compositeColor(colors.get("--header"), colors.get("--surface")));
         double target = more ? NativePaletteRules.enhancedTextContrast : NativePaletteRules.minimumTextContrast;
         for (String role : List.of("text", "muted", "subtle")) if (!explicit.contains(role))
@@ -164,6 +165,9 @@ final class NativeThemePalette {
         if (!explicit.contains("border")) adjust(colors, "--border-strong", backgrounds(colors, CONTROL_BACKGROUNDS), NativePaletteRules.minimumControlContrast);
         for (String role : List.of("--notification-completed", "--notification-failed", "--notification-approval"))
             adjust(colors, role, backgrounds(colors, "--surface"), NativePaletteRules.minimumControlContrast);
+        // 普通外框保留主题原色；必要控件边界与校验仍使用校准后的私有运行时色。
+        colors.put("--control-border-strong", colors.get("--border-strong"));
+        if (!more && !explicit.contains("border")) colors.put("--border-strong", frameBorder);
     }
     private static void adjust(Map<String, String> colors, String role, List<String> backgrounds, double target) {
         colors.put(role, readableAcross(colors.get(role), backgrounds, target));
@@ -201,7 +205,7 @@ final class NativeThemePalette {
         for (String role : List.of("--notification-completed", "--notification-failed", "--notification-approval"))
             audit(conflicts, colors, role, NativePaletteRules.minimumControlContrast, "--surface");
         audit(conflicts, colors, "--subtle", text, TEXT_BACKGROUNDS);
-        audit(conflicts, colors, "--border-strong", NativePaletteRules.minimumControlContrast, CONTROL_BACKGROUNDS);
+        audit(conflicts, colors, "--control-border-strong", NativePaletteRules.minimumControlContrast, CONTROL_BACKGROUNDS);
         return Collections.unmodifiableList(conflicts);
     }
     private static void audit(List<Conflict> conflicts, Map<String, String> colors, String foreground, double target, String... backgrounds) {

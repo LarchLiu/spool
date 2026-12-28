@@ -221,6 +221,11 @@ final class NativeUi {
         return snapshot == null ? text : snapshot.themePalette.color("--focus-ring");
     }
 
+    int controlBorder() {
+        NativeAppearanceSnapshot snapshot = appearanceRuntime == null ? appearanceSnapshot : appearanceRuntime.snapshot();
+        return snapshot == null ? borderStrong : snapshot.themePalette.color("--control-border-strong");
+    }
+
     /** Focus is an explicit semantic border, never guessed from an equal-valued palette slot. */
     GradientDrawable focusShape(int color, float radius) {
         GradientDrawable drawable = new GradientDrawable() {
@@ -253,15 +258,42 @@ final class NativeUi {
         return drawable;
     }
 
+    Drawable sendStates(int color, float radius, int pressed, int hovered) {
+        GradientDrawable disabled = shape(controlBorder(), radius, 0);
+        NativeLocalPresentation.controlBorder(this, disabled);
+        return states(color, radius, 0, pressed, disabled, hovered);
+    }
+
     Drawable states(int color, float radius, int border, int pressed, int disabled, int hovered) {
+        return states(color, radius, border, pressed, shape(disabled, radius, border), hovered);
+    }
+
+    Drawable fieldStates(int color, float radius) {
+        return controlStates(color, radius, color, color, controlHover);
+    }
+
+    Drawable controlStates(int color, float radius, int pressed, int disabled, int hovered) {
+        int border = controlBorder();
+        return states(color, radius, border, pressed, shape(disabled, radius, border), hovered, true);
+    }
+
+    private Drawable states(int color, float radius, int border, int pressed, GradientDrawable disabled, int hovered) {
+        return states(color, radius, border, pressed, disabled, hovered, false);
+    }
+
+    private Drawable states(int color, float radius, int border, int pressed, GradientDrawable disabled, int hovered, boolean controlStroke) {
+        java.util.function.UnaryOperator<GradientDrawable> bind = shape -> {
+            if (controlStroke) NativeLocalPresentation.controlStroke(this, shape);
+            return shape;
+        };
         StateListDrawable drawable = new StateListDrawable();
-        drawable.addState(new int[] {-android.R.attr.state_enabled}, shape(disabled, radius, border));
-        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_pressed}, focusShape(pressed, radius));
-        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_hovered}, focusShape(hovered, radius));
-        drawable.addState(new int[] {android.R.attr.state_focused}, focusShape(color, radius));
-        drawable.addState(new int[] {android.R.attr.state_pressed}, shape(pressed, radius, border));
-        drawable.addState(new int[] {android.R.attr.state_hovered}, shape(hovered, radius, border));
-        drawable.addState(new int[0], shape(color, radius, border));
+        drawable.addState(new int[] {-android.R.attr.state_enabled}, bind.apply(disabled));
+        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_pressed}, bind.apply(focusShape(pressed, radius)));
+        drawable.addState(new int[] {android.R.attr.state_focused, android.R.attr.state_hovered}, bind.apply(focusShape(hovered, radius)));
+        drawable.addState(new int[] {android.R.attr.state_focused}, bind.apply(focusShape(color, radius)));
+        drawable.addState(new int[] {android.R.attr.state_pressed}, bind.apply(shape(pressed, radius, border)));
+        drawable.addState(new int[] {android.R.attr.state_hovered}, bind.apply(shape(hovered, radius, border)));
+        drawable.addState(new int[0], bind.apply(shape(color, radius, border)));
         return drawable;
     }
 
@@ -338,13 +370,13 @@ final class NativeUi {
         view.chatBound = true;
         chatPresentation.paint(view, snapshot -> {
             if (snapshot.paletteChanged)
-                view.setImageTintList(ColorStateList.valueOf(chatColor(view.send ? "onPrimary" : "muted", muted)));
+                view.setImageTintList(view.tintColors(chatColor(view.send ? "onPrimary" : "muted", muted)));
             if (snapshot.paletteChanged || snapshot.shapeChanged) {
-                view.setBackground(states(view.send ? chatColor("primary", primary) : 0,
-                        radius >= 50 ? radius : chatPresentation.corner(radius), 0,
-                        chatColor(view.send ? "primaryHover" : softPressed ? "soft" : "controlActive", controlActive),
-                        view.send ? chatColor("border", borderStrong) : 0,
-                        chatColor(view.send ? "primaryHover" : "controlHover", controlHover)));
+                float corner = radius >= 50 ? radius : chatPresentation.corner(radius);
+                view.setBackground(view.send ? sendStates(chatColor("primary", primary), corner,
+                        chatColor("primaryHover", primaryHover), chatColor("primaryHover", primaryHover))
+                        : states(0, corner, 0, chatColor(softPressed ? "soft" : "controlActive", controlActive),
+                                0, chatColor("controlHover", controlHover)));
             }
             view.reduceMotion = snapshot.reduceMotion;
             view.updateSpin();
@@ -594,7 +626,7 @@ final class NativeUi {
         NativeLocalPresentation.hint(view, view.getHint());
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setPadding(dp(13), dp(12), dp(13), dp(12));
-        view.setBackground(states(input, 9, borderStrong, input, input));
+        view.setBackground(fieldStates(input, 9));
         return view;
     }
 
@@ -636,6 +668,11 @@ final class NativeUi {
         private void presentationMotion(NativeAppearanceSnapshot snapshot) {
             reduceMotion = snapshot.reduceMotion; updateSpin();
         }
+        // 主动作使用针对正常和悬停背景校准的 onPrimary，禁用时使用 muted。
+        ColorStateList tintColors(int color) {
+            return send ? new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[0]},
+                    new int[] {ui.muted, color}) : ColorStateList.valueOf(color);
+        }
         void setKind(String kind) {
             setKind(kind, size);
         }
@@ -644,15 +681,16 @@ final class NativeUi {
             this.kind = kind;
             this.size = size;
             int glyphSize = send ? kind.equals("stop") ? 14 : kind.equals("spinner") ? 18 : 20 : size;
-            setImageDrawable(NativeIcons.drawable(ui.context, kind, send ? ui.onPrimary : ui.muted, ui.dp(glyphSize)));
+            ColorStateList ink = tintColors(send ? ui.onPrimary : ui.muted);
+            setImageDrawable(NativeIcons.drawable(ui.context, kind, ink.getColorForState(getDrawableState(), ink.getDefaultColor()), ui.dp(glyphSize)));
+            if (send) setImageTintList(ink);
             NativeLocalPresentation.imageInk(ui, this, send ? "onPrimary" : "muted");
             // CENTER uses intrinsic size; FIT_CENTER respects the requested CSS glyph size.
             setScaleType(ScaleType.FIT_CENTER);
             int pad = ui.dp((32 - glyphSize) / 2f);
             setPadding(pad, pad, pad, pad);
-            if (send) setBackground(ui.states(chatBound ? ui.chatColor("primary", ui.primary) : ui.primary, 50, 0,
+            if (send) setBackground(ui.sendStates(chatBound ? ui.chatColor("primary", ui.primary) : ui.primary, 50,
                     chatBound ? ui.chatColor("primaryHover", ui.primaryHover) : ui.primaryHover,
-                    chatBound ? ui.chatColor("border", ui.borderStrong) : ui.borderStrong,
                     chatBound ? ui.chatColor("primaryHover", ui.primaryHover) : ui.primaryHover));
             updateSpin();
         }
@@ -1120,7 +1158,7 @@ final class NativeUi {
                 bottom.getLayoutParams().height = -2;
                 chatPresentation.paint(this, snapshot -> {
                     if (snapshot.paletteChanged || snapshot.shapeChanged)
-                        box.updateAppearance(chatColor("elevated", elevated), borderColor(snapshot),
+                        box.updateAppearance(chatColor("elevated", elevated), snapshot.palette.borderStrong,
                                 chatPresentation.corner(19), chatColor("shadow", shadow));
                     if (snapshot.layoutChanged) requestLayout();
                 });
@@ -1134,28 +1172,18 @@ final class NativeUi {
                     if (voice != null) NativeDomainPresentation.bindIcon(NativeUi.this, voice);
                     presentation.paint(send, snapshot -> {
                         WebPalette palette = snapshot.palette;
-                        send.setImageTintList(ColorStateList.valueOf(palette.onPrimary));
-                        send.setBackground(states(palette.primary, 50, 0, palette.primaryHover,
-                                NativeDomainPresentation.color(snapshot, "border"), palette.primaryHover));
+                        send.setImageTintList(send.tintColors(palette.onPrimary));
+                        send.setBackground(sendStates(palette.primary, 50, palette.primaryHover, palette.primaryHover));
                     });
                     bottom.getLayoutParams().height = -2;
                     presentation.paint(this, snapshot -> {
                         WebPalette palette = snapshot.palette;
-                        box.updateAppearance(palette.elevated, borderColor(snapshot),
+                        box.updateAppearance(palette.elevated, snapshot.palette.borderStrong,
                                 presentation.corner(snapshot, 19), palette.shadow);
                         if (snapshot.layoutChanged) requestLayout();
                     });
                 }
             }
-        }
-
-        private int borderColor(NativeAppearanceSnapshot snapshot) {
-            if (snapshot.moreContrast || snapshot.preferences.value("palette", "theme_style").equals("custom") && !snapshot.themePalette.fallback)
-                return snapshot.palette.borderStrong;
-            // 普通内置主题保留输入框原有的柔和边框，不改变全局控件边框契约。
-            String border = NativeThemeData.overrides(snapshot.themePalette.effectiveBase, snapshot.dark).getOrDefault("--border-strong",
-                    NativeThemeData.classic(snapshot.dark).get("--border-strong"));
-            return NativeSyntaxEngine.color(border);
         }
 
         private int hintColor(NativeAppearanceSnapshot snapshot) {

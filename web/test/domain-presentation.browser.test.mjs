@@ -5,13 +5,14 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createTestViteServer } from "./vite-fixture.mjs";
 import { readDesktopPreload } from "./desktop-preload-fixture.mjs";
+import { assertThinScrollbars } from "./scrollbar-assertions.mjs";
 
 const chrome = process.env.CHROME_BIN;
 const options = { skip: !chrome, timeout: 90000 };
 const artifacts = fileURLToPath(
   new URL("../../build/artifacts/web-p3-domains/", import.meta.url),
 );
-async function fixture(t, domain, desktop = false, params = {}) {
+async function fixture(t, domain, desktop = false, params = {}, launchOptions = {}) {
   const server = await createTestViteServer(t, {
     root: fileURLToPath(new URL("..", import.meta.url)),
     configFile: false,
@@ -81,6 +82,7 @@ async function fixture(t, domain, desktop = false, params = {}) {
   const browser = await chromium.launch({
     executablePath: chrome,
     headless: true,
+    ...launchOptions,
   });
   t.after(() => browser.close());
   const context = await browser.newContext({
@@ -283,6 +285,55 @@ const modes = [
   ["normal", 14, 13, 12, 15],
   ["large", 16, 15, 13, 18],
 ];
+
+for (const name of ["kanban", "meetings"]) test(
+  `统一滚动条：${name} 正式页面的列表、正文和表格共用细条`,
+  options,
+  async (t) => {
+    const { page, errors, external } = await fixture(t, name, false, {}, { ignoreDefaultArgs: ["--hide-scrollbars"] });
+    await page.setViewportSize({ width: 900, height: 520 });
+    await settle(page);
+    const scroller = page.locator(name === "kanban" ? ".tf-column-items" : ".meeting-detail").first();
+    const saved = await scroller.evaluate(node => {
+      node.scrollTop = 100;
+      window.unifiedScroller = node;
+      return node.scrollTop;
+    });
+    assert.ok(saved > 0, `${name} 必须有真实纵向溢出`);
+    const before = await counts(page);
+    const screenshots = fileURLToPath(new URL("../../build/artifacts/unified-scrollbars/", import.meta.url));
+    await mkdir(screenshots, { recursive: true });
+    for (const mode of ["light", "dark"]) {
+      await page.evaluate(theme => {
+        const key = "spool.ui-preferences.v1", value = JSON.stringify({ theme, language: "en" });
+        localStorage.setItem(key, value);
+        window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
+      }, mode);
+      await settle(page);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), mode);
+      for (const style of ["spool", "paper", "mist", "forest", "graphite"]) {
+        await change(page, "normal", { palette: { theme_style: style } });
+        await assertThinScrollbars(page, mode);
+        assert.equal(await scroller.evaluate(node => node === window.unifiedScroller && node.scrollTop > 0), true, "配色不重建或复位滚动区域");
+      }
+      await scroller.hover();
+      await page.screenshot({ path: screenshots + `${name}-${mode}.png` });
+    }
+    assert.deepEqual(await counts(page), before, "主题变化不产生业务请求或写入");
+    if (name === "kanban") {
+      await page.getByRole("tab", { name: "Table", exact: true }).click();
+      await assertThinScrollbars(page, "dark");
+      const table = page.locator(".tf-table-scroll");
+      await table.evaluate(node => { node.scrollLeft = 150; });
+      assert.ok(await table.evaluate(node => node.scrollLeft > 0), "表格横向滚动仍可用");
+      await page.screenshot({ path: screenshots + "kanban-table-dark.png" });
+    }
+    await page.emulateMedia({ forcedColors: "active" });
+    assert.equal(await page.locator(name === "kanban" ? ".tf-table-scroll" : ".meeting-detail").evaluate(node => getComputedStyle(node).scrollbarColor), "auto");
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
 
 // 每组矩阵均使用正式独立页面，不另造一套控件预览。
 test(
@@ -503,6 +554,7 @@ test(
       scroll.scrollTop > 0 && scroll.remaining > 10,
       "form really scrolls",
     );
+    await assertThinScrollbars(page, "light");
     const before = await counts(page);
     for (const [mode, density] of modalChanges) {
       await change(page, mode, { layout: { density } });
@@ -554,6 +606,7 @@ test(
         scroll.scrollTop > 100 && scroll.remaining > 100,
         "preview really scrolls",
       );
+      await assertThinScrollbars(page, "light");
       for (const [mode, density] of modalChanges) {
         await change(page, mode, { layout: { density } });
         scroll = await preservedModalScroll(

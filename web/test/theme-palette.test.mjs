@@ -66,6 +66,40 @@ test("五套亮暗风格按普通/增强与透明策略逐组通过，原始经�
   );
   assert.notEqual(calibrated.colors["--muted"], original["--muted"]);
 });
+test("全部普通外框共用原始细边框，必要状态校准与增强模式保持独立", () => {
+  for (const [theme_style, light, dark] of [
+    ["spool", "#DADDD3", "#41423D"],
+    ["paper", "#D6C8B2", "#514535"],
+    ["mist", "#C8D6E0", "#3A5061"],
+    ["forest", "#C8D8BE", "#40563A"],
+    ["graphite", "#D1D1D1", "#454545"],
+  ]) for (const [mode, expected] of [["light", light], ["dark", dark]]) {
+    const normal = resolveThemePalette({ theme_style }, mode);
+    assert.equal(normal.colors["--border-strong"], expected, `${theme_style}/${mode}`);
+    assert.notEqual(normal.colors["--control-border-strong"], expected);
+    for (const background of ["--surface", "--input", "--elevated"])
+      assert.ok(contrastRatio(normal.colors["--control-border-strong"], normal.colors[background]) >= 3);
+    const enhanced = resolveThemePalette({ theme_style }, mode, { moreContrast: true });
+    assert.equal(enhanced.colors["--border-strong"], enhanced.colors["--control-border-strong"]);
+    assert.deepEqual(enhanced.conflicts, []);
+  }
+  const custom = resolveThemePalette({ theme_style: "custom", custom_colors: {
+    base: "spool", light: { border: "#767676" },
+  } }, "light");
+  assert.equal(custom.fallback, false);
+  assert.equal(custom.colors["--border-strong"], "#767676");
+  assert.equal(custom.colors["--control-border-strong"], "#767676");
+  const bad = resolveThemePalette({ theme_style: "custom", custom_colors: {
+    base: "spool", light: { border: "#ffffff" },
+  } }, "light");
+  assert.equal(bad.fallback, true);
+  assert.ok(bad.conflicts.some(row => row.id === "border.surface" && row.foreground === "--border-strong"));
+  for (const conflict of bad.conflicts) {
+    assert.ok(Object.isFrozen(conflict));
+    assert.throws(() => { conflict.suggestion = "#000000"; }, TypeError);
+  }
+});
+
 test("背景种子重算全部中性层次；白黑种子与头部 alpha 符合独立手算", () => {
   const palette = {
     theme_style: "custom",

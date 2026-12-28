@@ -39,6 +39,221 @@ public class NativeThemeRuntimeTest {
             root.layout(0, 0, 600, 800); root.getViewTreeObserver().dispatchOnPreDraw(); Shadows.shadowOf(Looper.getMainLooper()).idle();
         }
     }
+    private void assertIconPixels(NativeUi.IconButton button, int expected) {
+        android.graphics.drawable.Drawable drawable = button.getDrawable();
+        android.graphics.Rect bounds = new android.graphics.Rect(drawable.getBounds());
+        android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            drawable.setBounds(0, 0, 32, 32); drawable.draw(new android.graphics.Canvas(bitmap));
+            int visible = 0;
+            for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+                int pixel = bitmap.getPixel(x, y);
+                // Premultiplied antialiasing can round translucent RGB by one unit.
+                if ((pixel >>> 24) != 255) continue;
+                visible++;
+                assertEquals("Rendered icon ink", expected & 0xffffff, pixel & 0xffffff);
+            }
+            assertTrue("The actual vector must render visible ink", visible > 0);
+        } finally { drawable.setBounds(bounds); bitmap.recycle(); }
+    }
+    private void assertFrameBorder(View view, int expected) {
+        assertTrue(view.getWidth() > 0 && view.getHeight() > 0);
+        android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(view.getWidth(), view.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            view.draw(new android.graphics.Canvas(bitmap));
+            assertEquals("The actual frame renders the semantic border", expected, bitmap.getPixel(view.getWidth() / 2, 0));
+        } finally { bitmap.recycle(); }
+    }
+    private int buttonBackground(NativeUi.IconButton button) {
+        return ((android.graphics.drawable.GradientDrawable) button.getBackground().getCurrent()).getColor().getDefaultColor();
+    }
+    private void assertComposerIcons(NativeUi ui, NativeUi.Composer composer, NativeUi.IconButton ordinaryMic,
+            NativeAppearanceSnapshot snapshot) {
+        int ink = snapshot.palette.onPrimary;
+        String foreground = String.format(java.util.Locale.ROOT, "#%06X", ink & 0xffffff);
+        for (int background : new int[] {snapshot.palette.primary, snapshot.palette.primaryHover})
+            assertTrue("启用图标在正常和悬停背景上保持可辨识对比度",
+                    NativePaletteColor.contrastRatio(foreground, String.format(java.util.Locale.ROOT, "#%06X", background & 0xffffff))
+                            >= NativePaletteRules.minimumControlContrast);
+        assertEquals(snapshot.palette.onPrimary, ui.onPrimary);
+        assertEquals("Text actions keep the global onPrimary contract", snapshot.palette.onPrimary,
+                ui.button("Action", true, () -> {}).getCurrentTextColor());
+        assertEquals("Theme refresh must retain the enabled primary ink", ink, composer.send.getImageTintList().getDefaultColor());
+        assertIconPixels(composer.send, composer.send.isEnabled() ? ink : snapshot.palette.muted);
+        for (String kind : new String[] {"send", "stop", "spinner", "mic"}) {
+            composer.send.setEnabled(true); composer.send.setKind(kind);
+            assertEquals(ink, composer.send.getImageTintList().getDefaultColor());
+            assertIconPixels(composer.send, ink);
+            composer.send.setEnabled(false);
+            assertFalse(composer.send.isEnabled()); assertEquals(1f, composer.send.getAlpha(), 0f);
+            assertEquals(snapshot.themePalette.color("--control-border-strong"), buttonBackground(composer.send));
+            assertEquals(snapshot.palette.muted, composer.send.getImageTintList().getColorForState(composer.send.getDrawableState(), 0));
+            assertIconPixels(composer.send, snapshot.palette.muted);
+            composer.send.setKind(kind.equals("mic") ? "send" : "mic");
+            assertIconPixels(composer.send, snapshot.palette.muted);
+            composer.send.setKind(kind); assertIconPixels(composer.send, snapshot.palette.muted);
+            composer.send.setEnabled(true);
+            assertIconPixels(composer.send, ink);
+            assertEquals(snapshot.palette.primary, buttonBackground(composer.send));
+            composer.send.setPressed(true);
+            assertEquals(snapshot.palette.primaryHover, buttonBackground(composer.send)); assertIconPixels(composer.send, ink);
+            composer.send.setPressed(false); composer.send.setHovered(true);
+            assertEquals(snapshot.palette.primaryHover, buttonBackground(composer.send)); assertIconPixels(composer.send, ink);
+            composer.send.setHovered(false);
+        }
+        for (NativeUi.IconButton ordinary : new NativeUi.IconButton[] {composer.add, composer.voice, ordinaryMic}) {
+            assertIconPixels(ordinary, snapshot.palette.muted);
+            ordinary.setEnabled(false); assertEquals(.45f, ordinary.getAlpha(), .001f);
+            assertIconPixels(ordinary, snapshot.palette.muted); ordinary.setEnabled(true);
+        }
+    }
+    private void composerIconsFollowThemes(String binding) throws Exception {
+        for (boolean initialDark : new boolean[] {false, true}) {
+            try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+                Activity activity = controller.get();
+                NativeAppearancePreferences preferences = new NativeAppearancePreferences(new Storage());
+                assertEquals(NativeAppearancePreferences.Update.SAVED,
+                        preferences.update("accessibility", new JSONObject().put("motion", "reduce")));
+                // Both variants intentionally have a non-white onPrimary, independent of the dark-mode flag.
+                JSONObject colors = new JSONObject().put("background", "#000000").put("accent", "#FFFFFF");
+                assertEquals(NativeAppearancePreferences.Update.SAVED, preferences.update("palette", new JSONObject().put("custom_colors",
+                        new JSONObject().put("base", "spool").put("light", colors).put("dark", colors))));
+                NativeTypographyRuntime typography = new NativeTypographyRuntime();
+                NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(typography);
+                java.util.function.Function<Boolean, NativeAppearanceSnapshot> refresh = dark -> runtime.refresh(dark ? "dark" : "light",
+                        new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                        activity.getResources().getConfiguration(), activity.getResources().getDisplayMetrics(), 600, "en");
+                NativeAppearanceSnapshot initial = refresh.apply(initialDark);
+                NativeUi parent = new NativeUi(activity, initialDark, "en"); parent.appearanceRuntime = runtime;
+                parent.refreshPresentation(initial, "en");
+                LinearLayout root = parent.column(); activity.setContentView(root);
+                try (NativeDomainPresentation domain = binding.equals("domain") ? new NativeDomainPresentation(parent, root) : null;
+                     NativeChatPresentation chat = binding.equals("chat") ? new NativeChatPresentation(root, parent, typography, runtime) : null) {
+                    NativeUi ui = domain == null ? parent : domain.ui;
+                    NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {}, () -> {},
+                            () -> {}, () -> {}, () -> {}, () -> {}, () -> {});
+                    NativeUi.IconButton ordinaryMic = ui.icon("mic", "Microphone", () -> {});
+                    if (chat != null) ui.chatIcon(ordinaryMic, 50, false);
+                    else if (domain != null) NativeDomainPresentation.bindIcon(ui, ordinaryMic);
+                    // Construction already owns the correct ink, before attachment or a theme event.
+                    assertComposerIcons(ui, composer, ordinaryMic, initial);
+                    root.addView(composer); root.addView(ordinaryMic); frame(root);
+                    for (String style : new String[] {"spool", "paper", "mist", "forest", "graphite", "custom"}) {
+                        assertNotEquals(NativeAppearancePreferences.Update.INVALID,
+                                preferences.update("palette", new JSONObject().put("theme_style", style)));
+                        for (boolean dark : new boolean[] {initialDark, !initialDark, initialDark}) {
+                            composer.send.setEnabled(false);
+                            NativeAppearanceSnapshot snapshot = refresh.apply(dark);
+                            if (chat == null && domain == null) ui.refreshPresentation(snapshot, "en");
+                            frame(root);
+                            assertFalse(snapshot.themePalette.fallback);
+                            if (style.equals("custom")) assertNotEquals(0xffffffff, snapshot.palette.onPrimary);
+                            assertComposerIcons(ui, composer, ordinaryMic, snapshot);
+                            // Local refresh must retain both disabled gray and immediate enabled restoration.
+                            composer.send.setEnabled(false); NativeLocalPresentation.refresh(ui);
+                            assertEquals(snapshot.palette.onPrimary, composer.send.getImageTintList().getDefaultColor());
+                            assertIconPixels(composer.send, snapshot.palette.muted);
+                            assertEquals(snapshot.themePalette.color("--control-border-strong"), buttonBackground(composer.send));
+                            composer.send.setEnabled(true);
+                            assertIconPixels(composer.send, snapshot.palette.onPrimary);
+                            assertSame(composer, root.getChildAt(0));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    @Test public void chatComposerPrimaryIconsFollowThemesWithoutChangingOtherControls() throws Exception {
+        composerIconsFollowThemes("chat");
+    }
+    @Test public void domainComposerPrimaryIconsFollowThemesWithoutChangingOtherControls() throws Exception {
+        composerIconsFollowThemes("domain");
+    }
+    @Test public void unboundComposerPrimaryIconsFollowThemesWithoutChangingOtherControls() throws Exception {
+        composerIconsFollowThemes("legacy");
+    }
+    @Test public void necessaryFieldBordersStayCalibratedAcrossLiveThemesAndDisabledStates() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            NativeAppearancePreferences preferences = new NativeAppearancePreferences(new Storage());
+            NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+            java.util.function.Function<Boolean, NativeAppearanceSnapshot> refresh = dark -> runtime.refresh(dark ? "dark" : "light",
+                    new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                    activity.getResources().getConfiguration(), activity.getResources().getDisplayMetrics(), 600, "en");
+            NativeUi parent = new NativeUi(activity, false, "en"); parent.appearanceRuntime = runtime;
+            parent.refreshPresentation(refresh.apply(false), "en");
+            LinearLayout root = parent.column(); activity.setContentView(root);
+            EditText local = parent.field("Local field", false);
+            root.addView(local, new LinearLayout.LayoutParams(-1, 60));
+            try (NativeDomainPresentation domain = new NativeDomainPresentation(parent, root)) {
+                EditText bound = domain.field("Domain field", false);
+                root.addView(bound, new LinearLayout.LayoutParams(-1, 60));
+                for (String style : new String[] {"spool", "paper", "mist", "forest", "graphite"}) {
+                    assertNotEquals(NativeAppearancePreferences.Update.INVALID,
+                            preferences.update("palette", new JSONObject().put("theme_style", style)));
+                    for (boolean dark : new boolean[] {false, true}) {
+                        NativeAppearanceSnapshot snapshot = refresh.apply(dark);
+                        parent.refreshPresentation(snapshot, "en"); frame(root);
+                        int border = snapshot.themePalette.color("--control-border-strong");
+                        for (EditText field : new EditText[] {local, bound}) {
+                            field.clearFocus(); field.setEnabled(true);
+                            assertFrameBorder(field, border);
+                            field.setEnabled(false); assertFrameBorder(field, border);
+                            field.setEnabled(true);
+                        }
+                        assertNotEquals(snapshot.palette.borderStrong, border);
+                    }
+                }
+            }
+        }
+    }
+    @Test public void modelPermissionAndOrdinaryFramesUseTheSameLiveBorderWithoutChangingDisabledSend() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            NativeAppearancePreferences preferences = new NativeAppearancePreferences(new Storage());
+            NativeAppearanceRuntime runtime = new NativeAppearanceRuntime(new NativeTypographyRuntime());
+            java.util.function.Function<Boolean, NativeAppearanceSnapshot> refresh = dark -> runtime.refresh(dark ? "dark" : "light",
+                    new NativeTypographyPreferences.Snapshot("normal", 0), preferences.snapshot(), NativeAppearanceSystem.Signals.defaults(),
+                    activity.getResources().getConfiguration(), activity.getResources().getDisplayMetrics(), 600, "en");
+            NativeUi parent = new NativeUi(activity, false, "en"); parent.appearanceRuntime = runtime;
+            parent.refreshPresentation(refresh.apply(false), "en");
+            LinearLayout root = parent.column(); activity.setContentView(root);
+            try (NativeDomainPresentation domain = new NativeDomainPresentation(parent, root)) {
+                NativeUi ui = domain.ui;
+                View ordinary = ui.column(); domain.surface(ordinary, "elevated", 12, true);
+                root.addView(ordinary, new LinearLayout.LayoutParams(-1, 64));
+                NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {}, () -> {});
+                root.addView(composer, new LinearLayout.LayoutParams(-1, -2));
+                NativePopover model = NativePopover.model(ui), permission = NativePopover.permission(ui);
+                try (NativeDomainPresentation modelPresentation = model.presentation;
+                     NativeDomainPresentation permissionPresentation = permission.presentation) {
+                    for (NativePopover menu : new NativePopover[] {model, permission}) {
+                        menu.content.addView(menu.presentation.label("Choice", "text.ui"));
+                        root.addView((View) menu.panel().getParent(), new LinearLayout.LayoutParams(-1, 100));
+                    }
+                    for (String style : new String[] {"spool", "paper"}) {
+                        assertNotEquals(NativeAppearancePreferences.Update.INVALID,
+                                preferences.update("palette", new JSONObject().put("theme_style", style)));
+                        for (boolean more : new boolean[] {false, true}) {
+                            assertNotEquals(NativeAppearancePreferences.Update.INVALID,
+                                    preferences.update("accessibility", new JSONObject().put("contrast", more ? "more" : "system")));
+                            for (boolean dark : new boolean[] {false, true}) {
+                                composer.send.setEnabled(false);
+                                NativeAppearanceSnapshot snapshot = refresh.apply(dark); frame(root);
+                                assertEquals(more, snapshot.moreContrast);
+                                assertFrameBorder(model.panel(), snapshot.palette.borderStrong);
+                                assertFrameBorder(permission.panel(), snapshot.palette.borderStrong);
+                                assertFrameBorder(ordinary, snapshot.palette.borderStrong);
+                                assertFrameBorder(composer.box, snapshot.palette.borderStrong);
+                                assertEquals(snapshot.themePalette.color("--control-border-strong"), buttonBackground(composer.send));
+                                if (!more) assertNotEquals(snapshot.palette.borderStrong, buttonBackground(composer.send));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     @Test public void mountedDomainAndChatKeepTheirNodesBuffersSelectionAndLayoutsWhenOnlyPaletteChanges() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             Activity activity = controller.get(); Storage storage = new Storage();

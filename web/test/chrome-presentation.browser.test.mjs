@@ -6,6 +6,7 @@ import { chromium } from "playwright";
 import { createTestViteServer } from "./vite-fixture.mjs";
 import { createScratch } from "../../tools/test-scratch.mjs";
 import { contrastRatio } from "../src/palette-color.ts";
+import { assertThinScrollbars } from "./scrollbar-assertions.mjs";
 
 const chrome = process.env.CHROME_BIN;
 const options = { skip: !chrome, timeout: 120000 };
@@ -147,10 +148,13 @@ async function start(t, domain, params = {}, launchOptions = {}) {
   return { page, context, origin, errors, external, remote };
 }
 test(
-  "滚动条：恢复主题设置前的亮暗配色、细条和文件预览圆角，不影响滚动与主题控件",
+  "滚动条：侧栏与文件预览统一细条、亮暗配色和圆角，不影响滚动与主题控件",
   options,
   async (t) => {
-    const { page, errors, external } = await start(t, "git");
+    const { page, errors, external } = await start(t, "git", {}, {
+      // Headless 默认隐藏滚动条；本用例必须渲染真实条形供截图复核。
+      ignoreDefaultArgs: ["--hide-scrollbars"],
+    });
     await page.locator(".git-file-row").first().click();
     await page.locator(".git-diff-line code").first().waitFor();
     const preview = page.locator(".file-preview-scroll");
@@ -166,8 +170,8 @@ test(
     );
     await mkdir(screenshotPath, { recursive: true });
     const variants = {
-      light: { thumb: "rgb(218, 221, 211)", track: "rgb(240, 241, 235)" },
-      dark: { thumb: "rgb(65, 66, 61)", track: "rgb(48, 49, 46)" },
+      light: { thumb: "rgb(218, 221, 211)", track: "rgba(0, 0, 0, 0)" },
+      dark: { thumb: "rgb(65, 66, 61)", track: "rgba(0, 0, 0, 0)" },
     };
     for (const [mode, expected] of Object.entries(variants)) {
       await theme(page, mode);
@@ -189,15 +193,15 @@ test(
             width: bar.width, height: bar.height,
             thumb: thumb.backgroundColor, track: track.backgroundColor,
             corner: corner.backgroundColor, radius: thumb.borderRadius,
-            border: thumb.borderTopWidth, borderColor: thumb.borderTopColor,
+            border: thumb.borderTopWidth,
             clip: thumb.backgroundClip, top: node.scrollTop, left: node.scrollLeft,
             sameNode: node === window.scrollbarPreview,
           };
         });
         assert.deepEqual(result, {
-          width: "10px", height: "10px", thumb: expected.thumb,
-          track: expected.track, corner: expected.track, radius: "5px",
-          border: "2px", borderColor: expected.track, clip: "padding-box",
+          width: "6px", height: "6px", thumb: expected.thumb,
+          track: expected.track, corner: expected.track, radius: "3px",
+          border: "0px", clip: "border-box",
           ...scroll, sameNode: true,
         }, `${mode}/${style}`);
         if (style === "custom") {
@@ -210,6 +214,9 @@ test(
       await page.screenshot({ path: screenshotPath + `file-preview-${mode}.png` });
     }
     await domain(page, "settings");
+    // 生产侧栏会限制近期会话数量；用短视口制造真实溢出，不增加虚构菜单行。
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await settle(page);
     const sidebar = page.locator(".sidebar-scroll");
     assert.ok(await sidebar.evaluate(node => node.scrollHeight > node.clientHeight));
     for (const [mode, expected] of Object.entries(variants)) {
@@ -229,6 +236,217 @@ test(
     }
     await page.emulateMedia({ forcedColors: "active" });
     assert.equal(await sidebar.evaluate(node => getComputedStyle(node).scrollbarColor), "auto", "强制色交给系统显示滚动条");
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
+  "统一滚动条：Wiki、问答、设置弹窗与代码滚动区域保持细条且不暴露隐藏标签栏",
+  options,
+  async (t) => {
+    const { page, errors, external } = await start(t, "wiki", {}, { ignoreDefaultArgs: ["--hide-scrollbars"] });
+    const screenshots = fileURLToPath(new URL("../../build/artifacts/unified-scrollbars/", import.meta.url));
+    await mkdir(screenshots, { recursive: true });
+    for (const name of ["wiki", "question", "git", "settings"]) {
+      await domain(page, name);
+      if (name === "wiki") await page.locator(".wiki-article p").first().waitFor();
+      if (name === "question") await page.locator(".wiki-question-message.assistant p").first().waitFor();
+      if (name === "git") {
+        await page.locator(".git-file-row").first().click();
+        await page.locator(".git-diff-line code").first().waitFor();
+      }
+      if (name === "settings") await page.locator(".side-foot").getByRole("button", { name: "Settings", exact: true }).click();
+      await page.setViewportSize({ width: 900, height: 520 });
+      for (const mode of ["light", "dark"]) {
+        await theme(page, mode);
+        await assertThinScrollbars(page, mode);
+        const scroller = page.locator({ wiki: ".wiki-reading-scroll", question: ".wiki-question-log", git: ".file-preview-scroll", settings: ".appearance-dialog" }[name]);
+        await scroller.evaluate(node => { node.scrollTop = 120; });
+        assert.ok(await scroller.evaluate(node => node.scrollTop > 0), `${name} 仍可正常滚动`);
+        await scroller.hover();
+        await page.screenshot({ path: screenshots + `${name}-${mode}.png` });
+      }
+      assert.equal(await page.locator(".segmented-tabs-viewport").evaluateAll(nodes => nodes.every(node => getComputedStyle(node).scrollbarWidth === "none")), true, "隐藏标签栏仍保持隐藏");
+      if (name === "settings") await page.keyboard.press("Escape");
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
+  "必要控件边界：审批字段与 Git 暂存复选框和装饰外框分开校准",
+  options,
+  async (t) => {
+    const { page, errors, external } = await start(t, "approval");
+    for (const [name, selector] of [
+      ["approval", '.approval-field textarea, .approval-field input:not([type="checkbox"]):not([type="hidden"])'],
+      ["git", ".git-stage-box"],
+    ]) {
+      await domain(page, name);
+      const fields = page.locator(selector);
+      await fields.first().waitFor();
+      assert.ok(await fields.count() > 0);
+      for (const mode of ["light", "dark"]) {
+        await theme(page, mode);
+        for (const style of ["spool", "paper", "mist", "forest", "graphite"]) {
+          await change(page, "normal", { palette: { theme_style: style } });
+          const borders = await fields.evaluateAll(nodes => nodes.map(node => {
+            const computed = getComputedStyle(node);
+            return { border: computed.borderTopColor, background: computed.backgroundColor };
+          }));
+          const hex = color => "#" + color.match(/\d+/g).slice(0, 3).map(channel => Number(channel).toString(16).padStart(2, "0")).join("");
+          for (const { border, background } of borders)
+            assert.ok(contrastRatio(hex(border), hex(background)) >= 3, `${name}/${mode}/${style}: ${border}/${background}`);
+        }
+      }
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
+  "输入框主动作：发送、停止和录音沿用校准前景，禁用时灰色且可立即恢复",
+  options,
+  async (t) => {
+    const { page, errors, external } = await start(t, "composer-actions");
+    const actions = page.locator(".send");
+    assert.equal(await actions.count(), 6);
+    const screenshotPath = fileURLToPath(new URL("../../build/artifacts/composer-action-icons/", import.meta.url));
+    await mkdir(screenshotPath, { recursive: true });
+    for (const mode of ["dark", "light", "dark"]) {
+      await theme(page, mode);
+      for (const style of ["spool", "paper", "mist", "forest", "graphite", "custom"]) {
+        await change(page, "normal", { palette: {
+          theme_style: style,
+          ...(style === "custom" ? { custom_colors: {
+            base: "spool", light: { accent: "#346644" }, dark: { background: "#000000", accent: "#FFFFFF" },
+          } } : {}),
+        } });
+        await page.mouse.move(1200, 900);
+        const result = await actions.evaluateAll((nodes) => nodes.map(node => {
+          const computed = getComputedStyle(node), svg = getComputedStyle(node.querySelector("svg"));
+          // 用浏览器解析主题颜色，避免 #RRGGBB 与 rgb() 序列化差异影响断言。
+          const paletteColor = (name) => {
+            const probe = document.createElement("span");
+            probe.style.color = `var(${name})`; node.append(probe);
+            const value = getComputedStyle(probe).color; probe.remove(); return value;
+          };
+          return {
+            state: node.closest("[data-composer-action]").dataset.composerAction,
+            color: computed.color, stroke: svg.stroke, fill: svg.fill,
+            background: computed.backgroundColor, opacity: computed.opacity,
+            disabled: node.disabled, busy: node.getAttribute("aria-busy"),
+            foreground: paletteColor("--color-on-primary"),
+            expectedBackground: paletteColor(node.disabled ? "--control-border-strong" : "--color-primary"),
+            otherColor: getComputedStyle(node.closest("form").querySelector(".icon")).color,
+            expectedOtherColor: paletteColor("--muted"),
+          };
+        }));
+        for (const item of result) {
+          const expected = item.disabled ? item.expectedOtherColor : item.foreground;
+          if (!item.disabled) {
+            const hex = color => "#" + color.match(/\d+/g).slice(0, 3).map(channel => Number(channel).toString(16).padStart(2, "0")).join("");
+            assert.ok(contrastRatio(hex(item.color), hex(item.background)) >= 3, `${mode}/${style}/${item.state} 图标与背景保持对比度`);
+          }
+          assert.equal(item.color, expected, `${mode}/${style}/${item.state}`);
+          assert.equal(item.stroke, expected, `${item.state} 描边继承按钮前景`);
+          if (item.state === "stop") assert.equal(item.fill, expected, "停止方块填充也必须继承校准前景");
+          assert.equal(item.background, item.expectedBackground, "背景仍跟随当前主题和禁用状态");
+          assert.equal(item.opacity, "1");
+          assert.equal(item.disabled, item.state === "stopping");
+          assert.equal(item.busy, item.state === "stopping" ? "true" : null);
+          assert.equal(item.otherColor, item.expectedOtherColor, "其他输入区图标不强制改白");
+        }
+        const send = page.getByRole("button", { name: "Send message", exact: true });
+        await send.hover();
+        assert.equal(await send.evaluate(node => {
+          const computed = getComputedStyle(node);
+          const probe = document.createElement("span");
+          probe.style.backgroundColor = "var(--color-primary-hover)"; node.append(probe);
+          const expected = getComputedStyle(probe).backgroundColor; probe.remove();
+          return computed.backgroundColor === expected;
+        }), true, "hover 仍使用主题背景反馈");
+        if (style === "spool") await page.screenshot({ path: screenshotPath + `${mode}.png` });
+      }
+      await page.evaluate(() => {
+        window.composerActionNodes = [...document.querySelectorAll(".send")];
+        window.chromeFixture.disableActions(true);
+      });
+      await settle(page);
+      assert.deepEqual(await actions.evaluateAll(nodes => nodes.map((node, index) => {
+        const probe = document.createElement("span"); probe.style.color = "var(--muted)"; node.append(probe);
+        const expected = getComputedStyle(probe).color; probe.remove();
+        const style = getComputedStyle(node), icon = getComputedStyle(node.querySelector("svg"));
+        return node === window.composerActionNodes[index] && node.disabled &&
+          style.color === expected && icon.stroke === expected && style.color !== "rgb(255, 255, 255)";
+      })), Array(6).fill(true), "所有主动作禁用后立即变灰，不重建按钮节点");
+      await page.screenshot({ path: screenshotPath + `${mode}-disabled.png` });
+      await page.evaluate(() => window.chromeFixture.disableActions(false));
+      await settle(page);
+      assert.deepEqual(await actions.evaluateAll(nodes => nodes.map((node, index) => {
+        const probe = document.createElement("span"); probe.style.color = "var(--color-on-primary)"; node.append(probe);
+        const foreground = getComputedStyle(probe).color; probe.remove();
+        const state = node.closest("[data-composer-action]").dataset.composerAction;
+        const enabled = state !== "stopping";
+        return node === window.composerActionNodes[index] && node.disabled === !enabled &&
+          (!enabled || getComputedStyle(node).color === foreground);
+      })), Array(6).fill(true), "恢复可用状态时立即恢复校准主题前景");
+    }
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await page.getByRole("button", { name: "Stop response", exact: true }).click();
+    assert.deepEqual(await page.evaluate(() => window.chromeFixture.operations), ["send", "stop"]);
+    await page.emulateMedia({ forcedColors: "active" });
+    assert.equal(await actions.first().evaluate(node => getComputedStyle(node).forcedColorAdjust), "auto");
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
+  "普通外框：设置、头像、群选择和私聊采用与权限弹窗一致的柔和边界",
+  options,
+  async (t) => {
+    const { page, errors, external } = await start(t, "settings");
+    const themes = [
+      ["spool", "rgb(218, 221, 211)", "rgb(65, 66, 61)"],
+      ["paper", "rgb(214, 200, 178)", "rgb(81, 69, 53)"],
+      ["mist", "rgb(200, 214, 224)", "rgb(58, 80, 97)"],
+      ["forest", "rgb(200, 216, 190)", "rgb(64, 86, 58)"],
+      ["graphite", "rgb(209, 209, 209)", "rgb(69, 69, 69)"],
+    ];
+    for (const [name, selector] of [
+      ["settings", ".appearance-dialog"], ["avatar", ".avatar-dialog"],
+      ["group", ".people-group-picker"], ["direct", ".direct-message-panel"],
+    ]) {
+      await domain(page, name);
+      if (name === "settings") await page.locator(".side-foot").getByRole("button", { name: "Settings", exact: true }).click();
+      const surface = page.locator(selector);
+      await surface.waitFor();
+      const original = await surface.evaluate(node => {
+        window.borderSurface = node;
+        const computed = getComputedStyle(node);
+        return { radius: computed.borderRadius, width: node.getBoundingClientRect().width };
+      });
+      for (const [mode, index] of [["light", 1], ["dark", 2]]) {
+        await theme(page, mode);
+        for (const entry of themes) {
+          await change(page, "normal", { palette: { theme_style: entry[0] } });
+          assert.deepEqual(await surface.evaluate(node => {
+            const computed = getComputedStyle(node);
+            return {
+              same: node === window.borderSurface,
+              colors: ["Top", "Right", "Bottom", "Left"].map(side => computed[`border${side}Color`]),
+              widths: ["Top", "Right", "Bottom", "Left"].map(side => computed[`border${side}Width`]),
+              style: computed.borderTopStyle, radius: computed.borderRadius,
+              width: node.getBoundingClientRect().width,
+            };
+          }), { same: true, colors: Array(4).fill(entry[index]), widths: Array(4).fill("1px"), style: "solid", ...original }, `${name}/${mode}/${entry[0]}`);
+        }
+      }
+    }
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
   },

@@ -47,7 +47,7 @@ export const themeContrastPairs: readonly PaletteContrastPair[] = Object.freeze(
     ...["surface", "input", "elevated"].map((background) =>
       Object.freeze({
         id: `border.${background}`,
-        foreground: "--border-strong",
+        foreground: "--control-border-strong",
         background: `--${background}`,
         kind: "control" as const,
       }),
@@ -231,6 +231,7 @@ function generate(
     ? paletteRules.enhancedTextContrast
     : paletteRules.minimumTextContrast;
   const controlTarget = paletteRules.minimumControlContrast;
+  const frameBorder = colors["--border-strong"];
   const repair = (name: string, names: readonly string[], target: number) => {
     const suggestion = readableAcross(
       colors[name],
@@ -263,12 +264,20 @@ function generate(
   colors["--color-primary-focus"] = colors["--focus-ring"];
   if (!custom.border)
     repair("--border-strong", ["surface", "input", "elevated"], controlTarget);
+  // 普通外框沿用主题原细边框；必要控件状态仍使用校准后的边界色并接受审计。
+  colors["--control-border-strong"] = colors["--border-strong"];
+  if (!options.moreContrast && !custom.border)
+    colors["--border-strong"] = frameBorder;
   for (const status of ["completed", "failed", "approval"])
     repair(`--notification-${status}`, ["surface"], controlTarget);
   const conflicts = auditPaletteColors(colors, {
     enhanced: options.moreContrast,
     pairs: themeContrastPairs,
-  }).filter((row) => !row.passes);
+  }).filter((row) => !row.passes).map((row) =>
+    row.foreground === "--control-border-strong"
+      ? Object.freeze({ ...row, foreground: "--border-strong" })
+      : row,
+  );
   return { colors: Object.freeze(colors), conflicts: Object.freeze(conflicts) };
 }
 const defaults = new Map<string, ReturnType<typeof generate>>();

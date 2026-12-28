@@ -34,6 +34,12 @@ const documents: Record<string, ProjectFile> = {
     fence('export default function Safe(){return <Text>Healthy block survives</Text>}')),
   "docs/unsafe.html": file("docs/unsafe.html", '<h1>HTML remains sandboxed</h1><script>parent.filePwned=true</script><img src="/api/private-image"><iframe src="https://example.invalid/frame"></iframe>', "text/html"),
 };
+// 仅在滚动条回归中增加合成文件，生产 FileSidebar 仍负责加载和虚拟化。
+const treeRows = Math.min(200, Math.max(0, Number(new URLSearchParams(location.search).get("tree-rows")) || 0));
+for (let index = 0; index < treeRows; index++) {
+  const path = `docs/item-${String(index).padStart(3, "0")}.ts`;
+  documents[path] = file(path, `export const item = ${index};`, "text/plain");
+}
 const requests: string[] = [];
 const workspaceChoices: string[] = [];
 let directoryError = "";
@@ -102,6 +108,10 @@ Object.assign(window, { fileFixture: {
   original, button, requests, workspaceChoices,
   directory(error = "", truncated = false) { directoryError = error; directoryTruncated = truncated; },
   typography: typographyPreferences(), appearance: appearancePreferences(),
+  theme(value: "light" | "dark") {
+    document.documentElement.dataset.theme = value;
+    documentAppearance().setTheme(value);
+  },
   open,
   update(patch: Partial<typeof state>) { state = { ...state, ...patch }; show(); },
   content(path: string, content: string) { documents[path] = file(path, content); },

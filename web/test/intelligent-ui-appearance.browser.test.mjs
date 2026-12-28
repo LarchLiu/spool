@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createTestViteServer } from "./vite-fixture.mjs";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { contrastRatio } from "../src/palette-color.ts";
 
 const chrome = process.env.CHROME_BIN;
 const artifacts = fileURLToPath(
@@ -95,6 +96,15 @@ async function readable(page) {
     [],
     "Small control text must have at least 4.5:1 contrast",
   );
+  const borders = await page.locator('.iui-button:not(.iui-button-primary):not(.iui-button-ghost):not(:disabled), .iui-input, .iui-select-trigger').evaluateAll(nodes =>
+    nodes.map(node => {
+      const style = getComputedStyle(node);
+      return { border: style.borderTopColor, background: style.backgroundColor };
+    }),
+  );
+  const hex = color => "#" + color.match(/\d+/g).slice(0, 3).map(channel => Number(channel).toString(16).padStart(2, "0")).join("");
+  for (const { border, background } of borders)
+    assert.ok(contrastRatio(hex(border), hex(background)) >= 3, `Necessary control boundary: ${border}/${background}`);
 }
 
 async function contained(page) {

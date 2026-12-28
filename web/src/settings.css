@@ -55,7 +55,7 @@
   :is(input:where(:not([type="checkbox"], [type="radio"])), select) {
   min-width: 0;
   min-height: 32px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border-strong, var(--border-strong));
   border-radius: calc(6px * var(--chat-corner-scale));
   padding: calc(6px * var(--chat-density-spacing)) 10px
     calc(6px * var(--chat-density-spacing)) 10px;
@@ -888,7 +888,7 @@
   margin-top: calc(10px * var(--chat-density-spacing));
   padding: calc(10px * var(--chat-density-spacing)) 10px
     calc(10px * var(--chat-density-spacing)) 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border-strong, var(--border-strong));
   border-radius: calc(6px * var(--chat-corner-scale));
   background: var(--input);
   color: var(--text);

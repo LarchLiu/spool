@@ -320,7 +320,7 @@
   font-size: var(--text-ui-font-size);
   font-weight: 500;
   cursor: pointer;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border-strong, var(--border-strong));
   background: var(--surface);
   color: var(--text);
   transition: background-color 0.12s ease, border-color 0.12s ease;
@@ -328,7 +328,7 @@
 
 .iui-button:hover:not(:disabled) {
   background: var(--control-hover);
-  border-color: var(--border-strong);
+  border-color: var(--control-border-strong, var(--border-strong));
 }
 .iui-button:active:not(:disabled) {
   background: var(--control-active);
@@ -424,7 +424,7 @@
   box-sizing: border-box;
   padding: 6px 10px;
   border-radius: 9px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border-strong, var(--border-strong));
   background: var(--input, var(--surface));
   color: var(--text);
   font-size: var(--text-input-font-size);
@@ -472,7 +472,7 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border-strong, var(--border-strong));
   border-radius: 9px;
   background: var(--input, var(--surface));
   color: var(--text);
@@ -496,7 +496,7 @@
 }
 
 .iui-select-trigger:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  border-color: var(--control-border-strong, var(--border-strong));
 }
 
 .iui-select-trigger:disabled {

@@ -136,7 +136,7 @@ final class NativeLocalPresentation {
         int value;
         ImageInk(NativeUi ui, android.widget.ImageView view, String slot) {
             this.ui = new WeakReference<>(ui); drawable = new WeakReference<>(view.getDrawable());
-            this.slot = slot; value = color(ui.currentPalette(), slot);
+            this.slot = slot; value = imageTint(ui, view, slot).getDefaultColor();
         }
     }
     private static final class Fill {
@@ -236,6 +236,11 @@ final class NativeLocalPresentation {
             if (name == null) inks.remove(view); else inks.put(view, new Ink(ui, name, value));
         }
     }
+    private static android.content.res.ColorStateList imageTint(NativeUi ui, android.widget.ImageView view, String slot) {
+        int value = color(ui.currentPalette(), slot);
+        return view instanceof NativeUi.IconButton ? ((NativeUi.IconButton) view).tintColors(value)
+                : android.content.res.ColorStateList.valueOf(value);
+    }
     static void imageInk(NativeUi ui, android.widget.ImageView view, String slot) {
         synchronized (lock) { imageInks.put(view, new ImageInk(ui, view, slot)); }
     }
@@ -243,6 +248,15 @@ final class NativeLocalPresentation {
         synchronized (lock) {
             String name = value == 0 ? null : slot(ui, value), edge = border == 0 ? null : slot(ui, border);
             if (name != null || edge != null) fills.put(view, new Fill(ui, name, edge, value));
+        }
+    }
+    static void controlBorder(NativeUi ui, GradientDrawable view) {
+        synchronized (lock) { fills.put(view, new Fill(ui, "controlBorder", null, ui.controlBorder())); }
+    }
+    static void controlStroke(NativeUi ui, GradientDrawable view) {
+        synchronized (lock) {
+            Fill fill = fills.get(view);
+            fills.put(view, new Fill(ui, fill == null ? null : fill.fill, "controlBorder", view.getColor().getDefaultColor()));
         }
     }
     private static void descriptions(View view, Map<View, Boolean> visited) {
@@ -319,14 +333,14 @@ final class NativeLocalPresentation {
                 if (view == null || ink.ui.get() != ui || view.getDrawable() != ink.drawable.get()) continue;
                 android.content.res.ColorStateList tint = view.getImageTintList();
                 if (tint != null && tint.getDefaultColor() != ink.value) continue;
-                ink.value = color(palette, ink.slot);
-                view.setImageTintList(android.content.res.ColorStateList.valueOf(ink.value));
+                android.content.res.ColorStateList next = imageTint(ui, view, ink.slot);
+                ink.value = next.getDefaultColor(); view.setImageTintList(next);
             }
             for (var entry : new ArrayList<>(fills.entrySet())) {
                 GradientDrawable view = entry.getKey(); Fill fill = entry.getValue();
                 if (view == null || fill.ui.get() != ui || view.getColor() == null || view.getColor().getDefaultColor() != fill.value) continue;
-                if (fill.fill != null) { fill.value = color(palette, fill.fill); view.setColor(fill.value); }
-                if (fill.border != null) view.setStroke(ui.dp(1), color(palette, fill.border));
+                if (fill.fill != null) { fill.value = fill.fill.equals("controlBorder") ? ui.controlBorder() : color(palette, fill.fill); view.setColor(fill.value); }
+                if (fill.border != null) view.setStroke(ui.dp(1), fill.border.equals("controlBorder") ? ui.controlBorder() : color(palette, fill.border));
             }
             for (View view : visited.keySet()) {
                 if (view.getBackground() != null) view.getBackground().invalidateSelf();

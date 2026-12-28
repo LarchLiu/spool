@@ -94,6 +94,90 @@ async function measure(page) {
 }
 
 test(
+  "弹窗外框：模型与权限恢复相同柔和细边框，原阴影、圆角和键盘焦点保留",
+  { skip: !chrome, timeout: 120000 },
+  async (t) => {
+    const { context, url } = await start(t);
+    const page = await context.newPage(), errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(url);
+    await page.waitForFunction(() => !!window.spoolChatPresentation);
+    const input = page.locator(".composer textarea");
+    await input.fill("未提交的合成草稿");
+    const artifacts = fileURLToPath(new URL("../../build/artifacts/popup-border-style/", import.meta.url));
+    await mkdir(artifacts, { recursive: true });
+    const themes = [
+      ["spool", "rgb(218, 221, 211)", "rgb(65, 66, 61)"],
+      ["paper", "rgb(214, 200, 178)", "rgb(81, 69, 53)"],
+      ["mist", "rgb(200, 214, 224)", "rgb(58, 80, 97)"],
+      ["forest", "rgb(200, 216, 190)", "rgb(64, 86, 58)"],
+      ["graphite", "rgb(209, 209, 209)", "rgb(69, 69, 69)"],
+    ];
+    for (const [kind, trigger, selector, radius] of [
+      ["model", ".picker-summary", ".model-popover", "17px"],
+      ["permission", ".permission-summary", ".permission-popover", "13px"],
+    ]) {
+      await page.locator(trigger).click();
+      const popup = page.locator(selector);
+      await popup.waitFor();
+      await popup.evaluate(node => { window.borderPopup = node; });
+      const bounds = await popup.boundingBox();
+      for (const [mode, index] of [["light", 1], ["dark", 2]]) {
+        await page.evaluate(theme => window.spoolChatPresentation.setUI(previous => ({ ...previous, theme })), mode);
+        for (const entry of themes) {
+          await page.evaluate(style => window.spoolChatPresentation.appearance.update("palette", { theme_style: style }), entry[0]);
+          await frames(page);
+          const result = await popup.evaluate(node => {
+            const computed = getComputedStyle(node);
+            const shadow = document.createElement("span");
+            shadow.style.boxShadow = "0 12px 40px var(--shadow)"; node.append(shadow);
+            const expectedShadow = getComputedStyle(shadow).boxShadow; shadow.remove();
+            return {
+              same: node === window.borderPopup,
+              color: ["Top", "Right", "Bottom", "Left"].map(side => computed[`border${side}Color`]),
+              width: ["Top", "Right", "Bottom", "Left"].map(side => computed[`border${side}Width`]),
+              style: computed.borderTopStyle, radius: computed.borderRadius,
+              shadow: computed.boxShadow, expectedShadow,
+              composer: getComputedStyle(document.querySelector(".composer")).borderTopColor,
+              code: getComputedStyle(document.querySelector(".markdown-code-block")).borderTopColor,
+            };
+          });
+          assert.equal(result.same, true);
+          assert.deepEqual(result.color, Array(4).fill(entry[index]), `${kind}/${mode}/${entry[0]}`);
+          assert.deepEqual(result.width, Array(4).fill("1px"));
+          assert.equal(result.style, "solid");
+          assert.equal(result.radius, radius);
+          assert.equal(result.shadow, result.expectedShadow, "保留原来的 12px/40px 主题阴影");
+          assert.equal(result.composer, entry[index], "输入框采用同一普通边框");
+          assert.equal(result.code, entry[index], "代码块外框采用同一普通边框");
+          const current = await popup.boundingBox();
+          assert.equal(current.width, bounds.width);
+          assert.equal(current.height, bounds.height);
+          assert.equal(await input.inputValue(), "未提交的合成草稿");
+          if (entry[0] === "spool") await popup.screenshot({ path: `${artifacts}${kind}-${mode}.png` });
+        }
+      }
+      const focus = popup.locator("button:not(:disabled)").first();
+      // 用真实键盘输入进入 focus-visible；鼠标打开后仅调用 focus() 不应强制显示键盘外圈。
+      await page.keyboard.press("Tab");
+      await focus.focus();
+      assert.equal(await focus.evaluate(node => document.activeElement === node && node.matches(":focus-visible") && getComputedStyle(node).outlineStyle === "solid"), true);
+      await page.evaluate(() => window.spoolChatPresentation.appearance.update("accessibility", { contrast: "more" }));
+      await frames(page);
+      assert.equal(await popup.evaluate(node => {
+        const probe = document.createElement("span"); probe.style.color = "var(--control-border-strong)"; node.append(probe);
+        const color = getComputedStyle(probe).color; probe.remove();
+        return getComputedStyle(node).borderTopColor === color;
+      }), true, "主动增强对比度仍增强边界");
+      await page.evaluate(() => window.spoolChatPresentation.appearance.update("accessibility", { contrast: "system" }));
+      await page.keyboard.press("Escape");
+      await popup.waitFor({ state: "detached" });
+    }
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
   "P3 首批：正式聊天组件三模式、三语言、双主题与三宽度的真实角色绑定",
   { skip: !chrome, timeout: 180000 },
   async (t) => {

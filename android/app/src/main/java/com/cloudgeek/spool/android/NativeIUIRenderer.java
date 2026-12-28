@@ -899,15 +899,19 @@ final class NativeIUIRenderer extends LinearLayout implements AutoCloseable {
                 presentation.text(input, "text.input", next);
                 input.setHintTextColor(presentation.color("muted", next));
                 presentation.padding(input, 7, 7, next); presentation.margin(input, 5, 0, next);
-                input.setBackground(focusBackground(palette.input, 9, next.moreContrast ? palette.text : palette.borderStrong));
+                input.setBackground(next.moreContrast ? focusBackground(palette.input, 9, palette.text)
+                        : ui.controlStates(palette.input, presentation.corner(9, next), palette.controlActive, palette.input, palette.controlHover));
             }
             if (action != null) {
                 boolean primary = type.equals("Button") && props.optString("variant").equals("primary");
                 boolean ghost = type.equals("Button") && props.optString("variant").equals("ghost");
                 presentation.text(action, "text.ui", next, -1, primary ? palette.onPrimary : palette.text);
                 presentation.padding(action, 7, 7, next); presentation.margin(action, type.equals("Select") ? 5 : 0, 0, next);
-                action.setBackground(focusBackground(primary ? palette.primary : ghost ? 0 : type.equals("Select") ? palette.input : palette.surface,
-                        type.equals("Select") ? 9 : 8, primary ? palette.primary : next.moreContrast ? palette.text : ghost ? 0 : palette.borderStrong, primary));
+                int fill = primary ? palette.primary : ghost ? 0 : type.equals("Select") ? palette.input : palette.surface;
+                float radius = type.equals("Select") ? 9 : 8;
+                action.setBackground(!next.moreContrast && !primary && !ghost
+                        ? ui.controlStates(fill, presentation.corner(radius, next), palette.controlActive, fill, palette.controlHover)
+                        : focusBackground(fill, radius, primary ? palette.primary : next.moreContrast ? palette.text : 0, primary));
                 if (type.equals("Select")) action.setCompoundDrawableTintList(ColorStateList.valueOf(palette.text));
             }
             if (menu != null) {

@@ -297,6 +297,7 @@ type CodeThemeRenderer = {
   setThemeType(theme: "light" | "dark"): void;
 };
 type CodeThemeOptions = {
+  unsafeCSS?: string;
   onPostRender?(
     node: HTMLElement,
     instance: CodeThemeRenderer,
@@ -314,6 +315,14 @@ export function useCodeThemeOptions<T extends object>(
     const value = {
       ...options,
       themeType: theme,
+      // Shadow DOM 不继承 scrollbar-width；复用宿主尺寸与配色，不改 renderer 的滚动容器。
+      unsafeCSS: `${options.unsafeCSS ?? ""}
+        :host, :where(*) { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track); }
+        :where(*)::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
+        :where(*)::-webkit-scrollbar-track, :where(*)::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
+        :where(*)::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--scrollbar-radius); }
+        @media (forced-colors: active) { :host, :where(*) { scrollbar-color: auto; } }
+      `,
       onPostRender(
         node: HTMLElement,
         instance: CodeThemeRenderer,

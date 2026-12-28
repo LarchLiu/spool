@@ -1,0 +1,37 @@
+/* 所有宿主滚动区域共用细条；明暗配色独立于主题控件的边框校准。 */
+:root {
+  --scrollbar-thumb: #daddd3;
+  --scrollbar-track: transparent;
+  --scrollbar-size: 6px;
+  --scrollbar-radius: 3px;
+}
+:root[data-theme="dark"] {
+  --scrollbar-thumb: #41423d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --scrollbar-thumb: #41423d;
+  }
+}
+/* 低优先级允许标签栏、agent rail 等继续显式隐藏滚动条。 */
+:where(*) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+:where(*)::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+}
+:where(*)::-webkit-scrollbar-track,
+:where(*)::-webkit-scrollbar-corner {
+  background: var(--scrollbar-track);
+}
+:where(*)::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--scrollbar-radius);
+}
+@media (forced-colors: active) {
+  :where(*) {
+    scrollbar-color: auto;
+  }
+}

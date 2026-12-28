@@ -24,6 +24,8 @@ import { FileDownloadStatus } from "../src/use-file-download";
 import { ReleaseHistoryVersions } from "../src/release-notes";
 import { AppearanceDialog } from "../src/appearance-dialog";
 import { DelegationPreferencesSettings } from "../src/delegation-preferences";
+import { ComposerSendButton } from "../src/composer-send-button";
+import { ChatComposer, ChatComposerControls } from "../src/chat-composer";
 import type { UIPreferences } from "../src/preferences";
 import type { Chat, ApprovalRequest } from "../src/types";
 import type { WikiHost } from "../src/wiki/host";
@@ -397,6 +399,7 @@ function App() {
     language: "en",
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [actionsDisabled, setActionsDisabled] = useState(false);
   const authenticated = domain !== "settings-logged-out";
   const [draft, setDraft] = useState("");
   const [fileSearchOpen, setFileSearchOpen] = useState(false);
@@ -413,6 +416,7 @@ function App() {
       operations,
       host,
       setDomain,
+      disableActions: setActionsDisabled,
       empty(value: boolean) {
         emptyWiki = value;
       },
@@ -431,6 +435,35 @@ function App() {
     },
   });
   const close = () => operations.push("close");
+  if (domain === "composer-actions")
+    return (
+      <main style={{ padding: 32, maxWidth: 720 }}>
+        {["send", "stop", "stopping", "record", "recording", "voice-ready"].map((state) => (
+          <section key={state} data-composer-action={state}>
+            <h2>{state}</h2>
+            <ChatComposer onSubmit={(event) => { event.preventDefault(); operations.push("send"); }}>
+              <ChatComposerControls
+                tools={<button type="button" className="icon" aria-label="Other action">+</button>}
+                actions={<ComposerSendButton
+                  active={state === "stop" || state === "stopping"}
+                  stopping={state === "stopping"}
+                  disabled={state === "stopping" || actionsDisabled}
+                  voiceCapture={state === "record" || state === "recording" ? {
+                    active: state === "recording",
+                    start: () => operations.push("record-start"),
+                    finish: () => operations.push("record-finish"),
+                    cancel: () => operations.push("record-cancel"),
+                  } : undefined}
+                  recordedVoice={state === "voice-ready"}
+                  t={t}
+                  onStop={() => operations.push("stop")}
+                />}
+              />
+            </ChatComposer>
+          </section>
+        ))}
+      </main>
+    );
   if (domain === "release")
     return (
       <section className="desktop-settings-shell">
@@ -515,6 +548,7 @@ function App() {
         status="online"
         messages={Array.from({ length: 30 }, (_, i) => ({
           id: `message-${i}`,
+          request_id: `request-${i}`,
           from: i % 2 ? person.id : "self",
           to: i % 2 ? "self" : person.id,
           text: prose,
@@ -589,6 +623,9 @@ function App() {
     return (
       <VoiceMessageBubble
         voice={{
+          id: "voice-fixture",
+          media_type: "audio/wav",
+          size: 44 + 16000 * 2 * 60,
           url: "/fixture.wav",
           duration_ms: 60000,
           waveform: [12, 28, 40, 64, 32],
@@ -700,7 +737,7 @@ function App() {
         width={280}
         t={t}
         locale={locale}
-        resolveProfile={(id) => ({ id, username: id })}
+        resolveProfile={(id) => ({ id, username: id, nickname: "" })}
         onChat={(chat) => select(chat.id)}
         onThreadChat={close}
         onClose={close}

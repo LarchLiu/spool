@@ -212,7 +212,7 @@
   width: 16px;
   height: 16px;
   padding: 0;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border-strong, var(--border-strong));
   border-radius: 3px;
   background: var(--input);
 }

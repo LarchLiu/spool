@@ -241,6 +241,26 @@ function ProjectFiles({
     icons: { set: "standard", colored: true },
     density: "default",
     search: false,
+    // 文件树的 Shadow DOM 不继承 scrollbar-width；实际视口和测量节点必须使用同一细条。
+    unsafeCSS: `
+      [data-file-tree-virtualized-scroll="true"], [data-file-tree-scrollbar-measure="true"] {
+        scrollbar-width: thin;
+        scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      }
+      [data-file-tree-virtualized-scroll="true"]::-webkit-scrollbar,
+      [data-file-tree-scrollbar-measure="true"]::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
+      [data-file-tree-virtualized-scroll="true"]::-webkit-scrollbar-track,
+      [data-file-tree-scrollbar-measure="true"]::-webkit-scrollbar-track,
+      [data-file-tree-virtualized-scroll="true"]::-webkit-scrollbar-corner,
+      [data-file-tree-scrollbar-measure="true"]::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
+      [data-file-tree-virtualized-scroll="true"]::-webkit-scrollbar-thumb,
+      [data-file-tree-scrollbar-measure="true"]::-webkit-scrollbar-thumb {
+        background: var(--scrollbar-thumb); border: 0; border-radius: var(--scrollbar-radius);
+      }
+      @media (forced-colors: active) {
+        [data-file-tree-virtualized-scroll="true"], [data-file-tree-scrollbar-measure="true"] { scrollbar-color: auto; }
+      }
+    `,
     onSelectionChange: (paths) => {
       const path = paths.at(-1);
       if (!suppressSelection.current && path && !path.endsWith("/"))

@@ -318,7 +318,7 @@ final class NativeDomainPresentation implements AutoCloseable {
     EditText field(String hint, boolean secret) {
         EditText input = text(ui.field(hint, secret), "text.input"); padding(input, input.getPaddingTop() / ui.context.getResources().getDisplayMetrics().density, input.getPaddingBottom() / ui.context.getResources().getDisplayMetrics().density);
         paint(input, next -> { WebPalette palette = next.palette; input.setHintTextColor(color(next, "muted"));
-            input.setBackground(ui.states(palette.input, corner(next, 9), color(next, "border"), palette.input, palette.input)); });
+            input.setBackground(ui.fieldStates(palette.input, corner(next, 9))); });
         return input;
     }
     Runnable paint(View view, Consumer<NativeAppearanceSnapshot> painter) {

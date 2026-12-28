@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createTestViteServer } from "./vite-fixture.mjs";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
+import { assertThinScrollbars } from "./scrollbar-assertions.mjs";
 
 const chrome = process.env.CHROME_BIN;
-async function fixture(t, path = "docs/first.md") {
+async function fixture(t, path = "docs/first.md", params = {}, launchOptions = {}) {
   const server = await createTestViteServer(t, {
     configFile: false,
     root: fileURLToPath(new URL("..", import.meta.url)),
@@ -39,6 +40,7 @@ async function fixture(t, path = "docs/first.md") {
   context = await chromium.launchPersistentContext(profile, {
     executablePath: chrome, headless: true, viewport: { width: 1280, height: 1100 },
     permissions: ["clipboard-read", "clipboard-write"],
+    ...launchOptions,
   });
   const page = context.pages()[0];
   page.setDefaultTimeout(15000);
@@ -46,7 +48,7 @@ async function fixture(t, path = "docs/first.md") {
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("worker", (worker) => workers.push(worker.url()));
   page.on("request", (request) => { if (/example\.invalid|private-image/.test(request.url())) leaked.push(request.url()); });
-  await page.goto(server.resolvedUrls.local[0] + "file-sidebar-fixture?file=" + encodeURIComponent(path));
+  await page.goto(server.resolvedUrls.local[0] + "file-sidebar-fixture?" + new URLSearchParams({ file: path, ...params }));
   await page.waitForFunction(() => Boolean(window.fileFixture));
   await mode(page, "Source").waitFor();
   return { page, errors, workers, leaked };
@@ -59,6 +61,47 @@ async function change(page, patch) { await page.evaluate((patch) => window.fileF
 async function open(page, path) { await page.evaluate((path) => window.fileFixture.open(path), path); await mode(page, "Source").waitFor(); }
 async function settle(page) { await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))); }
 async function increment(page) { await count(page, 0).click(); await count(page, 1).waitFor(); await shared(page, 1).waitFor(); }
+
+test("Project panel 滚动条：真实文件树 Shadow DOM 的亮暗细条保持虚拟滚动、文件预览与面板状态", { skip: !chrome, timeout: 90000 }, async (t) => {
+  const { page, errors, leaked } = await fixture(t, "docs/first.md", { "tree-rows": "120" }, {
+    ignoreDefaultArgs: ["--hide-scrollbars"],
+    viewport: { width: 1280, height: 520 },
+  });
+  const scroller = page.locator('.file-navigation-tree [data-file-tree-virtualized-scroll="true"]');
+  await scroller.waitFor();
+  assert.ok(await scroller.evaluate(node => node.scrollHeight > node.clientHeight + 100), "必须使用真实虚拟文件树的溢出视口");
+  const before = await page.evaluate(() => {
+    window.projectTreeHost = document.querySelector(".file-navigation-tree");
+    window.projectTreeScroller = window.projectTreeHost.shadowRoot.querySelector('[data-file-tree-virtualized-scroll="true"]');
+    return { requests: [...window.fileFixture.requests], preview: document.querySelector(".file-preview").textContent };
+  });
+  const artifacts = fileURLToPath(new URL("../../build/artifacts/project-panel-scrollbars/", import.meta.url));
+  await mkdir(artifacts, { recursive: true });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(theme => window.fileFixture.theme(theme), theme);
+    await settle(page);
+    const scrollers = await assertThinScrollbars(page, theme);
+    assert.ok(scrollers.some(entry => entry.shadow && entry.vertical), "必须验证 Shadow DOM 内的实际滚动条");
+    await scroller.evaluate(node => { node.scrollTop = 0; });
+    await scroller.hover();
+    await page.mouse.wheel(0, 180);
+    await page.waitForFunction(() => window.projectTreeScroller.scrollTop > 0);
+    assert.equal(await scroller.evaluate(node => node === window.projectTreeScroller && node.getRootNode().host === window.projectTreeHost), true, "换主题不重建文件树或滚动容器");
+    const rendered = await scroller.locator('[role="treeitem"]').count();
+    assert.ok(rendered > 0 && rendered < 120, "继续使用虚拟化，不渲染全部文件来伪造滚动");
+    assert.deepEqual(await page.evaluate(() => ({ requests: [...window.fileFixture.requests], preview: document.querySelector(".file-preview").textContent })), before, "滚动和主题变化不重读文件或清除预览");
+    await page.locator(".file-sidebar").screenshot({ path: artifacts + `${theme}.png` });
+  }
+  const top = await scroller.evaluate(node => node.scrollTop);
+  await page.getByRole("tab", { name: "Git panel", exact: true }).click();
+  await page.getByRole("tab", { name: "Project panel", exact: true }).click();
+  assert.deepEqual(await scroller.evaluate(node => [node === window.projectTreeScroller, node.scrollTop]), [true, top], "切换面板仍保留文件树和滚动位置");
+  await assertThinScrollbars(page, "dark");
+  await page.emulateMedia({ forcedColors: "active" });
+  assert.equal(await scroller.evaluate(node => getComputedStyle(node).scrollbarColor), "auto", "系统强制色仍优先");
+  assert.deepEqual(errors, []);
+  assert.deepEqual(leaked, []);
+});
 
 test("侧栏Markdown默认只读源码；Preview沙箱交互、跨块联动、模式和相同内容刷新保值、原文复制", { skip: !chrome, timeout: 90000 }, async (t) => {
   const { page, workers, errors } = await fixture(t);
