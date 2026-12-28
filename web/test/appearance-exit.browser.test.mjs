@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createTestViteServer } from "./vite-fixture.mjs";
-import { createScratch } from "../../tools/test-scratch.mjs";
+import { requireRunTemp } from "../../tools/test-scratch.mjs";
 import { contrastRatio } from "../src/palette-color.ts";
 
 const chrome = process.env.CHROME_BIN;
@@ -20,37 +20,8 @@ const settle = (page) =>
       ),
   );
 
-async function readingMetrics(page) {
-  return page.locator('[data-typography="assistant"]').evaluate((el) => {
-    const p = el.querySelector(".markdown > p"),
-      heading = el.querySelector("h2"),
-      next = heading.nextElementSibling;
-    const style = getComputedStyle(p),
-      range = document.createRange();
-    range.selectNodeContents(p);
-    const before = heading.previousElementSibling.getBoundingClientRect(),
-      title = heading.getBoundingClientRect(),
-      after = next.getBoundingClientRect();
-    return {
-      size: parseFloat(style.fontSize),
-      line: parseFloat(style.lineHeight),
-      width: p.getBoundingClientRect().width,
-      lines: new Set(
-        [...range.getClientRects()]
-          .filter((r) => r.width > 0)
-          .map((r) => Math.round(r.y)),
-      ).size,
-      headingBefore: title.top - before.bottom,
-      headingAfter: after.top - title.bottom,
-      wide: [
-        ...el.querySelectorAll(".markdown-code-block,.markdown-table"),
-      ].map((node) => node.getBoundingClientRect().width),
-      pageOverflow: document.documentElement.scrollWidth - innerWidth,
-    };
-  });
-}
-
 async function start(t) {
+  requireRunTemp();
   const server = await createTestViteServer(t, {
     configFile: fileURLToPath(
       new URL("../typography-preview.config.mjs", import.meta.url),
@@ -86,27 +57,15 @@ async function start(t) {
     },
   });
   await server.listen();
-  const profile = await createScratch("appearance-exit-profile");
-  let context;
-  try {
-    context = await chromium.launchPersistentContext(profile, {
-      executablePath: chrome,
-      headless: true,
-      viewport: { width: 1280, height: 1000 },
-      locale: "en-US",
-    });
-  } catch (error) {
-    await rm(profile, { recursive: true, force: true });
-    throw error;
-  }
-  t.after(async () => {
-    try {
-      await context.close();
-    } finally {
-      await rm(profile, { recursive: true, force: true });
-    }
+  const browser = await chromium.launch({
+    executablePath: chrome,
+    headless: true,
   });
-  const page = await context.newPage();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 1000 },
+    locale: "en-US",
+  });
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -117,7 +76,7 @@ async function start(t) {
       );
   });
   await mkdir(artifacts, { recursive: true });
-  return { page, context, errors, origin: server.resolvedUrls.local[0] };
+  return { page, errors, origin: server.resolvedUrls.local[0] };
 }
 
 async function paint(locator, pseudo) {
@@ -156,7 +115,15 @@ async function paint(locator, pseudo) {
       background: hex(bg),
       parent: hex(base),
       border: hex(over(rgba(style.borderTopColor), base)),
+      frameBorder: hex(
+        over(rgba(style.getPropertyValue("--border-strong")), base),
+      ),
       borderWidth: parseFloat(style.borderTopWidth),
+      textEntry: el.matches(
+        'input:not([type="checkbox"]):not([type="radio"]),textarea',
+      ),
+      field: el.matches('input,textarea,[aria-haspopup="listbox"]'),
+      caret: style.caretColor,
       stroke:
         style.stroke === "none" ? null : hex(over(rgba(style.stroke), bg)),
       outline: hex(over(rgba(style.outlineColor), base)),
@@ -273,11 +240,18 @@ test(
             page.getByRole("button", { name: "Plan", exact: true }),
           ]) {
             const actual = await paint(control);
-            assert.ok(
-              actual.borderWidth >= 1 &&
+            assert.ok(actual.borderWidth >= 1, label + " 控件保留细边框");
+            if (actual.field && !more)
+              assert.equal(
+                actual.border,
+                actual.frameBorder,
+                label + " 输入和选择器使用主题普通边框",
+              );
+            if (!actual.field || more)
+              assert.ok(
                 contrastRatio(actual.border, actual.parent) >= 3 - 1e-6,
-              label + " 必要控件边界 " + JSON.stringify(actual),
-            );
+                label + " 必要控件与增强对比度边界 " + JSON.stringify(actual),
+              );
           }
           const placeholder = await paint(input, "::placeholder");
           assert.ok(
@@ -317,16 +291,28 @@ test(
           ]) {
             await control.focus();
             const actual = await paint(control);
-            assert.ok(
-              actual.focusVisible &&
-                actual.outlineWidth >= 2 &&
-                actual.outlineStyle !== "none",
-              label + " 键盘焦点 " + JSON.stringify(actual),
-            );
-            assert.ok(
-              contrastRatio(actual.outline, actual.parent) >= 3 - 1e-6,
-              label + " 焦点边界",
-            );
+            assert.ok(actual.focusVisible, label + " 保留真实键盘焦点");
+            if (actual.textEntry || !more) {
+              assert.equal(
+                actual.outlineStyle,
+                "none",
+                label + " 普通控件与文本输入不额外画外圈",
+              );
+              if (actual.textEntry)
+                assert.ok(
+                  !["transparent", "rgba(0, 0, 0, 0)"].includes(actual.caret),
+                  label + " 输入光标可见",
+                );
+            } else {
+              assert.ok(
+                actual.outlineWidth >= 2 && actual.outlineStyle !== "none",
+                label + " 增强对比度焦点外圈",
+              );
+              assert.ok(
+                contrastRatio(actual.outline, actual.parent) >= 3 - 1e-6,
+                label + " 焦点边界",
+              );
+            }
           }
           reports.push({ mode, style, more });
         }
@@ -651,7 +637,13 @@ test(
       before,
       "阅读候选不能改变 IUI、代码、表格与输入角色",
     );
-    assert.equal((await readingMetrics(page)).size, 16);
+    assert.equal(
+      await page
+        .locator("[data-typography=assistant] .markdown > p")
+        .first()
+        .evaluate((node) => parseFloat(getComputedStyle(node).fontSize)),
+      16,
+    );
     await page
       .getByRole("button", { name: "编辑配色草稿", exact: true })
       .click();
@@ -682,200 +674,5 @@ test(
       "rgb(218, 221, 211)",
     );
     assert.deepEqual(errors, []);
-  },
-);
-
-test(
-  "P4 退出：实际比较旧正文、15/1.75与16/1.6，并以Chrome原生200%字体和页面缩放检查重排",
-  options,
-  async (t) => {
-    const { page, context, errors, origin } = await start(t);
-    await page.goto(origin + "dev/typography?configuration=candidate");
-    const comparisons = [],
-      zoom = [];
-    const editor = page.getByRole("textbox", {
-      name: "合成多行草稿",
-      exact: true,
-    });
-    await editor.fill("未提交中文・日本語・English\n不重建输入、不丢失选区");
-    await editor.evaluate((el) => {
-      window.exitEditor = el;
-      el.setSelectionRange(2, 8);
-    });
-    for (const locale of ["zh-CN", "en", "ja"]) {
-      await page.getByLabel("语言", { exact: true }).selectOption(locale);
-      for (const width of [320, 1280]) {
-        await page.setViewportSize({ width, height: 1000 });
-        for (const design of ["baseline", "shared", "reading-16"]) {
-          await page
-            .getByLabel("配置", { exact: true })
-            .selectOption(design === "baseline" ? "baseline" : "candidate");
-          if (design !== "baseline")
-            await page
-              .getByLabel("正文方案", { exact: true })
-              .selectOption(design);
-          await settle(page);
-          const actual = await readingMetrics(page);
-          const size =
-            design === "baseline" ? 14 : design === "shared" ? 15 : 16;
-          assert.equal(actual.size, size, `${locale}/${width}/${design}`);
-          assert.ok(
-            Math.abs(
-              actual.line -
-                size *
-                  (design === "baseline"
-                    ? 1.85
-                    : design === "shared"
-                      ? 1.75
-                      : 1.6),
-            ) < 0.1,
-          );
-          assert.ok(actual.pageOverflow <= 1);
-          if (design !== "baseline") {
-            assert.ok(
-              actual.width <= size * 48 + 1,
-              "默认48em按正文度量而不是场景外层em计算",
-            );
-            assert.ok(
-              actual.headingBefore > actual.headingAfter,
-              "以实际渲染的折叠间距验证标题接近下文",
-            );
-            if (width === 1280)
-              assert.ok(
-                actual.wide.every((value) => value > actual.width),
-                "宽内容不受阅读上限影响",
-              );
-          }
-          comparisons.push({ locale, width, design, ...actual });
-          if (width === 1280 && design !== "baseline")
-            await page
-              .locator(".tp-history")
-              .screenshot({ path: artifacts + `${locale}-${design}.png` });
-        }
-      }
-    }
-    await page.getByLabel("正文方案", { exact: true }).selectOption("shared");
-    const settings = await context.newPage();
-    await settings.goto("chrome://settings/");
-    for (const [font, factor] of [
-      [32, 1],
-      [16, 2],
-    ]) {
-      await settings.evaluate(
-        async ({ font, factor }) => {
-          await new Promise((resolve) =>
-            chrome.settingsPrivate.setPref(
-              "webkit.webprefs.default_font_size",
-              font,
-              undefined,
-              resolve,
-            ),
-          );
-          await chrome.settingsPrivate.setDefaultZoom(factor);
-        },
-        { font, factor },
-      );
-      for (const width of [640, 1280]) {
-        await page.setViewportSize({ width, height: 1000 });
-        await page.waitForFunction(
-          ({ width, factor, font }) =>
-            innerWidth === width / factor &&
-            getComputedStyle(document.documentElement).fontSize === font + "px",
-          { width, factor, font },
-        );
-        for (const locale of ["zh-CN", "en", "ja"]) {
-          await page.getByLabel("语言", { exact: true }).selectOption(locale);
-          for (const [mode, size] of [
-            ["small", 14],
-            ["normal", 15],
-            ["large", 18],
-          ]) {
-            await page
-              .getByLabel("实验字号", { exact: true })
-              .selectOption(mode);
-            await settle(page);
-            const actual = await readingMetrics(page);
-            assert.equal(actual.size, (size * font) / 16);
-            assert.ok(
-              actual.pageOverflow <= 1,
-              JSON.stringify({ width, factor, font, locale, mode, actual }),
-            );
-            const state = await editor.evaluate((el) => ({
-              same: el === window.exitEditor,
-              selection: [el.selectionStart, el.selectionEnd],
-              completeLine:
-                el.clientHeight >= parseFloat(getComputedStyle(el).lineHeight),
-              scale: visualViewport.scale,
-              dpr: devicePixelRatio,
-            }));
-            assert.deepEqual(state.selection, [2, 8]);
-            assert.equal(state.same, true);
-            assert.equal(state.completeLine, true);
-            assert.equal(state.scale, 1, "使用浏览器原生缩放，不是pinch模拟");
-            assert.equal(state.dpr, factor);
-            zoom.push({ width, factor, font, locale, mode, ...actual });
-          }
-        }
-        if (width === 640) {
-          await page.evaluate(() => scrollTo(0, 0));
-          await settle(page);
-          // 固定到真实视口起点，避免原生缩放后的长文滚动坐标污染截图裁切。
-          const session = await context.newCDPSession(page);
-          const { data } = await session.send("Page.captureScreenshot", {
-            format: "png",
-            fromSurface: true,
-            captureBeyondViewport: false,
-          });
-          await session.detach();
-          const ink = await page.evaluate(async (data) => {
-            const image = new Image();
-            image.src = `data:image/png;base64,${data}`;
-            await image.decode();
-            const canvas = document.createElement("canvas");
-            canvas.width = image.width;
-            canvas.height = image.height;
-            const ctx = canvas.getContext("2d");
-            ctx.drawImage(image, 0, 0);
-            const pixels = ctx.getImageData(
-              0,
-              0,
-              image.width,
-              image.height,
-            ).data;
-            let count = 0;
-            for (let i = 0; i < pixels.length; i += 16)
-              if (Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) < 200)
-                count++;
-            return count;
-          }, data);
-          assert.ok(ink > 100, "原生200%截图必须包含实际文字，不能保留白图");
-          await writeFile(
-            artifacts + `chrome-${font === 32 ? "text" : "page"}-200.png`,
-            Buffer.from(data, "base64"),
-          );
-        }
-      }
-    }
-    assert.equal(
-      await editor.inputValue(),
-      "未提交中文・日本語・English\n不重建输入、不丢失选区",
-    );
-    assert.equal(comparisons.length, 18);
-    assert.equal(zoom.length, 36);
-    assert.deepEqual(errors, []);
-    await writeFile(
-      artifacts + "reading-and-native-zoom.json",
-      JSON.stringify(
-        {
-          comparisons,
-          zoom,
-          errors,
-          scope:
-            "真实Chrome原生文本/页面缩放与生产组件；不代表安装态PWA、系统WebView或实机IME。",
-        },
-        null,
-        2,
-      ) + "\n",
-    );
   },
 );

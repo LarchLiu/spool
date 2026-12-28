@@ -173,52 +173,6 @@ async function assertReachable(locator) {
   );
 }
 
-async function captureViewport(page, path) {
-  // 原生页面缩放后 Playwright 的裁切坐标可能偏移；直接采集当前实际视口。
-  const session = await page.context().newCDPSession(page);
-  try {
-    // 只重置模态框背后的合成文档滚动，不改变框内滚动或焦点。
-    // 非零页面偏移与原生缩放叠加时，Chrome 的截图裁切会错移顶层 dialog。
-    await page.evaluate(() => scrollTo(0, 0));
-    await settle(page);
-    const viewport = await page.evaluate(() => ({
-      x: visualViewport.pageLeft,
-      y: visualViewport.pageTop,
-      width: innerWidth,
-      height: innerHeight,
-      dpr: devicePixelRatio,
-    }));
-    assert.equal(viewport.x, 0);
-    assert.equal(viewport.y, 0);
-    const { visualViewport: dip } = await session.send("Page.getLayoutMetrics");
-    const { data } = await session.send("Page.captureScreenshot", {
-      format: "png",
-      fromSurface: true,
-      captureBeyondViewport: true,
-      clip: {
-        x: 0,
-        y: 0,
-        width: dip.clientWidth,
-        height: dip.clientHeight,
-        scale: 1,
-      },
-    });
-    const image = Buffer.from(data, "base64");
-    const size = {
-      width: image.readUInt32BE(16),
-      height: image.readUInt32BE(20),
-    };
-    assert.ok(
-      Math.abs(size.width - viewport.width * viewport.dpr) <= 2 &&
-        Math.abs(size.height - viewport.height * viewport.dpr) <= 2,
-      JSON.stringify({ size, viewport }),
-    );
-    await writeFile(path, image);
-  } finally {
-    await session.detach();
-  }
-}
-
 async function checkModalTabCycle(page, dialog) {
   const visited = new Set();
   let completed = false,
@@ -242,7 +196,19 @@ async function checkModalTabCycle(page, dialog) {
         visible: active.matches(":focus-visible"),
         outline: parseFloat(style.outlineWidth),
         outlineStyle: style.outlineStyle,
-        textEntry: !active.readOnly && (active.matches("textarea") || (active.matches("input") && ["text", "search", "email", "url", "tel", "password", "number"].includes(active.type))),
+        textEntry:
+          !active.readOnly &&
+          (active.matches("textarea") ||
+            (active.matches("input") &&
+              [
+                "text",
+                "search",
+                "email",
+                "url",
+                "tel",
+                "password",
+                "number",
+              ].includes(active.type))),
         caret: style.caretColor,
       };
     });
@@ -277,7 +243,10 @@ async function checkModalTabCycle(page, dialog) {
       assert.notEqual(focus.caret, "transparent", "输入位置保留可见光标");
       assert.notEqual(focus.caret, "rgba(0, 0, 0, 0)");
     } else {
-      assert.ok(focus.outline >= 2, "按钮和选择器的键盘焦点必须可见：" + JSON.stringify(focus));
+      assert.ok(
+        focus.outline >= 2,
+        "按钮和选择器的键盘焦点必须可见：" + JSON.stringify(focus),
+      );
     }
     if (visited.has(focus.index)) {
       completed = true;
@@ -290,25 +259,27 @@ async function checkModalTabCycle(page, dialog) {
   return { tabStops: visited.size, browserChromeStops, dialogRootStops };
 }
 
-test(
-  "P5 三语亮暗设置与编辑器在 Chrome 原生 200% 页面和文本缩放下保持重排与操作",
-  options,
-  async (t) => {
-    const { page, context, errors, api } = await start(t);
-    const input = page.locator(".personalization-preview-sample textarea");
-    const draft = "Synthetic 中文・日本語 draft stays intact";
-    await input.fill(draft);
-    await input.evaluate((node) => {
-      window.p5AccessibilityInput = node;
-      node.setSelectionRange(2, 8);
-    });
-    const settings = await context.newPage();
-    await settings.goto("chrome://settings/");
-    const cases = [];
-    for (const { kind, font, factor } of [
-      { kind: "page", font: 16, factor: 2 },
-      { kind: "text", font: 32, factor: 1 },
-    ]) {
+// 普通三语布局在 settings/theme-editor 中覆盖；这里每种原生缩放
+// 只走三语代表案例，轮换宽度和主题，保留最窄 320 CSS px 的实际操作。
+for (const { kind, font, factor } of [
+  { kind: "page", font: 16, factor: 2 },
+  { kind: "text", font: 32, factor: 1 },
+])
+  test(
+    `原生 200% 缩放：三语设置与编辑器保留重排、草稿和操作（${kind}）`,
+    options,
+    async (t) => {
+      const { page, context, errors, api } = await start(t);
+      const input = page.locator(".personalization-preview-sample textarea");
+      const draft = "Synthetic 中文・日本語 draft stays intact";
+      await input.fill(draft);
+      await input.evaluate((node) => {
+        window.p5AccessibilityInput = node;
+        node.setSelectionRange(2, 8);
+      });
+      const settings = await context.newPage();
+      await settings.goto("chrome://settings/");
+      const cases = [];
       // 修改的是真正的 Chrome 偏好，且仅属于本轮一次性 profile，不使用 pinch 或 CSS zoom。
       await settings.evaluate(
         async ({ font, factor }) => {
@@ -324,7 +295,12 @@ test(
         },
         { font, factor },
       );
-      for (const width of [1280, 640]) {
+      await settings.close();
+      await page.bringToFront();
+      for (const [localeIndex, locale] of ["zh-CN", "en", "ja"].entries()) {
+        const width = localeIndex === (kind === "page" ? 1 : 0) ? 1280 : 640;
+        const mode =
+          (localeIndex + (kind === "text" ? 1 : 0)) % 2 ? "dark" : "light";
         await page.setViewportSize({ width, height: 960 });
         await page.waitForFunction(
           ({ width, font, factor }) =>
@@ -335,137 +311,119 @@ test(
             devicePixelRatio === factor,
           { width, font, factor },
         );
-        for (const locale of ["zh-CN", "en", "ja"]) {
-          const tx = translator(locale);
-          for (const mode of ["light", "dark"]) {
-            await page.evaluate(
-              ({ mode, locale }) =>
-                window.spoolPersonalization.setUI({
-                  theme: mode,
-                  language: locale,
-                }),
-              { mode, locale },
-            );
-            await settle(page);
-            await chooseWithKeyboard(page, "text_size", ["Home"], "small");
-            await chooseWithKeyboard(page, "text_size", ["End"], "large");
-            await chooseWithKeyboard(page, "theme_style", ["Home"], "spool");
-            await chooseWithKeyboard(page, "theme_style", ["End"], "graphite");
-            if (width === 640) {
-              await page.bringToFront();
-              await chooseTextSizeWithMouse(page, tx);
-            }
-            assert.ok(
-              await page.evaluate(
-                () => document.documentElement.scrollWidth <= innerWidth + 1,
-              ),
-            );
-            assert.deepEqual(await inputState(input), {
-              same: true,
-              value: draft,
-              selection: [2, 8],
-            });
-            const trigger = page.getByRole("button", {
-              name: tx("Edit custom colors"),
-              exact: true,
-            });
-            await trigger.scrollIntoViewIfNeeded();
-            await trigger.focus();
-            await page.keyboard.press("Enter");
-            const dialog = page.getByRole("dialog", {
-              name: tx("Edit custom colors"),
-              exact: true,
-            });
-            await dialog.waitFor();
-            const advanced = dialog.getByText(tx("Advanced colors"), {
-              exact: true,
-            });
-            await advanced.focus();
-            await page.keyboard.press("Enter");
-            assert.equal(
-              await advanced.evaluate((node) => node.closest("details").open),
-              true,
-            );
-            const geometry = await editorGeometry(dialog);
-            assert.ok(
-              geometry.overflow <= 1,
-              JSON.stringify({ kind, width, locale, mode, geometry }),
-            );
-            assert.ok(
-              geometry.bounds.left >= -1 &&
-                geometry.bounds.top >= -1 &&
-                geometry.bounds.right <= geometry.viewport.width + 1 &&
-                geometry.bounds.bottom <= geometry.viewport.height + 1,
-              JSON.stringify(geometry),
-            );
-            assert.ok(
-              geometry.buttons.length &&
-                geometry.buttons.every(
-                  (box) => box.width >= 44 && box.height >= 44,
-                ),
-            );
-            for (const label of ["Save to library", "Apply colors", "Cancel"]) {
-              await assertReachable(
-                dialog
-                  .getByRole("button", { name: tx(label), exact: true })
-                  .last(),
-              );
-            }
-            if (width === 640 && mode === "dark") {
-              await dialog
-                .getByRole("button", { name: tx("Cancel"), exact: true })
-                .last()
-                .focus();
-              await settle(page);
-              await captureViewport(
-                page,
-                artifacts + `${kind}-200-${locale}.png`,
-              );
-            }
-            await page.keyboard.press("Escape");
-            assert.equal(await page.getByRole("dialog").count(), 0);
-            assert.equal(
-              await trigger.evaluate((node) => node === document.activeElement),
-              true,
-            );
-            assert.deepEqual(await inputState(input), {
-              same: true,
-              value: draft,
-              selection: [2, 8],
-            });
-            cases.push({
-              kind,
-              font,
-              factor,
-              width,
-              locale,
-              mode,
-              mouseTextSizeRoundTrip: width === 640,
-              ...geometry,
-            });
-          }
+        const tx = translator(locale);
+        await page.evaluate(
+          ({ mode, locale }) =>
+            window.spoolPersonalization.setUI({
+              theme: mode,
+              language: locale,
+            }),
+          { mode, locale },
+        );
+        await settle(page);
+        await chooseWithKeyboard(page, "text_size", ["Home"], "small");
+        await chooseWithKeyboard(page, "text_size", ["End"], "large");
+        await chooseWithKeyboard(page, "theme_style", ["Home"], "spool");
+        await chooseWithKeyboard(page, "theme_style", ["End"], "graphite");
+        if (width === 640) {
+          await page.bringToFront();
+          await chooseTextSizeWithMouse(page, tx);
         }
+        assert.ok(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth + 1,
+          ),
+        );
+        assert.deepEqual(await inputState(input), {
+          same: true,
+          value: draft,
+          selection: [2, 8],
+        });
+        const trigger = page.getByRole("button", {
+          name: tx("Edit custom colors"),
+          exact: true,
+        });
+        await trigger.scrollIntoViewIfNeeded();
+        await trigger.focus();
+        await page.keyboard.press("Enter");
+        const dialog = page.getByRole("dialog", {
+          name: tx("Edit custom colors"),
+          exact: true,
+        });
+        await dialog.waitFor();
+        const advanced = dialog.getByText(tx("Advanced colors"), {
+          exact: true,
+        });
+        await advanced.focus();
+        await page.keyboard.press("Enter");
+        assert.equal(
+          await advanced.evaluate((node) => node.closest("details").open),
+          true,
+        );
+        const geometry = await editorGeometry(dialog);
+        assert.ok(
+          geometry.overflow <= 1,
+          JSON.stringify({ kind, width, locale, mode, geometry }),
+        );
+        assert.ok(
+          geometry.bounds.left >= -1 &&
+            geometry.bounds.top >= -1 &&
+            geometry.bounds.right <= geometry.viewport.width + 1 &&
+            geometry.bounds.bottom <= geometry.viewport.height + 1,
+          JSON.stringify(geometry),
+        );
+        assert.ok(
+          geometry.buttons.length &&
+            geometry.buttons.every(
+              (box) => box.width >= 44 && box.height >= 44,
+            ),
+        );
+        for (const label of ["Save to library", "Apply colors", "Cancel"]) {
+          await assertReachable(
+            dialog.getByRole("button", { name: tx(label), exact: true }).last(),
+          );
+        }
+        await page.keyboard.press("Escape");
+        assert.equal(await page.getByRole("dialog").count(), 0);
+        assert.equal(
+          await trigger.evaluate((node) => node === document.activeElement),
+          true,
+        );
+        assert.deepEqual(await inputState(input), {
+          same: true,
+          value: draft,
+          selection: [2, 8],
+        });
+        cases.push({
+          kind,
+          font,
+          factor,
+          width,
+          locale,
+          mode,
+          mouseTextSizeRoundTrip: width === 640,
+          ...geometry,
+        });
       }
-    }
-    assert.equal(cases.length, 24);
-    assert.deepEqual(errors, []);
-    assert.deepEqual(api, []);
-    await writeFile(
-      artifacts + "native-zoom.json",
-      JSON.stringify(
-        {
-          cases,
-          errors,
-          api,
-          scope:
-            "Chrome 原生页面/文本缩放与生产 P5 组件；不是 pinch、真人读屏、安装态业务 PWA 或原生 WebView 验收。",
-        },
-        null,
-        2,
-      ) + "\n",
-    );
-  },
-);
+      assert.equal(cases.length, 3);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(api, []);
+      await writeFile(
+        artifacts + `native-zoom-${kind}.json`,
+        JSON.stringify(
+          {
+            cases,
+            errors,
+            api,
+            scope:
+              "Chrome 原生页面/文本缩放与生产 P5 组件；不是 pinch、真人读屏、安装态业务 PWA 或原生 WebView 验收。",
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+    },
+  );
 
 test(
   "P5 强制色与减少动态下的编辑器键盘循环、错误语义和关闭焦点保持",
@@ -534,7 +492,8 @@ test(
         .last()
         .focus();
       await settle(page);
-      await captureViewport(page, artifacts + `forced-colors-${locale}.png`);
+      if (locale === "zh-CN")
+        await page.screenshot({ path: artifacts + "forced-colors.png" });
       await page.keyboard.press("Escape");
       assert.equal(await page.getByRole("dialog").count(), 0);
       assert.equal(

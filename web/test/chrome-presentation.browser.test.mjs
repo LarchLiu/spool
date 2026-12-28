@@ -973,13 +973,25 @@ async function anchorPreserved(page, pane) {
   assert.ok(Math.abs(delta) < 2, `logical anchor moved ${delta}px`);
 }
 async function matrix(page, verify, { reading = true } = {}) {
-  for (const width of [320, 1280]) {
+  // 各表面保留全部宽度/字号/密度组合，亮暗轮换。色值与对比度
+  // 由独立配色测试覆盖，不在每个业务表面重复完整主题矩阵。
+  for (const [widthIndex, width] of [320, 1280].entries()) {
     await page.setViewportSize({ width, height: 920 });
     await settle(page);
     for (const appearance of ["light", "dark"]) {
       await theme(page, appearance);
-      for (const [mode, ui, label, meta, body, title] of modes)
-        for (const density of ["compact", "normal", "comfortable"]) {
+      for (const [
+        modeIndex,
+        [mode, ui, label, meta, body, title],
+      ] of modes.entries())
+        for (const [densityIndex, density] of [
+          "compact",
+          "normal",
+          "comfortable",
+        ].entries()) {
+          const selectedTheme =
+            (widthIndex + modeIndex + densityIndex) % 2 ? "dark" : "light";
+          if (appearance !== selectedTheme) continue;
           await change(page, mode, {
             layout: { density },
             ...(reading
@@ -1704,6 +1716,7 @@ test(
     ]) {
       await setFont(fontSize);
       assert.equal(await setZoom(zoom), zoom);
+      await page.bringToFront();
       await settle(page);
       const actual = await page.evaluate(() => ({
         root: getComputedStyle(document.documentElement).fontSize,

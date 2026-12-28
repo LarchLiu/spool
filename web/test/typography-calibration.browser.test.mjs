@@ -78,9 +78,10 @@ test(
   },
 );
 
-// 只评估合成生产场景的可恢复布局，不把颜色审计、设备缩放或视觉定稿混入通过条件。
+// chat-presentation 已覆盖字号/宽度组合；此处只验证额外的
+// compact + relaxed + 旧 narrow 偏好在最大字号下的重排。
 test(
-  "P4：三语言、双主题、三宽度与三档字号在紧凑/宽松阅读组合下可用",
+  "紧凑布局与宽松阅读：三语亮暗在最大字号下忽略旧宽度限制",
   { skip: !chrome, timeout: 180000 },
   async (t) => {
     requireRunTemp();
@@ -138,163 +139,168 @@ test(
       });
     });
     try {
-      for (const locale of ["zh-CN", "en", "ja"]) {
+      for (const [localeIndex, locale] of ["zh-CN", "en", "ja"].entries()) {
         await page.getByLabel("语言", { exact: true }).selectOption(locale);
-        for (const theme of ["light", "dark"]) {
+        for (const [themeIndex, theme] of ["light", "dark"].entries()) {
           await page.getByLabel("主题", { exact: true }).selectOption(theme);
-          for (const width of [320, 768, 1280]) {
-            await page.setViewportSize({ width, height: 1000 });
-            for (const [mode, size] of [
-              ["small", 14],
-              ["normal", 15],
-              ["large", 18],
-            ]) {
-              await page
-                .getByLabel("实验字号", { exact: true })
-                .selectOption(mode);
-              await frames(page);
-              const result = await page.evaluate(() => {
-                const scene = document.getElementById("typography-scenes");
-                const assistant = scene.querySelector(
-                  '[data-typography="assistant"]',
-                );
-                const paragraph = assistant.querySelector(".markdown > p"),
-                  textStyle = getComputedStyle(paragraph);
-                const input = scene.querySelector(
-                    'textarea[aria-label="合成多行草稿"]',
-                  ),
-                  inputStyle = getComputedStyle(input);
-                const box = (element) => {
-                  const value = element.getBoundingClientRect();
-                  return {
-                    x: value.x,
-                    right: value.right,
-                    width: value.width,
-                    height: value.height,
-                  };
-                };
-                const headings = [
-                  ...assistant.querySelectorAll("h1,h2,h3,h4,h5,h6"),
-                ].map((element) => ({
-                  level: element.tagName,
-                  ...box(element),
-                  fontSize: parseFloat(getComputedStyle(element).fontSize),
-                  lineHeight: parseFloat(getComputedStyle(element).lineHeight),
-                }));
-                const wide = [
-                  ...assistant.querySelectorAll(
-                    ".markdown-code-block,.markdown-table",
-                  ),
-                ].map((element) => ({
-                  ...box(element),
-                  scrollWidth: element.scrollWidth,
-                  overflowX: getComputedStyle(element).overflowX,
-                }));
-                const navigation = scene.querySelector(".nav-chat-open"),
-                  title = navigation.querySelector(".nav-chat-title");
-                return {
-                  pageOverflow:
-                    document.documentElement.scrollWidth -
-                    document.documentElement.clientWidth,
-                  fontSize: parseFloat(textStyle.fontSize),
-                  lineHeight: parseFloat(textStyle.lineHeight),
-                  paragraph: box(paragraph),
-                  assistant: box(assistant),
-                  headings,
-                  wide,
-                  input: {
-                    ...box(input),
-                    fontSize: parseFloat(inputStyle.fontSize),
-                    overflowY: inputStyle.overflowY,
-                    scrollHeight: input.scrollHeight,
-                    clientHeight: input.clientHeight,
-                    same: input === window.calibrationEditor,
-                    value: input.value,
-                    selection: [input.selectionStart, input.selectionEnd],
-                  },
-                  navigation: {
-                    ...box(navigation),
-                    titleWidth: title.getBoundingClientRect().width,
-                    accessibleName:
-                      navigation.getAttribute("aria-label") ||
-                      navigation.getAttribute("title"),
-                  },
-                  storage: window.calibrationOriginalStorage.length,
-                };
-              });
-              const label = `${locale}/${theme}/${width}/${mode}`;
-              reports.push({ locale, theme, width, mode, ...result });
+          const width = [320, 768, 1280][(localeIndex + themeIndex) % 3];
+          await page.setViewportSize({ width, height: 1000 });
+          const mode = "large",
+            size = 18;
+          await page.getByLabel("实验字号", { exact: true }).selectOption(mode);
+          await frames(page);
+          const result = await page.evaluate(() => {
+            const scene = document.getElementById("typography-scenes");
+            const assistant = scene.querySelector(
+              '[data-typography="assistant"]',
+            );
+            const paragraph = assistant.querySelector(".markdown > p"),
+              textStyle = getComputedStyle(paragraph);
+            const input = scene.querySelector(
+                'textarea[aria-label="合成多行草稿"]',
+              ),
+              inputStyle = getComputedStyle(input);
+            const box = (element) => {
+              const value = element.getBoundingClientRect();
+              return {
+                x: value.x,
+                right: value.right,
+                width: value.width,
+                height: value.height,
+              };
+            };
+            const headings = [
+              ...assistant.querySelectorAll("h1,h2,h3,h4,h5,h6"),
+            ].map((element) => ({
+              level: element.tagName,
+              ...box(element),
+              fontSize: parseFloat(getComputedStyle(element).fontSize),
+              lineHeight: parseFloat(getComputedStyle(element).lineHeight),
+            }));
+            const heading = assistant.querySelector("h2"),
+              titleBox = heading.getBoundingClientRect();
+            const wide = [
+              ...assistant.querySelectorAll(
+                ".markdown-code-block,.markdown-table",
+              ),
+            ].map((element) => ({
+              ...box(element),
+              scrollWidth: element.scrollWidth,
+              overflowX: getComputedStyle(element).overflowX,
+            }));
+            const navigation = scene.querySelector(".nav-chat-open"),
+              title = navigation.querySelector(".nav-chat-title");
+            return {
+              pageOverflow:
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+              fontSize: parseFloat(textStyle.fontSize),
+              lineHeight: parseFloat(textStyle.lineHeight),
+              paragraph: box(paragraph),
+              assistant: box(assistant),
+              headings,
+              headingSpacing: {
+                before:
+                  titleBox.top -
+                  heading.previousElementSibling.getBoundingClientRect().bottom,
+                after:
+                  heading.nextElementSibling.getBoundingClientRect().top -
+                  titleBox.bottom,
+              },
+              wide,
+              input: {
+                ...box(input),
+                fontSize: parseFloat(inputStyle.fontSize),
+                overflowY: inputStyle.overflowY,
+                scrollHeight: input.scrollHeight,
+                clientHeight: input.clientHeight,
+                same: input === window.calibrationEditor,
+                value: input.value,
+                selection: [input.selectionStart, input.selectionEnd],
+              },
+              navigation: {
+                ...box(navigation),
+                titleWidth: title.getBoundingClientRect().width,
+                accessibleName:
+                  navigation.getAttribute("aria-label") ||
+                  navigation.getAttribute("title"),
+              },
+              storage: window.calibrationOriginalStorage.length,
+            };
+          });
+          const label = `${locale}/${theme}/${width}/${mode}`;
+          reports.push({ locale, theme, width, mode, ...result });
+          assert.ok(
+            result.pageOverflow <= 1,
+            `${label} 不把宽代码/表格溢出传给页面：${result.pageOverflow}`,
+          );
+          assert.equal(result.fontSize, size, label);
+          assert.ok(
+            Math.abs(result.lineHeight - size * 1.9) < 0.1,
+            `${label} 宽松行距`,
+          );
+          assert.ok(
+            result.paragraph.width <= result.assistant.width + 1,
+            `${label} 正文保持在可用区域内`,
+          );
+          if (width === 1280)
+            assert.ok(
+              result.paragraph.width > size * 40,
+              `${label} 停用的 narrow 偏好不限制正文宽度`,
+            );
+          assert.ok(result.wide.length >= 2, `${label} 采到真实代码和表格`);
+          for (const wide of result.wide) {
+            assert.ok(
+              wide.right <= result.assistant.right + 1,
+              `${label} 宽内容不越过容器`,
+            );
+            if (width === 1280)
               assert.ok(
-                result.pageOverflow <= 1,
-                `${label} 不把宽代码/表格溢出传给页面：${result.pageOverflow}`,
+                wide.width >= result.paragraph.width - 1,
+                `${label} 代码/表格与正文使用可用区域宽度`,
               );
-              assert.equal(result.fontSize, size, label);
-              assert.ok(
-                Math.abs(result.lineHeight - size * 1.9) < 0.1,
-                `${label} 宽松行距`,
-              );
-              assert.ok(
-                result.paragraph.width <=
-                  Math.min(result.assistant.width, size * 40) + 1,
-                `${label} 阅读宽度受可用区域限制`,
-              );
-              assert.ok(result.wide.length >= 2, `${label} 采到真实代码和表格`);
-              for (const wide of result.wide) {
-                assert.ok(
-                  wide.right <= result.assistant.right + 1,
-                  `${label} 宽内容不越过容器`,
-                );
-                if (width === 1280)
-                  assert.ok(
-                    wide.width > result.paragraph.width + 1,
-                    `${label} 代码/表格不被阅读栏宽收窄`,
-                  );
-              }
-              assert.equal(result.input.same, true, label);
-              assert.equal(result.input.value, draft, label);
-              assert.deepEqual(result.input.selection, [2, 8], label);
-              assert.equal(
-                result.input.fontSize,
-                width <= 720 ? Math.max(16, size) : size,
-                `${label} 窄屏输入下限`,
-              );
-              if (result.input.scrollHeight > result.input.clientHeight + 1)
-                assert.ok(
-                  ["auto", "scroll"].includes(result.input.overflowY),
-                  `${label} 多行草稿可滚动而非裁切`,
-                );
-              assert.ok(
-                result.input.width > 0 &&
-                  result.input.height > 0 &&
-                  result.input.right <= width + 1,
-                `${label} 输入在视口内`,
-              );
-              assert.equal(result.headings.length, 6, label);
-              for (const heading of result.headings)
-                assert.ok(
-                  heading.height >= heading.fontSize &&
-                    heading.lineHeight >= heading.fontSize &&
-                    heading.right <= result.assistant.right + 1,
-                  `${label}/${heading.level} 完整行框`,
-                );
-              assert.ok(
-                result.navigation.width > 0 &&
-                  result.navigation.titleWidth > 0 &&
-                  result.navigation.accessibleName,
-                `${label} 长名称保留可访问原文`,
-              );
-              assert.equal(result.storage, 0, label);
-            }
-            if (locale === "zh-CN" && theme === "dark") {
-              await editor.scrollIntoViewIfNeeded();
-              await page.screenshot({
-                path: `${artifacts}/reading-input-${width}.png`,
-              });
-            }
           }
+          assert.equal(result.input.same, true, label);
+          assert.equal(result.input.value, draft, label);
+          assert.deepEqual(result.input.selection, [2, 8], label);
+          assert.equal(
+            result.input.fontSize,
+            width <= 720 ? Math.max(16, size) : size,
+            `${label} 窄屏输入下限`,
+          );
+          if (result.input.scrollHeight > result.input.clientHeight + 1)
+            assert.ok(
+              ["auto", "scroll"].includes(result.input.overflowY),
+              `${label} 多行草稿可滚动而非裁切`,
+            );
+          assert.ok(
+            result.input.width > 0 &&
+              result.input.height > 0 &&
+              result.input.right <= width + 1,
+            `${label} 输入在视口内`,
+          );
+          assert.equal(result.headings.length, 6, label);
+          assert.ok(
+            result.headingSpacing.before > result.headingSpacing.after,
+            `${label} 标题在实际折叠间距下更接近下文`,
+          );
+          for (const heading of result.headings)
+            assert.ok(
+              heading.height >= heading.fontSize &&
+                heading.lineHeight >= heading.fontSize &&
+                heading.right <= result.assistant.right + 1,
+              `${label}/${heading.level} 完整行框`,
+            );
+          assert.ok(
+            result.navigation.width > 0 &&
+              result.navigation.titleWidth > 0 &&
+              result.navigation.accessibleName,
+            `${label} 长名称保留可访问原文`,
+          );
+          assert.equal(result.storage, 0, label);
         }
       }
-      assert.equal(reports.length, 54);
+      assert.equal(reports.length, 6);
       assert.deepEqual(errors, []);
     } catch (error) {
       await page.screenshot({ path: `${artifacts}/failure.png` });

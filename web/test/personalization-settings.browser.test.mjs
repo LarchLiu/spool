@@ -523,7 +523,8 @@ test("三语窄屏大字重排、键盘焦点和强制色设置保持可用", op
     await choose(page, "text_size", "large", locale);
     await choose(page, "density", "compact", locale);
     await choose(page, "reading_spacing", "relaxed", locale);
-    for (const width of [320, 640, 1280]) {
+    // 中间宽度在原生缩放测试覆盖；此处保留最窄和宽屏边界。
+    for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 1000 });
       for (const details of await page.locator("details").all())
         if (!(await details.evaluate((node) => node.open)))

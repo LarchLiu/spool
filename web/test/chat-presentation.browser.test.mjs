@@ -28,7 +28,7 @@ async function start(t) {
     configFile: fileURLToPath(
       new URL("../typography-preview.config.mjs", import.meta.url),
     ),
-    server: { port: 0, strictPort: false },
+    server: { port: 0, strictPort: false, watch: null, hmr: false },
   });
   await server.listen();
   const browser = await chromium.launch({
@@ -179,7 +179,7 @@ test(
 );
 
 test(
-  "P3 首批：正式聊天组件三模式、三语言、双主题与三宽度的真实角色绑定",
+  "正式聊天角色：三语亮暗轮换宽度，覆盖每档字号与每个宽度",
   { skip: !chrome, timeout: 180000 },
   async (t) => {
     const { context, url } = await start(t),
@@ -194,96 +194,98 @@ test(
     await page.goto(url);
     await page.waitForFunction(() => window.spoolChatPresentation);
     const reports = [];
-    for (const language of ["zh-CN", "en", "ja"])
-      for (const theme of ["light", "dark"]) {
+    // 每个语言/主题/字号组合选择一个宽度；轮换后仍覆盖全部
+    // 字号/宽度配对，无须把语言与几何做完整笛卡尔积。
+    for (const [languageIndex, language] of ["zh-CN", "en", "ja"].entries())
+      for (const [themeIndex, theme] of ["light", "dark"].entries()) {
         await page.evaluate((ui) => window.spoolChatPresentation.setUI(ui), {
           language,
           theme,
         });
-        for (const width of [320, 768, 1280]) {
+        for (const [modeIndex, [mode, body, ui, meta]] of [
+          ["small", 14, 13, 11],
+          ["normal", 15, 14, 12],
+          ["large", 18, 16, 13],
+        ].entries()) {
+          const width = [320, 768, 1280][
+            (languageIndex + themeIndex + modeIndex) % 3
+          ];
           await page.setViewportSize({ width, height: 1000 });
-          for (const [mode, body, ui, meta] of [
-            ["small", 14, 13, 11],
-            ["normal", 15, 14, 12],
-            ["large", 18, 16, 13],
-          ]) {
-            await page.evaluate(
-              (mode) => window.spoolChatPresentation.typography.update(mode),
-              mode,
-            );
-            await frames(page);
-            const report = await measure(page),
-              input = width === 320 ? Math.max(16, body) : body;
-            assert.equal(report.root, "16px", "不改变浏览器根字号");
-            for (const role of ["assistant", "user"]) {
-              assert.equal(
-                report[role].fontSize,
-                `${body}px`,
-                `${language}/${theme}/${width}/${mode}/${role}`,
-              );
-              assert.equal(parseFloat(report[role].lineHeight), body * 1.75);
-              assert.equal(report[role].fontWeight, "400");
-            }
-            const headingSizes =
-              mode === "small"
-                ? [20, 16, 14, 14, 14, 14]
-                : mode === "normal"
-                  ? [22, 18, 15, 15, 15, 15]
-                  : [25, 21, 18, 18, 18, 18];
-            for (const headings of [report.headings, report.userHeadings])
-              headings.forEach((heading, index) => {
-                assert.equal(
-                  heading.tag,
-                  `H${index + 1}`,
-                  "保留真实六级标题语义",
-                );
-                assert.equal(heading.fontSize, `${headingSizes[index]}px`);
-                assert.equal(heading.fontWeight, "600");
-                assert.ok(
-                  ["0px", "normal"].includes(heading.letterSpacing),
-                  "浏览器 normal 与零字距等价",
-                );
-                assert.ok(
-                  Math.abs(
-                    parseFloat(heading.lineHeight) -
-                      headingSizes[index] * (index === 0 ? 1.25 : 1.4),
-                  ) < 0.001,
-                );
-              });
-            assert.equal(report.input.fontSize, `${input}px`);
-            assert.ok(
-              Math.abs(parseFloat(report.input.lineHeight) - input * 1.65) <
-                0.001,
-            );
-            assert.equal(report.ui.fontSize, `${ui}px`);
-            assert.equal(report.meta.fontSize, `${meta}px`);
-            for (const summary of [report.label, report.model]) {
-              assert.equal(summary.fontSize, `${meta}px`);
-              assert.equal(summary.fontWeight, "400");
-              assert.ok(summary.height >= 32, "紧凑摘要不缩小点击目标");
-            }
-            assert.equal(report.toggle.fontSize, `${ui}px`);
-            assert.equal(report.toggle.color, report.ui.color);
+          await page.evaluate(
+            (mode) => window.spoolChatPresentation.typography.update(mode),
+            mode,
+          );
+          await frames(page);
+          const report = await measure(page),
+            input = width === 320 ? Math.max(16, body) : body;
+          assert.equal(report.root, "16px", "不改变浏览器根字号");
+          for (const role of ["assistant", "user"]) {
             assert.equal(
-              report.input.color,
-              report.assistant.color,
-              "输入与正文使用正文色，不用品牌色",
+              report[role].fontSize,
+              `${body}px`,
+              `${language}/${theme}/${width}/${mode}/${role}`,
             );
-            assert.notEqual(
-              report.link.color,
-              report.assistant.color,
-              "链接保留独立颜色语义",
-            );
-            assert.equal(report.overflow, false);
-            assert.ok(
-              report.input.height >= parseFloat(report.input.lineHeight),
-            );
-            assert.ok(report.input.width <= report.composer.width);
-            assert.ok(report.ui.height >= parseFloat(report.ui.lineHeight));
-            reports.push({ language, theme, width, mode, ...report });
+            assert.equal(parseFloat(report[role].lineHeight), body * 1.75);
+            assert.equal(report[role].fontWeight, "400");
           }
+          const headingSizes =
+            mode === "small"
+              ? [20, 16, 14, 14, 14, 14]
+              : mode === "normal"
+                ? [22, 18, 15, 15, 15, 15]
+                : [25, 21, 18, 18, 18, 18];
+          for (const headings of [report.headings, report.userHeadings])
+            headings.forEach((heading, index) => {
+              assert.equal(
+                heading.tag,
+                `H${index + 1}`,
+                "保留真实六级标题语义",
+              );
+              assert.equal(heading.fontSize, `${headingSizes[index]}px`);
+              assert.equal(heading.fontWeight, "600");
+              assert.ok(
+                ["0px", "normal"].includes(heading.letterSpacing),
+                "浏览器 normal 与零字距等价",
+              );
+              assert.ok(
+                Math.abs(
+                  parseFloat(heading.lineHeight) -
+                    headingSizes[index] * (index === 0 ? 1.25 : 1.4),
+                ) < 0.001,
+              );
+            });
+          assert.equal(report.input.fontSize, `${input}px`);
+          assert.ok(
+            Math.abs(parseFloat(report.input.lineHeight) - input * 1.65) <
+              0.001,
+          );
+          assert.equal(report.ui.fontSize, `${ui}px`);
+          assert.equal(report.meta.fontSize, `${meta}px`);
+          for (const summary of [report.label, report.model]) {
+            assert.equal(summary.fontSize, `${meta}px`);
+            assert.equal(summary.fontWeight, "400");
+            assert.ok(summary.height >= 32, "紧凑摘要不缩小点击目标");
+          }
+          assert.equal(report.toggle.fontSize, `${ui}px`);
+          assert.equal(report.toggle.color, report.ui.color);
+          assert.equal(
+            report.input.color,
+            report.assistant.color,
+            "输入与正文使用正文色，不用品牌色",
+          );
+          assert.notEqual(
+            report.link.color,
+            report.assistant.color,
+            "链接保留独立颜色语义",
+          );
+          assert.equal(report.overflow, false);
+          assert.ok(report.input.height >= parseFloat(report.input.lineHeight));
+          assert.ok(report.input.width <= report.composer.width);
+          assert.ok(report.ui.height >= parseFloat(report.ui.lineHeight));
+          reports.push({ language, theme, width, mode, ...report });
         }
       }
+    assert.equal(reports.length, 18);
     assert.equal(
       await page.evaluate(() => window.ownedChatStorage.length),
       0,

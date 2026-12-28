@@ -66,7 +66,7 @@ test("共享解析器的七档、三模式及十一角色与独立预期一致",
   }
 });
 
-test("P4 定稿保留15/1.75正文、48em阅读上限和独立宽内容，不创建第二套运行时默认值", () => {
+test("共享定义保留15/1.75正文与旧宽度兼容值，不创建第二套运行时默认值", () => {
   assert.equal(resolveTypography("text.body").fontSize, 15);
   assert.equal(resolveTypography("text.body").lineHeight, 1.75);
   assert.deepEqual(typographyTokens.spacing, {

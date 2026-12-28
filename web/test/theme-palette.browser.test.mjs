@@ -26,7 +26,7 @@ test(
       configFile: fileURLToPath(
         new URL("../typography-preview.config.mjs", import.meta.url),
       ),
-      server: { port: 0, strictPort: false },
+      server: { port: 0, strictPort: false, watch: null, hmr: false },
     });
     await server.listen();
     const browser = await chromium.launch({
@@ -39,6 +39,22 @@ test(
     });
     await context.addInitScript(() => {
       window.themeOriginalStorage = localStorage;
+      // 只控制 useBoardData 的 3s 业务轮询；其他 UI 定时器、超时、
+      // 动画帧和真实 React 生命周期仍正常运行。下面主动执行一次轮询。
+      const interval = window.setInterval.bind(window);
+      const clear = window.clearInterval.bind(window);
+      window.themePolls = new Map();
+      window.setInterval = (callback, delay, ...args) => {
+        if (typeof callback !== "function" || Number(delay) !== 3000)
+          return interval(callback, delay, ...args);
+        const id = interval(() => {}, delay);
+        window.themePolls.set(id, () => callback(...args));
+        return id;
+      };
+      window.clearInterval = (id) => {
+        window.themePolls.delete(id);
+        clear(id);
+      };
     });
     const page = await context.newPage(),
       errors = [],
@@ -55,6 +71,7 @@ test(
     await frames(page);
     // 正式组件初始化会请求本地合成 Kanban/profiles 夹具；主题变化不得新增或重放这些业务请求。
     const startupRequests = requests.slice();
+    assert.ok(startupRequests.length > 0, "必须实际加载合成业务数据");
     const editor = page.getByRole("textbox", {
       name: "合成多行草稿",
       exact: true,
@@ -304,6 +321,18 @@ test(
     );
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, startupRequests);
+    // 同一生产回调的下一轮轮询仍正常请求；不会把正常定时刷新误判为换色重放。
+    await page.evaluate(async () => {
+      const callbacks = [...window.themePolls.values()];
+      await Promise.all(callbacks.map((callback) => callback()));
+    });
+    await page.waitForLoadState("networkidle");
+    await frames(page);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(
+      requests.slice(startupRequests.length).sort(),
+      [...startupRequests].sort(),
+    );
     const artifacts = fileURLToPath(
       new URL("../../build/artifacts/appearance-p4/", import.meta.url),
     );
@@ -322,6 +351,7 @@ test(
     await editor.scrollIntoViewIfNeeded();
     await editor.focus();
     await page.screenshot({ path: `${artifacts}/theme-input.png` });
+    assert.deepEqual(errors, []);
   },
 );
 

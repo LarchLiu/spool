@@ -854,7 +854,7 @@ test(
     await page.evaluate(() =>
       window.spoolPersonalization.typography.update("large"),
     );
-    for (const locale of ["zh-CN", "en", "ja"]) {
+    for (const [localeIndex, locale] of ["zh-CN", "en", "ja"].entries()) {
       const tx = translator(locale);
       await page.evaluate(
         (language) =>
@@ -862,26 +862,26 @@ test(
         locale,
       );
       await settle(page);
-      for (const width of [320, 1280]) {
-        await page.setViewportSize({ width, height: 900 });
-        const dialog = await editor(page, locale);
-        await dialog.getByText(tx("Advanced colors"), { exact: true }).click();
-        const geometry = await dialog.evaluate((node) => ({
-          overflow: node.scrollWidth - node.clientWidth,
-          buttons: [...node.querySelectorAll("button")]
-            .filter((button) => button.checkVisibility())
-            .map((button) => button.getBoundingClientRect().height),
-        }));
-        assert.ok(
-          geometry.overflow <= 1,
-          `${locale}/${width} overflow=${geometry.overflow}`,
-        );
-        assert.ok(geometry.buttons.every((height) => height >= 44));
-        await dialog
-          .getByRole("button", { name: tx("Cancel"), exact: true })
-          .last()
-          .click();
-      }
+      // 普通布局只保留三语代表宽度；原生缩放另测编辑器重排与操作。
+      const width = localeIndex === 1 ? 1280 : 320;
+      await page.setViewportSize({ width, height: 900 });
+      const dialog = await editor(page, locale);
+      await dialog.getByText(tx("Advanced colors"), { exact: true }).click();
+      const geometry = await dialog.evaluate((node) => ({
+        overflow: node.scrollWidth - node.clientWidth,
+        buttons: [...node.querySelectorAll("button")]
+          .filter((button) => button.checkVisibility())
+          .map((button) => button.getBoundingClientRect().height),
+      }));
+      assert.ok(
+        geometry.overflow <= 1,
+        `${locale}/${width} overflow=${geometry.overflow}`,
+      );
+      assert.ok(geometry.buttons.every((height) => height >= 44));
+      await dialog
+        .getByRole("button", { name: tx("Cancel"), exact: true })
+        .last()
+        .click();
     }
     await page.emulateMedia({ forcedColors: "active" });
     const dialog = await editor(page, "ja");

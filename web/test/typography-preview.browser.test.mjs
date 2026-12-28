@@ -16,13 +16,13 @@ const artifacts = fileURLToPath(
 );
 
 test(
-  "P0：生产组件的三语言、双主题、三宽度基线与本页候选实验",
+  "生产预览：三语与三宽度的基线、双主题和本页候选切换",
   { skip: !chrome, timeout: 240000 },
   async (t) => {
     requireRunTemp();
     const server = await createTestViteServer(t, {
       configFile,
-      server: { port: 0, strictPort: false },
+      server: { port: 0, strictPort: false, watch: null, hmr: false },
     });
     await server.listen();
     const url = `${server.resolvedUrls.local[0]}dev/typography`;
@@ -90,94 +90,85 @@ test(
         unexpectedRequests.push(`${request.method()} ${target.pathname}`);
     });
     const reports = [];
-    for (const locale of ["zh-CN", "en", "ja"]) {
-      for (const theme of ["light", "dark"]) {
-        for (const width of [320, 768, 1280]) {
-          await page.setViewportSize({ width, height: 900 });
-          await page.goto(`${url}?locale=${locale}&theme=${theme}`);
-          await page
-            .locator('[data-typography="iui"]')
-            .scrollIntoViewIfNeeded();
-          await page
-            .locator('[data-typography="iui"] .iui-card-title')
-            .waitFor();
-          await page.locator(".wiki-article").waitFor();
-          await page.locator(".tf-column").first().waitFor();
-          await page
-            .locator('[data-typography="diff"]')
-            .scrollIntoViewIfNeeded();
-          await page.waitForFunction(() =>
-            [...document.querySelectorAll('[data-typography="diff"] *')].some(
-              (el) => el.shadowRoot?.querySelector("pre"),
+    // 基线不随字号变化。保留每个语言/宽度组合，轮换亮暗；
+    // 候选模式的字号与主题交互由 chat-presentation 覆盖。
+    for (const [localeIndex, locale] of ["zh-CN", "en", "ja"].entries()) {
+      for (const [widthIndex, width] of [320, 768, 1280].entries()) {
+        const theme = (localeIndex + widthIndex) % 2 ? "dark" : "light";
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`${url}?locale=${locale}&theme=${theme}`);
+        await page.locator('[data-typography="iui"]').scrollIntoViewIfNeeded();
+        await page.locator('[data-typography="iui"] .iui-card-title').waitFor();
+        await page.locator(".wiki-article").waitFor();
+        await page.locator(".tf-column").first().waitFor();
+        await page.locator('[data-typography="diff"]').scrollIntoViewIfNeeded();
+        await page.waitForFunction(() =>
+          [...document.querySelectorAll('[data-typography="diff"] *')].some(
+            (el) => el.shadowRoot?.querySelector("pre"),
+          ),
+        );
+        await page.evaluate(() => document.fonts.ready);
+        // IUI 在屏外会按生产策略卸载；截图和测量必须在实际挂载后采集。
+        await page.locator('[data-typography="iui"]').scrollIntoViewIfNeeded();
+        await page.locator('[data-typography="iui"] .iui-card-title').waitFor();
+        // 等两个真实布局帧，而不是固定时间等待；基线不依赖账号或业务服务。
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
             ),
-          );
-          await page.evaluate(() => document.fonts.ready);
-          // IUI 在屏外会按生产策略卸载；截图和测量必须在实际挂载后采集。
-          await page
-            .locator('[data-typography="iui"]')
-            .scrollIntoViewIfNeeded();
-          await page
-            .locator('[data-typography="iui"] .iui-card-title')
-            .waitFor();
-          // 等两个真实布局帧，而不是固定时间等待；基线不依赖账号或业务服务。
-          await page.evaluate(
-            () =>
-              new Promise((resolve) =>
-                requestAnimationFrame(() => requestAnimationFrame(resolve)),
-              ),
-          );
-          const report = await page.evaluate(() =>
-            window.spoolTypographyPreview.measure(),
-          );
-          assert.equal(report.configuration, "baseline");
-          assert.deepEqual(report.fixture, {
-            version: 1,
-            timestamp: "2026-12-26T08:00:00Z",
-          });
-          assert.equal(
-            report.measurements.find((value) => value.id === "assistant")
-              .fontSize,
-            "14px",
-          );
-          assert.equal(
-            report.measurements.find((value) => value.id === "assistant")
-              .lineHeight,
-            "25.9px",
-          );
-          assert.equal(
-            report.measurements.find(
-              (value) =>
-                value.id.startsWith("composer/") &&
-                value.id.endsWith(":textarea"),
-            )?.fontSize,
-            width === 320 ? "16px" : "14px",
-          );
-          assert.ok(
-            report.measurements.some((value) => value.shadowDOM),
-            "测量第三方 Shadow DOM，而非只读取宿主字号",
-          );
-          assert.ok(
-            report.measurements.some(
-              (value) =>
-                value.id.startsWith("assistant/") && value.textLineTops > 1,
-            ),
-          );
-          assert.equal(report.reading.anchorId, "user-1");
-          assert.ok(
-            report.measurements.some(
-              (value) =>
-                value.id.startsWith("iui/") && value.id.endsWith(":input"),
-            ),
-            "IUI 必须采到真实表单，不能以屏外占位符作为基线",
-          );
-          reports.push(report);
-          await page.screenshot({
-            path: `${artifacts}/${locale}-${theme}-${width}-baseline.png`,
-            fullPage: true,
-          });
-        }
+        );
+        const report = await page.evaluate(() =>
+          window.spoolTypographyPreview.measure(),
+        );
+        assert.equal(report.configuration, "baseline");
+        assert.deepEqual(report.fixture, {
+          version: 1,
+          timestamp: "2026-12-26T08:00:00Z",
+        });
+        assert.equal(
+          report.measurements.find((value) => value.id === "assistant")
+            .fontSize,
+          "14px",
+        );
+        assert.equal(
+          report.measurements.find((value) => value.id === "assistant")
+            .lineHeight,
+          "25.9px",
+        );
+        assert.equal(
+          report.measurements.find(
+            (value) =>
+              value.id.startsWith("composer/") &&
+              value.id.endsWith(":textarea"),
+          )?.fontSize,
+          width === 320 ? "16px" : "14px",
+        );
+        assert.ok(
+          report.measurements.some((value) => value.shadowDOM),
+          "测量第三方 Shadow DOM，而非只读取宿主字号",
+        );
+        assert.ok(
+          report.measurements.some(
+            (value) =>
+              value.id.startsWith("assistant/") && value.textLineTops > 1,
+          ),
+        );
+        assert.equal(report.reading.anchorId, "user-1");
+        assert.ok(
+          report.measurements.some(
+            (value) =>
+              value.id.startsWith("iui/") && value.id.endsWith(":input"),
+          ),
+          "IUI 必须采到真实表单，不能以屏外占位符作为基线",
+        );
+        reports.push(report);
       }
     }
+    await page.screenshot({
+      path: `${artifacts}/baseline.png`,
+      fullPage: true,
+    });
 
     await page.goto(`${url}?locale=zh-CN&theme=light`);
     await page.locator('[data-typography="iui"]').scrollIntoViewIfNeeded();

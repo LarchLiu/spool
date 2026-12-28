@@ -29,6 +29,14 @@ async function start(t) {
     plugins: [
       {
         name: "derived-presentation",
+        // 普通 Chrome 没有原生 OnWillNavigate；只替换截图协议导航，保留真实绘图与 Stage。
+        transform(code, id) {
+          if (id.endsWith("/src/screenshot-main.tsx"))
+            return code.replaceAll(
+              "location.assign(",
+              "window.screenshotNavigate(",
+            );
+        },
         configureServer(server) {
           server.middlewares.use((req, res, next) => {
             if (!req.url?.startsWith("/derived-iui")) return next();
@@ -400,6 +408,9 @@ test(
         const events = new Map();
         window.screenshotEvents = events;
         window.screenshotCalls = [];
+        window.screenshotNavigations = [];
+        window.screenshotNavigate = (url) =>
+          window.screenshotNavigations.push(url);
         window.mygo = {
           on(name, listener) {
             events.set(name, listener);
@@ -498,7 +509,21 @@ test(
       "截图原始像素不重染",
     );
     await page.getByRole("button", { name: "Capture", exact: true }).click();
-    await page.waitForFunction(() => !!window.screenshotExport);
+    await page.waitForFunction(
+      () =>
+        !!window.screenshotExport &&
+        window.screenshotNavigations.some(
+          (url) => new URL(url).searchParams.get("action") === "complete",
+        ),
+    );
+    assert.deepEqual(
+      await page.evaluate(() =>
+        window.screenshotNavigations.map((url) =>
+          new URL(url).searchParams.get("action"),
+        ),
+      ),
+      ["ready", "complete"],
+    );
     assert.deepEqual(
       await page.evaluate(() =>
         window.screenshotCalls.map((call) => call.method),
