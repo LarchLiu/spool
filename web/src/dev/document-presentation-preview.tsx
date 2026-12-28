@@ -207,7 +207,6 @@ function DocumentPresentationPreview() {
           onError={() => {}}
           onNew={() => {}}
           onSettings={() => {}}
-          onServerSettings={() => {}}
           onRemoteConnect={() => {}}
           remoteConnected={false}
           onAvatar={() => {}}

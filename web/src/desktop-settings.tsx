@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { Palette, Settings, Settings2 } from "lucide-react";
+import { Settings, Settings2 } from "lucide-react";
 import type { Translator } from "./i18n";
 import {
   desktopSettingsPath,
@@ -39,26 +39,6 @@ export function DesktopSettingsLink({
   );
 }
 
-export function ServerSettingsControl({
-  t,
-  onSettings,
-}: {
-  t: Translator;
-  onSettings: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="icon"
-      onClick={onSettings}
-      aria-label={t("Server settings")}
-      title={t("Server settings")}
-    >
-      <Settings size={16} />
-    </button>
-  );
-}
-
 export function ChatSettingsControl({
   t,
   onAppearance,
@@ -69,12 +49,13 @@ export function ChatSettingsControl({
   if (isDesktopChat()) return <DesktopSettingsLink t={t} iconOnly />;
   return (
     <button
+      type="button"
       className="icon"
       onClick={onAppearance}
-      aria-label={t("Appearance and language")}
+      aria-label={t("Settings")}
       title={t("Settings")}
     >
-      <Palette size={16} />
+      <Settings2 size={16} />
     </button>
   );
 }

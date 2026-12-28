@@ -22,6 +22,9 @@ import { ChatTitleMenu } from "../src/chat-title-menu";
 import { ActivityDetail } from "../src/tool-activity";
 import { FileDownloadStatus } from "../src/use-file-download";
 import { ReleaseHistoryVersions } from "../src/release-notes";
+import { AppearanceDialog } from "../src/appearance-dialog";
+import { DelegationPreferencesSettings } from "../src/delegation-preferences";
+import type { UIPreferences } from "../src/preferences";
 import type { Chat, ApprovalRequest } from "../src/types";
 import type { WikiHost } from "../src/wiki/host";
 import type { WikiBundle } from "../src/wiki/model";
@@ -292,6 +295,7 @@ const git = {
 const gitPageSize = Number(
   new URLSearchParams(location.search).get("git_page_size"),
 );
+const delegationPreferences = {auto_delegate: false, auto_send: false, parent_review: false, include_remote: false};
 const originalFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = new URL(
@@ -304,6 +308,10 @@ window.fetch = async (input, init) => {
   );
   if (!url.pathname.startsWith("/api/")) return originalFetch(input, init);
   requests.push(`${init?.method ?? "GET"}:${url.pathname}${url.search}`);
+  if (url.pathname.endsWith("/delegation-preferences")) {
+    if (init?.method === "POST") Object.assign(delegationPreferences, JSON.parse(String(init.body)));
+    return Response.json(delegationPreferences);
+  }
   if (init?.method && init.method !== "GET")
     throw Error("Unexpected fixture write");
   let value: unknown;
@@ -384,10 +392,12 @@ function App() {
   const [domain, setDomain] = useState(
     new URLSearchParams(location.search).get("domain") || "wiki",
   );
-  const [ui, setUI] = useState({
-    theme: "light" as "light" | "dark",
-    language: "en" as const,
+  const [ui, setUI] = useState<UIPreferences>({
+    theme: "light",
+    language: "en",
   });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const authenticated = domain !== "settings-logged-out";
   const [draft, setDraft] = useState("");
   const [fileSearchOpen, setFileSearchOpen] = useState(false);
   const [selected, select] = useState("chat-0");
@@ -661,11 +671,19 @@ function App() {
     );
   return (
     <div className="app">
+      {settingsOpen && <AppearanceDialog
+        preferences={ui} saving={false} version="synthetic" title={t("Settings")} t={t}
+        onChange={setUI} onClose={() => setSettingsOpen(false)}
+        serverSettings={authenticated ? {
+          serverName: "Synthetic server", accountName: person.username, version: "synthetic",
+          children: <DelegationPreferencesSettings userID={person.id} capability={true} t={t} />,
+        } : undefined}
+      />}
       <Sidebar
         serverIdentity="synthetic"
         serverSelection="synthetic"
         serverName="Synthetic server"
-        user={person}
+        user={authenticated ? person : null}
         projects={[project]}
         chats={chats}
         pinned={chats.slice(0, 5).map((chat) => chat.id)}
@@ -693,8 +711,7 @@ function App() {
         onDelete={async () => {}}
         onError={close}
         onNew={close}
-        onSettings={close}
-        onServerSettings={close}
+        onSettings={() => setSettingsOpen(true)}
         onRemoteConnect={close}
         remoteConnected={false}
         onAvatar={close}

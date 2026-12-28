@@ -18,7 +18,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ChevronDown,
-  Palette,
+  Settings2,
   Folder,
   Users,
   Menu,
@@ -112,7 +112,7 @@ import type {
   Attachment,
   TranscriptPart,
 } from "./types";
-import { AppearanceDialog, ServerSettingsDialog } from "./appearance-dialog";
+import { AppearanceDialog } from "./appearance-dialog";
 import { DelegationPreferencesSettings } from "./delegation-preferences";
 import { NotificationSettings } from "./notification-settings";
 import {
@@ -290,7 +290,6 @@ function App() {
     catch { /* Storage can be disabled. */ }
   }, [preferences]);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [adbPairings, setADBPairings] = useState<ADBPairingInvitation[]>([]);
   const [version, setVersion] = useState("");
@@ -339,7 +338,7 @@ function App() {
   const delegationServer = typeof location === "object" ? `${location.origin}${appBasePath()}` : appBasePath();
   const [delegationCapability, setDelegationCapability] = useState<{ owner: string; server: string; supported: boolean }>();
   useEffect(() => {
-    setServerSettingsOpen(false);
+    setAppearanceOpen(false);
   }, [desktopSelection, user?.id]);
   const [projects, setProjects] = useState<Project[]>([]),
     [agents, setAgents] = useState<Agent[]>([]),
@@ -1075,7 +1074,6 @@ function App() {
       setProject("");
       setChatID("");
       setAppearanceOpen(false);
-      setServerSettingsOpen(false);
       setAvatarOpen(false);
       composerSession.current++;
       pendingComposer.current = null;
@@ -3846,28 +3844,24 @@ function App() {
       preferences={preferences}
       saving={false}
       version={version}
+      title={t("Settings")}
       t={t}
+      serverSettings={!isDesktopChat() && user ? {
+        serverName: desktopServerName,
+        accountName: userName(displayUser || user),
+        version: ready ? version : undefined,
+        children: <DelegationPreferencesSettings
+          key={JSON.stringify([desktopSelection, user.id])}
+          userID={user.id}
+          capability={delegationCapability?.owner === user.id && delegationCapability.server === delegationServer ? delegationCapability.supported : undefined}
+          t={t}
+        />,
+      } : undefined}
       onChange={updatePreferences}
       onClose={() => setAppearanceOpen(false)}
     >
       {user && <NotificationSettings key={JSON.stringify([desktopSelection, user.id])} t={t} language={locale} />}
     </AppearanceDialog>
-  );
-  const serverSettings = !isDesktopChat() && user && serverSettingsOpen && (
-    <ServerSettingsDialog
-      key={JSON.stringify([desktopSelection, user.id])}
-      serverName={desktopServerName}
-      accountName={userName(displayUser || user)}
-      serverVersion={ready ? version : undefined}
-      t={t}
-      onClose={() => setServerSettingsOpen(false)}
-    >
-      <DelegationPreferencesSettings
-        userID={user.id}
-        capability={delegationCapability?.owner === user.id && delegationCapability.server === delegationServer ? delegationCapability.supported : undefined}
-        t={t}
-      />
-    </ServerSettingsDialog>
   );
   const serverStart = isDesktopChat() && !user;
   const connectServer = () => {
@@ -3893,9 +3887,9 @@ function App() {
             <button
               className="icon login-preferences"
               onClick={() => setAppearanceOpen(true)}
-              aria-label={t("Appearance and language")}
+              aria-label={t("Settings")}
             >
-              <Palette size={20} />
+              <Settings2 size={20} />
             </button>
           )}
           <LoginStory t={t} />
@@ -4027,7 +4021,6 @@ function App() {
         serverIdentity={isDesktopChat() ? servers.selected : appBasePath()}
         serverSelection={desktopSelection}
         onSettings={() => setAppearanceOpen(true)}
-        onServerSettings={() => setServerSettingsOpen(true)}
         onRemoteConnect={remoteDesktop.open}
         remoteConnected={remoteDesktop.connected}
         onAvatar={() => setAvatarOpen(true)}
@@ -4967,7 +4960,6 @@ function App() {
         }}
       />}
       {appearance}
-      {serverSettings}
       {user && <ADBPairingInvitations key={user.id} invitations={adbPairings} t={t} />}
       {user && avatarOpen && (
         <AvatarDialog

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createTestViteServer, mockDesktopNavigation } from "./vite-fixture.mjs";
 
 // 驱动真实 Main 和设置控件，仅替换服务器与原生导航边界。
-test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用外观设置", {
+test("Desktop 远端保留原生设置，Web/PWA 的外观和当前账户委派分标签显示", {
   timeout: 60_000,
   skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
 }, async context => {
@@ -53,6 +53,10 @@ test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用�
       if (desktop) {
         window.spoolDesktop = true;
         window.spoolDesktopTypography = { text_size: "normal", sequence: 1 };
+        window.spoolDesktopTheme = "dark";
+        // 合成远端偏好与本机主题相反，确认远端页面仍以宿主为准。
+        const base = remote ? `/web/${"a".repeat(52)}/` : "";
+        localStorage.setItem(base + "spool.ui-preferences.v1", JSON.stringify({theme: "light", language: "system"}));
       }
       if (desktop && remote) {
         window.spoolServers = {
@@ -93,20 +97,38 @@ test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用�
     await page.goto(origin + base);
     const sidebarToggle = page.getByRole("button", { name: "打开侧边栏", exact: true });
     if (scenario.width) await sidebarToggle.click();
-    const open = page.getByRole("button", { name: "服务器设置", exact: true });
+    const open = page.getByRole("button", { name: "设置", exact: true });
     if (scenario.desktop && scenario.remote) {
       // Desktop 远端复用原有 native 设置入口，不再另加账号设置图标。
       const settings = page.locator('.side-foot a[href="/__desktop/settings"]');
       await settings.waitFor();
       assert.equal(await settings.count(), 1);
       assert.equal(await open.count(), 0);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+      await page.evaluate(() => {
+        window.spoolDesktopTheme = "light";
+        window.dispatchEvent(new Event("spool:appearance-changed"));
+      });
+      await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
       assert.deepEqual(requests, []);
       assert.deepEqual(errors, []);
       return;
     }
     await open.click();
-    const dialog = page.getByRole("dialog", { name: /^服务器设置(?: v.+)?$/ });
+    const dialog = page.getByRole("dialog", { name: "设置", exact: true });
     await dialog.waitFor();
+    const appearance = dialog.getByRole("tabpanel", { name: "外观与语言", exact: true });
+    const delegationTab = dialog.getByRole("tab", { name: "委派自动化", exact: true });
+    assert.equal(await appearance.getByText("主题", { exact: true }).count(), 1);
+    assert.equal(await appearance.locator(".delegation-preferences:visible").count(), 0);
+    assert.deepEqual(requests, [], "外观标签不提前获取委派偏好");
+    // 模拟其他客户端在首次进入委派标签前修改了服务器偏好。
+    preferences = { ...preferences, auto_send: true };
+    await delegationTab.click();
+    const delegation = dialog.getByRole("tabpanel", { name: "委派自动化", exact: true });
+    await delegationTab.focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await delegation.evaluate(node => node === document.activeElement), true);
     await page.getByText(`${scenario.desktop && scenario.remote ? "办公室" : "测试服务器"} · 测试账号`, { exact: true }).waitFor();
     await page.waitForFunction(
       (version) =>
@@ -114,7 +136,7 @@ test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用�
       scenario.remote ? "remote-fixture" : "fixture",
     );
     assert.equal(meCalls, 1);
-    assert.equal(await dialog.getByText("主题", { exact: true }).count(), 0);
+    assert.equal(await appearance.count(), 0, "委派标签不显示外观面板");
     if (scenario.legacy) {
       assert.equal(await dialog.locator(".delegation-preferences").count(), 0);
       assert.deepEqual(requests, []);
@@ -122,12 +144,14 @@ test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用�
       const toggle = dialog.getByRole("switch", { name: "自动确认委派任务", exact: true });
       await toggle.waitFor();
       assert.equal(await toggle.getAttribute("aria-checked"), "false");
+      assert.equal(await dialog.getByRole("switch", { name: "自动确认给子 Agent 留言", exact: true }).getAttribute("aria-checked"), "true");
       await toggle.click();
       await page.waitForFunction(() => document.querySelector(".delegation-preferences [role='switch']")?.getAttribute("aria-checked") === "true");
       assert.deepEqual(requests.filter(request => request.method === "POST"), [{ method: "POST", body: { auto_delegate: true } }]);
       await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
       preferences = { ...preferences, auto_delegate: false, auto_send: true };
       await open.click();
+      await delegationTab.click();
       await toggle.waitFor();
       assert.equal(await toggle.getAttribute("aria-checked"), "false");
       assert.equal(await dialog.getByRole("switch", { name: "自动确认给子 Agent 留言", exact: true }).getAttribute("aria-checked"), "true");
@@ -140,10 +164,9 @@ test("Desktop、Web/PWA 的委派设置属于当前服务器，不混入应用�
     if (scenario.desktop) {
       assert.equal(await page.locator('a[href="/__desktop/settings"]').count(), 1);
     } else {
-      await page.getByRole("button", { name: "外观与语言", exact: true }).click();
-      const appearance = page.getByRole("dialog", { name: "外观与语言", exact: true });
+      await open.click();
       await appearance.waitFor();
-      assert.equal(await appearance.locator(".delegation-preferences").count(), 0);
+      assert.equal(await appearance.locator(".delegation-preferences:visible").count(), 0);
       assert.equal(await appearance.getByText("主题", { exact: true }).count(), 1);
     }
     assert.deepEqual(errors, []);

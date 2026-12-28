@@ -31,7 +31,7 @@ import {
   subscribeDesktopServerRecovery,
 } from "../.test-build/runtime.js";
 import { resolveLanguage, resolveTheme } from "../.test-build/preferences.js";
-import { DesktopSettingsLink, ChatSettingsControl, ServerSettingsControl } from "../.test-build/components/web/src/desktop-settings.js";
+import { DesktopSettingsLink, ChatSettingsControl } from "../.test-build/components/web/src/desktop-settings.js";
 
 test("render diagnostics are native-only bounded hints without exception messages", () => {
   const calls = [];
@@ -316,15 +316,15 @@ test("native settings link is desktop-only, localized, and stays in the same pag
   assert.doesNotMatch(html, /target=|onclick=|window\.open/);
 });
 
-test("current server settings opens the account-scoped dialog without native navigation", () => {
+test("Web 统一设置入口使用滑杆图标并打开同一个弹窗", () => {
   let opened = 0;
-  const control = ServerSettingsControl({
-    t: (key) => key === "Server settings" ? "服务器设置" : key,
-    onSettings() { opened++; },
+  const control = ChatSettingsControl({
+    t: (key) => key === "Settings" ? "设置" : key,
+    onAppearance() { opened++; },
   });
   const html = renderToStaticMarkup(control);
-  assert.match(html, /^<button[^>]*aria-label="服务器设置"/);
-  assert.match(html, /lucide-settings/);
+  assert.match(html, /^<button[^>]*aria-label="设置"/);
+  assert.match(html, /lucide-settings2/);
   assert.doesNotMatch(html, /href=/);
   control.props.onClick();
   assert.equal(opened, 1);
@@ -336,8 +336,8 @@ test("footer settings replaces appearance in desktop but preserves the browser c
     onAppearance() { assert.fail("render must not open a dialog"); },
   }));
   const browser = render();
-  assert.match(browser, /^<button[^>]*aria-label="Appearance and language"/);
-  assert.match(browser, /lucide-palette/);
+  assert.match(browser, /^<button[^>]*aria-label="Settings"/);
+  assert.match(browser, /lucide-settings2/);
   assert.doesNotMatch(browser, /href=/);
   globalThis.spoolDesktop = true;
   const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");

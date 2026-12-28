@@ -147,6 +147,181 @@ async function start(t, domain, params = {}, launchOptions = {}) {
   return { page, context, origin, errors, external, remote };
 }
 test(
+  "滚动条：恢复主题设置前的亮暗配色、细条和文件预览圆角，不影响滚动与主题控件",
+  options,
+  async (t) => {
+    const { page, errors, external } = await start(t, "git");
+    await page.locator(".git-file-row").first().click();
+    await page.locator(".git-diff-line code").first().waitFor();
+    const preview = page.locator(".file-preview-scroll");
+    const scroll = await preview.evaluate((node) => {
+      node.scrollTop = 160;
+      node.scrollLeft = 80;
+      window.scrollbarPreview = node;
+      return { top: node.scrollTop, left: node.scrollLeft };
+    });
+    assert.ok(scroll.top > 0 && scroll.left > 0, "真实文件预览必须能双轴滚动");
+    const screenshotPath = fileURLToPath(
+      new URL("../../build/artifacts/web-scrollbar-style/", import.meta.url),
+    );
+    await mkdir(screenshotPath, { recursive: true });
+    const variants = {
+      light: { thumb: "rgb(218, 221, 211)", track: "rgb(240, 241, 235)" },
+      dark: { thumb: "rgb(65, 66, 61)", track: "rgb(48, 49, 46)" },
+    };
+    for (const [mode, expected] of Object.entries(variants)) {
+      await theme(page, mode);
+      for (const style of ["spool", "paper", "mist", "forest", "graphite", "custom"]) {
+        await change(page, "normal", { palette: {
+          theme_style: style,
+          ...(style === "custom" ? { custom_colors: {
+            base: "spool",
+            light: { border: "#767676" },
+            dark: { border: "#aaaaaa" },
+          } } : {}),
+        } });
+        const result = await preview.evaluate((node) => {
+          const bar = getComputedStyle(node, "::-webkit-scrollbar");
+          const thumb = getComputedStyle(node, "::-webkit-scrollbar-thumb");
+          const track = getComputedStyle(node, "::-webkit-scrollbar-track");
+          const corner = getComputedStyle(node, "::-webkit-scrollbar-corner");
+          return {
+            width: bar.width, height: bar.height,
+            thumb: thumb.backgroundColor, track: track.backgroundColor,
+            corner: corner.backgroundColor, radius: thumb.borderRadius,
+            border: thumb.borderTopWidth, borderColor: thumb.borderTopColor,
+            clip: thumb.backgroundClip, top: node.scrollTop, left: node.scrollLeft,
+            sameNode: node === window.scrollbarPreview,
+          };
+        });
+        assert.deepEqual(result, {
+          width: "10px", height: "10px", thumb: expected.thumb,
+          track: expected.track, corner: expected.track, radius: "5px",
+          border: "2px", borderColor: expected.track, clip: "padding-box",
+          ...scroll, sameNode: true,
+        }, `${mode}/${style}`);
+        if (style === "custom") {
+          assert.equal(await page.evaluate(() =>
+            getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim(),
+          ), mode === "light" ? "#767676" : "#AAAAAA", "控件仍使用自定义主题边框色");
+        }
+      }
+      await preview.hover();
+      await page.screenshot({ path: screenshotPath + `file-preview-${mode}.png` });
+    }
+    await domain(page, "settings");
+    const sidebar = page.locator(".sidebar-scroll");
+    assert.ok(await sidebar.evaluate(node => node.scrollHeight > node.clientHeight));
+    for (const [mode, expected] of Object.entries(variants)) {
+      await theme(page, mode);
+      for (const style of ["spool", "paper", "mist", "forest", "graphite"]) {
+        await change(page, "normal", { palette: { theme_style: style } });
+        assert.deepEqual(await sidebar.evaluate(node => {
+          const computed = getComputedStyle(node);
+          return { width: computed.scrollbarWidth, color: computed.scrollbarColor };
+        }), { width: "thin", color: `${expected.thumb} rgba(0, 0, 0, 0)` }, `${mode}/${style}`);
+      }
+      await sidebar.evaluate(node => { node.scrollTop = 0; });
+      await sidebar.hover();
+      await page.mouse.wheel(0, 200);
+      await page.waitForFunction(() => document.querySelector(".sidebar-scroll").scrollTop > 0);
+      await page.screenshot({ path: screenshotPath + `sidebar-${mode}.png` });
+    }
+    await page.emulateMedia({ forcedColors: "active" });
+    assert.equal(await sidebar.evaluate(node => getComputedStyle(node).scrollbarColor), "auto", "强制色交给系统显示滚动条");
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
+  "Web 侧栏统一设置：单个滑杆入口保留外观、语言与当前账户设置",
+  options,
+  async t => {
+    const {page, origin, errors, external} = await start(t, "settings");
+    const footer = page.locator(".side-foot");
+    const trigger = footer.getByRole("button", {name: "Settings", exact: true});
+    assert.equal(await trigger.count(), 1);
+    assert.equal(await footer.getByRole("button", {name: "Server settings", exact: true}).count(), 0);
+    assert.equal(await footer.getByRole("button", {name: "Appearance and language", exact: true}).count(), 0);
+    assert.equal(await trigger.locator("svg.lucide-settings2").count(), 1);
+    await trigger.click();
+    const dialog = page.getByRole("dialog", {name: "Settings", exact: true});
+    await dialog.waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 1);
+    assert.equal(await dialog.getByRole("button", {name: "Language", exact: true}).count(), 1);
+    assert.equal(await dialog.locator('[data-personalization-field="text_size"]').count(), 1);
+    const appearanceTab = dialog.getByRole("tab", {name: "Appearance and language", exact: true});
+    const delegationTab = dialog.getByRole("tab", {name: "Delegation automation", exact: true});
+    const appearancePanel = dialog.getByRole("tabpanel", {name: "Appearance and language", exact: true});
+    assert.equal(await appearanceTab.getAttribute("aria-selected"), "true");
+    assert.equal(await dialog.getByRole("switch").count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.chromeFixture.requests.filter(request => request.includes("delegation-preferences"))), []);
+    await appearanceTab.focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await appearancePanel.evaluate(node => node === document.activeElement), true);
+    await appearanceTab.focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await delegationTab.getAttribute("aria-selected"), "true");
+    assert.equal(await delegationTab.evaluate(node => node === document.activeElement), true);
+    assert.equal(await appearancePanel.count(), 0);
+    const server = dialog.getByRole("tabpanel", {name: "Delegation automation", exact: true});
+    assert.match(await server.textContent(), /Synthetic server · Person/);
+    const toggle = server.getByRole("switch").first();
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    await toggle.click();
+    await page.waitForFunction(() => document.querySelector('.delegation-preferences [role="switch"]')?.getAttribute("aria-checked") === "true");
+    assert.deepEqual(await page.evaluate(() => window.chromeFixture.requests.filter(request => request.includes("delegation-preferences"))), ["GET:/api/delegation-preferences", "POST:/api/delegation-preferences"]);
+    await delegationTab.focus();
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await appearanceTab.getAttribute("aria-selected"), "true");
+    assert.equal(await dialog.getByRole("switch").count(), 0);
+    await dialog.getByRole("button", {name: "Dark", exact: true}).click();
+    assert.equal(await dialog.getByRole("button", {name: "Dark", exact: true}).getAttribute("aria-pressed"), "true");
+    await page.setViewportSize({width: 390, height: 844});
+    await settle(page);
+    const geometry = await dialog.evaluate(node => ({width: node.getBoundingClientRect().width, overflow: node.scrollWidth - node.clientWidth}));
+    assert.ok(geometry.width <= 390);
+    assert.ok(geometry.overflow <= 1);
+    const tabsFit = await dialog.getByRole("tablist").evaluate(node => {
+      const viewport = node.querySelector(".segmented-tabs-viewport").getBoundingClientRect();
+      return [...node.querySelectorAll('[role="tab"]')].every(tab => {
+        const box = tab.getBoundingClientRect(), label = tab.querySelector(".segmented-tab-label");
+        return box.left >= viewport.left - 1 && box.right <= viewport.right + 1 && label.scrollWidth <= label.clientWidth + 1;
+      });
+    });
+    assert.equal(tabsFit, true, "窄屏两类标签和完整文字都必须留在可视区内");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state: "detached"});
+    assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+    await trigger.click();
+    await dialog.waitFor();
+    assert.equal(await appearanceTab.getAttribute("aria-selected"), "true");
+    await delegationTab.click();
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    const screenshotPath = fileURLToPath(new URL("../../build/artifacts/web-sidebar-settings/", import.meta.url));
+    await mkdir(screenshotPath, {recursive: true});
+    await dialog.screenshot({path: screenshotPath + "delegation-tab.png"});
+    await appearanceTab.click();
+    await dialog.screenshot({path: screenshotPath + "appearance-tab.png"});
+    await dialog.getByRole("button", {name: "Close settings", exact: true}).click();
+    await footer.screenshot({path: screenshotPath + "footer.png"});
+    await page.goto(origin + "chrome-fixture?domain=settings-logged-out");
+    const loggedOutTrigger = page.locator(".side-foot").getByRole("button", {name: "Settings", exact: true});
+    assert.equal(await loggedOutTrigger.count(), 1);
+    await loggedOutTrigger.click();
+    const loggedOutDialog = page.getByRole("dialog", {name: "Settings", exact: true});
+    await loggedOutDialog.waitFor();
+    assert.equal(await loggedOutDialog.locator(".appearance-server-settings").count(), 0);
+    assert.equal(await loggedOutDialog.getByRole("tablist").count(), 0);
+    assert.equal(await loggedOutDialog.getByRole("button", {name: "Language", exact: true}).count(), 1);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  },
+);
+
+test(
   "屏蔽正文宽度：Wiki 问答、私聊、语音与更新说明的旧值不改变原布局",
   options,
   async (t) => {

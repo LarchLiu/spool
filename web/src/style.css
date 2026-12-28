@@ -42,6 +42,19 @@
     system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-synthesis: none;
   --sidebar-footer-height: 64px;
+  /* 滚动条保留主题设置引入前的配色，不共用增强对比度的控件边框色。 */
+  --scrollbar-thumb: #daddd3;
+  --scrollbar-track: #f0f1eb;
+}
+:root[data-theme="dark"] {
+  --scrollbar-thumb: #41423d;
+  --scrollbar-track: #30312e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --scrollbar-thumb: #41423d;
+    --scrollbar-track: #30312e;
+  }
 }
 * {
   box-sizing: border-box;
@@ -272,7 +285,7 @@ input[type="checkbox"]:disabled {
 .settings-sidebar-content,
 .settings-main {
   scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 .sidebar-scroll {
   flex: 1;
@@ -5014,6 +5027,39 @@ option {
   line-height: var(--text-heading-md-line-height);
   letter-spacing: var(--text-heading-md-letter-spacing);
 }
+.appearance-settings-tabs {
+  margin-bottom: 22px;
+}
+/* 两类设置固定等宽，窄屏和长翻译换行，不把另一标签推到可视区外。 */
+.appearance-settings-tabs .segmented-tabs-content {
+  width: 100%;
+  align-items: stretch;
+}
+.appearance-settings-tabs .segmented-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+}
+.appearance-settings-tabs .segmented-tab-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.appearance-server-settings > h3 {
+  margin: 0 0 10px;
+  font-weight: var(--text-label-font-weight);
+  font-family: var(--text-label-font-family);
+  font-size: var(--text-label-font-size);
+  line-height: var(--text-label-line-height);
+  letter-spacing: var(--text-label-letter-spacing);
+}
+.appearance-server-settings > p {
+  color: var(--muted);
+  font-family: var(--text-secondary-font-family);
+  font-size: var(--text-secondary-font-size);
+  line-height: var(--text-secondary-line-height);
+  letter-spacing: var(--text-secondary-letter-spacing);
+  overflow-wrap: anywhere;
+}
 .server-version-title {
   margin-left: 0.4em;
   font-weight: var(--typography-weight-regular);
@@ -6041,18 +6087,18 @@ option {
 }
 .file-preview-scroll::-webkit-scrollbar-track,
 .file-preview-scroll::-webkit-scrollbar-corner {
-  background: var(--soft);
+  background: var(--scrollbar-track);
 }
 .file-preview-scroll::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+  background: var(--scrollbar-thumb);
   background-clip: padding-box;
-  border: 2px solid var(--soft);
+  border: 2px solid var(--scrollbar-track);
   border-radius: 5px;
 }
 @supports (-moz-appearance: none) {
   .file-preview-scroll {
     scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) var(--soft);
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
 }
 .file-preview-scroll > .markdown {

@@ -504,7 +504,7 @@ const backgroundAndRename = async () => {
 };
 const appearanceDialog = async () => {
   const trigger = app.getByRole("button", {
-    name: "Appearance and language",
+    name: "Settings",
     exact: true,
   });
   // 原生缩放或窄窗口会折叠侧栏，必须等正式响应式导航提交，再打开入口。
@@ -521,7 +521,7 @@ const appearanceDialog = async () => {
       .click();
   await trigger.click();
   const dialog = app.getByRole("dialog", {
-    name: "Appearance and language",
+    name: "Settings",
     exact: true,
   });
   await dialog.waitFor();
