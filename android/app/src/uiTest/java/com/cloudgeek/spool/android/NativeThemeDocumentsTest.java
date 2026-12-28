@@ -103,6 +103,7 @@ public class NativeThemeDocumentsTest {
         final List<NativeThemeFile.Theme> imported = new ArrayList<>();
         final List<String> notices = new ArrayList<>();
         final List<GateInput> gates = new ArrayList<>();
+        int openRequest, createRequest;
         Fixture() throws Exception {
             provider = new Provider(temporary.newFile(), temporary.newFile());
             Files.write(provider.source.toPath(), json());
@@ -117,10 +118,15 @@ public class NativeThemeDocumentsTest {
         void notice(String key) { assertSame(Looper.getMainLooper(), Looper.myLooper()); notices.add(key); }
         void assertPicker(int request, String action) {
             var picker = Shadows.shadowOf(activity).getNextStartedActivityForResult(); assertNotNull(picker);
-            assertEquals(request, picker.requestCode); assertEquals(action, picker.intent.getAction());
+            assertTrue(picker.requestCode >= NativeThemeDocuments.OPEN && picker.requestCode <= 0xFFFF);
+            if (request == NativeThemeDocuments.OPEN) openRequest = picker.requestCode; else createRequest = picker.requestCode;
+            assertEquals(action, picker.intent.getAction());
             assertTrue(picker.intent.hasCategory(Intent.CATEGORY_OPENABLE)); assertEquals("application/json", picker.intent.getType());
         }
-        void result(int request, int result, Intent data) { assertTrue(NativeThemeDocuments.result(activity, request, result, data)); }
+        void result(int kind, int result, Intent data) {
+            int request = kind == NativeThemeDocuments.OPEN ? openRequest : createRequest;
+            assertTrue(NativeThemeDocuments.result(activity, request, result, data));
+        }
         void result(int request, Uri uri) { result(request, Activity.RESULT_OK, new Intent().setData(uri)); }
         void finishIo() throws Exception { io.submit(() -> {}).get(5, TimeUnit.SECONDS); }
         void drain() throws Exception { finishIo(); idle(); }
@@ -210,6 +216,7 @@ public class NativeThemeDocumentsTest {
             Files.writeString(f.provider.target.toPath(), "旧文档残留不得保留".repeat(1000), StandardCharsets.UTF_8);
             f.documents.export(f.client, record.theme, f::notice);
             var picker = Shadows.shadowOf(f.activity).getNextStartedActivityForResult(); assertNotNull(picker);
+            f.createRequest = picker.requestCode;
             assertEquals("共享 _ theme_ 青.json", picker.intent.getStringExtra(Intent.EXTRA_TITLE));
             f.result(NativeThemeDocuments.CREATE, TARGET); f.finishIo(); assertTrue(f.notices.isEmpty()); idle();
             assertEquals(List.of("Theme exported."), f.notices); assertTrue(f.imported.isEmpty()); assertEquals(List.of("wt"), f.provider.modes);
@@ -277,6 +284,42 @@ public class NativeThemeDocumentsTest {
             f.notices.clear(); f.open(); f.documents.cancel(f.client); f.result(NativeThemeDocuments.OPEN, SOURCE); f.drain();
             f.open(); NativeThemeDocuments.close(f.activity); f.result(NativeThemeDocuments.OPEN, SOURCE); idle();
             assertTrue(f.imported.isEmpty()); assertTrue(f.notices.isEmpty()); assertEquals(0, f.provider.queries); f.provider.assertClosed();
+        }
+    }
+    @Test public void sameKindReplacementNeverRoutesOldPickerResultToNewRequest() throws Exception {
+        for (boolean importing : new boolean[] {true, false}) for (boolean cancel : new boolean[] {true, false}) try (Fixture f = new Fixture()) {
+            if (importing) f.open(); else f.export();
+            int old = importing ? f.openRequest : f.createRequest;
+            if (cancel) f.documents.cancel(f.client);
+            if (importing) f.open(); else f.export();
+            int current = importing ? f.openRequest : f.createRequest;
+            assertNotEquals(old, current);
+            assertTrue(NativeThemeDocuments.result(f.activity, old, Activity.RESULT_OK, new Intent().setData(SOURCE)));
+            f.drain();
+            assertTrue(f.imported.isEmpty()); assertTrue(f.notices.isEmpty());
+            assertEquals(0, f.provider.queries); assertTrue(f.provider.modes.isEmpty());
+            f.result(importing ? NativeThemeDocuments.OPEN : NativeThemeDocuments.CREATE, importing ? SOURCE : TARGET);
+            f.drain();
+            if (importing) assertEquals(1, f.imported.size()); else assertEquals(List.of("Theme exported."), f.notices);
+            f.provider.assertClosed();
+        }
+    }
+    @Test public void cancelledQueuedIoNeverQueriesOrTruncatesProviderDocuments() throws Exception {
+        for (boolean importing : new boolean[] {true, false}) try (Fixture f = new Fixture()) {
+            GateInput gate = new GateInput(); f.gates.add(gate);
+            f.io.execute(() -> {
+                gate.entered.countDown();
+                try { gate.timedOut = !gate.release.await(5, TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            });
+            await(gate.entered);
+            Files.writeString(f.provider.target.toPath(), "Existing document");
+            if (importing) f.open(); else f.export();
+            f.result(importing ? NativeThemeDocuments.OPEN : NativeThemeDocuments.CREATE, importing ? SOURCE : TARGET);
+            f.documents.cancel(f.client); gate.release.countDown(); f.drain();
+            assertFalse(gate.timedOut); assertEquals("Existing document", Files.readString(f.provider.target.toPath()));
+            assertEquals(0, f.provider.queries); assertTrue(f.provider.modes.isEmpty());
+            assertTrue(f.imported.isEmpty()); assertTrue(f.notices.isEmpty());
         }
     }
     @Test public void cancellingClosingOrReplacingAnActiveReadClosesTheStreamAndDiscardsItsLateFailure() throws Exception {

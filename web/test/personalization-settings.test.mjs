@@ -33,6 +33,7 @@ function fixture(t, pathname = "/") {
   const surface = new EventTarget();
   Object.assign(surface, {
     location: { pathname },
+    navigator: { locks: { request: async (_, work) => work() } },
     document: new EventTarget(),
     localStorage: {
       getItem: (key) => values.get(key) ?? null,

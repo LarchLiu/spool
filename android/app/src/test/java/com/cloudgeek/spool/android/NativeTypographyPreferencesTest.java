@@ -75,6 +75,20 @@ public class NativeTypographyPreferencesTest {
         }
     }
 
+    @Test public void restoringLastSavedSizeRetriesWhenFailedWriteRemainsInStorage() {
+        Storage storage = new Storage(); storage.value = "normal";
+        NativeTypographyPreferences preferences = new NativeTypographyPreferences(storage);
+        storage.fail = true; storage.mutateOnFailure = true;
+        assertEquals(NativeTypographyPreferences.Update.SAVE_FAILED, preferences.update("large"));
+        assertEquals("large", storage.value); assertEquals("normal", preferences.refresh().textSize);
+        assertEquals(NativeTypographyPreferences.Update.SAVE_FAILED, preferences.restoreDefault());
+        assertEquals(2, storage.writes);
+        storage.fail = false;
+        assertEquals(NativeTypographyPreferences.Update.SAVED, preferences.restoreDefault());
+        assertEquals(3, storage.writes); assertEquals("normal", storage.value);
+        assertEquals("normal", new NativeTypographyPreferences(storage).snapshot().textSize);
+    }
+
     @Test public void localAppearanceAndServerWritesCannotOverwriteIndependentTypography() {
         Context context = RuntimeEnvironment.getApplication();
         SharedPreferences local = context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE);

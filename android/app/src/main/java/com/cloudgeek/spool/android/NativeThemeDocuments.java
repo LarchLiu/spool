@@ -24,55 +24,65 @@ import java.util.function.Consumer;
 final class NativeThemeDocuments implements AutoCloseable {
     static final int OPEN = 49381, CREATE = 49382, MAXIMUM_BYTES = 65_536;
     private static final Map<Activity, NativeThemeDocuments> owners = new WeakHashMap<>();
+    // 不复用进程内已发出的选择器请求码，旧 Activity 的迟到结果也不能匹配新请求。
+    private static int nextRequest = OPEN;
+    private static synchronized int requestCode() {
+        if (nextRequest > 0xFFFF) throw new IllegalStateException("Theme document request codes exhausted");
+        return nextRequest++;
+    }
     private final java.lang.ref.WeakReference<Activity> activityOwner;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Consumer<NativeThemeFile.Theme> imported;
     private Consumer<String> notice;
     private byte[] export;
-    private int generation, pendingRequest;
+    private int generation, pendingRequest, pendingKind;
     private Object client;
     private java.io.Closeable stream;
     private NativeThemeDocuments(Activity activity) { activityOwner = new java.lang.ref.WeakReference<>(activity); }
     static NativeThemeDocuments get(Activity activity) { return owners.computeIfAbsent(activity, NativeThemeDocuments::new); }
     static boolean result(Activity activity, int request, int result, Intent data) {
-        if (request != OPEN && request != CREATE) return false;
+        if (request < OPEN || request > 0xFFFF) return false;
         NativeThemeDocuments owner = owners.get(activity); if (owner != null) owner.result(request, result, data); return true;
     }
     static void close(Activity activity) { NativeThemeDocuments owner = owners.remove(activity); if (owner != null) owner.close(); }
     void open(Object client, Consumer<NativeThemeFile.Theme> imported, Consumer<String> notice) {
         Activity activity = activityOwner.get(); if (activity == null) return;
-        cancel(this.client); this.client = client; this.imported = imported; this.notice = notice; pendingRequest = OPEN;
+        cancel(this.client); this.client = client; this.imported = imported; this.notice = notice; pendingKind = OPEN;
         try {
+            pendingRequest = requestCode();
             activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/json").putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/json", "text/json", "text/plain"}), OPEN);
+                    .setType("application/json").putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/json", "text/json", "text/plain"}), pendingRequest);
         } catch (RuntimeException failure) { emit("The theme file is invalid or larger than 64 KiB."); }
     }
     void export(Object client, NativeThemeFile.Theme theme, Consumer<String> notice) {
         Activity activity = activityOwner.get(); if (activity == null) return;
-        cancel(this.client); this.client = client; this.notice = notice; pendingRequest = CREATE;
+        cancel(this.client); this.client = client; this.notice = notice; pendingKind = CREATE;
         export = NativeThemeLibrary.json(theme).toString().getBytes(StandardCharsets.UTF_8);
         String filename = theme.name.replaceAll("[^\\p{L}\\p{N} _-]", "_") + ".json";
         try {
+            pendingRequest = requestCode();
             activity.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/json").putExtra(Intent.EXTRA_TITLE, filename), CREATE);
+                    .setType("application/json").putExtra(Intent.EXTRA_TITLE, filename), pendingRequest);
         } catch (RuntimeException failure) { emit("The theme file could not be exported. Try again."); }
     }
     private void result(int request, int result, Intent data) {
         Activity activity = activityOwner.get(); if (activity == null) return;
         if (client == null || request != pendingRequest) return;
-        pendingRequest = 0;
+        int kind = pendingKind; pendingRequest = 0;
         if (result != Activity.RESULT_OK) { cancel(client); return; }
         if (data == null || data.getData() == null || !"content".equals(data.getData().getScheme())) {
-            emit(request == OPEN ? "The theme file is invalid or larger than 64 KiB." : "The theme file could not be exported. Try again."); return;
+            emit(kind == OPEN ? "The theme file is invalid or larger than 64 KiB." : "The theme file could not be exported. Try again."); return;
         }
         int token = generation; Uri uri = data.getData(); byte[] bytes = export;
         io.execute(() -> {
+            if (!current(token)) return;
             try {
-                if (request == OPEN) {
+                if (kind == OPEN) {
                     try (Cursor cursor = activity.getContentResolver().query(uri, new String[] {OpenableColumns.SIZE}, null, null, null)) {
                         if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0) && cursor.getLong(0) > MAXIMUM_BYTES) throw new IOException("Oversize");
                     }
+                    if (!current(token)) return;
                     NativeThemeFile.Theme theme;
                     try (InputStream input = activity.getContentResolver().openInputStream(uri)) {
                         if (input == null) throw new IOException("No input");
@@ -82,6 +92,7 @@ final class NativeThemeDocuments implements AutoCloseable {
                     main.post(() -> { if (token == generation && imported != null) imported.accept(theme); });
                 } else {
                     if (bytes == null || bytes.length > MAXIMUM_BYTES) throw new IOException("No export");
+                    if (!current(token)) return;
                     try (OutputStream output = activity.getContentResolver().openOutputStream(uri, "wt")) {
                         if (output == null) throw new IOException("No output");
                         if (!own(token, output)) return;
@@ -90,7 +101,7 @@ final class NativeThemeDocuments implements AutoCloseable {
                     main.post(() -> { if (token == generation) emit("Theme exported."); });
                 }
             } catch (Exception failure) {
-                main.post(() -> { if (token == generation) emit(request == OPEN ? "The theme file is invalid or larger than 64 KiB." : "The theme file could not be exported. Try again."); });
+                main.post(() -> { if (token == generation) emit(kind == OPEN ? "The theme file is invalid or larger than 64 KiB." : "The theme file could not be exported. Try again."); });
             }
         });
     }
@@ -111,6 +122,7 @@ final class NativeThemeDocuments implements AutoCloseable {
             return NativeThemeFile.parse(text.startsWith("\uFEFF") ? text.substring(1) : text);
         } catch (IllegalArgumentException invalid) { throw new IOException("Invalid theme", invalid); }
     }
+    private synchronized boolean current(int token) { return token == generation; }
     private synchronized boolean own(int token, java.io.Closeable value) throws IOException {
         if (token != generation) { value.close(); return false; } stream = value; return true;
     }
@@ -118,7 +130,7 @@ final class NativeThemeDocuments implements AutoCloseable {
     private void emit(String key) { if (notice != null) notice.accept(key); }
     synchronized void cancel(Object client) {
         if (client != this.client) return;
-        generation++; pendingRequest = 0; imported = null; notice = null; export = null; this.client = null;
+        generation++; pendingRequest = 0; pendingKind = 0; imported = null; notice = null; export = null; this.client = null;
         if (stream != null) { try { stream.close(); } catch (IOException ignored) { /* 自有流取消不影响其他文档请求。 */ } stream = null; }
     }
     @Override public void close() { cancel(client); io.shutdownNow(); }

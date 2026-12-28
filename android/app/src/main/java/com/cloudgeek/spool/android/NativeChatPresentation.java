@@ -66,7 +66,7 @@ final class NativeChatPresentation implements AutoCloseable {
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View attached) {
                 TextView text = (TextView) attached;
-                if (!closed && id.equals(textIds.get(text))) typography.bind(id, text, role, readingRow, metrics, laidOut);
+                if (!closed && id.equals(textIds.get(text))) typography.bindNative(id, text, role, readingRow, metrics, laidOut);
             }
             @Override public void onViewDetachedFromWindow(View detached) { typography.unbind(id); }
         };
@@ -192,8 +192,8 @@ final class NativeChatPresentation implements AutoCloseable {
             height = Math.round(size * style.lineHeight);
         }
         private void apply(android.text.TextPaint paint) {
-            int style = paint.getTypeface() == null ? 0 : paint.getTypeface().getStyle();
-            paint.setTypeface(android.graphics.Typeface.create(face, style)); paint.setTextSize(size); paint.setLetterSpacing(spacing);
+            paint.setTypeface(android.graphics.Typeface.create(face, NativeTypefaces.style(paint.getTypeface())));
+            paint.setTextSize(size); paint.setLetterSpacing(spacing);
         }
         @Override public void updateMeasureState(android.text.TextPaint paint) { apply(paint); }
         @Override public void updateDrawState(android.text.TextPaint paint) { apply(paint); }
@@ -205,7 +205,7 @@ final class NativeChatPresentation implements AutoCloseable {
         final String family;
         ReadingFace(String family) { this.family = family; }
         private void apply(android.text.TextPaint paint) {
-            paint.setTypeface(android.graphics.Typeface.create(family, paint.getTypeface() == null ? 0 : paint.getTypeface().getStyle()));
+            paint.setTypeface(android.graphics.Typeface.create(family, NativeTypefaces.style(paint.getTypeface())));
         }
         @Override public void updateMeasureState(android.text.TextPaint paint) { apply(paint); }
         @Override public void updateDrawState(android.text.TextPaint paint) { apply(paint); }

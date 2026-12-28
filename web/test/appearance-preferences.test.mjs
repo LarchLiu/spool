@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { validateThemePalette } from "../.test-build/theme-palette.js";
+import { changeThemeRole } from "../src/theme-editor.ts";
 import { appearanceGroups, defaultAppearance, parseAppearance, patchAppearance, validateAppearancePatch, scopedAppearanceKey, browserAppearanceChannel, createAppearancePreferences, createAppearanceDraft } from "../.test-build/appearance-preferences.js";
 function fixture(t, initial = defaultAppearance) {
   let current = initial, notify;
@@ -16,10 +18,9 @@ function fixture(t, initial = defaultAppearance) {
   t.after(store.destroy);
   return { store, writes, external(value) { current = value; notify?.(); }, fail(value) { failure = value; } };
 }
-function browser(t, pathname = "/") {
-  const values = new Map();
+function browser(t, pathname = "/", values = new Map(), locks = { request: async (_, work) => work() }) {
   const surface = new EventTarget();
-  Object.assign(surface, { location: { pathname }, document: new EventTarget(), localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) } });
+  Object.assign(surface, { location: { pathname }, navigator: { locks }, document: new EventTarget(), localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) } });
   const store = createAppearancePreferences(browserAppearanceChannel(surface));
   t.after(store.destroy);
   return { store, surface, values };
@@ -29,6 +30,50 @@ test("五组默认与严格字段/枚举、色值、空覆盖校验", () => {
   assert.ok(Object.isFrozen(defaultAppearance.reading));
   for (const [group, patch] of [["reading", { reading_font: "webfont" }], ["layout", { density: null }], ["accessibility", { motion: "allow" }], ["code", { text_size: "large" }], ["palette", { custom_colors: { base: "custom" } }], ["palette", { custom_colors: { base: "spool", light: { accent: "url(example)" } } }], ["palette", { custom_colors: { base: "spool", dark: { accent: "#11223344" } } }], ["palette", { custom_colors: { base: "spool" }, active_theme_id: "id" }]]) assert.throws(() => validateAppearancePatch(group, patch));
   assert.equal(patchAppearance(defaultAppearance, "palette", { custom_colors: { base: "forest", light: { accent: "#aabbcc" } } }).palette.custom_colors.light.accent, "#AABBCC");
+});
+test("末尾换行的色值在各写入口拒绝，读取只丢弃坏角色而不破坏其余配色", () => {
+  for (const suffix of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
+    const color = "#FFFFFF" + suffix;
+    assert.throws(() => validateAppearancePatch("palette", { custom_colors: { base: "spool", light: { text: color } } }));
+    assert.throws(() => validateThemePalette({ theme_style: "custom", custom_colors: { base: "spool", light: { text: color } } }));
+    assert.throws(() => changeThemeRole({ base: "spool" }, "light", "text", color));
+    const parsed = parseAppearance({ palette: { theme_style: "custom", custom_colors: { base: "spool", light: { text: color, accent: "#123456" } } } }).preferences;
+    assert.deepEqual(parsed.palette.custom_colors.light, { accent: "#123456" });
+    assert.doesNotThrow(() => validateThemePalette(parsed.palette));
+  }
+});
+test("跨页普通组提交等待同作用域锁并保留其他页面的不同字段", async t => {
+  const values = new Map(), names = [];
+  let unlock, queue = new Promise(resolve => { unlock = resolve; });
+  const locks = { request(name, work) { names.push(name); const result = queue.then(work); queue = result.catch(() => {}); return result; } };
+  const a = browser(t, "/", values, locks), b = browser(t, "/", values, locks);
+  const first = a.store.update("reading", { reading_font: "serif" });
+  const second = b.store.update("reading", { reading_width: "wide" });
+  await Promise.resolve();
+  assert.equal(values.size, 0);
+  assert.deepEqual(names, ["spool.theme-library.v1", "spool.theme-library.v1"]);
+  unlock(); await Promise.all([first, second]);
+  assert.deepEqual(JSON.parse(values.get(scopedAppearanceKey("reading", "/"))).reading,
+    { reading_font: "serif", reading_spacing: "normal", reading_width: "wide" });
+});
+test("没有安全跨页锁时拒绝普通整组覆盖，不假报保存", async t => {
+  const { store, values } = browser(t, "/", new Map(), null);
+  await assert.rejects(store.update("reading", { reading_font: "serif" }), /跨窗口/);
+  assert.equal(values.size, 0); assert.equal(store.getSnapshot().status, "failed");
+});
+test("配色在获得锁后用最新辅助功能设置重验，不保存不可读的实际组合", async t => {
+  const palette = { theme_style: "custom", custom_colors: { base: "spool", light: { muted: "#555555" } } };
+  assert.ok(validateThemePalette(palette).every(variant => !variant.fallback));
+  assert.ok(validateThemePalette(palette, { moreContrast: true }).some(variant => variant.fallback));
+  let unlock;
+  const gate = new Promise(resolve => { unlock = resolve; });
+  const { store, values } = browser(t, "/", new Map(), { request: (_, work) => gate.then(work) });
+  const pending = store.update("palette", palette);
+  const rejected = assert.rejects(pending, /可读性/);
+  values.set(scopedAppearanceKey("accessibility", "/"), JSON.stringify({ version: 1, accessibility: { contrast: "more" } }));
+  unlock(); await rejected;
+  assert.equal(values.has(scopedAppearanceKey("palette", "/")), false);
+  assert.equal(store.getSnapshot().status, "failed");
 });
 test("损坏只回退坏字段，保存主题引用不依赖字段顺序，未来版本不修复", () => {
   const parsed = parseAppearance({ version: 1, reading: { reading_font: "serif", reading_spacing: "broken", reading_width: "wide" }, layout: { density: "compact" }, palette: { active_theme_id: "saved-id", custom_colors: { base: "forest" } } });
@@ -117,7 +162,7 @@ test("串行快速提交拒绝旧响应覆盖新选择，序号去重且先订�
 });
 test("读取不可用明确仅本页，正常读取后的写入失败不能假报成功", async t => {
   const surface = new EventTarget();
-  Object.assign(surface, { location: { pathname: "/" }, document: new EventTarget() });
+  Object.assign(surface, { location: { pathname: "/" }, navigator: { locks: { request: async (_, work) => work() } }, document: new EventTarget() });
   const unavailable = createAppearancePreferences(browserAppearanceChannel(surface)); t.after(unavailable.destroy);
   await unavailable.update("reading", { reading_font: "serif" });
   assert.equal(unavailable.getSnapshot().status, "page-only");
@@ -130,7 +175,7 @@ test("读取不可用明确仅本页，正常读取后的写入失败不能假�
 });
 test("仅本页外观在 focus、pageshow 和前台复核失败后仍保留", async t => {
   const surface = new EventTarget();
-  Object.assign(surface, { location: { pathname: "/" }, document: new EventTarget() });
+  Object.assign(surface, { location: { pathname: "/" }, navigator: { locks: { request: async (_, work) => work() } }, document: new EventTarget() });
   const store = createAppearancePreferences(browserAppearanceChannel(surface)); t.after(store.destroy);
   await store.update("reading", { reading_font: "serif" });
   for (const event of ["focus", "pageshow"]) {
@@ -176,7 +221,7 @@ test("重复的 pending 提交与原操作共同拒绝保存失败，队列仍�
 });
 test("存储恢复可读后清除仅本页模式，后续配额失败拒绝并回滚", async t => {
   const surface = new EventTarget(); let readable = false;
-  Object.assign(surface, { location: { pathname: "/" }, document: new EventTarget(), localStorage: {
+  Object.assign(surface, { location: { pathname: "/" }, navigator: { locks: { request: async (_, work) => work() } }, document: new EventTarget(), localStorage: {
     getItem: () => { if (!readable) throw new Error("unavailable"); return null; },
     setItem: () => { throw new Error("quota"); },
   } });

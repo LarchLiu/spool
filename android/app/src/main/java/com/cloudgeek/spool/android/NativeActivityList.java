@@ -432,6 +432,22 @@ final class NativeActivityList extends LinearLayout {
         row.setPadding(0, ui.dp(gap), 0, 0); return row;
     }
 
+    /** 对整轮实时更新做行级比较；保留结果、详情和交互归属，不以标签或对象 identity 代替内容。 */
+    private org.json.JSONArray activitySignature(NativeActivityModel.Activity activity) {
+        return new org.json.JSONArray().put(activity.kind).put(activity.label).put(activity.detail).put(activity.stats)
+                .put(activity.outcome).put(activity.noDetails).put(activity.use).put(activity.result)
+                .put(activity.inputStart).put(new org.json.JSONArray(activity.input))
+                .put(new org.json.JSONArray(activity.images)).put(new org.json.JSONArray(activity.imageURLs));
+    }
+
+    private org.json.JSONArray groupSignature(NativeActivityModel.Group group, int index, int gap, NativeMarkwonHistory history) {
+        org.json.JSONArray signature = new org.json.JSONArray().put(this).put(index).put(gap).put(history.reuseActivityRows)
+                .put(group.kind).put(group.label).put(group.outcome).put(group.compound)
+                .put(group.compound ? state.compounds.contains(compoundKey(group, index)) : state.groups.contains(index));
+        for (NativeActivityModel.Activity activity : group.activities) signature.put(activitySignature(activity));
+        return signature;
+    }
+
     void appendVirtualRows(NativeMarkwonHistory history, String prefix, boolean refresh) {
         if (!state.open) return;
         for (int index = 0; index < groups.size(); index++) {
@@ -469,7 +485,7 @@ final class NativeActivityList extends LinearLayout {
             } else if (group.activities.size() == 1 && !group.compound) {
                 appendVirtualItem(history, key, refresh, group.activities.get(0), at + ":0", gap, false, false, false);
             } else {
-                history.activity(key, "group", refresh, children -> {
+                history.activity(key, "group", refresh, groupSignature(group, at, gap, history), children -> {
                     VirtualRow row = virtualRow(history, children, "group", gap);
                     if (row.value == null) {
                         NativeDisclosureRow heading = new NativeDisclosureRow(ui, "", NativeActivityModel.icon(group.kind), "", false, true, false, () -> {});
@@ -498,7 +514,9 @@ final class NativeActivityList extends LinearLayout {
 
     private void appendVirtualItem(NativeMarkwonHistory history, String key, boolean refresh, NativeActivityModel.Activity activity,
             String id, int gap, boolean nested, boolean first, boolean last) {
-        history.activity(key, "item", refresh, children -> {
+        org.json.JSONArray signature = new org.json.JSONArray().put(this).put(id).put(gap).put(nested).put(first).put(last)
+                .put(history.reuseActivityRows).put(state.items.contains(id)).put(activitySignature(activity));
+        history.activity(key, "item", refresh, signature, children -> {
             VirtualRow row = virtualRow(history, children, "item", gap);
             row.nested = nested;
             LayoutParams params = new LayoutParams(-1, -2); params.setMarginStart(nested ? ui.dp(20) : 0);

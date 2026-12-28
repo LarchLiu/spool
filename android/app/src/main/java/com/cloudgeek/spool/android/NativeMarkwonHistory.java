@@ -88,7 +88,7 @@ final class NativeMarkwonHistory extends RecyclerView {
     private final Map<View, RowAnchor> rowAnchors = new java.util.WeakHashMap<>();
     private int rowCount;
     private final AtomicLong nextBlockId = new AtomicLong();
-    private long reusedBlocks, reconciledSegments;
+    private long reusedBlocks, reconciledSegments, scrollingLayouts;
     private long creates, binds, markdownBinds, chromeBinds, recycles, bindNanos, maxBindNanos, parseNanos, parseErrors;
     private long chromeNanos, markdownNanos, chromeReuses, chromeTransfers;
     boolean reuseActivityRows = true;
@@ -483,6 +483,7 @@ final class NativeMarkwonHistory extends RecyclerView {
     }
     private final class ChromeAdapter extends RecyclerView.Adapter<ChromeHolder> {
         Consumer<NativeKeyedViews> render;
+        Object signature;
         final int type;
         long revision;
         final Map<Integer, Boolean> expanded = new LinkedHashMap<>();
@@ -671,6 +672,10 @@ final class NativeMarkwonHistory extends RecyclerView {
     }
 
     void activity(String key, String kind, boolean refresh, Consumer<NativeKeyedViews> render) {
+        activity(key, kind, refresh, null, render);
+    }
+
+    void activity(String key, String kind, boolean refresh, Object signature, Consumer<NativeKeyedViews> render) {
         int type;
         switch (kind) {
             case "user": type = 0; break;
@@ -680,16 +685,23 @@ final class NativeMarkwonHistory extends RecyclerView {
             case "item": type = 4; break;
             default: type = 5;
         }
-        chrome(key, CHROME_ACTIVITY + type, refresh, render);
+        chrome(key, CHROME_ACTIVITY + type, refresh, signature, render);
     }
 
     private void chrome(String key, int type, boolean refresh, Consumer<NativeKeyedViews> render) {
+        chrome(key, type, refresh, null, render);
+    }
+
+    private void chrome(String key, int type, boolean refresh, Object signature, Consumer<NativeKeyedViews> render) {
         Segment segment = current.get(key);
         if (segment == null || !(segment.adapter instanceof NativeMarkwonHistory.ChromeAdapter) || ((ChromeAdapter) segment.adapter).type != type)
             segment = new Segment(key, new ChromeAdapter(type));
         ChromeAdapter adapter = (ChromeAdapter) segment.adapter;
-        boolean changed = adapter.render == null || refresh;
-        if (changed) { adapter.render = render; adapter.revision++; adapter.notifyItemChanged(0); }
+        boolean changed = adapter.render == null || refresh && (signature == null || !NativeChatState.equivalent(adapter.signature, signature));
+        if (changed) {
+            adapter.render = render; adapter.signature = NativeChatState.snapshot(signature);
+            adapter.revision++; adapter.notifyItemChanged(0);
+        }
         next.put(key, segment);
     }
 
@@ -880,9 +892,12 @@ final class NativeMarkwonHistory extends RecyclerView {
         restoring = true;
         try {
             boolean requested = explicitScroll; explicitScroll = false;
-            if (!requested) restorePosition();
+            // 手指拖动和惯性滚动由 RecyclerView 自己锚定；流式布局不能抢回近底阅读位置。
+            boolean scrolling = getScrollState() != SCROLL_STATE_IDLE;
+            if (scrolling) scrollingLayouts++;
+            if (!requested && !scrolling) restorePosition();
             super.onLayout(changed, left, top, right, bottom);
-            if (!requested && state.following && !movingToLatest) {
+            if (!requested && !scrolling && state.following && !movingToLatest) {
                 // 定位末项只保证它可见；超高审批卡和操作记录必须按本次测量的底边校正。
                 View tail = layout.findViewByPosition(adapters.getItemCount() - 1);
                 if (tail != null) {
@@ -890,7 +905,7 @@ final class NativeMarkwonHistory extends RecyclerView {
                     if (overflow > 0) scrollBy(0, overflow);
                 }
             }
-            if (requested || !state.following && !movingToLatest && disclosureHeading == null
+            if (requested || !scrolling && !state.following && !movingToLatest && disclosureHeading == null
                     && !canScrollVertically(1) && nearBottom()) {
                 // 普通阅读锚点被布局截断到底部时恢复跟随；手动展开的锚点仍保持暂停。
                 state.following = nearBottom(); following.accept(state.following);
@@ -1071,6 +1086,10 @@ final class NativeMarkwonHistory extends RecyclerView {
                 }
             }
             result.put("nativeBlocks", nativeBlocks).put("renderer", "markwon-recycler").put("blocks", blocks()).put("pendingParses", pending())
+                .put("following", state.following).put("scrollState", getScrollState()).put("scrollingLayouts", scrollingLayouts)
+                .put("textSize", presentation == null ? "normal" : presentation.runtime().textSize())
+                .put("readingSpacing", presentation == null ? "normal" : presentation.readingChoice("reading_spacing"))
+                .put("fontScale", getResources().getConfiguration().fontScale).put("density", getResources().getDisplayMetrics().density)
                 .put("firstVisible", first).put("lastVisible", layout.findLastVisibleItemPosition())
                 .put("canScrollUp", canScrollVertically(-1)).put("canScrollDown", canScrollVertically(1))
                 .put("firstTop", firstView == null ? 0 : layout.getDecoratedTop(firstView) - getPaddingTop())

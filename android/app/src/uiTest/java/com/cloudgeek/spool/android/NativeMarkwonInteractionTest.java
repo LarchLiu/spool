@@ -173,6 +173,48 @@ public class NativeMarkwonInteractionTest {
         }
     }
 
+    @Test @Config(sdk = {26, 34, 35}) public void streamingLayoutDoesNotPullAnActiveNearBottomDragBackToLatest() throws Exception {
+        try (Fixture f = new Fixture()) {
+            String source = "Paragraph.\n\n".repeat(100);
+            f.source(source); f.ready();
+            int bottom = f.history.contentOffset();
+            long now = android.os.SystemClock.uptimeMillis();
+            touch(f.history, now, now, MotionEvent.ACTION_DOWN, 200, 300);
+            touch(f.history, now, now + 30, MotionEvent.ACTION_MOVE, 200, 340);
+            touch(f.history, now, now + 60, MotionEvent.ACTION_MOVE, 200, 370);
+            assertEquals(RecyclerView.SCROLL_STATE_DRAGGING, f.history.getScrollState());
+            assertTrue("真实向上拖动必须离开底部", f.history.contentOffset() < bottom);
+            assertTrue("起步仍保留既有近底跟随阈值", f.state.following);
+            int first = f.history.metrics().getInt("firstVisible"), top = f.history.metrics().getInt("firstTop");
+            f.source(source + "Streaming tail."); f.ready();
+            assertEquals("流式布局不能重置手指所在的阅读行", first, f.history.metrics().getInt("firstVisible"));
+            assertEquals("流式布局不能将正在拖动的视口拉回末尾", top, f.history.metrics().getInt("firstTop"));
+            touch(f.history, now, now + 90, MotionEvent.ACTION_MOVE, 200, 400);
+            assertTrue("更新后仍能继续向上拖动", f.history.contentOffset() < bottom);
+            touch(f.history, now, now + 2000, MotionEvent.ACTION_UP, 200, 400);
+        }
+    }
+
+    @Test @Config(sdk = {26, 34, 35}) public void streamingLayoutDoesNotResetAnActiveNearBottomFling() throws Exception {
+        try (Fixture f = new Fixture()) {
+            String source = "Paragraph.\n\n".repeat(100);
+            f.source(source); f.ready();
+            int bottom = f.history.contentOffset();
+            assertTrue(f.history.fling(0, -400));
+            assertEquals(RecyclerView.SCROLL_STATE_SETTLING, f.history.getScrollState());
+            // 在真实 fling 活动期间推进一个滚动样本，不让测试时钟提前跑完整段动画。
+            f.history.scrollBy(0, -20);
+            assertTrue("原生滚动必须已向上移动", f.history.contentOffset() < bottom);
+            assertTrue("低速 fling 尚未越过既有近底阈值", f.state.following);
+            int first = f.history.metrics().getInt("firstVisible"), top = f.history.metrics().getInt("firstTop");
+            f.source(source + "Streaming tail."); NativeMarkwonHistoryTest.layout(f.history);
+            assertTrue("流式布局不能把 fling 拉回更晚的阅读行", f.history.metrics().getInt("firstVisible") <= first);
+            if (f.history.metrics().getInt("firstVisible") == first)
+                assertTrue("同一阅读行只能继续向上移动，不能回跳", f.history.metrics().getInt("firstTop") >= top);
+            f.history.stopScroll();
+        }
+    }
+
     @Test public void scrollingAnUnchangedFollowRegionDoesNotPublishRepeatedComposerUpdates() throws Exception {
         try (Fixture f = new Fixture()) {
             f.source("Paragraph.\n\n".repeat(100)); f.ready();

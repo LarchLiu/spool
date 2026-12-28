@@ -60,8 +60,7 @@ final class NativeCodePresentation {
         final float size;
         InlineMetrics(float size) { this.size = size; }
         private void apply(android.text.TextPaint paint) {
-            int style = paint.getTypeface() == null ? 0 : paint.getTypeface().getStyle();
-            paint.setTypeface(Typeface.create(Typeface.MONOSPACE, style)); paint.setTextSize(size);
+            paint.setTypeface(Typeface.create(Typeface.MONOSPACE, NativeTypefaces.style(paint.getTypeface()))); paint.setTextSize(size);
         }
         public void updateMeasureState(android.text.TextPaint paint) { apply(paint); }
         public void updateDrawState(android.text.TextPaint paint) { apply(paint); }

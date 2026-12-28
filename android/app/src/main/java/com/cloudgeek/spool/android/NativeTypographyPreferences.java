@@ -121,7 +121,11 @@ final class NativeTypographyPreferences {
         try {
             String value = storage.read();
             readFailed = false;
-            if (failedValue != null && failedValue.equals(value)) return snapshot.textSize;
+            if (failedValue != null && failedValue.equals(value)) {
+                // 失败写入残留不是已确认的权威值；同值恢复仍须真正保存。
+                readFailed = true;
+                return snapshot.textSize;
+            }
             failedValue = null;
             return NativeTypography.parseTextSize(value);
         }

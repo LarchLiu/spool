@@ -875,6 +875,35 @@ test(
 );
 
 test(
+  "Action menu: short viewport keeps large-text actions reachable without dismissing internal scroll",
+  options,
+  async (t) => {
+    const { page, errors } = await start(t, "menu");
+    await page.setViewportSize({ width: 640, height: 180 });
+    await change(page, "large", { layout: { density: "comfortable" } });
+    await page.getByRole("button", { name: "Chat options: Chat 中文 日本語" }).click();
+    const menu = page.getByRole("menu");
+    await menu.waitFor();
+    assert.equal(await menu.evaluate((el) => el.scrollHeight > el.clientHeight), true);
+    await menu.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await settle(page);
+    assert.equal(await menu.isVisible(), true);
+    await page.keyboard.press("End");
+    await settle(page);
+    assert.deepEqual(await menu.evaluate((el) => {
+      const bounds = el.getBoundingClientRect();
+      const items = el.querySelectorAll("button:not(:disabled)");
+      const last = items[items.length - 1];
+      return [bounds.top >= 0, bounds.bottom <= innerHeight,
+        document.activeElement === last, last.getBoundingClientRect().bottom <= bounds.bottom];
+    }), [true, true, true, true]);
+    await page.keyboard.press("Escape");
+    assert.equal(await menu.count(), 0);
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
   "P3 remaining chrome: real chat action portal and Desktop server tabs remain reachable during typography changes",
   options,
   async (t) => {

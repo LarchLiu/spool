@@ -146,6 +146,7 @@ function colors(value: unknown): CustomColors {
           "border",
         ].includes(key) ||
         typeof color !== "string" ||
+        color.length !== 7 ||
         !/^#[0-9a-f]{6}$/i.test(color)
       )
         throw new Error("只接受不透明的 #RRGGBB 配色。");
@@ -301,6 +302,28 @@ export type AppearanceChannel = {
   subscribe: (refresh: () => void) => () => void;
   allowPageOnly?: boolean;
 };
+function validatePaletteUpdate(
+  preferences: AppearancePreferences,
+  patch: AppearancePatch | null,
+) {
+  if (
+    patch === null ||
+    (preferences.palette.theme_style !== "custom" && patch.custom_colors == null)
+  )
+    return;
+  // 保存自定义颜色时，即使尚未选用 custom 也必须检查其完整配色意图。
+  const palette =
+    patch.custom_colors != null
+      ? { ...preferences.palette, theme_style: "custom" as const }
+      : preferences.palette;
+  if (
+    validateThemePalette(palette, {
+      moreContrast: preferences.accessibility.contrast === "more",
+      reduceTransparency: preferences.accessibility.transparency === "reduce",
+    }).some((variant) => variant.fallback)
+  )
+    throw new Error("配色未通过亮暗变体可读性检查，请调整冲突颜色后再应用。");
+}
 export function createAppearancePreferences(channel: AppearanceChannel) {
   let snapshot: AppearancePreferenceSnapshot = freeze({
     preferences: defaultAppearance,
@@ -435,24 +458,10 @@ export function createAppearancePreferences(channel: AppearanceChannel) {
       snapshot.status !== "failed"
     )
       return queue;
-    if (
-      group === "palette" &&
-      clean !== null &&
-      (next.palette.theme_style === "custom" || clean.custom_colors != null)
-    ) {
-      // 旧数据读取可临时回退；用户主动提交则必须同时验证两变体，不能把回退冒充保存成功。
-      const palette =
-        clean.custom_colors != null
-          ? { ...next.palette, theme_style: "custom" as const }
-          : next.palette;
-      const variants = validateThemePalette(palette, {
-        moreContrast: next.accessibility.contrast === "more",
-        reduceTransparency: next.accessibility.transparency === "reduce",
-      });
-      if (variants.some((variant) => variant.fallback))
-        return Promise.reject(
-          new Error("配色未通过亮暗变体可读性检查，请调整冲突颜色后再应用。"),
-        );
+    try {
+      if (group === "palette") validatePaletteUpdate(next, clean);
+    } catch (error) {
+      return Promise.reject(error);
     }
     const id = ++requests;
     pending = true;
@@ -578,20 +587,23 @@ export function browserAppearanceChannel(surface: Window): AppearanceChannel {
       });
     },
     write(group, patch) {
-      const before = read();
-      if (before.read_only_groups?.includes(group))
-        throw new Error("较新版本配置只读。");
-      const preferences = before.preferences as AppearancePreferences;
-      const next =
-        patch === null
-          ? defaultAppearance[group]
-          : patchAppearance(preferences, group, patch)[group];
-      // 提交前重读并合并该组，绝不以旧的整份快照覆盖其他组或字号。
-      storage!.setItem(
-        scopedAppearanceKey(group, surface.location.pathname),
-        JSON.stringify({ version: 1, [group]: next }),
-      );
-      return read();
+      return withBrowserThemeLibraryLock(surface, () => {
+        const before = read();
+        if (before.read_only_groups?.includes(group))
+          throw new Error("较新版本配置只读。");
+        const preferences = before.preferences as AppearancePreferences;
+        const next =
+          patch === null
+            ? freeze({ ...preferences, [group]: defaultAppearance[group] })
+            : patchAppearance(preferences, group, patch);
+        // 与主题选择共用锁，检查的是锁内合并后的权威值而非排队前的预览。
+        if (group === "palette") validatePaletteUpdate(next, patch);
+        storage!.setItem(
+          scopedAppearanceKey(group, surface.location.pathname),
+          JSON.stringify({ version: 1, [group]: next[group] }),
+        );
+        return read();
+      });
     },
     subscribe(refresh) {
       const changed = (event: StorageEvent) => {

@@ -72,9 +72,10 @@ final class NativeTypographyRuntime {
     private static boolean samePaint(TextPaint a, TextPaint b) {
         if (a.baselineShift != b.baselineShift || a.density != b.density) return false;
         if (Build.VERSION.SDK_INT >= 28) return a.equalsForTextMeasurement(b);
+        // 旧版分支只比较 API 26/27 可用的度量，API 28 起交给上面的原生比较。
         return a.getTextSize() == b.getTextSize() && a.getTextScaleX() == b.getTextScaleX()
                 && a.getTextSkewX() == b.getTextSkewX() && a.getLetterSpacing() == b.getLetterSpacing()
-                && a.getWordSpacing() == b.getWordSpacing() && a.isElegantTextHeight() == b.isElegantTextHeight()
+                && a.isElegantTextHeight() == b.isElegantTextHeight()
                 && (a.getFlags() & ~(Paint.UNDERLINE_TEXT_FLAG | Paint.STRIKE_THRU_TEXT_FLAG))
                     == (b.getFlags() & ~(Paint.UNDERLINE_TEXT_FLAG | Paint.STRIKE_THRU_TEXT_FLAG))
                 && Objects.equals(a.getTypeface(), b.getTypeface()) && Objects.equals(a.getTextLocales(), b.getTextLocales())

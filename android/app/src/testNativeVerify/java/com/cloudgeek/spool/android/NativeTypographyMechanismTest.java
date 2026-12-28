@@ -294,7 +294,7 @@ public class NativeTypographyMechanismTest {
         }
     }
 
-    @Test public void metricSpansAndViewMetricsInvalidateTicketsButColorsDoNot() {
+    @Test @Config(sdk = {26, 35}) public void metricSpansAndViewMetricsInvalidateTicketsButColorsDoNot() {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             TextView view = new TextView(controller.get());
             view.setText("A long paragraph with identical characters before and after metric changes. ".repeat(5));

@@ -227,6 +227,21 @@ public class NativeThemeEditorTest {
             assertTrue(h.library.snapshot().themes.isEmpty()); assertEquals("spool", h.runtime.snapshot().themePalette.effectiveBase); assertEquals(writes, h.target.writes);
         }
     }
+    @Test public void failedLibraryDeleteKeepsConfirmationAndShowsFailureUntilRetrySucceeds() {
+        try (Harness h = new Harness(); NativeThemeLibrarySection section = new NativeThemeLibrarySection(h.ui, h.preferences, h.library)) {
+            h.controller.get().setContentView(section); h.library.create(NativeThemeLibraryTest.theme("Keep on failure"));
+            button(section.records, "Delete theme").performClick();
+            AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            h.storage.fail = true; dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(dialog.isShowing()); assertEquals(1, h.library.snapshot().themes.size());
+            assertTrue(texts(dialog.getWindow().getDecorView()).stream().anyMatch(text -> text.getText().toString().contains(
+                    "The theme library could not be saved. Your draft is kept. Try again.")));
+            h.storage.fail = false; dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(dialog.isShowing()); assertTrue(h.library.snapshot().themes.isEmpty());
+        }
+    }
     @Test public void pickerCancelRestoresDraftAndClosingEditorWithPickerOpenDoesNotTouchClosedDraft() {
         try (Harness h = new Harness()) {
             var editor = h.open(); var input = editor.fields.get("light.accent"); input.setText("#123456");

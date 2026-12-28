@@ -5,6 +5,7 @@ import static org.junit.Assert.*;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Typeface;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.Spanned;
@@ -131,6 +132,27 @@ public class NativeChatPresentationTest {
         }
     }
 
+    @Test public void typographySpansPreserveBoldAndItalicInMeasurementAndDrawing() {
+        TextView view = new TextView(RuntimeEnvironment.getApplication());
+        android.text.style.MetricAffectingSpan[] spans = {
+                new NativeChatPresentation.HeadingMetrics(1, NativeTypography.resolve("text.heading.lg", "normal"), view),
+                new NativeChatPresentation.ReadingFace("serif"),
+                new NativeCodePresentation.InlineMetrics(16)
+        };
+        Typeface[] sources = {null, Typeface.DEFAULT, Typeface.DEFAULT_BOLD,
+                Typeface.create("sans-serif", Typeface.ITALIC), Typeface.create("sans-serif", Typeface.BOLD_ITALIC)};
+        int[] expected = {Typeface.NORMAL, Typeface.NORMAL, Typeface.BOLD, Typeface.ITALIC, Typeface.BOLD_ITALIC};
+        for (android.text.style.MetricAffectingSpan span : spans) for (int i = 0; i < sources.length; i++) {
+            android.text.TextPaint measured = new android.text.TextPaint(), drawn = new android.text.TextPaint();
+            measured.setTypeface(sources[i]); drawn.setTypeface(sources[i]);
+            span.updateMeasureState(measured); span.updateDrawState(drawn);
+            assertEquals(span.getClass().getSimpleName(), expected[i], measured.getTypeface().getStyle());
+            assertEquals(measured.getTypeface(), drawn.getTypeface());
+            assertEquals(measured.getTextSize(), drawn.getTextSize(), .001f);
+            assertEquals(measured.measureText("Bold italic code"), drawn.measureText("Bold italic code"), .001f);
+        }
+    }
+
     @Test public void singleParagraphUserBubbleHasNoTrailingParagraphGap() throws Exception {
         try (ActivityController<NativeVisualProbeActivity> controller = scene(600)) {
             NativeVisualProbeActivity activity = controller.get(); frames(activity, 600);
@@ -198,6 +220,35 @@ public class NativeChatPresentationTest {
         }
     }
 
+    @Test @Config(sdk = {26, 34, 35}) public void nativeReadingSpacingReflowsAnActiveDragWithoutManualMeasurementCopies() throws Exception {
+        try (ActivityController<NativeVisualProbeActivity> controller = scene(360)) {
+            NativeVisualProbeActivity activity = controller.get(); frames(activity, 360);
+            NativeMarkwonHistory history = history(activity);
+            String source = "Spacing paragraph with 中文、日本語 and English words. ".repeat(80);
+            history.begin(); history.markdown("spacing", source + "\n\nTail."); history.end();
+            NativeMarkwonHistoryTest.await(history); frames(activity, 360);
+            TextView paragraph = texts(history).stream().filter(view -> view.getText().toString().startsWith("Spacing paragraph")).findFirst().orElseThrow();
+            int height = paragraph.getLayout().getHeight();
+            NativeUi.Composer composer = composer(activity);
+            android.text.Layout inputLayout = composer.input.getLayout();
+            for (int i = 0; i < 120; i++) activity.findViewById(android.R.id.content).getViewTreeObserver().dispatchOnPreDraw();
+            assertSame("未改变的原生输入布局保持不变", inputLayout, composer.input.getLayout());
+            assertEquals("正式控件不逐帧复制度量或排队手工 StaticLayout", 0, activity.chatTypography().measurements);
+            long now = android.os.SystemClock.uptimeMillis();
+            NativeMarkwonInteractionTest.touch(history, now, now, android.view.MotionEvent.ACTION_DOWN, 200, 180);
+            NativeMarkwonInteractionTest.touch(history, now, now + 30, android.view.MotionEvent.ACTION_MOVE, 200, 220);
+            NativeMarkwonInteractionTest.touch(history, now, now + 60, android.view.MotionEvent.ACTION_MOVE, 200, 250);
+            assertEquals(androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING, history.getScrollState());
+            int first = history.metrics().getInt("firstVisible"), top = history.metrics().getInt("firstTop");
+            activity.updateAppearance("reading", new JSONObject().put("reading_spacing", "relaxed")); frames(activity, 360);
+            assertTrue("生产行距更新必须实际增加段落高度", paragraph.getLayout().getHeight() > height);
+            assertEquals("行距重排保留手指所在的逻辑行", first, history.metrics().getInt("firstVisible"));
+            assertEquals("行距重排不能将正在拖动的视口拉回末尾", top, history.metrics().getInt("firstTop"));
+            assertEquals("行距变化仍由原生布局及 Markdown worker 消费", 0, activity.chatTypography().measurements);
+            NativeMarkwonInteractionTest.touch(history, now, now + 2000, android.view.MotionEvent.ACTION_UP, 200, 250);
+        }
+    }
+
     @Test public void paletteOnlyPaintsAndLayoutShapeMotionKeepTheSameInputAndMeasurementContract() throws Exception {
         try (ActivityController<NativeVisualProbeActivity> controller = scene(360)) {
             NativeVisualProbeActivity activity = controller.get(); frames(activity, 360);
@@ -241,7 +292,7 @@ public class NativeChatPresentationTest {
             assertTrue(layout.layoutRevision > color.layoutRevision); assertEquals(color.typographyRevision, layout.typographyRevision);
             assertTrue(composer.input.getPaddingTop() > padding); assertEquals(16f, composer.input.getTextSize(), .01f);
             assertEquals(horizontal, composer.getPaddingLeft()); assertTrue(composer.getPaddingBottom() > bottom);
-            assertTrue(session.measurements > measurements);
+            assertEquals("正式聊天由原生 Layout 消费密度变化，不重做手工 StaticLayout", measurements, session.measurements);
             measurements = session.measurements;
             composer.send.setKind("spinner");
             float corner = ReflectionHelpers.getField(composer.box, "radius");

@@ -140,6 +140,7 @@ function validateOverrides(custom: CustomColors | undefined) {
       if (
         !allowedOverrides.includes(role) ||
         typeof color !== "string" ||
+        color.length !== 7 ||
         !/^#[\da-f]{6}$/i.test(color)
       )
         throw new Error("只接受已登记角色的不透明 #RRGGBB 配色");

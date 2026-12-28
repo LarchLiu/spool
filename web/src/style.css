@@ -936,6 +936,10 @@ input[type="checkbox"]:disabled {
   position: fixed;
   z-index: 100;
   width: 190px;
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: 12px;

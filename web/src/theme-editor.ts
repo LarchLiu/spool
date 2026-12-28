@@ -64,7 +64,7 @@ export function changeThemeRole(
 ): CustomColors {
   if (
     !themeEditorSchema.roles.some((entry) => entry.id === role) ||
-    (color !== null && !/^#[\da-f]{6}$/i.test(color))
+    (color !== null && (color.length !== 7 || !/^#[\da-f]{6}$/i.test(color)))
   )
     throw new Error("非法主题颜色。");
   const next = structuredClone(colors);

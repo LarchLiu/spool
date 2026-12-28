@@ -20,6 +20,7 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
         final String role;
         long revision = -1, layoutRevision = -1;
         final boolean reading;
+        boolean manualMeasurement = true;
         final java.util.function.Consumer<TextView> metrics, laidOut;
         int width;
         NativeTypographyRuntime.Measurement requested, measured;
@@ -77,6 +78,13 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
         NativeTypography.resolve(role, runtime.textSize());
         bindings.put(id, new Binding(view, role, readingRow, metrics, laidOut));
         if (readingRow) readingRows.put(id, view);
+    }
+
+    /** 正式控件消费原生 Layout 或专有 worker，不启用无人消费的手工 StaticLayout 缓存。 */
+    void bindNative(String id, TextView view, String role, boolean readingRow, java.util.function.Consumer<TextView> metrics,
+            java.util.function.Consumer<TextView> laidOut) {
+        bind(id, view, role, readingRow, metrics, laidOut);
+        bindings.get(id).manualMeasurement = false;
     }
 
     void apply(TextView view, String role, boolean readingRow, java.util.function.Consumer<TextView> metrics, int width) {
@@ -155,9 +163,12 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
         for (Binding binding : bindings.values()) {
             TextView view = binding.view;
             int width = availableWidth(view);
+            boolean needsApply = binding.revision != runtime.revision() || binding.layoutRevision != runtime.layoutRevision() || binding.width != width;
+            // 已完成的原生控件无需逐帧求可见矩形或复制度量；新版本、宽度和 worker 回调仍照常消费。
+            if (!needsApply && !binding.manualMeasurement && binding.laidOut == null) continue;
             // 屏外绑定保留待更新状态，真正进入可见区域时再应用。
             if (width <= 0 || !view.getGlobalVisibleRect(new Rect())) continue;
-            if (binding.revision != runtime.revision() || binding.layoutRevision != runtime.layoutRevision() || binding.width != width) {
+            if (needsApply) {
                 Runnable prepare = reflowProtection(view);
                 if (protectedLayouts == null)
                     protectedLayouts = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
@@ -172,7 +183,7 @@ final class NativeTypographySession implements AutoCloseable, ViewTreeObserver.O
             if (!view.isLayoutRequested()) {
                 // 专用行拥有自己的 worker 度量，不再额外排队主线程 StaticLayout。
                 if (binding.laidOut != null) binding.laidOut.accept(view);
-                else if (!runtime.accepts(binding.requested, view, width)) measure(binding, width);
+                else if (binding.manualMeasurement && !runtime.accepts(binding.requested, view, width)) measure(binding, width);
             }
         }
         input.restore();

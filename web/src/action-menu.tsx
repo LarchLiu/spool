@@ -89,7 +89,9 @@ export function ActionMenu({
     const input = () => {
       interacted = revision();
     };
-    const scroll = () => {
+    const scroll = (event: Event) => {
+      if (event.target instanceof Node && menu.current?.contains(event.target))
+        return;
       if (!presentationLayoutPending() || interacted === revision()) dismiss();
     };
     document.addEventListener("wheel", input, { passive: true, capture: true });

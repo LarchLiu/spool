@@ -93,11 +93,14 @@ final class NativeThemeLibrarySection extends LinearLayout implements AutoClosea
                 : "Could not apply colors. Your draft is kept. Try again.");
         bind();
     }
-    private void operation(Runnable action) {
-        try { action.run(); notice("Theme library saved."); }
-        catch (NativeThemeLibrary.Failure failure) { notice(failure.key); }
-        catch (IllegalArgumentException failure) { notice("Theme name must contain 1–64 characters and no control characters."); }
-        bind();
+    private boolean operation(Runnable action) {
+        boolean saved = false;
+        String message;
+        try { action.run(); message = "Theme library saved."; saved = true; }
+        catch (NativeThemeLibrary.Failure failure) { message = failure.key; }
+        catch (IllegalArgumentException failure) { message = "Theme name must contain 1–64 characters and no control characters."; }
+        bind(); notice(message);
+        return saved;
     }
     private void rename(NativeThemeLibrary.Record record) {
         if (confirmation != null) return;
@@ -124,7 +127,10 @@ final class NativeThemeLibrarySection extends LinearLayout implements AutoClosea
             if (!active && active(record)) {
                 confirmation = null; dialog.dismiss(); remove(record); return;
             }
-            operation(() -> library.remove(record.id, record.revision)); dialog.dismiss();
+            if (operation(() -> library.remove(record.id, record.revision))) dialog.dismiss();
+            else dialog.setMessage(ui.t(active(record)
+                    ? "Delete the active theme? The interface will return to classic colors." : "Delete this saved theme?")
+                    + "\n\n" + status.getText());
         });
     }
     private void show(AlertDialog dialog) {

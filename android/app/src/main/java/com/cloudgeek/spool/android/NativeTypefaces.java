@@ -3,6 +3,9 @@ package com.cloudgeek.spool.android;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.Build;
+import androidx.annotation.IntDef;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -11,6 +14,17 @@ final class NativeTypefaces {
     private static final Map<Integer, Typeface> FACES = new LinkedHashMap<Integer, Typeface>(16, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Integer, Typeface> entry) { return size() > 32; }
     };
+
+    @IntDef({Typeface.NORMAL, Typeface.BOLD, Typeface.ITALIC, Typeface.BOLD_ITALIC})
+    @Retention(RetentionPolicy.SOURCE)
+    private @interface Style {}
+
+    /** 显式返回平台样式常量，保留标题、阅读和代码原有的粗体与斜体。 */
+    @Style static int style(Typeface face) {
+        if (face == null) return Typeface.NORMAL;
+        if (face.isBold()) return face.isItalic() ? Typeface.BOLD_ITALIC : Typeface.BOLD;
+        return face.isItalic() ? Typeface.ITALIC : Typeface.NORMAL;
+    }
 
     static synchronized Typeface weight(int weight) {
         Typeface cached = FACES.get(weight);

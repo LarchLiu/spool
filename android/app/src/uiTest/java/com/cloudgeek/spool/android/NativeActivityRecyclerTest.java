@@ -45,6 +45,11 @@ public class NativeActivityRecyclerTest {
             rows = NativeActivityList.virtualRows(ui, state, s -> {}, images, this::render);
             rows.bindVirtual(value, null); render(); ready();
         }
+        void update(JSONArray parts) throws Exception {
+            JSONObject turn = new JSONObject(value.turn.toString()).put("part_end", parts.length());
+            value = NativeTurnPresentation.turn(parts, turn);
+            rows.bindVirtual(value, null); render(); ready();
+        }
         void render() {
             history.begin();
             if (!prefix.isEmpty()) history.markdown("earlier", prefix);
@@ -91,6 +96,53 @@ public class NativeActivityRecyclerTest {
             group = heading(f.history, "Read files"); int before = screenY(group);
             group.performClick(); f.ready(); assertTrue(f.history.blocks() > 400);
             assertEquals(before, screenY(heading(f.history, "Read files")));
+        }
+    }
+
+    @Test @Config(sdk = {26, 34, 35})
+    public void streamingToolUpdateDoesNotRebindUnchangedVisibleRows() throws Exception {
+        try (Fixture f = new Fixture()) {
+            JSONArray parts = new JSONArray();
+            for (int i = 0; i < 120; i++) parts.put(new JSONObject().put("role", "assistant").put("kind", "tool_use")
+                    .put("id", "tool-" + i).put("name", "read_file").put("tool", new JSONObject().put("kind", "read").put("path", "file-" + i + ".md")));
+            f.show(parts, null); f.history.probePosition(40); f.ready();
+            NativeDisclosureRow original = heading(f.history, "Read file-38.md");
+            android.text.Layout layout = original.label.getLayout();
+            long binds = f.history.metrics().getLong("chromeBinds");
+            // 新快照中的对象全部不同，未变行仍按内容复用；屏外更新不能重新绑定视口。
+            JSONArray next = new JSONArray(parts.toString());
+            next.getJSONObject(119).getJSONObject("tool").put("path", "offscreen-update.md");
+            f.update(next);
+            assertEquals("屏外流式更新不重新绑定未改变的可见工具行", binds, f.history.metrics().getLong("chromeBinds"));
+            assertSame(original, heading(f.history, "Read file-38.md"));
+            assertSame("未变标题保留原生 Layout", layout, original.label.getLayout());
+            // 同一个 JSON 对象原地改变也必须命中快照比较，不能只比较 identity。
+            next.getJSONObject(38).getJSONObject("tool").put("path", "visible-update.md");
+            f.update(next);
+            assertSame(original, heading(f.history, "Read visible-update.md"));
+            assertEquals("只重新绑定真正改变的可见工具行", binds + 1, f.history.metrics().getLong("chromeBinds"));
+            original.performClick(); f.ready();
+            assertTrue("复用行仍操作当前条目的展开状态", f.state.items.contains("0:38"));
+        }
+    }
+
+    @Test @Config(sdk = {26, 34, 35})
+    public void streamingToolResultRefreshesItsExpandedDetailWithoutReplacingIt() throws Exception {
+        try (Fixture f = new Fixture()) {
+            JSONArray parts = new JSONArray("[{role:'assistant',kind:'tool_use',id:'read',name:'read_file',text:'Read source',tool:{kind:'read',path:'notes.md'}},"
+                    + "{role:'assistant',kind:'tool_use',id:'shell',name:'exec_command',text:'Command',tool:{kind:'shell'}}]");
+            f.show(parts, null);
+            NativeDisclosureRow original = heading(f.history, "Read notes.md");
+            original.performClick(); f.ready(); f.render(); f.ready();
+            NativeToolDetail detail = views(f.history, NativeToolDetail.class).get(0);
+            JSONArray next = new JSONArray(parts.toString()).put(new JSONObject("{role:'tool',kind:'tool_result',id:'read',text:'Latest result',tool:{status:'failed',exit_code:7}}"));
+            f.update(next);
+            assertSame(original, heading(f.history, "Read notes.md"));
+            assertSame("新结果更新现有详情，不替换用户展开的控件", detail, views(f.history, NativeToolDetail.class).get(0));
+            assertTrue(f.state.items.contains("0:0"));
+            assertTrue("结果状态及时显示", NativeMarkwonHistoryTest.texts(f.history).stream().anyMatch(t -> t.getText().toString().contains("Exit code 7")));
+            original.performClick(); f.ready(); assertFalse(f.state.items.contains("0:0"));
+            assertTrue(views(f.history, NativeToolDetail.class).isEmpty());
         }
     }
 
