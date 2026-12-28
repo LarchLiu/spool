@@ -897,7 +897,7 @@ public class MainActivityServerTabsTest {
         try (Fixture f = new Fixture(true)) {
             f.push(f.officeClient, "navigation", navigation("Office")); f.drain();
             f.h.set("chatID", ""); f.h.set("chat", null); f.h.call("closeDrawer");
-            JSONObject library = new JSONObject("{version:1,mcps:[{id:'home-tools',kind:'mcp',name:'Tools',enabled:true}],default_mcp_ids:[],selected_mcp_ids:[]}");
+            JSONObject library = new JSONObject("{version:1,mcps:[{id:'home-tools',kind:'mcp',name:'Tools',transport:'http',enabled:true}],default_mcp_ids:[],selected_mcp_ids:[]}");
             f.h.set("permissionCatalog", new JSONObject("{modes:[{id:'ask',available:true}]}").put("library", library)); f.h.call("updateComposer");
             ReflectionHelpers.callInstanceMethod(f.h.activity, "toggleLibraryMcp", ReflectionHelpers.ClassParameter.from(String.class, "home-tools"), ReflectionHelpers.ClassParameter.from(boolean.class, true));
             JSONObject selected = ReflectionHelpers.callInstanceMethod(f.h.activity, "libraryMcpSelection");

@@ -78,6 +78,52 @@ public class ServerConnectionsTest {
         }
     }
 
+    @Test public void standaloneClientKeepsTheSameConnectionUntilItsLastOwnerReleasesIt() {
+        ServerConnections<Object> connections = new ServerConnections<>();
+        Object client = new Object(); List<Object> closed = new ArrayList<>();
+        connections.adopt(client, closed::add);
+        assertTrue(connections.retain(client));
+        connections.close(client);
+        assertTrue(closed.isEmpty()); assertTrue(connections.owns(client));
+        connections.close(client); connections.close(client);
+        assertEquals(List.of(client), closed);
+        assertFalse(connections.retain(client)); assertFalse(connections.owns(client));
+    }
+
+    @Test public void adoptingAnExistingRouteNeverReplacesItsDeviceOwnership() throws Exception {
+        ServerConnections<Object> connections = new ServerConnections<>();
+        Object device = new Object(); List<Object> closed = new ArrayList<>();
+        Object client = connections.open("device", new ServerConnections.Factory<>() {
+            public Object device() { return device; }
+            public Object session(Object client) { return new Object(); }
+            public void close(Object client) { closed.add(client); }
+        });
+        connections.adopt(client, ignored -> fail("不能替换已注册路由的设备释放器"));
+        assertTrue(connections.retain(client));
+        connections.close(client); assertTrue(closed.isEmpty());
+        connections.close(client); assertEquals(List.of(client, device), closed);
+    }
+
+    @Test public void onlyLiveLoginViewsOfTheSameDeviceShareNetworkOwnership() throws Exception {
+        ServerConnections<Object> connections = new ServerConnections<>();
+        ServerConnections.Factory<Object> factory = new ServerConnections.Factory<>() {
+            public Object device() { return new Object(); }
+            public Object session(Object client) { return new Object(); }
+            public void close(Object client) {}
+        };
+        Object first = connections.open("shared", factory), second = connections.open("shared", factory);
+        Object other = connections.open("other", factory), standalone = new Object();
+        connections.adopt(standalone, ignored -> {});
+        try {
+            assertTrue(connections.sameDevice(first, second)); assertTrue(connections.sameDevice(second, first));
+            assertTrue(connections.sameDevice(first, first)); assertTrue(connections.sameDevice(standalone, standalone));
+            assertFalse(connections.sameDevice(first, other)); assertFalse(connections.sameDevice(first, standalone));
+            assertFalse(connections.sameDevice(null, first)); assertFalse(connections.sameDevice(null, null));
+            connections.close(first); assertFalse(connections.sameDevice(first, second));
+            assertTrue(connections.sameDevice(second, second));
+        } finally { connections.close(first); connections.close(second); connections.close(other); connections.close(standalone); }
+    }
+
     @Test public void failedSessionReleasesOnlyAnOtherwiseUnusedDevice() throws Exception {
         ServerConnections<Object> connections = new ServerConnections<>();
         List<Object> closed = new ArrayList<>(); Object device = new Object();

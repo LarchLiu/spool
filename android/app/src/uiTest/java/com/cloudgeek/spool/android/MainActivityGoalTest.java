@@ -154,6 +154,7 @@ public class MainActivityGoalTest {
         final MainActivity activity;
         final Queue io = new Queue();
         final Queue refreshIO = new Queue();
+        Runnable afterClose = () -> {};
         Harness(boolean existing) throws Exception { this(existing, null); }
         Harness(boolean existing, Boolean useMarkwonHistory) throws Exception {
             RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
@@ -200,7 +201,22 @@ public class MainActivityGoalTest {
         void call(String name) { ReflectionHelpers.callInstanceMethod(activity, name); }
         NativeUi.Composer composer() { return get("composerView"); }
         void send(String text) { composer().input.setText(text); call("sendOrStop"); }
-        @Override public void close() { set("client", null); io.jobs.clear(); controller.pause().stop().destroy(); refreshIO.jobs.clear(); }
+        @Override public void close() {
+            // 只释放夹具仍持有的旧入口 owner；已销毁 Activity 已交还租约，不能重复释放。
+            if (!this.<Boolean>get("destroyed") && get("connectionRouter") == null) {
+                Client captured = get("client");
+                ServerConnections<Client> connections = get("serverConnections");
+                if (captured != null && connections.owns(captured)) NativeClientLease.releaseOwner(connections, captured);
+            }
+            set("client", null);
+            io.jobs.clear();
+            if (!ReflectionHelpers.<Boolean>getField(controller.get(), "destroyed")) {
+                controller.get().finish();
+                controller.pause().stop().destroy();
+            }
+            refreshIO.jobs.clear();
+            afterClose.run();
+        }
     }
 
     @Test public void authenticatedMeetingLoginUsesTheFixtureTransportOrigin() throws Exception {

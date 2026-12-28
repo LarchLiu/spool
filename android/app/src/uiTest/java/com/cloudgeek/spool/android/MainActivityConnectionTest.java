@@ -124,9 +124,20 @@ public class MainActivityConnectionTest {
         }
     }
 
-    @Test @Config(sdk = 35)
+    @Test @Config(sdk = 35, shadows = {MainActivityAdbLifecycleTest.ShadowClient.class, MainActivityAdbLifecycleTest.ShadowAdbStream.class})
     public void adbEntryOpensAnIndependentDialogAndKeepsSharingAfterDismissal() throws Exception {
+        AdbShareService.RuntimeFactory originalFactory = AdbShareService.runtimeFactory;
+        java.util.List<MainActivityGoalTest.Queue> adbQueues = new java.util.ArrayList<>();
+        AdbShareService.runtimeFactory = (app, login, lease, resolver, routes) -> {
+            MainActivityGoalTest.Queue queue = new MainActivityGoalTest.Queue(); adbQueues.add(queue);
+            return new AdbShareRuntime(app, login, lease, resolver, queue, new MainActivityGoalTest.Queue(true), routes);
+        };
+        Runnable drainAdb = () -> {
+            for (MainActivityGoalTest.Queue queue : adbQueues)
+                while (!queue.jobs.isEmpty()) { queue.jobs.remove(0).run(); idle(); }
+        };
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.afterClose = drainAdb;
             MainActivityGoalTest.ShadowClient.responder = call -> "{status:200,body:'{available:true}'}";
             h.call("openSettings");
             assertNull("Server settings no longer contain phone sharing", h.get("adbSettings"));
@@ -139,8 +150,12 @@ public class MainActivityConnectionTest {
             assertNotNull(dialog); assertTrue(dialog.isShowing());
             assertNull(h.get("settingsDialog")); assertNull(h.get("sidebar"));
             assertNotNull(h.get("adbSettings"));
+            Shadows.shadowOf(h.activity).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+            NativeAdbSettings settings = h.get("adbSettings");
+            settings.port.setText("44000"); settings.action.performClick(); idle();
             AdbShare share = h.get("adbShare");
-            share.phase = AdbShare.Phase.ONLINE;
+            assertSame(share, AdbShareService.find(h.<ServerProfiles>get("serverProfiles").selected).share);
+            assertEquals(AdbShare.Phase.ONLINE, share.phase);
             dialog.dismiss(); idle();
             assertNull(h.get("adbDialog")); assertNull(h.get("adbSettings"));
             assertEquals(AdbShare.Phase.ONLINE, share.phase);
@@ -148,7 +163,7 @@ public class MainActivityConnectionTest {
             assertNotNull(h.<NativeSidebar>get("sidebar").findViewWithTag("adb-status"));
             h.call("clearWorkspace");
             assertEquals(AdbShare.Phase.IDLE, share.phase);
-        }
+        } finally { drainAdb.run(); AdbShareService.runtimeFactory = originalFactory; }
     }
 
     @Test @Config(sdk = 35)
@@ -459,8 +474,10 @@ public class MainActivityConnectionTest {
                 assertEquals("alice", h.<JSONObject>get("user").getString("id"));
                 response(200, "{ok:true}"); h.call("logout"); h.io.run();
                 sidebar = h.get("sidebar");
-                assertTrue(footerText(sidebar).contains("Sign in")); assertFalse(footerText(sidebar).contains("Alice"));
-                assertEquals(0, profiles.active().account.length());
+                assertNull(h.get("user")); assertEquals("", h.<String>get("csrf"));
+                assertEquals("关闭流的回调不能重新保存已退出的账号", 0, profiles.active().account.length());
+                assertTrue("退出后的页脚：" + footerText(sidebar), footerText(sidebar).contains("Sign in"));
+                assertFalse(footerText(sidebar).contains("Alice"));
             } finally {
                 ShadowSpoolnet.failDirect = false;
                 h.activity.getPreferences(Activity.MODE_PRIVATE).edit().clear().commit();
@@ -727,7 +744,7 @@ public class MainActivityConnectionTest {
                 java.nio.file.Files.writeString(new java.io.File(secondState, "owned-session").toPath(), "fixture");
                 h.call("openSidebar"); h.call("openSettings");
                 NativeSettings dialog = h.get("settingsDialog");
-                android.view.ViewGroup footer = (android.view.ViewGroup) dialog.content.additions.getChildAt(dialog.content.additions.getChildCount() - 1);
+                android.view.ViewGroup footer = h.get("serverDelete");
                 View last = footer.getChildAt(footer.getChildCount() - 1);
                 assertTrue(last instanceof Button); assertEquals("Delete server", ((Button) last).getText().toString());
                 last.performClick(); drain(connections); h.io.jobs.clear();
@@ -934,6 +951,7 @@ public class MainActivityConnectionTest {
     @Test public void networkHandoffPreservesTheSelectedChatAndDraftButClosesTheOldDesktop() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             connectionQueue(h);
+            Client previous = h.get("client");
             h.set("connected", true); h.composer().input.setText("Draft preserved across networks");
             h.call("openDesktop");
             NativeDesktopDialog desktop = h.get("desktopDialog");
@@ -944,10 +962,14 @@ public class MainActivityConnectionTest {
                     new ConnectionRouter.Session("alice", "{user:{id:'alice'},csrf:'tail-csrf'}"));
             ReflectionHelpers.callInstanceMethod(h.activity, "adoptConnection",
                     ReflectionHelpers.ClassParameter.from(ConnectionRouter.Candidate.class, candidate));
+            ServerConnections<Client> connections = h.get("serverConnections");
+            if (connections.owns(previous)) NativeClientLease.releaseOwner(connections, previous);
             assertSame(next, h.get("client")); assertEquals("chat-one", h.<String>get("chatID"));
             assertEquals("Draft preserved across networks", h.composer().input.getText().toString());
             assertEquals("tail-csrf", h.<String>get("csrf")); assertFalse(desktop.isShowing()); assertNull(h.get("desktopDialog"));
-            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
+            assertTrue("网络交接不能提交聊天或重新登录", MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call ->
+                    call.get(0).equals("POST") && !call.get(1).equals("/api/desktop/connect")
+                            && !call.get(1).startsWith("/api/desktop/disconnect?token=")));
         }
     }
 

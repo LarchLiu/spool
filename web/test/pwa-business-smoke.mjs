@@ -119,7 +119,15 @@ const sameOrigin = (value) => {
 const watchPage = (page) => {
   page.setDefaultTimeout(20000);
   page.setDefaultNavigationTimeout(30000);
-  page.on("pageerror", (error) => report.pageErrors.push(clean(error)));
+  page.on("pageerror", (error) => {
+    const message = clean(error.stack || error);
+    if (
+      process.env.SPOOL_PWA_SELECT_POINTER === "1" &&
+      page.url().startsWith("chrome://settings")
+    )
+      (report.selectPointer.preferencePageErrors ||= []).push(message);
+    else report.pageErrors.push(clean(error));
+  });
   page.on("websocket", (socket) => {
     socket.on("framereceived", () => report.receivedWebSocketFrames++);
   });
@@ -495,9 +503,23 @@ const backgroundAndRename = async () => {
   background.status = "passed";
 };
 const appearanceDialog = async () => {
-  await app
-    .getByRole("button", { name: "Appearance and language", exact: true })
-    .click();
+  const trigger = app.getByRole("button", {
+    name: "Appearance and language",
+    exact: true,
+  });
+  // 原生缩放或窄窗口会折叠侧栏，必须等正式响应式导航提交，再打开入口。
+  await app.waitForFunction(() => {
+    const sidebar = document.querySelector(".sidebar");
+    const opener = document.querySelector('button[aria-label="Open sidebar"]');
+    return matchMedia("(max-width: 900px)").matches
+      ? sidebar?.classList.contains("open") || !!opener
+      : !sidebar?.classList.contains("open") && (!!opener || !sidebar?.inert);
+  });
+  if (await trigger.evaluate((node) => !!node.closest("[inert]")))
+    await app
+      .getByRole("button", { name: "Open sidebar", exact: true })
+      .click();
+  await trigger.click();
   const dialog = app.getByRole("dialog", {
     name: "Appearance and language",
     exact: true,
@@ -519,6 +541,234 @@ const personalizationState = () =>
       .getPropertyValue("--color-primary")
       .trim(),
   }));
+const exerciseTextSizePointer = async (dialog) => {
+  const evidence = (report.selectPointer = {
+    phase: "首次安装态完整业务窗口",
+    cases: [],
+    events: [],
+  });
+  const trace = await app.evaluateHandle(() => {
+    const events = [];
+    const describe = (node) =>
+      node instanceof Element
+        ? node.closest('[role="option"]')?.getAttribute("data-value") ||
+          node.tagName
+        : null;
+    const listener = (event) => {
+      events.push({
+        type: event.type,
+        target: describe(event.target),
+        related: describe(event.relatedTarget),
+        focused: document.hasFocus(),
+        menu: !!document.querySelector('[role="listbox"]'),
+      });
+      if (events.length > 120) events.shift();
+    };
+    const types = ["pointerdown", "pointerup", "click", "focusin", "focusout"];
+    for (const type of types) document.addEventListener(type, listener, true);
+    return {
+      events,
+      dispose() {
+        for (const type of types)
+          document.removeEventListener(type, listener, true);
+      },
+    };
+  });
+  const session = await context.newCDPSession(app);
+  const { targetInfo } = await session.send("Target.getTargetInfo");
+  const { windowId, bounds: originalBounds } = await cdp.send(
+    "Browser.getWindowForTarget",
+    { targetId: targetInfo.targetId },
+  );
+  let settings;
+  const setZoom = async (factor) => {
+    await settings.evaluate(async (factor) => {
+      await chrome.settingsPrivate.setDefaultZoom(factor);
+    }, factor);
+  };
+  const trigger = dialog.locator(
+    '[data-personalization-field="text_size"] .custom-select-trigger',
+  );
+  const list = app.getByRole("listbox", { name: "Text size", exact: true });
+  const rawClick = async (locator) => {
+    const box = await locator.boundingBox();
+    assert.ok(box);
+    await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  const select = async (value, { padding = false } = {}) => {
+    await trigger.scrollIntoViewIfNeeded();
+    await rawClick(trigger);
+    assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+    const bounds = await list.boundingBox();
+    assert.ok(bounds);
+    if (padding) {
+      // 内边距仍属于菜单；真实指针不能把后续事件穿透到模态框背景。
+      await app.mouse.click(bounds.x + 2, bounds.y + bounds.height / 2);
+      assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+      assert.equal(
+        await list.evaluate((node) => node === document.activeElement),
+        true,
+      );
+    }
+    let wheel = false;
+    if (await list.evaluate((node) => node.scrollHeight > node.clientHeight)) {
+      await app.mouse.move(
+        bounds.x + bounds.width / 2,
+        bounds.y + bounds.height / 2,
+      );
+      await app.mouse.wheel(0, value === "large" ? 400 : -400);
+      await app.waitForFunction((value) => {
+        const node = document.querySelector('[role="listbox"]');
+        return (
+          node &&
+          (value === "large"
+            ? node.scrollTop + node.clientHeight >= node.scrollHeight - 1
+            : node.scrollTop === 0)
+        );
+      }, value);
+      assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+      wheel = true;
+    }
+    // 不使用 locator.click 的稳定性重试或额外帧等待掩盖快速指针时序。
+    await rawClick(
+      list.getByRole("option", {
+        name: value === "large" ? "Large text" : "Normal",
+        exact: true,
+      }),
+    );
+    await app.waitForFunction(
+      (value) => document.documentElement.dataset.textSize === value,
+      value,
+    );
+    assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(await list.count(), 0);
+    return { value, padding, wheel, rawPointer: true };
+  };
+  try {
+    evidence.cases.push(await select("normal", { padding: true }));
+    evidence.cases.push(await select("large"));
+    await closeAppearance(dialog);
+    const normalDPR = await app.evaluate(() => devicePixelRatio);
+    settings = await context.newPage();
+    await settings.goto("chrome://settings/");
+    for (const width of [1280, 640]) {
+      await setZoom(1);
+      await cdp.send("Browser.setWindowBounds", {
+        windowId,
+        bounds: { width, height: width === 640 ? 600 : 960 },
+      });
+      await app.bringToFront();
+      await app.waitForFunction(
+        ({ width, normalDPR }) =>
+          innerWidth === width && devicePixelRatio === normalDPR,
+        { width, normalDPR },
+      );
+      // 上面的读回已验证 1x 基线；不要在下一次异步缩放期间重采样它。
+      const baseline = { width, dpr: normalDPR };
+      for (const factor of [1, 2]) {
+        (evidence.zoomAttempts ||= []).push({ width, factor, baseline });
+        await setZoom(factor);
+        await app.bringToFront();
+        await app.waitForFunction(
+          ({ factor, baseline }) =>
+            devicePixelRatio === baseline.dpr * factor &&
+            Math.abs(innerWidth - baseline.width / factor) <= 1,
+          { factor, baseline },
+          { timeout: 5000 },
+        );
+        // 原生 resize/媒体查询仍在切换时先核对已有窗口就绪契约；不改变菜单时序。
+        await windowReady(app, `select-${width}-${factor}`);
+        dialog = await appearanceDialog();
+        const geometry = await app.evaluate(() => ({
+          width: innerWidth,
+          height: innerHeight,
+          dpr: devicePixelRatio,
+          standalone: matchMedia("(display-mode: standalone)").matches,
+        }));
+        const normal = await select("normal", { padding: true });
+        const large = await select("large");
+        // 快速连续开关由原始鼠标事件驱动，不人为等待动画帧。
+        await rawClick(trigger);
+        await rawClick(trigger);
+        assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+        assert.equal(await list.count(), 0);
+        evidence.cases.push({
+          width,
+          factor,
+          geometry,
+          normal,
+          large,
+          reopened: true,
+          rapidToggle: true,
+        });
+        await closeAppearance(dialog);
+      }
+    }
+    await setZoom(1);
+    await settings.close();
+    settings = undefined;
+    await cdp.send("Browser.setWindowBounds", {
+      windowId,
+      bounds: originalBounds,
+    });
+    await app.bringToFront();
+    dialog = await appearanceDialog();
+    await trigger.click();
+    const owned = await context.newPage();
+    try {
+      // 只移除自动化焦点覆盖以观察自有原生窗口，不注入 blur 或修改生产焦点逻辑。
+      await session.send("Emulation.setFocusEmulationEnabled", {
+        enabled: false,
+      });
+      await owned.bringToFront();
+      let observedBlur = false;
+      try {
+        await app.waitForFunction(() => !document.hasFocus(), undefined, {
+          timeout: 2000,
+        });
+        observedBlur = true;
+      } catch (error) {
+        if (error.name !== "TimeoutError") throw error;
+      }
+      await app.bringToFront();
+      if (observedBlur) await app.waitForFunction(() => document.hasFocus());
+      const menuAfterReturn =
+        (await trigger.getAttribute("aria-expanded")) === "true";
+      if (menuAfterReturn) await app.keyboard.press("Escape");
+      evidence.focusReturn = {
+        observedNativeBlur: observedBlur,
+        menuAfterReturn,
+      };
+    } finally {
+      await owned.close();
+      await session.detach();
+    }
+    evidence.cases.push(await select("normal"));
+    evidence.cases.push(await select("large"));
+    evidence.verified = true;
+  } finally {
+    evidence.finalDOM = await app.evaluate(() => ({
+      dialogs: [...document.querySelectorAll("dialog")].map((node) => ({
+        className: node.className,
+        open: node.open,
+        modal: node.matches(":modal"),
+      })),
+      width: innerWidth,
+      dpr: devicePixelRatio,
+      active: document.activeElement?.tagName,
+    }));
+    if (settings) {
+      await setZoom(1).catch(() => {});
+      await settings.close().catch(() => {});
+    }
+    await session.detach().catch(() => {});
+    evidence.events = await trace.evaluate((state) => {
+      state.dispose();
+      return state.events;
+    });
+    await trace.dispose();
+  }
+};
 const exercisePersonalization = async () => {
   const composer = app.locator("#chat-message");
   await composer.fill("PWA synthetic unsent draft");
@@ -536,6 +786,8 @@ const exercisePersonalization = async () => {
     await app.waitForFunction(
       () => document.documentElement.dataset.textSize === "large",
     );
+    if (process.env.SPOOL_PWA_SELECT_POINTER === "1")
+      await exerciseTextSizePointer(dialog);
     const palette = dialog.locator(
       '[data-personalization-field="theme_style"]',
     );

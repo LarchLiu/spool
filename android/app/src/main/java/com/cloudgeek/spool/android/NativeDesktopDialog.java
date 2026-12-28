@@ -42,6 +42,8 @@ final class NativeDesktopDialog extends Dialog {
     final NativeDesktopClipboard clipboard;
     private final java.util.List<NativeUi.IconButton> keys = new java.util.ArrayList<>();
     final NativeDesktopConnection connection;
+    private final NativeDesktopSession session;
+    private final NativeDesktopConnection.Events viewEvents;
     private volatile boolean closed, ended, acceptingVideo;
     private boolean readOnly, fullscreen, toolbarCollapsed;
     private android.window.OnBackInvokedCallback backCallback;
@@ -53,10 +55,14 @@ final class NativeDesktopDialog extends Dialog {
 
     final NativeDomainPresentation presentation;
 
-    // 所有界面语言均随 APK 打包，Gradle 已关闭语言拆分，无需 Play Core 下载。
-    @android.annotation.SuppressLint("AppBundleLocaleChanges")
     NativeDesktopDialog(NativeUi parent, NativeDesktopConnection.Transport transport, Executor io, Runnable dismissed, String serverName) {
+        this(parent, new NativeDesktopSession(transport, io), dismissed, serverName);
+    }
+
+    NativeDesktopDialog(NativeUi parent, NativeDesktopSession session, Runnable dismissed, String serverName) {
         super(parent.context);
+        this.session = session; connection = session.connection;
+        Executor io = session.io;
         presentation = new NativeDomainPresentation(parent, getWindow().getDecorView());
         NativeUi ui = presentation.ui; this.ui = ui;
         Configuration config = new Configuration(ui.context.getResources().getConfiguration());
@@ -146,7 +152,7 @@ final class NativeDesktopDialog extends Dialog {
             if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
             NativeWindow.palette(window, ui.currentPalette());
         }
-        connection = new NativeDesktopConnection(transport, io, main, new NativeDesktopConnection.Events() {
+        viewEvents = new NativeDesktopConnection.Events() {
             public void message(byte[] data, boolean binary) {
                 if (closed || ended) return;
                 if (binary) {
@@ -187,7 +193,7 @@ final class NativeDesktopDialog extends Dialog {
                 } catch (Exception error) { main.post(() -> failed("Could not decode desktop video")); }
             }
             public void failed(String reason) { NativeDesktopDialog.this.failed(reason); }
-        });
+        };
         clipboard = new NativeDesktopClipboard(ui.context, io, desktop::controllable, desktop::pasteText,
                 (png, modifiers) -> { if (desktop.controllable() && connection.image(png)) desktop.pasteShortcut(modifiers); },
                 () -> android.widget.Toast.makeText(ui.context, label(R.string.desktop_clipboard_error), android.widget.Toast.LENGTH_SHORT).show(),
@@ -289,6 +295,7 @@ final class NativeDesktopDialog extends Dialog {
     }
     boolean fullscreen() { return fullscreen; }
     boolean toolbarCollapsed() { return toolbarCollapsed; }
+    void restoreToolbarCollapsed() { setToolbarCollapsed(true); }
     private void setToolbarCollapsed(boolean value) {
         if (closed || toolbarCollapsed == value) return;
         desktop.releaseAll(); toolbarCollapsed = value;
@@ -337,7 +344,7 @@ final class NativeDesktopDialog extends Dialog {
     }
     private void failed(String reason) {
         if (closed || ended) return;
-        acceptingVideo = false; documents.close(); sharedFiles.close(); clipboard.close(); desktop.close(); connection.close();
+        acceptingVideo = false; documents.close(); sharedFiles.close(); clipboard.close(); desktop.close(); session.close();
         main.removeCallbacks(firstFrameTimeout);
         ended = true;
         status.setVisibility(View.VISIBLE); status.setTextColor(ui.error);
@@ -357,7 +364,7 @@ final class NativeDesktopDialog extends Dialog {
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
         }
         applyFullscreen();
-        desktop.requestFocus(); connection.start();
+        desktop.requestFocus(); session.attach(viewEvents); connection.start();
     }
     private void clipboardPaste() { clipboard.paste(); }
     private void openSharedFiles() {
@@ -385,14 +392,25 @@ final class NativeDesktopDialog extends Dialog {
             }
         }
     }
-    private void dispose() {
+    private void dispose() { dispose(true); }
+    private void dispose(boolean endSession) {
         if (closed) return;
+        // 先释放远端按键，再禁止旧窗口发命令，避免重建后留下按下状态。
+        desktop.releaseAll();
+        if (!endSession) session.detach(viewEvents);
         closed = true; acceptingVideo = false;
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); backCallback = null;
         }
-        documents.close(); sharedFiles.close(); clipboard.close(); desktop.close(); connection.close();
+        documents.close(); sharedFiles.close(); clipboard.close(); desktop.close();
+        if (endSession) session.close();
         presentation.close(); main.removeCallbacksAndMessages(null);
+    }
+    NativeDesktopSession retainForConfiguration() {
+        if (closed || ended || session.closed()) { dismiss(); return null; }
+        setOnDismissListener(null);
+        dispose(false); super.dismiss();
+        return session;
     }
     @Override public void dismiss() { dispose(); super.dismiss(); }
     @Override public void onWindowFocusChanged(boolean focus) {

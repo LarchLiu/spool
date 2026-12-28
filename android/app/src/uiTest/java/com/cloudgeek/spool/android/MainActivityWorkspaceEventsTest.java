@@ -237,7 +237,7 @@ public class MainActivityWorkspaceEventsTest {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             ShadowStream stream = start(h);
             h.activity.onWindowFocusChanged(true); h.io.run();
-            h.<ConnectivityManager.NetworkCallback>get("networkCallback").onAvailable(null);
+            h.<ConnectivityManager.NetworkCallback>get("networkCallback").onAvailable(org.robolectric.shadows.ShadowNetwork.newInstance(73));
             while (!h.io.jobs.isEmpty()) run(h);
             assertEquals(1, stream.probes);
             assertEquals(2, stream.sent.size());
@@ -252,7 +252,7 @@ public class MainActivityWorkspaceEventsTest {
             ShadowStream old = start(h); event("transport_error", "{}"); h.io.run();
             h.activity.onWindowFocusChanged(true);
             assertEquals("One connection and three batched REST reads", 4, h.io.jobs.size());
-            h.<ConnectivityManager.NetworkCallback>get("networkCallback").onAvailable(null);
+            h.<ConnectivityManager.NetworkCallback>get("networkCallback").onAvailable(org.robolectric.shadows.ShadowNetwork.newInstance(73));
             assertEquals("Focus/network callbacks keep the pending connection and coalesced REST reads", 4, h.io.jobs.size());
             assertTrue(old.closed);
             run(h); assertEquals(2, MainActivityGoalTest.ShadowClient.workspaceSubscriptions.size());
@@ -398,7 +398,7 @@ public class MainActivityWorkspaceEventsTest {
             for (int i = 0; i < 3; i++) h.io.execute(() -> fail("Ordinary API requests stay stalled"));
             h.call("startWorkspace"); sockets.run(); event("ready", "{}"); presence();
             ShadowStream stream = ShadowStream.streams.get(h.<EventStream>get("workspaceStream"));
-            h.<ConnectivityManager.NetworkCallback>get("networkCallback").onAvailable(null);
+            h.<ConnectivityManager.NetworkCallback>get("networkCallback").onAvailable(org.robolectric.shadows.ShadowNetwork.newInstance(73));
             probes.run(); sockets.run();
             assertEquals(1, stream.probes); assertEquals(1, stream.sent.size());
             assertEquals(3, h.io.jobs.size()); assertFalse(stream.closed);

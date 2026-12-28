@@ -90,7 +90,8 @@ final class NativeDesktopConnection implements AutoCloseable {
     private void fail(String reason) {
         main.post(() -> {
             if (closed) return;
-            close(); events.failed(reason);
+            try { close(); } catch (RuntimeException ignored) {}
+            events.failed(reason);
         });
     }
     private final Runnable poll = new Runnable() {
@@ -126,8 +127,11 @@ final class NativeDesktopConnection implements AutoCloseable {
             initialCommands.clear();
         }
         main.removeCallbacks(poll);
-        if (transfers != null) transfers.close();
-        if (opened != null) opened.close();
-        if (created != null) io.execute(() -> disconnect(created));
+        try {
+            if (transfers != null) transfers.close();
+        } finally {
+            try { if (opened != null) opened.close(); }
+            finally { if (created != null) io.execute(() -> disconnect(created)); }
+        }
     }
 }

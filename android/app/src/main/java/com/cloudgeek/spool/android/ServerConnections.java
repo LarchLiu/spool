@@ -26,8 +26,10 @@ final class ServerConnections<T> {
     private final Map<String, Lane<T>> lanes = new HashMap<>();
     private static final class Session<T> {
         final Lane<T> lane;
+        final java.util.function.Consumer<T> standaloneClose;
         int references = 1;
-        Session(Lane<T> lane) { this.lane = lane; }
+        Session(Lane<T> lane) { this.lane = lane; standaloneClose = null; }
+        Session(java.util.function.Consumer<T> close) { lane = null; standaloneClose = close; }
     }
     private final Map<T, Session<T>> sessions = new IdentityHashMap<>();
 
@@ -63,6 +65,19 @@ final class ServerConnections<T> {
         }
     }
 
+    /** 兼容未经过路由器建立的客户端；调用者原有所有权仍计作一份租约。 */
+    synchronized void adopt(T client, java.util.function.Consumer<T> close) {
+        sessions.computeIfAbsent(client, ignored -> new Session<>(close));
+    }
+
+    synchronized boolean owns(T client) { return sessions.containsKey(client); }
+
+    /** 两个登录视图可能共享同一设备传输；未登记或已释放的客户端不参与网络分发。 */
+    synchronized boolean sameDevice(T first, T second) {
+        Session<T> a = sessions.get(first), b = sessions.get(second);
+        return a != null && b != null && (first == second || a.lane != null && a.lane == b.lane);
+    }
+
     synchronized boolean retain(T client) {
         Session<T> session = sessions.get(client);
         if (session == null) return false;
@@ -72,12 +87,15 @@ final class ServerConnections<T> {
 
     void close(T client) {
         Lane<T> lane;
+        java.util.function.Consumer<T> standaloneClose;
         synchronized (this) {
             Session<T> session = sessions.get(client);
             if (session == null || --session.references > 0) return;
             sessions.remove(client);
             lane = session.lane;
+            standaloneClose = session.standaloneClose;
         }
+        if (standaloneClose != null) { standaloneClose.accept(client); return; }
         try {
             synchronized (lane) {
                 Device<T> device = lane.device;

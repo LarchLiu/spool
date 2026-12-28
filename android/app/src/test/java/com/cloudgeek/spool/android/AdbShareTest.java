@@ -294,6 +294,26 @@ public class AdbShareTest {
         assertNull(h.retry);
     }
 
+    @Test public void runtimeAccessRevocationClosesOnlineAndWaitingSharesWithoutRetry() {
+        for (boolean waiting : new boolean[] {false, true}) {
+            Host h = new Host();
+            h.share.start(10000);
+            Wire wire = h.shares.get(0);
+            wire.event("state", "online");
+            if (waiting) wire.event("closed", "network");
+            h.share.accessUnavailable("auth_expired");
+            assertTrue(wire.closed);
+            assertEquals(FAILED, h.share.phase);
+            assertEquals("auth_expired", h.share.code);
+            assertNull(h.retry);
+            wire.event("state", "online");
+            assertEquals(FAILED, h.share.phase);
+            h.share.stop();
+            h.share.accessUnavailable("disabled");
+            assertEquals(IDLE, h.share.phase);
+        }
+    }
+
     @Test public void foregroundStartFailureDoesNotOpenAConnectionAndLossClosesOne() {
         Host h = new Host();
         h.changed = h.share::foregroundUnavailable;

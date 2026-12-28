@@ -289,6 +289,8 @@ export function CustomSelect({
             ref={menu}
             id={id}
             role="listbox"
+            // 菜单内边距和滚动条也应接住鼠标焦点，避免 blur 在选项点击前卸载菜单。
+            tabIndex={-1}
             aria-label={label}
             className={`custom-select-menu${menuClassName ? ` ${menuClassName}` : ""}`}
             data-descriptions={

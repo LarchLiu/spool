@@ -10,6 +10,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -24,14 +27,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Keeps the app running while this phone is shared with servers' adb, with
- * an independent notification and controls for each share. An agent that
- * installs and starts another app puts Spool in the background, and the system's pairing
- * dialog only stays open while its settings page is on screen, so the pairing
- * code is taken from the notification. The share itself belongs to the
- * activity; this service holds no connection.
- */
+/** 前台服务持有各服务器的独立 ADB 运行时和通知；界面重建只更换订阅，不关闭隧道。 */
 public final class AdbShareService extends Service {
     interface Controls {
         void stop();
@@ -44,9 +40,124 @@ public final class AdbShareService extends Service {
     private static int nextID = 41;
     private static final long NOTIFICATION_CHECK_MS = 5000;
 
-    // Accessed only on the main thread, by the Activity and this service.
+    // 仅在应用主线程访问；生产 Controls 来自独立运行时，不包含 Activity 或 View。
     private static final Map<Controls, Session> sessions = new LinkedHashMap<>();
+    private static final Map<String, AdbShareRuntime> runtimes = new LinkedHashMap<>();
+    private static final ArrayList<java.lang.ref.WeakReference<Subscription>> subscriptions = new ArrayList<>();
+    private static AdbDiscovery.Resolver resolver;
     private static AdbShareService running;
+    private ConnectivityManager connectivity;
+    private Network network;
+    private LinkProperties properties;
+    private boolean networkRegistered;
+    private final ConnectivityManager.NetworkCallback networkChanges = new ConnectivityManager.NetworkCallback() {
+        @Override public void onAvailable(Network available) {
+            if (available.equals(network)) return;
+            network = available;
+            properties = connectivity.getLinkProperties(available);
+            publishNetworkChange();
+        }
+        @Override public void onLost(Network lost) {
+            if (!lost.equals(network)) return;
+            network = null; properties = null;
+            publishNetworkChange();
+        }
+        @Override public void onLinkPropertiesChanged(Network changed, LinkProperties value) {
+            if (!changed.equals(network) || value.equals(properties)) return;
+            properties = value;
+            publishNetworkChange();
+        }
+    };
+
+    interface RuntimeFactory {
+        AdbShareRuntime create(Context app, AdbShareRuntime.Login login, AdbShareRuntime.Lease lease,
+                               AdbDiscovery.Resolver resolver, AdbShareRuntime.Routes routes);
+    }
+    static final RuntimeFactory DEFAULT_FACTORY = (app, login, lease, resolver, routes) -> new AdbShareRuntime(app, login, lease,
+            resolver, java.util.concurrent.Executors.newSingleThreadExecutor(), java.util.concurrent.Executors.newSingleThreadExecutor(), routes);
+    static RuntimeFactory runtimeFactory = DEFAULT_FACTORY;
+
+    static AdbShareRuntime find(String serverID) { return runtimes.get(serverID); }
+
+    /** 只在主线程查询；共享设备的界面客户端不能再次分发服务已接管的网络变化。 */
+    static boolean ownsTransport(ServerConnections<spoolnet.Client> connections, spoolnet.Client client) {
+        if (client == null) return false;
+        for (AdbShareRuntime runtime : runtimes.values())
+            if (runtime.share.active() && runtime.ownsTransport(connections, client)) return true;
+        return false;
+    }
+
+    /** 复用同一次登录的在途会话，重复进入页面或配置重建不能重新建立隧道。 */
+    static AdbShareRuntime begin(Context context, AdbShareRuntime.Login login, AdbShareRuntime.Lease lease, int port) {
+        return begin(context, login, lease, port, null, false);
+    }
+
+    static AdbShareRuntime begin(Context context, AdbShareRuntime.Login login, AdbShareRuntime.Lease lease, int port,
+                                 AdbShareRuntime.Routes routes, boolean notificationUnavailable) {
+        AdbShareRuntime current = runtimes.get(login.serverID);
+        if (current != null && current.share.active() && current.login.same(login)) {
+            lease.close();
+            if (routes != null) routes.close();
+            if (notificationUnavailable) current.notificationUnavailable();
+            return current;
+        }
+        if (current != null) current.stop();
+        if (resolver == null) resolver = new AdbDiscovery.Resolver(context.getApplicationContext());
+        AdbShareRuntime runtime = runtimeFactory.create(context.getApplicationContext(), login, lease, resolver, routes);
+        runtimes.put(login.serverID, runtime);
+        if (notificationUnavailable) runtime.notificationUnavailable();
+        else runtime.start(port);
+        return runtime;
+    }
+
+    /** 删除、禁用、退出或明确撤权走此路径；不依赖当前可见的服务器。 */
+    static void revoke(String serverID) { revoke(serverID, ""); }
+
+    static void revoke(String serverID, String account) {
+        AdbShareRuntime runtime = runtimes.get(serverID);
+        if (runtime == null || !account.isEmpty() && !account.equals(runtime.login.account)) return;
+        runtimes.remove(serverID);
+        runtime.stop();
+        changed(serverID);
+    }
+
+    static void stopAll() {
+        for (String serverID : new ArrayList<>(runtimes.keySet())) revoke(serverID);
+    }
+
+    static final class Subscription implements AutoCloseable {
+        private java.util.function.Consumer<String> listener;
+        private Subscription(java.util.function.Consumer<String> listener) { this.listener = listener; }
+        @Override public void close() {
+            subscriptions.removeIf(reference -> reference.get() == null || reference.get() == this);
+            listener = null;
+        }
+    }
+
+    static Subscription subscribe(java.util.function.Consumer<String> listener) {
+        Subscription subscription = new Subscription(listener);
+        // 订阅由界面持有；服务不通过回调强引用 Activity 或 View。
+        subscriptions.add(new java.lang.ref.WeakReference<>(subscription));
+        return subscription;
+    }
+
+    static void changed(String serverID) {
+        subscriptions.removeIf(reference -> reference.get() == null);
+        for (java.lang.ref.WeakReference<Subscription> reference : new ArrayList<>(subscriptions)) {
+            Subscription subscription = reference.get();
+            if (subscription == null) continue;
+            java.util.function.Consumer<String> listener = subscription.listener;
+            if (listener != null) {
+                // 界面的渲染异常不能中断后台共享或阻止其他界面收到状态。
+                try { listener.accept(serverID); } catch (RuntimeException ignored) {}
+            }
+        }
+    }
+
+    private void publishNetworkChange() {
+        ArrayList<AdbShareRuntime.Lease> notified = new ArrayList<>();
+        for (AdbShareRuntime runtime : new ArrayList<>(runtimes.values())) runtime.networkChanged(notified);
+    }
     private Session foreground;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable notificationCheck = this::checkNotification;
@@ -67,6 +178,7 @@ public final class AdbShareService extends Service {
         final android.net.Uri identity = android.net.Uri.fromParts(CHANNEL, java.util.UUID.randomUUID().toString(), null);
         Notification notice;
         AdbShare share;
+        AdbShareService service;
         Session(Controls owner) { this.owner = owner; }
         Intent command(Context context, String action) {
             return new Intent(context, AdbShareService.class).setAction(action).setData(identity);
@@ -114,6 +226,7 @@ public final class AdbShareService extends Service {
                 return true;
             }
             createChannel(app, locale);
+            session.service = running;
             sessions.put(owner, session);
             if (running != null) {
                 manager.notify(session.id, session.notice);
@@ -203,7 +316,18 @@ public final class AdbShareService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        // 尚未收到启动命令的会话也归本实例；之后的新启动不能被旧实例销毁。
+        for (Session session : sessions.values()) if (session.service == null) session.service = this;
         clearOrphanedNotifications(this);
+        connectivity = getApplicationContext().getSystemService(ConnectivityManager.class);
+        if (connectivity != null) {
+            network = connectivity.getActiveNetwork();
+            properties = network == null ? null : connectivity.getLinkProperties(network);
+            try {
+                connectivity.registerDefaultNetworkCallback(networkChanges, main);
+                networkRegistered = true;
+            } catch (RuntimeException error) { endAll(false); }
+        }
         if (Build.VERSION.SDK_INT >= 28) {
             IntentFilter filter = new IntentFilter(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED);
             filter.addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED);
@@ -243,6 +367,7 @@ public final class AdbShareService extends Service {
         }
         String action = intent.getAction();
         if (START.equals(action)) {
+            session.service = this;
             running = this;
             if (!canNotify(this)) {
                 endAll(true);
@@ -272,9 +397,13 @@ public final class AdbShareService extends Service {
     }
 
     private void endAll(boolean notificationUnavailable) {
-        ArrayList<Session> ended = new ArrayList<>(sessions.values());
-        sessions.clear();
-        running = null;
+        ArrayList<Session> ended = new ArrayList<>();
+        for (Session session : new ArrayList<>(sessions.values())) {
+            if (session.service != this) continue;
+            ended.add(session);
+            sessions.remove(session.owner);
+        }
+        if (running == this) running = null;
         foreground = null;
         main.removeCallbacks(notificationCheck);
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
@@ -288,9 +417,20 @@ public final class AdbShareService extends Service {
 
     @Override public void onDestroy() {
         if (Build.VERSION.SDK_INT >= 28) unregisterReceiver(notificationChanges);
+        if (networkRegistered) connectivity.unregisterNetworkCallback(networkChanges);
+        networkRegistered = false;
         main.removeCallbacks(notificationCheck);
-        if (running == this) endAll(false);
+        // 启动命令尚未送达时销毁服务也必须终止已登记的传输。
+        endAll(false);
+        if (runtimes.values().stream().noneMatch(runtime -> runtime.share.active())) resolver = null;
         super.onDestroy();
+    }
+
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        // 划掉任务属于明确退出，不依赖某个 Activity 是否先收到销毁回调。
+        stopAll();
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }

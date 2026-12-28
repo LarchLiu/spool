@@ -73,7 +73,6 @@ public final class MainActivity extends Activity {
     private NativeAppUpdate appUpdates;
     private NativeUpdateView updateView;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private AdbDiscovery.Resolver adbResolver;
     private final ExecutorService io = Executors.newFixedThreadPool(3);
     private static final long PUSH_RETRY_MILLIS = 60_000, PUSH_REVALIDATE_MILLIS = 15 * 60_000;
     private final ExecutorService pushWorker = NativePush.requests;
@@ -370,6 +369,10 @@ public final class MainActivity extends Activity {
     private String serverSettingsTab = "connection";
     private NativeUi delegationSettingsUi;
     private NativeDesktopDialog desktopDialog;
+    private record RetainedDesktop(NativeDesktopSession session, String server, String account, String auth,
+                                   String direct, String tailscale, String relay,
+                                   boolean fullscreen, boolean toolbarCollapsed) {}
+    private RetainedDesktop retainedDesktop, desktopIdentity;
     private boolean desktopAvailable;
     private NativeConnectionSettings connectionSettings;
     private NativeServerSettings serverSettings;
@@ -386,7 +389,8 @@ public final class MainActivity extends Activity {
     private NativeDialog adbDialog;
     /** The selected server's share; other servers keep their own controller and notification. */
     private AdbShare adbShare;
-    private final Map<String, AdbSession> adbSessions = new HashMap<>();
+    private final AdbShare adbIdle = new AdbShare(null, () -> {});
+    private AdbShareService.Subscription adbSubscription;
     /** "" when the selected server accepts a share, its reason when not, null while unknown. */
     private String adbAvailability;
     private boolean adbAvailabilityBusy;
@@ -689,7 +693,12 @@ public final class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getLastNonConfigurationInstance() instanceof RetainedDesktop desktop) retainedDesktop = desktop;
         AdbShareService.clearOrphanedNotifications(this);
+        adbSubscription = AdbShareService.subscribe(serverID -> {
+            if (destroyed || serverProfiles == null || !serverID.equals(serverProfiles.selected)) return;
+            adbShare(); bindAdbSettings();
+        });
         java.io.File[] staleVoiceFiles = NativeVoiceRecorder.staleTempFiles(new java.io.File(getCacheDir(), "voice"));
         if (staleVoiceFiles.length > 0) io.execute(() -> NativeVoiceRecorder.deleteTempFiles(staleVoiceFiles));
         useMarkwonHistory = true;
@@ -735,6 +744,7 @@ public final class MainActivity extends Activity {
                     .findFirst().orElseGet(() -> serverProfiles.entries.stream().filter(server -> !server.trusted()).map(server -> server.id).findFirst().orElse(""));
         }
         connectionPlan = serverProfiles.active() == null ? new ConnectionPlan("", "", ConnectionMode.DIRECT) : serverProfiles.active().plan;
+        selectAdbSession();
         connectionDraft = connectionPlan;
         origin = "";
         if (!connectionPlan.ordered(null).isEmpty()) {
@@ -747,7 +757,12 @@ public final class MainActivity extends Activity {
         relayDiscovery = new RelayDiscovery(this, this::relayDiscovered);
         networkCallback =
                 new ConnectivityManager.NetworkCallback() {
+                    private Network current = connectivity.getActiveNetwork();
+                    private LinkProperties properties = current == null ? null : connectivity.getLinkProperties(current);
                     public void onAvailable(Network network) {
+                        // 新 Activity 注册时的初始快照不是网络变化，不能关闭共享设备上的原隧道。
+                        if (network == null || network.equals(current)) return;
+                        current = network; properties = connectivity.getLinkProperties(network);
                         if (relayDiscovery != null) relayDiscovery.networkChanged();
                         publishInterfaces();
                         checkConnectionsNow();
@@ -755,11 +770,15 @@ public final class MainActivity extends Activity {
                     }
 
                     public void onLost(Network network) {
+                        if (network == null || !network.equals(current)) return;
+                        current = null; properties = null;
                         publishInterfaces();
                         checkConnectionsNow();
                     }
 
                     public void onLinkPropertiesChanged(Network network, LinkProperties p) {
+                        if (network == null || !network.equals(current) || java.util.Objects.equals(properties, p)) return;
+                        properties = p;
                         publishInterfaces();
                         checkConnectionsNow();
                     }
@@ -1065,36 +1084,15 @@ public final class MainActivity extends Activity {
     }
 
     private Object decodeResponse(String raw) throws Exception {
-        JSONObject envelope = new JSONObject(raw);
-        int code = envelope.optInt("status");
-        Object value;
-        try {
-            value = new JSONTokener(envelope.optString("body")).nextValue();
-        } catch (Exception e) {
-            throw new ApiFailure(code, tr("The server returned an invalid response", "服务器返回了无效响应"));
-        }
-        if (code < 200 || code >= 300) {
-            JSONObject error = value instanceof JSONObject ? (JSONObject) value : new JSONObject();
-            throw new ApiFailure(code, error.optString("error", "HTTP " + code), error.optString("code"), error);
-        }
-        return value;
+        return NativeClientRequest.decode(raw, locale());
     }
 
     private Object request(Client captured, String path, JSONObject body, String auth, String loc)
             throws Exception {
-        if (captured == null)
-            throw new IOException(tr("Configure a server in Settings first.", "请先在设置中配置服务器。"));
-        final String raw;
         try {
-            raw = captured.request(
-                        body == null ? "GET" : "POST",
-                        "/api" + path,
-                        body == null ? "" : body.toString(),
-                        auth,
-                        loc);
-            return decodeResponse(raw);
+            return NativeClientRequest.request(captured, path, body, auth, loc);
         } catch (Exception error) {
-            if (!(error instanceof ApiFailure) || ((ApiFailure) error).status < 400 || ((ApiFailure) error).status >= 500)
+            if (captured != null && (!(error instanceof ApiFailure) || ((ApiFailure) error).status < 400 || ((ApiFailure) error).status >= 500))
                 main.post(() -> connectionFailed(captured));
             throw error;
         }
@@ -1756,14 +1754,22 @@ public final class MainActivity extends Activity {
     private void publishInterfaces() {
         if (destroyed) return;
         final ConnectionMode mode = connectionMode;
+        final Client captured = client;
+        final boolean notifyClient = captured != null && !AdbShareService.ownsTransport(serverConnections, captured);
         final List<ConnectionRouter<Client>> routers = new ArrayList<>();
-        for (ServerRuntime runtime : serverRuntimes.values()) if (runtime.router != null) routers.add(runtime.router);
+        for (Map.Entry<String, ServerRuntime> entry : serverRuntimes.entrySet()) {
+            ServerRuntime runtime = entry.getValue();
+            if (runtime.router == null) continue;
+            if (runtime.candidate == null ? sharingAdb(entry.getKey())
+                    : AdbShareService.ownsTransport(serverConnections, runtime.candidate.client)) continue;
+            routers.add(runtime.router);
+        }
         connectionWorker.execute(
                 () -> {
                     try {
                         if (mode == ConnectionMode.TAILSCALE || !routers.isEmpty()) Spoolnet.updateInterfaces(NetworkSnapshot.read(connectivity));
-                        Client captured = client;
-                        if (captured != null) captured.networkChanged();
+                        // ADB 的设备运输由服务自己的回调处理，避免界面客户端重复关闭同一设备的连接。
+                        if (notifyClient) captured.networkChanged();
                         for (ConnectionRouter<Client> router : routers) router.networkChanged();
                     } catch (Exception ignored) {
                         /* A later network callback retries. */
@@ -1798,29 +1804,11 @@ public final class MainActivity extends Activity {
                 connectionLanes.computeIfAbsent(owner.connectionID(), key -> ConnectionRouter.serialWorker(connectionWorker)),
                 task -> main.post(task), new ConnectionRouter.Backend<Client>() {
             public Client open(ConnectionPlan.Endpoint endpoint) throws Exception {
-                String directory = owner.directory(getNoBackupFilesDir(), endpoint.mode);
-                return serverConnections.open(directory + "\0" + endpoint.origin, new ServerConnections.Factory<Client>() {
-                    public Client device() throws Exception {
-                        Client candidate;
-                        if (endpoint.mode == ConnectionMode.DIRECT) candidate = Spoolnet.newDirectClient(directory, endpoint.origin);
-                        else if (endpoint.mode == ConnectionMode.RELAY) {
-                            candidate = owner.federationRelay ? Spoolnet.newFederationRelayClient(directory, endpoint.origin)
-                                    : Spoolnet.newRelayClient(directory, endpoint.origin);
-                            if (relayDiscovery != null) {
-                                String local = relayDiscovery.addresses(new RelayPairing(endpoint.origin).id);
-                                if (!local.isEmpty()) candidate.setLANAddresses(local);
-                            }
-                        } else {
-                            Spoolnet.updateInterfaces(NetworkSnapshot.read(connectivity));
-                            candidate = Spoolnet.newClientForDevice(directory, endpoint.origin, Build.MODEL);
-                        }
-                        return candidate;
-                    }
-                    public Client session(Client device) throws Exception {
-                        return device.newSessionClient(owner.sessionDirectory(getNoBackupFilesDir()), owner.plan.direct, owner.plan.tailscale, owner.plan.relay);
-                    }
-                    public void close(Client candidate) { try { candidate.close(); } catch (Exception ignored) {} }
-                });
+                String local = endpoint.mode == ConnectionMode.RELAY && relayDiscovery != null
+                        ? relayDiscovery.addresses(new RelayPairing(endpoint.origin).id) : "";
+                NativeServerConnectionFactory factory = new NativeServerConnectionFactory(
+                        getApplicationContext(), owner, endpoint, local);
+                return serverConnections.open(factory.key(), factory);
             }
             public ConnectionRecovery.Snapshot health(Client candidate) throws Exception {
                 JSONObject value = new JSONObject(candidate.health());
@@ -1998,6 +1986,7 @@ public final class MainActivity extends Activity {
     }
 
     private void adoptConnection(ConnectionRouter.Candidate<Client> candidate, boolean freshSessionCheck) {
+        if (freshSessionCheck) offerAdbRoute(serverProfiles.active(), candidate.client, candidate.session);
         connectionWanted = true;
         ServerRuntime selectedRuntime = serverRuntimes.get(serverProfiles.selected);
         boolean trustedSigningIn = selectedRuntime != null && selectedRuntime.federationSignIn != null;
@@ -2025,7 +2014,10 @@ public final class MainActivity extends Activity {
         }
         final boolean interruptedVoice = voiceSend != null;
         interruptVoiceSend();
-        saveServerWorkspace(false); closeDesktop(); stopStreams();
+        saveServerWorkspace(false);
+        // 新 Activity 首次恢复主界面的路由，不是已保留远程会话的网络切换。
+        if (client != null || desktopIdentity == null && retainedDesktop == null) closeDesktop();
+        stopStreams();
         final boolean retained = user != null;
         for (Delivery delivery : localDeliveries) if (delivery.status.equals("sending")) delivery.status = "failed";
         ++generation; ++authEpoch; sessionCheckBusy = false;
@@ -2071,6 +2063,7 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) {}
         }
         setASRCapability(asr);
+        if (delegationProfile != null) validateDesktopLogin(delegationProfile);
         if (delegationProfile != null) updateDelegationSession(delegationProfile, freshSessionCheck);
         else { delegationPreferences.reset(); bindDelegationSettings(); }
         final int token = generation;
@@ -2427,7 +2420,7 @@ public final class MainActivity extends Activity {
                 () -> {
                     if (captured != null && !routed)
                         try {
-                            captured.close();
+                            NativeClientLease.releaseOwner(serverConnections, captured);
                         } catch (Exception ignored) {
                         }
                 });
@@ -2837,8 +2830,8 @@ public final class MainActivity extends Activity {
 
     private void rememberAccount(ServerProfiles.Server server, JSONObject user) {
         if (server == null || user == null || user.optString("id").isEmpty()) return;
-        AdbSession sharing = adbSessions.get(server.id);
-        if (sharing != null && !sharing.account.isEmpty() && !sharing.account.equals(user.optString("id"))) sharing.share.stop();
+        AdbShareRuntime sharing = AdbShareService.find(server.id);
+        if (sharing != null && !sharing.login.account.equals(user.optString("id"))) AdbShareService.revoke(server.id);
         JSONObject account = ServerProfiles.displayAccount(user);
         // 资料列表中的简版用户没有登录来源；不要因此清除当前账号的互信标记。
         if (account.optString("id").equals(server.account.optString("id"))
@@ -2865,6 +2858,9 @@ public final class MainActivity extends Activity {
     }
 
     private void recordActiveSession(Client captured, JSONObject value, boolean freshSessionCheck) {
+        if (freshSessionCheck && user != null) offerAdbRoute(serverProfiles.active(), captured,
+                new ConnectionRouter.Session(user.optString("id"), value.toString()));
+        validateDesktopLogin(value);
         setASRCapability(value.optJSONObject("asr"));
         updateDelegationSession(value, freshSessionCheck);
         ServerRuntime runtime = serverRuntimes.get(serverProfiles.selected);
@@ -2892,6 +2888,8 @@ public final class MainActivity extends Activity {
 
     private void forgetAccount() {
         workspaceUserID = ""; workspaceCached = false;
+        // 先撤销可见登录，避免关闭流的同步回调把刚删除的账号重新记回侧栏。
+        user = null; csrf = "";
         forgetAccount(serverProfiles.active());
     }
 
@@ -2899,8 +2897,7 @@ public final class MainActivity extends Activity {
         if (server == null) return;
         unsubscribePush(server);
         meetingCapture.revoke(server.id, "");
-        AdbSession sharing = adbSessions.get(server.id);
-        if (sharing != null) sharing.share.stop();
+        AdbShareService.revoke(server.id);
         discardServerWorkspace(server.id);
         ServerRuntime runtime = serverRuntimes.get(server.id);
         stopServerFeed(runtime);
@@ -3332,8 +3329,7 @@ public final class MainActivity extends Activity {
             if (!enabled) unsubscribePush(server);
             server.enabled = enabled; saveServers();
             if (!enabled) {
-                AdbSession sharing = adbSessions.get(id);
-                if (sharing != null) sharing.share.stop();
+                AdbShareService.revoke(id);
             }
             if (id.equals(serverProfiles.selected)) {
                 if (enabled) selectConnections(null, true); else disconnect();
@@ -3630,6 +3626,7 @@ public final class MainActivity extends Activity {
                 boolean currentSession = runtime.sessionEpoch == sessionEpoch;
                 boolean freshSessionCheck = currentSession && sample.sessionChecked;
                 ConnectionRouter.Candidate<Client> candidate = runtime.recordSample(sample, currentSession);
+                if (freshSessionCheck) offerAdbRoute(server, candidate.client, candidate.session);
                 boolean selected = server.id.equals(serverProfiles.selected);
                 if (!selected && candidate.health.healthy() && (current == null || !current.health.healthy()))
                     revalidatePushOnReconnect(server.id);
@@ -3763,18 +3760,29 @@ public final class MainActivity extends Activity {
 
     private void openDesktop() {
         if (desktopDialog != null || !foreground || destroyed || user == null || client == null) return;
-        final Client captured = client;
-        final String auth = csrf, loc = locale();
-        captureDraft(); closeSettings(); closeDrawer(); closePeople(); closeImagePreview();
-        desktopDialog = new NativeDesktopDialog(ui, new NativeDesktopConnection.Transport() {
+        try {
+            NativeClientLease lease = connectionRouter == null
+                    ? NativeClientLease.acquireStandalone(this, serverConnections, client)
+                    : NativeClientLease.acquire(this, serverConnections, client);
+            NativeDesktopSession session = new NativeDesktopSession(desktopTransport(lease, csrf, locale()), lease);
+            captureDraft(); closeSettings(); closeDrawer(); closePeople(); closeImagePreview();
+            ServerProfiles.Server server = serverProfiles.active();
+            desktopIdentity = new RetainedDesktop(session, server.id, user.optString("id"), csrf,
+                    server.plan.direct, server.plan.tailscale, server.plan.relay, false, false);
+            showDesktop(session, server.displayName(), false, false);
+        } catch (Exception error) { toast(error); }
+    }
+
+    private static NativeDesktopConnection.Transport desktopTransport(NativeClientLease lease, String auth, String locale) {
+        return new NativeDesktopConnection.Transport() {
             public JSONObject request(String path, boolean post) throws Exception {
-                return (JSONObject) MainActivity.this.request(captured, path, post ? object() : null, auth, loc);
+                return (JSONObject) lease.request(path, post ? new JSONObject() : null, auth, locale);
             }
             public NativeDesktopFiles.Transport files(String token) throws Exception {
-                return new NativeDesktopFileTransport(captured, token, auth, loc);
+                return new NativeDesktopFileTransport(lease.client(), token, auth, locale);
             }
             public NativeDesktopConnection.Wire open(String token, NativeDesktopConnection.Listener listener) throws Exception {
-                spoolnet.DesktopStream stream = captured.openDesktop(token, new spoolnet.DesktopListener() {
+                spoolnet.DesktopStream stream = lease.client().openDesktop(token, new spoolnet.DesktopListener() {
                     public void onOpen() { listener.opened(); }
                     public void onMessage(byte[] data, boolean binary) { listener.message(data, binary); }
                     public void onClosed(long status) { listener.ended(); }
@@ -3785,14 +3793,86 @@ public final class MainActivity extends Activity {
                     public void close() { stream.close(); }
                 };
             }
-        }, io, () -> { if (desktopDialog != null && !desktopDialog.isShowing()) desktopDialog = null; }, serverProfiles.active().displayName());
-        desktopDialog.show();
+        };
+    }
+
+    private void showDesktop(NativeDesktopSession session, String name, boolean fullscreen, boolean collapsed) {
+        try {
+            desktopDialog = new NativeDesktopDialog(ui, session,
+                    () -> { if (desktopDialog != null && !desktopDialog.isShowing()) desktopDialog = null; }, name);
+            desktopDialog.show();
+            if (fullscreen) desktopDialog.setFullscreen(true);
+            if (collapsed) desktopDialog.restoreToolbarCollapsed();
+        } catch (RuntimeException error) { session.close(); desktopDialog = null; throw error; }
+    }
+
+    private void retainDesktopForConfiguration() {
+        NativeDesktopDialog current = desktopDialog;
+        if (current == null) return;
+        ServerProfiles.Server server = serverProfiles.active();
+        if (server == null || desktopIdentity == null || !desktopIdentity.server.equals(server.id)) { closeDesktop(); return; }
+        boolean fullscreen = current.fullscreen(), collapsed = current.toolbarCollapsed();
+        NativeDesktopSession session = current.retainForConfiguration();
+        desktopDialog = null;
+        if (session != null) retainedDesktop = new RetainedDesktop(session, server.id, desktopIdentity.account, desktopIdentity.auth,
+                server.plan.direct, server.plan.tailscale, server.plan.relay, fullscreen, collapsed);
+    }
+
+    private void restoreDesktopAfterConfiguration() {
+        RetainedDesktop retained = retainedDesktop;
+        if (retained == null) return;
+        // 互信目标必须先核对来源登录；等待既有恢复流程，不把来源误当成目标。
+        if (retained.server.equals(restoringTrustedServer)) return;
+        retainedDesktop = null;
+        ServerProfiles.Server server = serverProfiles.active();
+        // 这是同进程中已授权会话的交接，不从缓存账号重新建立远程授权。
+        if (retained.session.closed() || server == null || !server.enabled || !retained.server.equals(server.id)
+                || !retained.account.equals(server.account.optString("id"))
+                || !retained.direct.equals(server.plan.direct) || !retained.tailscale.equals(server.plan.tailscale)
+                || !retained.relay.equals(server.plan.relay)
+                || user != null && (!retained.account.equals(user.optString("id")) || !retained.auth.equals(csrf))) {
+            retained.session.close(); return;
+        }
+        desktopIdentity = retained;
+        showDesktop(retained.session, server.displayName(), retained.fullscreen, retained.toolbarCollapsed);
+    }
+
+    /** 来源授权核对成功后，自动恢复目标不应沿普通用户切服路径撤销已保留会话。 */
+    private void restoreTrustedDesktop(ServerProfiles.Server server, ServerProfiles.Server source) {
+        RetainedDesktop pending = retainedDesktop;
+        retainedDesktop = null;
+        try {
+            selectServer(server.id, null, NativeFederation.tabKey(source.id, server.federationTarget));
+            if (pending != null && !destroyed && server.id.equals(serverProfiles.selected)) {
+                retainedDesktop = pending;
+                if (foreground) restoreDesktopAfterConfiguration();
+            } else if (pending != null) pending.session.close();
+        } catch (RuntimeException error) {
+            if (pending != null) pending.session.close();
+            throw error;
+        }
+    }
+
+    private void validateDesktopLogin(JSONObject profile) {
+        RetainedDesktop identity = desktopIdentity;
+        if (identity == null) return;
+        JSONObject account = profile.optJSONObject("user");
+        if (account == null || !identity.account.equals(account.optString("id"))
+                || !identity.auth.equals(profile.optString("csrf"))) closeDesktop();
+    }
+
+    @Override public Object onRetainNonConfigurationInstance() {
+        retainDesktopForConfiguration();
+        return retainedDesktop;
     }
 
     private void closeDesktop() {
         NativeDesktopDialog current = desktopDialog;
         desktopDialog = null;
         if (current != null) current.dismiss();
+        RetainedDesktop retained = retainedDesktop;
+        retainedDesktop = null; desktopIdentity = null;
+        if (retained != null) retained.session.close();
     }
 
     private void updatePreferences(String nextTheme, String nextLanguage) {
@@ -4485,7 +4565,7 @@ public final class MainActivity extends Activity {
             if (saved == null || !saved.enabled) restoringTrustedServer = "";
             else if (federationSource(source) != null) {
                 restoringTrustedServer = "";
-                if (trustedProfileCurrent(saved)) { selectServer(saved.id, null, NativeFederation.tabKey(source.id, saved.federationTarget)); return; }
+                if (trustedProfileCurrent(saved)) { restoreTrustedDesktop(saved, source); return; }
             }
         }
         if (pruneTrustedSessions()) return;
@@ -10189,198 +10269,39 @@ public final class MainActivity extends Activity {
     }
 
     private AdbShare adbShare() {
-        if (adbShare != null) return adbShare;
-        AdbSession session = adbSessions.computeIfAbsent(serverProfiles.selected, key -> new AdbSession(serverProfiles.active()));
-        return adbShare = session.share;
+        AdbShareRuntime runtime = AdbShareService.find(serverProfiles.selected);
+        return adbShare = runtime == null ? adbIdle : runtime.share;
     }
 
     private void selectAdbSession() {
-        AdbSession session = adbSessions.get(serverProfiles.selected);
-        adbShare = session == null ? null : session.share;
+        AdbShareRuntime runtime = AdbShareService.find(serverProfiles.selected);
+        adbShare = runtime == null ? null : runtime.share;
         adbAvailability = null;
         adbPermissionSession = -1;
     }
 
     private void removeAdbSession(ServerProfiles.Server server) {
-        AdbSession session = adbSessions.get(server.id);
-        if (session == null) return;
-        session.share.stop();
-        session.discovery.close();
-        adbSessions.remove(server.id);
-        if (adbShare == session.share) adbShare = null;
+        AdbShareService.revoke(server.id);
+        if (server.id.equals(serverProfiles.selected)) adbShare = null;
     }
 
-    /** Owns its server, login and discovery independently of the visible workspace. */
-    private final class AdbSession implements AdbShareService.Controls {
-        final ServerProfiles.Server server;
-        final AdbDiscovery discovery, qrDiscovery;
-        final AdbShare share;
-        final AdbQrPairing qr;
-        final Map<String, Runnable> qrDismissals = new HashMap<>();
-        String account = "";
-
-        AdbSession(ServerProfiles.Server server) {
-            this.server = server;
-            if (adbResolver == null) adbResolver = new AdbDiscovery.Resolver(MainActivity.this);
-            discovery = new AdbDiscovery(adbResolver);
-            qrDiscovery = new AdbDiscovery(adbResolver);
-            share = new AdbShare(new AdbShare.Host() {
-                public void port(boolean pairing, java.util.function.IntConsumer found) {
-                    discovery.find(pairing ? AdbDiscovery.PAIRING : AdbDiscovery.CONNECT, found);
-                }
-                public void cancelDiscovery() { discovery.close(); }
-                private AdbShare.Link open(String code, String invitation, int port, AdbShare.Events events) throws Exception {
-                    ConnectionRouter.Session login = login();
-                    Client captured = transport();
-                    if (captured == null || login == null) throw new IOException("Not connected");
-                    String auth = new JSONObject(login.json).getString("csrf");
-                    spoolnet.EventListener listener = (kind, data) -> {
-                        String value = "", text = "";
-                        try {
-                            JSONObject fields = new JSONObject(data);
-                            value = fields.optString(kind.equals("ready") ? "serial" : kind.equals("state") ? "state" : "code");
-                            text = fields.optString("message");
-                        } catch (Exception ignored) {}
-                        final String first = value, second = text;
-                        main.post(() -> {
-                            if (invitation != null) {
-                                if (kind.equals("paired")) qrDismissals.remove(invitation);
-                                else if (kind.equals("closed")) dismissQr(invitation);
-                            }
-                            if (!destroyed) events.event(kind, first, second);
-                        });
-                    };
-                    spoolnet.ADBStream stream = invitation != null ? captured.pairADBInvitation(auth, invitation, port, listener)
-                            : code != null ? captured.pairADB(auth, code, port, listener)
-                            : captured.shareADB(auth, adbDeviceKey(), port, listener);
-                    return () -> {
-                        if (invitation != null) dismissQr(invitation);
-                        try { streamCloser.execute(stream::close); }
-                        catch (java.util.concurrent.RejectedExecutionException ignored) { stream.close(); }
-                    };
-                }
-                public AdbShare.Link share(int port, AdbShare.Events events) throws Exception { return open(null, null, port, events); }
-                public AdbShare.Link pair(String code, int port, AdbShare.Events events) throws Exception { return open(code, null, port, events); }
-                public AdbShare.Link pairInvitation(String id, int port, AdbShare.Events events) throws Exception { return open(null, id, port, events); }
-                public void availability(java.util.function.Consumer<String> result) {
-                    ConnectionRouter.Session login = login();
-                    Client captured = transport();
-                    if (captured == null || login == null) {
-                        if (available()) probeServer(server, true);
-                        result.accept(null); return;
-                    }
-                    try {
-                        String auth = new JSONObject(login.json).getString("csrf");
-                        readAdbAvailability(captured, auth, () -> currentLogin(captured, auth), result);
-                    } catch (Exception error) { result.accept(null); }
-                }
-                public void later(Runnable task, long millis) { main.postDelayed(task, millis); }
-                public void cancel(Runnable task) { main.removeCallbacks(task); }
-                public long now() { return android.os.SystemClock.elapsedRealtime(); }
-                public double random() { return Math.random(); }
-            }, this::changed);
-            qr = new AdbQrPairing(new AdbQrPairing.Host() {
-                public Runnable create(java.util.function.Consumer<AdbQrPairing.Ticket> result) {
-                    Client captured = transport();
-                    ConnectionRouter.Session login = login();
-                    if (captured == null || login == null) { result.accept(null); return () -> {}; }
-                    java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
-                    try {
-                        String auth = new JSONObject(login.json).getString("csrf"), loc = locale();
-                        JSONObject body = object("device", adbDeviceKey(), "name", android.os.Build.MODEL, "sequence", nextAdbPairingSequence());
-                        io.execute(() -> {
-                            if (cancelled.get()) return;
-                            AdbQrPairing.Ticket created = null;
-                            try {
-                                JSONObject value = (JSONObject) request(captured, "/adb/pairings", body, auth, loc);
-                                created = new AdbQrPairing.Ticket(value.getString("id"), value.getString("service"), value.getLong("remaining_ms"));
-                            } catch (Exception ignored) {}
-                            final AdbQrPairing.Ticket ticket = created;
-                            main.post(() -> {
-                                // 优先用当前仍属于同一次登录的路由撤销；否则使用发起时的路由。
-                                if (ticket != null) qrDismissals.put(ticket.id, () -> {
-                                    Client route = transport();
-                                    Client target = currentLogin(route, auth) && route != null ? route : captured;
-                                    try { io.execute(() -> {
-                                        try { request(target, "/adb/pairings/" + ticket.id, object(), auth, loc); }
-                                        catch (Exception ignored) {}
-                                    }); } catch (java.util.concurrent.RejectedExecutionException ignored) {}
-                                });
-                                result.accept(ticket);
-                            });
-                        });
-                    } catch (Exception error) { result.accept(null); }
-                    return () -> cancelled.set(true);
-                }
-                public void dismiss(AdbQrPairing.Ticket ticket) { dismissQr(ticket.id); }
-                public void discover(String service, long timeout, java.util.function.IntConsumer found) {
-                    qrDiscovery.find(AdbDiscovery.PAIRING, service, timeout, found);
-                }
-                public void cancelDiscovery() { qrDiscovery.close(); }
-                public void later(Runnable task, long millis) { main.postDelayed(task, millis); }
-                public void cancel(Runnable task) { main.removeCallbacks(task); }
-                public long now() { return android.os.SystemClock.elapsedRealtime(); }
-                public void pair(AdbQrPairing.Ticket ticket, int port) {
-                    if (!share.pairInvitation(ticket.id, port)) dismissQr(ticket.id);
-                }
-                public void waiting(boolean value) { share.qrPending(value); }
-            });
-        }
-
-        private void dismissQr(String id) {
-            Runnable dismiss = qrDismissals.remove(id);
-            if (dismiss != null) dismiss.run();
-        }
-
-        private boolean available() {
-            return !destroyed && server.enabled && serverProfiles.entries.contains(server);
-        }
-
-        private Client transport() {
-            if (!available()) return null;
-            if (server.id.equals(serverProfiles.selected)) return client;
-            ServerRuntime runtime = serverRuntimes.get(server.id);
-            return runtime == null || runtime.candidate == null ? null : runtime.candidate.client;
-        }
-
-        private ConnectionRouter.Session login() {
-            if (!available()) return null;
-            if (server.id.equals(serverProfiles.selected)) {
-                if (user == null || routeLoginRequired || csrf.isEmpty() || !account.equals(user.optString("id"))) return null;
-                return new ConnectionRouter.Session(account, object("csrf", csrf).toString());
+    /** 只提供同次登录的新租约；健康隧道不因界面或路由选择变化而切换。 */
+    private void offerAdbRoute(ServerProfiles.Server server, Client captured, ConnectionRouter.Session session) {
+        if (server == null) return;
+        AdbShareRuntime runtime = AdbShareService.find(server.id);
+        if (runtime == null || !runtime.share.active() || session == null || captured == null) return;
+        try {
+            String auth = new JSONObject(session.json).optString("csrf");
+            if (!runtime.login.account.equals(session.userID)) {
+                AdbShareService.revoke(server.id); return;
             }
-            ServerRuntime runtime = serverRuntimes.get(server.id);
-            ConnectionRouter.Session login = runtime == null || runtime.candidate == null ? null : runtime.candidate.session;
-            return login != null && account.equals(login.userID) ? login : null;
-        }
-
-        private boolean currentLogin(Client captured, String auth) {
-            ConnectionRouter.Session login = login();
-            if (transport() != captured || login == null) return false;
-            try { return auth.equals(new JSONObject(login.json).optString("csrf")); }
-            catch (Exception error) { return false; }
-        }
-
-        public void stop() { share.stop(); }
-        public void pair(String code) { share.pair(code, 0); }
-        public void foregroundUnavailable() { share.foregroundUnavailable(); }
-        public void notificationUnavailable() { share.notificationUnavailable(); }
-
-        private void changed() {
-            if (qr != null && !share.canPair()) qr.stop();
-            if (share.active()) {
-                if (!AdbShareService.canNotify(MainActivity.this)) share.notificationUnavailable();
-                else if (!AdbShareService.show(MainActivity.this, this, share, server.displayName(), locale())) share.foregroundUnavailable();
-            } else AdbShareService.end(MainActivity.this, this);
-            if (server.id.equals(serverProfiles.selected)) bindAdbSettings();
-        }
-    }
-
-    private long nextAdbPairingSequence() {
-        android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
-        long sequence = prefs.getLong("adbPairingSequence", 0) + 1;
-        prefs.edit().putLong("adbPairingSequence", sequence).apply();
-        return sequence;
+            if (!runtime.login.csrf.equals(auth)) {
+                // 其他 origin 的独立登录只是不适合恢复，不能撤销原客户端仍有效的分享。
+                if (runtime.uses(captured)) AdbShareService.revoke(server.id);
+                return;
+            }
+            if (!runtime.uses(captured)) runtime.offer(NativeClientLease.acquire(this, serverConnections, captured));
+        } catch (Exception ignored) {}
     }
 
     private String adbDeviceKey() {
@@ -10424,7 +10345,10 @@ public final class MainActivity extends Activity {
         adbDialog = new NativeDialog(ui, ui.t("ADB bridge"), ui.t("Close"));
         adbDialog.actions.addView(adbDialog.presentation.quiet(adbDialog.ui.t("Close"), this::closeAdbDialog));
         adbSettings = new NativeAdbSettings(adbDialog.ui, this::startAdbShare, this::stopAdbShare,
-                (code, port) -> { if (adbShare != null) adbShare.pair(code, port); });
+                (code, port) -> {
+                    AdbShareRuntime runtime = AdbShareService.find(serverProfiles.selected);
+                    if (runtime != null) runtime.pair(code, port);
+                });
         adbDialog.body.addView(adbSettings);
         adbDialog.setOnDismissListener(dialog -> {
             adbDialog = null; adbSettings = null;
@@ -10484,7 +10408,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (AdbShareService.canNotify(this)) beginAdbShare(port);
-        else adbShare().notificationUnavailable();
+        else beginAdbShare(port, true);
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
@@ -10528,25 +10452,35 @@ public final class MainActivity extends Activity {
         if (session != authEpoch || !canStartAdbShare()) return;
         if (grantResults.length != 0 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
                 && AdbShareService.canNotify(this)) beginAdbShare(port);
-        else adbShare().notificationUnavailable();
+        else beginAdbShare(port, true);
     }
 
     private void stopAdbShare() {
         adbPermissionSession = -1;
-        if (adbShare != null) adbShare.stop();
+        AdbShareRuntime runtime = AdbShareService.find(serverProfiles.selected);
+        if (runtime != null) runtime.stop();
     }
 
     private boolean sharingAdb(String serverID) {
-        AdbSession session = adbSessions.get(serverID);
-        return session != null && session.share.active();
+        AdbShareRuntime runtime = AdbShareService.find(serverID);
+        return runtime != null && runtime.share.active();
     }
 
-    private void beginAdbShare(int port) {
-        AdbShare share = adbShare();
-        AdbSession session = adbSessions.get(serverProfiles.selected);
-        session.account = user.optString("id");
-        share.start(port);
-        if (share.canPair()) session.qr.start();
+    private void beginAdbShare(int port) { beginAdbShare(port, false); }
+
+    private void beginAdbShare(int port, boolean notificationUnavailable) {
+        try {
+            ServerProfiles.Server server = serverProfiles.active();
+            NativeClientLease lease = connectionRouter == null
+                    ? NativeClientLease.acquireStandalone(this, serverConnections, client)
+                    : NativeClientLease.acquire(this, serverConnections, client);
+            AdbShareRuntime.Login login = new AdbShareRuntime.Login(server.id, user.optString("id"), csrf,
+                    server.displayName(), locale(), adbDeviceKey());
+            AdbShareRuntime.Routes routes = new AdbShareRuntime.Routes(this, serverConnections, server, connectionMode, locale());
+            AdbShareRuntime runtime = AdbShareService.begin(this, login, lease, port, routes, notificationUnavailable);
+            adbShare = runtime.share;
+            bindAdbSettings();
+        } catch (Exception error) { toast(error); }
     }
 
     private void back() {
@@ -10611,6 +10545,7 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         foreground = true;
+        restoreDesktopAfterConfiguration();
         if (ui != null && (historyContent != null || markwonHistory != null)) renderChat();
         NativePush.listener = pushListener;
         syncPushSubscriptions();
@@ -10705,7 +10640,8 @@ public final class MainActivity extends Activity {
         main.removeCallbacks(serverRefresh);
         // The explicit SAF round trip pauses capture and retains this view's token.
         // Other background transitions still close the desktop immediately.
-        if (desktopDialog == null || !desktopDialog.documents.waiting()) closeDesktop();
+        if (isChangingConfigurations()) retainDesktopForConfiguration();
+        else if (desktopDialog == null || !desktopDialog.documents.waiting()) closeDesktop();
         if (projectUpload != null && !projectUpload.waiting()) projectUpload.cancel();
         if (fileBrowser != null) fileBrowser.deactivate();
         if (historyScroll != null) historyScroll.suspend();
@@ -10749,12 +10685,13 @@ public final class MainActivity extends Activity {
         clearSidebarPreparation();
         if (devicePairingDialog != null) devicePairingDialog.dismiss();
         if (appUpdates != null) appUpdates.close();
-        closeDesktop();
+        if (isChangingConfigurations()) retainDesktopForConfiguration();
+        else closeDesktop();
         setDesktopAvailable(false);
-        for (AdbSession session : new ArrayList<>(adbSessions.values())) session.share.stop();
+        if (adbSubscription != null) { adbSubscription.close(); adbSubscription = null; }
+        // 配置重建和系统回收只解绑界面；用户明确退出才停止全部共享。
+        if (!isChangingConfigurations() && isFinishing()) AdbShareService.stopAll();
         closeAdbDialog();
-        for (AdbSession session : adbSessions.values()) session.discovery.close();
-        adbSessions.clear();
         if (fileBrowser != null) fileBrowser.deactivate();
         closeProjectUpload();
         fileBrowser = null;
@@ -10783,7 +10720,7 @@ public final class MainActivity extends Activity {
                 () -> {
                     if (captured != null && !routed)
                         try {
-                            captured.close();
+                            NativeClientLease.releaseOwner(serverConnections, captured);
                         } catch (Exception ignored) {
                         }
                 });

@@ -76,6 +76,11 @@ final class AdbShare {
 
     void notificationUnavailable() { fail("notification_unavailable", ""); }
 
+    /** 独立运行时确认权限或登录失效后，立即结束共享并取消重试。 */
+    void accessUnavailable(String reason) {
+        if (active()) fail(reason, "");
+    }
+
     void foregroundUnavailable() {
         if (active()) fail("foreground_unavailable", "");
     }
