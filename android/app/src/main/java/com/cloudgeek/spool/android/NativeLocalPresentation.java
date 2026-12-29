@@ -283,6 +283,9 @@ final class NativeLocalPresentation {
             if (name != null || edge != null) fills.put(view, new Fill(ui, name, edge, value));
         }
     }
+    static void fill(NativeUi ui, GradientDrawable view, String slot) {
+        synchronized (lock) { fills.put(view, new Fill(ui, slot, null, view.getColor().getDefaultColor())); }
+    }
     static void controlBorder(NativeUi ui, GradientDrawable view) {
         synchronized (lock) { fills.put(view, new Fill(ui, "controlBorder", null, ui.controlBorder())); }
     }

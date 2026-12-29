@@ -651,7 +651,9 @@ final class NativeUi {
 
     View divider() {
         View view = new View(context);
-        view.setBackgroundColor(line);
+        GradientDrawable background = shape(line, 0, 0);
+        NativeLocalPresentation.fill(this, background, "line");
+        view.setBackground(background);
         view.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(1)));
         return view;
     }

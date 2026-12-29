@@ -76,9 +76,12 @@ final class NativeCodePresentation {
                 || android.os.Build.VERSION.SDK_INT >= 28 && text instanceof android.text.PrecomputedText;
     }
     static void inlineText(TextView view, NativeAppearanceSnapshot snapshot) {
-        // Markwon 的度量失效路径先安装新 span／重新排队；颜色路径不能修改旧预计算文字。
-        if (!(view.getText() instanceof android.text.Spannable) || precomputed(view.getText())) return;
-        android.text.Spannable text = (android.text.Spannable) view.getText(); float size = sizePx(view, snapshot);
+        // 颜色 span 可独立更新；预计算文字的度量 span 仍只由重排路径替换。
+        if (!(view.getText() instanceof android.text.Spannable)) return;
+        android.text.Spannable text = (android.text.Spannable) view.getText();
+        if (NativeInlineCodeBackground.recolor(text, snapshot.palette.soft)) view.invalidate();
+        if (precomputed(text)) return;
+        float size = sizePx(view, snapshot);
         for (InlineMetrics span : text.getSpans(0, text.length(), InlineMetrics.class)) if (span.size != size) replace(text, span, new InlineMetrics(size));
         for (NativeMarkdown.InlineCode span : text.getSpans(0, text.length(), NativeMarkdown.InlineCode.class))
             if (span.size != null && span.size != size) replace(text, span, span.withSize(size));

@@ -41,6 +41,26 @@ public class MainActivityAppearanceTest {
         return value;
     }
 
+    @Test public void workspaceDividerKeepsCurrentThemeAcrossBackgroundRestores() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            View root = h.get("root"), header = h.get("workspaceHeader");
+            ViewGroup page = (ViewGroup) header.getParent();
+            View divider = page.getChildAt(page.indexOfChild(header) + 1);
+            for (String theme : new String[] {"dark", "light", "dark", "light"}) {
+                change(h, theme, "en"); h.controller.pause().stop(); h.controller.start().resume();
+                layout(root); idle();
+                assertSame(root, h.get("root")); assertSame(header, h.get("workspaceHeader"));
+                assertSame(divider, page.getChildAt(page.indexOfChild(header) + 1));
+                android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(divider.getWidth(), divider.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+                try {
+                    divider.draw(new android.graphics.Canvas(image));
+                    assertEquals("恢复前台后的顶栏线必须使用当前主题", h.<NativeUi>get("ui").line,
+                            image.getPixel(image.getWidth() / 2, image.getHeight() / 2));
+                } finally { image.recycle(); }
+            }
+        }
+    }
+
     @Test public void apkUpdateStateSurvivesDialogReopenAndAppearanceChangesWithoutDownloading() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
             NativeAppUpdate update = h.get("appUpdates");

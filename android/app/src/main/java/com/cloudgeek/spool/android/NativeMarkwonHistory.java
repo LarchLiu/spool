@@ -448,6 +448,8 @@ final class NativeMarkwonHistory extends RecyclerView {
                         if (row.requested == ticket) cancelTypographyRow(row);
                         return;
                     }
+                    // 纯配色不失效度量 ticket，但排队期间捕获的背景色可能已过期。
+                    NativeInlineCodeBackground.recolor(computed, presentation.snapshot().palette.soft);
                     try { TextViewCompat.setPrecomputedText(view, computed); }
                     catch (IllegalArgumentException changed) { cancelTypographyRow(row); return; }
                     row.cached = ticket; row.requested = null; row.precomputing = null; typographyPrecomputes++;

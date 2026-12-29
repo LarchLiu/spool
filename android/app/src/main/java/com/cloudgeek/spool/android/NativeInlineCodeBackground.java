@@ -13,11 +13,27 @@ import android.text.style.MetricAffectingSpan;
 import android.widget.TextView;
 
 /** Paint-only code decoration: native text keeps its wrapping, selection and copied bytes. */
-final class NativeInlineCodeBackground {
+final class NativeInlineCodeBackground extends android.text.style.CharacterStyle {
     private final int color;
     private final float radius;
 
-    NativeInlineCodeBackground(NativeUi ui) { color = ui.soft; radius = ui.dp(4); }
+    NativeInlineCodeBackground(NativeUi ui) { this(ui.soft, ui.dp(4)); }
+    private NativeInlineCodeBackground(int color, float radius) { this.color = color; this.radius = radius; }
+
+    @Override public void updateDrawState(TextPaint paint) { paint.bgColor = 0; }
+
+    /** 只替换非度量的颜色 span，保留预计算文字、选区和既有几何。 */
+    static boolean recolor(android.text.Spannable text, int color) {
+        boolean changed = false;
+        for (NativeInlineCodeBackground span : text.getSpans(0, text.length(), NativeInlineCodeBackground.class)) {
+            if (span.color == color) continue;
+            int start = text.getSpanStart(span), end = text.getSpanEnd(span), flags = text.getSpanFlags(span);
+            text.removeSpan(span);
+            text.setSpan(new NativeInlineCodeBackground(color, span.radius), start, end, flags);
+            changed = true;
+        }
+        return changed;
+    }
 
     static void draw(TextView view, Canvas canvas) {
         Layout layout = view.getLayout();

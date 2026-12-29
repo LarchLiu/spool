@@ -109,6 +109,7 @@ final class NativeDocumentPresentation implements AutoCloseable {
         textPainters.put(view, paint(view, next -> {
             TextView target = owner.get();
             if (target == null || !id.equals(ids.get(target))) return;
+            NativeCodePresentation.inlineText(target, next);
             WebPalette palette = next.palette;
             target.setTextColor(NativeDomainPresentation.color(next, colors.getOrDefault(target, "text")));
             target.setLinkTextColor(palette.primary);

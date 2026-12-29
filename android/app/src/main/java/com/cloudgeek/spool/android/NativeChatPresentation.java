@@ -229,6 +229,7 @@ final class NativeChatPresentation implements AutoCloseable {
 
     android.text.Spanned richText(TextView view, android.text.Spanned raw) {
         android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder(raw);
+        NativeInlineCodeBackground.recolor(text, palette.soft);
         int length = text.length(); boolean[] special = new boolean[length], code = new boolean[length];
         for (io.noties.markwon.core.spans.HeadingSpan span : text.getSpans(0, length, io.noties.markwon.core.spans.HeadingSpan.class)) {
             int start = text.getSpanStart(span), end = text.getSpanEnd(span), flags = text.getSpanFlags(span);

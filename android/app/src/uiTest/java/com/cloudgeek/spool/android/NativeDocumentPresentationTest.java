@@ -665,6 +665,72 @@ public class NativeDocumentPresentationTest {
         }
     }
 
+    private static void assertInlineBackgrounds(TextView body, int color) {
+        Bitmap image = Bitmap.createBitmap(body.getWidth(), body.getHeight(), Bitmap.Config.ARGB_8888);
+        int[] backgrounds = {0};
+        try {
+            NativeInlineCodeBackground.draw(body, new Canvas(image) {
+                @Override public void drawRoundRect(float left, float top, float right, float bottom, float rx, float ry, Paint paint) {
+                    backgrounds[0]++;
+                    assertEquals("保留行内代码的背景必须使用当前主题", color, paint.getColor());
+                    super.drawRoundRect(left, top, right, bottom, rx, ry, paint);
+                }
+            });
+            assertEquals(2, backgrounds[0]);
+        } finally { image.recycle(); }
+    }
+    @Test public void mountedDocumentInlineBackgroundsFollowPaletteOnlyChanges() throws Exception {
+        try (Environment env = new Environment()) {
+            ScrollView scroll = new ScrollView(env.ui.context);
+            NativeDocumentPresentation document = new NativeDocumentPresentation(env.ui, scroll, scroll);
+            try {
+                LinearLayout markdown = NativeMarkdown.document(document.ui,
+                        "Body with `a_long_inline_code_identifier` and `another_long_identifier`.", null, value -> {});
+                scroll.addView(markdown); env.root.addView(scroll); frames(env.root, 600, 800);
+                TextView body = text(markdown, "Body"); assertNotNull(body);
+                Spannable buffer = (Spannable) body.getText(); Selection.setSelection(buffer, 2, 6);
+                long revision = document.runtime.revision();
+                for (String theme : new String[] {"dark", "light", "dark"}) {
+                    env.theme = theme; env.publish();
+                    assertEquals(revision, document.runtime.revision()); assertSame(buffer, body.getText());
+                    assertEquals(2, body.getSelectionStart()); assertEquals(6, body.getSelectionEnd());
+                    assertEquals(env.appearance.snapshot().palette.text, body.getCurrentTextColor());
+                    assertInlineBackgrounds(body, env.appearance.snapshot().palette.soft);
+                }
+            } finally { document.close(); }
+        }
+    }
+    @Test public void retainedMarkwonInlineBackgroundsFollowThemesAfterReattachment() throws Exception {
+        try (Environment env = new Environment()) {
+            env.theme = "dark"; env.publish();
+            MainActivityGoalTest.Queue parser = new MainActivityGoalTest.Queue();
+            NativeMarkwonHistory history = new NativeMarkwonHistory(env.ui, new NativeHistoryScroll.State(), value -> {}, parser);
+            env.root.addView(history);
+            try {
+                history.begin(); history.markdown("inline", "Body with `main` and `a_long_inline_code_identifier` outside."); history.end();
+                parser.run(); frames(env.root, 600, 800);
+                NativeMarkwonTextView body = child(history, NativeMarkwonTextView.class); assertNotNull(body);
+                // 旧颜色 ticket 仍可复用度量，迟到结果发布前必须更新非度量背景。
+                assertEquals(1, parser.jobs.size()); env.theme = "light"; env.publish(); parser.run(); frames(env.root, 600, 800);
+                assertTrue(NativeCodePresentation.precomputed(body.getText()));
+                assertInlineBackgrounds(body, env.appearance.snapshot().palette.soft);
+                CharSequence prepared = body.getText();
+                env.theme = "dark"; env.publish();
+                assertSame(prepared, body.getText()); assertInlineBackgrounds(body, env.appearance.snapshot().palette.soft);
+                body.performLongClick(); Spannable buffer = (Spannable) body.getText(); Selection.setSelection(buffer, 2, 6);
+                long preparedBlocks = history.metrics().getLong("preparedBlocks");
+                for (String theme : new String[] {"light", "dark", "light"}) {
+                    env.root.removeView(history); env.theme = theme; env.publish();
+                    env.root.addView(history); frames(env.root, 600, 800);
+                    assertSame(buffer, body.getText()); assertEquals(2, body.getSelectionStart()); assertEquals(6, body.getSelectionEnd());
+                    assertEquals(env.appearance.snapshot().palette.text, body.getCurrentTextColor());
+                    assertInlineBackgrounds(body, env.appearance.snapshot().palette.soft);
+                }
+                assertEquals("配色恢复不能重解析历史", preparedBlocks, history.metrics().getLong("preparedBlocks"));
+            } finally { history.dispose(); parser.shutdownNow(); }
+        }
+    }
+
     @Test public void ordinaryMarkdownAndInteractiveRemainOutsideFormalReadingRoles() throws Exception {
         try (Environment env = new Environment()) {
             ScrollView scroll = new ScrollView(env.ui.context); NativeDocumentPresentation doc = new NativeDocumentPresentation(env.ui, scroll, scroll);
