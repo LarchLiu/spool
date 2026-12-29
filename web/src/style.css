@@ -2672,7 +2672,8 @@ a.attachment-open {
   font-weight: var(--code-light-font-weight, normal);
   text-decoration: var(--code-light-text-decoration, none);
 }
-:root[data-appearance-code-theme="dark"] .markdown-code-token,
+:root[data-appearance-code-tone="dark"] .markdown-code-token,
+:root:not([data-appearance-code-tone])[data-appearance-code-theme="dark"] .markdown-code-token,
 :root:not([data-appearance-code-theme])[data-theme="dark"] .markdown-code-token {
   color: var(--code-dark, inherit);
   font-style: var(--code-dark-font-style, normal);
@@ -3185,7 +3186,6 @@ a.attachment-open {
   margin: 0;
   max-height: 260px;
   overflow: auto;
-  color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--text-code-font-family);

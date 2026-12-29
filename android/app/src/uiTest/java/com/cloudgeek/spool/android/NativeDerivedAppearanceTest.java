@@ -258,8 +258,9 @@ public class NativeDerivedAppearanceTest {
                     readable(text(surface, "Mermaid").getCurrentTextColor(), next.palette.elevated);
                     assertEquals(new NativeDiffPalette(true).bg, pixel(block.scroll, block.scroll.getWidth() - 2, 2));
                     assertEquals(new NativeSourcePalette(true).foreground, block.code.getCurrentTextColor()); readable(block.code.getCurrentTextColor(), new NativeDiffPalette(true).bg);
-                    assertEquals(new NativeDiffPalette(true).bg, pixel(rawText, rawText.getWidth() - 2, 1));
-                    assertEquals(new NativeSourcePalette(true).foreground, rawText.getCurrentTextColor());
+                    assertEquals(next.palette.input, pixel(rawText, rawText.getWidth() - 2, 1));
+                    assertEquals(next.palette.text, rawText.getCurrentTextColor());
+                    assertEquals(next.palette.selected, rawText.getHighlightColor());
                     assertEquals(new NativeDiffPalette(true).bg, pixel(preview.fallback, preview.fallback.getWidth() - 2, 1));
                     assertEquals(new NativeSourcePalette(true).foreground, preview.source.getCurrentTextColor());
                     assertEquals(new NativeDiffPalette(true).bg, pixel(file, file.getWidth() - 2, 1));
@@ -278,9 +279,82 @@ public class NativeDerivedAppearanceTest {
                 assertEquals(new NativeDiffPalette(false).bg, pixel(preview.fallback, preview.fallback.getWidth() - 2, 1));
                 assertSame(sourceBuffer, preview.source.getText()); assertEquals(generation, (int) ReflectionHelpers.getField(preview.diagram, "generation"));
                 assertEquals("只更新语法任务，不重新提交图表", jobs + 3, syntaxJobs.size());
+                env.update("code", new JSONObject().put("code_theme", "theme"));
+                for (String style : new String[] {"mist", "forest", "custom"}) {
+                    NativeAppearanceSnapshot next = env.update("palette", new JSONObject().put("theme_style", style));
+                    assertEquals(next.palette.input, pixel(block.scroll, block.scroll.getWidth() - 2, 2));
+                    assertEquals(next.palette.text, block.code.getCurrentTextColor()); assertEquals(next.palette.selected, block.code.getHighlightColor());
+                    assertEquals(next.palette.input, pixel(file, file.getWidth() - 2, 1)); assertEquals(next.palette.text, file.getCurrentTextColor());
+                    assertEquals(next.palette.input, pixel(unified, 1, 1));
+                    assertEquals(next.palette.input, ((NativeDiffPalette) ReflectionHelpers.getField(patch, "palette")).bg);
+                    assertEquals(next.palette.input, pixel(preview.fallback, preview.fallback.getWidth() - 2, 1));
+                    assertEquals(next.palette.text, preview.source.getCurrentTextColor()); assertEquals(next.palette.selected, preview.source.getHighlightColor());
+                    assertSame(buffer, block.code.getText()); assertEquals(1, block.code.getSelectionStart()); assertEquals(5, block.code.getSelectionEnd());
+                    assertSame(sourceBuffer, preview.source.getText()); assertEquals(1, preview.source.getSelectionStart()); assertEquals(5, preview.source.getSelectionEnd());
+                    assertEquals(typography, next.typographyRevision); assertEquals(layout, next.layoutRevision);
+                    assertEquals(generation, (int) ReflectionHelpers.getField(preview.diagram, "generation"));
+                }
             } finally { preview.dismiss(); env.ui.syntax.close(); }
         }
     }
+    @Test public void themeFollowingUsesExactBackgroundAndKeepsOriginalSyntaxInPlace() throws Exception {
+        try (Environment env = new Environment()) {
+            env.update("code", new JSONObject().put("code_theme", "theme"));
+            List<Runnable> jobs = new ArrayList<>();
+            env.ui.syntax = new NativeSyntax(jobs::add, (path, source, dark) -> List.of(new NativeSyntaxEngine.Line(0, source.length(),
+                    List.of(new NativeSyntaxEngine.Run(0, source.length(), 0xff737373, 0)))), () -> {});
+            String source = "// Original 日本語 comment " + "long source ".repeat(40);
+            NativeCodeBlock block = new NativeCodeBlock(env.ui, env.ui.text, 14, value -> {}); block.bind("js", source); env.root.addView(block);
+            NativeFileSource file = new NativeFileSource(env.ui, "sample.js", source, 0); env.root.addView(file); frames(env.root);
+            // 分词提交后先改变背景；迟到的完成回调必须按最新配色绘制。
+            env.update("palette", new JSONObject().put("theme_style", "custom").put("custom_colors",
+                    new JSONObject().put("base", "spool").put("light", new JSONObject().put("input", "#9D9D9D"))));
+            int pending = jobs.size(); for (int i = 0; i < pending; i++) jobs.get(i).run(); frames(env.root);
+            Object[] buffers = {block.code.getText(), file.getText()}, layouts = {block.code.getLayout(), file.getLayout()};
+            android.text.style.ForegroundColorSpan[] spans = new android.text.style.ForegroundColorSpan[2];
+            TextView[] views = {block.code, file};
+            for (int i = 0; i < views.length; i++) {
+                Selection.setSelection((Spannable) views[i].getText(), 1, 5);
+                spans[i] = ((Spanned) buffers[i]).getSpans(0, source.length(), android.text.style.ForegroundColorSpan.class)[0];
+            }
+            block.scroll.scrollTo(80, 0); int left = block.scroll.getScrollX(); assertTrue(left > 0);
+            long typography = env.appearance.snapshot().typographyRevision, layout = env.appearance.snapshot().layoutRevision;
+            for (String input : new String[] {"#9D9D9D", "#18A46C", "#FFFFFF", "#9D9D9D"}) {
+                NativeAppearanceSnapshot next = env.update("palette", new JSONObject().put("theme_style", "custom").put("custom_colors",
+                        new JSONObject().put("base", "spool").put("light", new JSONObject().put("input", input))));
+                assertFalse(next.themePalette.fallback); assertEquals(android.graphics.Color.parseColor(input), next.palette.input);
+                for (int i = 0; i < views.length; i++) {
+                    assertEquals(0xff737373, spans[i].getForegroundColor());
+                    assertEquals(next.palette.input, i == 0 ? pixel(block.scroll, block.scroll.getWidth() - 2, 2) : pixel(file, file.getWidth() - 2, 1));
+                    assertSame(spans[i], ((Spanned) buffers[i]).getSpans(0, source.length(), android.text.style.ForegroundColorSpan.class)[0]);
+                    assertSame(buffers[i], views[i].getText()); assertSame(layouts[i], views[i].getLayout()); assertEquals(source, views[i].getText().toString());
+                    assertEquals(1, views[i].getSelectionStart()); assertEquals(5, views[i].getSelectionEnd());
+                }
+                assertEquals(left, block.scroll.getScrollX()); assertEquals(pending, jobs.size());
+                assertEquals(typography, next.typographyRevision); assertEquals(layout, next.layoutRevision);
+            }
+            env.ui.syntax.close();
+        }
+    }
+    @Test public void themeFollowingKeepsExactBackgroundAndOriginalDiffColorsEvenWhenEqual() throws Exception {
+        try (Environment env = new Environment()) {
+            env.update("code", new JSONObject().put("code_theme", "theme"));
+            NativeAppearanceSnapshot next = env.update("palette", new JSONObject().put("theme_style", "custom").put("custom_colors",
+                    new JSONObject().put("base", "spool").put("light", new JSONObject().put("input", "#18A46C"))));
+            assertFalse(next.themePalette.fallback); assertEquals(0xff18a46c, next.palette.input);
+            NativeDiffPalette palette = NativeCodePresentation.diff(next), original = new NativeDiffPalette(false);
+            assertEquals(next.palette.input, palette.bg); assertEquals(original.added, palette.added);
+            assertEquals(original.deleted, palette.deleted); assertEquals(original.modified, palette.modified);
+            assertEquals(palette.bg, palette.additionBg); assertEquals(palette.bg, palette.additionGutter);
+        }
+    }
+    @Test public void themeFollowingDiffTintsMatchSharedCssLabColors() {
+        NativeDiffPalette light = new NativeDiffPalette(false, new WebPalette(false));
+        assertEquals(0xffe3f1e5, light.additionBg); assertEquals(0xfffbe4de, light.deletionBg);
+        NativeDiffPalette dark = new NativeDiffPalette(true, new WebPalette(true));
+        assertEquals(0xff2e4336, dark.additionBg); assertEquals(0xff50302a, dark.deletionBg);
+    }
+
     @Test public void codeErrorUsesItsOwnReadableBackgroundOnCreationAndAppearanceUpdates() throws Exception {
         try (Environment env = new Environment()) {
             env.custom("#757575", null, "#FFFFFF");

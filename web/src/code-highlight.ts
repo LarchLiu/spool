@@ -1,5 +1,12 @@
 import type { ThemedToken } from "@pierre/diffs";
 
+/** 仅让默认前景继承代码正文色，语法色始终保留原值。 */
+export function codeTokenColor(color: string, foreground: string, mode: "light" | "dark") {
+  return color.toLowerCase() === foreground.toLowerCase()
+    ? `var(--spool-code-default-${mode}, ${color})`
+    : color;
+}
+
 export async function highlightCode(
   source: string,
   language: string,
@@ -15,7 +22,7 @@ export async function highlightCode(
       langs: [lang],
     });
     if (signal?.aborted) return null;
-    return highlighter.codeToTokens(source, {
+    const tokens = highlighter.codeToTokens(source, {
       lang,
       themes: { light: "pierre-light", dark: "pierre-dark" },
       defaultColor: false,
@@ -23,6 +30,15 @@ export async function highlightCode(
       tokenizeMaxLineLength: 1000,
       tokenizeTimeLimit: 0,
     }).tokens;
+    for (const mode of ["light", "dark"] as const) {
+      const foreground = highlighter.getTheme(`pierre-${mode}`).fg.toLowerCase();
+      for (const line of tokens) for (const token of line) {
+        const name = `--code-${mode}`, color = token.htmlStyle?.[name];
+        if (typeof color === "string")
+          token.htmlStyle = { ...token.htmlStyle, [name]: codeTokenColor(color, foreground, mode) };
+      }
+    }
+    return tokens;
   } catch {
     // Unknown languages and unavailable grammar chunks remain readable text.
     return null;

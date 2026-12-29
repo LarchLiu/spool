@@ -160,7 +160,7 @@ final class NativePatchView extends LinearLayout {
         this.ui = ui;
         presentation = ui.documentPresentation != null ? null : ui.chatPresentation == null ? null : ui.chatPresentation.snapshot();
         if (presentation == null) presentation = NativeCodePresentation.defaults(ui);
-        diffDark = NativeCodePresentation.dark(presentation); palette = new NativeDiffPalette(diffDark);
+        diffDark = NativeCodePresentation.dark(presentation); palette = NativeCodePresentation.diff(presentation);
         setOrientation(VERTICAL);
         for (int i = 0; i < files.size(); i++) {
             if (i > 0) addView(ui.space(8));
@@ -189,7 +189,7 @@ final class NativePatchView extends LinearLayout {
 
     private void updatePresentation(NativeAppearanceSnapshot next) {
         boolean dark = NativeCodePresentation.dark(next), recolor = dark != diffDark;
-        presentation = next; diffDark = dark; palette = new NativeDiffPalette(dark);
+        presentation = next; diffDark = dark; palette = NativeCodePresentation.diff(next);
         for (FileRender render : renders) for (Code code : render.views) code.updateMetrics(next);
         if (recolor) {
             ++layoutEpoch;
@@ -207,7 +207,7 @@ final class NativePatchView extends LinearLayout {
         LinearLayout card = ui.column();
         card.setBackground(ui.shape(palette.bg, 7, ui.line));
         NativeCodePresentation.bind(ui, card, next -> card.setBackground(ui.shape(
-                new NativeDiffPalette(NativeCodePresentation.dark(next)).bg, 7, next.palette.borderStrong)));
+                NativeCodePresentation.diff(next).bg, 7, next.palette.borderStrong)));
         card.setClipToOutline(true);
         card.setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
         LinearLayout header = ui.row();
@@ -218,7 +218,7 @@ final class NativePatchView extends LinearLayout {
         android.widget.ImageView image = ui.decorativeIcon(icon, 16);
         image.setImageDrawable(NativeIcons.drawable(ui.context, icon, color, ui.dp(16)));
         NativeCodePresentation.bind(ui, image, next -> {
-            NativeDiffPalette p = new NativeDiffPalette(NativeCodePresentation.dark(next));
+            NativeDiffPalette p = NativeCodePresentation.diff(next);
             image.setImageTintList(android.content.res.ColorStateList.valueOf(file.type.equals("new") ? p.added : file.type.equals("deleted") ? p.deleted : p.modified));
         });
         header.addView(image, new LayoutParams(ui.dp(16), ui.dp(16)));
@@ -229,7 +229,7 @@ final class NativePatchView extends LinearLayout {
             titles.addView(previous, new LayoutParams(0, -2, 1));
             android.widget.ImageView arrow = ui.decorativeIcon("diff-arrow-right-short", 16);
             arrow.setImageDrawable(NativeIcons.drawable(ui.context, "diff-arrow-right-short", palette.fg, ui.dp(16)));
-            NativeCodePresentation.bind(ui, arrow, next -> arrow.setImageTintList(android.content.res.ColorStateList.valueOf(new NativeDiffPalette(NativeCodePresentation.dark(next)).fg)));
+            NativeCodePresentation.bind(ui, arrow, next -> arrow.setImageTintList(android.content.res.ColorStateList.valueOf(NativeCodePresentation.diff(next).fg)));
             LayoutParams arrowParams = new LayoutParams(ui.dp(16), ui.dp(16));
             arrowParams.setMarginStart(ui.dp(8));
             arrowParams.setMarginEnd(ui.dp(8));
@@ -264,7 +264,7 @@ final class NativePatchView extends LinearLayout {
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.START);
         name.setContentDescription(title);
-        NativeCodePresentation.bind(ui, name, next -> name.setTextColor(new NativeDiffPalette(NativeCodePresentation.dark(next)).fg));
+        NativeCodePresentation.bind(ui, name, next -> name.setTextColor(NativeCodePresentation.diff(next).fg));
         return name;
     }
 
@@ -276,7 +276,7 @@ final class NativePatchView extends LinearLayout {
         params.setMarginStart(ui.dp(8));
         view.setLayoutParams(params);
         NativeCodePresentation.bind(ui, view, next -> {
-            NativeDiffPalette p = new NativeDiffPalette(NativeCodePresentation.dark(next));
+            NativeDiffPalette p = NativeCodePresentation.diff(next);
             view.setTextColor(text.startsWith("-") ? p.deleted : p.added);
         });
         return view;
@@ -288,7 +288,7 @@ final class NativePatchView extends LinearLayout {
         Pane(FileRender render) {
             super(ui.context);
             setBackgroundColor(palette.bg);
-            NativeCodePresentation.bind(ui, this, next -> setBackgroundColor(new NativeDiffPalette(NativeCodePresentation.dark(next)).bg));
+            NativeCodePresentation.bind(ui, this, next -> setBackgroundColor(NativeCodePresentation.diff(next).bg));
             code = new Code(render.file, render.rows, false);
             render.views.add(code);
             scroll = new HorizontalScrollView(ui.context);
@@ -403,7 +403,8 @@ final class NativePatchView extends LinearLayout {
                         canvas.drawRoundRect(start, baseline + text.ascent(), end, baseline + text.descent(), ui.dp(3), ui.dp(3), fill);
                     }
                     text.setColor(cell.kind == 'n' ? palette.number : palette.fg);
-                    NativeSyntax.draw(canvas, text, plain(cell.text), cell.syntax, gutterWidth + text.measureText("0"), baseline);
+                    NativeSyntax.draw(canvas, text, plain(cell.text), cell.syntax, gutterWidth + text.measureText("0"), baseline,
+                            new NativeSourcePalette(diffDark).foreground);
                 }
             }
         }

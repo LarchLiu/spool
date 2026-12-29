@@ -30,6 +30,17 @@ test("fenced languages and aliases use shared syntax grammars in both themes", a
   }
 });
 
+test("default syntax foreground follows the code surface without replacing syntax colors", async () => {
+  const source = "<p>ordinary text</p>\n";
+  const tokens = (await highlightCode(source, "html")).flat();
+  const identifier = tokens.find(token => token.content.includes("ordinary text"));
+  assert.ok(identifier);
+  for (const mode of ["light", "dark"]) {
+    assert.ok(identifier.htmlStyle[`--code-${mode}`].startsWith(`var(--spool-code-default-${mode}, `));
+    assert.ok(tokens.some(token => !token.htmlStyle[`--code-${mode}`]?.startsWith("var(--spool-code-default-")));
+  }
+});
+
 test("plain and unknown languages fall back without guessing syntax", async () => {
   for (const language of ["", "text", "TXT", "plaintext", "not-a-language"])
     assert.equal(await highlightCode('const value = "plain";', language), null);

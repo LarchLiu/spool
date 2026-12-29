@@ -211,8 +211,66 @@ const sourcePalette=isDark=>{
  return {foreground:colors.fg,selection:labMix(bg,primary,isDark?.75:.82),gutterSelection:labMix(bg,primary,isDark?.6:.75),selectedNumber:labMix(colors.modified,isDark?'#ffffff':'#000000',isDark?.75:.65)};
 };
 const sourceLight=sourcePalette(false),sourceDark=sourcePalette(true);
-write('android/app/src/main/java/com/cloudgeek/spool/android/NativeSourcePalette.java',`package com.cloudgeek.spool.android;\n\n/** Generated from Web FileSource overrides and Pierre CSS Lab selection mixes. */\nfinal class NativeSourcePalette {\n${Object.keys(sourceLight).map(key=>`    final int ${key};`).join('\n')}\n    NativeSourcePalette(boolean dark) {\n${Object.keys(sourceLight).map(key=>`        ${key} = dark ? ${argb(sourceDark[key])} : ${argb(sourceLight[key])};`).join('\n')}\n    }\n}\n`);
-write('android/app/src/main/java/com/cloudgeek/spool/android/NativeDiffPalette.java',`package com.cloudgeek.spool.android;\n\n/** Generated from Pierre's pinned Web themes and CSS Lab color mixes. */\nfinal class NativeDiffPalette {\n${Object.keys(diffLight).map(key=>`    final int ${key};`).join('\n')}\n    NativeDiffPalette(boolean dark) {\n${Object.keys(diffLight).map(key=>`        ${key} = dark ? ${argb(diffDark[key])} : ${argb(diffLight[key])};`).join('\n')}\n    }\n}\n`);
+const sourceTheme = { foreground: 'theme.text', selection: 'theme.selected', gutterSelection: 'theme.selected', selectedNumber: 'theme.primary' };
+write('android/app/src/main/java/com/cloudgeek/spool/android/NativeSourcePalette.java',`package com.cloudgeek.spool.android;
+
+/** Generated from Web FileSource overrides and Pierre CSS Lab selection mixes. */
+final class NativeSourcePalette {
+${Object.keys(sourceLight).map(key=>`    final int ${key};`).join('\n')}
+    NativeSourcePalette(boolean dark) { this(dark, null); }
+    NativeSourcePalette(boolean dark, WebPalette theme) {
+${Object.keys(sourceLight).map(key=>`        ${key} = theme != null ? ${sourceTheme[key]} : (dark ? ${argb(sourceDark[key])} : ${argb(sourceLight[key])});`).join('\n')}
+    }
+}
+`);
+const diffTheme = { bg: 'theme.input', fg: 'theme.text', number: 'theme.muted',
+  additionBg: 'mix(bg, added, dark ? .8 : .88)', deletionBg: 'mix(bg, deleted, dark ? .8 : .88)',
+  additionEmphasis: 'androidx.core.graphics.ColorUtils.blendARGB(additionBg, added, dark ? .2f : .15f)',
+  deletionEmphasis: 'androidx.core.graphics.ColorUtils.blendARGB(deletionBg, deleted, dark ? .2f : .15f)',
+  additionGutter: 'mix(bg, added, dark ? .85 : .91)', deletionGutter: 'mix(bg, deleted, dark ? .85 : .91)',
+  buffer: 'theme.soft', separator: 'theme.soft' };
+write('android/app/src/main/java/com/cloudgeek/spool/android/NativeDiffPalette.java',`package com.cloudgeek.spool.android;
+
+/** Generated from Pierre's pinned Web themes and CSS Lab color mixes. */
+final class NativeDiffPalette {
+${Object.keys(diffLight).map(key=>`    final int ${key};`).join('\n')}
+    NativeDiffPalette(boolean dark) { this(dark, null); }
+    NativeDiffPalette(boolean dark, WebPalette theme) {
+${Object.keys(diffLight).map(key=>`        ${key} = ${diffTheme[key] ? `theme != null ? ${diffTheme[key]} : ` : ''}(dark ? ${argb(diffDark[key])} : ${argb(diffLight[key])});`).join('\n')}
+    }
+    // CSS Color 4 使用 D50 Lab，而非 Android ColorUtils 的 D65 Lab。
+    private static final double[][] RGB_TO_XYZ = {{.4123907992659595,.357584339383878,.1804807884018343},{.2126390058715104,.715168678767756,.0721923153607337},{.0193308187155919,.119194779794626,.9505321522496607}};
+    private static final double[][] XYZ_TO_RGB = {{3.2409699419045226,-1.537383177570094,-.4986107602930034},{-.9692436362808796,1.8759675015077202,.0415550574071756},{.0556300796969937,-.2039769588889765,1.0569715142428786}};
+    private static final double[][] TO_D50 = {{1.0479298208405488,.0229467933410191,-.0501922295431356},{.0296278156881593,.990434484573249,-.0170738250293851},{-.0092430581525912,.0150551448965779,.7518742814281371}};
+    private static final double[][] TO_D65 = {{.9554734527042182,-.0230985368742614,.0632593086610217},{-.0283697069632081,1.0099954580058226,.021041398966943},{.0123140016883199,-.0205076964334779,1.3303659366080753}};
+    private static final double[] WHITE = {.3457/.3585,1,(1-.3457-.3585)/.3585};
+    private static final double EPSILON = 216.0/24389, KAPPA = 24389.0/27;
+    private static double[] multiply(double[][] matrix, double[] vector) {
+        double[] result = new double[3];
+        for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++) result[row] += matrix[row][col] * vector[col];
+        return result;
+    }
+    private static double[] lab(int color) {
+        double[] rgb = {((color >> 16) & 255)/255.0, ((color >> 8) & 255)/255.0, (color & 255)/255.0};
+        for (int i = 0; i < 3; i++) rgb[i] = rgb[i] <= .04045 ? rgb[i]/12.92 : Math.pow((rgb[i]+.055)/1.055, 2.4);
+        double[] f = multiply(TO_D50, multiply(RGB_TO_XYZ, rgb));
+        for (int i = 0; i < 3; i++) { double value = f[i]/WHITE[i]; f[i] = value > EPSILON ? Math.cbrt(value) : (KAPPA*value+16)/116; }
+        return new double[] {116*f[1]-16,500*(f[0]-f[1]),200*(f[1]-f[2])};
+    }
+    private static int mix(int first, int second, double firstWeight) {
+        double[] a = lab(first), b = lab(second);
+        for (int i = 0; i < 3; i++) a[i] = a[i]*firstWeight+b[i]*(1-firstWeight);
+        double y = (a[0]+16)/116;
+        double[] xyz = {y+a[1]/500,y,y-a[2]/200};
+        for (int i = 0; i < 3; i++) { double cube = Math.pow(xyz[i],3); xyz[i] = (cube > EPSILON ? cube : (116*xyz[i]-16)/KAPPA)*WHITE[i]; }
+        double[] rgb = multiply(XYZ_TO_RGB, multiply(TO_D65, xyz));
+        int color = 0xff000000;
+        for (int i = 0; i < 3; i++) { double value = rgb[i] <= .0031308 ? 12.92*rgb[i] : 1.055*Math.pow(rgb[i],1.0/2.4)-.055;
+            color |= (int)Math.round(Math.max(0,Math.min(1,value))*255) << (16-8*i); }
+        return color;
+    }
+}
+`);
 const english=JSON.parse(fs.readFileSync(path.join(root,'locales/en.json'),'utf8'));
 const chinese=JSON.parse(fs.readFileSync(path.join(root,'locales/zh-CN.json'),'utf8'));
 const japanese=JSON.parse(fs.readFileSync(path.join(root,'locales/ja.json'),'utf8'));

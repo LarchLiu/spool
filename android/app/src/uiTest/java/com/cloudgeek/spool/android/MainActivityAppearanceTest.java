@@ -278,10 +278,17 @@ public class MainActivityAppearanceTest {
             TextView failed = textView(detail, "Failed"), declined = textView(detail, "Declined"), running = textView(detail, "Running");
             assertNotNull(prompt); assertNotNull(recent); assertNotNull(latest); assertNotNull(failed); assertNotNull(declined); assertNotNull(running);
             View promptBody = detail.getChildAt(2);
+            TextView promptSource = textView(promptBody, "Back prompt"); assertNotNull(promptSource);
+            android.text.Spannable promptBuffer = (android.text.Spannable) promptSource.getText();
+            android.text.Selection.setSelection(promptBuffer, 1, 5);
+            NativeAppearancePreferences preferences = h.get("appearancePreferences");
             TextView facts = textView(detail, NativeActivityModel.taskFacts(ui, task, true).label(ui, 0)); assertNotNull(facts);
             MainActivityGoalTest.ShadowClient.calls.clear();
             for (String locale : new String[] {"en", "zh-CN", "ja", "en"}) {
-                change(h, locale.equals("en") ? "light" : "dark", locale); layout(root); idle();
+                change(h, locale.equals("en") ? "light" : "dark", locale);
+                preferences.update("code", new org.json.JSONObject().put("code_theme", ui.dark ? "light" : "dark"));
+                preferences.update("palette", new org.json.JSONObject().put("theme_style", locale.equals("en") ? "mist" : "forest"));
+                layout(root); idle();
                 assertSame(prompt, textView(detail, ui.t("Prompt").toUpperCase(java.util.Locale.ROOT)));
                 assertSame(recent, textView(detail, ui.t("Recent steps").toUpperCase(java.util.Locale.ROOT)));
                 assertSame(latest, textView(detail, ui.t("Latest update").toUpperCase(java.util.Locale.ROOT)));
@@ -290,7 +297,10 @@ public class MainActivityAppearanceTest {
                 assertSame(running, textView(detail, ui.t("Running"))); assertEquals(ui.muted, running.getCurrentTextColor());
                 assertSame(promptBody, detail.getChildAt(2));
                 assertSame(facts, textView(detail, NativeActivityModel.taskFacts(ui, task, true).label(ui, 0)));
-                assertNotNull(textView(detail, "Back prompt"));
+                assertSame(promptSource, textView(detail, "Back prompt")); assertSame(promptBuffer, promptSource.getText());
+                assertEquals(ui.text, promptSource.getCurrentTextColor()); assertEquals(ui.selected, promptSource.getHighlightColor());
+                assertEquals(ui.input, ((android.graphics.drawable.ColorDrawable) promptSource.getBackground()).getColor());
+                assertEquals(1, android.text.Selection.getSelectionStart(promptBuffer)); assertEquals(5, android.text.Selection.getSelectionEnd(promptBuffer));
                 assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
             }
             root.removeView(detail);
@@ -305,7 +315,7 @@ public class MainActivityAppearanceTest {
         return null;
     }
 
-    @Test public void approvalRawDetailKeepsSelectionAndUsesIndependentCodeSizeAndTheme() throws Exception {
+    @Test public void approvalRawDetailKeepsSelectionAndCodeSizeWhileFollowingAppTheme() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             String source = "{\"path\":\"a.txt\"}";
             org.json.JSONObject approval = new org.json.JSONObject().put("id", "appearance-approval")
@@ -324,11 +334,21 @@ public class MainActivityAppearanceTest {
             assertEquals(1, android.text.Selection.getSelectionStart(buffer)); assertEquals(8, android.text.Selection.getSelectionEnd(buffer));
             assertEquals(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14,
                     detail.getResources().getDisplayMetrics()), detail.getTextSize(), .01f);
-            assertEquals(new NativeSourcePalette(false).foreground, detail.getCurrentTextColor());
+            NativeUi ui = h.get("ui");
+            assertEquals(ui.text, detail.getCurrentTextColor()); assertEquals(ui.selected, detail.getHighlightColor());
+            assertEquals(ui.elevated, ((android.graphics.drawable.GradientDrawable) detail.getBackground()).getColor().getDefaultColor());
             long revision = h.<NativeTypographyRuntime>get("typographyRuntime").revision();
             preferences.update("code", new org.json.JSONObject("{\"code_theme\":\"dark\"}"));
             assertEquals(revision, h.<NativeTypographyRuntime>get("typographyRuntime").revision());
-            assertEquals(new NativeSourcePalette(true).foreground, detail.getCurrentTextColor());
+            assertEquals(ui.text, detail.getCurrentTextColor());
+            for (String mode : new String[] {"light", "dark"}) for (String style : new String[] {"mist", "forest"}) {
+                change(h, mode, "ja");
+                preferences.update("palette", new org.json.JSONObject().put("theme_style", style));
+                preferences.update("code", new org.json.JSONObject().put("code_theme", ui.dark ? "light" : "dark"));
+                assertEquals(ui.text, detail.getCurrentTextColor()); assertEquals(ui.selected, detail.getHighlightColor());
+                assertEquals(ui.elevated, ((android.graphics.drawable.GradientDrawable) detail.getBackground()).getColor().getDefaultColor());
+                assertSame(buffer, detail.getText()); assertEquals(1, detail.getSelectionStart()); assertEquals(8, detail.getSelectionEnd());
+            }
             assertSame(buffer, detail.getText()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
             int horizontal = card.getPaddingLeft(), vertical = card.getPaddingTop();
             preferences.update("layout", new org.json.JSONObject("{\"density\":\"comfortable\",\"corner_style\":\"rounded\"}"));

@@ -124,6 +124,49 @@ const remaining = (page) =>
     );
 
 for (const client of ["Web/PWA", "Desktop"]) {
+  test(`${client}：行内代码和顶栏分割线在后台切换主题后保持最新颜色`,
+    { skip: !chrome, timeout: 60000 }, async (t) => {
+      const page = await start(t, client);
+      await page.evaluate(() => {
+        window.retainedInline = document.querySelector(".cp-rich .markdown :not(pre) > code");
+        window.retainedHeader = document.querySelector(".workspace > header");
+        getSelection().selectAllChildren(window.retainedInline);
+        window.retainedInlineSelection = getSelection().toString();
+      });
+      const cover = await page.context().newPage();
+      try {
+        for (const theme of ["light", "dark"]) for (const style of ["mist", "forest", "graphite"]) {
+          await cover.bringToFront();
+          await page.evaluate(async ({ client, theme, style }) => {
+            window.spoolChatPresentation.setUI({ theme, language: "en" });
+            if (client === "Desktop") {
+              window.testNativePreferences = { ...window.testNativePreferences,
+                palette: { ...window.testNativePreferences.palette, theme_style: style } };
+              window.testNativeListeners["spool:appearance-preferences-changed"]({
+                preferences: window.testNativePreferences, sequence: ++window.testNativeSequence,
+              });
+            } else await window.spoolChatPresentation.appearance.update("palette", { theme_style: style });
+          }, { client, theme, style });
+          await page.bringToFront(); await frames(page);
+          const colors = await page.evaluate(() => {
+            const inline = document.querySelector(".cp-rich .markdown :not(pre) > code"), header = document.querySelector(".workspace > header");
+            const probe = document.createElement("span");
+            probe.style.cssText = "background:var(--soft);color:var(--text);border-bottom:1px solid var(--line)";
+            inline.parentElement.append(probe);
+            const actual = getComputedStyle(inline), expected = getComputedStyle(probe);
+            const result = { background: actual.backgroundColor, expectedBackground: expected.backgroundColor,
+              text: actual.color, expectedText: expected.color, line: getComputedStyle(header).borderBottomColor,
+              expectedLine: expected.borderBottomColor, same: inline === window.retainedInline && header === window.retainedHeader,
+              selection: getSelection().toString() === window.retainedInlineSelection };
+            probe.remove(); return result;
+          });
+          assert.equal(colors.background, colors.expectedBackground, `${client}/${theme}/${style}`);
+          assert.equal(colors.text, colors.expectedText); assert.equal(colors.line, colors.expectedLine);
+          assert.equal(colors.same, true); assert.equal(colors.selection, true);
+        }
+      } finally { await cover.close(); }
+    });
+
   test(
     `${client}：先发起 Latest，再启用应用减少动效，立即终止动画并贴底`,
     { skip: !chrome, timeout: 60000 },

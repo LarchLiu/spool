@@ -34,7 +34,7 @@ final class NativeAppearanceSettings {
             new Field("reading_width", "Reading width", List.of(new Option("narrow", "Narrow"), new Option("normal", "Normal"), new Option("wide", "Wide")), false))),
         new Group("code", "Code appearance", "code", "Restore this group", "Code size and colors are independent of reading settings. Inline code keeps the surrounding line height.", List.of(
             new Field("code_size", "Code text size", List.of(new Option("smaller", "One step smaller"), new Option("inherit", "Follow text size"), new Option("larger", "One step larger")), true),
-            new Field("code_theme", "Code colors", List.of(new Option("auto", "Follow display mode"), new Option("light", "Light"), new Option("dark", "Dark")), true))),
+            new Field("code_theme", "Code colors", List.of(new Option("auto", "Follow display mode"), new Option("theme", "Follow theme colors"), new Option("light", "Light"), new Option("dark", "Dark")), true))),
         new Group("layout", "Interface details", "panels-top-left", "Restore this group", "Density changes spacing without reducing text size or minimum touch targets.", List.of(
             new Field("density", "Interface density", List.of(new Option("compact", "Compact"), new Option("normal", "Normal"), new Option("comfortable", "Comfortable")), true),
             new Field("bubble_style", "Message bubble style", List.of(new Option("auto", "Follow theme"), new Option("neutral", "Neutral"), new Option("tinted", "Theme tint")), true),

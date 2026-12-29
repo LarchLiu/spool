@@ -1409,6 +1409,79 @@ test(
   },
 );
 
+test("工具信息、任务说明与审批正文跟随应用主题，真正代码保留独立配色", options, async (t) => {
+  const { page, errors, external } = await start(t, "tool-raw");
+  for (const name of ["tool-raw", "tool-task", "approval"]) {
+    await domain(page, name);
+    const root = name === "approval" ? ".approval-card" : ".tool-detail";
+    if (name === "approval") await page.locator(root + " details").evaluateAll(nodes => nodes.forEach(node => node.open = true));
+    const info = page.locator(root + " pre:not(.markdown pre, .tool-diff pre)");
+    assert.ok(await info.count() >= (name === "tool-raw" ? 2 : name === "approval" ? 3 : 1));
+    await info.evaluateAll(nodes => {
+      window.infoNodes = nodes;
+      getSelection().setBaseAndExtent(nodes[0].firstChild, 1, nodes[0].firstChild, 10);
+      window.infoSelection = getSelection().toString();
+    });
+    const before = await counts(page);
+    for (const mode of ["light", "dark"]) for (const style of ["mist", "forest", "custom"]) {
+      await theme(page, mode);
+      for (const codeTheme of ["dark", "light", "theme"]) {
+        await change(page, "normal", {
+          palette: { theme_style: style, custom_colors: {
+            base: "spool",
+            light: { background: "#C8DAEA", input: "#D4E3EF", elevated: "#E0EAF2", text: "#192B3D" },
+            dark: { background: "#21384C", input: "#1A3042", elevated: "#243E53", text: "#D2E5F5" },
+          } },
+          code: { code_size: "larger", code_theme: codeTheme },
+        });
+        const values = await info.evaluateAll((nodes, approval) => nodes.map((node, index) => {
+          const css = getComputedStyle(node), probe = document.createElement("span");
+          probe.style.color = "var(--text)";
+          probe.style.backgroundColor = approval ? "var(--elevated)" : "var(--input)";
+          node.parentElement.append(probe);
+          const expected = getComputedStyle(probe);
+          const result = { color: css.color, expectedColor: expected.color, expectedBackground: expected.backgroundColor,
+            selection: getComputedStyle(node, "::selection").backgroundColor, scheme: css.colorScheme,
+            same: node === window.infoNodes[index], size: parseFloat(css.fontSize) };
+          probe.style.backgroundColor = "var(--selected)";
+          result.expectedSelection = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          let surface = node;
+          while (surface && getComputedStyle(surface).backgroundColor === "rgba(0, 0, 0, 0)") surface = surface.parentElement;
+          result.background = getComputedStyle(surface).backgroundColor;
+          return result;
+        }), name === "approval");
+        for (const value of values) {
+          assert.equal(value.color, value.expectedColor, `${name} ${mode} ${style}`);
+          assert.equal(value.background, value.expectedBackground, `${name} ${mode} ${style}`);
+          assert.equal(value.selection, value.expectedSelection);
+          assert.equal(value.scheme, mode);
+          assert.equal(value.size, 14);
+          assert.equal(value.same, true);
+        }
+        assert.equal(await page.evaluate(() => getSelection().toString() === window.infoSelection), true);
+        if (name === "tool-task") {
+          const code = await text(page, ".markdown pre");
+          assert.equal(await page.locator(".markdown pre").evaluate(node => getComputedStyle(node).colorScheme), codeTheme === "theme" ? mode : codeTheme);
+          if (codeTheme === "theme") {
+            assert.equal(code.background, values[0].background); assert.equal(code.color, values[0].color);
+          } else {
+            assert.notEqual(code.background, values[0].background); assert.notEqual(code.color, values[0].color);
+          }
+          assert.equal(await page.locator(".tool-task-steps").count(), 1);
+        }
+      }
+      if (name === "tool-task" && style === "mist") {
+        await mkdir(artifacts, { recursive: true });
+        await page.screenshot({ path: artifacts + `tool-information-${mode}.png` });
+      }
+    }
+    assert.deepEqual(await counts(page), before);
+  }
+  assert.deepEqual(errors, []);
+  assert.deepEqual(external, []);
+});
+
 test(
   "P3 remaining chrome: standalone login, people, avatar, pairing, approval, tool and download use real controls",
   options,
@@ -1496,14 +1569,14 @@ test(
         assert.equal(dark.size, 14);
         assert.equal(
           await pre.evaluate((el) => getComputedStyle(el).colorScheme),
-          "dark",
+          "light",
         );
         await change(page, "normal", {
           code: { code_size: "larger", code_theme: "light" },
         });
         const light = await text(page, root + " pre");
-        assert.notEqual(light.background, dark.background);
-        assert.notEqual(light.color, dark.color);
+        assert.equal(light.background, dark.background);
+        assert.equal(light.color, dark.color);
         assert.deepEqual(
           await pre.evaluate((el) => [
             el === window.chromeCode,

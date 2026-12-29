@@ -70,7 +70,7 @@ export type AppearancePreferences = Readonly<{
   }>;
   code: Readonly<{
     code_size: "smaller" | "inherit" | "larger";
-    code_theme: "auto" | "light" | "dark";
+    code_theme: "auto" | "theme" | "light" | "dark";
   }>;
   layout: Readonly<{
     density: "compact" | "normal" | "comfortable";
@@ -93,7 +93,7 @@ const enums: Record<AppearanceGroup, Record<string, readonly string[]>> = {
   },
   code: {
     code_size: ["smaller", "inherit", "larger"],
-    code_theme: ["auto", "light", "dark"],
+    code_theme: ["auto", "theme", "light", "dark"],
   },
   layout: {
     density: ["compact", "normal", "comfortable"],

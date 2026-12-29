@@ -52,13 +52,13 @@ final class NativeFileSource extends NativeTextView {
             number.setTextSize(getTextSize()); requestLayout();
         }
         boolean dark = NativeCodePresentation.dark(snapshot);
-        palette = new NativeSourcePalette(dark); chrome = new NativeDiffPalette(dark);
+        palette = NativeCodePresentation.source(snapshot); chrome = NativeCodePresentation.diff(snapshot);
         setTextColor(palette.foreground); setHighlightColor(palette.selection); setBackgroundColor(chrome.bg);
         if (syntaxDark == null || syntaxDark != dark) {
             syntaxDark = dark;
             if (syntaxBinding != null) { syntaxBinding.close(); syntaxBinding = null; }
             NativeSyntax.clearSpans(getText());
-            if (ui.syntax != null && !path.isEmpty()) syntaxBinding = ui.syntax.bind(this, path, contents, dark, lines -> NativeSyntax.apply(this, lines));
+            if (ui.syntax != null && !path.isEmpty()) syntaxBinding = ui.syntax.bind(this, path, contents, dark, lines -> NativeSyntax.apply(this, lines, dark));
         }
         invalidate();
     }

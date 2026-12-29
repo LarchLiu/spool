@@ -170,6 +170,29 @@ public class NativeSyntaxTest {
         return null;
     }
 
+    @Test public void defaultSyntaxForegroundFollowsRetainedTextWithoutRehighlighting() {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            android.widget.TextView body = new android.widget.TextView(controller.get());
+            body.setText("const value", android.widget.TextView.BufferType.SPANNABLE);
+            // 首次正文色恰好等于语法色，仍必须保留其原始 token span。
+            body.setTextColor(0xff20649e);
+            NativeSyntax.apply(body, List.of(new NativeSyntaxEngine.Line(0, 11, List.of(
+                    new NativeSyntaxEngine.Run(0, 5, 0xff20649e, 0),
+                    new NativeSyntaxEngine.Run(5, 11, new NativeSourcePalette(false).foreground, 0)))), false);
+            Spannable buffer = (Spannable) body.getText(); Selection.setSelection(buffer, 1, 4);
+            for (int color : new int[] {0xff123456, 0xffabcdef}) {
+                body.setTextColor(color);
+                android.text.TextPaint plain = new android.text.TextPaint(body.getPaint()); plain.setColor(body.getCurrentTextColor());
+                for (ForegroundColorSpan span : buffer.getSpans(6, 11, ForegroundColorSpan.class)) span.updateDrawState(plain);
+                assertEquals(color, plain.getColor());
+                android.text.TextPaint keyword = new android.text.TextPaint(body.getPaint());
+                for (ForegroundColorSpan span : buffer.getSpans(0, 5, ForegroundColorSpan.class)) span.updateDrawState(keyword);
+                assertEquals(0xff20649e, keyword.getColor());
+                assertSame(buffer, body.getText()); assertEquals(1, body.getSelectionStart()); assertEquals(4, body.getSelectionEnd());
+            }
+        }
+    }
+
     @Test public void whitespaceStylesFollowPierreWithoutErasingVisibleUnderlineOrStrikeInk() {
         String text = " \tx \ty "; int base = 0xff0a0a0a;
         List<NativeSyntaxEngine.Run> runs = NativeSyntax.renderRuns(text, 0, List.of(

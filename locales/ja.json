@@ -2329,6 +2329,7 @@
   "One step larger": "1 段階大きく",
   "Code colors": "コードの配色",
   "Follow display mode": "表示モードに合わせる",
+  "Follow theme colors": "テーマの配色に合わせる",
   "Interface details": "インターフェースの詳細",
   "Density changes spacing without reducing text size or minimum touch targets.": "密度は余白のみを変え、文字サイズやタップ領域の最小サイズは小さくしません。",
   "Interface density": "インターフェースの密度",

@@ -68,7 +68,10 @@ public class NativeAppearancePreferencesTest {
         assertEquals(NativeAppearancePreferences.State.READ_ONLY, prefs.snapshot().state("reading")); assertEquals("serif", prefs.snapshot().value("reading", "reading_font"));
         assertEquals(NativeAppearancePreferences.Update.READ_ONLY, prefs.restoreGroup("reading"));
         assertEquals(NativeAppearancePreferences.Update.READ_ONLY, prefs.update("reading", json("{\"reading_font\":\"system\"}")));
-        assertEquals(NativeAppearancePreferences.Update.SAVED, prefs.update("code", json("{\"code_theme\":\"dark\"}")));
+        assertEquals(NativeAppearancePreferences.Update.SAVED, prefs.update("code", json("{\"code_theme\":\"theme\"}")));
+        assertEquals("theme", new NativeAppearancePreferences(storage).snapshot().value("code", "code_theme"));
+        assertEquals(NativeAppearancePreferences.Update.SAVED, prefs.restoreGroup("code"));
+        assertEquals("auto", prefs.snapshot().value("code", "code_theme"));
         assertTrue(storage.values.get("reading").contains("future"));
         Storage future = new Storage(); future.values.put("palette", "{\"version\":8,\"palette\":{}}");
         assertEquals("spool", new NativeAppearancePreferences(future).snapshot().value("palette", "theme_style"));

@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import type { AppearancePreferences } from "./appearance-preferences";
+import { resolveCodeTheme } from "./code-presentation";
 import type { ThemeOptions, ThemePalette } from "./theme-palette";
 import type { Translator } from "./i18n";
 import type { TextSize } from "./generated/typography";
@@ -35,7 +36,8 @@ export function ThemeDraftPreview({
 }) {
   const [text, setText] = useState("");
   const colors = palette.colors;
-  const codeMode = codeTheme === "auto" ? palette.mode : codeTheme;
+  const codeMode = resolveCodeTheme(codeTheme, palette.mode);
+  const followsTheme = codeTheme === "theme";
   const style = {
     ...colors,
     ...derivedComposerColors(colors, options.moreContrast),
@@ -46,9 +48,9 @@ export function ThemeDraftPreview({
       preferences,
       options.moreContrast,
     ),
-    "--preview-code-bg": `var(--code-block-${codeMode}-bg, var(--input))`,
-    "--preview-code-fg": `var(--code-block-${codeMode}-fg, var(--text))`,
-    "--preview-code-selection": `var(--code-block-${codeMode}-selection, var(--selected))`,
+    "--preview-code-bg": followsTheme ? "var(--input)" : `var(--code-block-${codeMode}-bg, var(--input))`,
+    "--preview-code-fg": followsTheme ? "var(--text)" : `var(--code-block-${codeMode}-fg, var(--text))`,
+    "--preview-code-selection": followsTheme ? "var(--selected)" : `var(--code-block-${codeMode}-selection, var(--selected))`,
     "--preview-code-color-scheme": codeMode,
     colorScheme: palette.mode,
   } as CSSProperties;

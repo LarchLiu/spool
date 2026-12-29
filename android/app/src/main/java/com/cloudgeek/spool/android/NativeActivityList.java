@@ -591,10 +591,10 @@ final class NativeActivityList extends LinearLayout {
         NativeCodePresentation.bind(ui, text, next -> {
             String key = NativeCodePresentation.sizePx(text, next) + "|" + ui.locale;
             if (!metrics[0].equals(key)) { metrics[0] = key; NativeCodePresentation.text(ui, text, next); }
-            boolean dark = NativeCodePresentation.dark(next);
-            text.setTextColor(new NativeSourcePalette(dark).foreground);
-            text.setHighlightColor(new NativeSourcePalette(dark).selection);
-            text.setBackgroundColor(new NativeDiffPalette(dark).bg);
+            // 参数、输出与任务说明属于工具信息，保留等宽字号但跟随应用主题。
+            text.setTextColor(next.palette.text);
+            text.setHighlightColor(next.palette.selected);
+            text.setBackgroundColor(next.palette.input);
         });
         text.setTextIsSelectable(true);
         return detailViewport(ui, text);

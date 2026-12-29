@@ -5466,11 +5466,9 @@ public final class MainActivity extends Activity {
                     size[0] = nextSize; codeLocale[0] = ui.locale;
                     NativeCodePresentation.text(ui, detail, snapshot);
                 }
-                boolean dark = NativeCodePresentation.dark(snapshot);
-                NativeSourcePalette palette = new NativeSourcePalette(dark);
-                detail.setTextColor(palette.foreground); detail.setHighlightColor(palette.selection);
+                detail.setTextColor(snapshot.palette.text); detail.setHighlightColor(snapshot.palette.selected);
                 detail.setPadding(dp(12), ui.chatSpacing(12), dp(12), ui.chatSpacing(12));
-                detail.setBackground(ui.shape(new NativeDiffPalette(dark).bg,
+                detail.setBackground(ui.shape(snapshot.palette.elevated,
                         chatPresentation == null ? 7 : chatPresentation.corner(7), 0));
             });
             card.addView(detail, new LinearLayout.LayoutParams(-1, -2)); gap(card, 12);

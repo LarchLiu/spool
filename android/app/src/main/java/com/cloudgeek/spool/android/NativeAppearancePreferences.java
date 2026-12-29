@@ -326,7 +326,7 @@ final class NativeAppearancePreferences {
         switch (group) {
             case "palette": values.put("theme_style", List.of("spool", "paper", "mist", "forest", "graphite", "custom")); break;
             case "reading": values.put("reading_font", List.of("system", "serif")); values.put("reading_spacing", List.of("normal", "compact", "relaxed")); values.put("reading_width", List.of("normal", "narrow", "wide")); break;
-            case "code": values.put("code_size", List.of("inherit", "smaller", "larger")); values.put("code_theme", List.of("auto", "light", "dark")); break;
+            case "code": values.put("code_size", List.of("inherit", "smaller", "larger")); values.put("code_theme", List.of("auto", "theme", "light", "dark")); break;
             case "layout": values.put("density", List.of("normal", "compact", "comfortable")); values.put("bubble_style", List.of("auto", "neutral", "tinted")); values.put("corner_style", List.of("normal", "subtle", "rounded")); break;
             case "accessibility": values.put("contrast", List.of("system", "more")); values.put("motion", List.of("system", "reduce")); values.put("transparency", List.of("system", "reduce")); break;
             default: throw new IllegalArgumentException("Unknown appearance group " + group);

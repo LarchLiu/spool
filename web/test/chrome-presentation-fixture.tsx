@@ -375,6 +375,8 @@ const approval = {
   title: "Approval 中文 日本語",
   reason: prose,
   detail: "echo 'synthetic 中文 日本語 I/l/1'",
+  json_form: true,
+  schema: { type: "object", properties: { enabled: { type: "boolean" } } },
   fields: [
     { name: "answer", type: "string", label: "Answer 中文", required: true },
     {
@@ -385,7 +387,7 @@ const approval = {
     },
   ],
   decisions: [
-    { id: "allow", label: "Allow once", kind: "approve" },
+    { id: "allow", label: "Allow once", kind: "approve", description: "Only this synthetic request." },
     { id: "deny", label: "Deny", kind: "deny" },
   ],
 } as unknown as ApprovalRequest;
@@ -664,6 +666,40 @@ function App() {
             role: "assistant",
             name: "shell",
             text: "printf '中文 日本語 I/l/1'\n".repeat(24),
+          },
+          result: {
+            kind: "tool_result",
+            role: "user",
+            text: "Synthetic output 中文 日本語 I/l/1\n".repeat(12),
+          },
+        }}
+      />
+    );
+  if (domain === "tool-task")
+    return (
+      <ActivityDetail
+        t={t}
+        activity={{
+          kind: "task",
+          label: "Inspect example.ts",
+          detail: prose,
+          use: {
+            kind: "tool_use",
+            role: "assistant",
+            name: "task",
+            text: "Inspect example.ts",
+            tool: {
+              kind: "task",
+              version: "fixture",
+              bytes: 0,
+              status: "completed",
+              task: {
+                id: "synthetic-task",
+                prompt: "Inspect example.ts 中文 日本語 I/l/1",
+                steps: [{ kind: "read", path: "example.ts", status: "completed" }],
+                summary: "Checked example.ts.\n\n```ts\nconst value = 2;\n```",
+              },
+            },
           },
         }}
       />

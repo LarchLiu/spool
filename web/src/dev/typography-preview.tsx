@@ -25,6 +25,7 @@ import { AppearancePreviewControls } from "./appearance-preview";
 import {
   useAppearance,
   useAppearancePreferences,
+  useCodeThemeOptions,
   notifyAppearanceTheme,
 } from "../appearance";
 import {
@@ -317,6 +318,10 @@ function Preview() {
             theme === "dark" ? "dark" : "light",
           ),
         },
+  );
+  const diffOptions = useCodeThemeOptions(
+    useMemo(() => ({ diffStyle: "unified" as const }), []),
+    theme === "dark" ? "dark" : "light",
   );
   const measure = () => ({
     fixture: { version: fixtures.version, timestamp: fixtures.timestamp },
@@ -720,15 +725,7 @@ function Preview() {
                   contents: 'const label = "中文・日本語・English · I/l/1";\n',
                 },
               )}
-              options={{
-                themeType:
-                  effectiveAppearance.code.code_theme === "auto"
-                    ? theme === "dark"
-                      ? "dark"
-                      : "light"
-                    : effectiveAppearance.code.code_theme,
-                diffStyle: "unified",
-              }}
+              options={diffOptions}
             />
           </div>
         </section>

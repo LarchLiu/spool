@@ -58,9 +58,7 @@
 .file-source,
 .wiki-raw-source,
 .wiki-raw-comparison pre,
-.tool-diff pre,
-:root .tool-detail pre,
-:root .approval-card pre {
+.tool-diff pre {
   --code-block-bg: var(--code-block-light-bg, var(--input));
   --code-block-fg: var(--code-block-light-fg, var(--text));
   --code-block-selection: var(--code-block-light-selection, var(--selected));
@@ -75,14 +73,38 @@
     .file-source,
     .wiki-raw-source,
     .wiki-raw-comparison pre,
-    .tool-diff pre,
-    .tool-detail pre,
-    .approval-card pre
+    .tool-diff pre
   ) {
   --code-block-bg: var(--code-block-dark-bg, var(--input));
   --code-block-fg: var(--code-block-dark-fg, var(--text));
   --code-block-selection: var(--code-block-dark-selection, var(--selected));
   color-scheme: dark;
+}
+:root[data-appearance-code-theme="theme"]
+  :is(
+    .markdown-code-block,
+    .markdown pre,
+    .file-source,
+    .wiki-raw-source,
+    .wiki-raw-comparison pre,
+    .tool-diff pre
+  ) {
+  --code-block-bg: var(--input);
+  --code-block-fg: var(--text);
+  --code-block-selection: var(--selected);
+  --spool-code-default-light: var(--text);
+  --spool-code-default-dark: var(--text);
+  color-scheme: var(--presentation-code-color-scheme, inherit);
+}
+:root[data-appearance-code-theme="theme"] .file-line-number {
+  color: var(--muted);
+}
+:root[data-appearance-code-theme="theme"] .file-source-line.highlighted {
+  background: var(--selected);
+  box-shadow: inset 2px 0 var(--color-primary);
+}
+:root[data-appearance-code-theme="theme"] .file-source-line.highlighted .file-line-number {
+  color: var(--color-primary);
 }
 .markdown .markdown-code-block pre {
   background: var(--code-block-bg);
@@ -91,10 +113,16 @@
 .file-source ::selection,
 .wiki-raw-source::selection,
 .wiki-raw-comparison pre::selection,
-.tool-diff pre::selection,
-.tool-detail pre::selection,
-.approval-card pre::selection {
+.tool-diff pre::selection {
   background: var(--code-block-selection);
+}
+/* 工具参数、输出、任务说明与审批信息继承 UI 主题，不使用独立源码色板。 */
+:is(.tool-detail, .approval-card) pre:not(.markdown pre, .tool-diff pre) {
+  color: var(--text);
+  color-scheme: inherit;
+}
+:is(.tool-detail, .approval-card) pre:not(.markdown pre, .tool-diff pre)::selection {
+  background: var(--selected);
 }
 /* 标题与交互面板属于 UI；独立 code_theme 仅绘制真正的源码。 */
 .markdown-code-block > .markdown-code-header {

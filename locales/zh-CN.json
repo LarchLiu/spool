@@ -2329,6 +2329,7 @@
   "One step larger": "大一档",
   "Code colors": "代码配色",
   "Follow display mode": "跟随显示模式",
+  "Follow theme colors": "跟随主题配色",
   "Interface details": "界面细节",
   "Density changes spacing without reducing text size or minimum touch targets.": "密度仅改变间距，不会缩小字号或最小触控区域。",
   "Interface density": "界面密度",

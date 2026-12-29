@@ -52,7 +52,7 @@ final class NativeSyntax implements AutoCloseable {
         return bind(view, highlighter, path, contents, dark, apply);
     }
     Binding bindCode(TextView view, String language, String contents, boolean dark) {
-        return bind(view, codeHighlighter, language, contents, dark, lines -> apply(view, lines));
+        return bind(view, codeHighlighter, language, contents, dark, lines -> apply(view, lines, dark));
     }
     private Binding bind(View view, Highlighter renderer, String path, String contents, boolean dark, Consumer<List<NativeSyntaxEngine.Line>> apply) {
         Binding binding = new Binding(view, renderer, path, contents, dark, apply);
@@ -140,8 +140,14 @@ final class NativeSyntax implements AutoCloseable {
     @Override public void close() { if (!closed) { closed = true; ++epoch; worker.execute(cleanup); } }
 
     static void apply(TextView view, List<NativeSyntaxEngine.Line> lines) {
+        apply(view, lines, view.getCurrentTextColor());
+    }
+    static void apply(TextView view, List<NativeSyntaxEngine.Line> lines, boolean dark) {
+        apply(view, lines, new NativeSourcePalette(dark).foreground);
+    }
+    private static void apply(TextView view, List<NativeSyntaxEngine.Line> lines, int defaultForeground) {
         Spannable text = view.getText() instanceof Spannable ? (Spannable) view.getText() : new SpannableString(view.getText());
-        apply(text, lines, view.getCurrentTextColor());
+        apply(text, lines, view.getCurrentTextColor(), defaultForeground);
         if (text != view.getText()) view.setText(text, TextView.BufferType.SPANNABLE);
         view.invalidate();
     }
@@ -155,11 +161,16 @@ final class NativeSyntax implements AutoCloseable {
             ((Spannable) text).removeSpan(span);
     }
     static void apply(Spannable text, List<NativeSyntaxEngine.Line> lines, int foreground) {
+        apply(text, lines, foreground, foreground);
+    }
+    private static void apply(Spannable text, List<NativeSyntaxEngine.Line> lines, int foreground, int defaultForeground) {
         clearSpans(text);
         for (NativeSyntaxEngine.Line line : lines) for (NativeSyntaxEngine.Run run : renderRuns(text, line.offset, line.runs, foreground)) {
             int from = line.offset + run.start, end = line.offset + run.end;
             if (from < 0 || end > text.length() || end <= from) continue;
-            if (run.color != foreground) text.setSpan(new Color(run.color), from, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            // 语法主题的默认前景不是语法色，必须继承可实时切换的 TextView 颜色。
+            if (run.color != defaultForeground)
+                text.setSpan(new Color(run.color), from, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             int style = typefaceStyle(run.style);
             if (style != Typeface.NORMAL) text.setSpan(new Style(style), from, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if ((run.style & 4) != 0) text.setSpan(new Underline(), from, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -182,12 +193,16 @@ final class NativeSyntax implements AutoCloseable {
         return java.util.Collections.unmodifiableList(result);
     }
     static void draw(Canvas canvas, Paint paint, String text, List<NativeSyntaxEngine.Run> runs, float x, float baseline) {
+        draw(canvas, paint, text, runs, x, baseline, paint.getColor());
+    }
+    static void draw(Canvas canvas, Paint paint, String text, List<NativeSyntaxEngine.Run> runs, float x, float baseline, int defaultForeground) {
         if (runs.isEmpty()) { NativeCodeTabs.draw(canvas, paint, text, x, baseline); return; }
         Typeface face = paint.getTypeface(); int color = paint.getColor();
         boolean underline = paint.isUnderlineText(), strike = paint.isStrikeThruText();
         try {
             for (NativeSyntaxEngine.Run run : runs) {
-                paint.setTypeface(Typeface.create(face, typefaceStyle(run.style))); paint.setColor(run.color);
+                paint.setTypeface(Typeface.create(face, typefaceStyle(run.style)));
+                paint.setColor(run.color == defaultForeground ? color : run.color);
                 paint.setUnderlineText((run.style & 4) != 0); paint.setStrikeThruText((run.style & 8) != 0);
                 NativeCodeTabs.drawRange(canvas, paint, text, run.start, Math.min(text.length(), run.end), x, baseline);
             }

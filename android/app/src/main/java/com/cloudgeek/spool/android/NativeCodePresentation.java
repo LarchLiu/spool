@@ -27,7 +27,16 @@ final class NativeCodePresentation {
     }
     static boolean dark(NativeAppearanceSnapshot snapshot) {
         String theme = snapshot.preferences.value("code", "code_theme");
-        return theme.equals("dark") || theme.equals("auto") && snapshot.dark;
+        return theme.equals("dark") || (theme.equals("auto") || theme.equals("theme")) && snapshot.dark;
+    }
+    private static WebPalette theme(NativeAppearanceSnapshot snapshot) {
+        return snapshot.preferences.value("code", "code_theme").equals("theme") ? snapshot.palette : null;
+    }
+    static NativeSourcePalette source(NativeAppearanceSnapshot snapshot) {
+        return new NativeSourcePalette(dark(snapshot), theme(snapshot));
+    }
+    static NativeDiffPalette diff(NativeAppearanceSnapshot snapshot) {
+        return new NativeDiffPalette(dark(snapshot), theme(snapshot));
     }
     static float sizeSp(NativeAppearanceSnapshot snapshot) {
         NativeTypography.TextStyle role = NativeTypography.resolve("text.code", snapshot.textSize);

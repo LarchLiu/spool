@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { PostRenderPhase } from "@pierre/diffs";
-import { codeFontSize } from "./code-presentation";
-import { codeThemePalette } from "./code-highlight";
+import { codeFontSize, resolveCodeTheme } from "./code-presentation";
+import { codeThemePalette, codeTokenColor } from "./code-highlight";
 import {
   composerBorderColor,
   derivedComposerColors,
@@ -193,10 +193,13 @@ export function createDocumentAppearance(
           "--presentation-code-font-size",
           `${codeFontSize(next.textSize, next.preferences.code.code_size) / 16}rem`,
         );
-        root.dataset.appearanceCodeTheme =
-          next.preferences.code.code_theme === "auto"
-            ? next.theme
-            : next.preferences.code.code_theme;
+        const codeTone = resolveCodeTheme(
+          next.preferences.code.code_theme,
+          next.theme,
+        );
+        root.dataset.appearanceCodeTheme = next.preferences.code.code_theme === "theme" ? "theme" : codeTone;
+        root.dataset.appearanceCodeTone = codeTone;
+        root.style.setProperty("--presentation-code-color-scheme", codeTone);
         root.dataset.appearanceContrast = next.moreContrast ? "more" : "system";
         root.dataset.appearanceMotion = next.reduceMotion ? "reduce" : "system";
         root.dataset.appearanceTransparency = next.reduceTransparency
@@ -290,7 +293,7 @@ export function useAppearance() {
 export function useCodeTheme(base?: "light" | "dark") {
   const snapshot = useAppearance();
   const choice = snapshot.preferences.code.code_theme;
-  return choice === "auto" ? (base ?? snapshot.theme) : choice;
+  return resolveCodeTheme(choice, base ?? snapshot.theme);
 }
 
 type CodeThemeRenderer = {
@@ -309,8 +312,12 @@ export function useCodeThemeOptions<T extends object>(
   options: T & CodeThemeOptions,
   base?: "light" | "dark",
 ) {
-  const theme = useCodeTheme(base);
-  const instances = useRef(new Set<CodeThemeRenderer>());
+  const snapshot = useAppearance();
+  const choice = snapshot.preferences.code.code_theme;
+  const theme = resolveCodeTheme(choice, base ?? snapshot.theme);
+  const followsTheme = choice === "theme";
+  const follow = useRef(followsTheme);
+  const instances = useRef(new Map<CodeThemeRenderer, HTMLElement>());
   const themed = useMemo(() => {
     const value = {
       ...options,
@@ -322,6 +329,17 @@ export function useCodeThemeOptions<T extends object>(
         :where(*)::-webkit-scrollbar-track, :where(*)::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
         :where(*)::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--scrollbar-radius); }
         :where(:focus-visible) { outline: var(--focus-outline-width, 0px) var(--focus-outline-style, none) var(--focus-ring) !important; outline-offset: -2px; }
+        :host([data-code-theme="theme"]), :host([data-code-theme="theme"]) pre {
+          --diffs-bg: var(--input) !important; --diffs-fg: var(--text) !important;
+          --diffs-light-bg: var(--input) !important; --diffs-dark-bg: var(--input) !important;
+          --diffs-light: var(--text) !important; --diffs-dark: var(--text) !important;
+          --spool-code-default-light: var(--text); --spool-code-default-dark: var(--text);
+          --diffs-fg-number-override: var(--muted); --diffs-bg-buffer-override: var(--soft);
+          --diffs-bg-context-override: var(--input); --diffs-bg-context-gutter-override: var(--input);
+          --diffs-bg-separator-override: var(--soft); --diffs-bg-selection-override: var(--selected);
+          --diffs-bg-selection-number-override: var(--selected); --diffs-selection-number-fg: var(--color-primary);
+        }
+        :host([data-code-theme="theme"]) ::selection { background: var(--selected); }
         @media (forced-colors: active) {
           :host, :where(*) { scrollbar-color: auto; }
           :where(:focus-visible) { outline-color: Highlight !important; }
@@ -334,9 +352,21 @@ export function useCodeThemeOptions<T extends object>(
       ) {
         if (phase === "unmount") instances.current.delete(instance);
         else {
-          instances.current.add(instance);
+          instances.current.set(instance, node);
+          if (follow.current) node.setAttribute("data-code-theme", "theme");
+          else node.removeAttribute("data-code-theme");
           // 异步高亮完成时也使用最新主题，而非首次挂载的快照。
           instance.setThemeType(value.themeType);
+          void codeThemePalette().then((palette) => {
+            if (instances.current.get(instance) !== node) return;
+            for (const token of node.shadowRoot?.querySelectorAll<HTMLElement>("span[style]") ?? []) {
+              for (const mode of ["light", "dark"] as const) {
+                const name = `--diffs-token-${mode}`, color = token.style.getPropertyValue(name).trim();
+                if (/^#[\da-f]{6}$/i.test(color))
+                  token.style.setProperty(name, codeTokenColor(color, palette[`--code-block-${mode}-fg`], mode));
+              }
+            }
+          }).catch(() => { /* 高亮不可用时沿用已有源码色板。 */ });
         }
         return options.onPostRender?.(node, instance, phase);
       },
@@ -346,7 +376,12 @@ export function useCodeThemeOptions<T extends object>(
   useLayoutEffect(() => {
     // adapter 的子布局 effect 先运行；此处同时更新两边的主题才不会触发 forceRender。
     themed.themeType = theme;
-    for (const instance of instances.current) instance.setThemeType(theme);
+    follow.current = followsTheme;
+    for (const [instance, node] of instances.current) {
+      if (followsTheme) node.setAttribute("data-code-theme", "theme");
+      else node.removeAttribute("data-code-theme");
+      instance.setThemeType(theme);
+    }
   });
   return themed;
 }

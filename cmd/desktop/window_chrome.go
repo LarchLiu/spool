@@ -49,7 +49,7 @@ const desktopAppearancePreferencesPreload = `{
     version: value => value === 1,
     palette: {fields: {theme_style: [...styles, "custom"], custom_colors: custom, active_theme_id: {test: identity, optional: true}}},
     reading: {fields: {reading_font: ["system", "serif"], reading_spacing: ["compact", "normal", "relaxed"], reading_width: ["narrow", "normal", "wide"]}},
-    code: {fields: {code_size: ["smaller", "inherit", "larger"], code_theme: ["auto", "light", "dark"]}},
+    code: {fields: {code_size: ["smaller", "inherit", "larger"], code_theme: ["auto", "theme", "light", "dark"]}},
     layout: {fields: {density: ["compact", "normal", "comfortable"], bubble_style: ["auto", "neutral", "tinted"], corner_style: ["subtle", "normal", "rounded"]}},
     accessibility: {fields: {contrast: ["system", "more"], motion: ["system", "reduce"], transparency: ["system", "reduce"]}}
   }};

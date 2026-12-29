@@ -401,6 +401,7 @@ for (const platform of ["darwin", "win32", "linux"]) {
     const first = page();
     if (first.window.spoolDesktopAppearancePreferences !== undefined) throw Error("browser default replaced host initial value");
     const live = {preferences: clone(defaults), sequence: 2};
+    live.preferences.code.code_theme = "theme";
     live.preferences.palette = {theme_style: "custom", custom_colors: {base: "forest", light: {accent: "#AABBCC"}, dark: {background: "#112233"}}, active_theme_id: "\u{20000}".repeat(128)};
     first.emit(live);
     live.preferences.palette.custom_colors.light.accent = "#000000";
@@ -453,7 +454,7 @@ for (const platform of ["darwin", "win32", "linux"]) {
     try { first.window.spoolDesktopAppearancePreferences.preferences.palette = {}; } catch {}
     try { delete first.window.spoolDesktopAppearancePreferences; } catch {}
     const current = first.window.spoolDesktopAppearancePreferences;
-    if (current.sequence !== 2 || current.preferences.palette.custom_colors.light.accent !== "#AABBCC") throw Error("snapshot writable, aliased, stale or invalid");
+    if (current.sequence !== 2 || current.preferences.palette.custom_colors.light.accent !== "#AABBCC" || current.preferences.code.code_theme !== "theme") throw Error("snapshot writable, aliased, stale or invalid");
     for (const value of [current, current.preferences, current.preferences.palette, current.preferences.palette.custom_colors, current.preferences.palette.custom_colors.light]) {
       if (!Object.isFrozen(value)) throw Error("snapshot not deeply frozen");
     }

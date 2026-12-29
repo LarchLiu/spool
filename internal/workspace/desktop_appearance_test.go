@@ -57,12 +57,12 @@ func TestDesktopAppearanceDefaultsAndFieldDamage(t *testing.T) {
 			t.Fatalf("read repaired %q: %q", body, got)
 		}
 	}
-	body := `{"version":1,"palette":{"theme_style":"forest","custom_colors":{"base":"future","light":{"accent":"#aabbcc","background":"url(x)","text":"#010203","border":null},"dark":{"muted":"#aBcDeF"}}},"reading":{"reading_font":"serif","reading_spacing":3,"reading_width":"wide","unknown":"x"},"code":{"code_size":"larger","code_theme":"dark"},"layout":{"density":"compact","bubble_style":"future","corner_style":"rounded"},"accessibility":{"contrast":"more","motion":null,"transparency":"reduce"},"derived":"ignored"}`
+	body := `{"version":1,"palette":{"theme_style":"forest","custom_colors":{"base":"future","light":{"accent":"#aabbcc","background":"url(x)","text":"#010203","border":null},"dark":{"muted":"#aBcDeF"}}},"reading":{"reading_font":"serif","reading_spacing":3,"reading_width":"wide","unknown":"x"},"code":{"code_size":"larger","code_theme":"theme"},"layout":{"density":"compact","bubble_style":"future","corner_style":"rounded"},"accessibility":{"contrast":"more","motion":null,"transparency":"reduce"},"derived":"ignored"}`
 	putAppearanceBody(t, s, body)
 	want := defaults
 	want.Palette = AppearancePalette{ThemeStyle: "forest", CustomColors: &AppearanceCustomColors{Base: "spool", Light: &AppearanceColorOverrides{Accent: "#AABBCC", Text: "#010203"}, Dark: &AppearanceColorOverrides{Muted: "#ABCDEF"}}}
 	want.Reading = AppearanceReading{"serif", "normal", "wide"}
-	want.Code = AppearanceCode{"larger", "dark"}
+	want.Code = AppearanceCode{"larger", "theme"}
 	want.Layout = AppearanceLayout{"compact", "auto", "rounded"}
 	want.Accessibility = AppearanceAccessibility{"more", "system", "reduce"}
 	if got, readOnly, err := s.DesktopAppearance(); err != nil || readOnly || !reflect.DeepEqual(got, want) {
@@ -259,7 +259,7 @@ func TestDesktopAppearanceGroupsMergeResetAndIndependentStorage(t *testing.T) {
 	}
 	patches := map[string]string{
 		"palette": `{"theme_style":"mist"}`, "reading": `{"reading_font":"serif","reading_spacing":"relaxed","reading_width":"narrow"}`,
-		"code": `{"code_size":"smaller","code_theme":"light"}`, "layout": `{"density":"comfortable","bubble_style":"tinted","corner_style":"subtle"}`,
+		"code": `{"code_size":"smaller","code_theme":"theme"}`, "layout": `{"density":"comfortable","bubble_style":"tinted","corner_style":"subtle"}`,
 		"accessibility": `{"contrast":"more","motion":"reduce","transparency":"reduce"}`,
 	}
 	for group, patch := range patches {
@@ -551,7 +551,7 @@ func TestDesktopAppearanceDocumentedEnumsAndNullRules(t *testing.T) {
 		{"reading", "reading_spacing", []string{"compact", "normal", "relaxed"}},
 		{"reading", "reading_width", []string{"narrow", "normal", "wide"}},
 		{"code", "code_size", []string{"smaller", "inherit", "larger"}},
-		{"code", "code_theme", []string{"auto", "light", "dark"}},
+		{"code", "code_theme", []string{"auto", "theme", "light", "dark"}},
 		{"layout", "density", []string{"compact", "normal", "comfortable"}},
 		{"layout", "bubble_style", []string{"auto", "neutral", "tinted"}},
 		{"layout", "corner_style", []string{"subtle", "normal", "rounded"}},

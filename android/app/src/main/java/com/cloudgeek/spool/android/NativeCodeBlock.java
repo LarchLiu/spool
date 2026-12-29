@@ -152,8 +152,8 @@ final class NativeCodeBlock extends NativeSurface implements NativeMarkdownFlowB
             presentationSize = size; NativeCodePresentation.text(ui, code, snapshot);
             requestLayout();
         }
-        NativeDiffPalette palette = new NativeDiffPalette(dark);
-        NativeSourcePalette sourcePalette = new NativeSourcePalette(dark);
+        NativeDiffPalette palette = NativeCodePresentation.diff(snapshot);
+        NativeSourcePalette sourcePalette = NativeCodePresentation.source(snapshot);
         WebPalette chrome = codeChrome = snapshot.palette;
         updateAppearance(chrome.input, chrome.borderStrong, 10, chrome.shadow);
         // 宿主外壳跟随主题；正文的背景、前景与选区仍整套服从 code_theme。

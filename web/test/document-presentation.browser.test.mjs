@@ -475,6 +475,24 @@ test(
     }
     assert.equal(palettes[0].revision, palettes[1].revision);
     assert.equal(palettes[0].layout, palettes[1].layout);
+    await update(page, null, "code", { code_theme: "theme" });
+    for (const input of ["#9D9D9D", "#18A46C", "#FFFFFF"]) {
+      await update(page, null, "palette", { theme_style: "custom", custom_colors: { base: "spool", light: { input } } });
+      const comment = await page.evaluate(() => {
+        const b = window.beforeFile, token = [...b.code.querySelectorAll(".markdown-code-token")].find(token => token.textContent.includes("// syntax"));
+        const plain = [...b.root.querySelectorAll("pre code")].find(code => code.textContent.includes("long-unbroken-path"));
+        const probe = document.createElement("span"); probe.style.backgroundColor = "var(--input)"; b.root.append(probe);
+        const result = { color: getComputedStyle(token).color, background: getComputedStyle(b.code.parentElement).backgroundColor,
+          plainBackground: getComputedStyle(plain.parentElement).backgroundColor, expectedBackground: getComputedStyle(probe).backgroundColor,
+          same: b.code === document.querySelector(".file-preview-scroll pre code"),
+          selection: getSelection().toString() === b.text, left: b.code.parentElement.scrollLeft === b.left };
+        probe.remove(); return result;
+      });
+      assert.equal(comment.color, "rgb(115, 115, 115)");
+      assert.equal(comment.background, comment.expectedBackground);
+      assert.equal(comment.plainBackground, comment.expectedBackground);
+      assert.equal(comment.same, true); assert.equal(comment.selection, true); assert.equal(comment.left, true);
+    }
     await update(page, "large", "reading", {
       reading_font: "serif",
       reading_spacing: "relaxed",
@@ -748,7 +766,7 @@ test(
       });
       await frames(page);
       await selectShadowSource(page);
-      for (const code_theme of ["dark", "light", "dark"]) {
+      for (const code_theme of ["dark", "light", "theme", "dark"]) {
         await update(page, null, "code", { code_theme });
         await retainedShadowSource(page);
       }
@@ -761,6 +779,40 @@ test(
             light: { background, accent: "#FFFF00" },
           },
         }).then(() => retainedShadowSource(page));
+      await update(page, null, "code", { code_theme: "theme" });
+      for (const theme of ["light", "dark"]) for (const style of ["mist", "forest"]) {
+        await page.evaluate(theme => window.spoolDocumentPresentation.setUI({ theme, language: "en" }), theme);
+        await update(page, null, "palette", { theme_style: style });
+        await retainedShadowSource(page);
+        const colors = await page.evaluate(() => {
+          const host = document.querySelector("diffs-container"), pre = host.shadowRoot.querySelector("pre");
+          const probe = document.createElement("span"); probe.style.color = "var(--text)"; probe.style.backgroundColor = "var(--input)";
+          host.parentElement.append(probe);
+          const actual = getComputedStyle(pre), expected = getComputedStyle(probe);
+          const result = [actual.backgroundColor, expected.backgroundColor, actual.color, expected.color,
+            JSON.stringify({ follow: host.getAttribute("data-code-theme"), bg: actual.getPropertyValue("--diffs-bg"), input: actual.getPropertyValue("--input") })];
+          probe.remove(); return result;
+        });
+        assert.equal(colors[0], colors[1], `${name}/${theme}/${style} 代码背景跟随主题 ${colors[4]}`);
+        assert.equal(colors[2], colors[3], `${name}/${theme}/${style} 基础文字跟随主题`);
+      }
+      await page.evaluate(() => window.spoolDocumentPresentation.setUI({ theme: "light", language: "en" }));
+      for (const input of ["#9D9D9D", "#18A46C", "#FFFFFF"]) {
+        await update(page, null, "palette", { theme_style: "custom", custom_colors: { base: "spool", light: { input } } });
+        await retainedShadowSource(page);
+        const colors = await page.evaluate(() => {
+          const host = document.querySelector("diffs-container"), pre = host.shadowRoot.querySelector("pre");
+          const probe = document.createElement("span"); probe.style.cssText = "background:var(--input);color:var(--diffs-addition-base)"; pre.append(probe);
+          const expected = getComputedStyle(probe), tokens = [...pre.querySelectorAll("span[style]")].filter(token => token.style.getPropertyValue("--diffs-token-light"));
+          const result = { bg: getComputedStyle(pre).backgroundColor, expectedBg: expected.backgroundColor,
+            added: expected.color, tokens: tokens.length, tone: document.documentElement.dataset.appearanceCodeTone };
+          probe.remove(); return result;
+        });
+        assert.equal(colors.bg, colors.expectedBg, `${name}/${input}`);
+        assert.equal(colors.tone, "light");
+        assert.ok(colors.tokens > 0, `${name}/${input}`);
+        if (name !== "source") assert.equal(colors.added, "rgb(24, 164, 108)");
+      }
       // setThemeType 也修改 instance.options；下一次 adapter render 不能重建。
       await update(page, "small", "code", { code_size: "larger" });
       await retainedShadowSource(page);
@@ -803,7 +855,7 @@ test(
         theme,
       );
       await frames(page);
-      for (const code_theme of ["light", "dark"]) {
+      for (const code_theme of ["light", "dark", "theme"]) {
         await update(page, null, "code", { code_theme });
         const colors = await page.evaluate(async () => {
           const { mountPlainSource } =
@@ -830,11 +882,25 @@ test(
                 getComputedStyle(row.querySelector(".file-line-number")).color,
               ),
             };
+            const probe = document.createElement("span");
+            probe.style.cssText = "background:var(--selected);color:var(--color-primary)";
+            mount.append(probe);
+            const expected = getComputedStyle(probe);
+            values.expectedSelection = rgb(expected.backgroundColor);
+            values.expectedNumber = rgb(expected.color);
+            probe.style.color = "var(--muted)";
+            values.expectedMuted = rgb(getComputedStyle(probe).color);
+            values.muted = rgb(getComputedStyle(mount.querySelector(".file-source-line:not(.highlighted) .file-line-number")).color);
             return values;
           } finally {
             close();
           }
         });
+        if (code_theme === "theme") {
+          assert.deepEqual(colors.bg, colors.expectedSelection);
+          assert.deepEqual(colors.number, colors.expectedNumber);
+          assert.deepEqual(colors.muted, colors.expectedMuted);
+        }
         const luminance = (rgb) =>
           rgb
             .map((v) => {

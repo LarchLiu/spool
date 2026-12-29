@@ -47,9 +47,9 @@ final class NativeMermaidPreview extends Dialog {
             String key = NativeCodePresentation.sizePx(source, next) + "|" + ui.locale;
             if (!metrics.equals(key)) { metrics = key; NativeCodePresentation.text(ui, source, next); }
             boolean dark = NativeCodePresentation.dark(next);
-            NativeSourcePalette palette = new NativeSourcePalette(dark);
+            NativeSourcePalette palette = NativeCodePresentation.source(next);
             source.setTextColor(palette.foreground); source.setHighlightColor(palette.selection);
-            source.setBackgroundColor(new NativeDiffPalette(dark).bg);
+            source.setBackgroundColor(NativeCodePresentation.diff(next).bg);
             if (syntaxDark == null || syntaxDark != dark) {
                 syntaxDark = dark;
                 if (syntax != null) { syntax.close(); syntax = null; }
@@ -61,7 +61,7 @@ final class NativeMermaidPreview extends Dialog {
         HorizontalScrollView horizontal = new HorizontalScrollView(ui.context);
         horizontal.addView(source, new FrameLayout.LayoutParams(-2, -2));
         fallback = new ScrollView(ui.context); fallback.addView(horizontal); fallback.setVisibility(View.GONE);
-        NativeCodePresentation.bind(ui, fallback, next -> fallback.setBackgroundColor(new NativeDiffPalette(NativeCodePresentation.dark(next)).bg));
+        NativeCodePresentation.bind(ui, fallback, next -> fallback.setBackgroundColor(NativeCodePresentation.diff(next).bg));
         status = presentation.secondary(ui.t("Rendering diagram…")); status.setGravity(Gravity.CENTER);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         // Keep the original vector cache/compiler owner; appearance changes only repaint the host chrome.

@@ -69,7 +69,7 @@ final class NativeUnifiedDiff extends View implements NativeDocumentAnchor.Lines
                 for (Row row : rows) widest = Math.max(widest, NativeCodeTabs.width(text, row.text, row.text.length()));
                 contentWidth = Math.round(widest) + gutter + ui.dp(12); requestLayout();
             }
-            palette = new NativeDiffPalette(NativeCodePresentation.dark(snapshot));
+            palette = NativeCodePresentation.diff(snapshot);
             setBackgroundColor(palette.bg); invalidate();
         });
     }

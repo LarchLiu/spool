@@ -446,6 +446,7 @@ final class NativeText {
             case "Follow system": return "跟随系统";
             case "Follow text size": return "跟随字号";
             case "Follow theme": return "跟随主题";
+            case "Follow theme colors": return "跟随主题配色";
             case "Forest": return "森林";
             case "Fork conversation": return "分叉对话";
             case "Fork from here": return "从此处分叉";
@@ -631,13 +632,13 @@ final class NativeText {
             case "More contrast": return "更高对比度";
             case "Motion effects": return "动画效果";
             case "Move chat window (arrow keys)": return "移动聊天窗口（也可使用方向键）";
-            case "Move down": return "下移";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Move down": return "下移";
             case "Move up": return "上移";
             case "Name": return "名称";
             case "Narrow": return "窄";
@@ -837,13 +838,13 @@ final class NativeText {
             case "Red": return "红色";
             case "Reduce motion": return "减少动画";
             case "Reduce transparency": return "降低透明度";
-            case "Refresh": return "刷新";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "Refresh": return "刷新";
             case "Refresh Git information": return "刷新 Git 信息";
             case "Refresh diff preview": return "刷新差异预览";
             case "Refresh file preview": return "刷新文件预览";
@@ -1043,13 +1044,13 @@ final class NativeText {
             case "Switch to voice input": return "切换到语音输入";
             case "System": return "系统";
             case "System accessibility requirements always take priority. Follow system uses platform defaults when no system signal is available.": return "系统无障碍要求始终优先。无法获取系统设置时，“跟随系统”使用平台默认值。";
-            case "System font": return "系统字体";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "System font": return "系统字体";
             case "System: delegated tasks finished; continuing the assignment": return "系统：委派任务已完成，继续处理原任务";
             case "Table": return "表格";
             case "Tailscale": return "Tailscale";
@@ -1249,13 +1250,13 @@ final class NativeText {
             case "Zoom in": return "放大";
             case "Zoom out": return "缩小";
             case "[<objective>|clear|edit <objective>|pause|resume]": return "[<目标>|clear|edit <目标>|pause|resume]";
-            case "[clear|pause]": return "[clear|pause]";
             default: return null;
         }
     }
 
     private static String chinese6(String key) {
         switch (key) {
+            case "[clear|pause]": return "[clear|pause]";
             case "[off|<message>]": return "[off|<消息>]";
             case "[preset]": return "[预设]";
             case "adb is not installed on the server.": return "服务器上没有安装 adb。";
@@ -1853,6 +1854,7 @@ final class NativeText {
             case "Follow system": return "システムに従う";
             case "Follow text size": return "文字サイズに合わせる";
             case "Follow theme": return "テーマに合わせる";
+            case "Follow theme colors": return "テーマの配色に合わせる";
             case "Forest": return "フォレスト";
             case "Fork conversation": return "会話を分岐";
             case "Fork from here": return "ここから分岐";
@@ -2038,13 +2040,13 @@ final class NativeText {
             case "More contrast": return "コントラストを高める";
             case "Motion effects": return "アニメーション効果";
             case "Move chat window (arrow keys)": return "チャットウィンドウを移動（矢印キーも使用可能）";
-            case "Move down": return "下へ移動";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Move down": return "下へ移動";
             case "Move up": return "上へ移動";
             case "Name": return "名前";
             case "Narrow": return "狭い";
@@ -2244,13 +2246,13 @@ final class NativeText {
             case "Red": return "赤";
             case "Reduce motion": return "動きを減らす";
             case "Reduce transparency": return "透明度を下げる";
-            case "Refresh": return "更新";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "Refresh": return "更新";
             case "Refresh Git information": return "Git 情報を更新";
             case "Refresh diff preview": return "差分プレビューを更新";
             case "Refresh file preview": return "ファイルプレビューを更新";
@@ -2450,13 +2452,13 @@ final class NativeText {
             case "Switch to voice input": return "音声入力に切り替える";
             case "System": return "システム";
             case "System accessibility requirements always take priority. Follow system uses platform defaults when no system signal is available.": return "システムのアクセシビリティ要件が常に優先されます。システム設定を取得できない場合、「システムに従う」はプラットフォームの既定値を使います。";
-            case "System font": return "システムフォント";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "System font": return "システムフォント";
             case "System: delegated tasks finished; continuing the assignment": return "システム：委任タスクが完了し、元の作業を続行します";
             case "Table": return "テーブル";
             case "Tailscale": return "Tailscale";
@@ -2656,13 +2658,13 @@ final class NativeText {
             case "Zoom in": return "拡大";
             case "Zoom out": return "縮小";
             case "[<objective>|clear|edit <objective>|pause|resume]": return "[<目標>|clear|edit <目標>|pause|resume]";
-            case "[clear|pause]": return "[clear|pause]";
             default: return null;
         }
     }
 
     private static String japanese6(String key) {
         switch (key) {
+            case "[clear|pause]": return "[clear|pause]";
             case "[off|<message>]": return "[off|<メッセージ>]";
             case "[preset]": return "[プリセット]";
             case "adb is not installed on the server.": return "サーバーに adb がインストールされていません。";

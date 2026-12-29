@@ -86,6 +86,7 @@
           "label": "Code colors",
           "options": [
             { "value": "auto", "label": "Follow display mode" },
+            { "value": "theme", "label": "Follow theme colors" },
             { "value": "light", "label": "Light" },
             { "value": "dark", "label": "Dark" }
           ]

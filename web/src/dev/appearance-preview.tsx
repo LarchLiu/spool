@@ -20,7 +20,7 @@ const fields = [
   ["reading", "reading_spacing", "阅读行距", ["compact", "normal", "relaxed"]],
   ["reading", "reading_width", "阅读栏宽", ["narrow", "normal", "wide"]],
   ["code", "code_size", "代码字号", ["smaller", "inherit", "larger"]],
-  ["code", "code_theme", "代码配色", ["auto", "light", "dark"]],
+  ["code", "code_theme", "代码配色", ["auto", "theme", "light", "dark"]],
   ["layout", "density", "界面密度", ["compact", "normal", "comfortable"]],
   ["layout", "corner_style", "圆角策略", ["subtle", "normal", "rounded"]],
   ["accessibility", "contrast", "增强对比度", ["system", "more"]],

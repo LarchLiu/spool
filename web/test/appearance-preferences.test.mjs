@@ -31,6 +31,16 @@ test("五组默认与严格字段/枚举、色值、空覆盖校验", () => {
   for (const [group, patch] of [["reading", { reading_font: "webfont" }], ["layout", { density: null }], ["accessibility", { motion: "allow" }], ["code", { text_size: "large" }], ["palette", { custom_colors: { base: "custom" } }], ["palette", { custom_colors: { base: "spool", light: { accent: "url(example)" } } }], ["palette", { custom_colors: { base: "spool", dark: { accent: "#11223344" } } }], ["palette", { custom_colors: { base: "spool" }, active_theme_id: "id" }]]) assert.throws(() => validateAppearancePatch(group, patch));
   assert.equal(patchAppearance(defaultAppearance, "palette", { custom_colors: { base: "forest", light: { accent: "#aabbcc" } } }).palette.custom_colors.light.accent, "#AABBCC");
 });
+test("跟随主题配色可保存并从浏览器存储恢复，重置仍使用跟随显示模式", async t => {
+  const values = new Map();
+  const first = browser(t, "/", values);
+  await first.store.update("code", { code_theme: "theme" });
+  assert.equal(first.store.getSnapshot().preferences.code.code_theme, "theme");
+  const restored = browser(t, "/", values);
+  assert.equal(restored.store.getSnapshot().preferences.code.code_theme, "theme");
+  await restored.store.reset("code");
+  assert.equal(restored.store.getSnapshot().preferences.code.code_theme, "auto");
+});
 test("末尾换行的色值在各写入口拒绝，读取只丢弃坏角色而不破坏其余配色", () => {
   for (const suffix of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
     const color = "#FFFFFF" + suffix;

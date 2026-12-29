@@ -115,7 +115,7 @@ var appearanceGroups = func() map[string]appearanceField {
 			"reading_width": appearanceEnum("narrow", "normal", "wide"),
 		}},
 		"code": {fields: map[string]appearanceField{
-			"code_size": appearanceEnum("smaller", "inherit", "larger"), "code_theme": appearanceEnum("auto", "light", "dark"),
+			"code_size": appearanceEnum("smaller", "inherit", "larger"), "code_theme": appearanceEnum("auto", "theme", "light", "dark"),
 		}},
 		"layout": {fields: map[string]appearanceField{
 			"density": appearanceEnum("compact", "normal", "comfortable"), "bubble_style": appearanceEnum("auto", "neutral", "tinted"),
