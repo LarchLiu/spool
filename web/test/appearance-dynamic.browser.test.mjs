@@ -14,7 +14,7 @@ async function start(t) {
   const server = await createTestViteServer(t, { configFile: fileURLToPath(new URL("../typography-preview.config.mjs", import.meta.url)), server: { port: 0, strictPort: false } });
   await server.listen();
   const browser = await chromium.launch({ executablePath: chrome, headless: true }); t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 1280, height: 1800 } });
+  const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 1800 } });
   await context.addInitScript(() => { window.ownedAppearanceStorage = localStorage; });
   return { context, url: `${server.resolvedUrls.local[0]}dev/typography` };
 }

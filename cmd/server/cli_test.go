@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
 	"spool/internal/diagnostics"
 	"spool/internal/testutil/voxlfixture"
 	"spool/internal/workspace"
@@ -68,6 +69,33 @@ func cliOK(t *testing.T, root string, args ...string) string {
 		t.Fatalf("%v: %v\n%s", args, err, out)
 	}
 	return out
+}
+
+// Lower fixture password hashes to bcrypt.MinCost so repeated /api/login calls
+// exercise real authentication without paying production bcrypt cost per login.
+func useMinCostPasswordHashes(t *testing.T, root, password string) {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := workspace.OpenAdministration(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := s.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+	}()
+	db, err := sql.Open("sqlite", s.Store.DatabasePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE users SET password_hash=?`, string(hash)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func decode[T any](t *testing.T, text string) T {

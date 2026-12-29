@@ -96,11 +96,11 @@ function wrapped(result) {
   }
 }
 
-const stepsFor = (workflow) => ["go-test", "go-vet"].map((id) => {
-  const step = workflow.jobs["go-check"].steps.find((step) => step.id === id);
-  assert.ok(step, `${workflow.name}: missing ${id} step`);
-  return step;
-});
+const stepsFor = (workflow) => {
+  const step = workflow.jobs["go-check"].steps.find((step) => step.id === "go-test");
+  assert.ok(step, `${workflow.name}: missing go-test step`);
+  return [step];
+};
 
 // 假 CLI 直接调用真实选择逻辑，不在夹具 dispatcher 中重复实现分组。
 test("CI groups partition every listed package, including new workspace children and SDK packages", posix, (t) => {
@@ -183,7 +183,7 @@ test("CI preserves test and vet child failures and signal exit codes", posix, (t
 });
 
 for (const workflow of workflows) {
-  test(`${workflow.name} installs Web dependencies before tooling and frontend checks`, () => {
+  test(`${workflow.name} installs Web dependencies before tooling and frontend build`, () => {
     const steps = workflow.jobs.prepare.steps;
     const installs = steps.map((step, index) => ({ step, index }))
       .filter(({ step }) => step.run === "bun run --bun --cwd web bun install --frozen-lockfile");
@@ -191,12 +191,15 @@ for (const workflow of workflows) {
     const install = installs[0].index;
     const setup = steps.findIndex((step) => step.uses?.startsWith("oven-sh/setup-bun@"));
     const tools = steps.findIndex((step) => step.run === "make test-tools");
-    const frontend = steps.findIndex((step) => step.name === "Build and test frontend");
+    const frontend = steps.findIndex((step) => step.name === "Build frontend");
     assert.ok(setup >= 0 && setup < install);
     assert.ok(install < tools && tools < frontend);
+    const webTest = workflow.jobs["web-test"];
+    assert.equal(webTest.needs, "prepare");
+    assert.ok(webTest.steps.some((step) => step.run === "make test-web"));
   });
 
-  test(`${workflow.name} YAML keeps both fail-fast Go groups ahead of all build and publication paths`, () => {
+  test(`${workflow.name} YAML runs checks and builds concurrently after prepare and gates publication on all jobs`, () => {
     const { jobs } = workflow;
     const check = jobs["go-check"];
     assert.equal(check.needs, "prepare");
@@ -213,19 +216,24 @@ for (const workflow of workflows) {
     const upload = jobs.prepare.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@") && step.with.name === download.with.name);
     assert.deepEqual(upload.with.path.trim().split(/\s+/), ["frontend/", "assets/icon.png", "tray.png"]);
     assert.equal(upload.with["if-no-files-found"], "error");
-    assert.equal(jobs.prepare.steps.find((step) => step.id === "browser").env.CHROME_BIN, "/usr/bin/google-chrome");
+    assert.equal(jobs["browser-test"].needs, "prepare");
+    assert.equal(jobs["browser-test"].steps.find((step) => step.id === "browser").env.CHROME_BIN, "/usr/bin/google-chrome");
+    assert.equal(jobs["go-vet"].needs, "prepare");
+    assert.ok(jobs["go-vet"].steps.some((step) => step.run?.includes("go vet ./... spool/sdk/acp/...")));
     for (const step of stepsFor(workflow)) {
       assert.equal(step.shell, "bash");
       assert.equal(step.if, undefined);
       assert.equal(step["continue-on-error"], undefined);
     }
-    assert.deepEqual(jobs.build.needs, ["prepare", "go-check"]);
+    assert.equal(jobs.build.needs, "prepare");
     assert.deepEqual(jobs.smoke.needs, ["prepare", "build"]);
-    const gated = ["prepare", "go-check", "build", "smoke"];
+    const gated = ["prepare", "web-test", "browser-test", "go-check", "go-vet", "build", "smoke"];
     if (workflow.name === "Release") {
-      assert.deepEqual(jobs.android.needs, ["prepare", "go-check"]);
-      assert.deepEqual(jobs.relay.needs, ["prepare", "go-check"]);
-      assert.deepEqual(jobs.publish.needs, ["prepare", "build", "android", "smoke", "relay"]);
+      assert.equal(jobs.android.needs, "prepare");
+      assert.equal(jobs.relay.needs, "prepare");
+      const relayTest = jobs.relay.steps.find((step) => step.name === "Test Relay and deployment configuration");
+      assert.equal(relayTest.if, "matrix.image == 'relay' && matrix.arch == 'amd64'");
+      assert.deepEqual(jobs.publish.needs, ["prepare", "web-test", "browser-test", "go-check", "go-vet", "build", "android", "smoke", "relay"]);
       gated.push("android", "relay", "publish");
     }
     for (const job of gated) {
@@ -240,7 +248,7 @@ for (const workflow of workflows) {
     const setups = Object.entries(workflow.jobs).flatMap(([job, config]) => (config.steps ?? [])
       .filter((step) => step.uses?.startsWith("actions/setup-go@") && step.with["go-version-file"] === "go.mod")
       .map((step) => ({ job, step })));
-    assert.equal(setups.length, 4);
+    assert.equal(setups.length, 6);
     let checkPatterns;
     for (const { job, step } of setups) {
       const patterns = step.with["cache-dependency-path"].trim().split("\n").map((line) => line.trim());

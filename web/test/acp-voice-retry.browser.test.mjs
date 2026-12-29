@@ -59,7 +59,7 @@ test("真实 ACP 失败录音按原目标归一化，明确新选择和无覆盖
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
   for (const scenario of ["narrowed", "fingerprint", "legacy-scope", "new-choice", "hydrated-choice", "known-source-change", "foreign-choice", "no-override", "unavailable", "queue", "queue-ended", "background-native", "catalog-timeout", "target-timeout"]) await context.test(scenario, async check => {
-    const page = await browser.newPage(); check.after(() => page.close());
+    const page = await browser.newPage({ locale: "en-US" }); check.after(() => page.close());
     page.setDefaultTimeout(8_000);
     await page.addInitScript(microphone);
     await page.addInitScript(() => {

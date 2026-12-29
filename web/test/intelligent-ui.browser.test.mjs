@@ -55,7 +55,7 @@ test(
       headless: true,
     });
     t.after(() => browser.close());
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: "en-US" });
     page.setDefaultTimeout(15000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));

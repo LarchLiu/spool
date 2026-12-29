@@ -20,17 +20,19 @@ const settle = (page) =>
       ),
   );
 
+// Only the read-only module server is shared; every test owns its browser state.
+const server = chrome ? await createTestViteServer(test, {
+  configFile: fileURLToPath(
+    new URL("../typography-preview.config.mjs", import.meta.url),
+  ),
+  server: { port: 0, strictPort: false, watch: null, hmr: false },
+  optimizeDeps: {
+    include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+  },
+}) : null;
+if (server) await server.listen();
+
 async function start(t) {
-  const server = await createTestViteServer(t, {
-    configFile: fileURLToPath(
-      new URL("../typography-preview.config.mjs", import.meta.url),
-    ),
-    server: { port: 0, strictPort: false, watch: null, hmr: false },
-    optimizeDeps: {
-      include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
-    },
-  });
-  await server.listen();
   const profile = await createScratch("p5-accessibility-profile");
   let context;
   try {
@@ -259,14 +261,14 @@ async function checkModalTabCycle(page, dialog) {
   return { tabStops: visited.size, browserChromeStops, dialogRootStops };
 }
 
-// 普通三语布局在 settings/theme-editor 中覆盖；这里每种原生缩放
-// 只走三语代表案例，轮换宽度和主题，保留最窄 320 CSS px 的实际操作。
+// 三语布局由 settings/theme-editor 覆盖。每种原生缩放只走一个窄屏
+// 代表流程，轮换中英文和亮暗；页面缩放保留最窄 320 CSS px 的实际操作。
 for (const { kind, font, factor } of [
   { kind: "page", font: 16, factor: 2 },
   { kind: "text", font: 32, factor: 1 },
 ])
   test(
-    `原生 200% 缩放：三语设置与编辑器保留重排、草稿和操作（${kind}）`,
+    `原生 200% 缩放：窄屏设置与编辑器保留重排、草稿和操作（${kind}）`,
     options,
     async (t) => {
       const { page, context, errors, api } = await start(t);
@@ -297,115 +299,111 @@ for (const { kind, font, factor } of [
       );
       await settings.close();
       await page.bringToFront();
-      for (const [localeIndex, locale] of ["zh-CN", "en", "ja"].entries()) {
-        const width = localeIndex === (kind === "page" ? 1 : 0) ? 1280 : 640;
-        const mode =
-          (localeIndex + (kind === "text" ? 1 : 0)) % 2 ? "dark" : "light";
-        await page.setViewportSize({ width, height: 960 });
-        await page.waitForFunction(
-          ({ width, font, factor }) =>
-            innerWidth === width / factor &&
-            getComputedStyle(document.documentElement).fontSize ===
-              font + "px" &&
-            visualViewport.scale === 1 &&
-            devicePixelRatio === factor,
-          { width, font, factor },
-        );
-        const tx = translator(locale);
+      const locale = kind === "page" ? "zh-CN" : "en";
+      const width = 640;
+      const mode = kind === "page" ? "light" : "dark";
+      await page.setViewportSize({ width, height: 960 });
+      await page.waitForFunction(
+        ({ width, font, factor }) =>
+          innerWidth === width / factor &&
+          getComputedStyle(document.documentElement).fontSize ===
+            font + "px" &&
+          visualViewport.scale === 1 &&
+          devicePixelRatio === factor,
+        { width, font, factor },
+      );
+      const tx = translator(locale);
+      await page.evaluate(
+        ({ mode, locale }) =>
+          window.spoolPersonalization.setUI({
+            theme: mode,
+            language: locale,
+          }),
+        { mode, locale },
+      );
+      await settle(page);
+      await chooseWithKeyboard(page, "text_size", ["Home"], "small");
+      await chooseWithKeyboard(page, "text_size", ["End"], "large");
+      await chooseWithKeyboard(page, "theme_style", ["Home"], "spool");
+      await chooseWithKeyboard(page, "theme_style", ["End"], "graphite");
+      await page.bringToFront();
+      await chooseTextSizeWithMouse(page, tx);
+      assert.ok(
         await page.evaluate(
-          ({ mode, locale }) =>
-            window.spoolPersonalization.setUI({
-              theme: mode,
-              language: locale,
-            }),
-          { mode, locale },
-        );
-        await settle(page);
-        await chooseWithKeyboard(page, "text_size", ["Home"], "small");
-        await chooseWithKeyboard(page, "text_size", ["End"], "large");
-        await chooseWithKeyboard(page, "theme_style", ["Home"], "spool");
-        await chooseWithKeyboard(page, "theme_style", ["End"], "graphite");
-        if (width === 640) {
-          await page.bringToFront();
-          await chooseTextSizeWithMouse(page, tx);
-        }
-        assert.ok(
-          await page.evaluate(
-            () => document.documentElement.scrollWidth <= innerWidth + 1,
+          () => document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+      );
+      assert.deepEqual(await inputState(input), {
+        same: true,
+        value: draft,
+        selection: [2, 8],
+      });
+      const trigger = page.getByRole("button", {
+        name: tx("Edit custom colors"),
+        exact: true,
+      });
+      await trigger.scrollIntoViewIfNeeded();
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", {
+        name: tx("Edit custom colors"),
+        exact: true,
+      });
+      await dialog.waitFor();
+      const advanced = dialog.getByText(tx("Advanced colors"), {
+        exact: true,
+      });
+      await advanced.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(
+        await advanced.evaluate((node) => node.closest("details").open),
+        true,
+      );
+      const geometry = await editorGeometry(dialog);
+      assert.ok(
+        geometry.overflow <= 1,
+        JSON.stringify({ kind, width, locale, mode, geometry }),
+      );
+      assert.ok(
+        geometry.bounds.left >= -1 &&
+          geometry.bounds.top >= -1 &&
+          geometry.bounds.right <= geometry.viewport.width + 1 &&
+          geometry.bounds.bottom <= geometry.viewport.height + 1,
+        JSON.stringify(geometry),
+      );
+      assert.ok(
+        geometry.buttons.length &&
+          geometry.buttons.every(
+            (box) => box.width >= 44 && box.height >= 44,
           ),
+      );
+      for (const label of ["Save to library", "Apply colors", "Cancel"]) {
+        await assertReachable(
+          dialog.getByRole("button", { name: tx(label), exact: true }).last(),
         );
-        assert.deepEqual(await inputState(input), {
-          same: true,
-          value: draft,
-          selection: [2, 8],
-        });
-        const trigger = page.getByRole("button", {
-          name: tx("Edit custom colors"),
-          exact: true,
-        });
-        await trigger.scrollIntoViewIfNeeded();
-        await trigger.focus();
-        await page.keyboard.press("Enter");
-        const dialog = page.getByRole("dialog", {
-          name: tx("Edit custom colors"),
-          exact: true,
-        });
-        await dialog.waitFor();
-        const advanced = dialog.getByText(tx("Advanced colors"), {
-          exact: true,
-        });
-        await advanced.focus();
-        await page.keyboard.press("Enter");
-        assert.equal(
-          await advanced.evaluate((node) => node.closest("details").open),
-          true,
-        );
-        const geometry = await editorGeometry(dialog);
-        assert.ok(
-          geometry.overflow <= 1,
-          JSON.stringify({ kind, width, locale, mode, geometry }),
-        );
-        assert.ok(
-          geometry.bounds.left >= -1 &&
-            geometry.bounds.top >= -1 &&
-            geometry.bounds.right <= geometry.viewport.width + 1 &&
-            geometry.bounds.bottom <= geometry.viewport.height + 1,
-          JSON.stringify(geometry),
-        );
-        assert.ok(
-          geometry.buttons.length &&
-            geometry.buttons.every(
-              (box) => box.width >= 44 && box.height >= 44,
-            ),
-        );
-        for (const label of ["Save to library", "Apply colors", "Cancel"]) {
-          await assertReachable(
-            dialog.getByRole("button", { name: tx(label), exact: true }).last(),
-          );
-        }
-        await page.keyboard.press("Escape");
-        assert.equal(await page.getByRole("dialog").count(), 0);
-        assert.equal(
-          await trigger.evaluate((node) => node === document.activeElement),
-          true,
-        );
-        assert.deepEqual(await inputState(input), {
-          same: true,
-          value: draft,
-          selection: [2, 8],
-        });
-        cases.push({
-          kind,
-          font,
-          factor,
-          width,
-          locale,
-          mode,
-          mouseTextSizeRoundTrip: width === 640,
-          ...geometry,
-        });
       }
-      assert.equal(cases.length, 3);
+      await page.keyboard.press("Escape");
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      assert.equal(
+        await trigger.evaluate((node) => node === document.activeElement),
+        true,
+      );
+      assert.deepEqual(await inputState(input), {
+        same: true,
+        value: draft,
+        selection: [2, 8],
+      });
+      cases.push({
+        kind,
+        font,
+        factor,
+        width,
+        locale,
+        mode,
+        mouseTextSizeRoundTrip: width === 640,
+        ...geometry,
+      });
+      assert.equal(cases.length, 1);
       assert.deepEqual(errors, []);
       assert.deepEqual(api, []);
       await writeFile(

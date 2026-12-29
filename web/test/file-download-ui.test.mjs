@@ -121,7 +121,7 @@ export function cancelDesktopDownload(id) {
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: "en-US" });
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
   await page.goto(origin + "/download-flow");
   await page.getByRole("button", { name: "开始下载" }).click();

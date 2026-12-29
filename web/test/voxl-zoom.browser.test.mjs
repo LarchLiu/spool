@@ -146,6 +146,7 @@ test(
       }
     });
     const page = await browser.newPage({
+      locale: "en-US",
       viewport: { width: 1000, height: 800 },
       hasTouch: true,
       isMobile: true,
@@ -565,6 +566,7 @@ test(
     );
 
     const mouse = await browser.newPage({
+      locale: "en-US",
       viewport: { width: 1000, height: 800 },
     });
     mouse.on("pageerror", (error) => errors.push(error.message));

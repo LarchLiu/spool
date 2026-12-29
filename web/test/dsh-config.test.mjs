@@ -57,7 +57,7 @@ test("DSH model drafts refresh reasoning before the first message and retain onl
   const {chromium} = await import("playwright");
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true});
   context.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: "en-US" });
   const reads = [], errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/catalog/agents/config?**", async route => {

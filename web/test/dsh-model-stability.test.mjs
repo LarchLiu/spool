@@ -49,7 +49,7 @@ async function fixture(context, connected = false, preview = false) {
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 1100, height: 800 } });
   const errors = [], reads = [], writes = [], held = [];
   let holdReads = false, holdWrites = false, waiter;
   const nextHeld = () => held.length ? Promise.resolve(held.shift()) : new Promise(resolve => { waiter = resolve; });

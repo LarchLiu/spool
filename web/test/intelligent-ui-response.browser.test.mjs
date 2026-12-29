@@ -59,6 +59,7 @@ test(
     });
     t.after(() => browser.close());
     const page = await browser.newPage({
+      locale: "en-US",
       viewport: { width: 1000, height: 1000 },
     });
     page.setDefaultTimeout(15000);

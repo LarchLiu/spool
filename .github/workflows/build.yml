@@ -18,9 +18,9 @@ concurrency:
 
 jobs:
   prepare:
-    name: Verify and prepare build
+    name: Prepare build assets
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     outputs:
       commit: ${{ steps.source.outputs.commit }}
       version: ${{ steps.config.outputs.version }}
@@ -28,7 +28,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
-          fetch-depth: 0
           persist-credentials: false
       - name: Resolve build source
         id: source
@@ -55,11 +54,61 @@ jobs:
       - name: Validate test build configuration without changing metadata
         id: config
         run: bun tools/prepare-build.mjs --check
-      - name: Build and test frontend
+      - name: Build frontend
         run: |
           go run ./tools/branding.go
           bun run --bun --cwd web build
-          make test-web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: build-resources
+          path: |
+            frontend/
+            assets/icon.png
+            tray.png
+          if-no-files-found: error
+          retention-days: 7
+
+  web-test:
+    name: Verify Web
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: Install Web dependencies
+        run: bun run --bun --cwd web bun install --frozen-lockfile
+      - name: Test Web (excluding local visual suites)
+        run: make test-web
+
+  browser-test:
+    name: Verify browser integration
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            sdk/acp/go.mod
+            sdk/acp/go.sum
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: build-resources
       - name: Test browser integration
         id: browser
         env:
@@ -73,15 +122,33 @@ jobs:
           path: build/artifacts/
           if-no-files-found: warn
           retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+
+  go-vet:
+    name: Vet Go packages
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            sdk/acp/go.mod
+            sdk/acp/go.sum
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: build-resources
-          path: |
-            frontend/
-            assets/icon.png
-            tray.png
-          if-no-files-found: error
-          retention-days: 7
+      - name: Vet Go packages
+        shell: bash
+        run: sh tools/run.sh build-go-vet go vet ./... spool/sdk/acp/...
 
   go-check:
     name: Verify Go (${{ matrix.group }})
@@ -132,22 +199,10 @@ jobs:
           else
             printf '%s\n' 'Older source: the remaining group runs all Go tests.'
           fi
-      - name: Vet Go packages
-        id: go-vet
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -f tools/ci-go-test.mjs ]; then
-            sh tools/run.sh build-go-vet bun tools/ci-go-test.mjs vet "$GO_TEST_GROUP"
-          elif [ "$GO_TEST_GROUP" = remaining ]; then
-            sh tools/run.sh build-go-vet go vet ./... spool/sdk/acp/...
-          else
-            printf '%s\n' 'Older source: the remaining group vets all Go packages.'
-          fi
 
   build:
     name: Build ${{ matrix.target }}
-    needs: [prepare, go-check]
+    needs: prepare
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -271,20 +326,14 @@ jobs:
         if: runner.os == 'Windows' || runner.os == 'Linux'
         with:
           name: build-resources
-      - name: Test Windows file preview authorization
-        if: runner.os == 'Windows'
-        run: |
-          bun test tools/run.test.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          bun tools/run.mjs windows-file-preview go test -count=1 -v -run '^TestFilePreviewsAcceptWindowsDriveLinks$' ./internal/workspace
-      - name: Test Windows meeting recording without a physical microphone
+      - name: Test Windows platform checks
         if: runner.os == 'Windows'
         env:
           CGO_ENABLED: '0'
-        run: bun tools/run.mjs windows-meetings go test -v -run '^Test(DesktopMeeting|WindowsMeeting)' ./cmd/desktop
-      - name: Test Windows ASR background commands
-        if: runner.os == 'Windows'
-        run: bun tools/run.mjs windows-asr go test -v -run '^TestWindowsASRBackgroundCommands$' ./internal/asr
+        run: |
+          bun test tools/run.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun tools/run.mjs windows-smoke-tests go test -count=1 -v -run '^Test(FilePreviewsAcceptWindowsDriveLinks|DesktopMeeting|WindowsMeeting|WindowsASRBackgroundCommands)' ./internal/workspace ./cmd/desktop ./internal/asr
       - name: Run headless server without a display
         run: bun tools/smoke-server.mjs smoke-assets "${{ matrix.target }}"
       - name: Resolve Linux native runtime cache

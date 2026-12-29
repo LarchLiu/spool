@@ -50,6 +50,7 @@ Build output is written to `build/`.
 
 ## Documentation
 
+- [Development checks and local CI verification](docs/testing.md)
 - [Deployment, Web/PWA, Tailscale, and remote desktop](docs/deployment.md)
 - [Server CLI](docs/server-cli.md)
 - [Project Kanban (Chinese)](docs/kanban-guide.zh-CN.md)

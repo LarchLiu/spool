@@ -1,0 +1,72 @@
+# Development checks
+
+Use the Go and Bun versions in `go.mod` and `.bun-version`. Run commands from
+the repository root. Make test targets own their temporary files and child
+processes through `tools/run.sh`, while preserving standard tool caches.
+
+## Match Build / Release verification locally
+
+Set `CHROME_BIN` to an executable Chrome or Chromium. For example, on macOS:
+
+```sh
+export CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+```
+
+Linux CI uses `/usr/bin/google-chrome`. Run the same frontend and backend
+verification scope:
+
+```sh
+make web
+make test-tools
+make test-web
+make test-browser GO_TEST_FLAGS='-v -timeout=5m'
+make test-race GO_TEST_FLAGS='-v -timeout=20m'
+make vet-go
+```
+
+Run the local visual appearance, typography, and theme presentation browser suites
+when changing styling or layout (`make test-web` skips them by default so CI
+stays fast):
+
+```sh
+make test-web-visual
+```
+
+CI runs `web-test`, `browser-test`, `go-check` (split into `workspace` and
+`remaining` race groups), `go-vet`, and platform builds concurrently after
+lightweight `prepare`, including the separate ACP SDK module. Browser integration uses the
+fresh `frontend/` output from `make web`. Platform packaging and native smoke
+checks still require the corresponding platform environment. Browser and font
+versions can differ across machines; keep the browser locale explicit in tests.
+
+`make test` runs tooling, Web tests, ordinary Go tests and vet. With `CHROME_BIN`
+set it also runs browser integration. Race detection requires `make test-race`.
+Without `CHROME_BIN`, Web browser cases are skipped.
+
+## Select checks during development
+
+```sh
+make test-web WEB_TESTS=./test/preferences.test.mjs
+make test-web WEB_TEST_JOBS=1 WEB_TESTS=./test/chrome-presentation.browser.test.mjs
+make test-go GO_PACKAGES=./internal/agent
+make vet-go GO_PACKAGES=./internal/agent
+make test-race GO_PACKAGES=./internal/agent
+```
+
+Web checks refresh compiled fixtures and use two isolated file workers by
+default; tests within a file remain serial. `WEB_TEST_JOBS=1` helps diagnose
+failures and works on machines with fewer resources. Choose checks by changed
+behavior; reserve the full scope above for integration and release verification.
+
+## Fixtures and CI details
+
+- `tools/ci-go-test.mjs` partitions `go list ./... spool/sdk/acp/...` into
+  `workspace` and `remaining` race groups; `go-vet` runs concurrently using the
+  shared non-race Go cache so `go vet` does not recompile right after `-race`.
+- Voxl helper tests, `agentfixture.Main` (hard-linked binary template, child
+  processes skip default race exit delay while preserving caller `GORACE`), and
+  workspace `testStore(t)` (in-memory empty schema template) reuse immutable
+  per-process fixtures while keeping databases and runtime state private.
+- `test-go` / `test-race` stream `go test -json` through `tools/go-test.mjs` and
+  report the slowest uncached packages and tests (`GO_TEST_FLAGS=-v` keeps all
+  output).

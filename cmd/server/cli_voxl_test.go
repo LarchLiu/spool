@@ -173,6 +173,7 @@ func TestServeRemoteDesktopChannel(t *testing.T) {
 	t.Setenv("SPOOL_NEW_PASSWORD", "test-password-long-enough")
 	cliOK(t, root, "user", "add", "--username=alice", "--remote-desktop=true")
 	cliOK(t, root, "user", "add", "--username=bob")
+	useMinCostPasswordHashes(t, root, "test-password-long-enough")
 	cliOK(t, root, "agent", "set", "--backend=codex", "--enabled=false")
 	cliOK(t, root, "agent", "set", "--backend=claude", "--enabled=false")
 

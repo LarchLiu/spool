@@ -53,6 +53,7 @@ async function fixture(t) {
   });
   t.after(() => browser.close());
   const context = await browser.newContext({
+    locale: "en-US",
     viewport: { width: 1100, height: 950 },
     permissions: ["clipboard-read", "clipboard-write"],
   });

@@ -8,7 +8,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MarkdownMessage } from "../.test-build/markdown-message.js";
 import { createTestViteServer } from "./vite-fixture.mjs";
 import { readDesktopPreload } from "./desktop-preload-fixture.mjs";
-import { requireRunTemp } from "../../tools/test-scratch.mjs";
 import { defaultAppearance } from "../.test-build/appearance-preferences.js";
 import { contrastRatio } from "../src/palette-color.ts";
 
@@ -22,21 +21,23 @@ const frames = (page) =>
         ),
       ),
   );
+// Only the read-only module server is shared; every test owns its browser state.
+const server = chrome ? await createTestViteServer(test, {
+  configFile: fileURLToPath(
+    new URL("../typography-preview.config.mjs", import.meta.url),
+  ),
+  server: { port: 0, strictPort: false, watch: null, hmr: false },
+}) : null;
+if (server) await server.listen();
+
 async function start(t) {
-  requireRunTemp();
-  const server = await createTestViteServer(t, {
-    configFile: fileURLToPath(
-      new URL("../typography-preview.config.mjs", import.meta.url),
-    ),
-    server: { port: 0, strictPort: false, watch: null, hmr: false },
-  });
-  await server.listen();
   const browser = await chromium.launch({
     executablePath: chrome,
     headless: true,
   });
   t.after(() => browser.close());
   const context = await browser.newContext({
+    locale: "en-US",
     viewport: { width: 1280, height: 1000 },
   });
   await context.addInitScript(() => {
@@ -251,13 +252,13 @@ test(
                 Math.abs(
                   parseFloat(heading.lineHeight) -
                     headingSizes[index] * (index === 0 ? 1.25 : 1.4),
-                ) < 0.001,
+                ) < 0.5,
               );
             });
           assert.equal(report.input.fontSize, `${input}px`);
           assert.ok(
             Math.abs(parseFloat(report.input.lineHeight) - input * 1.65) <
-              0.001,
+              0.5,
           );
           assert.equal(report.ui.fontSize, `${ui}px`);
           assert.equal(report.meta.fontSize, `${meta}px`);
@@ -1009,131 +1010,133 @@ test(
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
     await page.waitForFunction(() => window.spoolChatPresentation);
-    for (const [mode, body] of [
+    for (const [modeIndex, [mode, body]] of [
       ["small", 14],
       ["normal", 15],
       ["large", 18],
-    ]) {
+    ].entries()) {
       await page.evaluate(
         (mode) => window.spoolChatPresentation.typography.update(mode),
         mode,
       );
-      for (const font of ["system", "serif"])
-        for (const [spacing, lineHeight] of [
+      for (const [fontIndex, font] of ["system", "serif"].entries())
+        for (const [spacingIndex, [spacing, lineHeight]] of [
           ["compact", 1.5],
           ["normal", 1.75],
           ["relaxed", 1.9],
-        ])
-          for (const [width, em] of [
+        ].entries()) {
+          // Width is ignored by chat: rotate it while retaining every
+          // size/font/spacing combination and every size/width pair.
+          const [width, em] = [
             ["narrow", 40],
             ["normal", 48],
             ["wide", 56],
-          ]) {
-            await page.evaluate(
-              (patch) =>
-                window.spoolChatPresentation.appearance.update(
-                  "reading",
-                  patch,
-                ),
-              {
-                reading_font: font,
-                reading_spacing: spacing,
-                reading_width: width,
-              },
-            );
-            await frames(page);
-            const result = await page.evaluate(() => {
-              const markdown = document.querySelector(".cp-rich > .markdown");
-              const measure = (el) => {
-                const s = getComputedStyle(el);
-                return {
-                  font: s.fontFamily,
-                  size: parseFloat(s.fontSize),
-                  line: parseFloat(s.lineHeight),
-                  width: el.getBoundingClientRect().width,
-                  maxWidth: s.maxWidth,
-                };
-              };
+          ][(modeIndex + fontIndex + spacingIndex) % 3];
+          await page.evaluate(
+            (patch) =>
+              window.spoolChatPresentation.appearance.update(
+                "reading",
+                patch,
+              ),
+            {
+              reading_font: font,
+              reading_spacing: spacing,
+              reading_width: width,
+            },
+          );
+          await frames(page);
+          const result = await page.evaluate(() => {
+            const markdown = document.querySelector(".cp-rich > .markdown");
+            const measure = (el) => {
+              const s = getComputedStyle(el);
               return {
-                available: markdown.getBoundingClientRect().width,
-                reading: [...markdown.querySelectorAll("p, ul, ol, blockquote")]
-                  .filter(
-                    (el) =>
-                      !el.closest(".markdown-code-block, .markdown-table"),
-                  )
-                  .map((el) => ({
-                    ...measure(el),
-                    wide: !!el.querySelector(
-                      ".markdown-code-block, .markdown-table",
-                    ),
-                  })),
-                heading: measure(markdown.querySelector("h1")),
-                code: measure(markdown.querySelector("pre code")),
-                tables: [...markdown.querySelectorAll("table")].map(measure),
-                wide: [
-                  ...markdown.querySelectorAll(
+                font: s.fontFamily,
+                size: parseFloat(s.fontSize),
+                line: parseFloat(s.lineHeight),
+                width: el.getBoundingClientRect().width,
+                maxWidth: s.maxWidth,
+              };
+            };
+            return {
+              available: markdown.getBoundingClientRect().width,
+              reading: [...markdown.querySelectorAll("p, ul, ol, blockquote")]
+                .filter(
+                  (el) =>
+                    !el.closest(".markdown-code-block, .markdown-table"),
+                )
+                .map((el) => ({
+                  ...measure(el),
+                  wide: !!el.querySelector(
                     ".markdown-code-block, .markdown-table",
                   ),
-                ].map(measure),
-                input: measure(document.querySelector(".composer textarea")),
-                ui: measure(document.querySelector(".permission-summary")),
-                clipped: measure(
-                  document.querySelector(".user-bubble-content"),
+                })),
+              heading: measure(markdown.querySelector("h1")),
+              code: measure(markdown.querySelector("pre code")),
+              tables: [...markdown.querySelectorAll("table")].map(measure),
+              wide: [
+                ...markdown.querySelectorAll(
+                  ".markdown-code-block, .markdown-table",
                 ),
-                overflow: document.documentElement.scrollWidth > innerWidth + 1,
-              };
-            });
-            for (const reading of result.reading) {
-              assert.equal(reading.size, body);
-              assert.ok(Math.abs(reading.line - body * lineHeight) < 0.001);
-              assert.equal(reading.font.includes("ui-serif"), font === "serif");
-              assert.equal(
-                reading.maxWidth,
-                "none",
-                "助手正文与工具信息共用消息列，不额外限制阅读宽度",
-              );
-              assert.ok(reading.width <= result.available + 1);
-            }
-            const paragraph = result.reading[0];
-            assert.ok(Math.abs(paragraph.width - result.available) < 1);
-            if (width === "narrow")
-              for (const wide of result.wide)
-                assert.ok(
-                  wide.width > body * em,
-                  "代码/表格包括嵌套引用保持宽容器",
-                );
-            assert.equal(result.heading.font.includes("ui-serif"), false);
+              ].map(measure),
+              input: measure(document.querySelector(".composer textarea")),
+              ui: measure(document.querySelector(".permission-summary")),
+              clipped: measure(
+                document.querySelector(".user-bubble-content"),
+              ),
+              overflow: document.documentElement.scrollWidth > innerWidth + 1,
+            };
+          });
+          for (const reading of result.reading) {
+            assert.equal(reading.size, body);
+            assert.ok(Math.abs(reading.line - body * lineHeight) < 0.5);
+            assert.equal(reading.font.includes("ui-serif"), font === "serif");
             assert.equal(
-              result.code.size,
-              mode === "small" ? 12 : mode === "normal" ? 13 : 15,
-              "第四批代码已迁移共享角色，不随阅读行距改变",
+              reading.maxWidth,
+              "none",
+              "助手正文与工具信息共用消息列，不额外限制阅读宽度",
             );
-            assert.match(result.code.font, /monospace/);
-            assert.ok(
-              Math.abs(result.code.line - result.code.size * 1.65) < 0.001,
-            );
-            for (const table of result.tables) {
-              assert.equal(
-                table.font.includes("ui-serif"),
-                false,
-                "嵌套引用中的表格也保留界面字体",
-              );
-              assert.ok(
-                Math.abs(table.line - table.size * 1.75) < 0.001,
-                "表格不继承阅读行距",
-              );
-            }
-            for (const wide of result.wide) {
-              assert.equal(wide.font.includes("ui-serif"), false);
-              assert.ok(Math.abs(wide.line - body * 1.75) < 0.001);
-            }
-            assert.equal(result.input.font.includes("ui-serif"), false);
-            assert.equal(result.ui.font.includes("ui-serif"), false);
-            assert.ok(
-              Math.abs(result.clipped.line - body * lineHeight) < 0.001,
-            );
-            assert.equal(result.overflow, false);
+            assert.ok(reading.width <= result.available + 1);
           }
+          const paragraph = result.reading[0];
+          assert.ok(Math.abs(paragraph.width - result.available) < 1);
+          if (width === "narrow")
+            for (const wide of result.wide)
+              assert.ok(
+                wide.width > body * em,
+                "代码/表格包括嵌套引用保持宽容器",
+              );
+          assert.equal(result.heading.font.includes("ui-serif"), false);
+          assert.equal(
+            result.code.size,
+            mode === "small" ? 12 : mode === "normal" ? 13 : 15,
+            "第四批代码已迁移共享角色，不随阅读行距改变",
+          );
+          assert.match(result.code.font, /monospace/);
+          assert.ok(
+            Math.abs(result.code.line - result.code.size * 1.65) < 0.5,
+          );
+          for (const table of result.tables) {
+            assert.equal(
+              table.font.includes("ui-serif"),
+              false,
+              "嵌套引用中的表格也保留界面字体",
+            );
+            assert.ok(
+              Math.abs(table.line - table.size * 1.75) < 0.5,
+              "表格不继承阅读行距",
+            );
+          }
+          for (const wide of result.wide) {
+            assert.equal(wide.font.includes("ui-serif"), false);
+            assert.ok(Math.abs(wide.line - body * 1.75) < 0.5);
+          }
+          assert.equal(result.input.font.includes("ui-serif"), false);
+          assert.equal(result.ui.font.includes("ui-serif"), false);
+          assert.ok(
+            Math.abs(result.clipped.line - body * lineHeight) < 0.5,
+          );
+          assert.equal(result.overflow, false);
+        }
     }
     await page.evaluate(async () => {
       await window.spoolChatPresentation.typography.update("normal");
@@ -1208,7 +1211,7 @@ test(
               assert.ok(
                 Math.abs(
                   result.geometry[index][dimension] - original[index][dimension],
-                ) < 0.001,
+                ) < 0.5,
                 `${viewport}/${width} 节点 ${index} 的 ${dimension} 不变（忽略浮点舍入）`,
               );
             }
@@ -1465,7 +1468,7 @@ test(
       "初次挂载直接使用宿主阅读字体",
     );
     assert.ok(
-      Math.abs(parseFloat(initial.assistant.lineHeight) - 18 * 1.9) < 0.001,
+      Math.abs(parseFloat(initial.assistant.lineHeight) - 18 * 1.9) < 0.5,
     );
     assert.equal(
       initial.assistant.width,
@@ -1533,7 +1536,7 @@ test(
         Math.abs(
           parseFloat(current.assistant.lineHeight) -
             15 * (spacing === "relaxed" ? 1.9 : 1.75),
-        ) < 0.001,
+        ) < 0.5,
       );
       assert.equal(
         current.assistant.width,

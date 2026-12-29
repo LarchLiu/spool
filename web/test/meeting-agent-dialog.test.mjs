@@ -42,7 +42,7 @@ test("meeting dynamic previews are bodyless GETs, preserve retries and fail clos
   const {chromium} = await import("playwright");
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true});
   context.after(()=>browser.close());
-  const page = await browser.newPage({viewport:{width:480,height:820}});
+  const page = await browser.newPage({ locale: "en-US",viewport:{width:480,height:820}});
   page.setDefaultTimeout(5_000);
   let source="stable-logical-cwd",legacy=false,ready=true,mismatch=false;
   const reads=[],writes=[],errors=[];

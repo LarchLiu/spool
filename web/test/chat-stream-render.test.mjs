@@ -8,7 +8,7 @@ for (const scenario of ["history", "ordinary", "tools", "final", "scroll"]) {
     const { chromium } = await import("playwright");
     const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
     context.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+    const page = await browser.newPage({ locale: "en-US", viewport: { width: 1200, height: 850 } });
     const errors = [], navigations = [];
     page.on("pageerror", error => errors.push(error.message));
     page.on("request", request => { if (request.resourceType() === "document" && request.frame() === page.mainFrame()) navigations.push(request.url()); });

@@ -85,7 +85,7 @@ test("host administration submits a private credential only after an explicit br
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: "en-US" });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/host-approval`);
   await page.getByText("管理主机设置", { exact: true }).waitFor();
   const secret = page.locator('input[name="auth_key"]');
@@ -273,7 +273,7 @@ test(
       headless: true,
     });
     context.after(() => browser.close());
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: "en-US" });
     await page.goto(
       `http://127.0.0.1:${server.httpServer.address().port}/mcp-private-approval`,
     );

@@ -100,7 +100,7 @@ test("缓存模型浏览器展示一份去重列表并随 Agent 快照更新", {
   await server.listen();
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true }); context.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 360, height: 800 } });
   const errors = [], requests = []; page.on("pageerror", error => errors.push(error.message));
   await page.route("**/api/**", route => { requests.push(route.request().url()); return route.abort(); });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/models`);

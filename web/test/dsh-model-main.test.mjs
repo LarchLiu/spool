@@ -23,7 +23,7 @@ for (const connected of [true, false]) test(`真实 DSH ${connected ? "已连接
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 850 } });
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 1100, height: 850 } });
   const errors = [], writes = [];
   page.on("pageerror", error => errors.push(error.message));
   let selected = models[0].value, releaseSave, saving, created = connected;
@@ -170,7 +170,7 @@ for (const scenario of ["partial-history", "empty-history", "retired-model", "le
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: "en-US" });
   page.setDefaultTimeout(5_000);
   const local = scenario === "local-history", retired = scenario === "retired-model";
   const errors = [], writes = [], reads = [];

@@ -179,7 +179,7 @@ async function libraryBrowser(context) {
     headless: true,
   });
   context.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: "en-US" });
   page.setDefaultTimeout(10_000);
   await page.goto(
     `http://127.0.0.1:${server.httpServer.address().port}/library-regression`,

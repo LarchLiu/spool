@@ -56,7 +56,7 @@ test("remote DSH negotiates dynamic options and fences defaults, errors and pare
   const dsh = { backend: "deepseek-harness", enabled: true, installed: true, capabilities: { config_catalog: true }, catalog: { models: [] } };
   const option = (id, category, values) => ({ id, name: id, category, type: "select", current_value: null, options: values.map(value => ({ value, name: value })) });
   for (const scenario of ["selected", "default", "old", "404", "generation", "isolation", "account", "server", "backend", "late"]) await context.test(scenario, async check => {
-    const page = await browser.newPage({ viewport: { width: scenario === "selected" ? 390 : 1000, height: 800 } });
+    const page = await browser.newPage({ locale: "en-US", viewport: { width: scenario === "selected" ? 390 : 1000, height: 800 } });
     check.after(() => page.close());
     page.setDefaultTimeout(5000);
     const requests = [], pageErrors = [];
@@ -266,6 +266,7 @@ test(
         `rendered controls and layout at ${width}px`,
         async (check) => {
           const page = await browser.newPage({
+            locale: "en-US",
             viewport: { width, height: 800 },
           });
           check.after(() => page.close());

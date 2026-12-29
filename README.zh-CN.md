@@ -49,6 +49,7 @@ make test     # 运行工具、前端、Go 测试及 vet
 
 ## 更多文档
 
+- [开发检查与本地 CI 验证](docs/testing.zh-CN.md)
 - [部署、Web/PWA、Tailscale 与远程桌面](docs/deployment.zh-CN.md)
 - [Server CLI](docs/server-cli.md)
 - [项目看板](docs/kanban-guide.zh-CN.md)

@@ -48,6 +48,7 @@ test(
     });
     t.after(() => browser.close());
     const page = await browser.newPage({
+      locale: "en-US",
       viewport: { width: 600, height: 360 },
     });
     const errors = [],
@@ -179,6 +180,7 @@ test(
     });
     t.after(() => browser.close());
     const page = await browser.newPage({
+      locale: "en-US",
       viewport: { width: 1280, height: 900 },
     });
     await page.addInitScript(() => {

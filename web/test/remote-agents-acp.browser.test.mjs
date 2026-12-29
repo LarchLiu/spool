@@ -78,7 +78,7 @@ test("remote Antigravity negotiates its own capability, directory and configurat
 
   for (const scenario of ["both", "dsh-old", "empty"]) {
     await context.test(scenario, async (check) => {
-      const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+      const page = await browser.newPage({ locale: "en-US", viewport: { width: 1000, height: 800 } });
       check.after(() => page.close());
       page.setDefaultTimeout(5000);
       const requests = [], pageErrors = [];
@@ -144,7 +144,7 @@ test("remote Antigravity negotiates its own capability, directory and configurat
   }
 
   await context.test("unavailable resume and selection switch clear resumeConfig without deadlocking", async (check) => {
-    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const page = await browser.newPage({ locale: "en-US", viewport: { width: 1000, height: 800 } });
     check.after(() => page.close());
     page.setDefaultTimeout(5000);
     const pageErrors = [];

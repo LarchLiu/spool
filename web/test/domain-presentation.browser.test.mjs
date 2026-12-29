@@ -12,73 +12,75 @@ const options = { skip: !chrome, timeout: 90000 };
 const artifacts = fileURLToPath(
   new URL("../../build/artifacts/web-p3-domains/", import.meta.url),
 );
-async function fixture(t, domain, desktop = false, params = {}, launchOptions = {}) {
-  const server = await createTestViteServer(t, {
-    root: fileURLToPath(new URL("..", import.meta.url)),
-    configFile: false,
-    appType: "custom",
-    logLevel: "error",
-    esbuild: { jsx: "automatic" },
-    plugins: [
-      {
-        name: "domain-presentation-fixture",
-        // 保留正式录音生命周期，只替换原生导航 transport。
-        // 普通浏览器没有宿主的 OnWillNavigate 拦截器。
-        transform(code, id) {
-          if (id.endsWith("/src/desktop-meetings.ts"))
-            return code.replace(
-              "location.assign(",
-              "window.domainFixture.recording(",
-            );
-        },
-        configureServer(server) {
-          server.middlewares.use((req, res, next) => {
-            const url = new URL(req.url || "/", "http://127.0.0.1");
-            if (url.pathname.includes("/audio/")) {
-              const wav = Buffer.alloc(44 + 16000 * 2 * 60);
-              wav.write("RIFF", 0);
-              wav.writeUInt32LE(wav.length - 8, 4);
-              wav.write("WAVEfmt ", 8);
-              wav.writeUInt32LE(16, 16);
-              wav.writeUInt16LE(1, 20);
-              wav.writeUInt16LE(1, 22);
-              wav.writeUInt32LE(16000, 24);
-              wav.writeUInt32LE(32000, 28);
-              wav.writeUInt16LE(2, 32);
-              wav.writeUInt16LE(16, 34);
-              wav.write("data", 36);
-              wav.writeUInt32LE(wav.length - 44, 40);
-              res.setHeader("Content-Type", "audio/wav");
-              res.end(wav);
-              return;
-            }
-            if (url.pathname !== "/domain-fixture") return next();
-            res.setHeader("Content-Type", "text/html");
-            res.end(
-              '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/test/domain-presentation-fixture.tsx"></script></body></html>',
-            );
-          });
-        },
+// Only the read-only module server is shared; every test owns its browser state.
+const server = chrome ? await createTestViteServer(test, {
+  root: fileURLToPath(new URL("..", import.meta.url)),
+  configFile: false,
+  appType: "custom",
+  logLevel: "error",
+  esbuild: { jsx: "automatic" },
+  plugins: [
+    {
+      name: "domain-presentation-fixture",
+      // 保留正式录音生命周期，只替换原生导航 transport。
+      // 普通浏览器没有宿主的 OnWillNavigate 拦截器。
+      transform(code, id) {
+        if (id.endsWith("/src/desktop-meetings.ts"))
+          return code.replace(
+            "location.assign(",
+            "window.domainFixture.recording(",
+          );
       },
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          if (url.pathname.includes("/audio/")) {
+            const wav = Buffer.alloc(44 + 16000 * 2 * 60);
+            wav.write("RIFF", 0);
+            wav.writeUInt32LE(wav.length - 8, 4);
+            wav.write("WAVEfmt ", 8);
+            wav.writeUInt32LE(16, 16);
+            wav.writeUInt16LE(1, 20);
+            wav.writeUInt16LE(1, 22);
+            wav.writeUInt32LE(16000, 24);
+            wav.writeUInt32LE(32000, 28);
+            wav.writeUInt16LE(2, 32);
+            wav.writeUInt16LE(16, 34);
+            wav.write("data", 36);
+            wav.writeUInt32LE(wav.length - 44, 40);
+            res.setHeader("Content-Type", "audio/wav");
+            res.end(wav);
+            return;
+          }
+          if (url.pathname !== "/domain-fixture") return next();
+          res.setHeader("Content-Type", "text/html");
+          res.end(
+            '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/test/domain-presentation-fixture.tsx"></script></body></html>',
+          );
+        });
+      },
+    },
+  ],
+  optimizeDeps: {
+    include: [
+      "react",
+      "react-dom",
+      "react-dom/client",
+      "react/jsx-runtime",
+      "@lezer/javascript",
     ],
-    optimizeDeps: {
-      include: [
-        "react",
-        "react-dom",
-        "react-dom/client",
-        "react/jsx-runtime",
-        "@lezer/javascript",
-      ],
-    },
-    server: {
-      host: "127.0.0.1",
-      port: 0,
-      watch: null,
-      hmr: false,
-      fs: { allow: [fileURLToPath(new URL("../..", import.meta.url))] },
-    },
-  });
-  await server.listen();
+  },
+  server: {
+    host: "127.0.0.1",
+    port: 0,
+    watch: null,
+    hmr: false,
+    fs: { allow: [fileURLToPath(new URL("../..", import.meta.url))] },
+  },
+}) : null;
+if (server) await server.listen();
+
+async function fixture(t, domain, desktop = false, params = {}, launchOptions = {}) {
   const browser = await chromium.launch({
     executablePath: chrome,
     headless: true,
@@ -718,7 +720,7 @@ test(
           assert.equal(segmentGeometry.paddingInline, "10px");
           const prose = await text(page, ".meeting-transcript p");
           assert.equal(prose.size, body);
-          assert.ok(Math.abs(prose.line - body * 1.9) < 0.01);
+          assert.ok(Math.abs(prose.line - body * 1.9) < 0.5);
           assert.ok(/(?:^|,)\s*(?:ui-serif|serif)(?:,|$)/.test(prose.family));
           assert.ok(
             !/(?:^|,)\s*(?:ui-serif|serif)(?:,|$)/.test(

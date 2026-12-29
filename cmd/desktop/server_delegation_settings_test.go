@@ -21,17 +21,20 @@ import (
 )
 
 type desktopServerDelegationFixture struct {
-	mu       sync.Mutex
-	panel    *panel
-	gateway  *desktopServerGateway
-	stores   []*workspace.Store
-	users    []map[string]workspace.User
-	cookies  []map[string]mygo.Cookie
-	jar      *fakeFederationCookies
-	requests map[string]int
-	patches  []string
-	before   func(int, http.ResponseWriter, *http.Request) bool
-	after    func(int, *http.Request)
+	mu           sync.Mutex
+	panel        *panel
+	gateway      *desktopServerGateway
+	networks     *desktopServerNetworks
+	baseProfiles desktopServers
+	baseCookies  []mygo.Cookie
+	stores       []*workspace.Store
+	users        []map[string]workspace.User
+	cookies      []map[string]mygo.Cookie
+	jar          *fakeFederationCookies
+	requests     map[string]int
+	patches      []string
+	before       func(int, http.ResponseWriter, *http.Request) bool
+	after        func(int, *http.Request)
 }
 
 func newDesktopServerDelegationFixture(t *testing.T) *desktopServerDelegationFixture {
@@ -99,9 +102,10 @@ func newDesktopServerDelegationFixture(t *testing.T) *desktopServerDelegationFix
 		f.stores = append(f.stores, store)
 	}
 	f.gateway = newTestServerGateway(t, profiles)
-	networks := newDesktopServerNetworks(t.TempDir())
-	t.Cleanup(networks.close)
-	f.panel = &panel{servers: profiles, serverGateway: f.gateway, serverNetworks: networks,
+	f.networks = newDesktopServerNetworks(t.TempDir())
+	t.Cleanup(f.networks.close)
+	f.baseProfiles = desktopServers{Entries: append([]desktopServer(nil), profiles.Entries...)}
+	f.panel = &panel{servers: profiles, serverGateway: f.gateway, serverNetworks: f.networks,
 		serverChats: map[string]*desktopServerChat{}, serverDialogRequested: true, serverDialogOpen: true}
 	f.panel.federation.cookies = f.jar
 	for _, server := range profiles.Entries[1:] {
@@ -125,7 +129,45 @@ func newDesktopServerDelegationFixture(t *testing.T) *desktopServerDelegationFix
 		mygo.Cookie{Name: "spool_session", Value: "local-admin-secret", Path: "/", HTTPOnly: true},
 		mygo.Cookie{Name: f.cookies[0]["bob"].Name, Value: "wrong-path-secret", Path: "/", HTTPOnly: true},
 		mygo.Cookie{Name: f.cookies[0]["bob"].Name, Value: "renderer-secret", Path: f.cookies[0]["bob"].Path})
+	f.baseCookies = append([]mygo.Cookie(nil), f.jar.items...)
 	return f
+}
+
+func (f *desktopServerDelegationFixture) reset(t *testing.T) {
+	t.Helper()
+	f.mu.Lock()
+	f.requests = map[string]int{}
+	f.patches = nil
+	f.before = nil
+	f.after = nil
+	f.panel.servers = desktopServers{Entries: append([]desktopServer(nil), f.baseProfiles.Entries...)}
+	f.panel.serverChats = map[string]*desktopServerChat{}
+	for _, server := range f.panel.servers.Entries[1:] {
+		f.panel.serverChats[server.ID] = &desktopServerChat{
+			address: f.gateway.url + desktopServerMount(server),
+			session: mygo.NewEphemeralSession(), sessionReady: true, status: "connected", authenticated: true,
+		}
+	}
+	f.panel.serverGateway = f.gateway
+	f.panel.serverNetworks = f.networks
+	f.panel.serverDialogRequested = true
+	f.panel.serverDialogOpen = true
+	f.panel.serverDialogFailed = false
+	f.panel.serverDialogID = f.panel.servers.Entries[1].ID
+	f.panel.serverDialogGeneration++
+	f.panel.quitting = false
+	f.mu.Unlock()
+	f.jar.mu.Lock()
+	f.jar.unreadable = ""
+	f.jar.items = append([]mygo.Cookie(nil), f.baseCookies...)
+	f.jar.mu.Unlock()
+	for index := range f.stores {
+		for _, name := range []string{"alice", "bob"} {
+			if err := f.stores[index].SaveDelegationPreferences(f.users[index][name].ID, workspace.DelegationPreferences{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 }
 
 func desktopServerDelegationRequestKey(index int, method, path string) string {
@@ -297,10 +339,11 @@ func TestDesktopServerDelegationStaleAccountAndCookieChange(t *testing.T) {
 }
 
 func TestDesktopServerDelegationDialogAndRouteRecheckedAfterWaiting(t *testing.T) {
+	f := newDesktopServerDelegationFixture(t)
 	for _, stage := range []string{"cookie", "me", "preferences", "post"} {
 		for _, scenario := range []string{"close", "close/reopen", "reload", "other server", "route", "chat", "session", "not ready", "failed", "connection error", "quitting"} {
 			t.Run(stage+"/"+scenario, func(t *testing.T) {
-				f := newDesktopServerDelegationFixture(t)
+				f.reset(t)
 				source := f.source(t)
 				invalidate := func() {
 					f.mu.Lock()
@@ -383,6 +426,7 @@ func (desktopServerDelegationCookieReader) Set(mygo.Cookie) error {
 }
 
 func TestDesktopServerDelegationCookieWaitBeforeCommitAndAfterResult(t *testing.T) {
+	f := newDesktopServerDelegationFixture(t)
 	for _, readNumber := range []int32{2, 3} {
 		stage := "before commit"
 		if readNumber == 3 {
@@ -390,7 +434,7 @@ func TestDesktopServerDelegationCookieWaitBeforeCommitAndAfterResult(t *testing.
 		}
 		for _, scenario := range []string{"account", "close", "close/reopen", "reload", "route", "cookie error"} {
 			t.Run(stage+"/"+scenario, func(t *testing.T) {
-				f := newDesktopServerDelegationFixture(t)
+				f.reset(t)
 				source := f.source(t)
 				var reads atomic.Int32
 				source.cookies = desktopServerDelegationCookieReader{read: func(address string) ([]mygo.Cookie, error) {
@@ -439,7 +483,7 @@ func TestDesktopServerDelegationCookieWaitBeforeCommitAndAfterResult(t *testing.
 			})
 		}
 	}
-	f := newDesktopServerDelegationFixture(t)
+	f.reset(t)
 	source := f.source(t)
 	f.after = func(_ int, r *http.Request) {
 		if r.URL.Path == "/api/delegation-preferences" {
@@ -454,9 +498,16 @@ func TestDesktopServerDelegationCookieWaitBeforeCommitAndAfterResult(t *testing.
 }
 
 func TestDesktopServerDelegationOldAndAnonymousNeverProbeNewEndpoint(t *testing.T) {
+	shared := newDesktopServerDelegationFixture(t)
 	for _, scenario := range []string{"old", "empty", "anonymous", "revoked", "disabled", "non-http-only"} {
 		t.Run(scenario, func(t *testing.T) {
-			f := newDesktopServerDelegationFixture(t)
+			var f *desktopServerDelegationFixture
+			if scenario == "revoked" || scenario == "disabled" {
+				f = newDesktopServerDelegationFixture(t)
+			} else {
+				shared.reset(t)
+				f = shared
+			}
 			source := f.source(t)
 			switch scenario {
 			case "old":
@@ -535,9 +586,10 @@ func TestDesktopServerDelegationSchemaBoundedAndFalseOnlyPatch(t *testing.T) {
 }
 
 func TestDesktopServerDelegationFailureAndRedirectNeverRetryOrLeakCredentials(t *testing.T) {
+	f := newDesktopServerDelegationFixture(t)
 	for _, scenario := range []string{"me-unreachable", "me-invalid", "me-oversized", "me-null", "missing-user", "missing-csrf", "preferences-failure", "preferences-invalid", "preferences-missing-field", "post-failure", "redirect"} {
 		t.Run(scenario, func(t *testing.T) {
-			f := newDesktopServerDelegationFixture(t)
+			f.reset(t)
 			source := f.source(t)
 			initial := workspace.DelegationPreferences{AutoSend: true, IncludeRemote: true}
 			if err := f.stores[0].SaveDelegationPreferences(f.users[0]["bob"].ID, initial); err != nil {
@@ -548,7 +600,7 @@ func TestDesktopServerDelegationFailureAndRedirectNeverRetryOrLeakCredentials(t 
 				redirected.Add(1)
 				t.Error("delegation binding followed a redirect")
 			}))
-			t.Cleanup(other.Close)
+			defer other.Close()
 			f.before = func(_ int, w http.ResponseWriter, r *http.Request) bool {
 				if r.URL.Path == "/api/me" {
 					switch scenario {
@@ -829,6 +881,7 @@ func TestDesktopServerDelegationCancelCleanupWithoutStartedCallback(t *testing.T
 }
 
 func TestDesktopServerDelegationMessagingStatusDoesNotGateHTTP(t *testing.T) {
+	f := newDesktopServerDelegationFixture(t)
 	for _, status := range []string{"connecting", "disconnected", "login"} {
 		for _, signedIn := range []bool{true, false} {
 			name := status + "/anonymous"
@@ -836,7 +889,7 @@ func TestDesktopServerDelegationMessagingStatusDoesNotGateHTTP(t *testing.T) {
 				name = status + "/signed-in"
 			}
 			t.Run(name, func(t *testing.T) {
-				f := newDesktopServerDelegationFixture(t)
+				f.reset(t)
 				chat := f.panel.serverChats[f.panel.serverDialogID]
 				chat.status, chat.authenticated = status, false
 				if !signedIn {

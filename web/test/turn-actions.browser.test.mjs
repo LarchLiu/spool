@@ -90,7 +90,7 @@ test(
     });
     context.after(() => browser.close());
     for (const width of [1000, 390]) {
-      const page = await browser.newPage({ viewport: { width, height: 800 } });
+      const page = await browser.newPage({ locale: "en-US", viewport: { width, height: 800 } });
       try {
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));

@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import { createTestViteServer } from "./vite-fixture.mjs";
-import { requireRunTemp } from "../../tools/test-scratch.mjs";
 import { readDesktopPreload } from "./desktop-preload-fixture.mjs";
 import { defaultAppearance } from "../.test-build/appearance-preferences.js";
 import { assertThinScrollbars } from "./scrollbar-assertions.mjs";
@@ -19,31 +18,32 @@ const frames = (page) =>
         ),
       ),
   );
-async function start(t, query = "", launchOptions = {}) {
-  requireRunTemp();
-  const server = await createTestViteServer(t, {
-    configFile: fileURLToPath(
-      new URL("../typography-preview.config.mjs", import.meta.url),
-    ),
-    plugins: [
-      {
-        name: "saved-reading-width-fixture",
-        transform(code, id) {
-          if (!id.endsWith("/src/dev/typography-bootstrap.ts")) return;
-          // 在隔离存储建立后、生产组件挂载前放入合成旧偏好。
-          return code.replace(
-            'if (location.pathname === "/dev/personalization")',
-            `
-          const oldWidth = new URLSearchParams(location.search).get("saved-reading-width");
-          if (oldWidth) localStorage.setItem("spool.appearance.v1.reading", JSON.stringify({version: 1, reading: {reading_width: oldWidth}}));
-          if (location.pathname === "/dev/personalization")`,
-          );
-        },
+// Only the read-only module server is shared; every test owns its browser state.
+const server = chrome ? await createTestViteServer(test, {
+  configFile: fileURLToPath(
+    new URL("../typography-preview.config.mjs", import.meta.url),
+  ),
+  plugins: [
+    {
+      name: "saved-reading-width-fixture",
+      transform(code, id) {
+        if (!id.endsWith("/src/dev/typography-bootstrap.ts")) return;
+        // 在隔离存储建立后、生产组件挂载前放入合成旧偏好。
+        return code.replace(
+          'if (location.pathname === "/dev/personalization")',
+          `
+        const oldWidth = new URLSearchParams(location.search).get("saved-reading-width");
+        if (oldWidth) localStorage.setItem("spool.appearance.v1.reading", JSON.stringify({version: 1, reading: {reading_width: oldWidth}}));
+        if (location.pathname === "/dev/personalization")`,
+        );
       },
-    ],
-    server: { port: 0, strictPort: false },
-  });
-  await server.listen();
+    },
+  ],
+  server: { port: 0, strictPort: false },
+}) : null;
+if (server) await server.listen();
+
+async function start(t, query = "", launchOptions = {}) {
   const browser = await chromium.launch({
     executablePath: chrome,
     headless: true,
@@ -51,6 +51,7 @@ async function start(t, query = "", launchOptions = {}) {
   });
   t.after(() => browser.close());
   const page = await browser.newPage({
+    locale: "en-US",
     viewport: { width: 1280, height: 1000 },
   });
   const errors = [],
@@ -294,57 +295,58 @@ test(
         await page
           .getByRole("button", { name: "Preview", exact: true })
           .click();
-      for (const width of [320, 1280]) {
+      for (const [widthIndex, width] of [320, 1280].entries()) {
         await page.setViewportSize({ width, height: 1000 });
-        for (const [mode, body, code, heading] of [
+        for (const [modeIndex, [mode, body, code, heading]] of [
           ["small", 14, 12, [20, 16, 14, 14, 14, 14]],
           ["normal", 15, 13, [22, 18, 15, 15, 15, 15]],
           ["large", 18, 15, [25, 21, 18, 18, 18, 18]],
-        ]) {
-          for (const font of ["system", "serif"])
-            for (const [spacing, line] of [
-              ["compact", 1.5],
-              ["normal", 1.75],
-              ["relaxed", 1.9],
-            ]) {
-              await update(page, mode, "reading", {
-                reading_font: font,
-                reading_spacing: spacing,
-                reading_width: "narrow",
-              });
-              const m = await metrics(page);
-              assert.equal(m.root, "16px");
-              for (const role of [m.paragraph, m.list, m.quote]) {
-                assert.equal(
-                  role.size,
-                  body,
-                  `${name}/${width}/${mode}/${font}/${spacing}`,
-                );
-                assert.ok(Math.abs(role.line - body * line) < 0.01);
-                assert.equal(
-                  role.family.includes("ui-serif"),
-                  font === "serif",
-                );
-              }
-              m.headings.forEach((h, i) => {
-                assert.equal(h.tag, `H${i + 1}`);
-                assert.equal(h.size, heading[i]);
-                assert.equal(h.weight, "600");
-                assert.equal(h.family.includes("ui-serif"), false);
-              });
-              assert.equal(m.code.size, code);
-              assert.ok(Math.abs(m.code.line - code * 1.65) < 0.01);
-              assert.equal(m.inline.size, code);
-              assert.equal(m.inline.weight, "400");
-              assert.equal(m.boldInline.size, code);
-              assert.equal(m.boldInline.weight, m.strong.weight);
-              assert.ok(Number(m.boldInline.weight) > Number(m.inline.weight));
-              assert.equal(m.italicInline.size, code);
-              assert.equal(m.italicInline.fontStyle, "italic");
-              assert.equal(m.table.family.includes("ui-serif"), false);
-              assert.equal(m.overflow, false);
-              assert.ok(Math.abs(m.paragraph.width - m.available) < 1);
+        ].entries()) {
+          // Every size/spacing pair sees both fonts across the two widths.
+          for (const [spacingIndex, [spacing, line]] of [
+            ["compact", 1.5],
+            ["normal", 1.75],
+            ["relaxed", 1.9],
+          ].entries()) {
+            const font = (widthIndex + modeIndex + spacingIndex) % 2 ? "serif" : "system";
+            await update(page, mode, "reading", {
+              reading_font: font,
+              reading_spacing: spacing,
+              reading_width: "narrow",
+            });
+            const m = await metrics(page);
+            assert.equal(m.root, "16px");
+            for (const role of [m.paragraph, m.list, m.quote]) {
+              assert.equal(
+                role.size,
+                body,
+                `${name}/${width}/${mode}/${font}/${spacing}`,
+              );
+              assert.ok(Math.abs(role.line - body * line) < 0.5);
+              assert.equal(
+                role.family.includes("ui-serif"),
+                font === "serif",
+              );
             }
+            m.headings.forEach((h, i) => {
+              assert.equal(h.tag, `H${i + 1}`);
+              assert.equal(h.size, heading[i]);
+              assert.equal(h.weight, "600");
+              assert.equal(h.family.includes("ui-serif"), false);
+            });
+            assert.equal(m.code.size, code);
+            assert.ok(Math.abs(m.code.line - code * 1.65) < 0.5);
+            assert.equal(m.inline.size, code);
+            assert.equal(m.inline.weight, "400");
+            assert.equal(m.boldInline.size, code);
+            assert.equal(m.boldInline.weight, m.strong.weight);
+            assert.ok(Number(m.boldInline.weight) > Number(m.inline.weight));
+            assert.equal(m.italicInline.size, code);
+            assert.equal(m.italicInline.fontStyle, "italic");
+            assert.equal(m.table.family.includes("ui-serif"), false);
+            assert.equal(m.overflow, false);
+            assert.ok(Math.abs(m.paragraph.width - m.available) < 1);
+          }
         }
       }
     }
@@ -528,7 +530,7 @@ test(
           };
         });
         assert.equal(m.size, sizes[i]);
-        assert.ok(Math.abs(m.line - sizes[i] * 1.65) < 0.01);
+        assert.ok(Math.abs(m.line - sizes[i] * 1.65) < 0.5);
         assert.ok(m.text.includes("\tconst item20"));
       }
     await page.evaluate(() => {

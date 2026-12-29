@@ -44,7 +44,7 @@ test("真实 DSH Main/composer 首次打开斜杠菜单自动准备，刷新完�
     { name: "首次 workspace 在 Agent 返回前从未知补全为真实目录", workspaceFirst: true },
     { name: "自动准备失败后修改模型：显式重试复用 chat 并采用最新草稿", workspaceFirst: false, retryPrepare: true },
   ]) await context.test(scenario.name, async check => {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: "en-US" });
     page.setDefaultTimeout(8_000);
     const agent = deferred(), identity = deferred(), workspace = deferred();
     check.after(async () => {

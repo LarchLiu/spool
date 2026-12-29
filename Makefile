@@ -4,11 +4,13 @@ GO_PACKAGES ?= ./... spool/sdk/acp/...
 GO_TEST_FLAGS ?=
 TOOLS_TESTS ?= tools/*.test.mjs
 WEB_TESTS ?= ./test
+WEB_VISUAL_TESTS ?=
+WEB_TEST_JOBS ?= 2
 BROWSER_TESTS ?= Browser
 
 DESKTOP_BUILD = sh tools/desktop-build-env.sh native
 
-.PHONY: dev web desktop server test test-tools test-web test-go test-race test-browser test-mermaid vet-go package auto-format branding build apk release design-tokens check-design-tokens audit-palette
+.PHONY: dev web desktop server test test-tools test-web test-web-visual test-go test-race test-browser test-mermaid vet-go package auto-format branding build apk release design-tokens check-design-tokens audit-palette
 
 web: branding
 	# Force dependency lifecycle scripts to use Bun as well.
@@ -50,8 +52,12 @@ test-tools:
 	sh tools/run.sh tools-test bun test $(TOOLS_TESTS)
 
 # WEB_TESTS paths are relative to web/. Always refresh compiled test fixtures.
+# Default ./test excludes local visual presentation suites; run test-web-visual to include them.
 test-web:
-	sh tools/run.sh web-test sh -eu -c 'cd web; bun run --bun test:prepare; bun test --isolate "$$@"' web-tests $(WEB_TESTS)
+	sh tools/run.sh web-test sh -eu -c 'cd web; bun run --bun test:prepare; WEB_TEST_JOBS=$(WEB_TEST_JOBS) exec bun ../tools/web-test.mjs ci "$$@"' web-tests $(WEB_TESTS)
+
+test-web-visual:
+	sh tools/run.sh web-visual-test sh -eu -c 'cd web; bun run --bun test:prepare; WEB_TEST_JOBS=$(WEB_TEST_JOBS) exec bun ../tools/web-test.mjs visual "$$@"' web-visual-tests $(WEB_VISUAL_TESTS)
 
 test-go:
 	CHROME_BIN= SPOOL_WEB_PANEL_BROWSER=0 sh tools/run.sh go-test bun tools/go-test.mjs $(GO_TEST_FLAGS) $(GO_PACKAGES)

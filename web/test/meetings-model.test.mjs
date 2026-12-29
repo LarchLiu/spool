@@ -117,7 +117,7 @@ test("verified meeting DSH Default uses the shared picker and existing notes/dia
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 420, height: 800 } });
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 420, height: 800 } });
   page.setDefaultTimeout(5_000);
   const writes = [], errors = [];
   page.on("pageerror", error => errors.push(error.message));

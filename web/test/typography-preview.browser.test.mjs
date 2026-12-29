@@ -32,6 +32,7 @@ test(
     });
     await mkdir(artifacts, { recursive: true });
     const page = await browser.newPage({
+      locale: "en-US",
       viewport: { width: 1280, height: 900 },
     });
     t.after(async () => {

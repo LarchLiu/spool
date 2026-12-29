@@ -23,9 +23,9 @@ env:
 
 jobs:
   prepare:
-    name: Verify and prepare release
+    name: Prepare release assets
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     outputs:
       commit: ${{ steps.source.outputs.commit }}
     steps:
@@ -78,24 +78,10 @@ jobs:
         env:
           MYGO_UPDATER_PUBLIC_KEY: ${{ vars.MYGO_UPDATER_PUBLIC_KEY }}
         run: bun tools/prepare-release.mjs --check
-      - name: Build and test frontend
+      - name: Build frontend
         run: |
           go run ./tools/branding.go
           bun run --bun --cwd web build
-          make test-web
-      - name: Test browser integration
-        id: browser
-        env:
-          CHROME_BIN: /usr/bin/google-chrome
-        run: make test-browser GO_TEST_FLAGS='-v -timeout=5m'
-      - name: Keep failed browser diagnostics
-        if: failure() && steps.browser.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: release-browser-diagnostics
-          path: build/artifacts/
-          if-no-files-found: warn
-          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-notes
@@ -111,6 +97,88 @@ jobs:
             tray.png
           if-no-files-found: error
           retention-days: 7
+
+  web-test:
+    name: Verify Web
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: Install Web dependencies
+        run: bun run --bun --cwd web bun install --frozen-lockfile
+      - name: Test Web (excluding local visual suites)
+        run: make test-web
+
+  browser-test:
+    name: Verify browser integration
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            sdk/acp/go.mod
+            sdk/acp/go.sum
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-resources
+      - name: Test browser integration
+        id: browser
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: make test-browser GO_TEST_FLAGS='-v -timeout=5m'
+      - name: Keep failed browser diagnostics
+        if: failure() && steps.browser.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-browser-diagnostics
+          path: build/artifacts/
+          if-no-files-found: warn
+          retention-days: 7
+
+  go-vet:
+    name: Vet Go packages
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            sdk/acp/go.mod
+            sdk/acp/go.sum
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-resources
+      - name: Vet Go packages
+        shell: bash
+        run: sh tools/run.sh release-go-vet go vet ./... spool/sdk/acp/...
 
   go-check:
     name: Verify Go (${{ matrix.group }})
@@ -161,22 +229,10 @@ jobs:
           else
             printf '%s\n' 'Older source: the remaining group runs all Go tests.'
           fi
-      - name: Vet Go packages
-        id: go-vet
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -f tools/ci-go-test.mjs ]; then
-            sh tools/run.sh release-go-vet bun tools/ci-go-test.mjs vet "$GO_TEST_GROUP"
-          elif [ "$GO_TEST_GROUP" = remaining ]; then
-            sh tools/run.sh release-go-vet go vet ./... spool/sdk/acp/...
-          else
-            printf '%s\n' 'Older source: the remaining group vets all Go packages.'
-          fi
 
   build:
     name: Build ${{ matrix.target }}
-    needs: [prepare, go-check]
+    needs: prepare
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -264,7 +320,7 @@ jobs:
 
   android:
     name: Build Android ARM64 APK
-    needs: [prepare, go-check]
+    needs: prepare
     uses: ./.github/workflows/android.yml
     with:
       ref: ${{ needs.prepare.outputs.commit }}
@@ -272,7 +328,7 @@ jobs:
 
   relay:
     name: Relay ${{ matrix.image }} image (${{ matrix.arch }})
-    needs: [prepare, go-check]
+    needs: prepare
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -295,12 +351,12 @@ jobs:
         with:
           bun-version-file: .bun-version
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: matrix.image == 'relay'
+        if: matrix.image == 'relay' && matrix.arch == 'amd64'
         with:
           go-version-file: relay/go.mod
           cache-dependency-path: relay/go.sum
       - name: Test Relay and deployment configuration
-        if: matrix.image == 'relay'
+        if: matrix.image == 'relay' && matrix.arch == 'amd64'
         run: |
           sh tools/run.sh relay-release-check sh -eu -c '
             go -C relay test -race -timeout=10m ./...
@@ -396,20 +452,14 @@ jobs:
         if: runner.os == 'Windows' || runner.os == 'Linux'
         with:
           name: release-resources
-      - name: Test Windows file preview authorization
-        if: runner.os == 'Windows'
-        run: |
-          bun test tools/run.test.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          bun tools/run.mjs windows-file-preview go test -count=1 -v -run '^TestFilePreviewsAcceptWindowsDriveLinks$' ./internal/workspace
-      - name: Test Windows meeting recording without a physical microphone
+      - name: Test Windows platform checks
         if: runner.os == 'Windows'
         env:
           CGO_ENABLED: '0'
-        run: bun tools/run.mjs windows-meetings go test -v -run '^Test(DesktopMeeting|WindowsMeeting)' ./cmd/desktop
-      - name: Test Windows ASR background commands
-        if: runner.os == 'Windows'
-        run: bun tools/run.mjs windows-asr go test -v -run '^TestWindowsASRBackgroundCommands$' ./internal/asr
+        run: |
+          bun test tools/run.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun tools/run.mjs windows-smoke-tests go test -count=1 -v -run '^Test(FilePreviewsAcceptWindowsDriveLinks|DesktopMeeting|WindowsMeeting|WindowsASRBackgroundCommands)' ./internal/workspace ./cmd/desktop ./internal/asr
       - name: Run headless server without a display
         env:
           RELEASE_TAG: ${{ env.RELEASE_TAG }}
@@ -479,7 +529,7 @@ jobs:
 
   publish:
     name: Publish complete release
-    needs: [prepare, build, android, smoke, relay]
+    needs: [prepare, web-test, browser-test, go-check, go-vet, build, android, smoke, relay]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Serialize publication across tags so an older build cannot replace Latest.

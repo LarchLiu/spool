@@ -46,7 +46,7 @@ test("DSH Wiki 窗口保留独立 Stop，同范围补充与下一轮排队兼容
   context.after(() => browser.close());
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
   for (const capability of [false, true]) for (const width of [390, 1100]) await context.test(`${capability ? "new" : "old"} server / ${width}px`, async check => {
-    const page = await browser.newPage({ viewport: { width, height: 850 } });
+    const page = await browser.newPage({ locale: "en-US", viewport: { width, height: 850 } });
     check.after(() => page.close()); page.setDefaultTimeout(8_000);
     const requests = [], errors = [];
     let refuse = false;

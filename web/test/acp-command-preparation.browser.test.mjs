@@ -21,7 +21,7 @@ function deferred() {
 }
 
 async function fixture(context, browser, origin, initial = []) {
-  const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 1200, height: 900 } });
   page.setDefaultTimeout(8_000);
   const requests = [], errors = [], prepares = [], chats = new Map(initial.map(value => [value.id, value])), ready = new Set();
   const prepareWaiters = new Set();

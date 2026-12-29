@@ -77,6 +77,7 @@ async function start(t) {
   });
   t.after(() => browser.close());
   const page = await browser.newPage({
+    locale: "en-US",
     viewport: { width: 1100, height: 1100 },
   });
   page.setDefaultTimeout(20000);

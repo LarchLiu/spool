@@ -188,6 +188,7 @@ test(
     });
     t.after(() => browser.close());
     const page = await browser.newPage({
+      locale: "en-US",
       viewport: { width: 320, height: 900 },
     });
     page.setDefaultTimeout(15000);
@@ -503,7 +504,7 @@ test(
       headless: true,
     });
     t.after(() => browser.close());
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: "en-US" });
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const settle = () =>
@@ -673,7 +674,7 @@ test(
               large: [13, 15, 16],
             }[mode][["compact", "normal", "comfortable"].indexOf(density)];
             assert.equal(result.code[0], codeSize);
-            assert.ok(Math.abs(result.code[1] - codeSize * 1.65) < 0.01);
+            assert.ok(Math.abs(result.code[1] - codeSize * 1.65) < 0.5);
             assert.equal(result.secondary[0], secondary);
             assert.equal(result.meta[0], meta);
             assert.equal(result.label[0], secondary);

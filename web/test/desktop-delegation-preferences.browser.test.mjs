@@ -51,7 +51,7 @@ test("本机 Agents 页面使用原生绑定，仅保存已显示账号的单个
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
   for (const signedIn of [true, false]) await context.test(signedIn ? "账号变更隔离" : "先登录再加载", async check => {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: "en-US" });
     page.setDefaultTimeout(6000);
     check.after(() => page.close());
     const errors = [], http = [];

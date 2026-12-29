@@ -169,7 +169,7 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 400, height: 900 } });
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 400, height: 900 } });
   const reads = [], writes = [], errors = [];
   let slow = false, release, directoryFailed = false, directoryUnavailable = false;
   context.after(() => release?.());
@@ -383,7 +383,7 @@ test("ACP preview 复用请求及目标草稿，clear/reset按ID清理且拒绝�
   const {chromium} = await import("playwright");
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true});
   context.after(()=>browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: "en-US" });
   const reads = [], errors = [];
   let source = "candidate";
   page.on("pageerror",error=>errors.push(error.message));

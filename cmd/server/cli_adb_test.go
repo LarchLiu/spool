@@ -76,6 +76,7 @@ func TestServeADBBridgeAvailability(t *testing.T) {
 	t.Setenv("SPOOL_NEW_PASSWORD", "test-password-long-enough")
 	cliOK(t, root, "user", "add", "--username=alice", "--adb-bridge=true")
 	cliOK(t, root, "user", "add", "--username=bob")
+	useMinCostPasswordHashes(t, root, "test-password-long-enough")
 	cliOK(t, root, "agent", "set", "--backend=codex", "--enabled=false")
 	cliOK(t, root, "agent", "set", "--backend=claude", "--enabled=false")
 	usable := `{"available":true}`

@@ -54,7 +54,7 @@ test("浏览器显式准备和 boolean false 配置，后台审批只在真实�
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 360, height: 850 } });
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 360, height: 850 } });
   const requests = [];
   await page.route("**/api/chats/chat/**", async route => {
     const request = route.request(), body = request.postDataJSON();
@@ -117,7 +117,7 @@ test("真实 ACP/DSH composer 复用模型与权限入口、候选与默认请�
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
   for (const backend of ["acp:antigravity", "deepseek-harness"]) for (const selected of [[], ["http-extra"]]) {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: "en-US" });
     const requests = [], reads = [], pageErrors = [];
     page.on("pageerror", error => pageErrors.push(error.message));
     page.on("console", message => { if (message.type() === "error") pageErrors.push(message.text()); });
@@ -304,7 +304,7 @@ test("真实 ACP composer 创建后发送失败：接管同指纹草稿、恢复
     { name: "工作区到达但目录指纹改变", attachment: true, occupied: true, changed: true },
     { name: "相同指纹但模型目录缩窄", attachment: true, occupied: true, narrowed: true },
   ]) await context.test(scenario.name, async check => {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: "en-US" });
     const failedMessage = deferred(), chatCatalog = deferred(), workspace = deferred(), workspaceCatalog = deferred(), workspaceRead = deferred();
     check.after(async () => {
       for (const gate of [failedMessage, chatCatalog, workspace, workspaceCatalog]) gate.resolve();
@@ -484,7 +484,7 @@ test("真实 ACP composer 仅协商相应 MCP transport 与宿主 Skills，旧 s
   context.after(() => browser.close());
   const hostSkill = { name: "library:checks", displayName: "Project checks", kind: "skill", scope: "library", pluginId: "checks", description: "Check the project" };
   for (const capabilities of [undefined, { mcp: true }, { library_stdio: true }, { library_sse: true }, { library_mcp: true }, { library_skills: true }]) {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: "en-US" });
     const reads = [], errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/api/**", async route => {
@@ -573,7 +573,7 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
   await server.listen();
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true }); context.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 360, height: 850 } });
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 360, height: 850 } });
   const requests = [], reads = [], errors = [];
   let failSave = true, releaseSlow, savedState = confirmed;
   page.on("pageerror", error => errors.push(error.message));
@@ -750,7 +750,7 @@ test("确认基线可选择且只撤销本ID：custom、空模型、thinking fal
   await server.listen();
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true }); context.after(() => browser.close());
-  const page = await browser.newPage(); page.setDefaultTimeout(5_000);
+  const page = await browser.newPage({ locale: "en-US" }); page.setDefaultTimeout(5_000);
   const errors = []; page.on("pageerror", error => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/baseline`);
   const payload = () => page.locator("#payload").evaluate(node => JSON.parse(node.textContent));
@@ -987,7 +987,7 @@ test("断线旧媒体快照不禁用附件与截图，连接后仍服从真实�
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true});
   context.after(()=>browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: "en-US" });
   page.setDefaultTimeout(8_000);
   await page.addInitScript(()=>{window.spoolDesktop=true;window.mygo={platform:"darwin"};});
   const errors = [];
@@ -1196,7 +1196,7 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
   await server.listen();
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true }); context.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 360, height: 900 } });
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 360, height: 900 } });
   const requests = [], errors = []; let reject = false, releaseSave, signalSave, narrowCandidate = false;
   const saveStarted = new Promise(resolve => { signalSave = resolve; });
   context.after(() => { if (typeof releaseSave === 'function') releaseSave(); });

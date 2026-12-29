@@ -35,6 +35,7 @@ test(
     });
     t.after(() => browser.close());
     const context = await browser.newContext({
+      locale: "en-US",
       viewport: { width: 1280, height: 1100 },
     });
     await context.addInitScript(() => {
@@ -386,7 +387,7 @@ test(
       headless: true,
     });
     t.after(() => browser.close());
-    const page = await browser.newPage(),
+    const page = await browser.newPage({ locale: "en-US" }),
       errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(
