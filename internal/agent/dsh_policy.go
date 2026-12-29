@@ -75,7 +75,7 @@ func validateDSHPolicy(q AgentRequest) error {
 	return nil
 }
 
-// Preflight 不创建原生会话，不提交输入；工作流在 reservation 前调用，Run 仍须重新验证。
+// Preflight 不创建原生会话，不提交输入；已有来源始终校验，执行策略另需检查空闲归属。
 func (r *DSHRunner) Preflight(ctx context.Context, q AgentRequest) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -85,8 +85,12 @@ func (r *DSHRunner) Preflight(ctx context.Context, q AgentRequest) error {
 	if err := validateDSHPolicy(q); err != nil {
 		return err
 	}
-	if _, err := WorkingDirectory(q.WorkingDirectory); err != nil {
+	cwd, err := WorkingDirectory(q.WorkingDirectory)
+	if err != nil {
 		return err
+	}
+	if q.NativeSessionID != "" && !validDSHID(q.NativeSessionID) {
+		return errors.New("invalid DSH workflow session identity")
 	}
 	if err := q.checkBeforeTranscript(ctx); err != nil {
 		return err
@@ -123,13 +127,14 @@ func (r *DSHRunner) Preflight(ctx context.Context, q AgentRequest) error {
 			return err
 		}
 		if q.NativeSessionID != "" {
-			cwd, err := WorkingDirectory(q.WorkingDirectory)
-			if err != nil {
-				return err
-			}
 			if err := h.inspectPolicy(ctx, q, cwd); err != nil {
 				return err
 			}
+		}
+	} else if q.NativeSessionID != "" {
+		// 运行中只被动复验来源、目录与归档状态，不检查空闲归属或占用当前执行槽。
+		if _, err := dshSourceSnapshot(ctx, h.client, q.NativeSessionID, cwd, 1, false); err != nil {
+			return err
 		}
 	}
 	return q.checkBeforeTranscript(ctx)
@@ -175,42 +180,69 @@ func (h *dshHost) policyAvailable() bool {
 	return h != nil && h.policyEnabled && h.policySecret != "" && h.client != nil && h.client.http != nil && h.client.origin != nil
 }
 
-func (h *dshHost) policyCall(ctx context.Context, payload any, out any) error {
+// 只接收 companion 的固定错误码和旧版的标准异常类别，不回显任意原生错误文本。
+func dshPolicyReason(reason string) string {
+	switch reason {
+	case "RequestTooLarge", "InvalidRequest", "InvalidLease", "InvalidSessionIdentity", "InvalidPolicy", "InvalidDirectory",
+		"SessionAlreadyOwned", "OwnershipUnavailable", "SessionNotIdle", "LeaseConflict", "DirectoryMismatch", "ExecutionModeMismatch", "ForeignSession",
+		"NoToolsUnconfirmed", "OwnershipUnconfirmed", "CleanupUnconfirmed", "DisposalUnconfirmed", "OwnerDisposed", "UnsupportedOperation",
+		"OwnerCheckFailed", "PresetResolutionFailed", "PresetMountFailed", "SessionCreateFailed", "SessionResumeFailed", "SessionDisposeFailed",
+		"Error", "TypeError", "RangeError", "SyntaxError", "AbortError", "UnknownError":
+		return reason
+	default:
+		return "UnknownError"
+	}
+}
+
+func (h *dshHost) policyCall(ctx context.Context, payload map[string]any, out any) error {
+	action, _ := payload["action"].(string)
+	switch action {
+	case "handshake", "inspect", "prepare", "release":
+	default:
+		action = "unknown"
+	}
+	failure := func(message string) error { return fmt.Errorf("DSH execution policy %s (action=%s)", message, action) }
 	if !h.policyAvailable() {
-		return errors.New("DSH execution policy is unavailable")
+		return failure("is unavailable")
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return failure("request could not be encoded")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	endpoint := h.client.origin.ResolveReference(&url.URL{Path: "/api/spool/execution-policy"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(body))
 	if err != nil {
-		return err
+		return failure("request could not be created")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", h.client.origin.String())
 	req.Header.Set("X-Spool-Policy-Secret", h.policySecret)
 	response, err := h.client.http.Do(req)
 	if err != nil {
-		return errors.New("DSH execution policy transport is unconfirmed")
+		return failure("transport is unconfirmed")
 	}
 	defer response.Body.Close()
 	body, err = io.ReadAll(io.LimitReader(response.Body, 512<<10))
 	if err != nil {
-		return errors.New("DSH execution policy response is unavailable")
+		return failure("response is unavailable")
 	}
 	var envelope struct {
-		OK bool `json:"ok"`
+		OK     bool   `json:"ok"`
+		Reason string `json:"reason"`
 	}
-	if json.Unmarshal(body, &envelope) != nil || response.StatusCode != http.StatusOK || !envelope.OK {
-		return fmt.Errorf("DSH execution policy could not be confirmed (HTTP %d)", response.StatusCode)
+	decodeErr := json.Unmarshal(body, &envelope)
+	if decodeErr != nil || response.StatusCode != http.StatusOK || !envelope.OK {
+		reason := "UnknownError"
+		if decodeErr == nil {
+			reason = dshPolicyReason(envelope.Reason)
+		}
+		return fmt.Errorf("DSH execution policy could not be confirmed (action=%s, HTTP %d, reason=%s)", action, response.StatusCode, reason)
 	}
 	if out != nil {
 		if err := json.Unmarshal(body, out); err != nil {
-			return errors.New("DSH execution policy response is invalid")
+			return failure("response is invalid")
 		}
 	}
 	return nil

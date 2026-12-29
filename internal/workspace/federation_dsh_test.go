@@ -29,13 +29,20 @@ type federationDSHTestRunner struct {
 	preflights         []agent.AgentRequest
 	before             func()
 	nativeDefault      string
+	ownedNative        string
+	ownedInspections   int
+	sourceInspections  int
+	sourceErr          error
+	prompts            int
+	afterBind          func(agent.AgentRequest) error
+	finished           chan error
 }
 
 func (r *federationDSHTestRunner) DSHPreflight(ctx context.Context, request agent.AgentRequest) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if request.Backend != chatmodel.BackendDSH || !request.ReapAfterTurn || request.ChatID != "" {
+	if request.Backend != chatmodel.BackendDSH || request.ChatID != "" || !request.ReapAfterTurn && request.NativeSessionID == "" {
 		return errors.New("invalid delegation preflight")
 	}
 	if info, err := os.Stat(request.WorkingDirectory); err != nil || !info.IsDir() {
@@ -45,6 +52,14 @@ func (r *federationDSHTestRunner) DSHPreflight(ctx context.Context, request agen
 	defer r.mu.Unlock()
 	r.preflights = append(r.preflights, request)
 	if request.NativeSessionID != "" {
+		if !request.ReapAfterTurn {
+			r.sourceInspections++
+			return r.sourceErr
+		}
+		if request.NativeSessionID == r.ownedNative {
+			r.ownedInspections++
+			return errors.New("DSH execution policy could not be confirmed (action=inspect, HTTP 409, reason=OwnershipUnavailable)")
+		}
 		return r.continuationErr
 	}
 	return r.preflightErr
@@ -80,7 +95,15 @@ func (r *federationDSHTestRunner) DSHConfigCatalogWithDefaults(ctx context.Conte
 	return options, r.nativeDefault, err
 }
 
-func (r *federationDSHTestRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+func (r *federationDSHTestRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (result agent.AgentResult, runErr error) {
+	defer func() {
+		r.mu.Lock()
+		r.ownedNative = ""
+		r.mu.Unlock()
+		if r.finished != nil {
+			r.finished <- runErr
+		}
+	}()
 	if r.before != nil {
 		r.before()
 	}
@@ -94,11 +117,24 @@ func (r *federationDSHTestRunner) Run(ctx context.Context, request agent.AgentRe
 		return agent.AgentResult{}, err
 	}
 	r.mu.Lock()
+	r.ownedNative = "session:opaque/one"
 	r.requests = append(r.requests, request)
 	r.mu.Unlock()
 	if err := emit(agent.AgentEvent{Type: "session", SessionID: "session:opaque/one", WorkingDirectory: request.WorkingDirectory}); err != nil {
 		return agent.AgentResult{}, err
 	}
+	if r.afterBind != nil {
+		if err := r.afterBind(request); err != nil {
+			return agent.AgentResult{}, err
+		}
+	}
+	// 复现真实 runner：绑定原生 ID 后、提交模型输入前再次核验生产授权。
+	if err := request.BeforeTranscript(ctx); err != nil {
+		return agent.AgentResult{}, err
+	}
+	r.mu.Lock()
+	r.prompts++
+	r.mu.Unlock()
 	if err := emit(agent.AgentEvent{Type: "turn", TurnID: "dsh:" + request.TurnID}); err != nil {
 		return agent.AgentResult{}, err
 	}
@@ -1024,6 +1060,83 @@ func TestFederationDSHCatalogNormalizesStaleDependenciesButAdmissionIsStrict(t *
 	}
 }
 
+func TestFederationDSHGuardDoesNotInspectOwnedLeaseAfterBind(t *testing.T) {
+	for _, location := range []string{"local", "signed_remote"} {
+		t.Run(location, func(t *testing.T) {
+			runner := &federationDSHTestRunner{}
+			m, target := newDSHChildCapabilityFixture(t, location, runner)
+			setDSHChildBridge(target, true)
+			args := map[string]any{"server": m.peer, "project": m.project, "agent": chatmodel.BackendDSH, "message": "Inspect fixture documentation", "request_id": chatmodel.NewID(), "wait_seconds": 2}
+			var task remoteAgentMCPTask
+			if err := json.Unmarshal(m.execute(t, "delegate", args, allowFederationCodeMode).data(t), &task); err != nil {
+				t.Fatal(err)
+			}
+			current, ok := target.store.getSession(task.Conversation)
+			if !ok || current.NativeSessionID != "session:opaque/one" || task.TurnID == "" {
+				t.Fatalf("native binding or application turn missing: task=%+v chat=%+v", task, current)
+			}
+			runner.mu.Lock()
+			prompts, ownedInspections, sourceInspections := runner.prompts, runner.ownedInspections, runner.sourceInspections
+			runner.mu.Unlock()
+			if task.Status != "completed" || prompts != 1 || ownedInspections != 0 || sourceInspections == 0 {
+				t.Fatalf("production guard skipped source validation or re-entered idle ownership inspection: task=%+v prompts=%d owned_inspections=%d source_inspections=%d", task, prompts, ownedInspections, sourceInspections)
+			}
+		})
+	}
+}
+
+func TestFederationDSHGuardRechecksAfterBind(t *testing.T) {
+	for _, location := range []string{"local", "signed_remote"} {
+		for _, changed := range []string{"permission", "directory", "login", "native_source"} {
+			t.Run(location+"/"+changed, func(t *testing.T) {
+				runner := &federationDSHTestRunner{finished: make(chan error, 1)}
+				m, target := newDSHChildCapabilityFixture(t, location, runner)
+				setDSHChildBridge(target, true)
+				alternate := t.TempDir()
+				runner.afterBind = func(q agent.AgentRequest) error {
+					switch changed {
+					case "permission":
+						return target.store.saveProjectPermissionMode(m.project, chatmodel.BackendDSH, "write")
+					case "directory":
+						_, err := target.store.db.Exec(`UPDATE session_workspaces SET directory=? WHERE session_id=?`, alternate, q.ChatID)
+						return err
+					case "native_source":
+						runner.mu.Lock()
+						runner.sourceErr = errors.New("DSH projected working directory differs from the authorized source")
+						runner.mu.Unlock()
+						return nil
+					default:
+						if location == "local" {
+							_, err := target.store.db.Exec(`UPDATE auth_sessions SET expires_at=0 WHERE token_hash=?`, m.identity.TokenHash)
+							return err
+						}
+						child, ok := target.store.getSession(q.ChatID)
+						if !ok {
+							return errors.New("child missing")
+						}
+						_, err := target.store.db.Exec(`UPDATE users SET disabled=1 WHERE id=?`, child.UserID)
+						return err
+					}
+				}
+				args := map[string]any{"server": m.peer, "project": m.project, "agent": chatmodel.BackendDSH, "message": "Inspect fixture documentation", "request_id": chatmodel.NewID(), "wait_seconds": 2}
+				_ = m.execute(t, "delegate", args, allowFederationCodeMode)
+				var runErr error
+				select {
+				case runErr = <-runner.finished:
+				case <-time.After(3 * time.Second):
+					t.Fatal("guard did not settle")
+				}
+				runner.mu.Lock()
+				prompts := runner.prompts
+				runner.mu.Unlock()
+				if runErr == nil || prompts != 0 || strings.Contains(runErr.Error(), "HTTP 409") {
+					t.Fatalf("post-binding %s recheck was reduced or masked: prompts=%d err=%v", changed, prompts, runErr)
+				}
+			})
+		}
+	}
+}
+
 func TestFederationDSHContinuationPolicyPreflightBeforeClaim(t *testing.T) {
 	for _, location := range []string{"local", "signed_remote"} {
 		t.Run(location, func(t *testing.T) {
@@ -1050,7 +1163,7 @@ func TestFederationDSHContinuationPolicyPreflightBeforeClaim(t *testing.T) {
 			runner.mu.Lock()
 			var precise []agent.AgentRequest
 			for _, request := range runner.preflights {
-				if request.NativeSessionID != "" {
+				if request.NativeSessionID != "" && request.ReapAfterTurn {
 					precise = append(precise, request)
 				}
 			}

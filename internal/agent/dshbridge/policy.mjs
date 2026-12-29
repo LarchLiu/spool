@@ -13,6 +13,19 @@ const route = '/api/spool/execution-policy'
 const version = '0.3.0-rc.3'
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/
 
+class PolicyError extends Error {
+  constructor(reason) { super(reason); this.reason = reason }
+}
+async function nativeOperation(reason, operation) {
+  try { return await operation() }
+  catch (error) { throw error instanceof PolicyError ? error : new PolicyError(reason) }
+}
+const nativeErrorKinds = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'AbortError'])
+function publicReason(error) {
+  if (error instanceof PolicyError) return error.reason
+  return nativeErrorKinds.has(error?.name) ? error.name : 'UnknownError'
+}
+
 function reply(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
   res.end(JSON.stringify(data))
@@ -21,11 +34,11 @@ async function readBody(req) {
   const chunks = []; let bytes = 0
   for await (const chunk of req) {
     bytes += chunk.length
-    if (bytes > 512 * 1024) throw new Error('request exceeds limit')
+    if (bytes > 512 * 1024) throw new PolicyError('RequestTooLarge')
     chunks.push(chunk)
   }
   const value = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid request')
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new PolicyError('InvalidRequest')
   return value
 }
 function idle(agent) {
@@ -33,12 +46,12 @@ function idle(agent) {
 }
 function checkPolicy(body) {
   const keys = new Set(['action', 'sessionId', 'create', 'cwd', 'lease', 'systemPrompt', 'noTools', 'reap'])
-  if (Object.keys(body).some(key => !keys.has(key))) throw new Error('unknown policy field')
-  if (typeof body.lease !== 'string' || !idPattern.test(body.lease)) throw new Error('invalid policy lease')
-  if (typeof body.sessionId !== 'string' || !idPattern.test(body.sessionId)) throw new Error('invalid session identity')
-  if (body.create !== undefined && body.create !== true) throw new Error('invalid create policy')
-  if (typeof body.cwd !== 'string' || !body.cwd || body.cwd.includes('\0')) throw new Error('invalid directory')
-  if (typeof body.systemPrompt !== 'string' || typeof body.noTools !== 'boolean' || typeof body.reap !== 'boolean') throw new Error('invalid execution policy')
+  if (Object.keys(body).some(key => !keys.has(key))) throw new PolicyError('InvalidRequest')
+  if (typeof body.lease !== 'string' || !idPattern.test(body.lease)) throw new PolicyError('InvalidLease')
+  if (typeof body.sessionId !== 'string' || !idPattern.test(body.sessionId)) throw new PolicyError('InvalidSessionIdentity')
+  if (body.create !== undefined && body.create !== true) throw new PolicyError('InvalidPolicy')
+  if (typeof body.cwd !== 'string' || !body.cwd || body.cwd.includes('\0')) throw new PolicyError('InvalidDirectory')
+  if (typeof body.systemPrompt !== 'string' || typeof body.noTools !== 'boolean' || typeof body.reap !== 'boolean') throw new PolicyError('InvalidPolicy')
 }
 
 export async function apply(ctx) {
@@ -87,16 +100,17 @@ export async function apply(ctx) {
     return serial(id, async () => {
       let slot = slots.get(id)
       if (slot) {
-        if (body.create) throw new Error('session identity is already owned')
-        if (agents.get(id) !== slot.handle.agent || !idle(slot.handle.agent)) throw new Error('owned session is not idle')
-        if (slot.lease && slot.lease !== body.lease) throw new Error('session policy is still owned')
-        if (slot.handle.agent.session.header.cwd !== body.cwd) throw new Error('directory does not match')
-        if (slot.noTools !== body.noTools) throw new Error('session execution mode cannot change')
+        if (body.create) throw new PolicyError('SessionAlreadyOwned')
+        if (agents.get(id) !== slot.handle.agent) throw new PolicyError('OwnershipUnavailable')
+        if (!idle(slot.handle.agent)) throw new PolicyError('SessionNotIdle')
+        if (slot.lease && slot.lease !== body.lease) throw new PolicyError('LeaseConflict')
+        if (slot.handle.agent.session.header.cwd !== body.cwd) throw new PolicyError('DirectoryMismatch')
+        if (slot.noTools !== body.noTools) throw new PolicyError('ExecutionModeMismatch')
         clear(slot)
         install(slot, slot.handle.agent.ctx, body)
       } else {
         // 不接管其他组件持有的 handle，即使其当前看上去空闲。
-        if (agents.get(id)) throw new Error('session handle is not owned by Spool policy')
+        if (agents.get(id)) throw new PolicyError('ForeignSession')
         slot = { handle: undefined, lease: '', noTools: body.noTools, disposers: [] }
         const agentOptions = {
           get provider() { return defaults.currentSelection().provider },
@@ -109,21 +123,22 @@ export async function apply(ctx) {
           install(slot, agentCtx, body)
           // 无工具工作流不挂载会向当前 scope 贡献工具的 coding preset。
           if (!body.noTools) {
-            const selected = await presets.resolve(undefined)
-            await presets.mount(agentCtx, selected.id)
+            const selected = await nativeOperation('PresetResolutionFailed', () => presets.resolve(undefined))
+            await nativeOperation('PresetMountFailed', () => presets.mount(agentCtx, selected.id))
           }
-          if (body.noTools && agentCtx.tools.getAll(scopeOf(agentCtx)).length !== 0) throw new Error('no-tools schema is unconfirmed')
+          if (body.noTools && agentCtx.tools.getAll(scopeOf(agentCtx)).length !== 0) throw new PolicyError('NoToolsUnconfirmed')
         }
-        ctx.fiber.assertActive()
+        try { ctx.fiber.assertActive() }
+        catch { throw new PolicyError('OwnerCheckFailed') }
         if (body.create) {
-          slot.handle = await ctx.agents.create({ sessionId: id, meta: { cwd: body.cwd }, agentOptions, setup })
+          slot.handle = await nativeOperation('SessionCreateFailed', () => ctx.agents.create({ sessionId: id, meta: { cwd: body.cwd }, agentOptions, setup }))
         } else {
-          slot.handle = await ctx.agents.resume({ resumeSessionId: id, agentOptions, setup })
+          slot.handle = await nativeOperation('SessionResumeFailed', () => ctx.agents.resume({ resumeSessionId: id, agentOptions, setup }))
         }
         const agent = slot.handle.agent
         if (agent.id !== id || agent.session.header.cwd !== body.cwd || agent.session.header.origin || agent.session.header.parentSession || !idle(agent)) {
-          await slot.handle.dispose()
-          throw new Error('created session ownership or directory is unconfirmed')
+          await nativeOperation('SessionDisposeFailed', () => slot.handle.dispose())
+          throw new PolicyError('OwnershipUnconfirmed')
         }
         slots.set(id, slot)
       }
@@ -132,15 +147,15 @@ export async function apply(ctx) {
     })
   }
   const release = async body => serial(body.sessionId, async () => {
-    if (Object.keys(body).some(key => !['action', 'sessionId', 'lease', 'reap'].includes(key))) throw new Error('unknown release field')
+    if (Object.keys(body).some(key => !['action', 'sessionId', 'lease', 'reap'].includes(key))) throw new PolicyError('InvalidRequest')
     if (typeof body.sessionId !== 'string' || !idPattern.test(body.sessionId) || typeof body.lease !== 'string' ||
-      !idPattern.test(body.lease) || typeof body.reap !== 'boolean') throw new Error('invalid release identity')
+      !idPattern.test(body.lease) || typeof body.reap !== 'boolean') throw new PolicyError('InvalidSessionIdentity')
     const slot = slots.get(body.sessionId)
-    if (!slot || slot.lease !== body.lease || agents.get(body.sessionId) !== slot.handle.agent) throw new Error('policy ownership is unavailable')
-    if (!idle(slot.handle.agent)) throw new Error('session cleanup is not confirmed')
+    if (!slot || slot.lease !== body.lease || agents.get(body.sessionId) !== slot.handle.agent) throw new PolicyError('OwnershipUnavailable')
+    if (!idle(slot.handle.agent)) throw new PolicyError('CleanupUnconfirmed')
     if (body.reap === true) {
-      await slot.handle.dispose()
-      if (agents.get(body.sessionId)) throw new Error('session disposal is not confirmed')
+      await nativeOperation('SessionDisposeFailed', () => slot.handle.dispose())
+      if (agents.get(body.sessionId)) throw new PolicyError('DisposalUnconfirmed')
       slots.delete(body.sessionId)
     } else {
       clear(slot)
@@ -157,26 +172,25 @@ export async function apply(ctx) {
     }
     try {
       const body = await readBody(req)
-      if (disposed) throw new Error('Spool policy owner is disposed')
+      if (disposed) throw new PolicyError('OwnerDisposed')
       if (body.action === 'handshake' && Object.keys(body).length === 1) {
         reply(res, 200, { ok: true, runtimeVersion: version, protocol: 1, noTools: true, trustedPrompt: true, reap: true }); return
       }
       if (body.action === 'inspect') {
         if (Object.keys(body).some(key => !['action', 'sessionId', 'cwd', 'noTools'].includes(key)) ||
-          typeof body.sessionId !== 'string' || !idPattern.test(body.sessionId) || typeof body.cwd !== 'string' || typeof body.noTools !== 'boolean') throw new Error('invalid inspection')
+          typeof body.sessionId !== 'string' || !idPattern.test(body.sessionId) || typeof body.cwd !== 'string' || typeof body.noTools !== 'boolean') throw new PolicyError('InvalidRequest')
         const agent = agents.get(body.sessionId)
         const slot = slots.get(body.sessionId)
         if (agent && (!slot || slot.handle.agent !== agent || slot.lease || slot.noTools !== body.noTools || !idle(agent) ||
-          agent.session.header.cwd !== body.cwd || agent.session.header.origin || agent.session.header.parentSession)) throw new Error('session policy owner is unavailable')
+          agent.session.header.cwd !== body.cwd || agent.session.header.origin || agent.session.header.parentSession)) throw new PolicyError('OwnershipUnavailable')
         reply(res, 200, { ok: true, sessionId: body.sessionId, eligible: true }); return
       }
       if (body.action === 'prepare') { reply(res, 200, await prepare(body)); return }
       if (body.action === 'release') { reply(res, 200, await release(body)); return }
-      throw new Error('unsupported policy operation')
+      throw new PolicyError('UnsupportedOperation')
     } catch (error) {
-      // 诊断只保留异常类别，不返回系统提示、来源路径、provider 或秘密。
-      const reason = /^[A-Z][A-Za-z0-9_]{0,63}$/.test(error?.code ?? error?.name ?? '') ? (error.code ?? error.name) : 'UnknownError'
-      reply(res, 409, { ok: false, reason, error: 'Spool execution policy could not be confirmed' })
+      // 只返回固定拒绝/操作错误码或标准异常类别，不回显原生 message、code、路径或秘密。
+      reply(res, 409, { ok: false, reason: publicReason(error), error: 'Spool execution policy could not be confirmed' })
     }
   } }))
   ctx.effect(() => async () => {

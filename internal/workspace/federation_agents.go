@@ -641,7 +641,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	if err := a.turnStartRefusal(); err != nil {
 		return empty, err
 	}
-	authorizeStart := func(ctx context.Context, existing bool) error {
+	authorizeStart := func(ctx context.Context, existing, inspectIdlePolicy bool) error {
 		if err := authorizeWrite(ctx); err != nil {
 			return err
 		}
@@ -667,7 +667,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 				if !ok {
 					return errDelegationWorkspaceUnavailable
 				}
-				if err := a.preflightDSHDelegationContinuation(ctx, current, workspace.Directory); err != nil {
+				if err := a.preflightDSHDelegationContinuation(ctx, current, workspace.Directory, inspectIdlePolicy); err != nil {
 					return err
 				}
 			}
@@ -711,7 +711,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	if err := checkWorkspace(ctx); err != nil {
 		return empty, err
 	}
-	if err := authorizeStart(ctx, !newChat); err != nil {
+	if err := authorizeStart(ctx, !newChat, true); err != nil {
 		return empty, err
 	}
 	task := remoteAgentTask{ID: chatmodel.NewID(), RequestID: request.RequestID, Conversation: chat.ID, WorkspaceID: workspace.ID, Project: chat.ProjectID, ProjectName: project.Name, Backend: chat.Backend, Model: request.Model, Effort: request.Effort, ConfigOptions: request.ConfigOptions, Status: "running", UpdatedAt: time.Now().UnixMilli()}
@@ -762,7 +762,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 			collaborationTurn: task.CollaborationTurn,
 		}
 	}
-	err = authorizeStart(ctx, true)
+	err = authorizeStart(ctx, true, true)
 	if err == nil {
 		guard := federationDelegationGuard(func(ctx context.Context, directory string) error {
 			var pinned string
@@ -772,7 +772,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 			if err := checkWorkspace(ctx); err != nil {
 				return err
 			}
-			return authorizeStart(ctx, true)
+			return authorizeStart(ctx, true, false)
 		})
 		// The accepted turn outlives the signed HTTP exchange.
 		runContext := context.WithValue(context.Background(), federationDelegationGuardKey{}, guard)

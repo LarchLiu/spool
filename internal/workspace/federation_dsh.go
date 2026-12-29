@@ -144,14 +144,14 @@ func (a *App) checkDSHDelegationMessages(backend chatmodel.Backend, scoped bool)
 	return nil
 }
 
-// 续接只检查已知原生根的清理策略归属，不创建会话、不提交输入；冷根仍可正常恢复。
-func (a *App) preflightDSHDelegationContinuation(ctx context.Context, chat chatmodel.Session, directory string) error {
+// 续接始终复验原生来源；仅在启动前检查空闲策略归属，运行中允许当前回合自己的租约。
+func (a *App) preflightDSHDelegationContinuation(ctx context.Context, chat chatmodel.Session, directory string, inspectIdlePolicy bool) error {
 	if chat.Backend != chatmodel.BackendDSH || chat.NativeSessionID == "" {
 		return nil
 	}
 	return preflightDSHWorkflow(ctx, a.runner, agent.AgentRequest{
 		Backend: chatmodel.BackendDSH, WorkingDirectory: directory,
-		NativeSessionID: chat.NativeSessionID, ReapAfterTurn: true,
+		NativeSessionID: chat.NativeSessionID, ReapAfterTurn: inspectIdlePolicy,
 	})
 }
 
@@ -349,7 +349,7 @@ func (a *App) delegationDSHCatalog(ctx context.Context, user, parent, peer, subj
 			err = errDelegationWorkspaceUnavailable
 		}
 		if err == nil {
-			err = a.preflightDSHDelegationContinuation(ctx, chat, workspace.Directory)
+			err = a.preflightDSHDelegationContinuation(ctx, chat, workspace.Directory, true)
 		}
 	}
 	if err != nil {

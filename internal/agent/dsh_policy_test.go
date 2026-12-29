@@ -152,6 +152,9 @@ func TestDSHPolicyInstalledTrustedPromptNoToolsAndReap(t *testing.T) {
 	}
 	q.NativeSessionID = result.SessionID
 	q.InputID = chatmodel.NewID()
+	// 原生续聊也执行输入前的来源复验，不能误拒绝当前回合持有的租约。
+	source := AgentRequest{Backend: q.Backend, NativeSessionID: q.NativeSessionID, WorkingDirectory: q.WorkingDirectory}
+	q.BeforeTranscript = func(ctx context.Context) error { return r.Preflight(ctx, source) }
 	if err := r.Preflight(ctx, q); err != nil {
 		t.Fatalf("cold owned continuation preflight failed: %v", err)
 	}
@@ -233,6 +236,69 @@ func replyDSHPolicy(w http.ResponseWriter, body dshPolicyTestRequest) {
 
 func enableDSHPolicyFixture(r *DSHRunner) {
 	r.host.policyEnabled, r.host.policySecret = true, strings.Repeat("a", 64)
+}
+
+func TestDSHPolicyCallDiagnostics(t *testing.T) {
+	const private = "PRIVATE_TOKEN /private/provider-home trusted-system-prompt"
+	for _, action := range []string{"handshake", "inspect", "prepare", "release"} {
+		t.Run(action, func(t *testing.T) {
+			f := newDSHFixture(t)
+			interceptDSHPolicy(t, f, func(w http.ResponseWriter, body dshPolicyTestRequest) {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "reason": "PresetMountFailed", "error": private})
+			})
+			r := f.runner(t)
+			enableDSHPolicyFixture(r)
+			err := r.host.policyCall(t.Context(), map[string]any{"action": action}, nil)
+			if err == nil || !strings.Contains(err.Error(), "action="+action) || !strings.Contains(err.Error(), "HTTP 409") || !strings.Contains(err.Error(), "reason=PresetMountFailed") || strings.Contains(err.Error(), private) {
+				t.Fatalf("missing or unsafe policy diagnostics: %v", err)
+			}
+		})
+	}
+	for _, reason := range []any{"TypeError", "CredentialError", private, strings.Repeat("A", 4096), map[string]any{"token": private}, nil} {
+		t.Run(fmt.Sprintf("reason-%T-%s", reason, dshPolicyReason(fmt.Sprint(reason))), func(t *testing.T) {
+			f := newDSHFixture(t)
+			interceptDSHPolicy(t, f, func(w http.ResponseWriter, body dshPolicyTestRequest) {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "reason": reason, "error": private})
+			})
+			r := f.runner(t)
+			enableDSHPolicyFixture(r)
+			err := r.host.policyCall(t.Context(), map[string]any{"action": "prepare"}, nil)
+			want := "UnknownError"
+			if reason == "TypeError" {
+				want = "TypeError"
+			}
+			if err == nil || !strings.Contains(err.Error(), "reason="+want) || strings.Contains(err.Error(), private) || strings.Contains(err.Error(), "CredentialError") {
+				t.Fatalf("untrusted reason was exposed: %v", err)
+			}
+		})
+	}
+	for _, body := range []string{private, `{"ok":false,"reason":"TypeError"`, `{"ok":false,"reason":"TypeError","extra":}`} {
+		t.Run("invalid-response", func(t *testing.T) {
+			f := newDSHFixture(t)
+			interceptDSHPolicy(t, f, func(w http.ResponseWriter, _ dshPolicyTestRequest) {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, body)
+			})
+			r := f.runner(t)
+			enableDSHPolicyFixture(r)
+			err := r.host.policyCall(t.Context(), map[string]any{"action": "inspect"}, nil)
+			if err == nil || !strings.Contains(err.Error(), "action=inspect, HTTP 409, reason=UnknownError") || strings.Contains(err.Error(), private) {
+				t.Fatalf("malformed response was exposed or trusted: %v", err)
+			}
+		})
+	}
+	for _, action := range []string{"prepare", private} {
+		err := (*dshHost)(nil).policyCall(t.Context(), map[string]any{"action": action}, nil)
+		want := "prepare"
+		if action == private {
+			want = "unknown"
+		}
+		if err == nil || !strings.Contains(err.Error(), "action="+want) || strings.Contains(err.Error(), private) {
+			t.Fatalf("unavailable host leaked or lost its action: %v", err)
+		}
+	}
 }
 
 func TestDSHPolicyPreflightPreservesActiveOrdinaryHost(t *testing.T) {
@@ -382,6 +448,98 @@ func TestDSHPolicyRunReleasesAttemptAfterTranscriptRevocation(t *testing.T) {
 	}
 }
 
+func TestDSHPolicySourcePreflightDuringOwnedRun(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("projected-directory-changed-%t", moved), func(t *testing.T) {
+			f, metadata, r := newDSHSessionFixture(t)
+			metadata.add("source", 1, []dshRecord{})
+			enableDSHPolicyFixture(r)
+			var mu sync.Mutex
+			var calls []dshPolicyTestRequest
+			owned := false
+			interceptDSHPolicy(t, f, func(w http.ResponseWriter, body dshPolicyTestRequest) {
+				mu.Lock()
+				defer mu.Unlock()
+				calls = append(calls, body)
+				switch body.Action {
+				case "inspect":
+					if owned {
+						w.WriteHeader(http.StatusConflict)
+						_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "reason": "OwnershipUnavailable"})
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "sessionId": body.SessionID, "eligible": true})
+					return
+				case "prepare":
+					owned = true
+				case "release":
+					owned = false
+				}
+				replyDSHPolicy(w, body)
+			})
+			alternate := t.TempDir()
+			if moved {
+				f.followSnapshot = func(id string, opening map[string]any) {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					var request struct {
+						Activate bool `json:"activate"`
+					}
+					if err := json.Unmarshal(f.opens[len(f.opens)-1].Args["request"], &request); err != nil {
+						t.Error(err)
+						return
+					}
+					if !request.Activate {
+						return
+					}
+					// header.cwd 保持不变，仅在激活后改变原生投影目录。
+					metadata.projectedCWD = map[string]string{id: alternate}
+					opening["projections"] = map[string]any{"kind": "baseline", "values": map[string]any{"workingDirectory": alternate}}
+				}
+			}
+			q := AgentRequest{ChatID: chatmodel.NewID(), TurnID: chatmodel.NewID(), Backend: chatmodel.BackendDSH,
+				NativeSessionID: "source", WorkingDirectory: f.cwd, Prompt: "read project files", ReapAfterTurn: true}
+			if err := r.Preflight(t.Context(), q); err != nil {
+				t.Fatalf("initial continuation preflight: %v", err)
+			}
+			q.BeforeTranscript = func(ctx context.Context) error {
+				// 输入前只复验来源，不再次检查空闲租约，也不预留新的执行槽。
+				return r.Preflight(ctx, AgentRequest{Backend: q.Backend, NativeSessionID: q.NativeSessionID, WorkingDirectory: q.WorkingDirectory})
+			}
+			result, runErr := r.Run(t.Context(), q, nil)
+			f.mu.Lock()
+			prompts := 0
+			for _, method := range f.requests {
+				if method == "session/prompt" {
+					prompts++
+				}
+			}
+			f.mu.Unlock()
+			if moved {
+				if !errors.Is(runErr, ErrDSHCommandSourceRejected) || prompts != 0 {
+					t.Fatalf("changed source reached native input: prompts=%d err=%v", prompts, runErr)
+				}
+			} else if runErr != nil || prompts != 1 || result.Text != "hello back" {
+				t.Fatalf("owned continuation did not complete: prompts=%d result=%+v err=%v", prompts, result, runErr)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			inspections, releases := 0, 0
+			for _, call := range calls {
+				if call.Action == "inspect" {
+					inspections++
+				}
+				if call.Action == "release" && call.SessionID == q.NativeSessionID && call.Lease == q.TurnID && call.Reap {
+					releases++
+				}
+			}
+			if inspections != 1 || releases != 1 || owned {
+				t.Fatalf("source check inspected or retained its own lease: inspections=%d releases=%d owned=%t", inspections, releases, owned)
+			}
+		})
+	}
+}
+
 func TestDSHPolicyRunRecoversUnconfirmedPrepareIdentity(t *testing.T) {
 	for _, mode := range []string{"disconnect", "truncated", "foreign-session", "foreign-lease"} {
 		for _, releaseFails := range []bool{false, true} {
@@ -526,6 +684,13 @@ const policy = await import(pathToFileURL(process.argv[2]).href)
 assert.equal(process.env.SPOOL_DSH_POLICY_SECRET, undefined)
 const live = new Map(), cold = new Map(), disposals = [], creates = [], resumes = []
 const failDispose = new Set()
+let nativeFailure = ''
+function failNative(operation) {
+  if (nativeFailure !== operation) return
+  const error = new Error('PRIVATE_TOKEN /private/provider-home trusted-system-prompt')
+  error.code = 'PRIVATE_NATIVE_CODE'
+  throw error
+}
 let started, unblock
 const entered = new Promise(resolve => { started = resolve })
 const gate = new Promise(resolve => { unblock = resolve })
@@ -536,6 +701,7 @@ function makeAgent(id, header = { cwd: '/workspace' }) {
   return agent
 }
 async function obtain(id, options, create) {
+  failNative(create ? 'create' : 'resume')
   if (create) {
     creates.push(id)
     if (cold.has(id)) throw new Error('existing cold identity')
@@ -559,9 +725,9 @@ let handler
 const cleanups = []
 const ctx = {
   get: key => key === 'profileContext' ? { installAnchor: process.argv[3] } : undefined,
-  fiber: { assertActive() {} },
+  fiber: { assertActive() { failNative('owner') } },
   agentDefaultModel: { currentSelection: () => ({ provider: 'fixture', model: 'fixture' }) },
-  agentPresets: { resolve: async () => ({ id: 'fixture' }), mount: async () => {} },
+  agentPresets: { resolve: async () => { failNative('preset-resolve'); return { id: 'fixture' } }, mount: async () => { failNative('preset-mount') } },
   agents: { get: id => live.get(id), create: options => obtain(options.sessionId, options, true), resume: options => obtain(options.resumeSessionId, options, false) },
   effect: fn => { cleanups.push(fn()) },
   webServer: { register: cfg => { handler = cfg.handler; return () => {} } },
@@ -581,7 +747,9 @@ assert.equal((await call({ action: 'handshake' })).status, 200)
 assert.equal((await call(prepare('preallocated', 'first-lease'))).status, 200)
 assert.deepEqual(creates, ['preallocated']); assert.deepEqual(resumes, [])
 const first = live.get('preallocated')
-assert.equal((await call(release('preallocated', 'foreign-lease'))).status, 409)
+const foreignLease = await call(release('preallocated', 'foreign-lease'))
+assert.equal(foreignLease.status, 409)
+assert.equal(foreignLease.body.reason, 'OwnershipUnavailable')
 assert.equal(live.get('preallocated'), first); assert.equal(disposals.length, 0)
 // 即使调用者丢失回执，也能回收已成功准备的 handle。
 assert.equal((await call(release('preallocated', 'first-lease'))).status, 200)
@@ -594,7 +762,9 @@ assert.equal(second.policies, 0)
 assert.equal((await call(release('preallocated', 'second-lease'))).status, 409)
 assert.equal((await call(prepare('preallocated', 'third-lease', false))).status, 200)
 assert.equal(live.get('preallocated'), second)
-assert.equal((await call(prepare('preallocated', 'third-lease'))).status, 409)
+const duplicateCreate = await call(prepare('preallocated', 'third-lease'))
+assert.equal(duplicateCreate.status, 409)
+assert.equal(duplicateCreate.body.reason, 'SessionAlreadyOwned')
 assert.equal((await call(release('preallocated', 'second-lease'))).status, 409)
 assert.equal(live.get('preallocated'), second)
 assert.equal((await call(release('preallocated', 'third-lease'))).status, 200)
@@ -624,12 +794,38 @@ assert.equal(disposals.filter(id => id === 'delayed-create').length, 1)
 // 释放失败仍属于清理未确认，不能据此授权其他 lease。
 assert.equal((await call(prepare('cleanup-failure', 'current-lease'))).status, 200)
 failDispose.add('cleanup-failure')
-assert.equal((await call(release('cleanup-failure', 'current-lease'))).status, 409)
+const disposeFailure = await call(release('cleanup-failure', 'current-lease'))
+assert.equal(disposeFailure.status, 409)
+assert.equal(disposeFailure.body.reason, 'SessionDisposeFailed')
 assert.equal((await call(prepare('cleanup-failure', 'next-lease', false))).status, 409)
 assert.equal((await call(release('cleanup-failure', 'next-lease'))).status, 409)
 assert.equal(live.has('cleanup-failure'), true)
 failDispose.delete('cleanup-failure')
 assert.equal((await call(release('cleanup-failure', 'current-lease'))).status, 200)
+// 原生 setup/create/resume 异常只返回固定阶段码，不传播 message 或 code。
+for (const [operation, reason] of [
+  ['owner', 'OwnerCheckFailed'], ['preset-resolve', 'PresetResolutionFailed'],
+  ['preset-mount', 'PresetMountFailed'], ['create', 'SessionCreateFailed'], ['resume', 'SessionResumeFailed'],
+]) {
+  nativeFailure = operation
+  const id = 'failure-' + operation
+  if (operation === 'resume') cold.set(id, { cwd: '/workspace' })
+  const response = await call({ ...prepare(id, 'failure-lease', operation !== 'resume'), noTools: false })
+  assert.equal(response.status, 409)
+  assert.equal(response.body.reason, reason)
+  assert.equal(live.has(id), false)
+  for (const secret of ['PRIVATE_TOKEN', '/private/provider-home', 'trusted-system-prompt', 'PRIVATE_NATIVE_CODE']) {
+    assert.equal(JSON.stringify(response.body).includes(secret), false)
+  }
+  nativeFailure = ''
+}
+const invalidLease = await call({ ...prepare('invalid-lease', 'lease'), lease: 'invalid lease' })
+assert.equal(invalidLease.status, 409)
+assert.equal(invalidLease.body.reason, 'InvalidLease')
+const unsupported = await call({ action: 'PRIVATE_TOKEN' })
+assert.equal(unsupported.status, 409)
+assert.equal(unsupported.body.reason, 'UnsupportedOperation')
+assert.equal(JSON.stringify(unsupported.body).includes('PRIVATE_TOKEN'), false)
 for (const cleanup of cleanups.reverse()) await cleanup()
 assert.equal(live.get('foreign'), foreign, 'plugin cleanup must not dispose another component')
 assert.deepEqual([...live.keys()], ['foreign'])

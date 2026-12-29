@@ -735,7 +735,7 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 }
 
 // preflightDSHWorkflow 不以配置目录或启用标志替代 runner 已验证的执行策略。
-// 必须在预留工作前调用；runner 会安装同一策略，并在输入时重验 BeforeTranscript。
+// 执行策略在预留工作前检查；输入时仅带原生来源复验，不重入空闲租约检查。
 func preflightDSHWorkflow(ctx context.Context, runner agent.AgentRunner, request agent.AgentRequest) error {
 	if request.Backend != chatmodel.BackendDSH {
 		return nil

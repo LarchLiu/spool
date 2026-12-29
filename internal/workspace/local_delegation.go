@@ -244,7 +244,7 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	if prior.ID != "" {
 		targetConversation = prior.Conversation
 	}
-	checkPermission := func(ctx context.Context, conversation string) error {
+	checkPermission := func(ctx context.Context, conversation string, inspectIdlePolicy bool) error {
 		if err := a.checkDSHDelegationMessages(in.Backend, true); err != nil {
 			return err
 		}
@@ -257,7 +257,7 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 				if !ok {
 					return errDelegationWorkspaceUnavailable
 				}
-				if err := a.preflightDSHDelegationContinuation(ctx, chat, workspace.Directory); err != nil {
+				if err := a.preflightDSHDelegationContinuation(ctx, chat, workspace.Directory, inspectIdlePolicy); err != nil {
 					return err
 				}
 			}
@@ -271,7 +271,7 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		}
 		return nil
 	}
-	if err := checkPermission(ctx, targetConversation); err != nil {
+	if err := checkPermission(ctx, targetConversation, true); err != nil {
 		return empty, err
 	}
 	prompt := in.Message
@@ -289,7 +289,7 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	runContext := context.WithValue(runCtx, localDelegationExecutionKey{}, localDelegationExecution{
 		directory: workspace.Directory,
 		check:     checkWorkspace,
-		checkMode: func(ctx context.Context) error { return checkPermission(ctx, child.ID) },
+		checkMode: func(ctx context.Context) error { return checkPermission(ctx, child.ID, false) },
 	})
 	input := messageInput{
 		userID: user, Message: prompt, PermissionMode: permission,
