@@ -204,6 +204,9 @@ public class MainActivitySwipeTest {
                 NativeChatLink row = prepared.chatRows.get(0);
                 android.text.Layout titleLayout = row.title.getLayout();
                 CharSequence title = row.title.getText();
+                android.graphics.drawable.Drawable background = row.getBackground();
+                NativeLineHeight lineMetrics = ((NativeTextView) row.title).lineMetrics;
+                assertNotNull(lineMetrics);
                 long down = SystemClock.uptimeMillis();
                 touch(root, down, 0, MotionEvent.ACTION_DOWN, 100, 300);
                 touch(root, down, 100, MotionEvent.ACTION_MOVE, 140, 300);
@@ -214,10 +217,62 @@ public class MainActivitySwipeTest {
                 layout(root);
                 NativeDrawer drawer = h.get("drawer");
                 assertEquals(-drawer.sheet.getWidth() + 40, drawer.sheet.getTranslationX(), .01f);
-                touch(root, down, 300, MotionEvent.ACTION_UP, 140, 300);
+                if (entrance == 0) {
+                    touch(root, down, 300, MotionEvent.ACTION_UP, 140, 300);
+                } else {
+                    touch(root, down, 200, MotionEvent.ACTION_MOVE, 330, 300);
+                    assertTrue(row.title.getGlobalVisibleRect(new android.graphics.Rect()));
+                    root.getViewTreeObserver().dispatchOnPreDraw();
+                    assertSame("Unchanged appearance keeps the prepared row background", background, row.getBackground());
+                    assertSame("The first draw keeps the prepared title line box", lineMetrics, ((NativeTextView) row.title).lineMetrics);
+                    assertSame("The first draw keeps the native text layout", titleLayout, row.title.getLayout());
+                    touch(root, down, 400, MotionEvent.ACTION_CANCEL, 330, 300);
+                }
                 settle(root); assertNull(h.get("drawer")); assertNull(drawer.getParent());
             }
         }
+    }
+
+    @Test public void preparedSidebarAppliesAppearanceChangesBeforeItsFirstLayout() throws Exception {
+        for (boolean resize : new boolean[] {true, false}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.set("chats", new JSONArray().put(h.chat("chat-one").put("project_id", "project-one").put("title", "Existing chat")));
+            FrameLayout root = h.get("root"); layout(root); settle(root);
+            NativeSidebar prepared = h.get("preparedSidebar");
+            NativeChatLink row = prepared.chatRows.get(0);
+            float oldTextSize = row.title.getTextSize(), oldCorner = rowCorner(row);
+            int oldInk = row.title.getCurrentTextColor(), oldPadding = row.getPaddingTop();
+            NativeAppearancePreferences preferences = h.get("appearancePreferences");
+            if (resize) {
+                h.<NativeTypographyPreferences>get("typographyPreferences").update("large");
+                preferences.update("layout", new JSONObject().put("density", "comfortable"));
+            } else {
+                h.set("theme", "dark"); h.call("refreshLocalPresentation");
+                preferences.update("layout", new JSONObject().put("corner_style", "rounded"));
+            }
+            assertSame(prepared, h.get("preparedSidebar"));
+            assertEquals(oldTextSize, row.title.getTextSize(), .01f);
+            assertEquals(oldPadding, row.getPaddingTop());
+            assertEquals(oldCorner, rowCorner(row), .01f);
+            long down = SystemClock.uptimeMillis();
+            touch(root, down, 0, MotionEvent.ACTION_DOWN, 100, 300);
+            touch(root, down, 100, MotionEvent.ACTION_MOVE, 330, 300);
+            assertSame(prepared, h.get("sidebar"));
+            assertSame(row, prepared.chatRows.get(0));
+            if (resize) {
+                assertTrue(row.title.getTextSize() > oldTextSize);
+                assertTrue(row.getPaddingTop() > oldPadding);
+            } else {
+                NativeUi ui = h.get("ui");
+                assertNotEquals(oldInk, row.title.getCurrentTextColor());
+                assertEquals(ui.text, row.title.getCurrentTextColor());
+                assertTrue(rowCorner(row) > oldCorner);
+            }
+            touch(root, down, 200, MotionEvent.ACTION_CANCEL, 330, 300);
+        }
+    }
+
+    private static float rowCorner(NativeChatLink row) {
+        return ((android.graphics.drawable.GradientDrawable) row.getBackground().getCurrent()).getCornerRadius();
     }
 
     @Test public void hiddenSidebarWaitsUntilTranscriptDragEndsAndBindsTheLatestTitle() throws Exception {

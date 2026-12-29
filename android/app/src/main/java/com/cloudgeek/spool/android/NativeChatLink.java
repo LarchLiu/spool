@@ -55,7 +55,7 @@ final class NativeChatLink extends LinearLayout {
         titleValue = chat.optString("title");
         String label = titleValue.equals("New chat") ? ui.t("New chat") : titleValue;
         title = ui.text(label, 13, ui.text); ui.fixedLineHeight(title, 21f / 13); ui.preciseText(title); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        ui.chatText(title, "text.ui", false);
+        if (ui.chatPresentation != null) ui.chatPresentation.preparedLabel(title, "text.ui");
         LayoutParams copy = new LayoutParams(0, ui.chatPresentation == null ? -1 : -2, 1); if (operators == null) copy.setMarginStart(ui.dp(9)); open.addView(title, copy);
         spinner = chat.optString("status").equals("running") ? new NativeSpinner(ui, 11, ui.t("Working"), true) : null;
         if (spinner != null) { LayoutParams at = new LayoutParams(ui.dp(11), ui.dp(11)); at.setMarginStart(ui.dp(13)); at.setMarginEnd(ui.dp(4)); open.addView(spinner, at); }
@@ -67,12 +67,12 @@ final class NativeChatLink extends LinearLayout {
         if (age != null) {
             age.setTag("chat-updated-at"); age.setSingleLine(true); age.setGravity(Gravity.CENTER_VERTICAL); age.setFontFeatureSettings("tnum");
             ui.fixedLineHeight(age, 13f / 11); ui.preciseText(age); age.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            ui.chatText(age, "text.meta", false);
+            if (ui.chatPresentation != null) ui.chatPresentation.preparedLabel(age, "text.meta");
             LayoutParams at = new LayoutParams(-2, ui.chatPresentation == null ? -1 : -2); at.setMarginStart(ui.dp(9)); open.addView(age, at);
         }
         if (ui.chatPresentation != null) {
             if (spinner != null) spinner.bindChat(ui.chatPresentation);
-            ui.chatPresentation.paint(this, snapshot -> {
+            ui.chatPresentation.paintPrepared(this, snapshot -> {
                 if (snapshot.layoutChanged) indent(leading);
                 if (snapshot.paletteChanged || snapshot.shapeChanged) paintBackground(selected);
                 if (snapshot.paletteChanged) {

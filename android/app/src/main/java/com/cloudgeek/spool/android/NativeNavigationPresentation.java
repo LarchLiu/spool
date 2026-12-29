@@ -13,14 +13,18 @@ final class NativeNavigationPresentation {
     private final NativeChatPresentation chat;
     private final NativeDocumentPresentation document;
     private final NativeDomainPresentation domain;
+    private final boolean prepared;
     private final WeakHashMap<TextView, Boolean> texts = new WeakHashMap<>();
     private final WeakHashMap<View, Boolean> paddings = new WeakHashMap<>();
 
-    NativeNavigationPresentation(NativeUi ui) {
-        this.ui = ui; chat = ui.chatPresentation; document = ui.documentPresentation; domain = NativeDomainPresentation.find(ui);
+    NativeNavigationPresentation(NativeUi ui) { this(ui, false); }
+
+    NativeNavigationPresentation(NativeUi ui, boolean prepared) {
+        this.ui = ui; this.prepared = prepared;
+        chat = ui.chatPresentation; document = ui.documentPresentation; domain = NativeDomainPresentation.find(ui);
     }
     NativeNavigationPresentation(NativeDocumentPresentation document) {
-        this.ui = document.ui; this.document = document; chat = null; domain = null;
+        this.ui = document.ui; this.document = document; chat = null; domain = null; prepared = false;
     }
     /** 从原控件的真实单行度量保留目标，不给密度另设字号表或缩小原点击区域。 */
     void target(TextView view) {
@@ -34,8 +38,10 @@ final class NativeNavigationPresentation {
         else if (document != null) {
             document.text(view, role, false);
             document.textColor(view, NativeTypography.resolve(role, "normal").colorName);
-        } else if (chat != null) chat.text(view, role, false);
-        else ui.applyTypography(view, role, new NativeTypographyRuntime(), ui.dp(ui.context.getResources().getConfiguration().screenWidthDp));
+        } else if (chat != null) {
+            if (prepared) chat.preparedLabel(view, role);
+            else chat.text(view, role, false);
+        } else ui.applyTypography(view, role, new NativeTypographyRuntime(), ui.dp(ui.context.getResources().getConfiguration().screenWidthDp));
     }
     void selectedText(TextView view, String role, boolean muted) {
         if (texts.containsKey(view)) return;
@@ -97,8 +103,10 @@ final class NativeNavigationPresentation {
     void paint(View view, Consumer<NativeAppearanceSnapshot> painter) {
         if (domain != null) domain.paint(view, painter);
         else if (document != null) document.paint(view, painter);
-        else if (chat != null) chat.paint(view, painter);
-        else painter.accept(NativeCodePresentation.defaults(ui));
+        else if (chat != null) {
+            if (prepared) chat.paintPrepared(view, painter);
+            else chat.paint(view, painter);
+        } else painter.accept(NativeCodePresentation.defaults(ui));
     }
     int spacing(NativeAppearanceSnapshot next, float normal) {
         return ui.dp(normal * NativeTypography.densitySpacing(next.preferences.value("layout", "density")));

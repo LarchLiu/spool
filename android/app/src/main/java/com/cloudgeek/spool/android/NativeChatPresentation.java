@@ -56,17 +56,29 @@ final class NativeChatPresentation implements AutoCloseable {
     }
 
     void text(TextView view, String role, boolean readingRow, Consumer<TextView> metrics, Consumer<TextView> laidOut) {
+        text(view, role, readingRow, metrics, laidOut, false);
+    }
+
+    void preparedLabel(TextView view, String role) {
+        text(view, role, false, null, null, true);
+    }
+
+    private void text(TextView view, String role, boolean readingRow, Consumer<TextView> metrics, Consumer<TextView> laidOut,
+            boolean preparedLabel) {
         if (closed) return;
         if (view instanceof NativeTextView) ((NativeTextView) view).preservePresentationBuffer = true;
         unbindText(view);
         String id = "chat-" + nextId++;
         textIds.put(view, id);
         // 构造时也读当前快照，复用项不能等到下一次偏好事件才得到正确初值。
+        long revision = runtime.revision(), layoutRevision = runtime.layoutRevision();
         typography.apply(view, role, readingRow, metrics, viewportWidth());
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View attached) {
                 TextView text = (TextView) attached;
-                if (!closed && id.equals(textIds.get(text))) typography.bindNative(id, text, role, readingRow, metrics, laidOut);
+                if (closed || !id.equals(textIds.get(text))) return;
+                if (preparedLabel) typography.bindPreparedLabel(id, text, role, revision, layoutRevision, viewportWidth());
+                else typography.bindNative(id, text, role, readingRow, metrics, laidOut);
             }
             @Override public void onViewDetachedFromWindow(View detached) { typography.unbind(id); }
         };
@@ -78,7 +90,7 @@ final class NativeChatPresentation implements AutoCloseable {
             if (text != null && next.paletteChanged && id.equals(textIds.get(text))) {
                 paintText(text, role);
             }
-        }));
+        }, preparedLabel));
     }
 
     private void paintText(TextView view, String role) {
@@ -106,11 +118,24 @@ final class NativeChatPresentation implements AutoCloseable {
     }
 
     Runnable paint(View view, Consumer<NativeAppearanceSnapshot> painter) {
+        return paint(view, painter, false);
+    }
+
+    /** 预布局时已设置的样式，首次挂载只在快照变化后补刷新。 */
+    Runnable paintPrepared(View view, Consumer<NativeAppearanceSnapshot> painter) {
+        return paint(view, painter, true);
+    }
+
+    private Runnable paint(View view, Consumer<NativeAppearanceSnapshot> painter, boolean prepared) {
+        long preparedSequence = prepared && snapshot != null ? snapshot.sequence : -1;
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
+            private long paintedSequence = preparedSequence;
             @Override public void onViewAttachedToWindow(View attached) {
                 if (closed) return;
                 painters.computeIfAbsent(attached, key -> new java.util.ArrayList<>()).add(painter);
-                if (snapshot != null) painter.accept(initialPaint());
+                boolean refresh = snapshot != null && snapshot.sequence != paintedSequence;
+                paintedSequence = -1;
+                if (refresh) painter.accept(initialPaint());
             }
             @Override public void onViewDetachedFromWindow(View detached) {
                 java.util.List<Consumer<NativeAppearanceSnapshot>> bindings = painters.get(detached);
