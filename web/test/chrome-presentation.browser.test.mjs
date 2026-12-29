@@ -402,11 +402,12 @@ test(
 );
 
 test(
-  "输入框主动作：发送、停止和录音在深色模式下为白色，禁用时灰色且可立即恢复",
+  "输入框主动作：发送、停止和录音在深色模式下为白色，明暗模式禁用灰色一致且可立即恢复",
   options,
   async (t) => {
     const { page, errors, external } = await start(t, "composer-actions");
     const actions = page.locator(".send");
+    const disabledColor = "rgb(187, 187, 184)";
     assert.equal(await actions.count(), 6);
     const screenshotPath = fileURLToPath(new URL("../../build/artifacts/composer-action-icons/", import.meta.url));
     await mkdir(screenshotPath, { recursive: true });
@@ -440,7 +441,7 @@ test(
           };
         }));
         for (const item of result) {
-          const expected = item.disabled ? item.expectedOtherColor : mode === "dark" ? "rgb(255, 255, 255)" : item.foreground;
+          const expected = item.disabled ? disabledColor : mode === "dark" ? "rgb(255, 255, 255)" : item.foreground;
           if (!item.disabled && mode === "light") {
             const hex = color => "#" + color.match(/\d+/g).slice(0, 3).map(channel => Number(channel).toString(16).padStart(2, "0")).join("");
             assert.ok(contrastRatio(hex(item.color), hex(item.background)) >= 3, `${mode}/${style}/${item.state} 图标与背景保持对比度`);
@@ -473,13 +474,12 @@ test(
         window.chromeFixture.disableActions(true);
       });
       await settle(page);
-      assert.deepEqual(await actions.evaluateAll(nodes => nodes.map((node, index) => {
-        const probe = document.createElement("span"); probe.style.color = "var(--muted)"; node.append(probe);
-        const expected = getComputedStyle(probe).color; probe.remove();
+      assert.deepEqual(await actions.evaluateAll((nodes, expected) => nodes.map((node, index) => {
         const style = getComputedStyle(node), icon = getComputedStyle(node.querySelector("svg"));
+        const stopping = node.closest("[data-composer-action]").dataset.composerAction === "stop";
         return node === window.composerActionNodes[index] && node.disabled &&
-          style.color === expected && icon.stroke === expected && style.color !== "rgb(255, 255, 255)";
-      })), Array(6).fill(true), "所有主动作禁用后立即变灰，不重建按钮节点");
+          style.color === expected && icon.stroke === expected && (!stopping || icon.fill === expected);
+      }), disabledColor), Array(6).fill(true), "所有主动作禁用后使用相同灰色，停止图标填充一致且不重建按钮节点");
       await page.screenshot({ path: screenshotPath + `${mode}-disabled.png` });
       await page.evaluate(() => window.chromeFixture.disableActions(false));
       await settle(page);

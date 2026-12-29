@@ -4150,7 +4150,7 @@ a.attachment-open {
 .send:hover:not(:disabled) {
   background: var(--color-primary-hover);
 }
-/* 深色主动作图标保持白色，禁用时仍使用 muted。 */
+/* 深色主动作的启用图标保持白色。 */
 :root[data-theme="dark"] .send:not(:disabled) {
   color: #fff;
 }
@@ -4159,9 +4159,10 @@ a.attachment-open {
     color: #fff;
   }
 }
+/* 禁用图标统一沿用默认深色灰色，不随明暗模式改变。 */
 .send:disabled {
   opacity: 1;
-  color: var(--muted);
+  color: #bbbbb8;
   background: var(--control-border-strong, var(--border-strong));
 }
 .send[data-voice-capture] {

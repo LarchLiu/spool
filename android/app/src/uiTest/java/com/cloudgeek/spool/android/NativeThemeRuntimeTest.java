@@ -28,6 +28,7 @@ import org.robolectric.annotation.LooperMode;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class NativeThemeRuntimeTest {
+    private static final int DISABLED_ICON_COLOR = 0xffbbbbb8;
     private static final class Storage implements NativeAppearancePreferences.Storage {
         final Map<String, String> values = new LinkedHashMap<>(); int writes;
         public String read(String group) { return values.get(group); }
@@ -81,7 +82,7 @@ public class NativeThemeRuntimeTest {
         assertEquals("Text actions keep the global onPrimary contract", snapshot.palette.onPrimary,
                 ui.button("Action", true, () -> {}).getCurrentTextColor());
         assertEquals("Theme refresh must retain the enabled primary ink", ink, composer.send.getImageTintList().getDefaultColor());
-        assertIconPixels(composer.send, composer.send.isEnabled() ? ink : snapshot.palette.muted);
+        assertIconPixels(composer.send, composer.send.isEnabled() ? ink : DISABLED_ICON_COLOR);
         for (String kind : new String[] {"send", "stop", "spinner", "mic"}) {
             composer.send.setEnabled(true); composer.send.setKind(kind);
             assertEquals(ink, composer.send.getImageTintList().getDefaultColor());
@@ -89,11 +90,12 @@ public class NativeThemeRuntimeTest {
             composer.send.setEnabled(false);
             assertFalse(composer.send.isEnabled()); assertEquals(1f, composer.send.getAlpha(), 0f);
             assertEquals(snapshot.themePalette.color("--control-border-strong"), buttonBackground(composer.send));
-            assertEquals(snapshot.palette.muted, composer.send.getImageTintList().getColorForState(composer.send.getDrawableState(), 0));
-            assertIconPixels(composer.send, snapshot.palette.muted);
+            assertEquals("禁用主动作图标在明暗模式下保持相同灰色", DISABLED_ICON_COLOR,
+                    composer.send.getImageTintList().getColorForState(composer.send.getDrawableState(), 0));
+            assertIconPixels(composer.send, DISABLED_ICON_COLOR);
             composer.send.setKind(kind.equals("mic") ? "send" : "mic");
-            assertIconPixels(composer.send, snapshot.palette.muted);
-            composer.send.setKind(kind); assertIconPixels(composer.send, snapshot.palette.muted);
+            assertIconPixels(composer.send, DISABLED_ICON_COLOR);
+            composer.send.setKind(kind); assertIconPixels(composer.send, DISABLED_ICON_COLOR);
             composer.send.setEnabled(true);
             assertIconPixels(composer.send, ink);
             assertEquals(snapshot.palette.primary, buttonBackground(composer.send));
@@ -155,7 +157,7 @@ public class NativeThemeRuntimeTest {
                             // Local refresh must retain both disabled gray and immediate enabled restoration.
                             composer.send.setEnabled(false); NativeLocalPresentation.refresh(ui);
                             assertEquals(ink, composer.send.getImageTintList().getDefaultColor());
-                            assertIconPixels(composer.send, snapshot.palette.muted);
+                            assertIconPixels(composer.send, DISABLED_ICON_COLOR);
                             assertEquals(snapshot.themePalette.color("--control-border-strong"), buttonBackground(composer.send));
                             composer.send.setEnabled(true);
                             assertIconPixels(composer.send, ink);
