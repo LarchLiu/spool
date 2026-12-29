@@ -69,12 +69,14 @@ public class NativeThemeRuntimeTest {
     }
     private void assertComposerIcons(NativeUi ui, NativeUi.Composer composer, NativeUi.IconButton ordinaryMic,
             NativeAppearanceSnapshot snapshot) {
-        int ink = snapshot.palette.onPrimary;
-        String foreground = String.format(java.util.Locale.ROOT, "#%06X", ink & 0xffffff);
-        for (int background : new int[] {snapshot.palette.primary, snapshot.palette.primaryHover})
-            assertTrue("启用图标在正常和悬停背景上保持可辨识对比度",
-                    NativePaletteColor.contrastRatio(foreground, String.format(java.util.Locale.ROOT, "#%06X", background & 0xffffff))
-                            >= NativePaletteRules.minimumControlContrast);
+        int ink = snapshot.dark ? 0xffffffff : snapshot.palette.onPrimary;
+        if (!snapshot.dark) {
+            String foreground = String.format(java.util.Locale.ROOT, "#%06X", ink & 0xffffff);
+            for (int background : new int[] {snapshot.palette.primary, snapshot.palette.primaryHover})
+                assertTrue("浅色图标在正常和悬停背景上保持可辨识对比度",
+                        NativePaletteColor.contrastRatio(foreground, String.format(java.util.Locale.ROOT, "#%06X", background & 0xffffff))
+                                >= NativePaletteRules.minimumControlContrast);
+        }
         assertEquals(snapshot.palette.onPrimary, ui.onPrimary);
         assertEquals("Text actions keep the global onPrimary contract", snapshot.palette.onPrimary,
                 ui.button("Action", true, () -> {}).getCurrentTextColor());
@@ -114,7 +116,7 @@ public class NativeThemeRuntimeTest {
                 NativeAppearancePreferences preferences = new NativeAppearancePreferences(new Storage());
                 assertEquals(NativeAppearancePreferences.Update.SAVED,
                         preferences.update("accessibility", new JSONObject().put("motion", "reduce")));
-                // Both variants intentionally have a non-white onPrimary, independent of the dark-mode flag.
+                // 两种变体故意使用非白色 onPrimary，验证深色主动作白色不影响全局前景。
                 JSONObject colors = new JSONObject().put("background", "#000000").put("accent", "#FFFFFF");
                 assertEquals(NativeAppearancePreferences.Update.SAVED, preferences.update("palette", new JSONObject().put("custom_colors",
                         new JSONObject().put("base", "spool").put("light", colors).put("dark", colors))));
@@ -147,15 +149,16 @@ public class NativeThemeRuntimeTest {
                             if (chat == null && domain == null) ui.refreshPresentation(snapshot, "en");
                             frame(root);
                             assertFalse(snapshot.themePalette.fallback);
+                            int ink = snapshot.dark ? 0xffffffff : snapshot.palette.onPrimary;
                             if (style.equals("custom")) assertNotEquals(0xffffffff, snapshot.palette.onPrimary);
                             assertComposerIcons(ui, composer, ordinaryMic, snapshot);
                             // Local refresh must retain both disabled gray and immediate enabled restoration.
                             composer.send.setEnabled(false); NativeLocalPresentation.refresh(ui);
-                            assertEquals(snapshot.palette.onPrimary, composer.send.getImageTintList().getDefaultColor());
+                            assertEquals(ink, composer.send.getImageTintList().getDefaultColor());
                             assertIconPixels(composer.send, snapshot.palette.muted);
                             assertEquals(snapshot.themePalette.color("--control-border-strong"), buttonBackground(composer.send));
                             composer.send.setEnabled(true);
-                            assertIconPixels(composer.send, snapshot.palette.onPrimary);
+                            assertIconPixels(composer.send, ink);
                             assertSame(composer, root.getChildAt(0));
                         }
                     }

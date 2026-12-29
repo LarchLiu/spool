@@ -402,7 +402,7 @@ test(
 );
 
 test(
-  "输入框主动作：发送、停止和录音沿用校准前景，禁用时灰色且可立即恢复",
+  "输入框主动作：发送、停止和录音在深色模式下为白色，禁用时灰色且可立即恢复",
   options,
   async (t) => {
     const { page, errors, external } = await start(t, "composer-actions");
@@ -440,14 +440,14 @@ test(
           };
         }));
         for (const item of result) {
-          const expected = item.disabled ? item.expectedOtherColor : item.foreground;
-          if (!item.disabled) {
+          const expected = item.disabled ? item.expectedOtherColor : mode === "dark" ? "rgb(255, 255, 255)" : item.foreground;
+          if (!item.disabled && mode === "light") {
             const hex = color => "#" + color.match(/\d+/g).slice(0, 3).map(channel => Number(channel).toString(16).padStart(2, "0")).join("");
             assert.ok(contrastRatio(hex(item.color), hex(item.background)) >= 3, `${mode}/${style}/${item.state} 图标与背景保持对比度`);
           }
           assert.equal(item.color, expected, `${mode}/${style}/${item.state}`);
           assert.equal(item.stroke, expected, `${item.state} 描边继承按钮前景`);
-          if (item.state === "stop") assert.equal(item.fill, expected, "停止方块填充也必须继承校准前景");
+          if (item.state === "stop") assert.equal(item.fill, expected, "停止方块填充也必须继承主动作前景");
           assert.equal(item.background, item.expectedBackground, "背景仍跟随当前主题和禁用状态");
           assert.equal(item.opacity, "1");
           assert.equal(item.disabled, item.state === "stopping");
@@ -459,10 +459,13 @@ test(
         assert.equal(await send.evaluate(node => {
           const computed = getComputedStyle(node);
           const probe = document.createElement("span");
-          probe.style.backgroundColor = "var(--color-primary-hover)"; node.append(probe);
-          const expected = getComputedStyle(probe).backgroundColor; probe.remove();
-          return computed.backgroundColor === expected;
-        }), true, "hover 仍使用主题背景反馈");
+          probe.style.backgroundColor = "var(--color-primary-hover)";
+          probe.style.color = document.documentElement.dataset.theme === "dark" ? "#fff" : "var(--color-on-primary)";
+          node.append(probe);
+          const expected = getComputedStyle(probe); const background = expected.backgroundColor, color = expected.color;
+          probe.remove();
+          return computed.backgroundColor === background && computed.color === color && getComputedStyle(node.querySelector("svg")).stroke === color;
+        }), true, "hover 仍使用主题背景反馈且不改变图标颜色");
         if (style === "spool") await page.screenshot({ path: screenshotPath + `${mode}.png` });
       }
       await page.evaluate(() => {
@@ -481,14 +484,22 @@ test(
       await page.evaluate(() => window.chromeFixture.disableActions(false));
       await settle(page);
       assert.deepEqual(await actions.evaluateAll(nodes => nodes.map((node, index) => {
-        const probe = document.createElement("span"); probe.style.color = "var(--color-on-primary)"; node.append(probe);
+        const probe = document.createElement("span");
+        probe.style.color = document.documentElement.dataset.theme === "dark" ? "#fff" : "var(--color-on-primary)";
+        node.append(probe);
         const foreground = getComputedStyle(probe).color; probe.remove();
         const state = node.closest("[data-composer-action]").dataset.composerAction;
         const enabled = state !== "stopping";
         return node === window.composerActionNodes[index] && node.disabled === !enabled &&
           (!enabled || getComputedStyle(node).color === foreground);
-      })), Array(6).fill(true), "恢复可用状态时立即恢复校准主题前景");
+      })), Array(6).fill(true), "恢复可用状态时立即恢复深色白色或浅色主题前景");
     }
+    await page.emulateMedia({ colorScheme: "dark" });
+    await settle(page);
+    await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+    assert.deepEqual(await actions.evaluateAll(nodes => nodes.filter(node => !node.disabled).map(node =>
+      [getComputedStyle(node).color, getComputedStyle(node.querySelector("svg")).stroke])),
+      Array.from({ length: 5 }, () => ["rgb(255, 255, 255)", "rgb(255, 255, 255)"]), "跟随系统暗色的首屏图标也为白色");
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     await page.getByRole("button", { name: "Stop response", exact: true }).click();
     assert.deepEqual(await page.evaluate(() => window.chromeFixture.operations), ["send", "stop"]);

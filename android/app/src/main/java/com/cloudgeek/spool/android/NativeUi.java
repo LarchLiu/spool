@@ -689,10 +689,10 @@ final class NativeUi {
         private void presentationMotion(NativeAppearanceSnapshot snapshot) {
             reduceMotion = snapshot.reduceMotion; updateSpin();
         }
-        // 主动作使用针对正常和悬停背景校准的 onPrimary，禁用时使用 muted。
+        // 深色主动作图标保持白色，浅色沿用 onPrimary，禁用时使用 muted。
         ColorStateList tintColors(int color) {
             return send ? new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[0]},
-                    new int[] {ui.muted, color}) : ColorStateList.valueOf(color);
+                    new int[] {ui.muted, ui.dark ? 0xffffffff : color}) : ColorStateList.valueOf(color);
         }
         void setKind(String kind) {
             setKind(kind, size);

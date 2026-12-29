@@ -4147,9 +4147,17 @@ a.attachment-open {
   color: var(--color-on-primary);
   background: var(--color-primary);
 }
-/* 主动作沿用针对正常和悬停背景校准的前景，禁用时使用 muted。 */
 .send:hover:not(:disabled) {
   background: var(--color-primary-hover);
+}
+/* 深色主动作图标保持白色，禁用时仍使用 muted。 */
+:root[data-theme="dark"] .send:not(:disabled) {
+  color: #fff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .send:not(:disabled) {
+    color: #fff;
+  }
 }
 .send:disabled {
   opacity: 1;
