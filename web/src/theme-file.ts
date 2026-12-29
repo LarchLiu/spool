@@ -198,11 +198,14 @@ class ThemeFileParser {
       ? mantissa.length - mantissa.indexOf(".") - 1
       : 0;
     const digits = mantissa.replace(".", "");
-    const withoutTrailingZeros = digits.replace(/0+$/, "");
+    // 从两端线性扫描；尾锚正则会在长零串后有非零数字时反复回溯。
+    let start = 0,
+      end = digits.length;
+    while (end > 0 && digits[end - 1] === "0") end--;
+    while (start < end && digits[start] === "0") start++;
     if (
-      withoutTrailingZeros.replace(/^0+/, "") !== "1" ||
-      Number(exponent) !==
-        fraction - (digits.length - withoutTrailingZeros.length)
+      digits.slice(start, end) !== "1" ||
+      Number(exponent) !== fraction - (digits.length - end)
     )
       throw new Error("不支持此主题文件版本。");
   }
