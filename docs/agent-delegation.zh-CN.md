@@ -2,6 +2,8 @@
 
 在项目主聊天里说明目标、分工和先后顺序。主聊天中的 Agent 负责发起子任务、查看结果，并决定何时并行、何时等上一步完成、是否返修，以及何时向你交付。Spool 用同一套调用接口发现本机与远端项目、委派任务、查结果、取消和留言。
 
+现有回合内编排、委派自动化与后续工作报告/持久推进的架构边界，参见 [Superagent 编排架构设计](superagent-design.zh-CN.md)。
+
 ## 选择目标和查看调用
 
 - **本机目标**使用 Spool 宿主上已安装并启用的 Codex、Claude Code、DeepSeek Harness 或 Antigravity（agy），与普通聊天复用同一连接器。Codex／Claude 沿用目标项目的 Agent 权限模式；DSH／Antigravity 使用各自已确认的动态配置目录，Antigravity 只允许 model／thought_level／speed 覆盖，不会把 permission／mode 交给委派请求修改，不能借委派提权。原生审批默认由用户处理。
