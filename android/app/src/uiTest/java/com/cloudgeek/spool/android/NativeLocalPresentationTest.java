@@ -134,5 +134,11 @@ public class NativeLocalPresentationTest {
         // surface/elevated 在浅色可能同色，不能选中任意一个深色槽。
         if (new WebPalette(false).surface == new WebPalette(false).elevated && dark.surface != dark.elevated)
             assertEquals(previous, ambiguous.getColor().getDefaultColor());
+        ui.refreshPresentation(false, "en");
+        WebPalette light = new WebPalette(false);
+        assertEquals(light.text, text.getCurrentTextColor());
+        assertEquals(light.muted, icon.getImageTintList().getDefaultColor());
+        assertEquals(0xff112233, owned.getImageTintList().getDefaultColor());
+        assertEquals(light.sidebar, background.getColor().getDefaultColor());
     }
 }

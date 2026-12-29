@@ -24,7 +24,10 @@ final class RelayDiscovery {
     private final Runnable finish = this::stopScan;
 
     RelayDiscovery(Context context, BiConsumer<String, String> found) {
-        this.manager = context.getSystemService(NsdManager.class); this.found = found;
+        // 离线验证包无联网权限，NSD 服务本身的初始化也需要该权限。
+        this.manager = context.checkSelfPermission(android.Manifest.permission.INTERNET)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED ? context.getSystemService(NsdManager.class) : null;
+        this.found = found;
     }
     synchronized String addresses(String id) { return addresses.getOrDefault(id, ""); }
 

@@ -36,6 +36,7 @@ public class RelayDiscoveryTest {
         @Implementation protected void resolveService(NsdServiceInfo service, NsdManager.ResolveListener listener) { resolver = listener; }
     }
     @Before public void resetDiscovery() {
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.INTERNET);
         ShadowNsd.discovery = null; ShadowNsd.resolver = null;
         ShadowNsd.type = null; ShadowNsd.stops = 0;
     }
@@ -59,6 +60,22 @@ public class RelayDiscoveryTest {
         discovery.close(); assertEquals("", discovery.addresses(id));
         stale.onServiceResolved(info); Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertEquals(1, found.size()); assertTrue(ShadowNsd.stops > 0);
+    }
+    @Test public void missingInternetPermissionSkipsOptionalDiscovery() {
+        android.content.Context context = new android.content.ContextWrapper(RuntimeEnvironment.getApplication()) {
+            @Override public int checkSelfPermission(String permission) {
+                return android.Manifest.permission.INTERNET.equals(permission)
+                        ? android.content.pm.PackageManager.PERMISSION_DENIED : super.checkSelfPermission(permission);
+            }
+            @Override public Object getSystemService(String name) {
+                if (android.content.Context.NSD_SERVICE.equals(name)) throw new SecurityException("NSD requires INTERNET");
+                return super.getSystemService(name);
+            }
+        };
+        List<String> found = new ArrayList<>();
+        RelayDiscovery discovery = new RelayDiscovery(context, (id, address) -> found.add(address));
+        discovery.refresh(); discovery.networkChanged(); discovery.close();
+        assertNull(ShadowNsd.discovery); assertTrue(found.isEmpty()); assertEquals("", discovery.addresses("unpaired"));
     }
     @Test public void publicAddressesAndUnpairedIdentityFormatsAreNotLANHints() throws Exception {
         List<String> found = new ArrayList<>();

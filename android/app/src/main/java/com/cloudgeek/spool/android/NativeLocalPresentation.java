@@ -216,8 +216,41 @@ final class NativeLocalPresentation {
         return view;
     }
     private static int color(WebPalette palette, String name) {
-        try { return WebPalette.class.getDeclaredField(name).getInt(palette); }
-        catch (ReflectiveOperationException error) { throw new IllegalArgumentException(name, error); }
+        // 显式访问字段，避免正式包 R8 混淆后按原字段名反射失败。
+        switch (name) {
+            case "text": return palette.text;
+            case "muted": return palette.muted;
+            case "subtle": return palette.subtle;
+            case "line": return palette.line;
+            case "green": return palette.green;
+            case "primary": return palette.primary;
+            case "primaryHover": return palette.primaryHover;
+            case "onPrimary": return palette.onPrimary;
+            case "surface": return palette.surface;
+            case "sidebar": return palette.sidebar;
+            case "elevated": return palette.elevated;
+            case "soft": return palette.soft;
+            case "hover": return palette.hover;
+            case "controlHover": return palette.controlHover;
+            case "controlActive": return palette.controlActive;
+            case "selected": return palette.selected;
+            case "input": return palette.input;
+            case "header": return palette.header;
+            case "atmosphere": return palette.atmosphere;
+            case "borderStrong": return palette.borderStrong;
+            case "error": return palette.error;
+            case "errorBg": return palette.errorBg;
+            case "errorBorder": return palette.errorBorder;
+            case "noticeBg": return palette.noticeBg;
+            case "noticeText": return palette.noticeText;
+            case "notificationCompleted": return palette.notificationCompleted;
+            case "notificationFailed": return palette.notificationFailed;
+            case "notificationApproval": return palette.notificationApproval;
+            case "shadow": return palette.shadow;
+            case "track": return palette.track;
+            case "thumb": return palette.thumb;
+            default: throw new IllegalArgumentException(name);
+        }
     }
     private static String slot(NativeUi ui, int value) {
         WebPalette palette = ui.currentPalette();
