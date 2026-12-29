@@ -262,7 +262,7 @@ const host: WikiHost = {
 };
 const files = Array.from({ length: 30 }, (_, i) => ({
   path: `src/file-${i}.ts`,
-  status: " M",
+  status: i === 0 ? "MM" : " M",
   staged: i === 0,
   unstaged: true,
   untracked: false,

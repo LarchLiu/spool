@@ -110,25 +110,25 @@ final class NativeThemeData {
         "thumb", "--thumb"
     );
     private static final Map<String, String> PAPER_LIGHT = map(
-        "--atmosphere", "#F6EEDD",
+        "--atmosphere", "#FBF7EF",
         "--border-strong", "#D6C8B2",
         "--color-primary", "#9B603E",
         "--color-primary-hover", "#804C30",
         "--control-active", "#D6C7AD",
         "--control-hover", "#E0D3BE",
-        "--elevated", "#FFF9EF",
-        "--header", "#FBF6EC",
+        "--elevated", "#FFFDF8",
+        "--header", "#FDFBF7",
         "--hover", "#E9DFCE",
-        "--input", "#F7F0E3",
+        "--input", "#FBF8F2",
         "--line", "#E6DDCE",
         "--muted", "#81796C",
         "--selected", "#E8D8C3",
-        "--sidebar", "#F0E8D9",
-        "--soft", "#EEE5D5",
+        "--sidebar", "#F7F3EB",
+        "--soft", "#F5F0E7",
         "--subtle", "#A49B8D",
-        "--surface", "#FBF6EC",
+        "--surface", "#FDFBF7",
         "--text", "#39352E",
-        "--thumb", "#FFF9EF",
+        "--thumb", "#FFFDF8",
         "--track", "#E7DCCB"
     );
     private static final Map<String, String> PAPER_DARK = map(

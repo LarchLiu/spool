@@ -1134,6 +1134,38 @@ test(
   },
 );
 
+test("Git MM 状态码在不同字号、窄右栏与文本缩放下完整显示", options, async (t) => {
+  const { page, errors } = await start(t, "git");
+  const status = page.locator(".git-file-status").filter({ hasText: /^MM$/ });
+  assert.equal(await status.count(), 2, "同一文件的暂存与未暂存状态都保留两列");
+  await status.evaluateAll(nodes => window.gitStatusNodes = nodes);
+  const before = await counts(page);
+  for (const mode of ["small", "normal", "large"]) for (const scale of [1, 1.5]) {
+    await page.setViewportSize({ width: 380, height: 920 });
+    await change(page, mode);
+    await page.evaluate(scale => document.documentElement.style.fontSize = `${16 * scale}px`, scale);
+    await settle(page);
+    const values = await status.evaluateAll(nodes => nodes.map((node, index) => {
+      const range = document.createRange(); range.selectNodeContents(node);
+      const glyphs = range.getBoundingClientRect(), box = node.getBoundingClientRect();
+      return { text: node.textContent, same: node === window.gitStatusNodes[index],
+        width: box.width, glyphWidth: glyphs.width, left: glyphs.left - box.left, right: glyphs.right - box.right,
+        name: node.closest(".git-file-row").querySelector(".git-file-name").textContent };
+    }));
+    for (const value of values) {
+      assert.equal(value.text, "MM"); assert.equal(value.same, true);
+      assert.equal(value.name, "file-0.ts");
+      assert.ok(value.left >= -.5 && value.right <= .5, `${mode}/${scale}: ${JSON.stringify(value)}`);
+    }
+    assert.deepEqual(await counts(page), before);
+    if (mode === "normal" && scale === 1) {
+      await mkdir(artifacts, { recursive: true });
+      await page.screenshot({ path: artifacts + "git-status-normal.png" });
+    }
+  }
+  assert.deepEqual(errors, []);
+});
+
 test(
   "P3 remaining chrome: Git draft, history, remote menu and dual-axis diff remain stable without reads or writes",
   options,

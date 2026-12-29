@@ -458,11 +458,13 @@
 .git-file-row[aria-pressed="true"] {
   background: var(--selected);
 }
+/* 索引与工作区状态保留两列，字体与文字缩放不能挤掉第二个字符。 */
 .git-file-status {
-  flex: 0 0 18px;
-  overflow: hidden;
+  flex: 0 0 auto;
+  min-width: max(18px, 2ch);
+  white-space: pre;
   color: #bc9400;
-  font-family: var(--text-meta-font-family);
+  font-family: var(--text-code-font-family);
   font-size: var(--text-meta-font-size);
   line-height: var(--text-meta-line-height);
   letter-spacing: var(--text-meta-letter-spacing);

@@ -96,8 +96,7 @@
 }
 .wiki-empty > code,
 .wiki-revision code,
-.wiki-graph-changes code,
-.git-file-status {
+.wiki-graph-changes code {
   font-family: var(--text-code-font-family);
 }
 .wiki-empty > code {
