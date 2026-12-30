@@ -256,6 +256,7 @@ func TestDSHInstalledGoalWorkHTTP(t *testing.T) {
 	chat := dshWorkspaceChat(t, s)
 	runner := agent.NewRunner(nil, nil)
 	runner.ConfigureDSH(binary, "")
+	runner.ConfigureDSHMCPBridge(s.dshMCPBridgeEnabled())
 	app := NewApp(s, runner, "", "")
 	defer app.Close()
 	cookie, csrf := loginRequest(t, app, "dsh-owner")

@@ -3,6 +3,7 @@ package com.cloudgeek.spool.android;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
@@ -23,6 +24,15 @@ import org.json.JSONObject;
 final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     interface Host {
         void request(JSONObject input, Consumer<Object> done, Consumer<Exception> failed);
+        /** Attention mutations use the same authorized local transport as the calls list. */
+        default void attention(String chat, JSONObject input, Consumer<Object> done, Consumer<Exception> failed) {
+            try {
+                put(input, "operation", "attention");
+                if (input.optString("server").isEmpty()) put(input, "server", LOCAL_DESTINATION);
+                put(input, "origin_chat", chat);
+                request(input, done, failed);
+            } catch (Exception error) { failed.accept(error); }
+        }
         void parent(Consumer<String> done, Consumer<Exception> failed);
         void changed();
         void error(Exception error);
@@ -69,6 +79,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         JSONObject value;
         boolean optimistic, detailed, changing;
         int taskRequest;
+        final Map<String, String> attentionDrafts = new LinkedHashMap<>();
         LiveCall(JSONObject value) { this.value = value; }
     }
     private JSONObject menuServer, targetServer, targetProject;
@@ -78,8 +89,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private NativeDialog dialog;
     private NativeDocumentPresentation documentPresentation;
     private LiveCall displayedCall;
-    private LinearLayout taskRounds, taskResult, taskApproval, taskActions;
-    private String displayedRounds = "";
+    private LinearLayout taskRounds, taskResult, taskApproval, taskAttentionActions, taskActions;
+    private String displayedRounds = "", displayedAttentions = "";
     private boolean displayingHistory;
     private String displayedState = "", displayedResult = "", displayedApproval = "";
 
@@ -822,6 +833,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         displayedState = callsState();
         dialog.body.removeAllViews();
         text(dialog.body, ui.t("Showing recent calls; older calls may be omitted."));
+        int pending = pendingAttentionCount();
+        if (pending > 0) text(dialog.body, ui.t("Attention required · {count}", "count", pending));
         for (CallGroup group : groups()) {
             JSONObject call = group.latest().value;
             android.widget.Button row = NativeDomainPresentation.find(ui).button(NativeLocalPresentation.compose(ui, group.title(), "\n", group.subtitle()), false, () -> showTask(group.latest()));
@@ -845,8 +858,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         JSONObject call = entry.value, task = task(call);
         displayedState = displayState(call) + callsState();
         if (taskResult == null) {
-            taskRounds = ui.column(); taskResult = ui.column(); taskApproval = ui.column(); taskActions = ui.column();
-            dialog.body.addView(taskRounds); dialog.body.addView(taskResult); dialog.body.addView(taskApproval); dialog.body.addView(taskActions);
+            taskRounds = ui.column(); taskResult = ui.column(); taskApproval = ui.column(); taskAttentionActions = ui.column(); taskActions = ui.column();
+            dialog.body.addView(taskRounds); dialog.body.addView(taskResult); dialog.body.addView(taskApproval); dialog.body.addView(taskAttentionActions); dialog.body.addView(taskActions);
         }
         CallGroup group = group(entry);
         String roundsKey = group.subtitle() + "|" + callKey(call);
@@ -875,7 +888,9 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         resultState.remove("pending_approval"); resultState.remove("updated_at");
         String issue = call.optString("execution_issue");
         JSONObject report = workReport(call);
-        String resultKey = json("message", call.optString("message"), "task", resultState, "execution_issue", issue, "report", report, "context_incomplete", call.optBoolean("context_incomplete")).toString();
+        JSONArray attentions = attentions(call);
+        String resultKey = json("message", call.optString("message"), "task", resultState, "execution_issue", issue,
+                "report", report, "attentions", attentions, "context_incomplete", call.optBoolean("context_incomplete")).toString();
         if (!resultKey.equals(displayedResult)) {
             displayedResult = resultKey;
             taskResult.removeAllViews();
@@ -888,6 +903,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             if (task.optBoolean("truncated")) text(taskResult, truncatedLabel(call));
             if (call.optBoolean("context_incomplete")) text(taskResult, ui.t("Work context incomplete. Independent verification is unavailable."));
             if (report != null) renderWorkReport(taskResult, report);
+            renderAttentionStatus(taskResult, attentions);
+            if (attentions.length() > 0 && !supportsAttention(call)) text(taskResult, ui.t("Attention is read-only"));
         }
         JSONObject approval = historyOnly || !issue.isEmpty() ? null : task.optJSONObject("pending_approval");
         String approvalKey = approval == null ? "" : approval.toString();
@@ -926,6 +943,13 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 }));
             }
             taskActions.addView(NativeDomainPresentation.find(ui).button(historyLabel(call), false, () -> history(entry, "")));
+        }
+        String attentionKey = attentions.toString() + "|" + historyOnly + "|" + supportsAttention(call)
+                + "|" + writable + "|" + actionable(entry) + "|" + entry.changing;
+        if (!attentionKey.equals(displayedAttentions)) {
+            displayedAttentions = attentionKey;
+            taskAttentionActions.removeAllViews();
+            if (!historyOnly && supportsAttention(call)) renderAttentionActions(taskAttentionActions, entry, attentions);
         }
         if (task.optString("status").equals("completed") && !task.optString("text").isEmpty()) {
             taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Use result as context"), false, () -> {
@@ -968,6 +992,153 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private void reportField(LinearLayout parent, JSONObject report, String field, String label) {
         String value = report.optString(field);
         if (!value.isEmpty()) text(parent, dialog.ui.t(label) + ": " + value);
+    }
+
+    private boolean supportsAttention(JSONObject call) {
+        return isLocal(call) || task(call).optBoolean("attention_bridge");
+    }
+
+    private JSONArray attentions(JSONObject call) {
+        JSONArray source = call.optJSONArray("attentions"), result = new JSONArray();
+        if (source == null) return result;
+        JSONObject task = task(call);
+        String taskID = task.optString("task_id"), turnID = task.optString("turn_id");
+        for (int i = 0; i < source.length(); ++i) {
+            JSONObject item = at(source, i);
+            if (!taskID.equals(item.optString("task_id")) || !turnID.equals(item.optString("turn_id"))
+                    || item.has("server") && !call.optString("server").equals(item.optString("server"))) continue;
+            result.put(item);
+        }
+        return result;
+    }
+
+    private int pendingAttentionCount() {
+        return pendingAttentionCount(calls.values());
+    }
+
+    private int pendingAttentionCount(Iterable<LiveCall> entries) {
+        int count = 0;
+        for (LiveCall entry : entries) {
+            if (entry.value.optBoolean("history_only") || !supportsAttention(entry.value)) continue;
+            JSONArray values = attentions(entry.value);
+            for (int i = 0; i < values.length(); ++i) if (attentionPending(at(values, i))) ++count;
+        }
+        return count;
+    }
+
+    private static boolean attentionPending(JSONObject item) {
+        String state = item.optString("state");
+        return state.equals("awaiting_answer") || state.equals("awaiting_worker");
+    }
+
+    private String attentionStatus(JSONObject item) {
+        switch (item.optString("state")) {
+            case "awaiting_answer":
+                return item.optString("recipient").equals("parent_agent")
+                        ? ui.t("Waiting for parent agent") : ui.t("Needs your answer");
+            case "awaiting_worker": return ui.t("Awaiting worker");
+            case "processed": return ui.t("Processed");
+            case "returned": return ui.t("Returned");
+            case "expired": return ui.t("Expired");
+            default: return item.optString("state");
+        }
+    }
+
+    private void renderAttentionStatus(LinearLayout parent, JSONArray values) {
+        for (int i = 0; i < values.length(); ++i) {
+            JSONObject item = at(values, i);
+            String question = item.optString("question");
+            String line = ui.t("Attention") + " · " + attentionStatus(item);
+            if (!question.isEmpty()) line += "\n" + question;
+            text(parent, line);
+            JSONObject answer = item.optJSONObject("answer");
+            if (answer != null && !answer.optString("text").isEmpty())
+                text(parent, ui.t("Answer") + ": " + answer.optString("text"));
+        }
+    }
+
+    private void renderAttentionActions(LinearLayout parent, LiveCall entry, JSONArray values) {
+        NativeUi ui = dialog.ui;
+        for (int i = 0; i < values.length(); ++i) {
+            JSONObject item = at(values, i);
+            String state = item.optString("state");
+            if (!state.equals("awaiting_answer") && !state.equals("awaiting_worker")) continue;
+            LinearLayout group = ui.column();
+            group.setContentDescription(ui.t("Attention") + ": " + item.optString("question"));
+            parent.addView(group);
+            text(group, item.optString("question"));
+            JSONArray options = item.optJSONArray("options");
+            if (state.equals("awaiting_answer")) {
+                for (int option = 0; options != null && option < options.length(); ++option) {
+                    final int selected = option + 1;
+                    String label = selected + ". " + options.optString(option);
+                    android.widget.Button button = NativeDomainPresentation.find(ui).button(label, false,
+                            () -> submitAttention(entry, item, null, selected, false));
+                    button.setEnabled(writable && actionable(entry) && !entry.changing);
+                    group.addView(button);
+                }
+                final String attentionID = item.optString("attention_id");
+                final EditText answer = NativeDomainPresentation.find(ui).field(ui.t("Your answer"), false);
+                answer.setText(entry.attentionDrafts.getOrDefault(attentionID, ""));
+                answer.addTextChangedListener(new android.text.TextWatcher() {
+                    public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+                    public void onTextChanged(CharSequence text, int start, int before, int count) {
+                        if (current(entry)) entry.attentionDrafts.put(attentionID, text.toString());
+                    }
+                    public void afterTextChanged(android.text.Editable text) {}
+                });
+                answer.setSingleLine(false); group.addView(answer);
+                android.widget.Button send = NativeDomainPresentation.find(ui).button(ui.t("Submit answer"), false,
+                        () -> submitAttention(entry, item, answer.getText().toString(), null, false));
+                send.setEnabled(writable && actionable(entry) && !entry.changing);
+                group.addView(send);
+            }
+            android.widget.Button returned = NativeDomainPresentation.find(ui).button(ui.t("Return to worker"), false,
+                    () -> submitAttention(entry, item, null, null, true));
+            returned.setEnabled(writable && actionable(entry) && !entry.changing);
+            group.addView(returned);
+        }
+    }
+
+    private void submitAttention(LiveCall entry, JSONObject item, String text, Integer option, boolean returned) {
+        if (!active || !supportsAttention(entry.value) || !actionable(entry) || entry.changing) return;
+        String state = item.optString("state");
+        if (returned ? !(state.equals("awaiting_answer") || state.equals("awaiting_worker")) : !state.equals("awaiting_answer")) return;
+        String answer = text == null ? "" : text.trim();
+        if (!returned && option == null && answer.isEmpty()) return;
+        JSONObject callTask = task(entry.value);
+        if (item.optString("attention_id").isEmpty()
+                || !callTask.optString("task_id").equals(item.optString("task_id"))
+                || !callTask.optString("turn_id").equals(item.optString("turn_id"))) return;
+        JSONObject fields = json("server", entry.value.optString("server"), "attention_id", item.optString("attention_id"), "task_id", callTask.optString("task_id"),
+                "turn_id", callTask.optString("turn_id"));
+        if (returned) {
+            put(fields, "return", true);
+            // awaiting_worker means the worker already supplied an answer. The
+            // revision makes returning that answer compare-and-set instead of
+            // accidentally returning a newer answer after a stale refresh.
+            if (state.equals("awaiting_worker")) {
+                JSONObject existing = item.optJSONObject("answer");
+                if (existing == null || existing.optInt("revision") < 1) return;
+                put(fields, "answer_revision", existing.optInt("revision"));
+            }
+        } else if (option != null) put(fields, "option", option);
+        else put(fields, "text", answer);
+        final String sourceChat = chat;
+        final int sourceEpoch = epoch;
+        entry.changing = true;
+        host.attention(sourceChat, fields, value -> {
+            if (sourceEpoch != epoch || !sourceChat.equals(chat) || !current(entry)) return;
+            entry.changing = false;
+            entry.attentionDrafts.remove(item.optString("attention_id"));
+            if (active && actionable(entry)) refreshCalls();
+        }, error -> {
+            if (sourceEpoch != epoch || !sourceChat.equals(chat) || !current(entry)) return;
+            entry.changing = false;
+            if (!active || !actionable(entry)) return;
+            host.error(new IllegalArgumentException(ui.t("Could not update Attention"), error));
+            changed();
+        });
     }
 
     private void approval(LinearLayout parent, LiveCall entry, JSONObject approval) {
@@ -1123,7 +1294,9 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             return ui.t("Agent calls");
         }
         String subtitle() {
-            return NativeLocalPresentation.compose(ui, label(latest().value), " · ", callStatus(latest().value), " · ",
+            int pending = pendingAttentionCount(rounds);
+            return NativeLocalPresentation.compose(ui, label(latest().value), " · ", callStatus(latest().value),
+                    pending > 0 ? " · " + ui.t("Attention required · {count}", "count", pending) : "", " · ",
                     message(metadataComplete() ? "{count} rounds" : "{count} visible rounds", "count", totalRounds()));
         }
     }
@@ -1158,6 +1331,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             }
             if (count > 0) { label.add(" · "); label.add(status(state)); label.add(" " + count); }
         }
+        int pending = pendingAttentionCount();
+        if (pending > 0) { label.add(" · "); label.add(ui.t("Attention required · {count}", "count", pending)); }
         return NativeLocalPresentation.compose(ui, label.toArray(new String[0]));
     }
     private static boolean hasRoundMetadata(JSONObject call) {
@@ -1231,8 +1406,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         if (documentPresentation != null) { documentPresentation.close(); documentPresentation = null; }
         if (dialog != null) dialog.dismiss();
         dialog = null; displayedCall = null; displayingHistory = false;
-        taskRounds = taskResult = taskApproval = taskActions = null;
-        displayedState = displayedResult = displayedApproval = displayedRounds = "";
+        taskRounds = taskResult = taskApproval = taskAttentionActions = taskActions = null;
+        displayedState = displayedResult = displayedApproval = displayedRounds = displayedAttentions = "";
     }
     private void request(String operation, JSONObject fields, Consumer<Object> done) { request(operation, fields, done, host::error); }
     private void request(String operation, JSONObject fields, Consumer<Object> done, Consumer<Exception> failed) {
@@ -1251,13 +1426,14 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         for (LiveCall entry : calls.values()) state.put(new JSONArray()
                 .put(callKey(entry.value)).put(conversationKey(entry.value)).put(entry.value.optString("title")).put(entry.value.optString("message"))
                 .put(label(entry.value)).put(callStatus(entry.value)).put(task(entry.value).optLong("updated_at"))
-                .put(entry.value.optBoolean("history_only")));
+                .put(entry.value.optBoolean("history_only")).put(attentions(entry.value)));
         return state.toString();
     }
-    private static String displayState(JSONObject call) {
+    private String displayState(JSONObject call) {
         JSONObject state = copy(task(call));
         state.remove("updated_at");
-        return json("message", call.optString("message"), "task", state, "execution_issue", call.optString("execution_issue"), "report", workReport(call), "context_incomplete", call.optBoolean("context_incomplete")).toString();
+        return json("message", call.optString("message"), "task", state, "execution_issue", call.optString("execution_issue"),
+                "report", workReport(call), "attentions", attentions(call), "context_incomplete", call.optBoolean("context_incomplete")).toString();
     }
     private static JSONObject workReport(JSONObject call) {
         JSONObject report = call.optJSONObject("latest_work_report"), task = task(call);

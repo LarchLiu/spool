@@ -78,6 +78,12 @@ func (s *Store) recordDelegationObservation(ctx context.Context, user, origin, s
 		stop_at=CASE WHEN ? AND stop_state IN ('requested','unconfirmed') THEN ? ELSE stop_at END
 		WHERE user_id=? AND origin_chat=? AND peer_id=? AND task_id=? AND turn_id=?`,
 		task.Status, now, manualOrphan, now, terminal, terminal, terminal, now, user, origin, server, task.ID, task.TurnID)
+	if err == nil && delegationTaskTerminal(task.Status) {
+		// 仅已核实的精确终态使问题过期；失联或查询错误不改写答复事实。
+		_, err = s.db.ExecContext(ctx, `UPDATE agent_attentions SET body=json_set(body,'$.state','expired','$.reason','execution_inactive')
+			WHERE user_id=? AND origin_chat=? AND server=? AND task_id=? AND turn_id=?
+			AND json_extract(body,'$.state') IN ('awaiting_answer','awaiting_worker')`, user, origin, server, task.ID, task.TurnID)
+	}
 	return err
 }
 

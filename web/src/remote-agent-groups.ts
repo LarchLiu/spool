@@ -1,6 +1,18 @@
 import type { ApprovalRequest } from "./types";
 import type { RemoteCall } from "./remote-agents";
 
+export type RemoteAttention = {
+  server?: string;
+  attention_id: string;
+  task_id: string;
+  turn_id: string;
+  question: string;
+  recipient: string;
+  options?: string[];
+  state: "awaiting_answer" | "awaiting_worker" | "processed" | "returned" | "expired";
+  answer?: { revision: number; text: string; by?: string };
+};
+
 export type RemoteApprovalRequest = ApprovalRequest & {
   review_state?: "parent" | "human";
   review_reason?: string;
@@ -86,6 +98,27 @@ export function groupRemoteCalls(calls: RemoteCall[]): RemoteCallGroup[] {
     );
   }
   return [...groups.values()];
+}
+
+export const remoteAttentionSupported = (call: RemoteCall) =>
+  call.server === "local" || call.task.attention_bridge === true;
+
+export function remoteGroupPendingAttentionCount(group: RemoteCallGroup) {
+  return group.calls.reduce(
+    (count, call) =>
+      count +
+      (call.history_only || !remoteAttentionSupported(call)
+        ? 0
+        : (call.attentions ?? []).filter(
+            (attention) =>
+              (attention.server === undefined || attention.server === call.server) &&
+              attention.task_id === call.task.task_id &&
+              attention.turn_id === call.task.turn_id &&
+              (attention.state === "awaiting_answer" ||
+                attention.state === "awaiting_worker"),
+          ).length),
+    0,
+  );
 }
 
 export const remoteCallDisplayStatus = (call: RemoteCall) =>

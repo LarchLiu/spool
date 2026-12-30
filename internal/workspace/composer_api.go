@@ -439,10 +439,15 @@ func (a *App) requestValidatedScopedApproval(ctx context.Context, chatID, turnID
 	review := a.prepareParentReview(ctx, chatID, turnID, actor, &request)
 	pending := &pendingApproval{bodyLimit: bodyLimit, chatID: chatID, turnID: turnID, actor: actor, ctx: ctx, grant: grant, request: request, decision: make(chan chatmodel.ApprovalResponse, 1), finished: make(chan struct{}), validate: validate, review: review, reviewChecked: time.Now()}
 	for {
+		releaseInput, err := a.reserveNativeAttentionInput(ctx, chatID, turnID, request)
+		if err != nil {
+			return chatmodel.ApprovalResponse{}, err
+		}
 		a.liveMu.Lock()
 		current, exists := a.live[chatID]
 		if !exists || current.ID != turnID || current.Status != chatmodel.StatusRunning || ctx.Err() != nil {
 			a.liveMu.Unlock()
+			releaseInput()
 			return chatmodel.ApprovalResponse{}, context.Canceled
 		}
 		if current.PendingApproval == nil {
@@ -450,10 +455,12 @@ func (a *App) requestValidatedScopedApproval(ctx context.Context, chatID, turnID
 			current.PendingApproval = &request
 			a.live[chatID] = current
 			a.liveMu.Unlock()
+			releaseInput()
 			break
 		}
 		previous := a.approvals[current.PendingApproval.ID]
 		a.liveMu.Unlock()
+		releaseInput()
 		if previous == nil {
 			return chatmodel.ApprovalResponse{Decision: "deny"}, nil
 		}

@@ -391,7 +391,19 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 		if err != nil {
 			return err
 		}
-		if err := a.agentMCP.commitWrite(ctx, grant, tx.Commit); err != nil {
+		if err := a.agentMCP.commitWrite(ctx, grant, func() error {
+			if err := tx.Commit(); err != nil {
+				return err
+			}
+			// commitWrite 持有 runtime.mu：与原登录的 grant 原子绑定，
+			// 幂等恢复、其他登录或新父回合不能接管此分享的 Attention。
+			current := a.agentMCP.grants[tokenHash(grant.token)]
+			if current.attentionShares == nil {
+				current.attentionShares = make(map[string]struct{})
+			}
+			current.attentionShares[work.share.ID] = struct{}{}
+			return nil
+		}); err != nil {
 			return err
 		}
 	}

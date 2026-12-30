@@ -356,7 +356,8 @@ func TestAgentTaskCollaborationRecoversWithoutReauthorizingGroup(t *testing.T) {
 			var lost atomic.Bool
 			var unconfirmedChat string
 			observeAgentExchanges(f, func(body []byte) error {
-				if lost.Load() {
+				var message federationMessage
+				if lost.Load() && json.Unmarshal(body, &message) == nil && message.Agent != nil && (isFederationCollaborationDelegate(message.Agent.Operation) || message.Agent.Operation == "delegate") {
 					return errors.New("fixture response lost after remote acceptance")
 				}
 				return nil
@@ -592,10 +593,11 @@ func TestAgentTaskCollaborationFallsBackForLegacyRemote(t *testing.T) {
 	dial := f.a.federationDial
 	f.a.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
 		var request federationMessage
-		if err := json.Unmarshal(body, &request); err != nil || request.Agent == nil || request.Agent.Operation != federationAgentCollaborativeDelegate {
+		if err := json.Unmarshal(body, &request); err != nil || request.Agent == nil || request.Agent.Operation != federationAgentCollaborativeDelegate && request.Agent.Operation != federationAttentionCapability {
 			return dial(ctx, peer, body)
 		}
-		request.Agent.Operation = "legacy-unknown-test-operation"
+		operation := request.Agent.Operation
+		request.Agent.Operation, request.Agent.AttentionBridge = "legacy-unknown-test-operation", false
 		wire, err := request.encode(sourceKey)
 		if err != nil {
 			return nil, err
@@ -608,7 +610,7 @@ func TestAgentTaskCollaborationFallsBackForLegacyRemote(t *testing.T) {
 		if err := json.Unmarshal(result, &response); err != nil || response.Agent == nil || response.Agent.Error != federationUnknownOperation || !response.signedBy(peer) {
 			return nil, errors.New("legacy endpoint did not return a signed unknown-operation response")
 		}
-		response.Agent.Operation = federationAgentCollaborativeDelegate
+		response.Agent.Operation = operation
 		return response.encode(targetKey)
 	}
 	f.a.runner = runner

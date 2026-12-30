@@ -87,7 +87,7 @@ func childTaskMessageSchemas(t *testing.T, config *agent.MCPServer) map[string]m
 	out := make(map[string]map[string]any, len(search.Capabilities))
 	for _, item := range search.Capabilities {
 		properties, ok := item.InputSchema["properties"].(map[string]any)
-		if !ok || out[item.ID] != nil || properties["server"] != nil || properties["task_id"] != nil {
+		if !ok || out[item.ID] != nil || properties["server"] != nil || properties["task_id"] != nil && !strings.HasPrefix(item.ID, "attention.") {
 			t.Fatalf("invalid or unrestricted child capability: %+v", item)
 		}
 		out[item.ID] = properties
@@ -142,6 +142,15 @@ func TestAgentTaskMessagesViaMCP(t *testing.T) {
 			}
 			if hasReport {
 				delete(schemas, "work.submit_report")
+			}
+			hasAttention := schemas["attention.ask"] != nil && schemas["attention.wait"] != nil && schemas["attention.ack"] != nil
+			if !hasAttention {
+				t.Fatalf("negotiated workers must have the scoped Attention capabilities: %+v", schemas)
+			}
+			if hasAttention {
+				delete(schemas, "attention.ask")
+				delete(schemas, "attention.wait")
+				delete(schemas, "attention.ack")
 			}
 			if len(schemas) != 3 || !hasSend || !hasInbox || !hasPeers || len(peersSchema) != 0 || inboxSchema["channel"] == nil {
 				t.Fatalf("unexpected collaboration-capable child schemas: %+v", schemas)

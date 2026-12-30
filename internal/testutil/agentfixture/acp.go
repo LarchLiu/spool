@@ -30,6 +30,7 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 		session = "opaque:session/中文 value"
 	}
 	token := ""
+	attentionMCP := newAttentionFixtureMCP()
 	features := os.Getenv("SPOOL_TEST_ACP_FEATURES") == "1"
 	thinking := os.Getenv("SPOOL_TEST_ACP_THINKING")
 	if thinking == "" {
@@ -80,6 +81,11 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 				chunk["messageId"] = id
 			}
 			update(chunk)
+		}
+		if attentionText, handled := attentionMCP.prompt(turn.text); handled {
+			text(attentionText)
+			end(turn, "end_turn")
+			return
 		}
 		if turn.text == "subagents" || turn.text == "subagents-background" || turn.text == "subagents-ignore-cancel" || turn.text == "subagents-split-background" {
 			if !subagents {
@@ -364,6 +370,7 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 		case "session/new", "session/resume", "session/load":
 			if servers, ok := params["mcpServers"].([]any); ok && len(servers) != 0 {
 				server, _ := servers[0].(map[string]any)
+				attentionMCP.configure(server)
 				headers, _ := server["headers"].([]any)
 				if len(headers) != 0 {
 					header, _ := headers[0].(map[string]any)

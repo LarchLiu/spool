@@ -309,8 +309,16 @@ func TestRemoteAgentWorkspaceSelectionDoesNotFallBack(t *testing.T) {
 	if _, err := f.a.remoteAgentAuthorized(t.Context(), f.identity, f.origin, chatmodel.NewID(), request, func(string) error { return nil }); !errors.Is(err, errRemoteWorkspaceUnsupported) {
 		t.Fatalf("old peer did not definitively refuse selection: %v", err)
 	}
-	if len(sent) != 1 || sent[0] != federationAgentWorkspaceCapability {
-		t.Fatalf("unsupported peer received a state-changing operation: %v", sent)
+	workspaceProbed := false
+	for _, operation := range sent {
+		if operation == federationAgentWorkspaceCapability {
+			workspaceProbed = true
+		} else if operation != federationAttentionCapability {
+			t.Fatalf("unsupported peer received a state-changing operation: %v", sent)
+		}
+	}
+	if !workspaceProbed {
+		t.Fatal("workspace support was not explicitly checked")
 	}
 	assertRemoteCollaborationReservation(t, f, request.RequestID, false)
 	var count int

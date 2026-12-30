@@ -50,7 +50,7 @@ func remoteAgentTools() []mcpTool {
 		{"cancel", "Request cancellation of a running remote task; requires current target control permission. Poll federation.task to confirm its final status.", []string{"server", "task_id"}, map[string]any{"task_id": str("Task ID")}, false},
 		{"conversations", "List only child conversations delegated by this parent conversation. History stays on the target. Returns next cursor for pagination.", []string{"server"}, map[string]any{"project": str("Optional project filter"), "before": before, "limit": integer("Page size, default 20", 50)}, true},
 		{"history", "Explicitly read one page of text history for this parent's child conversation. Pass next back as before, even for a short page. Returns truncation flags; never automatically imports remote history or other user chats.", []string{"server", "conversation_id"}, map[string]any{"conversation_id": str("Child conversation ID"), "before": before, "limit": integer("Maximum turns, default 2; the byte budget may return fewer", 8)}, true},
-		{"calls", "Recover a byte-bounded page of this parent's persisted local and remote execution references, including unresolved older executions. Partial replies, remote tool traces and approval forms are excluded. Without before/limit, returns the compatible array; its last item's optional next cursor continues with before. With before or limit, returns {items,next}. Always follow next, even for a short page. Cursors identify server/task/turn and survive a missing anchor. history_only references describe older executions, not current grants or restart permission. Use federation.task to refresh live state and check turn_id.", nil, map[string]any{"before": before, "limit": limit}, true},
+		{"calls", "Recover a byte-bounded page of this parent's persisted local and remote execution references, including unresolved older executions. Partial replies, remote tool traces and approval forms are excluded. Without before/limit, returns the compatible array; its last item's optional next cursor continues with before. With before or limit, returns {items,next}. Always follow next, even for a short page. Cursors identify server/task/turn and survive a missing anchor. history_only references describe older executions, not current grants or restart permission. Use federation.task to refresh live state and check turn_id. If attentions_truncated is true, use attention.list with the exact server, task_id and turn_id to recover complete questions.", nil, map[string]any{"before": before, "limit": limit}, true},
 	}
 	tools := make([]mcpTool, 0, len(entries))
 	for _, entry := range entries {
@@ -555,10 +555,11 @@ type remoteAgentMCPTask struct {
 	Error            string                        `json:"error,omitempty"`
 	ApprovalRequired bool                          `json:"approval_required,omitempty"`
 	ReviewApprovalID string                        `json:"review_approval_id,omitempty"`
+	AttentionBridge  bool                          `json:"attention_bridge,omitempty"`
 }
 
 func remoteAgentTaskContext(task remoteAgentTask, textBudget, errorBudget int) remoteAgentMCPTask {
-	result := remoteAgentMCPTask{ID: task.ID, RequestID: task.RequestID, TurnID: task.TurnID, Conversation: task.Conversation, WorkspaceID: task.WorkspaceID, Project: task.Project, Backend: string(task.Backend), ConfigOptions: task.ConfigOptions, Status: task.Status, ApprovalRequired: task.Status == "awaiting_approval"}
+	result := remoteAgentMCPTask{ID: task.ID, RequestID: task.RequestID, TurnID: task.TurnID, Conversation: task.Conversation, WorkspaceID: task.WorkspaceID, Project: task.Project, Backend: string(task.Backend), ConfigOptions: task.ConfigOptions, Status: task.Status, ApprovalRequired: task.Status == "awaiting_approval", AttentionBridge: task.AttentionBridge}
 	if task.Approval != nil && task.Approval.ReviewState == "parent" {
 		result.ReviewApprovalID = task.Approval.ID
 	}
@@ -573,11 +574,13 @@ func remoteAgentTaskContext(task remoteAgentTask, textBudget, errorBudget int) r
 }
 
 type remoteAgentMCPCall struct {
-	Server         string             `json:"server"`
-	Task           remoteAgentMCPTask `json:"task"`
-	HistoryOnly    bool               `json:"history_only,omitempty"`
-	ExecutionIssue string             `json:"execution_issue,omitempty"`
-	Next           string             `json:"next,omitempty"`
+	Server              string             `json:"server"`
+	Task                remoteAgentMCPTask `json:"task"`
+	HistoryOnly         bool               `json:"history_only,omitempty"`
+	ExecutionIssue      string             `json:"execution_issue,omitempty"`
+	Attentions          []agentAttention   `json:"attentions,omitempty"`
+	AttentionsTruncated bool               `json:"attentions_truncated,omitempty"`
+	Next                string             `json:"next,omitempty"`
 }
 
 func remoteAgentMCPCallCursor(call remoteAgentMCPCall) string {
@@ -604,8 +607,22 @@ func remoteAgentMCPCalls(body json.RawMessage, request federationAgentPayload) (
 		// Calls 恢复执行身份，不返回启动配置目录。
 		// 排除可能异常庞大的 config_options，保证投影有界。
 		task.ConfigOptions = nil
+		var attentions []agentAttention
+		used := 0
+		for _, item := range call.Attentions {
+			encoded, err := json.Marshal(item)
+			if err != nil {
+				return nil, err
+			}
+			if len(attentions) == attentionLimit || used+len(encoded)+1 > 32<<10 {
+				break
+			}
+			attentions = append(attentions, item)
+			used += len(encoded) + 1
+		}
 		items = append(items, remoteAgentMCPCall{Server: call.Server, Task: task,
-			HistoryOnly: call.HistoryOnly, ExecutionIssue: call.ExecutionIssue})
+			HistoryOnly: call.HistoryOnly, ExecutionIssue: call.ExecutionIssue, Attentions: attentions,
+			AttentionsTruncated: len(attentions) != len(call.Attentions)})
 	}
 	page, err := federationCodeModePage(items, request, remoteAgentMCPCallCursor, nil)
 	if err != nil || request.Before != "" || request.Limit != 0 {

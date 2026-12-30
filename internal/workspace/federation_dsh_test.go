@@ -861,7 +861,7 @@ func TestFederationDSHChildMessagesProductionMatrix(t *testing.T) {
 			}
 			grant := delegationTestGrant(target, request.MCP)
 			capabilities, err := target.codeModeCapabilities(grant)
-			wantCount := 3
+			wantCount := 6
 			if location == "local" {
 				wantCount++
 			}
@@ -871,6 +871,8 @@ func TestFederationDSHChildMessagesProductionMatrix(t *testing.T) {
 			for _, capability := range capabilities {
 				switch capability.ID {
 				case "federation.send", "federation.inbox", "federation.peers":
+					continue
+				case "attention.ask", "attention.wait", "attention.ack":
 					continue
 				case "work.submit_report":
 					if location == "local" {

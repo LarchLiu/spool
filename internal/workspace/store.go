@@ -247,7 +247,7 @@ func execInTransaction(db *sql.DB, fn func(*sql.Tx) error) error {
 func initializeStoreSchema(db *sql.DB) error {
 	// 将建表 DDL 合并到单事务执行，避免每条语句各自触发 WAL 锁与磁盘同步。
 	if err := execInTransaction(db, func(tx *sql.Tx) error {
-		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + agentWorkRemoteSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
+		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + agentWorkRemoteSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
 		return err
 	}); err != nil {
 		return err

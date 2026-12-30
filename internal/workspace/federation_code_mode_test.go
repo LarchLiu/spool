@@ -57,10 +57,16 @@ func testCodeModeCapability(ctx context.Context, app *App, config *agent.MCPServ
 	}
 	app.agentMCP.mu.Unlock()
 	delivery := &agentDelegationDelivery{}
+	attentionDelivery := &agentAttentionDelivery{}
 	ctx = context.WithValue(ctx, agentDelegationDeliveryKey{}, delivery)
+	ctx = context.WithValue(ctx, agentAttentionDeliveryKey{}, attentionDelivery)
 	value, err := app.callCodeModeCapability(ctx, grant, id, args)
 	if body, marshalErr := json.Marshal(value); err == nil && marshalErr == nil && ctx.Err() == nil {
-		delivery.delivered(body)
+		attentionDelivery.observe(id, value)
+		if body, err = attentionDelivery.delivered(ctx, app, grant, body); err == nil {
+			delivery.delivered(body)
+			value = json.RawMessage(body)
+		}
 	}
 	response := httptest.NewRecorder()
 	apiJSON(response, http.StatusOK, map[string]any{"result": codeModeToolResult(value, err)})

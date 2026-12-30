@@ -376,6 +376,11 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		if err := a.updateLocalTask(context.Background(), a.store.db, final); err != nil {
 			log.Printf("event=child_result_persist_failed task=%s error=%q", final.ID, err)
 		}
+		if !delegationTaskPending(final.Status) {
+			if err := a.expireAgentAttentions(user, grant.chat, final.ID, final.TurnID); err != nil {
+				log.Printf("event=agent_attention_expiry_failed task=%s error=%q", final.ID, err)
+			}
+		}
 		a.store.changes.publish(changeNavigation)
 	}
 	if err := a.startTurnWithContext(runContext, child, input, options, nil); err != nil {
@@ -781,6 +786,12 @@ func (a *App) localAgentOperation(ctx context.Context, identity authIdentity, pa
 		value, err = a.federationAgentConversations(localAgentServer, user, user, request)
 	case "history":
 		value, err = a.federationAgentHistory(ctx, localAgentServer, user, user, request)
+	case "attention":
+		if err := authorize(); err != nil {
+			return nil, err
+		}
+		in := agentAttentionRespond{Server: operation.Server, agentAttentionTarget: agentAttentionTarget{ID: request.AttentionID, TaskID: request.TaskID, TurnID: request.TurnID}, AnswerRevision: request.AnswerRevision, Option: request.Option, Text: request.Text, Return: request.Return}
+		value, err = a.respondAgentAttention(ctx, identity, parent, nil, in)
 	case "approve":
 		if turn != "" || request.Approval == nil {
 			return nil, errors.New("Child approvals require a human")
@@ -809,8 +820,10 @@ func (a *App) localAgentOperation(ctx context.Context, identity authIdentity, pa
 	if err != nil {
 		return nil, err
 	}
-	if err := authorize(); err != nil {
-		return nil, err
+	if request.Operation != "attention" {
+		if err := authorize(); err != nil {
+			return nil, err
+		}
 	}
 	if (request.Operation == federationDynamicAgents || request.Operation == federationDynamicAgentsPage || request.Operation == federationACPAgents || request.Operation == federationACPAgentsPage || request.Operation == "config") && !a.store.CanAccessProject(user, request.Project) {
 		return nil, os.ErrPermission

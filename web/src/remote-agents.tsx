@@ -26,7 +26,10 @@ import {
   hasRemoteRoundMetadata,
   remoteGroupStatuses,
   remoteCallDisplayStatus,
+  remoteGroupPendingAttentionCount,
+  remoteAttentionSupported,
   type RemoteApprovalRequest,
+  type RemoteAttention,
   type RemoteCallGroup,
 } from "./remote-agent-groups";
 import { chooseModel, type ModelSelection } from "./model-selection";
@@ -93,6 +96,7 @@ export type RemoteTask = {
   truncated?: boolean;
   error?: string;
   pending_approval?: RemoteApprovalRequest;
+  attention_bridge?: boolean;
   updated_at?: number;
 };
 type WorkReport = {
@@ -117,6 +121,7 @@ export type RemoteCall = RemoteCallGroupMetadata & {
   execution_issue?: "unreachable" | "cleanup_unconfirmed";
   context_incomplete?: boolean;
   latest_work_report?: WorkReport;
+  attentions?: RemoteAttention[];
   request_id: string;
   message?: string;
   task: RemoteTask;
@@ -243,6 +248,7 @@ export function useRemoteAgents({
   const [dismissed, setDismissed] = useState(false);
   const [active, setActive] = useState({ key: "", index: 0 });
   const lifetime = useRef(new AbortController());
+  const refreshCalls = useRef<(() => Promise<void>) | undefined>(undefined);
   const adopted = useRef<string | undefined>(undefined);
   const current = useRef({ account, originChat, scope });
   const retry = useRef<SendReceipt | undefined>(undefined);
@@ -503,6 +509,7 @@ export function useRemoteAgents({
     const paused = new Map<string, { until: number; wait: number }>();
     const polling = new Set<LiveCall>();
     let delay = 1500;
+    let refreshRequest = 0;
     const report = (error: unknown) => {
       if (controller.signal.aborted) return;
       const text = error instanceof Error ? error.message : String(error);
@@ -554,6 +561,7 @@ export function useRemoteAgents({
       }
     };
     const refresh = async () => {
+      const request = ++refreshRequest;
       // Only receipts created after this request began may outlive an omission.
       const optimisticAtStart = new Set(
         [...liveCalls.current.values()].filter((entry) => entry.optimistic),
@@ -564,7 +572,7 @@ export function useRemoteAgents({
           {},
           controller.signal,
         );
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || request !== refreshRequest) return;
         delay = 1500;
         const next = new Map<string, LiveCall>();
         for (const call of values) {
@@ -629,15 +637,23 @@ export function useRemoteAgents({
         }
         if (!paused.size) reported.clear();
       } catch (error) {
+        if (controller.signal.aborted || request !== refreshRequest) return;
         delay = Math.min(delay * 2, 15000);
         report(error);
       }
-      if (!controller.signal.aborted) timer = setTimeout(refresh, delay);
+      if (!controller.signal.aborted && request === refreshRequest)
+        timer = setTimeout(refresh, delay);
     };
+    const refreshNow = () => {
+      clearTimeout(timer);
+      return refresh();
+    };
+    refreshCalls.current = refreshNow;
     void refresh();
     return () => {
       controller.abort();
       clearTimeout(timer);
+      if (refreshCalls.current === refreshNow) refreshCalls.current = undefined;
     };
   }, [enabled, account, originChat, scope]);
   const key = `${menuServer?.id ?? ""}\n${query}\n${rows.map((item) => item.id).join(",")}`;
@@ -879,6 +895,79 @@ export function useRemoteAgents({
         task_id: call.task.task_id,
       });
       updateTask(entry, task, request);
+    },
+    answerAttention: async (
+      call: RemoteCall,
+      attention: RemoteAttention,
+      response: { text?: string; option?: number; return?: true },
+    ): Promise<boolean> => {
+      const key = callKey(call);
+      const entry = liveCalls.current.get(key);
+      if (!entry || !remoteAttentionSupported(entry.call) || !actionable(entry) || entry.changing) return false;
+      const currentAttention = entry.call.attentions?.find(
+        (item) =>
+          item.attention_id === attention.attention_id &&
+          item.task_id === attention.task_id &&
+          item.turn_id === attention.turn_id,
+      );
+      if (
+        !currentAttention ||
+        currentAttention.state !== attention.state ||
+        (currentAttention.server !== undefined && currentAttention.server !== entry.call.server) ||
+        currentAttention.task_id !== entry.call.task.task_id ||
+        currentAttention.turn_id !== entry.call.task.turn_id
+      )
+        return false;
+      const body: Record<string, unknown> = {
+        server: entry.call.server,
+        attention_id: currentAttention.attention_id,
+        task_id: currentAttention.task_id,
+        turn_id: currentAttention.turn_id,
+      };
+      if (currentAttention.state === "awaiting_answer") {
+        if (response.return === true) {
+          body.return = true;
+        } else if (
+          response.text !== undefined &&
+          response.text.trim() &&
+          response.option === undefined
+        ) {
+          body.text = response.text;
+        } else if (
+          Number.isSafeInteger(response.option) &&
+          response.option! >= 1 &&
+          response.option! <= (currentAttention.options?.length ?? 0) &&
+          response.text === undefined
+        ) {
+          body.option = response.option;
+        } else {
+          return false;
+        }
+      } else if (
+        currentAttention.state === "awaiting_worker" &&
+        response.return === true &&
+        response.text === undefined &&
+        response.option === undefined &&
+        Number.isSafeInteger(currentAttention.answer?.revision)
+      ) {
+        body.return = true;
+        body.answer_revision = currentAttention.answer!.revision;
+      } else {
+        return false;
+      }
+      const source = current.current;
+      const signal = lifetime.current.signal;
+      const stillCurrent = () =>
+        !signal.aborted &&
+        current.current === source &&
+        liveCalls.current.get(key) === entry &&
+        actionable(entry) &&
+        entry.call.task.task_id === currentAttention.task_id &&
+        entry.call.task.turn_id === currentAttention.turn_id;
+      await api("/federation/attention", body, signal);
+      if (!stillCurrent()) return false;
+      await refreshCalls.current?.();
+      return stillCurrent();
     },
     approve: async (call: RemoteCall, approval: Record<string, unknown>) => {
       const entry = liveCalls.current.get(callKey(call));
@@ -1169,6 +1258,134 @@ function RemoteWorkReport({ call, t }: { call: RemoteCall; t: Translator }) {
   );
 }
 
+type AttentionResponse = { text?: string; option?: number; return?: true };
+
+function RemoteAttentionCard({
+  call,
+  attention,
+  t,
+  busy,
+  onAction,
+}: {
+  call: RemoteCall;
+  attention: RemoteAttention;
+  t: Translator;
+  busy: boolean;
+  onAction: (response: AttentionResponse) => Promise<boolean>;
+}) {
+  const [text, setText] = useState("");
+  const [option, setOption] = useState<number>();
+  const optionGroup = useId();
+  const labels: Record<RemoteAttention["state"], MessageKey> = {
+    awaiting_answer: attention.recipient === "parent_agent" ? "Waiting for parent agent" : "Needs your answer",
+    awaiting_worker: "Awaiting worker",
+    processed: "Processed",
+    returned: "Returned",
+    expired: "Expired",
+  };
+  const identityMatches =
+    remoteAttentionSupported(call) &&
+    (attention.server === undefined || attention.server === call.server) &&
+    attention.task_id === call.task.task_id &&
+    attention.turn_id === call.task.turn_id;
+  const canAnswer =
+    !call.history_only && identityMatches && attention.state === "awaiting_answer";
+  const canReturn =
+    !call.history_only &&
+    identityMatches &&
+    (attention.state === "awaiting_answer" ||
+      (attention.state === "awaiting_worker" &&
+        Number.isSafeInteger(attention.answer?.revision)));
+  const submit = async (response: AttentionResponse) => {
+    if (await onAction(response)) {
+      setText("");
+      setOption(undefined);
+    }
+  };
+  return (
+    <section className="remote-agent-review" aria-label={t("Attention")}>
+      <p className="remote-agent-heading">
+        {t("Attention")} · {t(labels[attention.state])}
+      </p>
+      <p className="remote-call-input">
+        <strong>{t("Question")}:</strong> {attention.question}
+      </p>
+      {attention.recipient && (
+        <p className="remote-call-input">
+          <strong>{t("Recipient")}:</strong> {t(attention.recipient === "parent_agent" ? "Parent Agent" : "You")}
+        </p>
+      )}
+      {attention.answer?.text && (
+        <p className="remote-call-input">
+          <strong>{t("Answer")}:</strong> {attention.answer.text}
+        </p>
+      )}
+      {canAnswer && (
+        <>
+          {!!attention.options?.length && (
+            <fieldset disabled={busy}>
+              <legend>{t("Choose an option")}</legend>
+              {attention.options.map((value, index) => (
+                <label key={`${index}-${value}`}>
+                  <input
+                    type="radio"
+                    name={optionGroup}
+                    checked={option === index + 1}
+                    onChange={() => {
+                      setText("");
+                      setOption(index + 1);
+                    }}
+                  />
+                  {value}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          <label>
+            {t("Your answer")}
+            <textarea
+              rows={3}
+              value={text}
+              disabled={busy}
+              onChange={(event) => {
+                setOption(undefined);
+                setText(event.target.value);
+              }}
+            />
+          </label>
+        </>
+      )}
+      {!identityMatches && <p>{t("Attention is read-only")}</p>}
+      {(canAnswer || canReturn) && (
+        <div className="remote-agent-actions">
+          {canAnswer && (
+            <button
+              type="button"
+              disabled={busy || (!text.trim() && option === undefined)}
+              onClick={() =>
+                void submit(
+                  option === undefined ? { text } : { option },
+                )
+              }
+            >
+              {t("Submit answer")}
+            </button>
+          )}
+          {canReturn && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void submit({ return: true })}
+            >
+              {t("Return to worker")}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 // Locale additions are merged centrally; these literal keys retain Translator's
 // typed argument contract until the shared catalog lands.
 const callMessage = (
@@ -1181,6 +1398,7 @@ function callsSummary(
   executions: number,
   t: Translator,
 ) {
+  const pending = groups.reduce((count, group) => count + remoteGroupPendingAttentionCount(group), 0);
   return [
     t("Agent calls"),
     callMessage(t, "{count} conversations", { count: groups.length }),
@@ -1188,6 +1406,7 @@ function callsSummary(
     ...remoteGroupStatuses(groups).map(
       ({ status, count }) => `${remoteStatus({ status }, t)} ${count}`,
     ),
+    ...(pending ? [callMessage(t, "Attention required · {count}", { count: pending })] : []),
   ].join(" · ");
 }
 function groupTitle(group: RemoteCallGroup, t: Translator) {
@@ -1199,9 +1418,13 @@ function groupSubtitle(
   t: Translator,
 ) {
   const latest = group.calls[0];
+  const pendingAttentions = remoteGroupPendingAttentionCount(group);
   return [
     callLabel(latest, remote, t),
     remoteStatus({ status: remoteCallDisplayStatus(latest) }, t),
+    ...(pendingAttentions
+      ? [callMessage(t, "Attention required · {count}", { count: pendingAttentions })]
+      : []),
     callMessage(
       t,
       group.metadataComplete ? "{count} rounds" : "{count} visible rounds",
@@ -1367,9 +1590,10 @@ function RemoteCallsDialog({
     setBusy(true);
     setError("");
     try {
-      await run();
+      return await run();
     } catch (error) {
       report(error);
+      return undefined;
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -1563,6 +1787,25 @@ function RemoteCallsDialog({
               {call.task.truncated && <p>{truncatedLabel}</p>}
               {call.task.error && <p className="error">{call.task.error}</p>}
               {call.context_incomplete && <p>{t("Work context incomplete. Independent verification is unavailable.")}</p>}
+              {call.attentions?.map((attention) => (
+                <RemoteAttentionCard
+                  key={JSON.stringify([
+                    call.server,
+                    attention.task_id,
+                    attention.turn_id,
+                    attention.attention_id,
+                  ])}
+                  call={call}
+                  attention={attention}
+                  t={t}
+                  busy={busy}
+                  onAction={(response) =>
+                    action(() => remote.answerAttention(call, attention, response)).then(
+                      (result) => result === true,
+                    )
+                  }
+                />
+              ))}
               <RemoteWorkReport call={call} t={t} />
               {!call.history_only && !call.execution_issue && call.task.pending_approval && (
                 <RemoteCallApproval

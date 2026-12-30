@@ -270,8 +270,10 @@ test(
             viewport: { width, height: 800 },
           });
           check.after(() => page.close());
+          page.setDefaultTimeout(5000);
           const errors = [],
-            requests = [];
+            requests = [],
+            attentionRequests = [];
           page.on("pageerror", (error) => errors.push(error.message));
           const old = receipt("old", "shared", "completed", 100, {
             title: "Original delegation",
@@ -299,6 +301,42 @@ test(
             server: "local",
             title: "Local review",
           });
+          localReport.attentions = [
+            {
+              attention_id: "answer-text",
+              task_id: "done",
+              turn_id: "done-turn",
+              question: "Should the worker update the configuration?",
+              recipient: "user_required",
+              state: "awaiting_answer",
+            },
+            {
+              attention_id: "answer-option",
+              task_id: "done",
+              turn_id: "done-turn",
+              question: "Which configuration should the worker use?",
+              recipient: "user_required",
+              options: ["Use defaults", "Keep current"],
+              state: "awaiting_answer",
+            },
+            {
+              attention_id: "return-answer",
+              task_id: "done",
+              turn_id: "done-turn",
+              question: "Should the worker continue?",
+              recipient: "user_required",
+              state: "awaiting_answer",
+            },
+            {
+              attention_id: "return-worker",
+              task_id: "done",
+              turn_id: "done-turn",
+              question: "The worker is waiting for direction.",
+              recipient: "user_required",
+              state: "awaiting_worker",
+              answer: { revision: 7, text: "Please review this choice." },
+            },
+          ];
           const calls = [
             old,
             receipt("other-server", "shared", "failed", 200, {
@@ -311,6 +349,11 @@ test(
             receipt("live", "live-conversation", "running", 200),
             latest,
           ];
+          const remoteAttentionCall = calls.find((call) => call.task.task_id === "other-server");
+          remoteAttentionCall.attentions = [{
+            attention_id: "remote-answer", server: "server-c", task_id: "other-server", turn_id: "other-server-turn",
+            question: "Which remote result should remain?", recipient: "user_required", state: "awaiting_answer",
+          }];
           let taskResponse;
           await page.route("**/api/federation/agents", async (route) => {
             const input = route.request().postDataJSON();
@@ -372,6 +415,30 @@ test(
             } else throw new Error("Unexpected operation " + input.operation);
             await route.fulfill({ json: output });
           });
+          await page.route("**/api/federation/attention", async (route) => {
+            const input = route.request().postDataJSON();
+            attentionRequests.push(input);
+            const call = calls.find((call) => call.attentions?.some((item) => item.attention_id === input.attention_id));
+            const attention = call?.attentions.find((item) => item.attention_id === input.attention_id);
+            assert.ok(attention, "Attention submits must address a current item");
+            assert.equal(input.server, call.server);
+            assert.equal(input.task_id, attention.task_id);
+            assert.equal(input.turn_id, attention.turn_id);
+            if (input.return === true) {
+              attention.state = "returned";
+              if (attention.attention_id === "return-worker")
+                assert.equal(input.answer_revision, 7);
+              else assert.ok(!("answer_revision" in input));
+            } else {
+              attention.state = "processed";
+              attention.answer = {
+                revision: 8,
+                text: input.text ?? attention.options[input.option - 1],
+                by: "user",
+              };
+            }
+            await route.fulfill({ json: { ok: true } });
+          });
           await page.goto(server.url.href);
           const trigger = page.getByRole("button", {
             name: /^Agent calls · 6 conversations · 7 executions/,
@@ -391,6 +458,13 @@ test(
           const dialog = page.getByRole("dialog");
           const list = dialog.locator(".remote-calls-list");
           assert.equal(await list.getByRole("button").count(), 6);
+          await list.getByRole("button", { name: /^Another server/ }).click();
+          const legacyQuestion = dialog.getByRole("region", { name: "Attention" });
+          await legacyQuestion.getByText("Read-only: Attention is unsupported or the execution has changed.", { exact: true }).waitFor();
+          assert.equal(await legacyQuestion.getByRole("button").count(), 0, "Old remote protocols cannot accept Attention answers");
+          remoteAttentionCall.task.attention_bridge = true;
+          await legacyQuestion.getByRole("textbox", { name: "Your answer" }).waitFor();
+          await dialog.getByRole("button", { name: "Back", exact: true }).click();
           const row = list.getByRole("button", {
             name: "Original delegation @Trusted B/Build project · Approval required · 2 visible rounds",
             exact: true,
@@ -540,6 +614,55 @@ test(
           await dialog.getByText("A waiting report does not pause execution.", { exact: true }).waitFor();
           await dialog.getByText("Work context incomplete. Independent verification is unavailable.", { exact: true }).waitFor();
           assert.equal(await report.count(), 0);
+          const attentions = dialog.getByRole("region", { name: "Attention" });
+          assert.equal(await attentions.count(), 4);
+          const freeText = attentions.filter({ hasText: "Should the worker update the configuration?" });
+          const freeTextBox = freeText.getByRole("textbox", { name: "Your answer" });
+          await freeTextBox.fill("Use the updated configuration.");
+          const callsBeforeDraftRefresh = requests.filter((input) => input.operation === "calls").length;
+          await new Promise((resolve) => setTimeout(resolve, 1650));
+          assert.ok(
+            requests.filter((input) => input.operation === "calls").length > callsBeforeDraftRefresh,
+            "A calls refresh must occur while the answer draft is present",
+          );
+          assert.equal(await freeTextBox.inputValue(), "Use the updated configuration.");
+          await freeText.getByRole("button", { name: "Submit answer", exact: true }).click();
+          await freeText.getByText("Attention · Processed", { exact: true }).waitFor();
+          assert.equal(attentionRequests.length, 1);
+          assert.equal(await freeText.getByRole("textbox").count(), 0);
+          const optionAnswer = attentions.filter({ hasText: "Which configuration should the worker use?" });
+          await optionAnswer.getByRole("radio", { name: "Keep current", exact: true }).check();
+          await optionAnswer.getByRole("button", { name: "Submit answer", exact: true }).click();
+          await optionAnswer.getByText("Keep current", { exact: true }).waitFor();
+          const returnAnswer = attentions.filter({ hasText: "Should the worker continue?" });
+          await returnAnswer.getByRole("button", { name: "Return to worker", exact: true }).click();
+          const returnWorker = attentions.filter({ hasText: "The worker is waiting for direction." });
+          await returnWorker.getByRole("button", { name: "Return to worker", exact: true }).click();
+          assert.deepEqual(attentionRequests, [
+            {
+              server: "local", attention_id: "answer-text", task_id: "done", turn_id: "done-turn",
+              text: "Use the updated configuration.",
+            },
+            {
+              server: "local", attention_id: "answer-option", task_id: "done", turn_id: "done-turn",
+              option: 2,
+            },
+            {
+              server: "local", attention_id: "return-answer", task_id: "done", turn_id: "done-turn",
+              return: true,
+            },
+            {
+              server: "local", attention_id: "return-worker", task_id: "done", turn_id: "done-turn",
+              return: true, answer_revision: 7,
+            },
+          ]);
+          await dialog.getByRole("button", { name: "Back", exact: true }).click();
+          await list.getByRole("button", { name: /^Another server/ }).click();
+          const remoteQuestion = dialog.getByRole("region", { name: "Attention" });
+          await remoteQuestion.getByRole("textbox", { name: "Your answer" }).fill("Keep the remote result");
+          await remoteQuestion.getByRole("button", { name: "Submit answer", exact: true }).click();
+          await remoteQuestion.getByText("Attention · Processed", { exact: true }).waitFor();
+          assert.deepEqual(attentionRequests.at(-1), {server: "server-c", attention_id: "remote-answer", task_id: "other-server", turn_id: "other-server-turn", text: "Keep the remote result"});
           await dialog.getByRole("button", { name: "Back", exact: true }).click();
           // A historical round stays read-only even beside a live, authorized round.
           old.history_only = true;

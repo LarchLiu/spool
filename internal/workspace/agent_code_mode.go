@@ -248,6 +248,10 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 	capabilities = append(capabilities, a.parentAgentMessageCapabilities(grant)...)
 	capabilities = append(capabilities, a.parentReviewCapabilities(grant)...)
 	capabilities = append(capabilities, a.parentWorkCapabilities(grant, chat)...)
+	capabilities = append(capabilities, attentionCapability("list", "read", "Read a byte-bounded page of complete Attention records for one exact execution from federation.calls. If attentions_truncated is true, use this capability to recover all questions. Follow next as before even for a short page. Reads do not answer questions or mark delivery.", codeModeSchema(map[string]any{"server": workText(128), "task_id": workText(128), "turn_id": workText(128), "before": workText(128), "limit": workInteger(0, attentionLimit)}, "server", "task_id", "turn_id"), grant, a.listAgentAttentions))
+	capabilities = append(capabilities, attentionCapability("respond", "write", "Answer or return one exact Worker Attention. This does not grant permission or expand the work scope.", codeModeSchema(map[string]any{"server": workText(128), "attention_id": workText(128), "task_id": workText(128), "turn_id": workText(128), "text": workText(1024), "option": workInteger(0, 4), "answer_revision": workInteger(0, 16), "return": map[string]any{"type": "boolean"}, "escalate": map[string]any{"type": "boolean"}}, "attention_id", "task_id", "turn_id"), grant, func(ctx context.Context, grant agentMCPGrant, in agentAttentionRespond) (any, error) {
+		return a.respondAgentAttention(ctx, grant.identity, grant.chat, &grant, in)
+	}))
 	if grant.plan {
 		capabilities = slices.DeleteFunc(capabilities, func(cap codeModeCapability) bool { return cap.Access != "read" })
 	}
@@ -387,12 +391,17 @@ func (a *App) executeCodeMode(ctx context.Context, grant agentMCPGrant, raw json
 	stop := context.AfterFunc(grant.ctx, cancel)
 	defer stop()
 	delivery := &agentDelegationDelivery{}
+	attentionDelivery := &agentAttentionDelivery{}
 	ctx = context.WithValue(ctx, agentDelegationDeliveryKey{}, delivery)
+	ctx = context.WithValue(ctx, agentAttentionDeliveryKey{}, attentionDelivery)
 	result, err := codemode.Execute(ctx, input.Code, func(ctx context.Context, id string, args json.RawMessage) (any, error) {
 		return a.callCodeModeCapability(ctx, grant, id, args)
 	})
 	if err == nil && ctx.Err() == nil {
-		delivery.delivered(result)
+		result, err = attentionDelivery.delivered(ctx, a, grant, result)
+		if err == nil {
+			delivery.delivered(result)
+		}
 	}
 	return result, err
 }
@@ -430,7 +439,12 @@ func (a *App) callCodeModeCapability(ctx context.Context, grant agentMCPGrant, i
 					return nil, errors.New("This turn is read-only")
 				}
 			}
-			return cap.Call(context.WithValue(ctx, codeModeApprovalGrantKey{}, grant), args)
+			value, err := cap.Call(context.WithValue(ctx, codeModeApprovalGrantKey{}, grant), args)
+			if err == nil {
+				delivery, _ := ctx.Value(agentAttentionDeliveryKey{}).(*agentAttentionDelivery)
+				delivery.observe(id, value)
+			}
+			return value, err
 		}
 	}
 	return nil, errors.New("Capability not found or not authorized; use search")

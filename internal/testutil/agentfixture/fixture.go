@@ -179,6 +179,7 @@ func Run(t *testing.T) {
 		}
 	}
 	libraryMCP := newLibraryFixtureMCP()
+	attentionMCP := newAttentionFixtureMCP()
 	var libraryRoots, libraryPlugins []string
 	for i, arg := range os.Args[:len(os.Args)-1] {
 		if arg == "--plugin-dir" {
@@ -206,6 +207,9 @@ func Run(t *testing.T) {
 		}
 		log(map[string]any{"method": method, "value": value, "effort": claudeEffort, "permission_mode": claudeMode})
 		params, _ := value["params"].(map[string]any)
+		if codex {
+			attentionMCP.configureCodex(value)
+		}
 		if libraryMCP.respond(codex, value, send) {
 			continue
 		}
@@ -536,6 +540,9 @@ func Run(t *testing.T) {
 			send(map[string]any{"id": value["id"], "result": map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress"}}})
 		} else if turn == 1 && !forkedReview {
 			send(map[string]any{"type": "system", "subtype": "init", "session_id": thread, "model": claudeModel})
+		}
+		if attentionText, handled := attentionMCP.prompt(prompt); handled {
+			prompt = attentionText
 		}
 		if strings.Contains(prompt, "subagent-live") {
 			fixtureLiveTasks(codex, prompt, thread, turnID, send, childPolls)

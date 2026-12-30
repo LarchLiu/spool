@@ -280,6 +280,7 @@ func TestDSHInstalledPlanWorkHTTP(t *testing.T) {
 	chat := dshWorkspaceChat(t, s)
 	runner := agent.NewRunner(nil, nil)
 	runner.ConfigureDSH(binary, "")
+	runner.ConfigureDSHMCPBridge(s.dshMCPBridgeEnabled())
 	app := NewApp(s, runner, "", "")
 	defer func() {
 		if err := app.Close(); err != nil && !errors.Is(err, context.Canceled) {

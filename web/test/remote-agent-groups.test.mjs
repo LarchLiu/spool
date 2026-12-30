@@ -7,6 +7,7 @@ import {
   groupRemoteCalls,
   remoteCallTitle,
   remoteGroupStatuses,
+  remoteGroupPendingAttentionCount,
 } from "../src/remote-agent-groups.ts";
 
 const call = (id, status, fields = {}) => ({
@@ -95,6 +96,16 @@ test("oldest nonempty title wins, message fallback takes first sentence/line and
     groupRemoteCalls([call("empty", "completed", { message: "" })])[0].title,
     "",
   );
+});
+
+test("pending questions count only the exact negotiated execution", () => {
+  const attention = {attention_id: "question", task_id: "worker", turn_id: "turn", question: "Choose a path", recipient: "user_required", state: "awaiting_answer"};
+  const local = call("worker", "running", {server: "local", task: {turn_id: "turn"}, attentions: [attention, {...attention, server: "another-server"}, {...attention, turn_id: "old-turn"}, {...attention, task_id: "another-task"}, {...attention, state: "expired"}]});
+  const localGroup = groupRemoteCalls([local])[0];
+  assert.equal(remoteGroupPendingAttentionCount(localGroup), 1);
+  assert.equal(remoteGroupPendingAttentionCount(groupRemoteCalls([{...local, history_only: true}])[0]), 0);
+  assert.equal(remoteGroupPendingAttentionCount(groupRemoteCalls([{...local, server: "remote"}])[0]), 0);
+  assert.equal(remoteGroupPendingAttentionCount(groupRemoteCalls([{...local, server: "remote", task: {...local.task, attention_bridge: true}}])[0]), 1);
 });
 
 test("summary counts each current conversation status, not the first receipt or old completed rounds", () => {

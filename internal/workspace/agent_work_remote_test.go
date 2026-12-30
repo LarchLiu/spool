@@ -156,7 +156,12 @@ func TestRemoteStructuredWorkStrictLegacyFallback(t *testing.T) {
 			if _, present := wire.Agent["context_incomplete"]; present {
 				t.Error("legacy strict target received unknown context_incomplete")
 			}
-			if request.Agent.Operation == federationWorkCapability {
+			for _, field := range []string{"attention_bridge", "attention"} {
+				if _, present := wire.Agent[field]; present {
+					t.Errorf("legacy strict target received unknown %s", field)
+				}
+			}
+			if request.Agent.Operation == federationWorkCapability || request.Agent.Operation == federationAttentionCapability {
 				return (federationMessage{Version: request.Version, From: request.To, To: request.From, Action: request.Action, Nonce: request.Nonce, SentAt: time.Now().UnixMilli(), Active: true, Response: true, Agent: &federationAgentPayload{Operation: request.Agent.Operation, Error: federationUnknownOperation}}).encode(key)
 			}
 		}
@@ -172,8 +177,8 @@ func TestRemoteStructuredWorkStrictLegacyFallback(t *testing.T) {
 			t.Fatalf("fallback approval: %+v", approval)
 		}
 		return true
-	}).data(t), &task); err != nil || !task.ContextIncomplete {
-		t.Fatalf("fallback omitted marker: %+v %v", task, err)
+	}).data(t), &task); err != nil || !task.ContextIncomplete || task.AttentionBridge {
+		t.Fatalf("fallback omitted marker or negotiated unsupported Attention: %+v %v", task, err)
 	}
 	var req agent.AgentRequest
 	select {

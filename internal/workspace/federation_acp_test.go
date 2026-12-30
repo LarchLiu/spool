@@ -359,12 +359,12 @@ func TestFederationACPChildMessageScopeAndReap(t *testing.T) {
 	}
 	grant := delegationTestGrant(m.a, request.MCP)
 	capabilities, err := m.a.codeModeCapabilities(grant)
-	if err != nil || len(capabilities) != 4 {
+	if err != nil || len(capabilities) != 7 {
 		t.Fatalf("ACP child capabilities: %+v %v", capabilities, err)
 	}
 	for _, capability := range capabilities {
 		switch capability.ID {
-		case "federation.send", "federation.inbox", "federation.peers", "work.submit_report":
+		case "federation.send", "federation.inbox", "federation.peers", "work.submit_report", "attention.ask", "attention.wait", "attention.ack":
 		default:
 			t.Fatalf("ACP child received an unrelated capability: %+v", capability)
 		}

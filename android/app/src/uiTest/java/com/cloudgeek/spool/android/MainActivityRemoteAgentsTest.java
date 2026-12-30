@@ -136,6 +136,29 @@ public class MainActivityRemoteAgentsTest {
                         selectedTask.put("status", "completed").put("text", local ? "**Completed local answer**" : "**Completed remote answer**");
                         selectedTask.remove("pending_approval"); selectedTask.remove("progress");
                         return envelope(200, json("ok", true));
+                    case "attention":
+                        assertEquals("chat-one", input.getString("origin_chat"));
+                        for (int i = 0; i < extraCalls.length(); ++i) {
+                            JSONObject callItem = extraCalls.getJSONObject(i);
+                            JSONArray items = callItem.optJSONArray("attentions");
+                            if (items == null) continue;
+                            for (int j = 0; j < items.length(); ++j) {
+                                JSONObject item = items.getJSONObject(j);
+                                if (!item.optString("attention_id").equals(input.optString("attention_id"))) continue;
+                                assertEquals(callItem.getString("server"), input.getString("server"));
+                                assertEquals(item.getString("task_id"), input.getString("task_id"));
+                                assertEquals(item.getString("turn_id"), input.getString("turn_id"));
+                                if (input.optBoolean("return")) {
+                                    assertEquals(item.getJSONObject("answer").getInt("revision"), input.getInt("answer_revision"));
+                                    item.put("state", "returned");
+                                } else {
+                                    item.put("state", "awaiting_worker").put("answer", json("revision", 1, "by", "user",
+                                            "text", item.getJSONArray("options").getString(input.getInt("option") - 1)));
+                                }
+                                return envelope(200, item);
+                            }
+                        }
+                        throw new AssertionError("Unknown Attention: " + input);
                     case "cancel": selectedTask.put("status", "stopped"); selectedTask.remove("pending_approval"); return envelope(200, selectedTask);
                     case "history":
                         if (local) assertEquals("local-child", input.optString("conversation_id"));
@@ -187,6 +210,13 @@ public class MainActivityRemoteAgentsTest {
         if (view instanceof TextView && ((TextView) view).getText().toString().equals(name) && view.isClickable()) return view;
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) {
             View result = button(((ViewGroup) view).getChildAt(i), name); if (result != null) return result;
+        }
+        return null;
+    }
+    private android.widget.EditText attentionAnswerField(View view) {
+        if (view instanceof android.widget.EditText field && field.getHint() != null && "Your answer".contentEquals(field.getHint())) return field;
+        if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); ++i) {
+            android.widget.EditText result = attentionAnswerField(group.getChildAt(i)); if (result != null) return result;
         }
         return null;
     }
@@ -792,6 +822,70 @@ public class MainActivityRemoteAgentsTest {
             assertFalse(allText(dialog(h).body).contains("Main Agent summary (not verified)"));
             local.getJSONObject("latest_work_report").put("server", "local").put("turn_id", "other-turn"); tick(); drain(h);
             assertFalse(allText(dialog(h).body).contains("Main Agent summary (not verified)"));
+        }
+    }
+
+    @Test public void attentionOptionsAndReturnsUseTheExactLocalExecution() throws Exception {
+        attentionOptionsAndReturns("local");
+    }
+
+    @Test public void attentionOptionsAndReturnsUseTheNegotiatedRemoteExecution() throws Exception {
+        attentionOptionsAndReturns("server-b");
+    }
+
+    private void attentionOptionsAndReturns(String server) throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture();
+            JSONObject task = json("task_id", "attention-task", "turn_id", "attention-turn", "conversation_id", "local-child", "status", "running", "attention_bridge", server.equals("local"));
+            if (!server.equals("local")) task.put("project_id", "project-b").put("project_name", "Build project");
+            JSONObject question = json("attention_id", "question", "task_id", "attention-task", "turn_id", "attention-turn",
+                    "question", "Which configuration should I use?", "recipient", "user_required", "state", "awaiting_answer",
+                    "options", new JSONArray().put("Use defaults").put("Keep current"));
+            JSONObject obsolete = new JSONObject(question.toString()).put("attention_id", "obsolete").put("turn_id", "other-turn")
+                    .put("question", "Do not show another execution");
+            fixture.extraCalls.put(json("server", server, "task", task, "attentions", new JSONArray().put(question).put(obsolete)));
+            prepare(h, fixture); tick(); drain(h);
+            String summaryLabel = "Agent calls · 1 conversations · 1 executions · Running 1"
+                    + (server.equals("local") ? " · Attention required · 1" : "");
+            View summary = button(h.composer(), summaryLabel);
+            assertNotNull(allText(h.composer()), summary); summary.performClick();
+            callRow(dialog(h).body, server.equals("local") ? "Local · Running" : "@Trusted B/Build project · Running").performClick();
+            if (!server.equals("local")) {
+                assertTrue(allText(dialog(h).body).contains("Read-only: Attention is unsupported or the execution has changed."));
+                assertNull(attentionAnswerField(dialog(h).body));
+                assertNull(button(dialog(h).body, "Submit answer"));
+                assertNull(button(dialog(h).body, "Return to worker"));
+                task.put("attention_bridge", true); tick(); drain(h);
+                assertFalse(allText(dialog(h).body).contains("Read-only: Attention is unsupported or the execution has changed."));
+            }
+            String detail = allText(dialog(h).body);
+            assertTrue(detail, detail.contains("Attention · Needs your answer"));
+            assertFalse(detail, detail.contains("Do not show another execution"));
+            android.widget.EditText draft = attentionAnswerField(dialog(h).body);
+            assertNotNull(draft); draft.setText("Keep this draft across refresh");
+            draft.requestFocus(); draft.setSelection(9);
+            assertEquals("Attention: Which configuration should I use?", draft.getParent() instanceof View
+                    ? ((View) draft.getParent()).getContentDescription().toString() : "");
+            task.put("progress", "Worker progress changed").put("updated_at", 42);
+            tick(); drain(h);
+            assertSame(draft, attentionAnswerField(dialog(h).body));
+            assertTrue(draft.hasFocus()); assertEquals(9, draft.getSelectionStart());
+            assertEquals("Keep this draft across refresh", attentionAnswerField(dialog(h).body).getText().toString());
+            button(dialog(h).body, "2. Keep current").performClick(); drain(h);
+            JSONObject answer = fixture.requests.stream().filter(input -> input.optString("operation").equals("attention")).findFirst().orElseThrow();
+            assertEquals(server, answer.getString("server"));
+            assertEquals("attention-task", answer.getString("task_id"));
+            assertEquals("attention-turn", answer.getString("turn_id"));
+            assertEquals(2, answer.getInt("option"));
+            assertFalse(answer.has("text")); assertFalse(answer.has("answer_revision")); assertFalse(answer.has("return"));
+            assertTrue(allText(dialog(h).body).contains("Attention · Awaiting worker"));
+            button(dialog(h).body, "Return to worker").performClick(); drain(h);
+            List<JSONObject> responses = fixture.requests.stream().filter(input -> input.optString("operation").equals("attention")).toList();
+            assertEquals(2, responses.size());
+            JSONObject returned = responses.get(1);
+            assertEquals(1, returned.getInt("answer_revision")); assertTrue(returned.getBoolean("return"));
+            assertFalse(returned.has("option")); assertFalse(returned.has("text"));
+            assertTrue(allText(dialog(h).body).contains("Attention · Returned"));
         }
     }
 

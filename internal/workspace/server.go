@@ -55,6 +55,7 @@ type App struct {
 	streams           sync.WaitGroup
 	activeTurns       map[string]*turnControl
 	directMessages    directMessageHub
+	attentionChanges  changeHub
 	liveMu            sync.Mutex
 	live              map[string]chatmodel.Turn
 	// liveBase keeps the hydrated provider transcript that existed before the
@@ -113,6 +114,7 @@ type App struct {
 	federationDone         chan struct{}
 	federationTailnet      atomic.Pointer[tailnetRuntime]
 	federationAgentLocks   keyedMutex
+	attentionInputLocks    keyedMutex
 	agentMCP               agentMCPRuntime
 }
 
@@ -405,6 +407,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.federationRelayRoute(w, r, id)
 	case path == "/api/federation/agents" && r.Method == http.MethodPost:
 		a.federationAgentResponse(w, r, id)
+	case path == "/api/federation/attention" && r.Method == http.MethodPost:
+		a.agentAttentionResponse(w, r, id)
 	case path == "/api/desktop" && r.Method == http.MethodGet:
 		apiJSON(w, http.StatusOK, map[string]bool{"available": a.remoteDesktopViewAvailable(id, r.URL.Query().Get("token"))})
 	case path == "/api/desktop/connect" && r.Method == http.MethodPost:

@@ -231,9 +231,21 @@ func (a *App) listWorkReports(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 	return page, err
 }
 
+func (a *App) childAttentionCapabilities(grant agentMCPGrant) []codeModeCapability {
+	return []codeModeCapability{
+		attentionCapability("ask", "write", "Ask the parent Agent or user a bounded question. This records an Attention and never grants permission or starts another turn.", codeModeSchema(map[string]any{"request_id": workText(128), "question": workText(1024), "recipient": map[string]any{"type": "string", "enum": []string{"parent_agent", "user_required"}}, "options": map[string]any{"type": "array", "maxItems": 4, "items": workText(160)}, "wait": map[string]any{"type": "boolean"}}, "request_id", "question", "recipient"), grant, a.askAgentAttention),
+		attentionCapability("wait", "read", "Wait for the exact Attention answer for a bounded time. A timeout is not failure and does not create a new turn.", codeModeSchema(map[string]any{"attention_id": workText(128), "task_id": workText(128), "turn_id": workText(128), "timeout_seconds": workInteger(0, 30)}, "attention_id", "task_id", "turn_id"), grant, a.waitAgentAttention),
+		attentionCapability("ack", "write", "Confirm that the exact answer revision was actually processed, or return it for human handling.", codeModeSchema(map[string]any{"attention_id": workText(128), "task_id": workText(128), "turn_id": workText(128), "answer_revision": workInteger(1, 16), "return": map[string]any{"type": "boolean"}}, "attention_id", "task_id", "turn_id", "answer_revision"), grant, a.ackAgentAttention),
+	}
+}
+
 func (a *App) childWorkCapabilities(grant agentMCPGrant) []codeModeCapability {
 	if grant.messageTask.peer != localAgentServer {
-		return a.remoteChildWorkCapabilities(grant)
+		caps := a.remoteChildWorkCapabilities(grant)
+		if grant.messageTask.attentionBridge {
+			caps = append(caps, a.childAttentionCapabilities(grant)...)
+		}
+		return caps
 	}
 	text := workText(2048)
 	caps := []codeModeCapability{workCapability("submit_report", "write", "Append an unverified claim for your exact current execution only. Ready requires completed text, no remaining work, self-check detail, candidate and evidence claims. No_work requires evidence. Waiting only declares a condition: it does not establish a real wait or continuation bridge. Does not change task status, resolve failures, accept work or start another turn.",
@@ -251,6 +263,7 @@ func (a *App) childWorkCapabilities(grant agentMCPGrant) []codeModeCapability {
 			}
 			return value, err
 		})}
+	caps = append(caps, a.childAttentionCapabilities(grant)...)
 	if !grant.messageTask.structuredWork {
 		return caps
 	}

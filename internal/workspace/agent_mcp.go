@@ -41,6 +41,10 @@ type agentMCPGrant struct {
 	nativePlanning bool
 	writeEpoch     uint64 // 写调用保留入口快照，不能跨规划状态变化复用
 	messageTask    *agentTaskMessageScope
+	// 仅在一次原生系统续接调用期间存在；不持久化，也不授予执行权限。
+	attentionResume *agentAttention
+	// 已确认远程分享只绑定原父回合的运行时 grant；重启或新回合不会重建。
+	attentionShares map[string]struct{}
 	// nil between turns
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -115,6 +119,7 @@ func (a *App) agentMCPGrant(ctx context.Context, identity authIdentity, chat, tu
 		// A stopped turn can end after the follow-up turn has taken the grant.
 		if grant.ctx == grantCtx {
 			grant.ctx, grant.cancel, grant.expired, grant.steers = nil, nil, time.Now(), nil
+			grant.attentionShares = nil
 		}
 		runtime.mu.Unlock()
 	}, nil

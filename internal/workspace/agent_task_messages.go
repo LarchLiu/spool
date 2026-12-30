@@ -33,6 +33,8 @@ type agentTaskMessageScope struct {
 	task, peer, subject, parent, user string
 	collaborationTurn                 string // a host-authorized parent turn, or empty for parent-only messaging
 	structuredWork                    bool
+	attentionBridge                   bool   // 仅由专用协议探测后的宿主准入设置。
+	attentionTurn                     string // Attention 原父回合，独立于 sibling collaboration。
 	sourceTokenHash                   string // local delegation's original login
 	sourceRef, peerGeneration         string // remote delegation's redeemed login and trust configuration
 	sourceCheckedAt, sourceExpiresAt  int64
