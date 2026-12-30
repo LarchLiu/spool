@@ -123,8 +123,9 @@ type completedTurn struct {
 	spans int
 	// DSH 的完整历史版本变化后，已完成回合不能恢复替换前的正文。
 	nativeHistory *chatmodel.NativeHistorySource
-	// 已确认未提交的失败输入不属于原生历史，只在同一来源上短暂展示。
+	// 已确认未提交的失败输入不属于原生历史，只在同一来源和原生尾部上短暂展示。
 	dshUnsubmittedSource *string
+	dshUnsubmittedTail   string
 }
 
 type chatMetadata struct {
@@ -721,6 +722,20 @@ func (a *App) snapshotForViewer(chat chatmodel.Session, viewer string) chatmodel
 
 func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprovals bool) chatmodel.Session {
 	a.liveMu.Lock()
+	if finished, ok := a.completed[chat.ID]; ok && chat.Backend == chatmodel.BackendDSH && finished.dshUnsubmittedSource != nil && chat.UpdatedAt < finished.turn.FinishedAt {
+		// 在途读取可能尚未看到首发绑定；重新读取来源，不用旧元数据撤销失败输入。
+		// 原生历史读取不持有 liveMu，避免阻塞其他会话的事件与结算。
+		a.liveMu.Unlock()
+		if latest, exists := a.store.Get(chat.ID); exists {
+			if viewer != "" {
+				a.store.setChatCapabilities(&latest, viewer)
+			} else {
+				latest.CanControl, latest.CanEdit, latest.CanStop, latest.CanDelete = chat.CanControl, chat.CanEdit, chat.CanStop, chat.CanDelete
+			}
+			chat = latest
+		}
+		a.liveMu.Lock()
+	}
 	defer a.liveMu.Unlock()
 	if chat.Backend == chatmodel.BackendDSH {
 		var state *chatmodel.AgentState
@@ -1895,11 +1910,17 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				result.Parts = append([]chatmodel.Part(nil), current.Parts[inputCount:]...)
 			}
 		}
-		a.liveMu.Unlock()
+		// DSH 的终态持久化只访问数据库与运行回合缓存，不调用 Host 或 App。
+		// 持有 liveMu 直到 completed 安装，使 SSE 的终态通知与失败输入原子可见。
+		if chat.Backend != chatmodel.BackendDSH {
+			a.liveMu.Unlock()
+		}
 		err := a.store.FinishTurn(id, turn.ID, result, runErr, statusForAgentError(runErr))
 		pushStatus := chatmodel.StatusFailed
 		publishedCommandResult := false
-		a.liveMu.Lock()
+		if chat.Backend != chatmodel.BackendDSH {
+			a.liveMu.Lock()
+		}
 		requeued := a.endSteeringLocked(id, turn.ID, runErr != nil) || settledQueue
 		if err == nil {
 			terminal := turn
@@ -1989,6 +2010,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 					finished.nativeHistory = a.store.dshCompletionHistory(id, result, finished.nativeHistory)
 					if (beforeRun || result.DSHInputNotSubmitted) && runErr != nil && terminal.Status != chatmodel.StatusStopped {
 						finished.dshUnsubmittedSource = new(a.store.dshUnsubmittedSource(chat, result, dshSourceEnvironment))
+						finished.dshUnsubmittedTail = dshHistoryTailID(a.liveTurns[id])
 					}
 				}
 				a.completed[id] = finished

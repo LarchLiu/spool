@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"embed"
@@ -35,6 +36,9 @@ const (
 	dshBridgeExpectedRuntime       = "0.3.0-rc.3"
 	dshBridgeRoutePath             = "/api/spool/mcp-bridge"
 	dshBridgeSecretEnv             = "SPOOL_DSH_MCP_BRIDGE_SECRET"
+	dshBridgeLifecycleEnv          = "SPOOL_DSH_MCP_BRIDGE_LIFECYCLE"
+	dshBridgeLifecycleFile         = "disposed"
+	dshBridgeDisposalMessage       = "spool-mcp-bridge:disposed"
 	dshBridgeSecretHeader          = "X-Spool-Bridge-Secret"
 	dshBridgeDefaultCallTimeout    = 60 * time.Second
 	dshMCPMaxTimerDelayMs          = 2147483647
@@ -404,6 +408,35 @@ func prepareDSHBridgeAssets() (*dshBridgeAssets, error) {
 	}, nil
 }
 
+func dshBridgeDisposalEvidence(secret string) []byte {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(dshBridgeDisposalMessage))
+	return []byte(hex.EncodeToString(mac.Sum(nil)))
+}
+
+// 路由移除后的 HTTP 错误不是失效凭据；只信任当前 Host 私有目录中由其桥接签名的标记。
+func (h *dshHost) bridgeDisposalConfirmed() bool {
+	h.bridgeMu.RLock()
+	secret := h.bridgeSecret
+	h.bridgeMu.RUnlock()
+	if h.bridgeDir == "" || secret == "" {
+		return false
+	}
+	path := filepath.Join(h.bridgeDir, dshBridgeLifecycleFile)
+	expected := dshBridgeDisposalEvidence(secret)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(expected)) {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	actual, err := io.ReadAll(io.LimitReader(file, int64(len(expected)+1)))
+	return err == nil && hmac.Equal(actual, expected)
+}
+
 func (h *dshHost) bridgeCall(ctx context.Context, payload any, out any) error {
 	if !h.bridgeEnabled {
 		return &DSHMCPBridgeError{Code: "bridge_disabled", Message: "DSH MCP bridge is not enabled on this host"}
@@ -630,6 +663,9 @@ func (r *DSHRunner) DSHMCPBridgeStatus(ctx context.Context) (DSHMCPBridgeInfo, e
 	}
 	defer release()
 	info := h.bridgeInfo
+	r.mu.Lock()
+	info.Ready = info.Ready && !h.bridgeDisposed
+	r.mu.Unlock()
 	info.SupportedTransports = slices.Clone(info.SupportedTransports)
 	return info, nil
 }
@@ -668,7 +704,7 @@ func (r *DSHRunner) DSHSyncSessionMCPs(ctx context.Context, sessionID string, sp
 		return DSHMCPBridgeSyncResult{}, err
 	}
 	defer releaseSession()
-	h, release, err := r.acquire(ctx)
+	h, release, err := r.acquireHost(ctx, true)
 	if err != nil {
 		return DSHMCPBridgeSyncResult{}, err
 	}

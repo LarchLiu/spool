@@ -171,7 +171,7 @@ if [ "$1" = "--version" ]; then
   echo "0.3.0-rc.3"
   exit 0
 fi
-printf 'ARGS=%%s\nSECRET=%%s\n' "$*" "${SPOOL_DSH_MCP_BRIDGE_SECRET:-}" > %q
+printf 'ARGS=%%s\nSECRET=%%s\nLIFECYCLE=%%s\n' "$*" "${SPOOL_DSH_MCP_BRIDGE_SECRET:-}" "${SPOOL_DSH_MCP_BRIDGE_LIFECYCLE:-}" > %q
 echo "ready %s/?token=fixture-token"
 while sleep 1; do :; done
 `, recordPath, serverURL)
@@ -351,7 +351,7 @@ func TestDSHMCPBridgeFakeHostPatchArgsHandshakeAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read enabled args: %v", err)
 	}
-	var patchPath, recordedSecret string
+	var patchPath, recordedSecret, lifecyclePath string
 	for _, line := range strings.Split(strings.TrimSpace(string(rawEnabled)), "\n") {
 		if strings.HasPrefix(line, "ARGS=") {
 			fields := strings.Fields(strings.TrimPrefix(line, "ARGS="))
@@ -364,11 +364,17 @@ func TestDSHMCPBridgeFakeHostPatchArgsHandshakeAndCleanup(t *testing.T) {
 		if strings.HasPrefix(line, "SECRET=") {
 			recordedSecret = strings.TrimPrefix(line, "SECRET=")
 		}
+		if strings.HasPrefix(line, "LIFECYCLE=") {
+			lifecyclePath = strings.TrimPrefix(line, "LIFECYCLE=")
+		}
 	}
 	if patchPath == "" || len(recordedSecret) != 64 {
 		t.Fatalf("expected --patch and 64-char hex secret, got:\n%s", rawEnabled)
 	}
 	bridgeDir := filepath.Dir(patchPath)
+	if lifecyclePath != filepath.Join(bridgeDir, dshBridgeLifecycleFile) {
+		t.Fatal("失效凭据必须位于当前 Host 的私有桥接目录")
+	}
 	if _, err := os.Stat(filepath.Join(bridgeDir, "package.json")); err != nil {
 		t.Fatalf("expected extracted package.json: %v", err)
 	}
@@ -461,6 +467,13 @@ func TestDSHMCPBridgeRecoversFirstMessageBeforeNativeSubmission(t *testing.T) {
 	}{
 		{"one disposed host", 1, "bridge_disposed", "", 2, 1, false},
 		{"old route already gone", 1, "bridge_disposed", "http_404", 2, 1, false},
+		{"sync route gone with evidence", 1, "disposed_http_404", "http_404", 2, 1, false},
+		{"sync non JSON with evidence", 1, "disposed_invalid_response", "http_404", 2, 1, false},
+		{"second sync route also gone", 2, "disposed_http_404", "http_404", 2, 0, false},
+		{"sync route gone with unverified unmount", 1, "disposed_http_404", "cleanup_unverified", 1, 0, false},
+		{"sync 404 without evidence", 1, "http_404", "", 1, 0, false},
+		{"sync 404 with forged evidence", 1, "forged_http_404", "", 1, 0, false},
+		{"sync non JSON without evidence", 1, "invalid_response", "", 1, 0, false},
 		{"second host also disposed", 2, "bridge_disposed", "", 2, 0, false},
 		{"unverified sync", 1, "cleanup_unverified", "", 1, 0, false},
 		{"unverified unmount", 1, "bridge_disposed", "cleanup_unverified", 1, 0, false},
@@ -522,8 +535,29 @@ func TestDSHMCPBridgeRecoversFirstMessageBeforeNativeSubmission(t *testing.T) {
 						if tc.changeBinary {
 							r.ConfigureDSH(changedBinary, home)
 						}
-						w.WriteHeader(http.StatusServiceUnavailable)
-						out = map[string]any{"ok": false, "code": tc.code}
+						if strings.HasPrefix(tc.code, "disposed_") || tc.code == "forged_http_404" {
+							r.mu.Lock()
+							dir := r.host.bridgeDir
+							r.mu.Unlock()
+							evidence := dshBridgeDisposalEvidence(req.Header.Get(dshBridgeSecretHeader))
+							if tc.code == "forged_http_404" {
+								evidence = dshBridgeDisposalEvidence("other-host")
+							}
+							if err := os.WriteFile(filepath.Join(dir, dshBridgeLifecycleFile), evidence, 0o600); err != nil {
+								t.Error(err)
+							}
+						}
+						if strings.Contains(tc.code, "http_404") || strings.Contains(tc.code, "invalid_response") {
+							w.WriteHeader(http.StatusNotFound)
+							if strings.Contains(tc.code, "invalid_response") {
+								_, _ = w.Write([]byte("route not found"))
+								return
+							}
+							out = map[string]any{"ok": false} // 模拟插件路由已移除后的默认 JSON 404。
+						} else {
+							w.WriteHeader(http.StatusServiceUnavailable)
+							out = map[string]any{"ok": false, "code": tc.code}
+						}
 					}
 				case "unmount":
 					if tc.unmountError != "" && hosts == 1 {
@@ -597,6 +631,48 @@ func TestDSHMCPBridgeRecoveryWaitRespectsOtherTurnsAndCancellation(t *testing.T)
 	}
 }
 
+func TestDSHMCPBridgeDrainingPreservesNativeControls(t *testing.T) {
+	t.Parallel()
+	f := newDSHSubagentFixture(t)
+	f.child("root-b", "child-b", true)
+	r := f.base.runner(t)
+	r.ConfigureDSHMCPBridge(true)
+	r.mu.Lock()
+	r.host.bridgeEnabled, r.hostMCPBridge = true, true
+	r.host.bridgeInfo = DSHMCPBridgeInfo{Enabled: true, Ready: true}
+	r.mu.Unlock()
+	h, release, err := r.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release() // 另一回合仍持有原生连接，不能重启 Host。
+	r.mu.Lock()
+	h.bridgeDisposed = true
+	r.mu.Unlock()
+	q := AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, NativeSessionID: "root-b", WorkingDirectory: f.base.cwd}
+	if info, err := r.DSHMCPBridgeStatus(t.Context()); err != nil || !info.Enabled || info.Ready {
+		t.Fatalf("失效桥接应可查询但不再报告就绪：info=%+v err=%v", info, err)
+	}
+	if _, err := r.DSHSyncSessionMCPs(t.Context(), q.NativeSessionID, nil); !errors.Is(err, errDSHBridgeDraining) {
+		t.Fatalf("失效桥接仍应拒绝新挂载：%v", err)
+	}
+	if _, err := r.Prepare(t.Context(), q); !errors.Is(err, errDSHBridgeDraining) {
+		t.Fatalf("失效桥接仍应拒绝新准备：%v", err)
+	}
+	if _, err := r.History(t.Context(), q.NativeSessionID); err != nil {
+		t.Fatalf("其他回合的原生历史读取被阻止：%v", err)
+	}
+	if tree, err := r.Subagents(t.Context(), q); err != nil || len(tree.Subagents) != 1 {
+		t.Fatalf("其他回合的子 Agent 读取被阻止：tree=%+v err=%v", tree, err)
+	}
+	if result, err := r.InterruptSubagent(t.Context(), q, "child-b"); err != nil || !result.Stopped {
+		t.Fatalf("其他回合的子 Agent 无法中断：result=%+v err=%v", result, err)
+	}
+	if h.client.ctx.Err() != nil {
+		t.Fatal("读取和中断不能关闭其他回合持有的连接")
+	}
+}
+
 func TestDSHMCPBridgeSecurityAndLifecycleRegressions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fake binary helper")
@@ -619,6 +695,7 @@ func TestDSHMCPBridgeSecurityAndLifecycleRegressions(t *testing.T) {
 	// 2. Parent environment SPOOL_DSH_MCP_BRIDGE_SECRET is stripped when disabled and not duplicated when enabled.
 	t.Run("strip_inherited_bridge_secret", func(t *testing.T) {
 		t.Setenv(dshBridgeSecretEnv, "stale-parent-secret-must-not-leak-0123456789")
+		t.Setenv(dshBridgeLifecycleEnv, "stale-parent-lifecycle-path")
 		f := newDSHFixture(t)
 		rec := filepath.Join(t.TempDir(), "disabled-env.txt")
 		r := NewDSHRunner()
@@ -633,7 +710,7 @@ func TestDSHMCPBridgeSecurityAndLifecycleRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(raw), "stale-parent-secret") || !strings.Contains(string(raw), "SECRET=\n") {
+		if strings.Contains(string(raw), "stale-parent-") || !strings.Contains(string(raw), "SECRET=\n") || !strings.Contains(string(raw), "LIFECYCLE=\n") {
 			t.Fatalf("disabled DSH host inherited parent bridge secret:\n%s", raw)
 		}
 	})
@@ -1008,14 +1085,20 @@ export class McpClientHost {
 	driver := filepath.Join(t.TempDir(), "driver.mjs")
 	driverSrc := fmt.Sprintf(`
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 
 const secret = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+const lifecyclePath = %q
 process.env.SPOOL_DSH_MCP_BRIDGE_SECRET = secret
+process.env.SPOOL_DSH_MCP_BRIDGE_LIFECYCLE = lifecyclePath
 
 const bridgeMod = await import(pathToFileURL(%q).href)
 assert.equal(process.env.SPOOL_DSH_MCP_BRIDGE_SECRET, undefined, 'secret must be scrubbed on load')
+assert.equal(process.env.SPOOL_DSH_MCP_BRIDGE_LIFECYCLE, undefined, 'lifecycle path must not reach child processes')
+assert.equal(existsSync(lifecyclePath), false, '活动桥接不能产生失效凭据')
 
 function makeAgent(id, opts = {}) {
   const services = new Map()
@@ -1209,6 +1292,7 @@ const inflightSync = call({
 await new Promise((r) => setTimeout(r, 15))
 const shutdownPromise = effectCleanup()
 assert.equal(routeHandler, undefined, '清理在途挂载前必须停止接收请求')
+assert.equal(readFileSync(lifecyclePath, 'utf8'), createHmac('sha256', secret).update('spool-mcp-bridge:disposed').digest('hex'), '路由移除前须留下本 Host 的失效凭据')
 const [sdRes] = await Promise.all([inflightSync, shutdownPromise])
 assert.equal(sdRes.status, 503)
 assert.equal(sdRes.body.code, 'bridge_disposed')
@@ -1219,7 +1303,7 @@ assert.equal((await call({ action: 'sync', sessionId: 's-shutdown', servers: [] 
 await effectCleanup()
 
 console.log('ALL_JS_BRIDGE_ASSERTIONS_PASSED')
-`, filepath.Join(assets.dir, "index.mjs"), anchorPkg)
+`, filepath.Join(assets.dir, dshBridgeLifecycleFile), filepath.Join(assets.dir, "index.mjs"), anchorPkg)
 	if err := os.WriteFile(driver, []byte(driverSrc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1230,6 +1314,10 @@ console.log('ALL_JS_BRIDGE_ASSERTIONS_PASSED')
 	}
 	if !strings.Contains(string(out), "ALL_JS_BRIDGE_ASSERTIONS_PASSED") {
 		t.Fatalf("unexpected JS bridge test output:\n%s", out)
+	}
+	h := &dshHost{bridgeDir: assets.dir, bridgeSecret: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+	if !h.bridgeDisposalConfirmed() {
+		t.Fatal("Go 必须能验证真实 JS 生命周期写出的 Host 失效凭据")
 	}
 }
 

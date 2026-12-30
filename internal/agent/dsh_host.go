@@ -43,7 +43,7 @@ type dshHost struct {
 	eventsDone    chan struct{}
 	outputDone    chan struct{}
 
-	// 由 DSHRunner.mu 保护；已失效的桥接只接受清理操作。
+	// 由 DSHRunner.mu 保护；已失效的桥接禁止新输入，保留已有连接的读取和清理控制。
 	bridgeDisposed bool
 }
 
@@ -134,9 +134,10 @@ func startDSHHost(ctx context.Context, binary, home string, enableMCPBridge bool
 		cleanupAssets()
 		return nil, errors.New("DSH host working directory is unavailable")
 	}
-	cmd.Env = stripEnvVar(cmd.Environ(), dshBridgeSecretEnv)
+	cmd.Env = stripEnvVar(stripEnvVar(cmd.Environ(), dshBridgeSecretEnv), dshBridgeLifecycleEnv)
 	if bridgeAssets != nil {
-		cmd.Env = append(cmd.Env, dshBridgeSecretEnv+"="+bridgeAssets.secret)
+		cmd.Env = append(cmd.Env, dshBridgeSecretEnv+"="+bridgeAssets.secret,
+			dshBridgeLifecycleEnv+"="+filepath.Join(bridgeAssets.dir, dshBridgeLifecycleFile))
 	}
 	cmd.Env = stripEnvVar(cmd.Env, dshPolicySecretEnv)
 	if policyAssets != nil {

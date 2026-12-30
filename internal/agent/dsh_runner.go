@@ -135,7 +135,7 @@ func (e *dshDisposedBridgeError) Unwrap() error { return e.error }
 
 // 其他回合仍在使用失效的 Host 时等待释放，不中断它们，也不占用准入锁。
 func (r *DSHRunner) acquireTurnHost(ctx context.Context) (*dshHost, func(), error) {
-	h, release, err := r.acquire(ctx)
+	h, release, err := r.acquireHost(ctx, true)
 	if !errors.Is(err, errDSHBridgeDraining) {
 		return h, release, err
 	}
@@ -148,13 +148,18 @@ func (r *DSHRunner) acquireTurnHost(ctx context.Context) (*dshHost, func(), erro
 		case <-waitCtx.Done():
 			return nil, nil, waitCtx.Err()
 		case <-ticker.C:
-			h, release, err = r.acquire(waitCtx)
+			h, release, err = r.acquireHost(waitCtx, true)
 		}
 	}
 	return h, release, err
 }
 
 func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
+	return r.acquireHost(ctx, false)
+}
+
+// 原生读取和停止控制仍可使用其他回合持有的健康连接；只有新输入或 MCP 挂载等待失效桥接排空。
+func (r *DSHRunner) acquireHost(ctx context.Context, requireBridge bool) (*dshHost, func(), error) {
 	// 总期限也覆盖共享 Host 的准入等待，不能在其他准备操作后才开始计时。
 	if !r.gate.TryLock() {
 		ticker := time.NewTicker(10 * time.Millisecond)
@@ -191,7 +196,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 	binary, home, mcpBridge := r.binary, r.home, r.mcpBridgeEnabled
 	h := r.host
 	refs := r.refs
-	if h != nil && h.bridgeDisposed && refs != 0 {
+	if requireBridge && h != nil && h.bridgeDisposed && refs != 0 {
 		r.mu.Unlock()
 		return nil, nil, errDSHBridgeDraining
 	}
@@ -205,7 +210,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if h != nil && (disposedBridge || resolved != r.hostBinary || home != r.hostHome || mcpBridge != r.hostMCPBridge) {
+	if h != nil && (disposedBridge && refs == 0 || resolved != r.hostBinary || home != r.hostHome || mcpBridge != r.hostMCPBridge) {
 		if refs != 0 {
 			return nil, nil, errors.New("DSH configuration changed while the host is in use")
 		}
@@ -275,7 +280,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 		go func() { defer close(eventsDone); r.events(h, events, h.clientID) }()
 	}
 	r.mu.Lock()
-	if h.bridgeDisposed {
+	if requireBridge && h.bridgeDisposed {
 		r.mu.Unlock()
 		return nil, nil, errDSHBridgeDraining
 	}
@@ -652,7 +657,7 @@ func (r *DSHRunner) prepareState(ctx context.Context, q AgentRequest, discoverCo
 		return nil, err
 	}
 	defer release()
-	h, unref, err := r.acquire(ctx)
+	h, unref, err := r.acquireHost(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1459,7 +1464,9 @@ func (r *DSHRunner) runNativeAttempt(ctx context.Context, q AgentRequest, chat *
 		if _, err = h.bridgeSync(ctx, id, desiredMCPs); err != nil {
 			var bridgeErr *DSHMCPBridgeError
 			errors.As(err, &bridgeErr)
-			disposed := bridgeErr != nil && bridgeErr.Code == "bridge_disposed" && len(bridgeErr.CleanupUnverified) == 0
+			disposed := bridgeErr != nil && len(bridgeErr.CleanupUnverified) == 0 &&
+				(bridgeErr.Code == "bridge_disposed" ||
+					(bridgeErr.Code == "http_404" || bridgeErr.Code == "invalid_response") && h.bridgeDisposalConfirmed())
 			if disposed {
 				r.mu.Lock()
 				h.bridgeDisposed = true

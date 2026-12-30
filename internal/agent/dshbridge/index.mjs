@@ -1,4 +1,5 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 
@@ -10,6 +11,7 @@ const BRIDGE_VERSION = '0.3.0-rc.3-bridge.1'
 const PROTOCOL_VERSION = 1
 const ROUTE_PATH = '/api/spool/mcp-bridge'
 const SECRET_ENV = 'SPOOL_DSH_MCP_BRIDGE_SECRET'
+const LIFECYCLE_ENV = 'SPOOL_DSH_MCP_BRIDGE_LIFECYCLE'
 const SECRET_HEADER = 'x-spool-bridge-secret'
 const MAX_BODY_BYTES = 2 * 1024 * 1024
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
@@ -33,6 +35,21 @@ function captureAndScrubSecret() {
 // Capture and immediately remove the one-time secret at module load so Cordis
 // service refreshes can re-run apply() while child processes never inherit it.
 const BRIDGE_SECRET = captureAndScrubSecret()
+const BRIDGE_LIFECYCLE_PATH = process.env[LIFECYCLE_ENV]
+delete process.env[LIFECYCLE_ENV]
+const BRIDGE_DISPOSAL_EVIDENCE = createHmac('sha256', BRIDGE_SECRET)
+  .update('spool-mcp-bridge:disposed').digest('hex')
+
+function recordBridgeDisposal() {
+  if (!BRIDGE_LIFECYCLE_PATH) return
+  try {
+    // 标记属于本 Host 的私有临时目录，只保存签名，不保存凭据或会话历史。
+    // 同一 Host 的后续重组不重写标记，避免读取方看到截断中的文件。
+    writeFileSync(BRIDGE_LIFECYCLE_PATH, BRIDGE_DISPOSAL_EVIDENCE, { mode: 0o600, flag: 'wx' })
+  } catch {
+    // 标记失败仍须完成清理；Go 端缺少可验证证据时不会自动恢复。
+  }
+}
 
 function secretMatches(expectedBuf, candidate) {
   if (typeof candidate !== 'string' || candidate.length === 0) return false
@@ -868,6 +885,7 @@ export async function apply(ctx) {
     const disposeRoute = ctx.webServer.register(route)
     return async () => {
       pluginDisposed = true
+      recordBridgeDisposal()
       disposeRoute()
       while (true) {
         const pending = []

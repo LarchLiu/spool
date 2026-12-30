@@ -8,8 +8,10 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
@@ -159,7 +161,10 @@ func TestDSHHistoryReplacementRebasesLiveSnapshot(t *testing.T) {
 	}
 }
 
-type dshBridgeShutdownRunner struct{ workspaceDSHRunner }
+type dshBridgeShutdownRunner struct {
+	workspaceDSHRunner
+	beforeFailure func()
+}
 
 func (r *dshBridgeShutdownRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
 	if request.NativeSessionID != "" {
@@ -173,6 +178,9 @@ func (r *dshBridgeShutdownRunner) Run(ctx context.Context, request agent.AgentRe
 	}
 	if err := emit(agent.AgentEvent{Type: "session", SessionID: state.NativeSessionID, WorkingDirectory: request.WorkingDirectory, AgentState: state}); err != nil {
 		return agent.AgentResult{}, err
+	}
+	if r.beforeFailure != nil {
+		r.beforeFailure()
 	}
 	return agent.AgentResult{SessionID: state.NativeSessionID, AgentState: state, DSHInputNotSubmitted: true},
 		&agent.DSHMCPBridgeError{Code: "bridge_disposed", Message: "DSH MCP bridge is shutting down"}
@@ -287,10 +295,103 @@ func TestDSHFirstMessageRemainsVisibleWhenBridgeShutsDown(t *testing.T) {
 	}
 }
 
+func TestDSHFirstMessageFailureStreamSettlementIsAtomic(t *testing.T) {
+	store := testStore(t)
+	chat := dshWorkspaceChat(t, store)
+	ready, finish := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(finish) }) }
+	runner := &dshBridgeShutdownRunner{beforeFailure: func() { close(ready); <-finish }}
+	app := NewApp(store, runner, "", "")
+	t.Cleanup(func() { release(); app.Close() })
+	cookie, _ := loginRequest(t, app, "dsh-owner")
+	ctx, cancel := context.WithCancel(t.Context())
+	request := localRequest("GET", "/api/chats/"+chat.ID+"/events?dsh_native=1&agent_profiles=1", nil).WithContext(ctx)
+	request.AddCookie(cookie)
+	stream, streamDone := newStreamRecorder(), make(chan struct{})
+	go func() { defer close(streamDone); app.ServeHTTP(stream, request) }()
+	defer func() { cancel(); <-streamDone }()
+	if event, initial := readChatStreamFrame(t, stream); event != "snapshot" || len(initial.Transcript.Parts) != 0 {
+		t.Fatalf("首帧应为空历史：%s %+v", event, initial.Transcript)
+	}
+	runDone := make(chan error, 1)
+	go func() { _, err := app.runTurn(t.Context(), chat.ID, "first prompt", nil); runDone <- err }()
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("首发准备没有完成")
+	}
+	for {
+		event, running := readChatStreamFrame(t, stream)
+		if event == "turn" && running.Status == chatmodel.StatusRunning {
+			break
+		}
+	}
+	// 暂停终态通知，确定性地覆盖 SQLite 已提交而 FinishTurn 尚未返回的窗口。
+	store.changes.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			store.changes.mu.Unlock()
+		}
+	}()
+	release()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		metadata, ok := store.getSession(chat.ID)
+		if ok && metadata.Status == chatmodel.StatusFailed {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			t.Fatal("首发终态未提交")
+		}
+	}
+	// Running SSE 已启用帧计时器；旧实现会在此读到没有失败输入的终态。
+	unlocked := make(chan struct{})
+	time.AfterFunc(150*time.Millisecond, func() { store.changes.mu.Unlock(); close(unlocked) })
+	locked = false
+	defer func() { <-unlocked }()
+	for {
+		event, settled := readChatStreamFrame(t, stream)
+		if event == "metadata" || settled.Status != chatmodel.StatusFailed {
+			continue
+		}
+		if event != "turn" || len(settled.Transcript.Parts) != 1 || settled.Transcript.Parts[0].Text != "first prompt" {
+			t.Fatalf("终态帧必须同时保留失败输入：%s %+v", event, settled)
+		}
+		break
+	}
+	if err := <-runDone; err == nil {
+		t.Fatal("首发不应成功")
+	}
+}
+
+func TestDSHUnsubmittedSnapshotRefreshesFirstBinding(t *testing.T) {
+	store := testStore(t)
+	seed := dshWorkspaceChat(t, store)
+	app := NewApp(store, &dshBridgeShutdownRunner{}, "", "")
+	t.Cleanup(func() { app.Close() })
+	chat := sendDSHFirstMessage(t, app, seed.ProjectID, dshFirstMessageHTTP(t, app))
+	// GET 在首发绑定之前取得元数据，原生读取完成时回合已经失败。
+	stale := chatmodel.Session{ID: chat.ID, Backend: chatmodel.BackendDSH, Status: chatmodel.StatusRunning}
+	got := app.snapshotForViewer(stale, chat.UserID)
+	if got.CanControl == nil || !*got.CanControl || got.CanEdit == nil || !*got.CanEdit || got.CanStop == nil || !*got.CanStop {
+		t.Fatalf("重读后的查看者能力缺失：%+v", got)
+	}
+	if got.Status != chatmodel.StatusFailed || got.UpdatedAt < chat.UpdatedAt || len(got.Transcript.Parts) != 1 || got.Transcript.Parts[0].Text != "first prompt" {
+		t.Fatalf("在途快照必须重读首发绑定并保留失败输入：%+v", got)
+	}
+}
+
 func TestDSHUnsubmittedOverlayKeepsAttemptSource(t *testing.T) {
 	store := testStore(t)
 	t.Setenv("DSH_HOME", t.TempDir())
-	chat := chatmodel.Session{ID: "chat", NativeSessionID: "native", Backend: chatmodel.BackendDSH, UpdatedAt: 2}
+	chat := chatmodel.Session{ID: "chat", NativeSessionID: "native", Backend: chatmodel.BackendDSH, UpdatedAt: 2, Status: chatmodel.StatusFailed}
 	environment := store.dshSourceEnvironment()
 	originalSource := store.dshHistorySourceID(chat.ID, chat.NativeSessionID)
 	t.Setenv("DSH_HOME", t.TempDir())
@@ -305,6 +406,64 @@ func TestDSHUnsubmittedOverlayKeepsAttemptSource(t *testing.T) {
 	chat.NativeHistory.SourceID = originalSource
 	if got, used := mergeCompletedTurn(chat, finished); !used || len(got.Transcript.Parts) != 1 || got.Transcript.Parts[0].Text != "first prompt" {
 		t.Fatalf("同一来源应保留失败输入：used=%v parts=%+v", used, got.Transcript.Parts)
+	}
+}
+
+func TestDSHUnsubmittedOverlayRespectsNativeBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*chatmodel.Session, *completedTurn)
+		want   bool
+	}{
+		{"same history", func(*chatmodel.Session, *completedTurn) {}, true},
+		{"stale metadata", func(chat *chatmodel.Session, _ *completedTurn) {
+			chat.UpdatedAt, chat.Status = 1, chatmodel.StatusRunning
+		}, true},
+		{"changed stale source", func(chat *chatmodel.Session, _ *completedTurn) {
+			chat.UpdatedAt = 1
+			chat.NativeHistory.SourceID = "other-source"
+		}, false},
+		{"title revision", func(chat *chatmodel.Session, _ *completedTurn) { chat.NativeHistory.Version = "header:2" }, true},
+		{"new native input", func(chat *chatmodel.Session, _ *completedTurn) {
+			chat.Transcript.Parts = append(chat.Transcript.Parts, chatmodel.Part{Role: "user", Kind: "text", Text: "new input"})
+		}, false},
+		{"replaced native tail", func(chat *chatmodel.Session, _ *completedTurn) { chat.Turns[0].NativeTurnID = "native-b" }, false},
+		{"advanced journal", func(chat *chatmodel.Session, finished *completedTurn) {
+			finished.nativeHistory = &chatmodel.NativeHistorySource{SourceID: "source", DSHState: &chatmodel.DSHHistoryState{Cursor: 1}}
+			chat.NativeHistory.DSHState = &chatmodel.DSHHistoryState{Cursor: 2}
+		}, false},
+		{"new local lifecycle", func(chat *chatmodel.Session, _ *completedTurn) {
+			chat.UpdatedAt, chat.Status = 3, chatmodel.StatusCompleted
+		}, false},
+		{"empty first history", func(chat *chatmodel.Session, finished *completedTurn) {
+			chat.Transcript.Parts, chat.Turns = nil, nil
+			finished.turn.PartStart, finished.turn.InputEnd, finished.dshUnsubmittedTail = 0, 1, ""
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := "source"
+			finished := completedTurn{dshUnsubmittedSource: &source, dshUnsubmittedTail: "native-a", turn: chatmodel.Turn{
+				ID: "failed", Status: chatmodel.StatusFailed, FinishedAt: 2, PartStart: 2, InputEnd: 3,
+				Parts: []chatmodel.Part{{Role: "user", Kind: "text", Text: "failed input"}},
+			}}
+			chat := chatmodel.Session{Backend: chatmodel.BackendDSH, NativeSessionID: "native", UpdatedAt: 2, Status: chatmodel.StatusFailed,
+				NativeHistory: &chatmodel.NativeHistorySource{SourceID: source, Version: "header:1", Status: "available"},
+				Transcript:    chatmodel.Transcript{Parts: []chatmodel.Part{{Role: "user", Kind: "text", Text: "previous input"}, {Role: "assistant", Kind: "text", Text: "previous reply"}}},
+				Turns:         []chatmodel.Turn{{ID: "local-a", NativeTurnID: "native-a", Status: chatmodel.StatusCompleted, InputEnd: 1, PartEnd: 2}},
+			}
+			tc.change(&chat, &finished)
+			before := len(chat.Transcript.Parts)
+			got, used := mergeCompletedTurn(chat, finished)
+			if used != tc.want {
+				t.Fatalf("失败输入与原生边界不一致：used=%v want=%v chat=%+v", used, tc.want, got)
+			}
+			if used && (got.Status != chatmodel.StatusFailed || got.UpdatedAt < finished.turn.FinishedAt || len(got.Transcript.Parts) != before+1 || got.Transcript.Parts[before].Text != "failed input") {
+				t.Fatalf("未提交失败输入没有正确结算：%+v", got)
+			}
+			if !used && !reflect.DeepEqual(chat, got) {
+				t.Fatalf("过时失败修改了原生快照：before=%+v after=%+v", chat, got)
+			}
+		})
 	}
 }
 
