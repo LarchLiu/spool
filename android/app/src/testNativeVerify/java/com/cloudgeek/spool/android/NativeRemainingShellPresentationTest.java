@@ -50,11 +50,12 @@ public class NativeRemainingShellPresentationTest {
     private void mount(NativeVisualProbeActivity activity, View view) {
         host(activity).addView(view, new ViewGroup.LayoutParams(-1, -1)); frames(activity);
     }
-    private void frames(NativeVisualProbeActivity activity) {
+    private void frames(NativeVisualProbeActivity activity) { frames(activity, 800); }
+    private void frames(NativeVisualProbeActivity activity, int height) {
         View root = host(activity);
         for (int i = 0; i < 6; i++) {
-            root.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
-            root.layout(0, 0, 360, 800); root.getViewTreeObserver().dispatchOnPreDraw();
+            root.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, 360, height); root.getViewTreeObserver().dispatchOnPreDraw();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
         }
     }
@@ -108,6 +109,36 @@ public class NativeRemainingShellPresentationTest {
             View found = control(group.getChildAt(i), value); if (found != null) return found;
         }
         return null;
+    }
+
+    @Test public void loginFormIsVisibleOnEntryAndReachableWithAShortViewport() {
+        try (var controller = scene()) {
+            var activity = controller.get(); AtomicInteger submissions = new AtomicInteger();
+            for (String locale : new String[] {"en", "zh-CN"}) {
+                host(activity).removeAllViews(); ui(activity).refreshPresentation(false, locale);
+                NativeLogin login = new NativeLogin(ui(activity), "", false, submissions::incrementAndGet, () -> {});
+                mount(activity, login);
+                android.graphics.Rect visible = new android.graphics.Rect();
+                assertTrue("进入登录页时应显示表单标题：story=" + login.story.getHeight() + ", panel=" + login.panel.getTop()
+                        + ", form=" + login.form.getTop() + ", heading=" + login.heading.getTop() + ", scroll=" + login.getChildAt(0).getScrollY(),
+                        login.heading.getGlobalVisibleRect(visible));
+                assertEquals(login.heading.getHeight(), visible.height());
+                assertTrue("进入登录页时应显示用户名输入框", login.username.getGlobalVisibleRect(visible));
+                assertEquals(login.username.getHeight(), visible.height());
+                login.username.setText("owner"); login.password.setText("draft password");
+                frames(activity, 480);
+                var viewport = (android.widget.ScrollView) login.getChildAt(0);
+                viewport.scrollTo(0, viewport.getChildAt(0).getHeight()); frames(activity, 480);
+                assertTrue("短视口中应能滚动到密码输入框", login.password.getGlobalVisibleRect(visible));
+                assertEquals(login.password.getHeight(), visible.height());
+                assertTrue("短视口中应能滚动到登录按钮", login.submit.getGlobalVisibleRect(visible));
+                assertEquals(login.submit.getHeight(), visible.height());
+                assertEquals("owner", login.username.getText().toString());
+                assertEquals("draft password", login.password.getText().toString());
+                login.submit.performClick();
+            }
+            assertEquals(2, submissions.get());
+        }
     }
 
     @Test public void loginUsesIndependentSPAndNaturalBoundsWithoutReplacingDraftsOrSubmitting() throws Exception {

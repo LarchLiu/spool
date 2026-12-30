@@ -1143,7 +1143,7 @@ public class MainActivityConnectionTest {
         }
     }
 
-    @Test public void savedServerStartsWithConnectingBeforeAnyTransportWorkAndFreshInstallShowsLogin() {
+    @Test public void savedServerStartsWithConnectingBeforeAnyTransportWorkAndFreshInstallShowsLogin() throws Exception {
         for (String[] selection : new String[][] {{"https://fixture.invalid", ""}, {"https://chat.example.com", "direct"}, {"", ""}}) {
             String origin = selection[0];
             ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class);
@@ -1159,8 +1159,28 @@ public class MainActivityConnectionTest {
                 assertSame(selection[1].equals("direct") || origin.isEmpty() ? ConnectionMode.DIRECT : ConnectionMode.TAILSCALE,
                         ReflectionHelpers.getField(activity, "connectionMode"));
                 ViewGroup root = ReflectionHelpers.getField(activity, "root");
-                if (origin.isEmpty()) assertTrue(root.getChildAt(0) instanceof NativeLogin);
-                else {
+                if (origin.isEmpty()) {
+                    assertTrue(root.getChildAt(0) instanceof NativeLogin);
+                    NativeLogin login = (NativeLogin) root.getChildAt(0);
+                    NativeUi ui = ReflectionHelpers.getField(activity, "ui");
+                    NativeAppearancePreferences appearance = ReflectionHelpers.getField(activity, "appearancePreferences");
+                    JSONObject previousLayout = appearance.snapshot().group("layout");
+                    try {
+                        for (String density : new String[] {"compact", "normal", "comfortable"}) {
+                            assertEquals(NativeAppearancePreferences.Update.SAVED, appearance.update("layout", new JSONObject().put("density", density)));
+                            for (int frame = 0; frame < 3; frame++) {
+                                layout(root, 360, 800); root.getViewTreeObserver().dispatchOnPreDraw(); idle();
+                            }
+                            View menu = login.brand.getChildAt(0), logo = login.brand.getChildAt(1);
+                            int[] menuAt = new int[2], settingsAt = new int[2], logoAt = new int[2];
+                            menu.getLocationOnScreen(menuAt); login.preferences.getLocationOnScreen(settingsAt); logo.getLocationOnScreen(logoAt);
+                            float center = menuAt[1] + menu.getHeight() / 2f;
+                            assertEquals("设置按钮应与侧栏按钮垂直居中对齐：" + density, center, settingsAt[1] + login.preferences.getHeight() / 2f, .5f);
+                            assertEquals("Logo 应与头部按钮垂直居中对齐", center, logoAt[1] + logo.getHeight() / 2f, .5f);
+                            assertEquals(ui.dp(16), login.getWidth() - login.preferences.getRight());
+                        }
+                    } finally { appearance.update("layout", previousLayout); }
+                } else {
                     assertTrue(root.getChildAt(0) instanceof NativeConnecting);
                     assertNull(ReflectionHelpers.getField(activity, "username"));
                     assertFalse(connections.jobs.isEmpty());

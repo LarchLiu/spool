@@ -9,6 +9,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Space;
 import android.widget.TextView;
 
 /** LoginStory + login-panel, using the Web mobile dimensions and shared form controls. */
@@ -44,7 +45,8 @@ final class NativeLogin extends FrameLayout {
         wordParams.setMarginStart(ui.dp(10));
         brand.addView(word, wordParams);
         story.addView(brand);
-        story.addView(new View(ui.context), new LinearLayout.LayoutParams(1, 0, 1));
+        // Space 的自然高度为零；普通 View 在 AT_MOST 测量时会占满视口，挤出登录表单。
+        story.addView(new Space(ui.context), new LinearLayout.LayoutParams(1, 0, 1));
         TextView title = NativeDomainPresentation.heading(ui, ui.t("Ideas, brought to life."), "text.title", 36);
         this.headline = title;
 
@@ -118,6 +120,7 @@ final class NativeLogin extends FrameLayout {
         FrameLayout.LayoutParams top = new FrameLayout.LayoutParams(ui.dp(32), ui.dp(32), Gravity.TOP | Gravity.END);
         top.topMargin = ui.dp(20);
         top.setMarginEnd(ui.dp(20));
-        addView(preferences, top); presentation.margins(preferences, 20, 0);
+        // 头部按钮使用固定几何尺寸；内容密度更新不能覆盖主页面的居中位置。
+        addView(preferences, top);
     }
 }
