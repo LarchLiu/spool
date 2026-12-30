@@ -232,7 +232,7 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 		return nil, err
 	}
 	if grant.messageTask != nil {
-		return a.childAgentMessageCapabilities(grant), nil
+		return append(a.childAgentMessageCapabilities(grant), a.childWorkCapabilities(grant)...), nil
 	}
 	var capabilities []codeModeCapability
 	if chat.Backend == chatmodel.BackendDSH {
@@ -244,9 +244,10 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 		capabilities = append(capabilities, a.meetingCodeModeCapabilities(grant, chat.ProjectID)...)
 		capabilities = append(capabilities, a.adminCodeModeCapabilities(grant)...)
 		capabilities = append(capabilities, a.federationCodeModeCapabilities(grant)...)
-		capabilities = append(capabilities, a.parentAgentMessageCapabilities(grant)...)
-		capabilities = append(capabilities, a.parentReviewCapabilities(grant)...)
 	}
+	capabilities = append(capabilities, a.parentAgentMessageCapabilities(grant)...)
+	capabilities = append(capabilities, a.parentReviewCapabilities(grant)...)
+	capabilities = append(capabilities, a.parentWorkCapabilities(grant, chat)...)
 	if grant.plan {
 		capabilities = slices.DeleteFunc(capabilities, func(cap codeModeCapability) bool { return cap.Access != "read" })
 	}

@@ -35,6 +35,7 @@ type delegationWaitRunner struct {
 	resultScript         string
 	scriptFails          bool
 	childReleases        []chan struct{}
+	childDestinations    []struct{ server, project string }
 	children             int
 	failure              error
 	prepareParent        func(context.Context, agent.AgentRequest) error
@@ -147,7 +148,11 @@ func (r *delegationWaitRunner) Run(ctx context.Context, request agent.AgentReque
 		return publish("parent checked the results")
 	}
 	for index := range max(1, r.children) {
-		body, _ := json.Marshal(map[string]any{"server": r.server, "project": r.project, "agent": "codex", "message": fmt.Sprintf("child task %d", index), "request_id": fmt.Sprintf("wait-child-%d", index)})
+		server, project := r.server, r.project
+		if index < len(r.childDestinations) {
+			server, project = r.childDestinations[index].server, r.childDestinations[index].project
+		}
+		body, _ := json.Marshal(map[string]any{"server": server, "project": project, "agent": "codex", "message": fmt.Sprintf("child task %d", index), "request_id": fmt.Sprintf("wait-child-%d", index)})
 		response := httptest.NewRecorder()
 		if r.resultScript == "" {
 			response = testCodeModeCapability(ctx, r.app, request.MCP, "federation.delegate", body)

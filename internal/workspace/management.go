@@ -660,6 +660,12 @@ func (s *Store) CanControlChat(user, chat string) bool {
 }
 
 func (s *Store) canChatPermission(user, chat string, control bool) bool {
+	allowed, err := s.chatPermission(user, chat, control)
+	return err == nil && allowed
+}
+
+// 状态恢复必须区分缺失授权与数据库故障。
+func (s *Store) chatPermission(user, chat string, control bool) (bool, error) {
 	var backend chatmodel.Backend
 	var nativeID string
 	query := `SELECT s.backend,s.native_session_id
@@ -678,9 +684,12 @@ func (s *Store) canChatPermission(user, chat string, control bool) bool {
 		query += ` AND ` + controllableSessionSQL
 	}
 	if err := s.db.QueryRow(query, user, chat).Scan(&backend, &nativeID); err != nil {
-		return false
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
 	}
-	return !s.nativeSessionArchived(backend, nativeID)
+	return !s.nativeSessionArchived(backend, nativeID), nil
 }
 
 func (s *Store) CanCreateChat(user, project string) bool {

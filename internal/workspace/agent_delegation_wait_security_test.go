@@ -158,9 +158,18 @@ func TestAgentDelegationWaitRechecksCompletedTargetsBeforeDelivery(t *testing.T)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			items, err := f.a.awaitAgentDelegations(ctx, state)
-			if err == nil || len(items) != 0 || len(state.snapshot()) != 2 {
-				t.Fatalf("revoked cached results were delivered or consumed: items=%+v err=%v", items, err)
+			seen := false
+			for !seen {
+				items, err := f.a.awaitAgentDelegations(ctx, state)
+				if err != nil || len(items) == 0 || len(state.snapshot()) != 2 {
+					t.Fatalf("unverified results lost their pending obligation: items=%+v err=%v", items, err)
+				}
+				for _, item := range items {
+					if item.Task.ID != "" || item.Health == nil {
+						t.Fatalf("revoked cached result was delivered: %+v", item)
+					}
+					seen = seen || item.Health.TaskID == tasks[0].ID
+				}
 			}
 		})
 	}

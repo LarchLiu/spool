@@ -174,6 +174,7 @@ func TestDSHCodeModeGatesAndDomainBoundaryMatrix(t *testing.T) {
 		"kanban.list", "kanban.read", "kanban.create", "kanban.update",
 		"meetings.search", "meetings.status", "meetings.generate_dialogue", "meetings.generate_notes",
 		"federation.projects", "federation.agents", "federation.delegate", "federation.task",
+		"federation.send", "federation.inbox", "federation.approvals", "federation.review",
 		"admin.settings.get", "admin.settings.status", "admin.settings.operations.list",
 	}
 	for _, id := range mustExpose {
@@ -331,6 +332,15 @@ func TestDSHCodeModePlanModeAndWriteEpochAndRevocation(t *testing.T) {
 	}
 	if _, err := app.callCodeModeCapability(t.Context(), roGrant, "kanban.create", json.RawMessage(`{"title":"blocked"}`)); err == nil {
 		t.Fatal("kanban.create must be blocked in read-only DSH mode")
+	}
+	caps, err := app.codeModeCapabilities(roGrant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, shouldExpose := range map[string]bool{"federation.approvals": true, "federation.inbox": true, "federation.review": false, "federation.send": false} {
+		if exposed := slices.ContainsFunc(caps, func(cap codeModeCapability) bool { return cap.ID == id }); exposed != shouldExpose {
+			t.Fatalf("read-only DSH capability %s: exposed=%t, want %t", id, exposed, shouldExpose)
+		}
 	}
 
 	// Case 2: /plan <message> starts in plan mode; /plan off does not.

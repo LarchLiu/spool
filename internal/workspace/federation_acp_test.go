@@ -359,13 +359,18 @@ func TestFederationACPChildMessageScopeAndReap(t *testing.T) {
 	}
 	grant := delegationTestGrant(m.a, request.MCP)
 	capabilities, err := m.a.codeModeCapabilities(grant)
-	if err != nil || len(capabilities) != 3 {
+	if err != nil || len(capabilities) != 4 {
 		t.Fatalf("ACP child capabilities: %+v %v", capabilities, err)
 	}
 	for _, capability := range capabilities {
-		if capability.ID != "federation.send" && capability.ID != "federation.inbox" && capability.ID != "federation.peers" {
+		switch capability.ID {
+		case "federation.send", "federation.inbox", "federation.peers", "work.submit_report":
+		default:
 			t.Fatalf("ACP child received an unrelated capability: %+v", capability)
 		}
+	}
+	if _, err := m.a.callCodeModeCapability(t.Context(), grant, "work.submit_report", json.RawMessage(`{"status":"progress","completed":"Inspected scope"}`)); err != nil {
+		t.Fatalf("ACP local Worker report: %v", err)
 	}
 	args, _ := json.Marshal(map[string]string{
 		"server": localAgentServer, "project": m.project, "agent": string(chatmodel.BackendAntigravity),

@@ -295,6 +295,10 @@ test(
               },
             },
           });
+          const localReport = receipt("done", "done-conversation", "completed", 200, {
+            server: "local",
+            title: "Local review",
+          });
           const calls = [
             old,
             receipt("other-server", "shared", "failed", 200, {
@@ -303,17 +307,18 @@ test(
             }),
             receipt("empty-one", "", "stopped", 200),
             receipt("empty-two", "", "interrupted", 200),
-            receipt("done", "done-conversation", "completed", 200),
+            localReport,
             receipt("live", "live-conversation", "running", 200),
             latest,
           ];
+          let taskResponse;
           await page.route("**/api/federation/agents", async (route) => {
             const input = route.request().postDataJSON();
             requests.push(input);
             let output;
             const call = calls.find(
               (item) =>
-                item.server === input.server &&
+                !item.history_only && item.server === input.server &&
                 item.task.task_id === input.task_id,
             );
             if (input.operation === "servers")
@@ -327,7 +332,7 @@ test(
                 call,
                 "Every task query must address a real task receipt",
               );
-              output = call.task;
+              output = taskResponse ?? call.task;
             } else if (input.operation === "approve") {
               assert.equal(input.task_id, "latest");
               assert.equal(input.approval.turn_id, "latest-turn");
@@ -519,6 +524,23 @@ test(
           await dialog
             .getByRole("button", { name: "Back", exact: true })
             .click();
+          await list.getByRole("button", { name: /^Local review/ }).click();
+          const report = dialog.getByRole("region", { name: "Worker report (not verified)" });
+          assert.equal(await report.count(), 0);
+          localReport.latest_work_report = {
+            source: "worker_report", status: "blocked", task_id: "done", turn_id: "done-turn",
+            reason: "Missing validation input",
+          };
+          await report.getByText("Missing validation input", { exact: false }).waitFor();
+          assert.match(await dialog.getByRole("status").textContent(), /Completed/);
+          localReport.latest_work_report.source = "parent_summary";
+          localReport.latest_work_report.status = "waiting";
+          localReport.context_incomplete = true;
+          await dialog.getByRole("region", { name: "Main Agent summary (not verified)" }).waitFor();
+          await dialog.getByText("A waiting report does not pause execution.", { exact: true }).waitFor();
+          await dialog.getByText("Work context incomplete. Independent verification is unavailable.", { exact: true }).waitFor();
+          assert.equal(await report.count(), 0);
+          await dialog.getByRole("button", { name: "Back", exact: true }).click();
           // A historical round stays read-only even beside a live, authorized round.
           old.history_only = true;
           old.group_title = "";
@@ -536,6 +558,11 @@ test(
           };
           latest.task.updated_at = 400;
           latest.task.turn_id = "renewed-turn";
+          latest.latest_work_report = {
+            source: "worker_report", status: "progress", task_id: "latest", turn_id: "renewed-turn",
+            completed: "Remote scoped review",
+          };
+          old.latest_work_report = { ...latest.latest_work_report, task_id: "old", turn_id: "old-turn" };
           await list
             .getByRole("button", {
               name: /Original delegation.*Approval required/,
@@ -551,6 +578,13 @@ test(
             0,
           );
           assert.equal(await dialog.getByRole("form").count(), 0);
+          await dialog.getByRole("region", { name: "Worker report (not verified)" }).getByText("Remote scoped review", { exact: false }).waitFor();
+          latest.latest_work_report.server = "server-c";
+          await page.waitForFunction(() => !document.querySelector('[aria-label="Worker report (not verified)"]'));
+          latest.latest_work_report.server = "server-b";
+          await dialog.getByRole("region", { name: "Worker report (not verified)" }).waitFor();
+          latest.latest_work_report.turn_id = "obsolete-turn";
+          await page.waitForFunction(() => !document.querySelector('[aria-label="Worker report (not verified)"]'));
           await dialog
             .getByRole("button", {
               name: "Visible round 1 · Completed",
@@ -563,6 +597,7 @@ test(
               { exact: true },
             )
             .waitFor();
+          assert.equal(await dialog.getByRole("region", { name: "Worker report (not verified)" }).count(), 0);
           for (const name of [
             "Stop response",
             "Continue conversation",
@@ -598,6 +633,59 @@ test(
             false,
             "The dialog has no horizontal overflow on either client viewport",
           );
+          // 仅供展示的账本轮次必须与同一任务的新回执同时保留。
+          const unresolved = receipt("reused-task", "", "running", 100, {
+            title: "Unresolved execution", history_only: true, execution_issue: "cleanup_unconfirmed",
+            task: { turn_id: "turn-x", error: "Original turn cleanup is unconfirmed" },
+          });
+          delete unresolved.task.conversation_id;
+          const currentTurn = receipt("reused-task", "current-conversation", "running", 500, {
+            title: "Current execution", execution_issue: "unreachable",
+            task: { turn_id: "turn-y", progress: "Current turn progress" },
+          });
+          const earlierUnresolved = { ...unresolved, task: { ...unresolved.task, turn_id: "turn-w", updated_at: 50 } };
+          calls.splice(0, calls.length, earlierUnresolved, unresolved, currentTurn);
+          await dialog.getByRole("button", { name: "Back", exact: true }).click();
+          const unresolvedRow = list.getByRole("button", { name: /^Unresolved execution.*Stop unconfirmed/ });
+          await unresolvedRow.waitFor();
+          assert.equal(await list.getByRole("button").count(), 2);
+          await page.getByRole("button", { name: /^Agent calls · 2 conversations · 3 executions/ }).waitFor();
+          await unresolvedRow.click();
+          const unresolvedRounds = dialog.getByRole("navigation", { name: "Delegation rounds" });
+          assert.equal(await unresolvedRounds.getByRole("button").count(), 2);
+          assert.equal(await unresolvedRounds.locator('[aria-current="true"]').count(), 1);
+          await dialog.getByText("Original turn cleanup is unconfirmed", { exact: true }).waitFor();
+          for (const name of ["Check execution status", "Stop response", "Take over review", "Allow once", "Continue conversation", "Remote history", "Use result as context"])
+            assert.equal(await dialog.getByRole("button", { name, exact: true }).count(), 0, name);
+          assert.equal(await dialog.getByRole("form").count(), 0);
+          assert.equal(requests.filter((input) => input.operation === "task" && input.task_id === "reused-task").length, 0);
+          // 刷新顺序不能将选中的未解决轮次替换为当前轮次。
+          calls.reverse();
+          unresolved.task.error = "Original turn is still unresolved after refresh";
+          await dialog.getByText(unresolved.task.error, { exact: true }).waitFor();
+          assert.equal(await dialog.getByText("Current turn progress", { exact: true }).count(), 0);
+          await dialog.getByRole("button", { name: "Back", exact: true }).click();
+          await list.getByRole("button", { name: /^Current execution/ }).click();
+          for (const turn of ["turn-z", undefined]) {
+            taskResponse = { ...currentTurn.task, turn_id: turn, progress: "Wrong turn progress" };
+            await dialog.getByRole("button", { name: "Check execution status", exact: true }).click();
+            await page.waitForFunction(() => {
+              const button = [...document.querySelectorAll(".remote-agent-actions button")].find((item) => item.textContent === "Check execution status");
+              return button && !button.disabled;
+            });
+            assert.equal(await dialog.getByText("Current turn progress", { exact: true }).count(), 1);
+            assert.equal(await dialog.getByText("Wrong turn progress", { exact: true }).count(), 0);
+          }
+          assert.equal(requests.filter((input) => input.operation === "task" && input.task_id === "reused-task").length, 2);
+          taskResponse = undefined;
+          // 已选回执进入新轮次时退回列表，不能将操作权限转移给替代执行。
+          currentTurn.task.turn_id = "turn-z";
+          currentTurn.task.updated_at = 600;
+          currentTurn.task.progress = "Replacement turn progress";
+          await list.getByRole("button", { name: /^Current execution/ }).waitFor();
+          await unresolvedRow.waitFor();
+          assert.equal(await dialog.getByRole("button", { name: "Stop response", exact: true }).count(), 0);
+          assert.equal(await dialog.getByText("Replacement turn progress", { exact: true }).count(), 0);
           // 用真实渲染验证超过二十轮后的窗口、缺失轮次与重新加载。
           const longCalls = Array.from({ length: 20 }, (_, index) => {
             const number = index + 6;

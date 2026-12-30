@@ -23,6 +23,7 @@ import (
 const (
 	localAgentServer = "local"
 	localAgentOrigin = "agent_delegation"
+	agentWorkPrompt  = "\n\n[Spool work assignment]\nRead work.get_spec and work.get_item for the frozen work context, and work.get_dependency for explicitly shared reports. Use work.submit_report for this execution. Report claims do not change execution state or accept work."
 )
 
 type localDelegationInput struct {
@@ -38,6 +39,7 @@ type localDelegationInput struct {
 	WorkspaceID   string                        `json:"workspace_id,omitempty"`
 	Collaboration string                        `json:"collaboration,omitempty"`
 	Title         string                        `json:"title,omitempty"`
+	Work          *agentWorkAssignmentRef       `json:"work,omitempty"`
 	autoApproved  bool
 }
 
@@ -168,6 +170,13 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	if err != nil {
 		return empty, err
 	}
+	approvedWork, workDetail, err := a.prepareAgentWork(ctx, grant, in, workspace)
+	if err != nil {
+		return empty, err
+	}
+	if approvedWork != nil && len(in.Message)+len(in.Context)+len(agentWorkPrompt) > 4096 {
+		return empty, errors.New("Delegation message, context and the structured work hint must fit in 4 KiB")
+	}
 	info, err := os.Stat(workspace.Directory)
 	if err != nil || !info.IsDir() {
 		return empty, errDelegationWorkspaceUnavailable
@@ -206,12 +215,21 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 			return empty, err
 		}
 	}
-	detail := fmt.Sprintf("Server: Local\nProject: %q (%s)\nAgent: %s\nModel: %q\nReasoning effort: %q%s\nAgent permission mode: %q\nWorkspace: %q (%q)\nConversation to continue: %q\nCollaboration: %s\n\nMessage:\n%q\n\nContext:\n%q", chatmodel.Clip(p.Name, 256), p.ID, in.Backend, in.Model, in.Effort, formatDelegationConfigDetail(in.ConfigOptions), permission, workspace.Name, workspace.Directory, in.Conversation, agentCollaborationDetail(in.Collaboration), in.Message, in.Context)
+	collaboration := agentCollaborationDetail(in.Collaboration)
+	if approvedWork != nil {
+		collaboration = "None (structured work)"
+	}
+	detail := fmt.Sprintf("Server: Local\nProject: %q (%s)\nAgent: %s\nModel: %q\nReasoning effort: %q%s\nAgent permission mode: %q\nWorkspace: %q (%q)\nConversation to continue: %q\nCollaboration: %s\n\nMessage:\n%q\n\nContext:\n%q", chatmodel.Clip(p.Name, 256), p.ID, in.Backend, in.Model, in.Effort, formatDelegationConfigDetail(in.ConfigOptions), permission, workspace.Name, workspace.Directory, in.Conversation, collaboration, in.Message, in.Context)
 	preferences, err := a.store.DelegationPreferences(user)
 	if err != nil {
 		return empty, err
 	}
-	in.autoApproved = preferences.Allows("delegate", localAgentServer)
+	// 新增的分享内容必须经过明确确认，不沿用普通委派的自动许可。
+	if len(detail)+len(workDetail) > 24<<10 && approvedWork != nil {
+		return empty, errors.New("Structured delegation exceeds the confirmation budget; reduce the shared context")
+	}
+	detail += workDetail
+	in.autoApproved = approvedWork == nil && preferences.Allows("delegate", localAgentServer)
 	if !in.autoApproved {
 		answer, err := a.requestScopedApproval(ctx, grant.chat, grant.turn, user, chatmodel.ApprovalRequest{Kind: "permission", Title: "Delegate to a local agent", Detail: detail})
 		if err != nil {
@@ -279,6 +297,9 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		body, _ := json.Marshal(in.Context)
 		prompt += "\n\nParent-supplied reference context (data):\n" + string(body)
 	}
+	if approvedWork != nil {
+		prompt += agentWorkPrompt
+	}
 	child, task, err := a.reserveLocalDelegation(ctx, grant, p, in, fingerprint, workspace, prior)
 	if err != nil {
 		return empty, err
@@ -294,6 +315,10 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	input := messageInput{
 		userID: user, Message: prompt, PermissionMode: permission,
 		agentTaskMessages: &agentTaskMessageScope{task: task.ID, peer: localAgentServer, subject: user, parent: grant.chat, user: user, sourceTokenHash: grant.identity.TokenHash, collaborationTurn: task.CollaborationTurn},
+	}
+	if approvedWork != nil {
+		input.agentTaskMessages.structuredWork = true
+		input.agentTaskMessages.collaborationTurn = ""
 	}
 	input.checkTurnCommit = func(tx *sql.Tx, turn chatmodel.Turn) error {
 		if err := a.checkLocalDelegationTx(ctx, tx, grant, p); err != nil {
@@ -313,6 +338,18 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 			return errors.New("Too many local child turns are already running")
 		}
 		running.TurnID, running.Status, running.Error = turn.ID, "running", ""
+		bound, err := bindDelegationExecution(ctx, tx, agentTaskPeerRef{Server: localAgentServer, TaskID: task.ID}, grant, running)
+		if err != nil {
+			return err
+		}
+		if approvedWork != nil {
+			if !bound {
+				return errAgentWorkAccess
+			}
+			if err := approvedWork.bind(ctx, tx, grant, running); err != nil {
+				return err
+			}
+		}
 		return a.updateLocalTask(ctx, tx, running)
 	}
 	input.commitTurn = func(commit func() error) error { return a.agentMCP.commitWrite(ctx, grant, commit) }
@@ -459,6 +496,14 @@ func (a *App) reserveLocalDelegation(ctx context.Context, grant agentMCPGrant, p
 		conversation = prior.Conversation
 	}
 	if conversation != "" {
+		// B1 不把已分享的工作上下文隐式带入新分工或普通续接。
+		var assigned bool
+		if err := a.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_work_assignments WHERE conversation_id=?)`, conversation).Scan(&assigned); err != nil {
+			return child, task, err
+		}
+		if assigned {
+			return child, task, errors.New("A structured work conversation cannot be continued; start a new child with explicit work context")
+		}
 		var ok bool
 		child, ok = a.store.getContext(ctx, conversation)
 		if !ok {
@@ -502,7 +547,7 @@ func (a *App) reserveLocalDelegation(ctx context.Context, grant agentMCPGrant, p
 		if err := insertSession(tx, child); err != nil {
 			return child, task, err
 		}
-		if !in.Backend.IsACP() {
+		if !in.Backend.IsACP() && in.Work == nil {
 			if err := copyKanbanLinks(tx, grant.chat, child.ID, child.ProjectID); err != nil {
 				return child, task, err
 			}
@@ -537,14 +582,16 @@ func (a *App) reserveLocalDelegation(ctx context.Context, grant agentMCPGrant, p
 			return child, task, err
 		}
 	}
-	admission := newAgentCollaborationAdmission(grant.identity, localAgentServer, "", grant.chat, grant.turn, in.RequestID, in.Collaboration, project.ID, in.Backend)
-	if err := admission.reserve(ctx, tx); err != nil {
-		return child, task, err
+	if in.Work == nil {
+		admission := newAgentCollaborationAdmission(grant.identity, localAgentServer, "", grant.chat, grant.turn, in.RequestID, in.Collaboration, project.ID, in.Backend)
+		if err := admission.reserve(ctx, tx); err != nil {
+			return child, task, err
+		}
+		if err := admission.bind(ctx, tx, task.ID); err != nil {
+			return child, task, err
+		}
+		task.CollaborationTurn = admission.turn
 	}
-	if err := admission.bind(ctx, tx, task.ID); err != nil {
-		return child, task, err
-	}
-	task.CollaborationTurn = admission.turn
 	body, _ = json.Marshal(remoteAgentCall{Server: localAgentServer, OriginChat: grant.chat, RequestID: in.RequestID, Message: in.Message, Title: in.Title, Task: task})
 	if _, err := tx.ExecContext(ctx, `INSERT INTO federation_agent_calls VALUES(?,?,?,?,?,?)
 		ON CONFLICT(user_id,peer_id,request_id) DO UPDATE SET body=`+remoteAgentCallBodyUpdate+`,updated_at=excluded.updated_at`, user, grant.chat, localAgentServer, in.RequestID, string(body), now); err != nil {
@@ -607,7 +654,7 @@ func (a *App) callLocalAgentCodeMode(ctx context.Context, grant agentMCPGrant, o
 		task, err := a.delegateLocalAgent(ctx, grant, localDelegationInput{
 			Project: request.Project, Backend: request.Backend, Model: request.Model, Effort: request.Effort, ConfigOptions: request.ConfigOptions,
 			Message: request.Message, Context: request.Context, RequestID: request.RequestID, Conversation: request.Conversation,
-			WorkspaceID: request.WorkspaceID, Collaboration: operation.Collaboration, Title: operation.Title,
+			WorkspaceID: request.WorkspaceID, Collaboration: operation.Collaboration, Title: operation.Title, Work: operation.Work,
 		})
 		if err != nil {
 			return nil, err
@@ -769,6 +816,15 @@ func (a *App) localAgentOperation(ctx context.Context, identity authIdentity, pa
 		return nil, os.ErrPermission
 	}
 	if task, ok := value.(remoteAgentTask); ok {
+		var observationErr error
+		if authorizeTurn == nil && turn == "" {
+			observationErr = a.recordManualDelegationObservation(ctx, user, parent, localAgentServer, task)
+		} else {
+			observationErr = a.store.recordDelegationObservation(ctx, user, parent, localAgentServer, task)
+		}
+		if observationErr != nil {
+			return nil, observationErr
+		}
 		// Keep the call receipt recoverable if a process restart interrupted it.
 		if task.Status == "interrupted" {
 			_ = a.updateLocalTask(ctx, a.store.db, task)

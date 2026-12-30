@@ -136,6 +136,13 @@ func TestAgentTaskMessagesViaMCP(t *testing.T) {
 			sendSchema, hasSend := schemas["federation.send"]
 			inboxSchema, hasInbox := schemas["federation.inbox"]
 			peersSchema, hasPeers := schemas["federation.peers"]
+			_, hasReport := schemas["work.submit_report"]
+			if hasReport != (location == "local") {
+				t.Fatalf("direct reports must only be available to local workers: %+v", schemas)
+			}
+			if hasReport {
+				delete(schemas, "work.submit_report")
+			}
 			if len(schemas) != 3 || !hasSend || !hasInbox || !hasPeers || len(peersSchema) != 0 || inboxSchema["channel"] == nil {
 				t.Fatalf("unexpected collaboration-capable child schemas: %+v", schemas)
 			}

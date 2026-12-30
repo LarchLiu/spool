@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	chatmodel "spool/internal/model"
 )
 
 func (s *agentDelegationWait) freezeOwned() map[agentTaskPeerRef]agentDelegationOwnedTask {
@@ -53,10 +55,33 @@ func (a *App) stopOwnedAgentDelegations(state *agentDelegationWait) error {
 	return result
 }
 
-func (a *App) stopOwnedAgentDelegation(ctx context.Context, ref agentTaskPeerRef, owner agentDelegationOwnedTask) error {
-	if owner.terminal {
-		return nil // 已经由生产查询确认的终态，无须延长授权再次查询或停止。
+func (a *App) stopOwnedAgentDelegation(ctx context.Context, ref agentTaskPeerRef, owner agentDelegationOwnedTask) (stopErr error) {
+	if owner.terminal && owner.status != "interrupted" {
+		return nil // 已核实的终态不需要再获取取消权限。
 	}
+	if owner.turn == "" {
+		return errors.New("admitted target turn is unavailable")
+	}
+	attempt := chatmodel.NewID()
+	requested, err := a.store.requestDelegationStop(ref, owner, attempt)
+	if err != nil {
+		return err // 停止意图未落盘，不发送取消。
+	}
+	if !requested {
+		return nil // 持久事实已解决；旧快照不重新获取取消权限或打开停止义务。
+	}
+	defer func() {
+		state, reason := "confirmed", ""
+		if stopErr != nil {
+			state, reason = "unconfirmed", "verification_failed"
+			if errors.Is(stopErr, errDelegationExecutionChanged) {
+				reason = "execution_changed"
+			} else if errors.Is(stopErr, context.DeadlineExceeded) {
+				reason = "timeout"
+			}
+		}
+		stopErr = errors.Join(stopErr, a.store.recordDelegationStop(ref, owner, attempt, state, reason))
+	}()
 	call := func(operation string) (remoteAgentTask, error) {
 		op := remoteAgentOperation{Server: ref.Server, federationAgentPayload: federationAgentPayload{Operation: operation, TaskID: ref.TaskID}}
 		body, err := a.remoteAgentAuthorized(ctx, owner.grant.identity, owner.grant.chat, owner.grant.turn, op, nil)
@@ -64,8 +89,11 @@ func (a *App) stopOwnedAgentDelegation(ctx context.Context, ref agentTaskPeerRef
 		if err == nil {
 			err = json.Unmarshal(body, &task)
 		}
-		if err == nil && (task.ID != ref.TaskID || owner.turn != "" && task.TurnID != owner.turn) {
-			err = errors.New("task identity or target turn changed")
+		if err == nil && (task.ID != ref.TaskID || task.TurnID != owner.turn) {
+			err = errDelegationExecutionChanged
+		}
+		if err == nil && task.Status == "interrupted" {
+			err = errors.New("interrupted task does not confirm native execution stopped")
 		}
 		return task, err
 	}
@@ -75,6 +103,9 @@ func (a *App) stopOwnedAgentDelegation(ctx context.Context, ref agentTaskPeerRef
 	}
 	if owner.turn == "" || !delegationTaskPending(task.Status) {
 		return errors.New("admitted target turn is unavailable")
+	}
+	if settled, err := a.store.delegationExecutionSettled(ctx, ref, owner); err != nil || settled {
+		return err // 查询期间人工核实的终态也不能被旧清理快照重新取消。
 	}
 	task, err = call("cancel")
 	if err != nil {

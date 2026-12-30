@@ -32,6 +32,7 @@ var errAgentTaskMessageAccess = errors.New("Agent task message access denied")
 type agentTaskMessageScope struct {
 	task, peer, subject, parent, user string
 	collaborationTurn                 string // a host-authorized parent turn, or empty for parent-only messaging
+	structuredWork                    bool
 	sourceTokenHash                   string // local delegation's original login
 	sourceRef, peerGeneration         string // remote delegation's redeemed login and trust configuration
 	sourceCheckedAt, sourceExpiresAt  int64

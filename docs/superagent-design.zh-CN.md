@@ -1,12 +1,12 @@
 # Superagent 编排架构设计
 
-状态：以 2026-12-29 的现有实现为基线。当前回合内的多 Agent 编排、结果续接和委派自动化已经实现，但仍有 DSH 主 Agent 能力缺口和单任务查询故障连带中止问题。本文确定的故障隔离、工作报告、结构化提问、验收证据、工作级人工恢复和自主推进均为未实现的增量设计。阶段 A 固化基础可靠性，B1–B5 建立工作交付及持久记录/人工恢复，C1 的授权自动恢复与 C2 的事件驱动自主推进按需另行设计。
+状态：§2–§3 记录 2026-12-29 的实施前基线。阶段 A 已接入 DSH 主 Agent 留言与代审、单执行查询故障隔离、持久停止记录和多端核查入口，实施边界见 §7。B1 已接入工作说明与工作项修订、精确执行归属、替代/沿用、主 Agent 实施绑定、限域读取与报告；本机、跨服协商及旧能力降级的实施边界见 §7。B2–B5 尚未接入；C1 的授权自动恢复与 C2 的事件驱动自主推进按需另行设计。
 
 ## 1. 定位与范围
 
 Superagent 是 Spool 组织工作的方式，不是一种新的 Agent backend，也不是对 DeepSeek Superagent 原型的整包接入。用户在项目主聊天提出目标，主 Agent 负责拆解、选择执行者、汇总、返修和交付，Spool 负责授权、运行、交接和生命周期。
 
-- 当前 Codex、Claude Code、DeepSeek Harness（DSH）、Antigravity 都可参与委派与被委派，使用同一套 Spool 委派接口，不要求各家原生 subagent/team 功能相同。但作为主 Agent 时，DSH 当前存在额外门禁且尚未接入父级留言与代审能力（见 §2.5），需在阶段 A 明确或补齐。
+- 当前 Codex、Claude Code、DeepSeek Harness（DSH）、Antigravity 都可参与委派与被委派，使用同一套 Spool 委派接口，不要求各家原生 subagent/team 功能相同。DSH 在启用 bridge 的普通主会话中支持父级留言与代审；发现的外部原生会话在显式导入前不获得这些宿主能力。
 - 主 Agent 与 Worker 可以不同；主 Agent 自己能完成的工作无需委派。主 Agent 可以并行启动独立工作，也可以在前一步结果确定后串行交接。
 - 新增 Agent 应先验证运行、配置、结果、审批、停止、历史与续接契约，再进入可委派目录。格式合法的 `acp:<id>` 不等于该 Agent 已注册或可执行。
 - 首版沿用项目聊天和「Agent 调用」，不创建单独的 Superagent 页面或运行模式，不引入必填角色模板、通用 DAG 引擎或递归委派。具备当前工具能力和权限的普通项目主会话即可按需编排；Worker、未挂载相关能力的原生/隔离会话不能借模式切换扩大权限。
@@ -157,7 +157,7 @@ Worker 的角色写在任务说明里，不创建新的 backend 或永久角色�
 - 未支持的恢复、强制只读、父级能力或原生交互应明确不可用，不静默换 Agent、不降低授权要求。
 - 未来 Agent 进入目录时需同步更新 capability/schema 和契约测试；当前枚举四类不是无限开放插件的承诺。
 
-### 5.2 按需启用的工作说明、执行归属与原始上下文（建议，未实现）
+### 5.2 按需启用的工作说明、执行归属与原始上下文（实现边界见 §7 B1）
 
 不增加独立 Ticket 引擎，也不让所有聊天或委派自动升级为工作流。按任务收益选择三个层次：
 
@@ -209,7 +209,7 @@ Worker 的角色写在任务说明里，不创建新的 backend 或永久角色�
 
 一次新的执行使用新 `request_id`；同一次请求的重试保留原 `request_id` 和相同输入。续接同一 Worker 保留 `conversation_id`，但新的应用执行轮次仍有新的 `turn_id`；换 Agent 创建新子会话，显式提供上下文与工作区，不假装继承旧历史。保存工作说明不授权跨回合自主续跑。
 
-### 5.3 报告、证据、双向提问与展示投影（建议，未实现）
+### 5.3 报告、证据、双向提问与展示投影（B1 已接入报告，双向提问见 B2）
 
 #### 报告状态与有效性
 
@@ -510,7 +510,7 @@ A+B1–B5 整体复杂度偏高，主要成本在跨 backend/服务器的生命�
 
 ### 阶段 A：固化基线并完成单任务故障隔离
 
-不另写编排引擎。对齐四类 Agent 的实际契约，落实 §2.4 / §2.5 的基线缺口和 §5.4 的故障规则：
+实现沿用原回合等待循环和「Agent 调用」入口。不新增后台调度器。DSH 仅在启用 bridge 的普通主会话提供父级能力；不可核实的文件路径仍交人工。默认交回后不继续后台查询；用户可以核查当前执行，但不自动恢复或接管旧父回合。下列条目保留为阶段 A 验收清单：
 
 - **DSH 主 Agent 对齐**：为 `dshCodeModeCapabilities` 补齐父级留言与代审能力，或在能力协商/续接提示中明确禁用未支持项，补对应集成测试；确认 `OriginKind == "local"` 与 `!LocalSession` 门禁是否是有意差异。
 - **代审敏感路径复核**：核对 `.gemini`、`.dsh`、`.agents` 等 Agent 目录的处理，保留人工边界。
@@ -519,9 +519,17 @@ A+B1–B5 整体复杂度偏高，主要成本在跨 backend/服务器的生命�
 - **回合内回归**：并行逐项交付、串行交接、多次返修、完整回执去重，以及脚本失败/丢弃/部分返回/跨服同 ID 的兜底；原生审批不是终态。
 - **授权与生命周期回归**：主回合停止/自身失败只清理实际拥有的执行，不能宣称未确认停止成功；四类原生历史/配置/系统续接正确，三个开关及本机/远端范围、撤销和人工接管保留生产授权与审计。
 
-现有用例包括 `agent_delegation_wait_test.go`、`agent_delegation_wait_security_test.go`、`agent_delegation_delivery_test.go`、`agent_delegation_chain_test.go`、`delegation_preferences_test.go`、`agent_delegation_review_test.go`、`delegation_continuation_test.go`、`agent_delegation_dsh_test.go`（目前覆盖 DSH 续接与结果合并，未覆盖 DSH 主 Agent 的父级留言/代审）；它们是代码基线，不表示本次文档工作重新运行了测试。
+现有用例包括 `agent_delegation_wait_test.go`、`agent_delegation_wait_security_test.go`、`agent_delegation_delivery_test.go`、`agent_delegation_chain_test.go`、`delegation_preferences_test.go`、`agent_delegation_review_test.go`、`delegation_continuation_test.go`、`agent_delegation_dsh_test.go`（包含 DSH 续接、结果合并及主 Agent 父级留言/代审）；故障与持久事实另见 `agent_delegation_health_test.go`、`agent_delegation_wait_regression_test.go` 和 `agent_delegation_journal_regression_test.go`。测试范围以实际执行的检查为准。
 
 ### 阶段 B1：最小工作模型、原始说明读取与直报
+
+已接入本机与跨服的最小工作闭环。主 Agent 可用 `work.save_spec` / `work.save_item` 显式保存修订及确切目标服务器、项目、Agent、工作区，以 `federation.delegate` 的 `work` 参数绑定工作项修订。首次保存须提供当前用户输入的原文片段；准入展示原文、工作要求和明确选中的依赖报告，须单独确认，不沿用 `auto_delegate`。创建工作记录不增加目标项目权限。Worker 按确切执行读取获准的冻结说明与依赖；普通本机委派也可独立直报，不需要工作对象。
+
+跨服独立协商分享读取与报告能力，仅向支持的目标发送受限副本。旧目标只在关键原文、要求及依赖完整、总委派内容在 4 KiB 内时，经单独确认接收普通上下文；源端记录 `context_incomplete`，明确无法独立结构化核查，只能保存 `parent_summary`。关键内容缺失、预算不足或原已批准的结构化目标能力退化时拒绝，不静默截断或修改旧分享。同 `request_id` 保持原分享与执行归属，分享副本不携带父历史、凭据或旧 grant。
+
+主 Agent 可用 `work.bind_parent` 关联真实父 turn 的自身实施，用 `work.replace_execution` 记录同项、更晚实际准入执行的显式替代，用 `work.carry_forward` 记录修订间结论沿用。只有显式替代能关联处理指定旧失败/阻塞报告；普通转述与沿用不能解除这些结论，任何关系都不清除旧停止责任或继承 Acceptance。`work.parent_summary` 与 Worker 直报来源由宿主固定，证据均保留为 `worker_claim`；`ready` 要求完成内容、无剩余、自检、候选及证据声明，`no_work` 要求原因和证据，`waiting_state=declaration_only` 不代表真实暂停。三端在原「Agent 调用」轮次详情区分两类未经核实的来源、等待声明和上下文不足。主 Agent 可通过 `work.executions` / `work.reports` / `work.relations` 分页读取持久事实，不依赖最近调用窗口。
+
+结构化委派只使用新建子会话，不启用同组留言或继承 Thread，不复用含旧结构化上下文的子会话。本机 Worker 对无法在当前权限下核实的远端依赖保守拒绝；跨服 Worker 只读明确获准的冻结依赖。真实无项目父容器的既有权限模型未放宽。工作级聚合、等待桥、证据核验、Acceptance 与自主恢复属于后续阶段，B1 不自动执行或完成工作。回归见 `agent_work_test.go`、`agent_work_remote_test.go` 及三端原 Agent 调用测试。以下条目保留为完整 B1 验收清单：
 
 - 三层启用规则准确：简单修改不建工作流，简单委派可仅直报，结构化交付显式创建说明、必需项与验收要求。
 - 工作对象从创建起持久保存，后续报告/问题/验收在各自阶段提交时落盘；包含账号/项目归属、修订与确切执行，重启可读但不自动运行，不保存旧 grant 或原生进程快照。

@@ -95,6 +95,14 @@ CREATE TABLE IF NOT EXISTS federation_agent_calls(
  user_id TEXT NOT NULL REFERENCES users(id),origin_chat TEXT NOT NULL,peer_id TEXT NOT NULL,request_id TEXT NOT NULL,
  body TEXT NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(user_id,peer_id,request_id)
 );
+CREATE TABLE IF NOT EXISTS agent_delegation_executions(
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ origin_chat TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ origin_turn TEXT NOT NULL, peer_id TEXT NOT NULL, task_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+ last_status TEXT NOT NULL, verified_at INTEGER NOT NULL, query_issue TEXT NOT NULL DEFAULT '', orphan_verified_at INTEGER NOT NULL DEFAULT 0,
+ stop_attempt TEXT NOT NULL DEFAULT '', stop_state TEXT NOT NULL DEFAULT '', stop_reason TEXT NOT NULL DEFAULT '', stop_at INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(user_id,origin_chat,peer_id,task_id,turn_id)
+);
 CREATE TABLE IF NOT EXISTS federation_agent_admissions(
  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,peer_id TEXT NOT NULL,
  request_id TEXT NOT NULL,origin_chat TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -103,6 +111,20 @@ CREATE TABLE IF NOT EXISTS federation_agent_admissions(
 CREATE INDEX IF NOT EXISTS federation_agent_calls_recent ON federation_agent_calls(user_id,origin_chat,updated_at,peer_id,request_id);
 CREATE INDEX IF NOT EXISTS federation_agent_calls_local_recent ON federation_agent_calls(user_id,origin_chat,updated_at,request_id) WHERE peer_id='local';
 `
+
+func migrateDelegationExecutionSchema(db *sql.DB) error {
+	return execInTransaction(db, func(tx *sql.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_delegation_executions') WHERE name='orphan_verified_at')`).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return nil
+		}
+		_, err := tx.Exec(`ALTER TABLE agent_delegation_executions ADD COLUMN orphan_verified_at INTEGER NOT NULL DEFAULT 0`)
+		return err
+	})
+}
 
 const (
 	federationTicketTTL = time.Minute

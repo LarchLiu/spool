@@ -304,7 +304,10 @@ func TestParentReviewRejectsUnknownSensitiveAndEscapingNativePaths(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	for _, path := range []string{"", "../escape", ".env", ".git/config", "outside-link/file", "dangling-file", "dangling-directory/new/file.txt", "dangling-inside", "*.txt"} {
+	for _, path := range []string{
+		"", "../escape", ".env", ".git/config", "outside-link/file", "dangling-file", "dangling-directory/new/file.txt", "dangling-inside", "*.txt",
+		".gemini/settings.json", "nested/.DSH/config.yml", ".agents/skills/new.md",
+	} {
 		if f.a.reviewableNativeRequest(chat.ID, chatmodel.ApprovalRequest{ReviewPaths: []string{path}}) {
 			t.Fatalf("unsafe/unknown path accepted: %s", path)
 		}

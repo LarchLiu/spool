@@ -32,7 +32,7 @@ func (d *agentDelegationDelivery) observe(state *agentDelegationWait, operation 
 		return
 	}
 	var task remoteAgentMCPTask
-	if json.Unmarshal(body, &task) != nil || task.ID == "" || delegationTaskPending(task.Status) {
+	if json.Unmarshal(body, &task) != nil || task.ID == "" || !delegationTaskTerminal(task.Status) {
 		return
 	}
 	value, err := delegationJSONValue(body)
@@ -49,6 +49,12 @@ func (d *agentDelegationDelivery) observe(state *agentDelegationWait, operation 
 		d.observed = make(map[agentTaskPeerRef]delegationDeliveryReceipt)
 	}
 	ref := agentTaskPeerRef{Server: operation.Server, TaskID: task.ID}
+	state.mu.Lock()
+	owner, owned := state.owned[ref]
+	state.mu.Unlock()
+	if owned && owner.turn != "" && task.TurnID != owner.turn {
+		return
+	}
 	receipt := d.observed[ref]
 	if receipt.bodies == nil {
 		receipt = delegationDeliveryReceipt{state: state, bodies: make(map[string]struct{})}

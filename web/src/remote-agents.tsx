@@ -25,6 +25,7 @@ import {
   groupRemoteCalls,
   hasRemoteRoundMetadata,
   remoteGroupStatuses,
+  remoteCallDisplayStatus,
   type RemoteApprovalRequest,
   type RemoteCallGroup,
 } from "./remote-agent-groups";
@@ -94,11 +95,28 @@ export type RemoteTask = {
   pending_approval?: RemoteApprovalRequest;
   updated_at?: number;
 };
+type WorkReport = {
+  task_id: string;
+  turn_id: string;
+  source: "worker_report" | "parent_summary";
+  server?: string;
+  waiting_state?: "declaration_only";
+  status: string;
+  completed?: string;
+  remaining?: string;
+  reason?: string;
+  candidate?: string;
+  checks?: string;
+  evidence?: string;
+};
 export type RemoteCall = RemoteCallGroupMetadata & {
   title?: string;
   server: string;
   server_name?: string;
   history_only?: boolean;
+  execution_issue?: "unreachable" | "cleanup_unconfirmed";
+  context_incomplete?: boolean;
+  latest_work_report?: WorkReport;
   request_id: string;
   message?: string;
   task: RemoteTask;
@@ -125,7 +143,9 @@ export function consumeRemoteMention(draft: string) {
 }
 const running = (task: RemoteTask) =>
   ["running", "awaiting_approval"].includes(task.status);
-const callKey = (call: RemoteCall) => `${call.server}\n${call.task.task_id}`;
+// 账本快照与当前回执可以属于同一任务，但不是同一次执行。
+const callKey = (call: RemoteCall) =>
+  `${call.server}\n${call.task.task_id}\n${call.task.turn_id ?? ""}`;
 // A receipt stays current across refreshes only while the authorized list
 // continues to include it. Losing access invalidates outstanding operations.
 type LiveCall = {
@@ -135,10 +155,10 @@ type LiveCall = {
   changing?: boolean;
   taskRequest: number;
 };
+// 仅按任务查询的状态响应不得改变执行在映射中的身份。
 const sameTurn = (a: RemoteTask, b: RemoteTask) =>
   a.conversation_id === b.conversation_id &&
-  !(a.status === "failed" && !a.turn_id && !!b.turn_id) &&
-  (!a.turn_id || !b.turn_id || a.turn_id === b.turn_id);
+  (a.turn_id ?? "") === (b.turn_id ?? "");
 type SendReceipt = {
   key: string;
   id: string;
@@ -494,6 +514,7 @@ export function useRemoteAgents({
       const call = entry.call;
       if (
         call.history_only ||
+        call.execution_issue ||
         !running(call.task) ||
         entry.changing ||
         polling.has(entry)
@@ -849,6 +870,16 @@ export function useRemoteAgents({
     readLocalChat,
     resume,
     readHistory,
+    checkTask: async (call: RemoteCall) => {
+      const entry = liveCalls.current.get(callKey(call));
+      if (!entry || !actionable(entry) || entry.changing) return;
+      const request = ++entry.taskRequest;
+      const task = await operation<RemoteTask>("task", {
+        server: call.server,
+        task_id: call.task.task_id,
+      });
+      updateTask(entry, task, request);
+    },
     approve: async (call: RemoteCall, approval: Record<string, unknown>) => {
       const entry = liveCalls.current.get(callKey(call));
       if (
@@ -1081,6 +1112,8 @@ type RemoteCallsProps = {
 };
 
 function remoteStatus(task: Pick<RemoteTask, "status">, t: Translator) {
+  if (task.status === "cleanup_unconfirmed") return t("Stop unconfirmed");
+  if (task.status === "unreachable") return t("Execution status unverified");
   return t(
     task.status === "running"
       ? "Running"
@@ -1093,6 +1126,46 @@ function remoteStatus(task: Pick<RemoteTask, "status">, t: Translator) {
             : task.status === "awaiting_approval"
               ? "Approval required"
               : "Interrupted",
+  );
+}
+
+function RemoteWorkReport({ call, t }: { call: RemoteCall; t: Translator }) {
+  const report = call.latest_work_report;
+  if (
+    call.history_only || !report ||
+    !["worker_report", "parent_summary"].includes(report.source) || !call.task.turn_id ||
+    (report.server && report.server !== call.server) ||
+    report.task_id !== call.task.task_id || report.turn_id !== call.task.turn_id
+  ) return null;
+  const statuses: Record<string, MessageKey> = {
+    progress: "Work in progress",
+    waiting: "Waiting for input",
+    blocked: "Blocked",
+    failed: "Failed",
+    ready: "Ready for review",
+    no_work: "No work needed",
+  };
+  const status = Object.hasOwn(statuses, report.status)
+    ? t(statuses[report.status])
+    : t("Unknown: {value}", { value: report.status });
+  const fields: [MessageKey, string | undefined][] = [
+    ["Completed work", report.completed],
+    ["Remaining work", report.remaining],
+    ["Report reason", report.reason],
+    ["Candidate reference", report.candidate],
+    ["Reported checks", report.checks],
+    ["Reported evidence", report.evidence],
+  ];
+  const title = t(report.source === "parent_summary"
+    ? "Main Agent summary (not verified)" : "Worker report (not verified)");
+  return (
+    <section aria-label={title}>
+      <p className="remote-agent-heading">{title} · {status}</p>
+      {report.status === "waiting" && <p>{t("A waiting report does not pause execution.")}</p>}
+      {fields.map(([label, value]) => value && (
+        <p key={label} className="remote-call-input"><strong>{t(label)}:</strong> {value}</p>
+      ))}
+    </section>
   );
 }
 
@@ -1128,7 +1201,7 @@ function groupSubtitle(
   const latest = group.calls[0];
   return [
     callLabel(latest, remote, t),
-    remoteStatus(latest.task, t),
+    remoteStatus({ status: remoteCallDisplayStatus(latest) }, t),
     callMessage(
       t,
       group.metadataComplete ? "{count} rounds" : "{count} visible rounds",
@@ -1214,8 +1287,9 @@ function RemoteCallsDialog({
     };
   }, []);
   const group = groups.find((item) => item.key === selectedGroup);
-  const call =
-    group?.calls.find((item) => callKey(item) === selected) ?? group?.calls[0];
+  const call = selected
+    ? group?.calls.find((item) => callKey(item) === selected)
+    : group?.calls[0];
   useLayoutEffect(() => {
     if (
       selectedGroup &&
@@ -1224,8 +1298,11 @@ function RemoteCallsDialog({
         (showHistory && call?.history_only))
     ) {
       historyRequest.current++;
-      if (!group) setSelectedGroup(undefined);
-      setSelected(undefined);
+      // 已选执行消失时退回列表，不自动选中新轮次。
+      if (!group || (selected && !call)) {
+        setSelectedGroup(undefined);
+        setSelected(undefined);
+      }
       setShowHistory(false);
       setHistory(undefined);
       setLoading(false);
@@ -1456,7 +1533,7 @@ function RemoteCallsDialog({
                           : index + 1,
                       },
                     )}{" "}
-                    · {remoteStatus(round.task, t)}
+                    · {remoteStatus({ status: remoteCallDisplayStatus(round) }, t)}
                   </button>
                 ))}
               </nav>
@@ -1467,7 +1544,7 @@ function RemoteCallsDialog({
                   call.task.agent,
                   call.task.model,
                   call.task.reasoning_effort,
-                  remoteStatus(call.task, t),
+                  remoteStatus({ status: remoteCallDisplayStatus(call) }, t),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -1485,7 +1562,9 @@ function RemoteCallsDialog({
               {result && <MarkdownMessage t={t}>{result}</MarkdownMessage>}
               {call.task.truncated && <p>{truncatedLabel}</p>}
               {call.task.error && <p className="error">{call.task.error}</p>}
-              {!call.history_only && call.task.pending_approval && (
+              {call.context_incomplete && <p>{t("Work context incomplete. Independent verification is unavailable.")}</p>}
+              <RemoteWorkReport call={call} t={t} />
+              {!call.history_only && !call.execution_issue && call.task.pending_approval && (
                 <RemoteCallApproval
                   key={
                     callKey(call) +
@@ -1501,6 +1580,11 @@ function RemoteCallsDialog({
                 />
               )}
               <div className="remote-agent-actions">
+                {!call.history_only && call.execution_issue && (
+                  <button type="button" disabled={busy} onClick={() => void action(() => remote.checkTask(call))}>
+                    {t("Check execution status")}
+                  </button>
+                )}
                 {!call.history_only &&
                   (running(call.task) ? (
                     <button
@@ -1510,7 +1594,7 @@ function RemoteCallsDialog({
                     >
                       {t("Stop response")}
                     </button>
-                  ) : !local ? (
+                  ) : !local && !call.execution_issue ? (
                     <button
                       type="button"
                       disabled={busy || remote.busy}

@@ -29,7 +29,7 @@ public class MainActivityRemoteAgentsTest {
     private static JSONArray targets() { return new JSONArray().put(json("id", "server-b", "name", "Trusted B")); }
     private static final class Fixture {
         boolean trusted = true, failDelegate, projectWritable = true, bothAgents, historyOnly, revokeLocal, callsUnavailable, dynamic, acp, configUnavailable, changedGeneration, codexDisabled, leakACPInDynamic, acpUnavailableDefaultOnly;
-        JSONObject task, localTask, localReceipt, remoteReceipt;
+        JSONObject task, localTask, localReceipt, remoteReceipt, taskResponse;
         String remoteMessage = "";
         int delegatedTurns;
         final List<JSONObject> requests = new ArrayList<>();
@@ -55,7 +55,8 @@ public class MainActivityRemoteAgentsTest {
                 JSONObject selectedTask = local ? localTask : task;
                 for (int i = 0; i < extraCalls.length(); ++i) {
                     JSONObject extra = extraCalls.getJSONObject(i), extraTask = extra.getJSONObject("task");
-                    if (extra.optString("server").equals(input.optString("server")) && extraTask.optString("task_id").equals(input.optString("task_id"))) selectedTask = extraTask;
+                    if (!extra.optBoolean("history_only") && extra.optString("server").equals(input.optString("server"))
+                            && extraTask.optString("task_id").equals(input.optString("task_id"))) selectedTask = extraTask;
                 }
                 switch (input.optString("operation")) {
                     case "servers": return envelope(200, trusted ? targets() : new JSONArray());
@@ -123,7 +124,7 @@ public class MainActivityRemoteAgentsTest {
                         if (task != null) calls.put(json("server", "server-b", "server_name", "Original PC", "history_only", historyOnly,
                                 "request_id", task.optString("request_id"), "message", remoteMessage, "task", remoteReceipt == null ? task : remoteReceipt));
                         return envelope(200, calls);
-                    case "task": return envelope(200, selectedTask);
+                    case "task": return envelope(200, taskResponse == null ? selectedTask : taskResponse);
                     case "approve":
                         assertEquals(selectedTask.optString("turn_id"), input.getJSONObject("approval").getString("turn_id"));
                         if (input.getJSONObject("approval").optString("decision").equals("human")) {
@@ -731,8 +732,11 @@ public class MainActivityRemoteAgentsTest {
             JSONObject first = json("server", "server-b", "title", "Original delegation", "message", "First instructions",
                     "task", json("task_id", "first-task", "conversation_id", "shared-conversation", "turn_id", "first-turn", "project_id", "project-b",
                             "agent", "codex", "status", "completed", "text", "First result", "updated_at", 100));
+            first.put("latest_work_report", json("source", "worker_report", "status", "progress", "task_id", "first-task", "turn_id", "first-turn", "completed", "Remote scoped review"));
             fixture.extraCalls.put(first);
-            fixture.extraCalls.put(json("server", "local", "title", "Separate server", "task", json("task_id", "other-server", "conversation_id", "shared-conversation", "status", "failed")));
+            JSONObject local = json("server", "local", "title", "Separate server", "task", json("task_id", "other-server",
+                    "turn_id", "local-turn", "conversation_id", "shared-conversation", "status", "failed"));
+            fixture.extraCalls.put(local);
             fixture.extraCalls.put(json("server", "server-b", "task", json("task_id", "empty-one", "conversation_id", "", "status", "stopped")));
             fixture.extraCalls.put(json("server", "server-b", "task", json("task_id", "empty-two", "conversation_id", "", "status", "interrupted")));
             prepare(h, fixture); tick(); drain(h);
@@ -748,6 +752,8 @@ public class MainActivityRemoteAgentsTest {
             assertNull(checkbox(dialog(h).body)); assertNull(button(dialog(h).body, "Allow once"));
             button(dialog(h).body, "Visible round 1 · Completed").performClick();
             assertTrue(allText(dialog(h).body).contains("First instructions")); assertTrue(allText(dialog(h).body).contains("First result"));
+            assertTrue(allText(dialog(h).body).contains("Worker report (not verified) · Work in progress"));
+            assertTrue(allText(dialog(h).body).contains("Remote scoped review"));
             button(dialog(h).body, "Use result as context").performClick();
             JSONObject context = new JSONObject(h.composer().input.getText().toString());
             assertEquals("first-task", context.getString("remote_task")); assertEquals("First result", context.getString("reference_output"));
@@ -768,6 +774,24 @@ public class MainActivityRemoteAgentsTest {
             JSONObject cancel = fixture.requests.stream().filter(input -> input.optString("operation").equals("cancel")).findFirst().orElseThrow();
             assertEquals("latest-task", cancel.getString("task_id"));
             assertTrue(fixture.requests.stream().filter(input -> input.optString("operation").equals("task")).allMatch(input -> input.optString("task_id").equals("latest-task")));
+            button(h.composer(), "Agent calls · 4 conversations · 5 executions · Failed 1 · Stopped 2 · Interrupted 1").performClick();
+            callRow(dialog(h).body, "Local · Failed").performClick();
+            assertFalse(allText(dialog(h).body).contains("Worker report (not verified)"));
+            local.put("latest_work_report", json("source", "worker_report", "status", "ready", "task_id", "other-server", "turn_id", "local-turn", "completed", "Draft review"));
+            tick(); drain(h);
+            String detail = allText(dialog(h).body);
+            assertTrue(detail, detail.contains("Failed") && detail.contains("Worker report (not verified) · Ready for review") && detail.contains("Draft review"));
+            local.getJSONObject("latest_work_report").put("source", "parent_summary").put("status", "waiting");
+            local.put("context_incomplete", true); tick(); drain(h);
+            detail = allText(dialog(h).body);
+            assertTrue(detail, detail.contains("Main Agent summary (not verified) · Waiting for input"));
+            assertTrue(detail, detail.contains("A waiting report does not pause execution."));
+            assertTrue(detail, detail.contains("Work context incomplete. Independent verification is unavailable."));
+            assertFalse(detail.contains("Worker report (not verified)"));
+            local.getJSONObject("latest_work_report").put("server", "server-b"); tick(); drain(h);
+            assertFalse(allText(dialog(h).body).contains("Main Agent summary (not verified)"));
+            local.getJSONObject("latest_work_report").put("server", "local").put("turn_id", "other-turn"); tick(); drain(h);
+            assertFalse(allText(dialog(h).body).contains("Main Agent summary (not verified)"));
         }
     }
 
@@ -844,6 +868,54 @@ public class MainActivityRemoteAgentsTest {
         assertFalse(NativeRemoteAgents.canTakeOver(json("review_state", "parent", "decisions", new JSONArray().put(json("id", "deny", "kind", "deny")))));
         assertTrue(NativeRemoteAgents.canTakeOver(json("review_state", "parent", "decisions", new JSONArray().put(json("id", "allow", "kind", "approve")))));
         assertFalse(NativeRemoteAgents.canTakeOver(json("review_state", "human")));
+    }
+
+    @Test public void unresolvedJournalTurnsShareATaskWithoutInheritingCurrentAuthority() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture();
+            JSONObject unresolvedTask = json("task_id", "reused-task", "turn_id", "turn-x", "project_id", "project-b", "project_name", "Build project",
+                    "agent", "codex", "status", "running", "updated_at", 100, "error", "Original turn cleanup is unconfirmed");
+            JSONObject unresolved = json("server", "server-b", "title", "Unresolved execution", "history_only", true,
+                    "execution_issue", "cleanup_unconfirmed", "task", unresolvedTask);
+            JSONObject currentTask = new JSONObject(unresolvedTask.toString()).put("turn_id", "turn-y").put("conversation_id", "current-conversation")
+                    .put("updated_at", 500).put("progress", "Current turn progress");
+            currentTask.remove("error");
+            JSONObject current = json("server", "server-b", "title", "Current execution", "execution_issue", "unreachable", "task", currentTask);
+            JSONObject earlier = new JSONObject(unresolved.toString());
+            earlier.getJSONObject("task").put("turn_id", "turn-w").put("updated_at", 50);
+            fixture.extraCalls.put(earlier).put(unresolved).put(current);
+            prepare(h, fixture); tick(); drain(h);
+            View summary = button(h.composer(), "Agent calls · 2 conversations · 3 executions · Stop unconfirmed 1 · Execution status unverified 1");
+            assertNotNull(allText(h.composer()), summary); summary.performClick();
+            callRow(dialog(h).body, "@Trusted B/Build project · Stop unconfirmed").performClick();
+            assertNotNull(button(dialog(h).body, "Visible round 1 · Stop unconfirmed"));
+            assertNotNull(button(dialog(h).body, "Visible round 2 · Stop unconfirmed"));
+            assertTrue(allText(dialog(h).body).contains("Original turn cleanup is unconfirmed"));
+            for (String name : List.of("Check execution status", "Stop response", "Take over review", "Allow once", "Continue conversation", "Remote history", "Use result as context"))
+                assertNull(name, button(dialog(h).body, name));
+            assertNull(checkbox(dialog(h).body));
+            assertTrue(fixture.requests.stream().noneMatch(input -> input.optString("operation").equals("task")));
+            // 刷新必须保留选中的未解决执行，不能替换为同一任务的新回执。
+            unresolvedTask.put("error", "Original turn is still unresolved after refresh"); tick(); drain(h);
+            assertTrue(allText(dialog(h).body).contains(unresolvedTask.getString("error")));
+            assertFalse(allText(dialog(h).body).contains("Current turn progress"));
+            dialog(h).dismiss(); summary.performClick();
+            callRow(dialog(h).body, "@Trusted B/Build project · Execution status unverified").performClick();
+            for (String turn : new String[] {"turn-z", ""}) {
+                fixture.taskResponse = new JSONObject(currentTask.toString()).put("turn_id", turn).put("progress", "Wrong turn progress");
+                if (turn.isEmpty()) fixture.taskResponse.remove("turn_id");
+                button(dialog(h).body, "Check execution status").performClick(); drain(h);
+                assertTrue(allText(dialog(h).body).contains("Current turn progress"));
+                assertFalse(allText(dialog(h).body).contains("Wrong turn progress"));
+            }
+            assertEquals(2, fixture.requests.stream().filter(input -> input.optString("operation").equals("task")).count());
+            fixture.taskResponse = null;
+            currentTask.put("turn_id", "turn-z").put("updated_at", 600).put("progress", "Replacement turn progress"); tick(); drain(h);
+            assertNotNull(callRow(dialog(h).body, "@Trusted B/Build project · Execution status unverified"));
+            assertNotNull(callRow(dialog(h).body, "@Trusted B/Build project · Stop unconfirmed"));
+            assertFalse(allText(dialog(h).body).contains("Replacement turn progress"));
+            assertNull(button(dialog(h).body, "Stop response"));
+        }
     }
 
     @Test

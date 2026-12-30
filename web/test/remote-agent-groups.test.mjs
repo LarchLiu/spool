@@ -261,6 +261,14 @@ test("rendered trigger reports conversation and execution counts with all curren
     call("done", "completed", { task: { conversation_id: "done" } }),
     call("live", "running", { task: { updated_at: 200 } }),
     call("prior", "completed", { task: { updated_at: 100 } }),
+    call("needs-check", "running", {
+      execution_issue: "unreachable",
+      task: { conversation_id: "needs-check" },
+    }),
+    call("stop-pending", "running", {
+      execution_issue: "cleanup_unconfirmed",
+      task: { conversation_id: "stop-pending" },
+    }),
   ];
   const html = renderToStaticMarkup(
     createElement(RemoteCalls, {
@@ -271,8 +279,10 @@ test("rendered trigger reports conversation and execution counts with all curren
       onOpenChat() {},
     }),
   );
-  assert.match(html, /2 conversations/);
-  assert.match(html, /3 executions/);
+  assert.match(html, /4 conversations/);
+  assert.match(html, /5 executions/);
+  assert.match(html, /Stop unconfirmed 1/);
+  assert.match(html, /Execution status unverified 1/);
   assert.match(html, /Running 1/);
   assert.match(html, /Completed 1/);
   assert.doesNotMatch(html, /Completed 3/);

@@ -194,6 +194,12 @@ func (a *App) recordRemoteAgentDelegation(identity authIdentity, peer Federation
 	if err := saveRemoteAgentCall(tx, identity.User.ID, peer.ID, request.OriginChat, request.RequestID, request.Message, task, titles...); err != nil {
 		return err
 	}
+	if !reservation.detached && task.TurnID != "" && task.CollaborationTurn == ad.turn {
+		grant := agentMCPGrant{identity: identity, chat: ad.parent, turn: ad.turn}
+		if _, err := bindDelegationExecution(ctx, tx, agentTaskPeerRef{Server: peer.ID, TaskID: task.ID}, grant, task); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,7 +50,7 @@ func remoteAgentTools() []mcpTool {
 		{"cancel", "Request cancellation of a running remote task; requires current target control permission. Poll federation.task to confirm its final status.", []string{"server", "task_id"}, map[string]any{"task_id": str("Task ID")}, false},
 		{"conversations", "List only child conversations delegated by this parent conversation. History stays on the target. Returns next cursor for pagination.", []string{"server"}, map[string]any{"project": str("Optional project filter"), "before": before, "limit": integer("Page size, default 20", 50)}, true},
 		{"history", "Explicitly read one page of text history for this parent's child conversation. Pass next back as before, even for a short page. Returns truncation flags; never automatically imports remote history or other user chats.", []string{"server", "conversation_id"}, map[string]any{"conversation_id": str("Child conversation ID"), "before": before, "limit": integer("Maximum turns, default 2; the byte budget may return fewer", 8)}, true},
-		{"calls", "Recover this parent's persisted local and remote task references, status and completed final answers after resuming. Partial replies, remote tool traces and approval forms are excluded. Use federation.task to refresh live state.", nil, nil, true},
+		{"calls", "Recover a byte-bounded page of this parent's persisted local and remote execution references, including unresolved older executions. Partial replies, remote tool traces and approval forms are excluded. Without before/limit, returns the compatible array; its last item's optional next cursor continues with before. With before or limit, returns {items,next}. Always follow next, even for a short page. Cursors identify server/task/turn and survive a missing anchor. history_only references describe older executions, not current grants or restart permission. Use federation.task to refresh live state and check turn_id.", nil, map[string]any{"before": before, "limit": limit}, true},
 	}
 	tools := make([]mcpTool, 0, len(entries))
 	for _, entry := range entries {
@@ -67,6 +68,9 @@ func remoteAgentTools() []mcpTool {
 			properties["config_options"] = map[string]any{"type": "object", "maxProperties": 64, "additionalProperties": map[string]any{"type": []string{"string", "boolean"}}, "description": "Only for a negotiated dynamic Agent (deepseek-harness or acp:antigravity): explicit nondefault choices from federation.config. For Antigravity only model, thought-level and speed choices are offered; permission and mode choices cannot be overridden. Omit empty/default values. The target project default permission cannot be widened."}
 			properties["title"] = map[string]any{"type": "string", "maxLength": 80, "description": "Optional short task title for this parent's Agent Calls. At most 80 Unicode characters; omit when empty. Stored on this host only, not sent to the target server."}
 			properties["collaboration"] = str("Sibling messaging group within this parent turn. Omit for the default group; use distinct labels for independent proposals. Up to 64 ASCII letters, digits, underscores or hyphens. A nonempty label requires peer messaging; with no label, older servers may accept without joining.")
+			work := workAssignmentSchema()
+			work["description"] = "Optional exact work item revision from work.save_item. Requires a new child and no sibling messaging. The host separately confirms the complete shared snapshot within the 4 KiB budget. Remote read/report support is negotiated independently; older targets can receive only separately approved complete original excerpts as context_incomplete, with parent_summary reports. Missing critical scope is refused."
+			properties["work"] = work
 		}
 		required := entry.required
 		if required == nil {
@@ -141,7 +145,12 @@ func (a *App) callFederationCodeMode(ctx context.Context, grant agentMCPGrant, r
 	defer func() {
 		if err == nil && grant.ctx != nil {
 			if state, _ := grant.ctx.Value(agentDelegationWaitKey{}).(*agentDelegationWait); state != nil {
-				state.observe(grant, request, body)
+				if request.Operation == "task" || request.Operation == "cancel" {
+					var task remoteAgentTask
+					if json.Unmarshal(body, &task) == nil {
+						state.observe(grant, request.Server, task, false)
+					}
+				}
 				if delivery, _ := ctx.Value(agentDelegationDeliveryKey{}).(*agentDelegationDelivery); delivery != nil {
 					delivery.observe(state, request, body)
 				}
@@ -170,6 +179,9 @@ func (a *App) callFederationCodeMode(ctx context.Context, grant agentMCPGrant, r
 	if request.Server == localAgentServer {
 		return a.callLocalAgentCodeMode(ctx, grant, request)
 	}
+	if err := a.prepareRemoteAgentWork(ctx, grant, &request); err != nil {
+		return nil, err
+	}
 	return a.callAgentCodeModeTarget(ctx, grant, request)
 }
 
@@ -180,6 +192,12 @@ func (a *App) callAgentCodeModeTarget(ctx context.Context, grant agentMCPGrant, 
 		})
 	}
 	switch request.Operation {
+	case "calls":
+		body, err := call(request)
+		if err != nil {
+			return nil, err
+		}
+		return remoteAgentMCPCalls(body, request.federationAgentPayload)
 	case federationDynamicAgents:
 		paged := request
 		paged.Operation = federationDynamicAgentsPage
@@ -285,9 +303,14 @@ func (a *App) callAgentCodeModeTarget(ctx context.Context, grant agentMCPGrant, 
 }
 
 func (a *App) agentDelegationMCPResult(grant agentMCPGrant, server string, task remoteAgentTask) (json.RawMessage, error) {
+	if grant.ctx != nil {
+		state, _ := grant.ctx.Value(agentDelegationWaitKey{}).(*agentDelegationWait)
+		state.observe(grant, server, task, true)
+	}
 	result := struct {
 		remoteAgentMCPTask
-		PeerMessaging bool `json:"peer_messaging"`
+		PeerMessaging     bool `json:"peer_messaging"`
+		ContextIncomplete bool `json:"context_incomplete,omitempty"`
 	}{remoteAgentMCPTask: remoteAgentTaskContext(task, 48<<10, 4<<10)}
 	generation := ""
 	if server != localAgentServer {
@@ -296,6 +319,9 @@ func (a *App) agentDelegationMCPResult(grant agentMCPGrant, server string, task 
 			return nil, errFederationDenied
 		}
 		generation = peer.generation
+		if err := a.store.db.QueryRow(`SELECT COALESCE((SELECT context_incomplete FROM agent_work_remote_shares WHERE user_id=? AND origin_chat=? AND server=? AND task_id=? AND turn_id=?),0)`, grant.identity.User.ID, grant.chat, server, task.ID, task.TurnID).Scan(&result.ContextIncomplete); err != nil {
+			return nil, err
+		}
 	}
 	if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM federation_agent_collaborators
 		WHERE server_id=? AND task_id=? AND origin_chat=? AND user_id=? AND login_hash=? AND peer_generation=?)`,
@@ -546,6 +572,58 @@ func remoteAgentTaskContext(task remoteAgentTask, textBudget, errorBudget int) r
 	return result
 }
 
+type remoteAgentMCPCall struct {
+	Server         string             `json:"server"`
+	Task           remoteAgentMCPTask `json:"task"`
+	HistoryOnly    bool               `json:"history_only,omitempty"`
+	ExecutionIssue string             `json:"execution_issue,omitempty"`
+	Next           string             `json:"next,omitempty"`
+}
+
+func remoteAgentMCPCallCursor(call remoteAgentMCPCall) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(call.Server + "\n" + call.Task.ID + "\n" + call.Task.TurnID))
+}
+
+func remoteAgentMCPCalls(body json.RawMessage, request federationAgentPayload) (json.RawMessage, error) {
+	if len(request.Before) > 256 {
+		return nil, errors.New("Invalid federation calls cursor")
+	}
+	if request.Before != "" {
+		key, err := base64.RawURLEncoding.DecodeString(request.Before)
+		if err != nil || strings.Count(string(key), "\n") != 2 {
+			return nil, errors.New("Invalid federation calls cursor")
+		}
+	}
+	var calls []remoteAgentCall
+	if err := json.Unmarshal(body, &calls); err != nil {
+		return nil, err
+	}
+	items := make([]remoteAgentMCPCall, 0, len(calls))
+	for _, call := range calls {
+		task := remoteAgentTaskContext(call.Task, 1024, 512)
+		// Calls 恢复执行身份，不返回启动配置目录。
+		// 排除可能异常庞大的 config_options，保证投影有界。
+		task.ConfigOptions = nil
+		items = append(items, remoteAgentMCPCall{Server: call.Server, Task: task,
+			HistoryOnly: call.HistoryOnly, ExecutionIssue: call.ExecutionIssue})
+	}
+	page, err := federationCodeModePage(items, request, remoteAgentMCPCallCursor, nil)
+	if err != nil || request.Before != "" || request.Limit != 0 {
+		return page, err
+	}
+	var legacy struct {
+		Items []remoteAgentMCPCall `json:"items"`
+		Next  string               `json:"next"`
+	}
+	if err := json.Unmarshal(page, &legacy); err != nil {
+		return nil, err
+	}
+	if len(legacy.Items) != 0 {
+		legacy.Items[len(legacy.Items)-1].Next = legacy.Next
+	}
+	return marshalFederationCodeMode(legacy.Items)
+}
+
 func remoteAgentMCPResult(operation string, body json.RawMessage) (json.RawMessage, error) {
 	switch operation {
 	case federationDSHCapability, federationACPCapability, "config":
@@ -557,19 +635,7 @@ func remoteAgentMCPResult(operation string, body json.RawMessage) (json.RawMessa
 		}
 		return marshalFederationCodeMode(remoteAgentTaskContext(task, 48<<10, 4<<10))
 	case "calls":
-		var calls []remoteAgentCall
-		if err := json.Unmarshal(body, &calls); err != nil {
-			return nil, err
-		}
-		type reference struct {
-			Server string             `json:"server"`
-			Task   remoteAgentMCPTask `json:"task"`
-		}
-		items := make([]reference, 0, len(calls))
-		for _, call := range calls {
-			items = append(items, reference{call.Server, remoteAgentTaskContext(call.Task, 1024, 512)})
-		}
-		return marshalFederationCodeMode(items)
+		return remoteAgentMCPCalls(body, federationAgentPayload{})
 	case "permissions":
 		var catalog chatmodel.PermissionCatalog
 		if err := json.Unmarshal(body, &catalog); err != nil {

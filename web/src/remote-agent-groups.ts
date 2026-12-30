@@ -88,7 +88,12 @@ export function groupRemoteCalls(calls: RemoteCall[]): RemoteCallGroup[] {
   return [...groups.values()];
 }
 
+export const remoteCallDisplayStatus = (call: RemoteCall) =>
+  call.execution_issue || call.task.status;
+
 export const remoteStatusOrder = [
+  "cleanup_unconfirmed",
+  "unreachable",
   "awaiting_approval",
   "running",
   "failed",
@@ -99,7 +104,7 @@ export const remoteStatusOrder = [
 export function remoteGroupStatuses(groups: RemoteCallGroup[]) {
   const counts = new Map<string, number>();
   for (const group of groups) {
-    const status = group.calls[0].task.status;
+    const status = remoteCallDisplayStatus(group.calls[0]);
     const known = remoteStatusOrder.includes(
       status as (typeof remoteStatusOrder)[number],
     )

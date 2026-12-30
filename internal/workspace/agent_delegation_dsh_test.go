@@ -83,15 +83,23 @@ func (r *delegationDSHWaitRunner) Run(ctx context.Context, request agent.AgentRe
 	return r.delegationWaitRunner.Run(ctx, request, emit)
 }
 
-func TestAgentDelegationDSHParentContinuesWithDistinctInputs(t *testing.T) {
-	t.Parallel()
+func newDSHDelegationWaitFixture(t *testing.T) (delegationWaitFixture, *delegationDSHWaitRunner) {
+	t.Helper()
 	f := newDelegationWaitFixture(t, chatmodel.BackendDSH, false)
 	r := &delegationDSHWaitRunner{delegationWaitRunner: f.runner, inputs: make(chan agent.AgentRequest, 3)}
 	f.a.runner = r
 	f.a.store.dshMu.Lock()
 	f.a.store.dshHost = r
 	f.a.store.dshMu.Unlock()
+	f.a.configMu.Lock()
 	f.a.settings.DSHMCPBridgeEnabled = true
+	f.a.configMu.Unlock()
+	return f, r
+}
+
+func TestAgentDelegationDSHParentContinuesWithDistinctInputs(t *testing.T) {
+	t.Parallel()
+	f, r := newDSHDelegationWaitFixture(t)
 	f.runner.children = 2
 	f.runner.childReleases = []chan struct{}{make(chan struct{}), make(chan struct{})}
 	var rounds int
@@ -172,6 +180,54 @@ func TestAgentDelegationDSHParentContinuesWithDistinctInputs(t *testing.T) {
 		if at < 0 || prompts[at].turn != root.ID || !continuationInputMatches([]chatmodel.Part{{Kind: "text", Text: next.Prompt}}, prompts[at]) {
 			t.Fatalf("native input is not bound to the original turn/digest: %+v", next)
 		}
+	}
+}
+
+func TestAgentDelegationDSHParentMessagesAndReviews(t *testing.T) {
+	t.Parallel()
+	f, r := newDSHDelegationWaitFixture(t)
+	f.runner.childApproval, f.runner.nativeReview, f.runner.parentReviewDecision = true, true, "allow"
+	f.runner.continuationGate = make(chan struct{})
+	if err := f.a.store.SaveDelegationPreferences(f.identity.User.ID, DelegationPreferences{ParentReview: true}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := f.start(t, ctx)
+	child := waitDelegationSignal(t, f.runner.childStarted)
+	first := waitDelegationSignal(t, r.inputs)
+	review := waitDelegationSignal(t, f.runner.continued)
+	if review.TurnID != first.TurnID || !strings.Contains(review.Prompt, `"review_approval_id":`) {
+		t.Fatalf("DSH did not receive a same-turn approval notification: %s", review.Prompt)
+	}
+	m := federationCodeModeFixture{
+		remoteFixture: remoteFixture{a: f.a, identity: f.identity, origin: f.chat.ID},
+		config:        first.MCP, turn: first.TurnID, direct: true,
+	}
+	childM := federationCodeModeFixture{remoteFixture: remoteFixture{a: f.a}, config: child.MCP, direct: true}
+	send := map[string]string{"server": localAgentServer, "task_id": f.runner.tasks[0].ID, "message": "Stay within the assigned scope"}
+	if result := m.execute(t, "send", send, func(chatmodel.ApprovalRequest) bool { return false }); !result.Result.IsError {
+		t.Fatal("DSH parent sent without user confirmation")
+	}
+	assertTaskMessageTexts(t, childM.execute(t, "inbox", map[string]string{}, nil).data(t))
+	m.execute(t, "send", send, allowFederationCodeMode).data(t)
+	assertTaskMessageTexts(t, childM.execute(t, "inbox", map[string]string{}, nil).data(t), send["message"])
+	childM.execute(t, "send", map[string]string{"message": "Scope confirmed"}, nil).data(t)
+	delete(send, "message")
+	assertTaskMessageTexts(t, m.execute(t, "inbox", send, nil).data(t), "Scope confirmed")
+
+	close(f.runner.childRelease)
+	close(f.runner.continuationGate)
+	finished := waitDelegationSignal(t, f.runner.continued)
+	if finished.TurnID != first.TurnID || !strings.Contains(finished.Prompt, "child completed") || strings.Contains(finished.Prompt, `"review_approval_id":`) {
+		t.Fatalf("DSH approval did not produce a separate same-turn terminal result: %s", finished.Prompt)
+	}
+	if err := waitDelegationSignal(t, done); err != nil {
+		t.Fatal(err)
+	}
+	var reviewer chatmodel.Backend
+	if err := f.a.store.db.QueryRow(`SELECT agent FROM turn_actions WHERE session_id=? AND source='agent' AND kind='approve'`, child.ChatID).Scan(&reviewer); err != nil || reviewer != chatmodel.BackendDSH {
+		t.Fatalf("DSH approval was not audited with the actual reviewer backend: %s (%v)", reviewer, err)
 	}
 }
 

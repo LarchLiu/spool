@@ -165,15 +165,28 @@ func (a *App) reviewableNativeRequest(chat string, request chatmodel.ApprovalReq
 		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 			return false
 		}
-		for _, part := range strings.Split(relative, string(filepath.Separator)) {
-			lower := strings.ToLower(part)
-			if lower == ".git" || lower == ".ssh" || lower == ".aws" || lower == ".claude" || lower == ".codex" || strings.HasPrefix(lower, ".env") || lower == "credentials.json" {
-				return false
-			}
+		// 同时检查请求路径和解析结果：敏感目录中的链接和指向敏感目录的链接都保留人工审批。
+		requested, err := filepath.Rel(directory, filepath.Clean(path))
+		if err != nil || reviewSensitivePath(requested) || reviewSensitivePath(relative) {
+			return false
 		}
 	}
 	choice, err := request.Decision(chatmodel.ApprovalResponse{Decision: "allow"})
 	return err == nil && choice.Kind == "approve"
+}
+
+func reviewSensitivePath(path string) bool {
+	for _, part := range strings.Split(path, string(filepath.Separator)) {
+		lower := strings.ToLower(part)
+		switch lower {
+		case ".git", ".ssh", ".aws", ".claude", ".codex", ".gemini", ".dsh", ".agents", "credentials.json":
+			return true
+		}
+		if strings.HasPrefix(lower, ".env") {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) prepareParentReview(ctx context.Context, chat, turn, actor string, request *chatmodel.ApprovalRequest) *delegationReviewBinding {

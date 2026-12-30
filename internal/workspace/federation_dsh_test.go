@@ -861,13 +861,23 @@ func TestFederationDSHChildMessagesProductionMatrix(t *testing.T) {
 			}
 			grant := delegationTestGrant(target, request.MCP)
 			capabilities, err := target.codeModeCapabilities(grant)
-			if err != nil || len(capabilities) != 3 {
-				t.Fatalf("child did not receive only message capabilities: %+v %v", capabilities, err)
+			wantCount := 3
+			if location == "local" {
+				wantCount++
+			}
+			if err != nil || len(capabilities) != wantCount {
+				t.Fatalf("DSH child has unexpected capabilities: %+v %v", capabilities, err)
 			}
 			for _, capability := range capabilities {
-				if capability.ID != "federation.send" && capability.ID != "federation.inbox" && capability.ID != "federation.peers" {
-					t.Fatalf("DSH child received an unrelated capability: %+v", capability)
+				switch capability.ID {
+				case "federation.send", "federation.inbox", "federation.peers":
+					continue
+				case "work.submit_report":
+					if location == "local" {
+						continue
+					}
 				}
+				t.Fatalf("DSH child received an unrelated capability: %+v", capability)
 			}
 			call := func(id string, arguments any) federationCodeModeResponse {
 				t.Helper()
@@ -884,6 +894,12 @@ func TestFederationDSHChildMessagesProductionMatrix(t *testing.T) {
 			}
 			if response := call("federation.delegate", args); !response.Result.IsError || runner.count() != 1 {
 				t.Fatal("DSH child transitively delegated")
+			}
+			report := call("work.submit_report", map[string]string{"status": "progress", "completed": "Inspected scope"})
+			if location == "local" {
+				report.data(t)
+			} else if !report.Result.IsError {
+				t.Fatal("Remote Worker unexpectedly submitted a report")
 			}
 			call("federation.peers", map[string]any{}).data(t)
 			call("federation.send", map[string]string{"message": "Scoped DSH progress"}).data(t)

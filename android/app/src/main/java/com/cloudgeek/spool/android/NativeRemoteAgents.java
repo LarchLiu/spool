@@ -746,7 +746,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
 
     private void pollTask(LiveCall entry) {
         JSONObject call = entry.value;
-        if (!actionable(entry) || !running(task(call)) || entry.changing || !pollingTasks.add(entry)) return;
+        if (!actionable(entry) || !call.optString("execution_issue").isEmpty() || !running(task(call)) || entry.changing || !pollingTasks.add(entry)) return;
         int revision = ++entry.taskRequest;
         request("task", taskFields(call), result -> {
             pollingTasks.remove(entry);
@@ -851,7 +851,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         CallGroup group = group(entry);
         String roundsKey = group.subtitle() + "|" + callKey(call);
         roundsKey += "|" + group.metadataComplete() + "|" + group.historyTruncated();
-        for (LiveCall round : group.rounds) roundsKey += "|" + callKey(round.value) + "|" + round.value.optInt("round_number") + "|" + status(task(round.value));
+        for (LiveCall round : group.rounds) roundsKey += "|" + callKey(round.value) + "|" + round.value.optInt("round_number") + "|" + callStatus(round.value);
         if (!roundsKey.equals(displayedRounds)) {
             displayedRounds = roundsKey; taskRounds.removeAllViews();
             TextView subtitle = NativeDomainPresentation.find(ui).secondary(group.subtitle());
@@ -864,7 +864,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 for (int i = group.rounds.size() - 1; i >= 0; --i) {
                     LiveCall round = group.rounds.get(i);
                     String roundLabel = NativeLocalPresentation.compose(ui, message(hasRoundMetadata(round.value) ? "Round {number}" : "Visible round {number}", "number",
-                            hasRoundMetadata(round.value) ? round.value.optInt("round_number") : group.rounds.size() - i), " · ", status(task(round.value)));
+                            hasRoundMetadata(round.value) ? round.value.optInt("round_number") : group.rounds.size() - i), " · ", callStatus(round.value));
                     android.widget.Button button = NativeDomainPresentation.find(ui).button(roundLabel, false, () -> showTask(round));
                     button.setSelected(round == entry); taskRounds.addView(button);
                 }
@@ -873,19 +873,23 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         boolean historyOnly = call.optBoolean("history_only");
         JSONObject resultState = copy(task);
         resultState.remove("pending_approval"); resultState.remove("updated_at");
-        String resultKey = json("message", call.optString("message"), "task", resultState).toString();
+        String issue = call.optString("execution_issue");
+        JSONObject report = workReport(call);
+        String resultKey = json("message", call.optString("message"), "task", resultState, "execution_issue", issue, "report", report, "context_incomplete", call.optBoolean("context_incomplete")).toString();
         if (!resultKey.equals(displayedResult)) {
             displayedResult = resultKey;
             taskResult.removeAllViews();
-            text(taskResult, task.optString("agent") + " · " + task.optString("model") + " · " + task.optString("reasoning_effort") + " · " + status(task));
+            text(taskResult, task.optString("agent") + " · " + task.optString("model") + " · " + task.optString("reasoning_effort") + " · " + callStatus(call));
             text(taskResult, call.optString("message"));
             if (historyOnly) text(taskResult, ui.t("Historical remote call. Open the original server to refresh or continue."));
             String result = task.optString(task.optString("status").equals("completed") ? "text" : "progress");
             if (!result.isEmpty()) taskResult.addView(NativeMarkdown.view(documentPresentation.ui, result, false, host::open));
             text(taskResult, task.optString("error"));
             if (task.optBoolean("truncated")) text(taskResult, truncatedLabel(call));
+            if (call.optBoolean("context_incomplete")) text(taskResult, ui.t("Work context incomplete. Independent verification is unavailable."));
+            if (report != null) renderWorkReport(taskResult, report);
         }
-        JSONObject approval = historyOnly ? null : task.optJSONObject("pending_approval");
+        JSONObject approval = historyOnly || !issue.isEmpty() ? null : task.optJSONObject("pending_approval");
         String approvalKey = approval == null ? "" : approval.toString();
         if (!approvalKey.equals(displayedApproval)) {
             displayedApproval = approvalKey;
@@ -893,6 +897,16 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             if (approval != null) approval(taskApproval, entry, approval);
         }
         taskActions.removeAllViews();
+        if (!historyOnly && !issue.isEmpty()) taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Check execution status"), false, () -> {
+            if (!actionable(entry) || entry.changing) return;
+            entry.changing = true;
+            int revision = ++entry.taskRequest;
+            request("task", taskFields(entry.value), value -> {
+                entry.changing = false;
+                updateTask(entry, value, revision);
+                refreshCalls();
+            }, error -> { entry.changing = false; if (actionable(entry)) host.error(error); });
+        }));
         if (!historyOnly && running(task)) taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Stop response"), false, () -> {
             if (!actionable(entry) || entry.changing || !running(task(entry.value))) return;
             entry.changing = true;
@@ -904,7 +918,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         }));
         if (!historyOnly) {
             String child = task.optString("conversation_id");
-            if (!isLocal(call) && !running(task)) {
+            if (!isLocal(call) && !running(task) && issue.isEmpty()) {
                 taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Continue conversation"), false, () -> resume(entry)));
             } else if (isLocal(call) && !child.isEmpty()) {
                 taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Open child chat"), false, () -> {
@@ -926,6 +940,34 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 targetServer = targetProject = null; conversation = ""; closeDialog(); draft(next); changed();
             }));
         }
+    }
+
+    private void renderWorkReport(LinearLayout parent, JSONObject report) {
+        NativeUi ui = dialog.ui;
+        String status = switch (report.optString("status")) {
+            case "progress" -> ui.t("Work in progress");
+            case "waiting" -> ui.t("Waiting for input");
+            case "blocked" -> ui.t("Blocked");
+            case "failed" -> ui.t("Failed");
+            case "ready" -> ui.t("Ready for review");
+            case "no_work" -> ui.t("No work needed");
+            default -> ui.t("Unknown: {value}").replace("{value}", report.optString("status"));
+        };
+        String title = report.optString("source").equals("parent_summary")
+                ? ui.t("Main Agent summary (not verified)") : ui.t("Worker report (not verified)");
+        text(parent, title + " · " + status);
+        if (report.optString("status").equals("waiting")) text(parent, ui.t("A waiting report does not pause execution."));
+        reportField(parent, report, "completed", "Completed work");
+        reportField(parent, report, "remaining", "Remaining work");
+        reportField(parent, report, "reason", "Report reason");
+        reportField(parent, report, "candidate", "Candidate reference");
+        reportField(parent, report, "checks", "Reported checks");
+        reportField(parent, report, "evidence", "Reported evidence");
+    }
+
+    private void reportField(LinearLayout parent, JSONObject report, String field, String label) {
+        String value = report.optString(field);
+        if (!value.isEmpty()) text(parent, dialog.ui.t(label) + ": " + value);
     }
 
     private void approval(LinearLayout parent, LiveCall entry, JSONObject approval) {
@@ -1081,7 +1123,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             return ui.t("Agent calls");
         }
         String subtitle() {
-            return NativeLocalPresentation.compose(ui, label(latest().value), " · ", status(task(latest().value)), " · ",
+            return NativeLocalPresentation.compose(ui, label(latest().value), " · ", callStatus(latest().value), " · ",
                     message(metadataComplete() ? "{count} rounds" : "{count} visible rounds", "count", totalRounds()));
         }
     }
@@ -1106,14 +1148,15 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         List<CallGroup> groups = groups();
         List<String> label = new ArrayList<>(List.of(ui.t("Agent calls"), " · ", message("{count} conversations", "count", groups.size()),
                 " · ", message("{count} executions", "count", calls.size())));
-        for (String state : new String[] {"awaiting_approval", "running", "failed", "stopped", "interrupted", "completed"}) {
+        List<String> states = List.of("cleanup_unconfirmed", "unreachable", "awaiting_approval", "running", "failed", "stopped", "interrupted", "completed");
+        for (String state : states) {
             int count = 0;
             for (CallGroup group : groups) {
-                String latest = task(group.latest().value).optString("status");
-                if (!List.of("awaiting_approval", "running", "failed", "stopped", "interrupted", "completed").contains(latest)) latest = "interrupted";
+                String latest = executionStatus(group.latest().value);
+                if (!states.contains(latest)) latest = "interrupted";
                 if (state.equals(latest)) ++count;
             }
-            if (count > 0) { label.add(" · "); label.add(status(json("status", state))); label.add(" " + count); }
+            if (count > 0) { label.add(" · "); label.add(status(state)); label.add(" " + count); }
         }
         return NativeLocalPresentation.compose(ui, label.toArray(new String[0]));
     }
@@ -1149,15 +1192,21 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private String truncatedLabel(JSONObject call) {
         return isLocal(call) ? ui.t("Output truncated. Read conversation history for details.") : ui.t("Output truncated. Read remote history for details.");
     }
-    private String status(JSONObject task) {
-        switch (task.optString("status")) {
+    private static String executionStatus(JSONObject call) {
+        return call.optString("execution_issue", task(call).optString("status"));
+    }
+    private String callStatus(JSONObject call) { return status(executionStatus(call)); }
+    private String status(String state) {
+        switch (state) {
+            case "cleanup_unconfirmed": return ui.t("Stop unconfirmed");
+            case "unreachable": return ui.t("Execution status unverified");
             case "running": return ui.t("Running");
             case "completed": return ui.t("Completed");
             case "awaiting_approval": return ui.t("Approval required");
             case "stopped": return ui.t("Stopped");
             case "failed": return ui.t("Failed");
             case "interrupted": return ui.t("Interrupted");
-            default: return task.optString("status");
+            default: return state;
         }
     }
     private void text(LinearLayout parent, String value) {
@@ -1192,31 +1241,39 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         host.request(fields, result -> { if (source == epoch) done.accept(result); }, error -> { if (source == epoch) failed.accept(error); });
     }
     private static boolean running(JSONObject task) { return task.optString("status").equals("running") || task.optString("status").equals("awaiting_approval"); }
+    // 仅按任务查询的状态响应不得改变执行在映射中的身份。
     private static boolean sameTurn(JSONObject before, JSONObject after) {
-        String priorTurn = before.optString("turn_id"), nextTurn = after.optString("turn_id");
         return before.optString("conversation_id").equals(after.optString("conversation_id"))
-                && !(before.optString("status").equals("failed") && priorTurn.isEmpty() && !nextTurn.isEmpty())
-                && (priorTurn.isEmpty() || nextTurn.isEmpty() || priorTurn.equals(nextTurn));
+                && before.optString("turn_id").equals(after.optString("turn_id"));
     }
     private String callsState() {
         JSONArray state = new JSONArray();
         for (LiveCall entry : calls.values()) state.put(new JSONArray()
                 .put(callKey(entry.value)).put(conversationKey(entry.value)).put(entry.value.optString("title")).put(entry.value.optString("message"))
-                .put(label(entry.value)).put(status(task(entry.value))).put(task(entry.value).optLong("updated_at"))
+                .put(label(entry.value)).put(callStatus(entry.value)).put(task(entry.value).optLong("updated_at"))
                 .put(entry.value.optBoolean("history_only")));
         return state.toString();
     }
     private static String displayState(JSONObject call) {
         JSONObject state = copy(task(call));
         state.remove("updated_at");
-        return json("message", call.optString("message"), "task", state).toString();
+        return json("message", call.optString("message"), "task", state, "execution_issue", call.optString("execution_issue"), "report", workReport(call), "context_incomplete", call.optBoolean("context_incomplete")).toString();
+    }
+    private static JSONObject workReport(JSONObject call) {
+        JSONObject report = call.optJSONObject("latest_work_report"), task = task(call);
+        String turn = task.optString("turn_id");
+        return !call.optBoolean("history_only") && report != null && !turn.isEmpty()
+                && (report.optString("server").isEmpty() || report.optString("server").equals(call.optString("server")))
+                && List.of("worker_report", "parent_summary").contains(report.optString("source")) && report.optString("task_id").equals(task.optString("task_id"))
+                && report.optString("turn_id").equals(turn) ? report : null;
     }
     private static JSONObject copy(JSONObject source) {
         try { return new JSONObject(source.toString()); }
         catch (org.json.JSONException error) { throw new IllegalArgumentException(error); }
     }
     private static boolean isLocal(JSONObject call) { return LOCAL_DESTINATION.equals(call.optString("server")); }
-    private static String callKey(JSONObject call) { return call.optString("server") + "\n" + task(call).optString("task_id"); }
+    // 账本快照与当前回执可以属于同一任务，但不是同一次执行。
+    private static String callKey(JSONObject call) { return call.optString("server") + "\n" + task(call).optString("task_id") + "\n" + task(call).optString("turn_id"); }
     private static JSONObject task(JSONObject call) { JSONObject value = call.optJSONObject("task"); return value == null ? new JSONObject() : value; }
     private static JSONObject taskFields(JSONObject call) { return json("server", call.optString("server"), "task_id", task(call).optString("task_id")); }
     private static NativeSlashCommand option(String name, String title, String detail, String icon, boolean enabled, boolean next) {

@@ -20,6 +20,7 @@ func (a *App) allowsAgentCodeMode(chat chatmodel.Session) bool {
 	if chat.Backend != chatmodel.BackendDSH {
 		return allowsAgentCodeMode(chat)
 	}
+	// DSH 的业务工具只注入 Spool 管理的普通主会话，不为发现或导入前的原生会话扩权。
 	if !a.dshMCPBridgeEnabled() || chat.OriginKind != "user" || chat.AutomationChat || chat.ProjectPlugin != "" || chat.LocalSession {
 		return false
 	}
