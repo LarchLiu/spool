@@ -446,6 +446,157 @@ func TestDSHMCPBridgeFakeHostPatchArgsHandshakeAndCleanup(t *testing.T) {
 	}
 }
 
+func TestDSHMCPBridgeRecoversFirstMessageBeforeNativeSubmission(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fake binary helper")
+	}
+	for _, tc := range []struct {
+		name         string
+		failures     int
+		code         string
+		unmountError string
+		wantHosts    int
+		wantPrompt   int
+		changeBinary bool
+	}{
+		{"one disposed host", 1, "bridge_disposed", "", 2, 1, false},
+		{"old route already gone", 1, "bridge_disposed", "http_404", 2, 1, false},
+		{"second host also disposed", 2, "bridge_disposed", "", 2, 0, false},
+		{"unverified sync", 1, "cleanup_unverified", "", 1, 0, false},
+		{"unverified unmount", 1, "bridge_disposed", "cleanup_unverified", 1, 0, false},
+		{"ordinary mount failure", 1, "mount_failed", "", 1, 0, false},
+		{"disposed after submission", 0, "", "bridge_disposed", 1, 1, false},
+		{"binary changed during recovery", 1, "bridge_disposed", "", 2, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDSHFixture(t)
+			r := NewDSHRunner()
+			defer func() {
+				if err := r.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			home := t.TempDir()
+			changedBinary := ""
+			if tc.changeBinary {
+				changedBinary = writeDSHFakeBridgeBinary(t, f.server.URL, filepath.Join(t.TempDir(), "args"))
+			}
+			var mu sync.Mutex
+			var hosts, syncs int
+			secrets := map[string]bool{}
+			f.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.URL.Path != dshBridgeRoutePath {
+					f.serve(w, req)
+					return
+				}
+				var payload struct {
+					Action    string              `json:"action"`
+					SessionID string              `json:"sessionId"`
+					Servers   []dshBridgeWireSpec `json:"servers"`
+				}
+				if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				out := map[string]any{"ok": true, "sessionId": payload.SessionID}
+				switch payload.Action {
+				case "handshake":
+					secret := req.Header.Get(dshBridgeSecretHeader)
+					if secret == "" || secrets[secret] {
+						t.Error("恢复必须启动具有独立桥接凭据的新 Host")
+					}
+					secrets[secret] = true
+					hosts++
+					out = map[string]any{"ok": true, "bridgeName": dshBridgeName, "bridgeVersion": dshBridgeVersion,
+						"protocolVersion": dshBridgeProtocolVersion, "dshRuntimeVersion": dshBridgeExpectedRuntime, "supportedTransports": []string{"streamable-http", "stdio"}}
+				case "sync":
+					syncs++
+					if len(payload.Servers) != 1 || payload.Servers[0].ServerName != "spool_code_mode" {
+						t.Error("恢复发送前仍须挂载原有 MCP")
+					}
+					if syncs <= tc.failures {
+						if tc.changeBinary {
+							r.ConfigureDSH(changedBinary, home)
+						}
+						w.WriteHeader(http.StatusServiceUnavailable)
+						out = map[string]any{"ok": false, "code": tc.code}
+					}
+				case "unmount":
+					if tc.unmountError != "" && hosts == 1 {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						out = map[string]any{"ok": false, "code": tc.unmountError}
+					} else {
+						out["closeConfirmed"] = true
+					}
+				default:
+					t.Errorf("未知桥接操作：%s", payload.Action)
+				}
+				_ = json.NewEncoder(w).Encode(out)
+			})
+			r.ConfigureDSH(writeDSHFakeBridgeBinary(t, f.server.URL, filepath.Join(t.TempDir(), "args")), home)
+			r.ConfigureDSHMCPBridge(true)
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+			defer cancel()
+			result, err := r.Run(ctx, AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, WorkingDirectory: f.cwd, Prompt: "First message",
+				MCP: &MCPServer{URL: "http://127.0.0.1:43210/mcp", Token: "fixture"}}, nil)
+			if tc.wantPrompt == 0 {
+				if err == nil || !result.DSHInputNotSubmitted {
+					t.Fatalf("未发送的失败回合不应成功：result=%+v err=%v", result, err)
+				}
+			} else if (err != nil) != (tc.unmountError == "bridge_disposed") || result.Text != "hello back" || result.DSHInputNotSubmitted {
+				t.Fatalf("首条消息结果不符：result=%+v err=%v", result, err)
+			}
+			mu.Lock()
+			gotHosts, gotSyncs := hosts, syncs
+			mu.Unlock()
+			f.mu.Lock()
+			requests := append([]string(nil), f.requests...)
+			f.mu.Unlock()
+			creates, prompts := 0, 0
+			for _, method := range requests {
+				switch method {
+				case "session/create":
+					creates++
+				case "session/prompt":
+					prompts++
+				}
+			}
+			wantSyncs := tc.wantHosts
+			if tc.changeBinary {
+				wantSyncs = 1 // 新来源不能激活会话、挂载工具或提交输入。
+			}
+			if gotHosts != tc.wantHosts || gotSyncs != wantSyncs || creates != 1 || prompts != tc.wantPrompt {
+				t.Fatalf("host=%d sync=%d create=%d prompt=%d", gotHosts, gotSyncs, creates, prompts)
+			}
+		})
+	}
+}
+
+func TestDSHMCPBridgeRecoveryWaitRespectsOtherTurnsAndCancellation(t *testing.T) {
+	t.Parallel()
+	f := newDSHFixture(t)
+	r := f.runner(t)
+	h, release, err := r.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	// 另一个回合还在使用旧 Host。新请求不能复用或强制关闭它。
+	r.mu.Lock()
+	h.bridgeDisposed = true
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	result, err := r.Run(ctx, AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, WorkingDirectory: f.cwd, Prompt: "first"}, nil)
+	if !errors.Is(err, context.DeadlineExceeded) || !result.DSHInputNotSubmitted || h.client.ctx.Err() != nil {
+		t.Fatalf("等待期间取消不应提交输入或打断其他回合：result=%+v err=%v host=%v", result, err, h.client.ctx.Err())
+	}
+}
+
 func TestDSHMCPBridgeSecurityAndLifecycleRegressions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fake binary helper")
@@ -913,8 +1064,9 @@ const ctx = {
   effect(fn) { effectCleanup = fn() },
   webServer: {
     register(cfg) {
+      assert.equal(routeHandler, undefined, '旧路由必须先卸载')
       routeHandler = cfg.handler
-      return () => {}
+      return () => { routeHandler = undefined }
     },
   },
 }
@@ -1056,10 +1208,15 @@ const inflightSync = call({
 })
 await new Promise((r) => setTimeout(r, 15))
 const shutdownPromise = effectCleanup()
+assert.equal(routeHandler, undefined, '清理在途挂载前必须停止接收请求')
 const [sdRes] = await Promise.all([inflightSync, shutdownPromise])
 assert.equal(sdRes.status, 503)
 assert.equal(sdRes.body.code, 'bridge_disposed')
 assert.deepEqual(globalThis.__mcpBehavior.disposedServers.sort(), ['p1', 'sd1'], 'both prior p1 and in-flight sd1 must be disposed on shutdown')
+
+await bridgeMod.apply(ctx)
+assert.equal((await call({ action: 'sync', sessionId: 's-shutdown', servers: [] })).status, 200)
+await effectCleanup()
 
 console.log('ALL_JS_BRIDGE_ASSERTIONS_PASSED')
 `, filepath.Join(assets.dir, "index.mjs"), anchorPkg)

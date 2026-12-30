@@ -29,6 +29,7 @@ type dshHost struct {
 	client        *dshClient
 	clientID      string
 	home          string // 同一 Host 的启动环境与 OS home 解析出的 DSH 存储根，仅供服务端使用。
+	binary        string // 原始 DSH 可执行文件；进程所有权包装器可能改写 cmd.Path。
 	bridgeMu      sync.RWMutex
 	bridgeEnabled bool
 	bridgeDir     string
@@ -41,6 +42,9 @@ type dshHost struct {
 	closeErr      error
 	eventsDone    chan struct{}
 	outputDone    chan struct{}
+
+	// 由 DSHRunner.mu 保护；已失效的桥接只接受清理操作。
+	bridgeDisposed bool
 }
 
 func stripEnvVar(env []string, name string) []string {
@@ -157,6 +161,7 @@ func startDSHHost(ctx context.Context, binary, home string, enableMCPBridge bool
 	}
 	h := &dshHost{
 		cmd:           cmd,
+		binary:        binary,
 		control:       control,
 		done:          make(chan struct{}),
 		outputDone:    make(chan struct{}),

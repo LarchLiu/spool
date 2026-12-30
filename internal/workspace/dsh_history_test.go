@@ -2,7 +2,13 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"spool/internal/agent"
@@ -150,6 +156,155 @@ func TestDSHHistoryReplacementRebasesLiveSnapshot(t *testing.T) {
 	})
 	if err != nil || replacements != 2 {
 		t.Fatalf("replacement execution: %d %v", replacements, err)
+	}
+}
+
+type dshBridgeShutdownRunner struct{ workspaceDSHRunner }
+
+func (r *dshBridgeShutdownRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	if request.NativeSessionID != "" {
+		// 测试 runner 不模拟工具桥接，只验证后续正常输入和原生历史。
+		request.MCP = nil
+		return r.workspaceDSHRunner.Run(ctx, request, emit)
+	}
+	state, err := r.DSHPrepare(ctx, request)
+	if err != nil {
+		return agent.AgentResult{}, err
+	}
+	if err := emit(agent.AgentEvent{Type: "session", SessionID: state.NativeSessionID, WorkingDirectory: request.WorkingDirectory, AgentState: state}); err != nil {
+		return agent.AgentResult{}, err
+	}
+	return agent.AgentResult{SessionID: state.NativeSessionID, AgentState: state, DSHInputNotSubmitted: true},
+		&agent.DSHMCPBridgeError{Code: "bridge_disposed", Message: "DSH MCP bridge is shutting down"}
+}
+
+func dshFirstMessageHTTP(t *testing.T, app *App) func(string, string, string, int) chatmodel.Session {
+	t.Helper()
+	cookie, csrf := loginRequest(t, app, "dsh-owner")
+	return func(method, path, body string, status int) chatmodel.Session {
+		t.Helper()
+		r := localRequest(method, path, strings.NewReader(body))
+		r.AddCookie(cookie)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-CSRF-Token", csrf)
+		r.Header.Set("X-Spool-Client-Capabilities", "agent-profiles-v1, dsh-native-v1")
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s %s: status=%d body=%s", method, path, w.Code, w.Body)
+		}
+		var chat chatmodel.Session
+		if err := json.NewDecoder(w.Body).Decode(&chat); err != nil {
+			t.Fatal(err)
+		}
+		return chat
+	}
+}
+
+func sendDSHFirstMessage(t *testing.T, app *App, projectID string, request func(string, string, string, int) chatmodel.Session) chatmodel.Session {
+	t.Helper()
+	chat := request(http.MethodPost, "/api/chats", `{"project_id":"`+projectID+`","backend":"deepseek-harness"}`, http.StatusCreated)
+	path := "/api/chats/" + chat.ID
+	request(http.MethodPost, path+"/messages", `{"message":"first prompt","backend":"deepseek-harness"}`, http.StatusAccepted)
+	app.turns.Wait()
+	chat = request(http.MethodGet, path, "", http.StatusOK)
+	if chat.NativeHistory == nil || chat.NativeHistory.Status != "available" {
+		t.Fatalf("未能读取首发后的原生历史：%+v", chat.NativeHistory)
+	}
+	return chat
+}
+
+func TestDSHInstalledFirstMessageHTTP(t *testing.T) {
+	binary := os.Getenv("SPOOL_DSH_TEST_BIN")
+	if binary == "" {
+		t.Skip("设置 SPOOL_DSH_TEST_BIN 以验证真实 DSH 首发")
+	}
+	intelligentUIAgentPrivateEnvironment(t)
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var payload struct{ Messages, Tools json.RawMessage }
+		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			return
+		}
+		// DSH 首发还会独立请求会话标题，只有对话请求携带工具。
+		if len(payload.Tools) == 0 {
+			intelligentUIWriteMessages(w, "deepseek-flash", "title", "", nil, "Test title")
+			return
+		}
+		if !strings.Contains(string(payload.Tools), "spool_code_mode") || !strings.Contains(string(payload.Messages), "first prompt") {
+			t.Error("模型没有收到首条输入或已授权的 Code Mode 工具")
+		}
+		calls.Add(1)
+		intelligentUIWriteMessages(w, "deepseek-flash", "msg-1", "", nil, "first reply")
+	}))
+	t.Cleanup(provider.Close)
+	t.Setenv("DEEPSEEK_BASE_URL", provider.URL)
+	t.Setenv("DEEPSEEK_API_KEY", "fixture-only")
+	store := testStore(t)
+	seed := dshWorkspaceChat(t, store)
+	settings := DefaultSettings()
+	settings.DSHMCPBridgeEnabled = true
+	if err := store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	runner := agent.NewRunner(nil, nil)
+	runner.ConfigureDSH(binary, "")
+	runner.ConfigureDSHMCPBridge(true)
+	app := NewApp(store, runner, "", "")
+	t.Cleanup(func() { app.Close() })
+	chat := sendDSHFirstMessage(t, app, seed.ProjectID, dshFirstMessageHTTP(t, app))
+	parts := chat.Transcript.Parts
+	if calls.Load() != 1 || chat.Status != chatmodel.StatusCompleted || len(chat.Turns) != 1 || len(parts) != 2 ||
+		parts[0].Role != "user" || parts[0].Text != "first prompt" || parts[1].Role != "assistant" || parts[1].Text != "first reply" {
+		t.Fatalf("首发应只提交一次并返回原生回复：calls=%d status=%s turns=%+v parts=%+v", calls.Load(), chat.Status, chat.Turns, parts)
+	}
+}
+
+func TestDSHFirstMessageRemainsVisibleWhenBridgeShutsDown(t *testing.T) {
+	store := testStore(t)
+	seed := dshWorkspaceChat(t, store)
+	app := NewApp(store, &dshBridgeShutdownRunner{}, "", "")
+	t.Cleanup(func() { app.Close() })
+	request := dshFirstMessageHTTP(t, app)
+	chat := sendDSHFirstMessage(t, app, seed.ProjectID, request)
+	path := "/api/chats/" + chat.ID
+	if chat.Status != chatmodel.StatusFailed || len(chat.Turns) != 1 || !strings.Contains(chat.Turns[0].Error, "bridge_disposed") ||
+		chat.Turns[0].PartStart != 0 || chat.Turns[0].InputEnd != 1 || chat.Turns[0].PartEnd != 1 ||
+		len(chat.Transcript.Parts) != 1 || chat.Transcript.Parts[0].Role != "user" || chat.Transcript.Parts[0].Text != "first prompt" {
+		t.Fatalf("首条发送失败应保留用户气泡和原因：status=%s turns=%+v parts=%+v", chat.Status, chat.Turns, chat.Transcript.Parts)
+	}
+	stored, _ := store.Get(chat.ID)
+	if len(stored.Transcript.Parts) != 0 {
+		t.Fatalf("原生历史不应记录未提交的消息：%+v", stored.Transcript.Parts)
+	}
+	request(http.MethodPost, path+"/messages", `{"message":"second prompt","backend":"deepseek-harness"}`, http.StatusAccepted)
+	app.turns.Wait()
+	chat = request(http.MethodGet, path, "", http.StatusOK)
+	if chat.Status != chatmodel.StatusCompleted || len(chat.Turns) != 1 || len(chat.Transcript.Parts) != 2 ||
+		chat.Transcript.Parts[0].Text != "second prompt" || chat.Transcript.Parts[1].Text != "native reply" {
+		t.Fatalf("第二条消息应正常完成，不应重发第一条：status=%s turns=%d parts=%+v", chat.Status, len(chat.Turns), chat.Transcript.Parts)
+	}
+}
+
+func TestDSHUnsubmittedOverlayKeepsAttemptSource(t *testing.T) {
+	store := testStore(t)
+	t.Setenv("DSH_HOME", t.TempDir())
+	chat := chatmodel.Session{ID: "chat", NativeSessionID: "native", Backend: chatmodel.BackendDSH, UpdatedAt: 2}
+	environment := store.dshSourceEnvironment()
+	originalSource := store.dshHistorySourceID(chat.ID, chat.NativeSessionID)
+	t.Setenv("DSH_HOME", t.TempDir())
+	changedSource := store.dshHistorySourceID(chat.ID, chat.NativeSessionID)
+	source := store.dshUnsubmittedSource(chat, agent.AgentResult{SessionID: chat.NativeSessionID}, environment)
+	finished := completedTurn{dshUnsubmittedSource: &source, turn: chatmodel.Turn{ID: "failed", Status: chatmodel.StatusFailed,
+		FinishedAt: 1, InputEnd: 1, Parts: []chatmodel.Part{{Role: "user", Kind: "text", Text: "first prompt"}}}}
+	chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: changedSource, Status: "available"}
+	if got, used := mergeCompletedTurn(chat, finished); used || len(got.Transcript.Parts) != 0 {
+		t.Fatalf("失败输入不能叠加到变更后的来源：used=%v parts=%+v", used, got.Transcript.Parts)
+	}
+	chat.NativeHistory.SourceID = originalSource
+	if got, used := mergeCompletedTurn(chat, finished); !used || len(got.Transcript.Parts) != 1 || got.Transcript.Parts[0].Text != "first prompt" {
+		t.Fatalf("同一来源应保留失败输入：used=%v parts=%+v", used, got.Transcript.Parts)
 	}
 }
 

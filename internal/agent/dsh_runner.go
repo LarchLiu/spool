@@ -121,6 +121,39 @@ func (r *DSHRunner) SetIdleTimeout(idle time.Duration) {
 	r.idle = idle
 	r.mu.Unlock()
 }
+
+var errDSHBridgeDraining = errors.New("DSH MCP bridge is waiting for active sessions to finish")
+
+// 仅由原生输入前的 MCP 同步产生，不依据回调或提交错误的文本重试。
+type dshDisposedBridgeError struct {
+	error
+	home   string
+	binary string
+}
+
+func (e *dshDisposedBridgeError) Unwrap() error { return e.error }
+
+// 其他回合仍在使用失效的 Host 时等待释放，不中断它们，也不占用准入锁。
+func (r *DSHRunner) acquireTurnHost(ctx context.Context) (*dshHost, func(), error) {
+	h, release, err := r.acquire(ctx)
+	if !errors.Is(err, errDSHBridgeDraining) {
+		return h, release, err
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for errors.Is(err, errDSHBridgeDraining) {
+		select {
+		case <-waitCtx.Done():
+			return nil, nil, waitCtx.Err()
+		case <-ticker.C:
+			h, release, err = r.acquire(waitCtx)
+		}
+	}
+	return h, release, err
+}
+
 func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 	// 总期限也覆盖共享 Host 的准入等待，不能在其他准备操作后才开始计时。
 	if !r.gate.TryLock() {
@@ -158,6 +191,11 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 	binary, home, mcpBridge := r.binary, r.home, r.mcpBridgeEnabled
 	h := r.host
 	refs := r.refs
+	if h != nil && h.bridgeDisposed && refs != 0 {
+		r.mu.Unlock()
+		return nil, nil, errDSHBridgeDraining
+	}
+	disposedBridge := h != nil && h.bridgeDisposed
 	if r.timer != nil {
 		r.timer.Stop()
 		r.timer = nil
@@ -167,7 +205,7 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if h != nil && (resolved != r.hostBinary || home != r.hostHome || mcpBridge != r.hostMCPBridge) {
+	if h != nil && (disposedBridge || resolved != r.hostBinary || home != r.hostHome || mcpBridge != r.hostMCPBridge) {
 		if refs != 0 {
 			return nil, nil, errors.New("DSH configuration changed while the host is in use")
 		}
@@ -237,6 +275,10 @@ func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
 		go func() { defer close(eventsDone); r.events(h, events, h.clientID) }()
 	}
 	r.mu.Lock()
+	if h.bridgeDisposed {
+		r.mu.Unlock()
+		return nil, nil, errDSHBridgeDraining
+	}
 	r.host = h
 	if r.connection != h.client.ctx {
 		r.commandCatalog = nil
@@ -1045,11 +1087,14 @@ func startDSHFollowReader(stream *dshStream, observers ...func(dshFollowIncoming
 }
 
 func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEvent) error) (result AgentResult, runErr error) {
+	ephemeral := dshNeedsMemory(q)
+	if !ephemeral {
+		result.DSHInputNotSubmitted = true
+	}
 	wikiPrompt, err := builtinskills.Expand(q.Prompt)
 	if err != nil {
 		return result, err
 	}
-	isWiki := wikiPrompt != q.Prompt
 	if dshNeedsPolicy(q) && dshPolicyLease(q) == "" {
 		q.InputID = chatmodel.NewID()
 	}
@@ -1058,7 +1103,7 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		return result, err
 	}
 	defer release()
-	if dshNeedsMemory(q) {
+	if ephemeral {
 		result, runErr = r.runDSHEphemeral(ctx, q, emit)
 		if errors.Is(runErr, errDSHEphemeralCleanupUnverified) {
 			r.markPolicyCleanup(chat, runErr)
@@ -1069,11 +1114,39 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 	if err != nil {
 		return result, err
 	}
-	h, unref, err := r.acquire(ctx)
+	result, runErr = r.runNativeAttempt(ctx, q, chat, wikiPrompt, uploads, emit, nil)
+	var disposed *dshDisposedBridgeError
+	if !errors.As(runErr, &disposed) || !result.DSHInputNotSubmitted || result.SessionID == "" || dshNeedsPolicy(q) || ctx.Err() != nil {
+		return result, runErr
+	}
+	// 第一次准备的流、工具和 Host 引用已释放。沿用原会话与输入，只重新准备一次。
+	q.NativeSessionID = result.SessionID
+	return r.runNativeAttempt(ctx, q, chat, wikiPrompt, uploads, emit, disposed)
+}
+
+func (r *DSHRunner) runNativeAttempt(ctx context.Context, q AgentRequest, chat *dshChat, wikiPrompt string, uploads []dshUpload, emit func(AgentEvent) error, recovery *dshDisposedBridgeError) (result AgentResult, runErr error) {
+	attempted := false
+	defer func() { result.DSHInputNotSubmitted = runErr != nil && !attempted }()
+	isWiki := wikiPrompt != q.Prompt
+	if recovery != nil {
+		result.SessionID = q.NativeSessionID
+	}
+	h, unref, err := r.acquireTurnHost(ctx)
 	if err != nil {
 		return result, err
 	}
 	defer unref()
+	if recovery != nil {
+		r.mu.Lock()
+		cleanupErr := chat.cleanupErr
+		r.mu.Unlock()
+		if cleanupErr != nil {
+			return result, cleanupErr
+		}
+		if !h.bridgeEnabled || h.home != recovery.home || h.binary != recovery.binary {
+			return result, errors.New("DSH MCP bridge or native source changed during recovery")
+		}
+	}
 	c := h.client
 	if dshNeedsPolicy(q) {
 		defer func() {
@@ -1233,7 +1306,6 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		subagents.close()
 		return result, err
 	}
-	attempted := false
 	completed := false
 	mountedInRun := false
 	defer func() {
@@ -1386,7 +1458,14 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		}
 		if _, err = h.bridgeSync(ctx, id, desiredMCPs); err != nil {
 			var bridgeErr *DSHMCPBridgeError
-			if errors.As(err, &bridgeErr) && bridgeErr.Code == "cleanup_unverified" {
+			errors.As(err, &bridgeErr)
+			disposed := bridgeErr != nil && bridgeErr.Code == "bridge_disposed" && len(bridgeErr.CleanupUnverified) == 0
+			if disposed {
+				r.mu.Lock()
+				h.bridgeDisposed = true
+				r.mu.Unlock()
+			}
+			if bridgeErr != nil && (bridgeErr.Code == "cleanup_unverified" || len(bridgeErr.CleanupUnverified) != 0) {
 				r.mu.Lock()
 				chat.mcpMounted = true
 				chat.cleanupErr = errors.Join(chat.cleanupErr, err)
@@ -1398,11 +1477,18 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 				chat.state.Status = "unavailable"
 				r.mu.Unlock()
 			} else {
-				// Partial mount, timeout, or ctx cancellation during bridgeSync may have
-				// left session-scoped MCPs mounted. Explicitly unmount before returning.
+				// 部分挂载、超时或取消后仍须清理。路由关闭可由旧 Host 退出兜底，
+				// 但桥接明确报告清理未确认时，不能自动恢复本回合。
 				unmountCtx, unmountCancel := context.WithTimeout(context.Background(), dshBridgeCleanupTimeout(desiredMCPs))
-				_, unmountErr := h.bridgeUnmount(unmountCtx, id, false)
+				unmounted, unmountErr := h.bridgeUnmount(unmountCtx, id, false)
 				unmountCancel()
+				if unmountErr == nil && (!unmounted.CloseConfirmed || len(unmounted.CleanupUnverified) != 0) {
+					unmountErr = &DSHMCPBridgeError{Code: "cleanup_unverified", Message: "DSH MCP bridge did not confirm cleanup"}
+				}
+				var cleanup *DSHMCPBridgeError
+				if errors.As(unmountErr, &cleanup) && (cleanup.Code == "cleanup_unverified" || len(cleanup.CleanupUnverified) > 0) {
+					disposed = false
+				}
 				if unmountErr == nil {
 					r.mu.Lock()
 					chat.mcpMounted = false
@@ -1420,6 +1506,9 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 					r.mu.Unlock()
 					err = errors.Join(err, unmountErr)
 				}
+			}
+			if disposed {
+				err = &dshDisposedBridgeError{error: err, home: h.home, binary: h.binary}
 			}
 			return result, err
 		}

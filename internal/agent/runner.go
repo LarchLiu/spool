@@ -178,6 +178,8 @@ type AgentEvent struct {
 type AgentResult struct {
 	// Final DSH journal evidence also survives cancellation of live callbacks.
 	DSHHistoryState *chatmodel.DSHHistoryState `json:"-"`
+	// DSHInputNotSubmitted 确认普通原生回合没有尝试提交输入；不是可自动重试的凭据。
+	DSHInputNotSubmitted bool `json:"-"`
 	// NativeTurnIDs is the ordered set proven to belong to this operation.
 	NativeTurnIDs []string `json:"-"`
 	// SteeringEvents retains definitive input settlements even if cancellation

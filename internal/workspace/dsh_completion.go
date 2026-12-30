@@ -9,7 +9,11 @@ import (
 )
 
 func (s *Store) dshHistorySourceID(chatID, sessionID string) string {
-	source := sha256.Sum256([]byte(chatID + "\x00" + s.dshSourceEnvironment() + "\x00" + sessionID))
+	return dshHistorySourceID(chatID, s.dshSourceEnvironment(), sessionID)
+}
+
+func dshHistorySourceID(chatID, environment, sessionID string) string {
+	source := sha256.Sum256([]byte(chatID + "\x00" + environment + "\x00" + sessionID))
 	return fmt.Sprintf("%x", source[:16])
 }
 
@@ -25,6 +29,49 @@ func (s *Store) dshCompletionHistory(chatID string, result agent.AgentResult, pr
 		source.Version = previous.Version
 	}
 	return source
+}
+
+func (s *Store) dshUnsubmittedSource(chat chatmodel.Session, result agent.AgentResult, environment string) string {
+	nativeID := result.SessionID
+	if nativeID == "" && result.AgentState != nil {
+		nativeID = result.AgentState.NativeSessionID
+	}
+	if nativeID == "" {
+		nativeID = chat.NativeSessionID
+	}
+	if nativeID == "" {
+		return ""
+	}
+	return dshHistorySourceID(chat.ID, environment, nativeID)
+}
+
+// 未提交的输入只在内存中展示，不写入或取代原生历史。
+func mergeDSHUnsubmittedTurn(chat chatmodel.Session, finished completedTurn) (chatmodel.Session, bool) {
+	turn := finished.turn
+	if chat.UpdatedAt < turn.FinishedAt {
+		return chat, true // 读取发生于回合结算之前，不撤销失败气泡。
+	}
+	var source string
+	if chat.NativeHistory != nil {
+		source = chat.NativeHistory.SourceID
+	}
+	if source != *finished.dshUnsubmittedSource || source == "" && chat.NativeSessionID != "" {
+		return chat, false
+	}
+	inputs := max(0, min(turn.InputEnd-turn.PartStart, len(turn.Parts)))
+	turn.Parts = ownedParts(turn.Parts[:inputs])
+	turn.PartStart = len(chat.Transcript.Parts)
+	turn.InputEnd = turn.PartStart + inputs
+	turn.PartEnd = turn.InputEnd
+	// History unavailable can already include the runtime's body-less turn.
+	if last := len(chat.Turns) - 1; last >= 0 && chat.Turns[last].ID == turn.ID {
+		chat.Turns = chat.Turns[:last:last]
+	}
+	chat.Turns = append(append([]chatmodel.Turn(nil), chat.Turns...), turn)
+	chat.Transcript.Parts = append(append([]chatmodel.Part(nil), chat.Transcript.Parts...), turn.Parts...)
+	chat.Transcript.Captured = len(chat.Transcript.Parts)
+	chat.Status = turn.Status
+	return chat, true
 }
 
 func dshCompletionInvalidated(chat chatmodel.Session, finished completedTurn) bool {

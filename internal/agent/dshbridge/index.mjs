@@ -586,7 +586,7 @@ export async function apply(ctx) {
     })
   })
 
-  const disposeRoute = ctx.webServer.register({
+  const route = {
     kind: 'exact',
     path: ROUTE_PATH,
     auth: 'required',
@@ -861,9 +861,11 @@ export async function apply(ctx) {
 
       sendJSON(res, 400, { ok: false, code: 'unknown_action', error: `unknown action "${action}"` })
     },
-  })
+  }
 
   ctx.effect(() => {
+    // 路由与挂载共用一个生命周期，重组时先停止接收新请求，再等待在途同步。
+    const disposeRoute = ctx.webServer.register(route)
     return async () => {
       pluginDisposed = true
       disposeRoute()

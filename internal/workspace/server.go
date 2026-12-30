@@ -123,6 +123,8 @@ type completedTurn struct {
 	spans int
 	// DSH 的完整历史版本变化后，已完成回合不能恢复替换前的正文。
 	nativeHistory *chatmodel.NativeHistorySource
+	// 已确认未提交的失败输入不属于原生历史，只在同一来源上短暂展示。
+	dshUnsubmittedSource *string
 }
 
 type chatMetadata struct {
@@ -803,6 +805,9 @@ func (a *App) refreshLiveBaseLocked(chat chatmodel.Session, live chatmodel.Turn)
 // response stays in memory only; once native history catches up, callers use
 // that source of truth instead.
 func mergeCompletedTurn(chat chatmodel.Session, finished completedTurn) (chatmodel.Session, bool) {
+	if chat.Backend == chatmodel.BackendDSH && finished.dshUnsubmittedSource != nil {
+		return mergeDSHUnsubmittedTurn(chat, finished)
+	}
 	if chat.Backend == chatmodel.BackendDSH && len(finished.turn.NativeTurnIDs) > 0 {
 		return mergeDSHCompletedTurns(chat, finished)
 	}
@@ -1845,6 +1850,11 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		return a.executeACPTurn(ctx, chat, turn, emit, files, writableDirectories)
 	}
 	isNotes := isMeetingNotesChat(chat)
+	dshSourceEnvironment := ""
+	if chat.Backend == chatmodel.BackendDSH {
+		dshSourceEnvironment = a.store.dshSourceEnvironment()
+	}
+	beforeRun := true
 	finish := func(result agent.AgentResult, runErr error) (agent.AgentResult, error) {
 		if isNotes || chat.OriginKind == localAgentOrigin {
 			// Internal runs never change the normal project chat permission preference.
@@ -1974,11 +1984,14 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 					delete(a.completed, id)
 				}
 			} else {
-				nativeHistory := a.liveNativeHistory[id]
+				finished := completedTurn{turn: terminal, spans: spans, nativeHistory: a.liveNativeHistory[id]}
 				if chat.Backend == chatmodel.BackendDSH {
-					nativeHistory = a.store.dshCompletionHistory(id, result, nativeHistory)
+					finished.nativeHistory = a.store.dshCompletionHistory(id, result, finished.nativeHistory)
+					if (beforeRun || result.DSHInputNotSubmitted) && runErr != nil && terminal.Status != chatmodel.StatusStopped {
+						finished.dshUnsubmittedSource = new(a.store.dshUnsubmittedSource(chat, result, dshSourceEnvironment))
+					}
 				}
-				a.completed[id] = completedTurn{turn: terminal, spans: spans, nativeHistory: nativeHistory}
+				a.completed[id] = finished
 			}
 			pushStatus = terminal.Status
 			delete(a.live, id)
@@ -2235,6 +2248,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			return finish(agent.AgentResult{}, err)
 		}
 	}
+	beforeRun = false
 	result, runErr := a.runAgentWithDelegations(ctx, request, func(event agent.AgentEvent) error {
 		if err := ctx.Err(); err != nil {
 			return err
