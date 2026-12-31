@@ -44,6 +44,7 @@ type Server struct {
 	closeOnce      sync.Once
 	closeErr       error
 	traffic        dailyTraffic
+	bandwidth      *bandwidthController
 	egressRoute    *egressRoute
 	pairChanged    chan struct{}
 	registrations  map[string]registrationRecord
@@ -146,6 +147,8 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if err := s.loadSettings(); err != nil {
 		return nil, err
 	}
+	s.bandwidth = newBandwidthController(bandwidthValue(s.settings.Bandwidth))
+	s.traffic.bandwidth = s.bandwidth
 	s.pairChanged = make(chan struct{})
 	s.rotateEgressRouteLocked()
 	return s, nil
@@ -381,9 +384,10 @@ func (s *Server) bridge(p *relayPair, a, b *websocket.Conn) {
 	ctx, cancel := context.WithCancel(p.ctx)
 	defer cancel()
 	x := byteStream(ctx, a)
-	y := s.traffic.wrap(p, byteStream(ctx, b))
-	go keepAlive(ctx, a)
-	go keepAlive(ctx, b)
+	hostStream := byteStream(ctx, b)
+	y := s.traffic.wrapContext(p, hostStream, ctx)
+	go keepAliveStream(ctx, a, x)
+	go keepAliveStream(ctx, b, hostStream)
 	done := make(chan struct{})
 	var copies sync.WaitGroup
 	copies.Add(2)
@@ -426,6 +430,7 @@ func (s *Server) Close() error {
 			}
 		}
 		s.mu.Unlock()
+		s.bandwidth.close()
 		s.closeErr = s.traffic.close()
 		s.proxyWorkers.Wait()
 	})

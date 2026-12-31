@@ -11,6 +11,12 @@ import { locale, t } from "./presentation.js";
   let settingsWrite = false;
   let settingsDirty = false;
   let egressDirty = false;
+  let bandwidthDirty = false;
+  let bandwidthTimer;
+  let bandwidthPending;
+  let bandwidthRevision = 0;
+  let bandwidthSnapshot;
+  let bandwidthError = false;
   let issuedTokens = [];
   let batchResult = false;
   let tokenMode = "single";
@@ -131,8 +137,19 @@ import { locale, t } from "./presentation.js";
     credential = "";
     settings = undefined;
     settingsWrite = false;
-    settingsDirty = egressDirty = false;
+    settingsDirty = egressDirty = bandwidthDirty = false;
     clearTimeout(detectionTimer);
+    clearTimeout(bandwidthTimer);
+    bandwidthRevision++;
+    bandwidthSnapshot = undefined;
+    bandwidthError = false;
+    bandwidthPending = undefined;
+    $("bandwidth-form").reset();
+    $("bandwidth-server-form").reset();
+    $("bandwidth-policies").replaceChildren();
+    $("bandwidth-known-servers").replaceChildren();
+    $("bandwidth-navigation").hidden = true;
+    renderBandwidthLive();
     $("admin-token").value = "";
     issuedTokens = [];
     batchResult = false;
@@ -274,8 +291,11 @@ import { locale, t } from "./presentation.js";
       // A 401 triggers logout in api(), but still needs to explain why.
       if (
         current() ||
-        (!credential && epoch + 1 === generation && error.message === invalidToken)
-      ) throw error;
+        (!credential &&
+          epoch + 1 === generation &&
+          error.message === invalidToken)
+      )
+        throw error;
       return false;
     } finally {
       if (current()) {
@@ -290,6 +310,7 @@ import { locale, t } from "./presentation.js";
   function renderSettings(next) {
     settings = next;
     renderEgress(next);
+    renderBandwidthSettings(next);
     $("trusted-proxies").disabled = $("save-settings").disabled = settingsWrite;
     $("detected-proxy").textContent =
       next.detected_proxy ||
@@ -366,7 +387,10 @@ import { locale, t } from "./presentation.js";
         : server.allowed
           ? "已允许出站"
           : "未允许出站或版本不支持";
-      const option = new Option(`${server.name} · ${server.id} · ${t(state)}`, server.id);
+      const option = new Option(
+        `${server.name} · ${server.id} · ${t(state)}`,
+        server.id,
+      );
       option.disabled = !server.connected || !server.allowed;
       select.append(option);
     }
@@ -407,13 +431,276 @@ import { locale, t } from "./presentation.js";
     event.preventDefault();
     const value = $("fcm-egress-server").value;
     try {
-      if (await requestSettings("/v1/settings", {
-        method: "PUT",
-        body: JSON.stringify({ fcm_egress_server: value }),
-      }, () => { egressDirty = false; })) showNotice("设置已保存。", true);
+      if (
+        await requestSettings(
+          "/v1/settings",
+          {
+            method: "PUT",
+            body: JSON.stringify({ fcm_egress_server: value }),
+          },
+          () => {
+            egressDirty = false;
+          },
+        )
+      )
+        showNotice("设置已保存。", true);
     } catch (error) {
       showNotice(error.message);
     }
+  });
+  function bandwidthRate(value) {
+    const format = new Intl.NumberFormat(locale(), {
+      maximumFractionDigits: 2,
+    });
+    return value > 0 && value < 0.01
+      ? `< ${format.format(0.01)} Mbps`
+      : `${format.format(value || 0)} Mbps`;
+  }
+  function bandwidthLimit(value) {
+    return value ? bandwidthRate(value) : t("不限速");
+  }
+  function bandwidthName(id, name) {
+    const cell = node("td", "");
+    cell.append(node("span", name || id, "bandwidth-server-name"));
+    if (name) cell.append(node("code", id, "bandwidth-server-id"));
+    return cell;
+  }
+  function renderBandwidthSettings(next) {
+    const policy = next.bandwidth;
+    $("bandwidth-navigation").hidden = !policy;
+    if (!policy) {
+      if (currentPage === "bandwidth") navigate("network");
+      return;
+    }
+    if (!bandwidthDirty) {
+      $("bandwidth-upload").value = policy.upload_mbps || 0;
+      $("bandwidth-download").value = policy.download_mbps || 0;
+      $("bandwidth-total").value = policy.total_mbps || 0;
+      $("bandwidth-weight").value = policy.default_weight || 1;
+    }
+    for (const form of [$("bandwidth-form"), $("bandwidth-server-form")]) {
+      for (const input of form.querySelectorAll("input, button"))
+        input.disabled = settingsWrite;
+    }
+    const names = new Map(
+      registrations
+        .filter((entry) => entry.server_id)
+        .map((entry) => [entry.server_id, entry.name]),
+    );
+    for (const entry of bandwidthSnapshot?.servers || [])
+      names.set(entry.server_id, entry.name);
+    const servers = Object.entries(policy.servers || {}).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+    const body = $("bandwidth-policies");
+    body.replaceChildren();
+    for (const [id, server] of servers) {
+      const row = node("tr", "");
+      row.append(bandwidthName(id, names.get(id)));
+      row.append(node("td", server.weight || t("继承默认")));
+      row.append(node("td", bandwidthLimit(server.upload_mbps)));
+      row.append(node("td", bandwidthLimit(server.download_mbps)));
+      const actions = node("td", "");
+      const group = node("div", "", "bandwidth-actions");
+      const edit = node("button", t("编辑"), "quiet");
+      edit.type = "button";
+      edit.disabled = settingsWrite;
+      edit.addEventListener("click", () => {
+        $("bandwidth-server-id").value = id;
+        $("bandwidth-server-weight").value = server.weight || 0;
+        $("bandwidth-server-upload").value = server.upload_mbps || 0;
+        $("bandwidth-server-download").value = server.download_mbps || 0;
+        $("bandwidth-server-id").focus();
+      });
+      const remove = node("button", t("恢复默认"), "quiet");
+      remove.type = "button";
+      remove.disabled = settingsWrite;
+      remove.addEventListener("click", async () => {
+        const next = {
+          ...settings.bandwidth,
+          servers: { ...settings.bandwidth.servers },
+        };
+        delete next.servers[id];
+        try {
+          if (await saveBandwidth(next)) showNotice("设置已保存。", true);
+        } catch (error) {
+          showNotice(error.message);
+        }
+      });
+      group.append(edit, remove);
+      actions.append(group);
+      row.append(actions);
+      body.append(row);
+    }
+    $("bandwidth-policy-empty").hidden = servers.length > 0;
+    $("bandwidth-policy-table").hidden = !servers.length;
+    const known = $("bandwidth-known-servers");
+    known.replaceChildren();
+    for (const id of new Set([...names.keys(), ...servers.map(([id]) => id)])) {
+      known.append(new Option(names.get(id) || id, id));
+    }
+  }
+  function saveBandwidth(policy, onSaved) {
+    return requestSettings(
+      "/v1/settings",
+      {
+        method: "PUT",
+        body: JSON.stringify({ bandwidth: policy }),
+      },
+      onSaved,
+    );
+  }
+  $("bandwidth-form").addEventListener("input", () => {
+    bandwidthDirty = true;
+  });
+  $("bandwidth-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!settings?.bandwidth) return;
+    const next = {
+      ...settings.bandwidth,
+      upload_mbps: Number($("bandwidth-upload").value),
+      download_mbps: Number($("bandwidth-download").value),
+      total_mbps: Number($("bandwidth-total").value),
+      default_weight: Number($("bandwidth-weight").value),
+    };
+    try {
+      if (
+        await saveBandwidth(next, () => {
+          bandwidthDirty = false;
+        })
+      )
+        showNotice("设置已保存。", true);
+    } catch (error) {
+      showNotice(error.message);
+    }
+  });
+  $("bandwidth-server-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!settings?.bandwidth) return;
+    const id = $("bandwidth-server-id").value.trim();
+    const server = {
+      weight: Number($("bandwidth-server-weight").value),
+      upload_mbps: Number($("bandwidth-server-upload").value),
+      download_mbps: Number($("bandwidth-server-download").value),
+    };
+    const next = {
+      ...settings.bandwidth,
+      servers: { ...settings.bandwidth.servers },
+    };
+    if (Object.values(server).some(Boolean)) next.servers[id] = server;
+    else delete next.servers[id];
+    try {
+      if (
+        await saveBandwidth(next, () => {
+          $("bandwidth-server-form").reset();
+        })
+      )
+        showNotice("设置已保存。", true);
+    } catch (error) {
+      showNotice(error.message);
+    }
+  });
+  function renderBandwidthLive() {
+    const snapshot = bandwidthSnapshot;
+    const body = $("bandwidth-live-rows");
+    body.replaceChildren();
+    $("bandwidth-summary").textContent = snapshot
+      ? t(
+          "上传 {upload} · 下载 {download} · 活跃服务器 {active} · 等待服务器 {waiting}",
+          {
+            upload: bandwidthRate(snapshot.upload_mbps),
+            download: bandwidthRate(snapshot.download_mbps),
+            active: snapshot.active_servers,
+            waiting: snapshot.waiting_servers,
+          },
+        )
+      : "";
+    for (const server of snapshot?.servers || []) {
+      const row = node("tr", "");
+      row.append(bandwidthName(server.server_id, server.name));
+      row.append(
+        node("td", bandwidthRate(server.upload_mbps), "traffic-amount"),
+      );
+      row.append(
+        node("td", bandwidthRate(server.download_mbps), "traffic-amount"),
+      );
+      row.append(
+        node(
+          "td",
+          t(
+            server.waiting_upload || server.waiting_download
+              ? "等待带宽"
+              : server.upload_mbps || server.download_mbps
+                ? "活跃"
+                : "空闲",
+          ),
+        ),
+      );
+      body.append(row);
+    }
+    $("bandwidth-live-table").hidden = !body.childElementCount;
+    const message = bandwidthError
+      ? "实时带宽暂时无法读取。"
+      : snapshot && !body.childElementCount
+        ? "当前没有活跃的数据隧道。"
+        : !snapshot && credential
+          ? "正在加载…"
+          : "";
+    $("bandwidth-live-status").textContent = t(message);
+    $("bandwidth-live-status").hidden = !message;
+  }
+  async function loadBandwidth() {
+    if (
+      !credential ||
+      !settings?.bandwidth ||
+      currentPage !== "bandwidth" ||
+      document.hidden
+    )
+      return;
+    if (bandwidthPending) return bandwidthPending;
+    clearTimeout(bandwidthTimer);
+    const epoch = generation;
+    const revision = ++bandwidthRevision;
+    const current = () =>
+      epoch === generation && revision === bandwidthRevision;
+    const request = (async () => {
+      try {
+        const next = await api("/v1/bandwidth");
+        if (!current()) return;
+        bandwidthSnapshot = next;
+        bandwidthError = false;
+      } catch (error) {
+        if (current()) {
+          bandwidthSnapshot = undefined;
+          bandwidthError = true;
+        }
+        if (error.message === invalidToken) showNotice(error.message);
+      } finally {
+        if (current()) renderBandwidthLive();
+      }
+    })().finally(() => {
+      if (bandwidthPending === request) {
+        bandwidthPending = undefined;
+        pollBandwidth();
+      }
+    });
+    bandwidthPending = request;
+    return request;
+  }
+  function pollBandwidth() {
+    clearTimeout(bandwidthTimer);
+    if (
+      credential &&
+      settings?.bandwidth &&
+      currentPage === "bandwidth" &&
+      !document.hidden
+    ) {
+      bandwidthTimer = setTimeout(loadBandwidth, 2000);
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    clearTimeout(bandwidthTimer);
+    if (!document.hidden) loadBandwidth();
   });
   const date = (value) => new Date(value).toLocaleString(locale());
   function node(tag, text, className) {
@@ -1391,25 +1678,34 @@ import { locale, t } from "./presentation.js";
       loadTokens(),
       currentPage === "activity" ? loadActivity() : null,
       currentPage === "traffic" ? loadTraffic() : null,
-    ])
-      .finally(() => {
-        if (pending === request) {
-          pending = undefined;
-          $("refresh").disabled = bulkBusy;
-          $("refresh").removeAttribute("aria-busy");
-        }
-      });
+      currentPage === "bandwidth" ? loadBandwidth() : null,
+    ]).finally(() => {
+      if (pending === request) {
+        pending = undefined;
+        $("refresh").disabled = bulkBusy;
+        $("refresh").removeAttribute("aria-busy");
+      }
+    });
     pending = request;
     $("refresh").disabled = true;
     $("refresh").setAttribute("aria-busy", "true");
     return request;
   }
   function navigate(page) {
+    if (page === "bandwidth" && !settings?.bandwidth) page = "network";
     hideDeviceID();
     currentPage = page;
+    clearTimeout(bandwidthTimer);
+    bandwidthRevision++;
+    if (page === "bandwidth") {
+      if (settings) renderBandwidthSettings(settings);
+      renderBandwidthLive();
+      loadBandwidth();
+    }
     const pages = {
       servers: ["服务器授权", "管理 token 的生成、注册状态与访问权限。"],
       network: ["公网连接", "查看 Relay 的公网入口与代理连接状态。"],
+      bandwidth: ["带宽管理", "设置全局预算，让活跃服务器动态共享空闲带宽。"],
       traffic: ["流量统计", "按服务器查看每日上传和下载总量。"],
       activity: ["操作记录", "查看 token 和 Web 权限的变更记录。"],
     };
@@ -1450,16 +1746,22 @@ import { locale, t } from "./presentation.js";
     }, 800);
   }
   function saveSettings() {
-    return requestSettings("/v1/settings", {
-      method: "PUT",
-      body: JSON.stringify({
-        browser_origin: location.origin,
-        trusted_proxies: $("trusted-proxies")
-          .value.split(",")
-          .map((v) => v.trim())
-          .filter(Boolean),
-      }),
-    }, () => { settingsDirty = false; });
+    return requestSettings(
+      "/v1/settings",
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          browser_origin: location.origin,
+          trusted_proxies: $("trusted-proxies")
+            .value.split(",")
+            .map((v) => v.trim())
+            .filter(Boolean),
+        }),
+      },
+      () => {
+        settingsDirty = false;
+      },
+    );
   }
   $("login-form").addEventListener("submit", async (event) => {
     event.preventDefault();

@@ -635,6 +635,33 @@ code,
   justify-content: flex-end;
   padding: 12px 19px;
 }
+.bandwidth-number {
+  width: 118px;
+  flex: 0 0 auto;
+}
+.bandwidth-policy-list {
+  margin-top: 12px;
+}
+#bandwidth-page td:first-child {
+  max-width: 250px;
+  overflow-wrap: anywhere;
+}
+#bandwidth-page .bandwidth-server-name {
+  display: block;
+}
+#bandwidth-page .bandwidth-server-id {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+#bandwidth-page .bandwidth-actions {
+  display: flex;
+  gap: 8px;
+}
+#bandwidth-page .settings-row > label {
+  font-size: 12px;
+}
 .advanced-settings {
   padding-top: 3px;
 }

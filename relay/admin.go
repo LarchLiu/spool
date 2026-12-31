@@ -95,6 +95,15 @@ func (s *Server) AdminHandler() http.Handler {
 			adminJSON(w, http.StatusOK, map[string]any{"rows": rows})
 			return
 		}
+		if r.URL.Path == "/v1/bandwidth" {
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", "GET")
+				adminError(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			adminJSON(w, http.StatusOK, s.bandwidthStatus())
+			return
+		}
 		if r.URL.Path == "/v1/settings" {
 			switch r.Method {
 			case http.MethodGet:
@@ -105,7 +114,7 @@ func (s *Server) AdminHandler() http.Handler {
 					return
 				}
 				if err := s.updateSettings(input); err != nil {
-					if errors.Is(err, errInvalidSettings) || errors.Is(err, errInvalidEgressServer) {
+					if errors.Is(err, errInvalidSettings) || errors.Is(err, errInvalidEgressServer) || errors.Is(err, errInvalidBandwidth) || errors.Is(err, errSettingsTooLarge) {
 						adminError(w, err.Error(), http.StatusBadRequest)
 					} else {
 						log.Printf("relay settings operation failed: %v", err)
@@ -289,7 +298,12 @@ func decodeAdminJSON(w http.ResponseWriter, r *http.Request, input any) bool {
 		adminError(w, "application/json is required", http.StatusUnsupportedMediaType)
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16384)
+	limit := int64(16384)
+	if r.URL.Path == "/v1/settings" {
+		// A complete policy can contain 1000 Server ID overrides.
+		limit = maxRelaySettingsBytes
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(input) != nil || decoder.Decode(new(any)) != io.EOF {

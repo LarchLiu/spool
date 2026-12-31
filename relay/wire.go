@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -152,6 +153,8 @@ type streamConn struct {
 	deadlineMu sync.Mutex
 	deadline   time.Time
 	changed    chan struct{}
+	// 有界读泵被消费侧背压暂停时，Pong 也无法越过同一字节流中的数据。
+	readBackpressure atomic.Bool
 }
 type readResult struct {
 	data []byte
@@ -190,10 +193,20 @@ func byteStreamWithEOF(ctx context.Context, c *websocket.Conn, onEOF func()) net
 			if err != nil && onEOF != nil {
 				onEOF()
 			}
+			result := readResult{data[:n], err}
 			select {
-			case s.reads <- readResult{data[:n], err}:
+			case s.reads <- result:
 			case <-ctx.Done():
 				return
+			default:
+				s.readBackpressure.Store(true)
+				select {
+				case s.reads <- result:
+					s.readBackpressure.Store(false)
+				case <-ctx.Done():
+					s.readBackpressure.Store(false)
+					return
+				}
 			}
 			if err != nil {
 				return
@@ -267,6 +280,68 @@ func (c *streamConn) SetDeadline(t time.Time) error {
 	return c.Conn.SetWriteDeadline(t)
 }
 func (c *streamConn) Close() error { c.cancel(); err := c.ws.CloseNow(); c.Conn.Close(); return err }
+
+// 数据隧道的有界读泵暂停时，不能把尚未被读取的 Pong 当作网络故障。
+// 控制连接继续使用原有 keepAlive，不共享业务数据的背压状态。
+func keepAliveStream(ctx context.Context, c *websocket.Conn, conn net.Conn) {
+	stream := conn.(*streamConn)
+	keepAliveWithBackpressure(ctx, c, stream.readBackpressure.Load, 20*time.Second, 10*time.Second)
+}
+
+func keepAliveWithBackpressure(ctx context.Context, c *websocket.Conn, paused func() bool, interval, timeout time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if paused() {
+				continue
+			}
+			if err := pingWhileReadable(ctx, c, paused, timeout); err != nil {
+				if ctx.Err() == nil {
+					c.CloseNow()
+				}
+				return
+			}
+		}
+	}
+}
+
+func pingWhileReadable(ctx context.Context, c *websocket.Conn, paused func() bool, timeout time.Duration) error {
+	ping, cancel := context.WithCancel(ctx)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- c.Ping(ping) }()
+	check := time.NewTicker(max(time.Nanosecond, min(100*time.Millisecond, timeout/4)))
+	defer check.Stop()
+	last, remaining := time.Now(), timeout
+	for {
+		select {
+		case err := <-result:
+			return err
+		case <-ctx.Done():
+			cancel()
+			<-result
+			return ctx.Err()
+		case <-check.C:
+			now := time.Now()
+			if paused() {
+				// 给恢复读取后的 Pong 留出完整窗口，且不扩大数据缓冲。
+				remaining = timeout
+			} else {
+				remaining -= now.Sub(last)
+			}
+			last = now
+			if remaining <= 0 {
+				cancel()
+				<-result
+				return context.DeadlineExceeded
+			}
+		}
+	}
+}
 
 func keepAlive(ctx context.Context, c *websocket.Conn) {
 	timer := time.NewTicker(20 * time.Second)

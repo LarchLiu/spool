@@ -1,4 +1,113 @@
 const messages = [
+  [
+    "invalid bandwidth policy: rates must be finite and between 0 and 1000000 Mbps, weights between 0 and 100, with at most 1000 valid server overrides",
+    "Rates must be finite values from 0 to 1,000,000 Mbps and weights from 0 to 100, with at most 1,000 valid server policies.",
+    "速度は 0–1,000,000 Mbps の有限値、重みは 0–100 で指定してください。有効なサーバーポリシーは最大 1,000 件です。",
+  ],
+  [
+    "invalid administrative JSON",
+    "Invalid administrative JSON.",
+    "管理リクエストの JSON が無効です。",
+  ],
+  ["带宽管理", "Bandwidth", "帯域幅管理"],
+  ["全局带宽池", "Shared bandwidth pool", "共有帯域幅プール"],
+  [
+    "设置全局预算，让活跃服务器动态共享空闲带宽。",
+    "Set a global budget. Active servers dynamically share spare bandwidth.",
+    "全体の上限を設定し、通信中のサーバーで空き帯域幅を動的に共有します。",
+  ],
+  ["双向合计上限（Mbps）", "Combined limit (Mbps)", "双方向の合計上限（Mbps）"],
+  [
+    "上传与下载共用一个预算，适合限制 Relay 公网出口。",
+    "Upload and download share one budget for Relay public egress.",
+    "アップロードとダウンロードで Relay の外向き通信の上限を共有します。",
+  ],
+  [
+    "全局上传上限（Mbps）",
+    "Global upload limit (Mbps)",
+    "全体のアップロード上限（Mbps）",
+  ],
+  [
+    "全局下载上限（Mbps）",
+    "Global download limit (Mbps)",
+    "全体のダウンロード上限（Mbps）",
+  ],
+  [
+    "以访问者为视角，发送到 Spool 服务器。",
+    "From the visitor’s perspective: sent to the Spool server.",
+    "利用者から Spool サーバーへの送信です。",
+  ],
+  [
+    "以访问者为视角，从 Spool 服务器接收。",
+    "From the visitor’s perspective: received from the Spool server.",
+    "Spool サーバーから利用者への受信です。",
+  ],
+  ["默认服务器权重", "Default server weight", "サーバーの既定の重み"],
+  [
+    "仅在竞争时生效。相同权重公平共享，空闲份额自动让出。",
+    "Weights apply only during contention. Equal weights share fairly; idle shares are released automatically.",
+    "競合時のみ重みが適用されます。同じ重みで公平に共有し、未使用の帯域幅は自動的に譲ります。",
+  ],
+  ["保存带宽设置", "Save bandwidth settings", "帯域幅設定を保存"],
+  [
+    "0 表示不限速，默认关闭。按服务器聚合所有连接动态分配，不预留空闲带宽；保存后现有连接立即使用新策略。",
+    "0 means unlimited; limits are off by default. All connections are grouped by server for dynamic sharing, with no idle reservation. Saved policies apply to existing connections.",
+    "0 は無制限で、既定では制限しません。サーバーごとに全接続をまとめて動的に分配し、空き帯域幅は予約しません。保存後は既存の接続にも適用されます。",
+  ],
+  [
+    "覆盖 Desktop、Web/PWA 和 Android 的 Relay 数据隧道，不含直连、心跳、控制消息和 FCM。TLS 握手使用独立有界预算，仍计入流量；请为握手及外层协议开销预留余量。",
+    "Covers Desktop, Web/PWA and Android Relay data tunnels, excluding direct connections, heartbeats, control messages and FCM. TLS handshakes use a separate bounded budget and still count as traffic; allow for handshake and outer protocol overhead.",
+    "Desktop、Web/PWA、Android の Relay データトンネルに適用します。直接接続、ハートビート、制御メッセージ、FCM は除外します。TLS ハンドシェイクには独立した上限付き予算を使い、通信量には含めます。ハンドシェイクと外側のプロトコルの分の余裕を設けてください。",
+  ],
+  ["服务器策略", "Server policies", "サーバーポリシー"],
+  [
+    "从服务器详情复制 ID。权重 0 继承默认，上限 0 不单独限制，仍受全局预算约束。",
+    "Copy the ID from server details. Weight 0 inherits the default; limit 0 removes the per-server cap, not the global budget.",
+    "サーバー詳細から ID をコピーしてください。重み 0 は既定値を継承し、上限 0 はサーバー個別の制限を解除しますが、全体の上限は適用されます。",
+  ],
+  ["服务器权重", "Server weight", "サーバーの重み"],
+  ["上传上限（Mbps）", "Upload limit (Mbps)", "アップロード上限（Mbps）"],
+  ["下载上限（Mbps）", "Download limit (Mbps)", "ダウンロード上限（Mbps）"],
+  ["上传上限", "Upload limit", "アップロード上限"],
+  ["下载上限", "Download limit", "ダウンロード上限"],
+  ["保存服务器策略", "Save server policy", "サーバーポリシーを保存"],
+  [
+    "所有服务器使用默认策略。",
+    "All servers use the default policy.",
+    "全サーバーに既定のポリシーを適用しています。",
+  ],
+  ["权重", "Weight", "重み"],
+  ["继承默认", "Inherit default", "既定値を継承"],
+  ["不限速", "Unlimited", "無制限"],
+  ["编辑", "Edit", "編集"],
+  ["恢复默认", "Restore default", "既定値に戻す"],
+  ["实时带宽", "Live bandwidth", "リアルタイム帯域幅"],
+  ["当前上传", "Current upload", "現在のアップロード"],
+  ["当前下载", "Current download", "現在のダウンロード"],
+  ["状态", "Status", "状態"],
+  ["活跃", "Active", "通信中"],
+  ["空闲", "Idle", "待機中"],
+  ["等待带宽", "Waiting for bandwidth", "帯域幅待ち"],
+  [
+    "上传 {upload} · 下载 {download} · 活跃服务器 {active} · 等待服务器 {waiting}",
+    "Upload {upload} · Download {download} · Active servers {active} · Waiting servers {waiting}",
+    "アップロード {upload} · ダウンロード {download} · 通信中 {active} · 帯域幅待ち {waiting}",
+  ],
+  [
+    "显示近期实际传输速率，不是固定分配额度。页面可见时每两秒刷新。",
+    "Shows recent actual throughput, not a fixed allocation. Refreshes every two seconds while this page is visible.",
+    "固定の割当量ではなく、直近の実際の通信速度を表示します。このページの表示中は 2 秒ごとに更新します。",
+  ],
+  [
+    "实时带宽暂时无法读取。",
+    "Live bandwidth is currently unavailable.",
+    "リアルタイム帯域幅を一時的に取得できません。",
+  ],
+  [
+    "当前没有活跃的数据隧道。",
+    "No active data tunnels.",
+    "通信中のデータトンネルはありません。",
+  ],
   ["FCM 出站", "FCM outbound access", "FCM への送信経路"],
   ["FCM 出站服务器", "FCM outbound server", "FCM 送信経由サーバー"],
   [
@@ -564,6 +673,11 @@ const messages = [
     "設定を保存できません。",
   ],
   [
+    "relay settings exceed the 256 KiB storage limit",
+    "Settings exceed the 256 KiB storage limit. Reduce the configuration size.",
+    "設定が保存上限の 256 KiB を超えています。設定のサイズを減らしてください。",
+  ],
+  [
     "invalid relay settings: check the HTTPS origin and proxy CIDRs",
     "Check the HTTPS origin and trusted proxy CIDRs.",
     "HTTPS オリジンとプロキシの CIDR を確認してください。",
@@ -593,12 +707,17 @@ const messages = [
 
 const dictionary = new Map(messages.map((entry) => [entry[0], entry]));
 for (const [key, chinese] of Object.entries({
+  "invalid bandwidth policy: rates must be finite and between 0 and 1000000 Mbps, weights between 0 and 100, with at most 1000 valid server overrides":
+    "速率须为 0–1,000,000 Mbps 的有限数值，权重须为 0–100 的整数，最多支持 1,000 项有效服务器策略。",
+  "invalid administrative JSON": "管理请求的 JSON 无效。",
   "count must be an integer between 1 and 100": "生成数量必须为 1–100 的整数。",
   "a registration name of 1–128 bytes without control characters is required":
     "名称不能超过 128 字节，且不能包含控制字符。",
   "registration storage unavailable":
     "无法保存授权记录，请检查 Relay 数据目录。",
   "settings storage unavailable": "无法保存设置，请检查 Relay 数据目录。",
+  "relay settings exceed the 256 KiB storage limit":
+    "设置超过 256 KiB 存储上限，请缩减配置大小。",
   "select an online server that has allowed relay outbound access":
     "请选择已在本机允许 Relay 出站的在线服务器。",
   "invalid relay settings: check the HTTPS origin and proxy CIDRs":
@@ -641,6 +760,11 @@ export function t(key, values = {}) {
 
 // Keep original keys for static DOM text so switching languages is reversible.
 const dynamic = new Set([
+  "bandwidth-policies",
+  "bandwidth-known-servers",
+  "bandwidth-live-rows",
+  "bandwidth-summary",
+  "bandwidth-live-status",
   "token-list-status",
   "activity-rows",
   "activity-page-status",

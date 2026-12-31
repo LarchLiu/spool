@@ -594,6 +594,10 @@ broker. For migration, configure `SPOOL_RELAY_ADMIN_TOKEN` and persistent storag
 on the VPS, then issue and install a separate token for every home server. On
 the home server, `SPOOL_RELAY_REGISTRATION_TOKEN` still names its own issued token.
 
+## 动态带宽管理
+
+Relay 管理后台的 **带宽管理** 可设置全局上传、下载及双向合计预算，按活跃服务器动态公平共享空闲带宽，并支持服务器权重、单机上限和实时网速。TLS 握手使用独立有界预算，仍计入流量。默认不限速，无需升级客户端；配置及 API 见 [Relay 动态带宽管理](../docs/relay-bandwidth.zh-CN.md)。
+
 ## 每日流量统计
 
 登录 Relay 管理后台，在侧栏选择 **流量统计**，可以按日期查看每台服务器的上传和下载总量。

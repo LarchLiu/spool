@@ -447,7 +447,7 @@ func (s *Server) dialEgress(ctx context.Context, route *egressRoute, h *register
 		// FCM 不计入原生与 Web/PWA 客户流量。
 		conn := &webConn{Conn: stream, release: func() { s.releasePair(p) }}
 		context.AfterFunc(p.ctx, func() { conn.Close() })
-		go keepAlive(p.ctx, socket)
+		go keepAliveStream(p.ctx, socket, stream)
 		success = true
 		return conn, nil
 	case <-ctx.Done():

@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,12 +30,24 @@ type trafficKey struct {
 }
 
 type trafficShard struct {
-	// 关闭时在取消隧道后取得写锁，等待已开始的读写完成计量。
-	ioMu   sync.RWMutex
+	// Admission and completion are synchronized without holding a shard lock
+	// across socket I/O or a bandwidth wait. Shutdown joins admitted operations.
+	ioMu   sync.Mutex
+	ioWG   sync.WaitGroup
 	closed bool
 
 	mu     sync.Mutex
 	deltas map[trafficKey]trafficTotals
+}
+
+func (s *trafficShard) begin() bool {
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.ioWG.Add(1)
+	return true
 }
 
 func (s *trafficShard) record(serverID string, at time.Time, bytes trafficTotals) {
@@ -52,6 +65,7 @@ func (s *trafficShard) record(serverID string, at time.Time, bytes trafficTotals
 
 type dailyTraffic struct {
 	directory string
+	bandwidth *bandwidthController
 	// 按隧道分片，避免多个隧道在每次读写时竞争同一把锁。
 	shards [16]trafficShard
 
@@ -93,6 +107,9 @@ func (t *dailyTraffic) close() error {
 		shard.closed = true
 		shard.ioMu.Unlock()
 	}
+	for i := range t.shards {
+		t.shards[i].ioWG.Wait()
+	}
 	close(t.stop)
 	<-t.done
 	return t.flush()
@@ -100,7 +117,20 @@ func (t *dailyTraffic) close() error {
 
 // wrap 在 Relay 与 Spool 服务器之间的隧道上计量。读取是下载，写入是上传。
 func (t *dailyTraffic) wrap(p *relayPair, conn net.Conn) net.Conn {
-	return &trafficConn{Conn: conn, serverID: p.host.id, shard: &t.shards[int(p.id[0])%len(t.shards)]}
+	return t.wrapContext(p, conn, p.ctx)
+}
+
+func (t *dailyTraffic) wrapContext(p *relayPair, conn net.Conn, ctx context.Context) net.Conn {
+	// Egress carries FCM only; never throttle it or count it as tenant traffic.
+	if p.egress != nil {
+		return conn
+	}
+	// 在原始隧道 I/O 成功时计量，不能等外层限速 Write 的所有分块结束。
+	conn = &trafficConn{Conn: conn, serverID: p.host.id, shard: &t.shards[int(p.id[0])%len(t.shards)]}
+	if t.bandwidth != nil {
+		conn = newBandwidthConn(t.bandwidth, p.host.id, ctx, conn)
+	}
+	return conn
 }
 
 type trafficConn struct {
@@ -110,11 +140,10 @@ type trafficConn struct {
 }
 
 func (c *trafficConn) Read(p []byte) (int, error) {
-	c.shard.ioMu.RLock()
-	defer c.shard.ioMu.RUnlock()
-	if c.shard.closed {
+	if !c.shard.begin() {
 		return 0, net.ErrClosed
 	}
+	defer c.shard.ioWG.Done()
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		c.shard.record(c.serverID, time.Now(), trafficTotals{Download: uint64(n)})
@@ -123,11 +152,10 @@ func (c *trafficConn) Read(p []byte) (int, error) {
 }
 
 func (c *trafficConn) Write(p []byte) (int, error) {
-	c.shard.ioMu.RLock()
-	defer c.shard.ioMu.RUnlock()
-	if c.shard.closed {
+	if !c.shard.begin() {
 		return 0, net.ErrClosed
 	}
+	defer c.shard.ioWG.Done()
 	n, err := c.Conn.Write(p)
 	if n > 0 {
 		c.shard.record(c.serverID, time.Now(), trafficTotals{Upload: uint64(n)})

@@ -303,7 +303,7 @@ try {
   await until(() => evaluate('!document.getElementById("dashboard").hidden'), "login");
   assert.equal(await evaluate('document.getElementById("network-page").hidden'), true);
   assert.equal(await evaluate('document.getElementById("servers-page").hidden'), false);
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-page]")].map(e=>e.dataset.page)'), ['servers', 'network', 'traffic', 'activity']);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-page]")].map(e=>e.dataset.page)'), ['servers', 'network', 'bandwidth', 'traffic', 'activity']);
   assert.deepEqual(await tabCounts(), [2, 1, 0, 3]);
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#servers .server-name")].map(e=>e.textContent).sort()'), ['home-mac', 'offline-server']);
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#servers .badge")].map(e=>e.textContent)'), ['已注册', '已注册']);
@@ -315,6 +315,78 @@ try {
   })()`);
   assert.deepEqual(await todayTraffic('home-mac'), [['上传', '1 KiB'], ['下载', '2 MiB']]);
   assert.deepEqual(await todayTraffic('offline-server'), [['上传', '0 B'], ['下载', '0 B']]);
+  // 在同一真实后端夹具中验证动态带宽策略，不另建服务或浏览器。
+  const readBandwidth = () => evaluate(`fetch('/v1/settings',{headers:{Authorization:'Bearer '+${JSON.stringify(adminToken)}}}).then(r=>r.json()).then(s=>s.bandwidth)`);
+  const bandwidthServer = await evaluate(`fetch('/v1/registrations',{headers:{Authorization:'Bearer '+${JSON.stringify(adminToken)}}}).then(r=>r.json()).then(s=>s.registrations.find(r=>r.name==='home-mac').server_id)`);
+  await navigate('bandwidth');
+  await until(() => evaluate('document.getElementById("bandwidth-summary").textContent.includes("上传")'), 'live bandwidth snapshot');
+  assert.equal(await evaluate('document.getElementById("bandwidth-total").value'), '0', 'Bandwidth limits must be off by default');
+  await filterValue('bandwidth-total', '100');
+  await filterValue('bandwidth-upload', '40');
+  await filterValue('bandwidth-download', '80');
+  await filterValue('bandwidth-weight', '2');
+  await click('#save-bandwidth');
+  await until(async () => (await readBandwidth()).total_mbps === 100, 'global bandwidth saved');
+  assert.equal((await readBandwidth()).default_weight, 2);
+  await filterValue('bandwidth-total', '120');
+  await click('#refresh');
+  assert.equal(await evaluate('document.getElementById("bandwidth-total").value'), '120', 'Refresh must preserve unsaved bandwidth edits');
+  await filterValue('bandwidth-server-id', bandwidthServer);
+  await filterValue('bandwidth-server-weight', '4');
+  await filterValue('bandwidth-server-upload', '20');
+  await filterValue('bandwidth-server-download', '60');
+  await click('#save-bandwidth-server');
+  await until(async () => (await readBandwidth()).servers?.[bandwidthServer]?.weight === 4, 'server bandwidth policy saved');
+  assert.equal((await readBandwidth()).total_mbps, 100, 'Saving a server override must not publish unsaved global edits');
+  assert.equal(await evaluate('document.getElementById("bandwidth-total").value'), '120');
+  await click('#save-bandwidth');
+  await until(async () => (await readBandwidth()).total_mbps === 120, 'global draft saved');
+  assert.equal((await readBandwidth()).servers[bandwidthServer].download_mbps, 60, 'Global changes must retain server policies');
+  assert.match(await evaluate('document.getElementById("bandwidth-policies").textContent'), /home-mac/);
+  await click('#bandwidth-policies button');
+  assert.equal(await evaluate('document.getElementById("bandwidth-server-id").value'), bandwidthServer);
+  assert.equal(await evaluate('document.getElementById("bandwidth-server-weight").value'), '4');
+  await fitsViewport();
+  await capture('bandwidth-desktop');
+  await viewport(320, 720, true);
+  await theme('dark');
+  await fitsViewport();
+  await capture('bandwidth-mobile-dark');
+  for (const [value, label] of [['en', 'Bandwidth'], ['ja', '帯域幅管理'], ['zh-CN', '带宽管理']]) {
+    await language(value);
+    assert.equal(await evaluate('document.getElementById("page-title").textContent'), label);
+    await fitsViewport();
+  }
+  await viewport(1280, 900);
+  await theme('light');
+  await click('#bandwidth-policies button:last-child');
+  await until(async () => !(await readBandwidth()).servers?.[bandwidthServer], 'server defaults restored');
+  await filterValue('bandwidth-total', '0');
+  await filterValue('bandwidth-upload', '0');
+  await filterValue('bandwidth-download', '0');
+  await filterValue('bandwidth-weight', '1');
+  await click('#save-bandwidth');
+  await until(async () => (await readBandwidth()).total_mbps === 0, 'bandwidth disabled');
+  assert.equal((await readBandwidth()).upload_mbps || 0, 0);
+  assert.equal((await readBandwidth()).download_mbps || 0, 0);
+  // 旧 Relay 的 settings 没有 bandwidth 字段：隐藏功能，不发送新请求字段。
+  await evaluate(`(() => {
+    window.bandwidthFixtureFetch=window.fetch;
+    window.fetch=async (path,options) => {
+      const response=await window.bandwidthFixtureFetch(path,options);
+      if(path==='/v1/settings' && !options?.method) {
+        const data=await response.json(); delete data.bandwidth;
+        return new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}});
+      }
+      return response;
+    };
+  })()`);
+  await click('#refresh');
+  assert.equal(await evaluate('document.getElementById("bandwidth-navigation").hidden'), true);
+  assert.equal(await evaluate('document.getElementById("network-page").hidden'), false);
+  await evaluate('window.fetch=window.bandwidthFixtureFetch;delete window.bandwidthFixtureFetch');
+  await click('#refresh');
+  assert.equal(await evaluate('document.getElementById("bandwidth-navigation").hidden'), false);
   await navigate('traffic');
   assert.match(await evaluate('document.querySelector("#traffic-page .settings-hint").textContent'), /不含 FCM 出站隧道/);
   assert.equal(await evaluate('document.getElementById("traffic-date").value'), fixtureInfo.traffic_date);
@@ -1094,6 +1166,7 @@ try {
   assert.equal(await evaluate('document.getElementById("detail-device-id").textContent'), '', 'Logout must clear detail metadata');
   assert.equal(await evaluate('document.getElementById("activity-rows").childElementCount'), 0, 'Logout must clear activity metadata');
   assert.deepEqual(await trafficCells(), [], 'Logout must clear traffic data');
+  assert.equal(await evaluate('document.getElementById("bandwidth-live-rows").childElementCount + document.getElementById("bandwidth-policies").childElementCount + document.getElementById("bandwidth-known-servers").childElementCount'), 0, 'Logout must clear bandwidth metadata');
   await evaluate('window.releaseAction()');
   await evaluate('new Promise(resolve => setTimeout(resolve, 50))');
   assert.equal(await evaluate('window.actionAttempts'), 1, 'Logging out must prevent subsequent batch requests');
@@ -1104,7 +1177,7 @@ try {
   assert.equal(await evaluate('document.getElementById("dashboard").hidden && document.getElementById("issued-results").childElementCount===0 && document.getElementById("token-result").hidden'), true, 'Reload must not restore credentials');
   await fitsViewport();
   assert.deepEqual(errors, [], "Browser errors");
-  console.log(JSON.stringify({ ok: true, coverage: ["login", "login-settings-position", "navigation-order", "mobile-drawer", "drawer-keyboard-focus", "token-tabs", "server-pagination", "pagination-refresh", "pagination-boundaries", "token-search", "stale-search-responses", "combined-filters", "token-details", "detail-clipboard", "cross-page-selection", "bulk-web", "bulk-revocation", "partial-failure-retry", "permanent-deletion", "cross-page-purge", "activity-history", "activity-pagination", "retired-tokens", "offline-registration", "deployment-addresses", "proxy-settings", "tokens", "random-names", "batch-summary", "txt-download", "revocation", "languages", "preferences-persistence", "version", "light-dark", "desktop-tablet-mobile"], artifacts }));
+  console.log(JSON.stringify({ ok: true, coverage: ["dynamic-bandwidth-settings", "bandwidth-server-policies", "bandwidth-live-snapshot", "bandwidth-legacy-compatibility", "bandwidth-draft-preservation", "login", "login-settings-position", "navigation-order", "mobile-drawer", "drawer-keyboard-focus", "token-tabs", "server-pagination", "pagination-refresh", "pagination-boundaries", "token-search", "stale-search-responses", "combined-filters", "token-details", "detail-clipboard", "cross-page-selection", "bulk-web", "bulk-revocation", "partial-failure-retry", "permanent-deletion", "cross-page-purge", "activity-history", "activity-pagination", "retired-tokens", "offline-registration", "deployment-addresses", "proxy-settings", "tokens", "random-names", "batch-summary", "txt-download", "revocation", "languages", "preferences-persistence", "version", "light-dark", "desktop-tablet-mobile"], artifacts }));
 } catch (error) {
   if (diagnose) console.error('Browser state:', await diagnose().catch(() => 'unavailable'));
   throw error;

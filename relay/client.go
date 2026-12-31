@@ -108,7 +108,7 @@ func (d *Dialer) DialTLSContext(ctx context.Context, network, address string) (n
 		c.CloseNow()
 		return nil, err
 	}
-	go keepAlive(streamCtx, c)
+	go keepAliveStream(streamCtx, c, stream)
 	return d.own(&cancelConn{Conn: tlsConn, cancel: streamCancel}, "relay")
 }
 func (d *Dialer) tryLAN(ctx context.Context, addresses []string) net.Conn {

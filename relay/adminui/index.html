@@ -168,6 +168,21 @@
             </button>
             <button
               type="button"
+              data-page="bandwidth"
+              aria-controls="bandwidth-page"
+              id="bandwidth-navigation"
+              hidden
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 17a9 9 0 1 1 16 0M12 12l4-4M5 17h14" />
+              </svg>
+              <span>带宽管理</span
+              ><svg class="nav-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+            </button>
+            <button
+              type="button"
               data-page="traffic"
               aria-controls="traffic-page"
             >
@@ -385,6 +400,219 @@
                 </div>
               </form>
             </details>
+          </div>
+
+          <div id="bandwidth-page" hidden>
+            <section class="settings-group" aria-labelledby="bandwidth-title">
+              <h2 id="bandwidth-title">全局带宽池</h2>
+              <form id="bandwidth-form" class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-label">
+                    <label for="bandwidth-total">双向合计上限（Mbps）</label>
+                    <p id="bandwidth-total-hint">
+                      上传与下载共用一个预算，适合限制 Relay 公网出口。
+                    </p>
+                  </div>
+                  <input
+                    id="bandwidth-total"
+                    class="bandwidth-number"
+                    type="number"
+                    min="0"
+                    max="1000000"
+                    step="any"
+                    required
+                    value="0"
+                    aria-describedby="bandwidth-total-hint"
+                  />
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-label">
+                    <label for="bandwidth-upload">全局上传上限（Mbps）</label>
+                    <p>以访问者为视角，发送到 Spool 服务器。</p>
+                  </div>
+                  <input
+                    id="bandwidth-upload"
+                    class="bandwidth-number"
+                    type="number"
+                    min="0"
+                    max="1000000"
+                    step="any"
+                    required
+                    value="0"
+                  />
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-label">
+                    <label for="bandwidth-download">全局下载上限（Mbps）</label>
+                    <p>以访问者为视角，从 Spool 服务器接收。</p>
+                  </div>
+                  <input
+                    id="bandwidth-download"
+                    class="bandwidth-number"
+                    type="number"
+                    min="0"
+                    max="1000000"
+                    step="any"
+                    required
+                    value="0"
+                  />
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-label">
+                    <label for="bandwidth-weight">默认服务器权重</label>
+                    <p>仅在竞争时生效。相同权重公平共享，空闲份额自动让出。</p>
+                  </div>
+                  <input
+                    id="bandwidth-weight"
+                    class="bandwidth-number"
+                    type="number"
+                    min="1"
+                    max="100"
+                    step="1"
+                    required
+                    value="1"
+                  />
+                </div>
+                <div class="settings-card-actions">
+                  <button id="save-bandwidth" class="quiet" type="submit">
+                    保存带宽设置
+                  </button>
+                </div>
+              </form>
+              <p class="settings-hint">
+                0
+                表示不限速，默认关闭。按服务器聚合所有连接动态分配，不预留空闲带宽；保存后现有连接立即使用新策略。
+              </p>
+              <p class="settings-hint">
+                覆盖 Desktop、Web/PWA 和 Android 的 Relay
+                数据隧道，不含直连、心跳、控制消息和 FCM。TLS
+                握手使用独立有界预算，仍计入流量；请为握手及外层协议开销预留余量。
+              </p>
+            </section>
+            <section
+              class="settings-group"
+              aria-labelledby="bandwidth-servers-title"
+            >
+              <h2 id="bandwidth-servers-title">服务器策略</h2>
+              <form id="bandwidth-server-form" class="settings-card">
+                <div class="settings-row settings-row-wide">
+                  <div class="settings-row-label">
+                    <label for="bandwidth-server-id">服务器 ID</label>
+                    <p id="bandwidth-server-hint">
+                      从服务器详情复制 ID。权重 0 继承默认，上限 0
+                      不单独限制，仍受全局预算约束。
+                    </p>
+                  </div>
+                  <input
+                    id="bandwidth-server-id"
+                    list="bandwidth-known-servers"
+                    required
+                    spellcheck="false"
+                    autocomplete="off"
+                    aria-describedby="bandwidth-server-hint"
+                  />
+                  <datalist id="bandwidth-known-servers"></datalist>
+                </div>
+                <div class="settings-row">
+                  <label for="bandwidth-server-weight">服务器权重</label>
+                  <input
+                    id="bandwidth-server-weight"
+                    class="bandwidth-number"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    required
+                    value="0"
+                  />
+                </div>
+                <div class="settings-row">
+                  <label for="bandwidth-server-upload">上传上限（Mbps）</label>
+                  <input
+                    id="bandwidth-server-upload"
+                    class="bandwidth-number"
+                    type="number"
+                    min="0"
+                    max="1000000"
+                    step="any"
+                    required
+                    value="0"
+                  />
+                </div>
+                <div class="settings-row">
+                  <label for="bandwidth-server-download"
+                    >下载上限（Mbps）</label
+                  >
+                  <input
+                    id="bandwidth-server-download"
+                    class="bandwidth-number"
+                    type="number"
+                    min="0"
+                    max="1000000"
+                    step="any"
+                    required
+                    value="0"
+                  />
+                </div>
+                <div class="settings-card-actions">
+                  <button
+                    id="save-bandwidth-server"
+                    class="quiet"
+                    type="submit"
+                  >
+                    保存服务器策略
+                  </button>
+                </div>
+              </form>
+              <div class="settings-card bandwidth-policy-list">
+                <p id="bandwidth-policy-empty" class="empty">
+                  所有服务器使用默认策略。
+                </p>
+                <div id="bandwidth-policy-table" class="table-scroll" hidden>
+                  <table aria-label="服务器策略">
+                    <thead>
+                      <tr>
+                        <th scope="col">服务器</th>
+                        <th scope="col">权重</th>
+                        <th scope="col">上传上限</th>
+                        <th scope="col">下载上限</th>
+                        <th scope="col">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody id="bandwidth-policies"></tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+            <section
+              class="settings-group"
+              aria-labelledby="bandwidth-live-title"
+            >
+              <h2 id="bandwidth-live-title">实时带宽</h2>
+              <p id="bandwidth-summary" class="settings-hint"></p>
+              <p class="settings-hint">
+                显示近期实际传输速率，不是固定分配额度。页面可见时每两秒刷新。
+              </p>
+              <div
+                id="bandwidth-live"
+                class="settings-card bandwidth-policy-list"
+              >
+                <p id="bandwidth-live-status" class="empty" role="status"></p>
+                <div id="bandwidth-live-table" class="table-scroll" hidden>
+                  <table aria-label="实时带宽">
+                    <thead>
+                      <tr>
+                        <th scope="col">服务器</th>
+                        <th scope="col" class="traffic-amount">当前上传</th>
+                        <th scope="col" class="traffic-amount">当前下载</th>
+                        <th scope="col">状态</th>
+                      </tr>
+                    </thead>
+                    <tbody id="bandwidth-live-rows"></tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
           </div>
 
           <div id="traffic-page" hidden>

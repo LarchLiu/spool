@@ -15,12 +15,13 @@ import (
 // Only operational state is persisted. Public addresses always come from the
 // deployment; a stale dashboard file must never override a redeployment.
 type relayRuntimeSettings struct {
-	AdminOrigin     string     `json:"admin_origin"`
-	TrustedProxies  []string   `json:"trusted_proxies"`
-	DetectedProxy   string     `json:"detected_proxy"`
-	DetectedOrigin  string     `json:"detected_origin"`
-	DetectedAt      *time.Time `json:"detected_at,omitempty"`
-	FCMEgressServer string     `json:"fcm_egress_server,omitempty"`
+	AdminOrigin     string           `json:"admin_origin"`
+	TrustedProxies  []string         `json:"trusted_proxies"`
+	DetectedProxy   string           `json:"detected_proxy"`
+	DetectedOrigin  string           `json:"detected_origin"`
+	DetectedAt      *time.Time       `json:"detected_at,omitempty"`
+	FCMEgressServer string           `json:"fcm_egress_server,omitempty"`
+	Bandwidth       *bandwidthPolicy `json:"bandwidth,omitempty"`
 }
 
 type relaySettings struct {
@@ -30,13 +31,16 @@ type relaySettings struct {
 }
 
 type settingsInput struct {
-	BrowserOrigin   string    `json:"browser_origin"`
-	TrustedProxies  *[]string `json:"trusted_proxies,omitempty"`
-	FCMEgressServer *string   `json:"fcm_egress_server,omitempty"`
+	BrowserOrigin   string           `json:"browser_origin"`
+	TrustedProxies  *[]string        `json:"trusted_proxies,omitempty"`
+	FCMEgressServer *string          `json:"fcm_egress_server,omitempty"`
+	Bandwidth       *bandwidthPolicy `json:"bandwidth,omitempty"`
 }
 
 type settingsStatus struct {
 	relaySettings
+	// Always present: this is also the feature flag for older admin clients.
+	Bandwidth            bandwidthPolicy      `json:"bandwidth"`
 	Detecting            bool                 `json:"detecting"`
 	WaitingForProxy      bool                 `json:"waiting_for_proxy"`
 	DetectionError       string               `json:"detection_error"`
@@ -45,10 +49,16 @@ type settingsStatus struct {
 	EgressServers        []egressServerStatus `json:"egress_servers"`
 }
 
+const maxRelaySettingsBytes = 256 << 10
+
 var errInvalidSettings = errors.New("invalid relay settings: check the HTTPS origin and proxy CIDRs")
+var errSettingsTooLarge = errors.New("relay settings exceed the 256 KiB storage limit")
 
 func publicOrigin(address string) (string, error) {
 	address = strings.TrimSpace(address)
+	if len(address) > 2048 {
+		return "", errInvalidSettings
+	}
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" ||
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(address, "#") ||
@@ -100,6 +110,13 @@ func (s *Server) loadSettings() error {
 		return err
 	}
 	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() > maxRelaySettingsBytes {
+		return errSettingsTooLarge
+	}
 	var saved struct {
 		Version int `json:"version"`
 		// Versions 1–3 persisted deployment choices. Accept them for migration,
@@ -110,13 +127,26 @@ func (s *Server) loadSettings() error {
 		LegacyCertificateMode string `json:"certificate_mode,omitempty"`
 		relayRuntimeSettings
 	}
-	decoder := json.NewDecoder(io.LimitReader(file, 32769))
+	decoder := json.NewDecoder(io.LimitReader(file, maxRelaySettingsBytes+1))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&saved) != nil || decoder.Decode(new(any)) != io.EOF || saved.Version < 1 || saved.Version > 5 {
+	if decoder.Decode(&saved) != nil || decoder.Decode(new(any)) != io.EOF || saved.Version < 1 || saved.Version > 6 {
 		return errors.New("invalid relay settings store")
 	}
 	if saved.FCMEgressServer != "" && (saved.Version < 5 || !validServerID(saved.FCMEgressServer)) {
 		return errInvalidSettings
+	}
+	if saved.Bandwidth != nil {
+		if saved.Version < 6 {
+			return errInvalidBandwidth
+		}
+		policy, err := normalizeBandwidth(*saved.Bandwidth)
+		if err != nil {
+			return err
+		}
+		saved.Bandwidth = &policy
+		if policy.empty() {
+			saved.Bandwidth = nil
+		}
 	}
 	if saved.AdminOrigin != "" {
 		origin, err := publicOrigin(saved.AdminOrigin)
@@ -152,11 +182,14 @@ func (s *Server) loadSettings() error {
 
 // Caller holds mu; persist before publishing a change to the running policy.
 func (s *Server) saveSettingsLocked(next relaySettings) error {
-	// The v4 reader rejects both new fields and an unknown version. With no
-	// explicit route, omitempty keeps the payload strictly v4-compatible.
+	// Unused features must not add keys or upgrade the old reader's version.
+	// Clearing bandwidth returns to v4 (or v5 if an FCM route is still selected).
 	version := 4
 	if next.FCMEgressServer != "" {
 		version = 5
+	}
+	if next.Bandwidth != nil {
+		version = 6
 	}
 	data, err := json.MarshalIndent(struct {
 		Version int `json:"version"`
@@ -164,6 +197,10 @@ func (s *Server) saveSettingsLocked(next relaySettings) error {
 	}{version, next.relayRuntimeSettings}, "", "  ")
 	if err != nil {
 		return err
+	}
+	// 以最终缩进后的表示为准，不能成功保存一份下次启动读不完的配置。
+	if len(data) > maxRelaySettingsBytes {
+		return errSettingsTooLarge
 	}
 	file, err := os.CreateTemp(s.opts.DataDir, ".settings-*")
 	if err != nil {
@@ -199,6 +236,7 @@ func (s *Server) settingsStatus() settingsStatus {
 	_, configured := s.opts.PushSender.(*fcmSender)
 	return settingsStatus{
 		relaySettings:        next,
+		Bandwidth:            bandwidthValue(next.Bandwidth),
 		Detecting:            s.proxyJob != nil,
 		WaitingForProxy:      s.proxyJob != nil && s.proxyJob.waiting,
 		DetectionError:       s.proxyError,
@@ -209,6 +247,16 @@ func (s *Server) settingsStatus() settingsStatus {
 }
 
 func (s *Server) updateSettings(input settingsInput) error {
+	var bandwidth *bandwidthPolicy
+	if input.Bandwidth != nil {
+		policy, err := normalizeBandwidth(*input.Bandwidth)
+		if err != nil {
+			return err
+		}
+		if !policy.empty() {
+			bandwidth = &policy
+		}
+	}
 	var proxies []string
 	var err error
 	if input.TrustedProxies != nil {
@@ -237,6 +285,9 @@ func (s *Server) updateSettings(input settingsInput) error {
 		return errors.New("relay is closed")
 	}
 	next := s.settings
+	if input.Bandwidth != nil {
+		next.Bandwidth = bandwidth
+	}
 	if input.FCMEgressServer != nil {
 		id := *input.FCMEgressServer
 		if id != "" && id != next.FCMEgressServer {
@@ -261,6 +312,9 @@ func (s *Server) updateSettings(input settingsInput) error {
 	}
 	oldID := s.settings.FCMEgressServer
 	s.settings = next
+	if input.Bandwidth != nil {
+		s.bandwidth.update(bandwidthValue(next.Bandwidth))
+	}
 	if oldID != next.FCMEgressServer {
 		s.rotateEgressRouteLocked()
 	}
