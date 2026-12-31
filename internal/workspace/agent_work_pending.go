@@ -108,6 +108,11 @@ func workAcceptanceHandedBack(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 }
 
 func (a *App) pendingWorkAcceptance(ctx context.Context, grant agentMCPGrant, reserve bool) (agentWorkPendingBatch, error) {
+	var err error
+	ctx, err = a.preflightWorkRemoteRecords(ctx, grant, json.RawMessage(`{}`), "pending")
+	if err != nil {
+		return agentWorkPendingBatch{}, err
+	}
 	value, err := a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
 		batch := agentWorkPendingBatch{Items: []agentWorkPendingAcceptance{}}
 		// 完整集合的指纹尚未确定。只暂存 ID，成功后删除，出错则随事务回滚。

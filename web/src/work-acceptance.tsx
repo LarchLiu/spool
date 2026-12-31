@@ -19,7 +19,8 @@ function BasisInput({ title, value, budget, disabled, t, onChange }: { title: "V
 
 type Submission = { submission_id: string; item_id: string; item_revision: number; request: { candidate_id: string } };
 type TestSpec = { path: string; files?: string[]; cases: { input: string; expected: string }[] };
-type Check = { check_id: string; description: string; sources: string[]; status: string; confirmed_by?: string; source?: string; evidence_id?: string; verifier?: string; review_paths?: string[]; test?: TestSpec };
+type CommandSpec = { image: string; argv: string[] };
+type Check = { check_id: string; description: string; sources: string[]; status: string; confirmed_by?: string; source?: string; evidence_id?: string; verifier?: string; review_paths?: string[]; test?: TestSpec; command?: CommandSpec };
 type IndependentReview = {
   review_id: string; request: { check_id: string }; source: string; state: string; status: string; reviewer: string;
   model?: string; receiver: string; native_session?: string; native_turn?: string; basis?: string; reason?: string;
@@ -29,6 +30,7 @@ type IndependentReview = {
 type HostCheck = {
   host_check_id: string; request: { check_id: string }; verifier: string; status: string; source: string; checked_by: string; result_ref: string; reason?: string;
   state?: string; environment?: string;
+  command?: { spec: CommandSpec; approval_id: string; runtime_digest: string; snapshot_digest: string; file_count: number; bytes: number; exit_code?: number; output_digest?: string; output_bytes: number; cleanup_confirmed: boolean };
   test?: {
     approval_id: string; engine_digest: string; artifacts: { path: string; content_digest: string }[];
     cases: { index: number; exit_status: string; status: string; output_digest?: string }[];
@@ -55,7 +57,8 @@ type Decision = { acceptance_id: string; source: string; decided_by: string; cur
 type Review = {
   submission: Submission;
   candidate: {
-    candidate_id: string; request?: { kind: "git_commit" | "git_worktree" | "files"; paths?: string[] };
+    candidate_id: string; request?: { kind: "git_commit" | "git_worktree" | "files"; paths?: string[]; execution?: { server: string } };
+    remote?: { share_id: string; share_revision: number; snapshot_digest: string };
     head?: string; tree?: string; digest?: string; file_count?: number; immutable: boolean; identity_verified: boolean;
   };
   spec: { goal: string; acceptance: string };
@@ -74,6 +77,12 @@ function CandidateIdentity({ candidate, t }: { candidate: Review["candidate"]; t
   const label = kind === "git_commit" ? t("Git commit") : kind === "git_worktree" ? t("Git worktree") : kind === "files" ? t("Files") : "";
   return <>
     <p>{t("Candidate")}: {candidate.candidate_id}{label && ` · ${label}`}</p>
+    {candidate.remote && <>
+      <p>{t("Server")}: {candidate.request?.execution?.server}</p>
+      <p>{t("Work share")}: {candidate.remote.share_id} · {candidate.remote.share_revision}</p>
+      <p>{t("Snapshot digest")}: {candidate.remote.snapshot_digest}</p>
+      <p>{t("Remote identity is not a host-verified check. Explicit risk acceptance is required.")}</p>
+    </>}
     {candidate.head && <p>HEAD: {candidate.head}</p>}
     {candidate.tree && <p>{t("Git tree")}: {candidate.tree}</p>}
     {candidate.digest && <p>{t("Digest")}: {candidate.digest}</p>}
@@ -209,6 +218,7 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
             <p>{t("Input → expected output")}</p>
             {check.test.cases.map((example, i) => <p key={i} className="remote-call-input">{t("Case {number}", { number: i + 1 })}: {JSON.stringify(example.input)} → {JSON.stringify(example.expected)}</p>)}
           </>}
+          {check.command && <><p>{t("Isolated project command")}</p><p>{t("Container image")}: {check.command.image}</p><p className="remote-call-input">{JSON.stringify(check.command.argv)}</p></>}
           {check.verifier === "independent_content_review" && <>
             <p>{t("Content review (not tests)")}</p>
             {check.review_paths?.map(path => <p key={path}>{path}</p>)}
@@ -228,8 +238,17 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
         </div>
         {!!value.host_checks?.items.length && <h4>{t("Host check evidence")}</h4>}
         {value.host_checks?.items.map(check => <div key={check.host_check_id}>
-          <p>{check.request.check_id} · {check.status} · {t(evidenceLabel(check.source))}{!check.test && ` · ${check.checked_by}`}</p>
-          {check.test ? <>
+          <p>{check.request.check_id} · {check.status} · {t(evidenceLabel(check.source))}{!check.test && !check.command && ` · ${check.checked_by}`}</p>
+          {check.command ? <>
+            <p>{t("Isolated project command")} · {check.state} · {check.host_check_id}</p>
+            <p>{t("Run approved by {name}", { name: check.checked_by })} · {check.command.approval_id}</p>
+            <p>{t("Container image")}: {check.command.spec.image}</p><p className="remote-call-input">{JSON.stringify(check.command.spec.argv)}</p>
+            <p>{t("Read-only candidate")} · {t("File count")}: {check.command.file_count} · {check.command.bytes}</p>
+            <p>{t("Digest")}: {check.command.snapshot_digest}</p><p>{check.environment} · {check.command.runtime_digest}</p>
+            {check.command.exit_code != null && <p>{t("Exit code")}: {check.command.exit_code}</p>}
+            <p>{t("Output digest")}: {check.command.output_digest} · {check.command.output_bytes}</p>
+            <p>{t("Check stop confirmed")}: {t(check.command.cleanup_confirmed ? "On" : "Off")}</p>
+          </> : check.test ? <>
             <p>{t("Isolated JavaScript tests")} · {check.state} · {check.host_check_id}</p>
             <p>{t("Run approved by {name}", { name: check.checked_by })} · {check.test.approval_id}</p>
             <p>{check.environment} · {check.test.engine_digest}</p>

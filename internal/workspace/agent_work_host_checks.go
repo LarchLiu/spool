@@ -65,6 +65,7 @@ type agentWorkHostCheck struct {
 	Calls        []workGitCheckCall    `json:"calls"`
 	State        string                `json:"state,omitempty"`
 	Test         *workJSTestReceipt    `json:"test,omitempty"`
+	Command      *workCommandReceipt   `json:"command,omitempty"`
 	ResultRef    string                `json:"result_ref"`
 	CheckedBy    string                `json:"checked_by"`
 	CheckedTurn  string                `json:"checked_turn"`
@@ -81,7 +82,8 @@ type workHostCheckTarget struct {
 func (a *App) parentWorkHostCheckCapabilities(grant agentMCPGrant) []codeModeCapability {
 	id := workText(128)
 	return []codeModeCapability{
-		workCapability("verify_check", "write", "Run a frozen host_verified check on an exact immutable local git_commit. git_tree_integrity checks scoped object hashes only, NOT tests. isolated_js_test requires one-time human approval for each new request; runs the committed async body with input and files in a fresh QuickJS sandbox per case. Only the host compares the complete JSON string result to each expected string. No shell, network, native grants, other tools, delegation or acceptance. Stable request_id recovers the original receipt without rerunning.",
+		a.stopWorkCommandCapability(grant),
+		workCapability("verify_check", "write", "Run a frozen host_verified check on an exact immutable local git_commit. git_tree_integrity checks scoped object hashes only, NOT tests. isolated_js_test compares frozen examples in fresh QuickJS sandboxes. isolated_project_command runs only the frozen argv in an exact already-installed local Linux image with a verified read-only candidate export, no network or image pull, disposable outputs and no host credentials. Both execution verifiers require fresh one-time human approval; no host shell, native grants, delegation or acceptance. Missing runtime, incomplete output or unconfirmed container stop cannot qualify. Stable request_id recovers the original receipt without rerunning.",
 			codeModeSchema(map[string]any{"candidate_id": id, "request_id": id, "check_id": workText(64)}, "candidate_id", "request_id", "check_id"),
 			func(ctx context.Context, in agentWorkHostCheckInput) (any, error) {
 				return a.verifyWorkHostCheck(ctx, grant, in)
@@ -154,7 +156,7 @@ func (a *App) workHostCheckTarget(ctx context.Context, tx *sql.Tx, grant agentMC
 		}
 		switch requirement.Verifier {
 		case workGitTreeVerifier:
-		case workJSTestVerifier:
+		case workJSTestVerifier, workCommandVerifier:
 			if err := validateWorkChecks([]agentWorkCheckRequirement{requirement}); err != nil {
 				return out, err
 			}
@@ -205,6 +207,8 @@ func (a *App) verifyWorkHostCheck(ctx context.Context, grant agentMCPGrant, in a
 		return check, nil
 	case *workJSTestRun:
 		return a.runWorkJSTest(ctx, grant, check)
+	case *workCommandRun:
+		return a.runWorkCommand(ctx, grant, check)
 	default:
 		return a.verifyWorkGitObjects(ctx, grant, in, value.(workHostCheckTarget))
 	}
@@ -229,6 +233,9 @@ func (a *App) prepareWorkHostCheck(ctx context.Context, grant agentMCPGrant, in 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if target, ok := value.(workHostCheckTarget); ok && target.Requirement.Verifier == workCommandVerifier {
+		return a.reserveWorkCommand(ctx, grant, in, target)
 	}
 	if target, ok := value.(workHostCheckTarget); ok && target.Requirement.Verifier == workJSTestVerifier {
 		return a.reserveWorkJSTest(ctx, grant, in, target)
@@ -305,6 +312,7 @@ func checkWorkHostCheckBudget(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 type workGitObject struct {
 	Kind, ID, Path string
 	Symlink        bool
+	Executable     bool
 }
 
 func workHostProjectBoundaries(ctx context.Context, query interface {
@@ -376,7 +384,7 @@ func workGitTreeObjects(body []byte, oidBytes int) ([]workGitObject, error) {
 		default:
 			return nil, errWorkCheckUnavailable // 包括 gitlink，未核实子模块不能算完整通过。
 		}
-		objects = append(objects, workGitObject{Kind: kind, ID: hex.EncodeToString(body[zero+1 : zero+1+oidBytes]), Path: name, Symlink: mode == "120000"})
+		objects = append(objects, workGitObject{Kind: kind, ID: hex.EncodeToString(body[zero+1 : zero+1+oidBytes]), Path: name, Symlink: mode == "120000", Executable: mode == "100755"})
 		if len(objects) > 512 {
 			return nil, errWorkCheckUnavailable
 		}

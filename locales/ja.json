@@ -2546,5 +2546,14 @@
   "Replacement execution": "修正の実行",
   "Rework remains unresolved": "修正は未完了です",
   "Rework accepted": "修正を検収済み",
-  "Explicit replacement recorded": "明示的な置き換えを記録済み"
+  "Explicit replacement recorded": "明示的な置き換えを記録済み",
+  "Isolated project command": "分離されたプロジェクトチェック",
+  "Read-only candidate": "読み取り専用の候補",
+  "Container image": "コンテナーイメージ",
+  "Check stop confirmed": "チェックの停止を確認済み",
+  "Exit code": "終了コード",
+  "Output digest": "出力ダイジェスト",
+  "Work share": "作業の共有",
+  "Snapshot digest": "スナップショットのダイジェスト",
+  "Remote identity is not a host-verified check. Explicit risk acceptance is required.": "リモートの識別情報はホスト検証の合格を意味しません。未検証のリスクを明示的に承認する必要があります。"
 }

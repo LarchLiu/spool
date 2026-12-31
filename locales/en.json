@@ -2546,5 +2546,14 @@
   "Replacement execution": "Replacement execution",
   "Rework remains unresolved": "Rework remains unresolved",
   "Rework accepted": "Rework accepted",
-  "Explicit replacement recorded": "Explicit replacement recorded"
+  "Explicit replacement recorded": "Explicit replacement recorded",
+  "Isolated project command": "Isolated project command",
+  "Read-only candidate": "Read-only candidate",
+  "Container image": "Container image",
+  "Check stop confirmed": "Check stop confirmed",
+  "Exit code": "Exit code",
+  "Output digest": "Output digest",
+  "Work share": "Work share",
+  "Snapshot digest": "Snapshot digest",
+  "Remote identity is not a host-verified check. Explicit risk acceptance is required.": "Remote identity is not a host-verified check. Explicit risk acceptance is required."
 }

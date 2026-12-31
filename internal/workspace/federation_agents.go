@@ -238,14 +238,14 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	if err != nil || verified.Subject == nil {
 		return fail(errFederationDenied)
 	}
-	if request.Operation == federationAttentionCapability || request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability || request.Operation == federationDSHCapability || request.Operation == federationACPCapability || request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks {
+	if request.Operation == federationAttentionCapability || request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability || request.Operation == federationDSHCapability || request.Operation == federationACPCapability || request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates {
 		// 探测只返回协议支持情况，不创建联邦用户，也不读取项目。
 		current, err := federationPeer(a.store.db, peer.ID)
 		if err != nil || !current.Accept || current.generation != peer.generation {
 			return fail(errFederationDenied)
 		}
 		answer.Result = json.RawMessage(`true`)
-		if request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks {
+		if request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates {
 			answer.Result, _ = json.Marshal(remoteWorkSupport{Version: 1, Read: true, Report: true})
 		}
 		if backend := dynamicDelegationBackend(request.Operation, ""); backend != "" {
@@ -370,6 +370,8 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 			return fail(errFederationDenied)
 		}
 		result, err = a.delegateFederationAgent(ctx, peer, identity, request, *verified.Subject, checked, func(ctx context.Context) error { return authorize(ctx, a.store.db) })
+	case federationWorkCandidate:
+		result, err = a.receiveRemoteWorkCandidate(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, func(tx *sql.Tx) error { return authorize(ctx, tx) })
 	case federationWorkReports:
 		result, err = a.receiveRemoteWorkReports(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, func(tx *sql.Tx) error { return authorize(ctx, tx) })
 	case "task", "cancel":

@@ -313,20 +313,30 @@ public class MainActivityRemoteAgentsTest {
     }
 
     @Test public void workAcceptanceWithoutDelegationsKeepsHumanGatesAndRetries() throws Exception {
-        for (boolean ordinary : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        for (String mode : new String[] {"mutable", "immutable", "remote"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            boolean ordinary = mode.equals("immutable"), remote = mode.equals("remote"), immutable = ordinary || remote;
             Fixture fixture = new Fixture(); fixture.workOrdinary = ordinary;
+            JSONObject candidateRequest = json("kind", immutable ? "git_commit" : "git_worktree");
+            if (remote) candidateRequest.put("execution", json("server", "remote-server"));
             fixture.workCandidate = json("candidate_id", "candidate", "head", "a".repeat(40), "file_count", 0,
-                    "request", json("kind", ordinary ? "git_commit" : "git_worktree"), ordinary ? "tree" : "digest", "b".repeat(64));
+                    "request", candidateRequest, immutable ? "tree" : "digest", "b".repeat(64));
+            if (remote) fixture.workCandidate.put("remote", json("share_id", "remote-share", "share_revision", 1, "snapshot_digest", "c".repeat(64)));
             prepare(h, fixture);
             View entry = button(h.get("root"), "Work acceptance"); assertNotNull(entry); entry.performClick(); drain(h);
             NativeWorkAcceptance work = ReflectionHelpers.getField(h.get("remoteAgents"), "workDialog");
             NativeDialog dialog = ReflectionHelpers.getField(work, "dialog");
             button(dialog.body, "item · 1 · candidate").performClick(); drain(h);
             String body = allText(dialog.body);
-            assertTrue(body.contains("Candidate: candidate · " + (ordinary ? "Git commit" : "Git worktree")));
+            assertTrue(body.contains("Candidate: candidate · " + (immutable ? "Git commit" : "Git worktree")));
             assertTrue(body.contains("HEAD: " + "a".repeat(40)));
-            assertTrue(body.contains((ordinary ? "Git tree: " : "Digest: ") + "b".repeat(64)));
-            assertEquals(!ordinary, body.contains("File count: 0"));
+            assertTrue(body.contains((immutable ? "Git tree: " : "Digest: ") + "b".repeat(64)));
+            if (remote) {
+                assertTrue(body.contains("Server: remote-server"));
+                assertTrue(body.contains("Work share: remote-share · 1"));
+                assertTrue(body.contains("Snapshot digest: " + "c".repeat(64)));
+                assertTrue(body.contains("Remote identity is not a host-verified check. Explicit risk acceptance is required."));
+            }
+            assertEquals(!immutable, body.contains("File count: 0"));
             assertTrue(body.contains("Pending acceptance"));
             assertTrue(allText(dialog.body).contains("The turn ended without completing acceptance. You can take over here; no execution was restarted."));
             assertFalse(button(dialog.body, "Accept candidate").isEnabled());
@@ -392,6 +402,9 @@ public class MainActivityRemoteAgentsTest {
             fixture.workHostPage = json("items",new JSONArray().put(json("host_check_id","one","request",json("check_id","objects"),"verifier","git_tree_integrity","status","passed","source","host_verified","checked_by","real-user","result_ref","result-one")),"next",1);
             fixture.workHostPage.getJSONArray("items").put(json("host_check_id", "prices-result", "request", json("check_id", "prices"), "verifier", "isolated_js_test", "state", "finished", "status", "passed", "source", "host_verified", "checked_by", "real-user", "environment", "quickjs_wasm_v1",
                     "test", json("approval_id", "allow-once", "engine_digest", "engine", "artifacts", new JSONArray().put(json("path", "prices.js", "content_digest", "script-hash")), "cases", new JSONArray().put(json("index", 1, "exit_status", "returned", "status", "passed", "output_digest", "output-hash")))));
+            JSONObject commandSpec = json("image", "sha256:" + "a".repeat(64), "argv", new JSONArray().put("/bin/sh").put("/source/test.sh"));
+            fixture.workChecks.put(json("check_id", "build", "description", "Test committed project", "verifier", "isolated_project_command", "command", commandSpec, "sources", new JSONArray().put("host_verified"), "status", "passed"));
+            fixture.workHostPage.getJSONArray("items").put(json("host_check_id", "project-result", "request", json("check_id", "build"), "verifier", "isolated_project_command", "state", "finished", "status", "passed", "source", "host_verified", "checked_by", "real-user", "command", json("spec", commandSpec, "approval_id", "command-approval", "runtime_digest", "b".repeat(64), "snapshot_digest", "c".repeat(64), "file_count", 2, "bytes", 30, "exit_code", 0, "output_digest", "d".repeat(64), "output_bytes", 10, "cleanup_confirmed", true)));
             fixture.workReworkPage = json("items", new JSONArray().put(json("rework_id", "rework-one", "state", "pending_acceptance", "resolved", false, "replacement_recorded", false,
                     "target", json("task_id", "new-task", "turn_id", "new-turn"), "cause", json("acceptance_id", "rejection", "candidate_id", "old-candidate", "head", "f".repeat(40), "reason", "Fix missed edge case", "source", "parent_agent", "decided_by", "real-user",
                             "required_checks", new JSONArray().put(json("check_id", "smoke", "status", "failed", "source", "host_verified", "evidence_id", "failed-evidence"))))), "next", 9);
@@ -408,6 +421,7 @@ public class MainActivityRemoteAgentsTest {
             assertTrue(allText(dialog.body).contains("Run approved by real-user · allow-once"));
             assertTrue(allText(dialog.body).contains("Case 1 · returned · passed · output-hash"));
             assertTrue(allText(dialog.body).contains("prices.js · Host artifact identity · script-hash"));
+            for (String expected : List.of("Isolated project command · finished · project-result", "Run approved by real-user · command-approval", "Read-only candidate · File count: 2 · 30", "Exit code: 0", "Check stop confirmed: On", "Output digest: " + "d".repeat(64) + " · 10")) assertTrue(expected, allText(dialog.body).contains(expected));
             android.widget.Spinner result = (android.widget.Spinner)description(dialog.body,"Check result");
             assertEquals(2,result.getAdapter().getCount()); assertEquals("Failed",result.getAdapter().getItem(1));
             button(dialog.body,"Load more · Host check evidence").performClick(); drain(h);

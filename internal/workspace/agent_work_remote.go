@@ -484,7 +484,7 @@ func (a *App) bindRemoteAgentWork(identity authIdentity, server, origin, request
 // work-required-checks-v1 只协商普通检查合同，不能因两端恰好都能解码新键而隐式启用。
 func remoteWorkChecksSupported(checks []agentWorkCheckRequirement) bool {
 	for _, check := range checks {
-		if check.Verifier != "" || check.ReviewPaths != nil || check.Test != nil {
+		if check.Verifier != "" || check.ReviewPaths != nil || check.Test != nil || check.Command != nil {
 			return false
 		}
 	}

@@ -30,12 +30,14 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
   context.after(() => server.stop(true));
   const { chromium } = await import("playwright"), browser = await chromium.launch({ executablePath: chrome, headless: true });
   context.after(() => browser.close());
-  for (const ordinary of [false, true]) await context.test(ordinary ? "immutable" : "mutable", async check => {
+  for (const mode of ["mutable", "immutable", "remote"]) await context.test(mode, async check => {
+    const ordinary = mode === "immutable", remote = mode === "remote", immutable = ordinary || remote;
     const page = await browser.newPage({ locale: "en-US", viewport: { width: 390, height: 844 } });check.after(() => page.close());page.setDefaultTimeout(5000);
     const requests = [], errors = [];page.on("pageerror", error => errors.push(error.message));
     let passed = false, fail = true, decided = false;
-    const candidate = { candidate_id: "candidate", immutable: ordinary, identity_verified: ordinary, head: "a".repeat(40), file_count: 0,
-      request: { kind: ordinary ? "git_commit" : "git_worktree" }, [ordinary ? "tree" : "digest"]: "b".repeat(64) };
+    const candidate = { candidate_id: "candidate", immutable, identity_verified: ordinary, head: "a".repeat(40), file_count: 0,
+      request: { kind: immutable ? "git_commit" : "git_worktree", ...(remote ? { execution: { server: "remote-server" } } : {}) }, [immutable ? "tree" : "digest"]: "b".repeat(64),
+      ...(remote ? { remote: { share_id: "remote-share", share_revision: 1, snapshot_digest: "c".repeat(64) } } : {}) };
     if (!ordinary) await page.addInitScript(() => Object.defineProperty(crypto, "randomUUID", { value: undefined }));
     await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
     await page.route("**/api/work/acceptance", async route => {
@@ -63,9 +65,11 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     await page.goto(server.url.href);await page.getByRole("button", { name: "Work acceptance", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Work acceptance" });await dialog.getByRole("button", { name: "item · 1 · candidate" }).click();
     await dialog.getByText("Pending acceptance", { exact: true }).waitFor();
-    for (const line of [`Candidate: candidate · ${ordinary ? "Git commit" : "Git worktree"}`, `HEAD: ${candidate.head}`,
-      ordinary ? `Git tree: ${candidate.tree}` : `Digest: ${candidate.digest}`]) await dialog.getByText(line, { exact: true }).waitFor();
-    assert.equal(await dialog.getByText("File count: 0", { exact: true }).count(), ordinary ? 0 : 1);
+    for (const line of [`Candidate: candidate · ${immutable ? "Git commit" : "Git worktree"}`, `HEAD: ${candidate.head}`,
+      immutable ? `Git tree: ${candidate.tree}` : `Digest: ${candidate.digest}`]) await dialog.getByText(line, { exact: true }).waitFor();
+    if (remote) for (const line of ["Server: remote-server", "Work share: remote-share · 1", `Snapshot digest: ${candidate.remote.snapshot_digest}`,
+      "Remote identity is not a host-verified check. Explicit risk acceptance is required."]) await dialog.getByText(line, { exact: true }).waitFor();
+    assert.equal(await dialog.getByText("File count: 0", { exact: true }).count(), immutable ? 0 : 1);
     assert.ok(await dialog.locator(".remote-calls-body").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await dialog.getByText("The turn ended without completing acceptance. You can take over here; no execution was restarted.", { exact: true }).waitFor();
     assert.equal(await dialog.getByRole("button", { name: "Accept candidate" }).isDisabled(), true);
@@ -104,12 +108,15 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     const receipt = id => ({ host_check_id: id, request: { check_id: "objects" }, verifier: "git_tree_integrity", source: "host_verified", status: "passed", checked_by: "real-user", result_ref: (id === "one" ? "a" : "b").repeat(64) });
     const testCheck = { check_id: "prices", description: "Test prices", verifier: "isolated_js_test", test: { path: "prices.js", files: ["rates.json"], cases: [{ input: "5", expected: "15" }] }, sources: ["host_verified"], status: "passed", source: "host_verified", evidence_id: "prices-result" };
     const testReceipt = { ...receipt("prices-result"), verifier: testCheck.verifier, request: { check_id: "prices" }, state: "finished", environment: "quickjs_wasm_v1", test: { approval_id: "allow-once", engine_digest: "c".repeat(64), artifacts: [{ path: "prices.js", content_digest: "d".repeat(64) }], cases: [{ index: 1, exit_status: "returned", status: "passed", output_digest: "e".repeat(64) }] } };
+    const commandSpec = { image: "sha256:" + "a".repeat(64), argv: ["/bin/sh", "/source/test.sh"] };
+    const commandReceipt = { ...receipt("project-result"), verifier: "isolated_project_command", state: "finished", request: { check_id: "build" }, command: { spec: commandSpec, approval_id: "command-approval", runtime_digest: "b".repeat(64), snapshot_digest: "c".repeat(64), file_count: 2, bytes: 30, exit_code: 0, output_digest: "d".repeat(64), output_bytes: 10, cleanup_confirmed: true } };
+    const commandCheck = { check_id: "build", description: "Test committed project", verifier: "isolated_project_command", command: commandSpec, status: "passed", sources: ["host_verified"] };
     const handoff = id => ({ rework_id: id, state: "pending_acceptance", resolved: false, replacement_recorded: false, target: { task_id: "new-task", turn_id: "new-turn" }, cause: { acceptance_id: "rejection", candidate_id: "old-candidate", head: "f".repeat(40), reason: "Fix missed edge case", source: "parent_agent", decided_by: "real-user", required_checks: [{ check_id: "smoke", status: "failed", source: "host_verified", evidence_id: "failed-evidence" }] } });
     await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
     await page.route("**/api/work/acceptance", async route => {
       const input = route.request().postDataJSON();calls.push(input);let output;
       if (input.operation === "list") output = { items: [{ submission_id: "submitted", item_id: "item", item_revision: 1, request: { candidate_id: "candidate" } }] };
-      else if (input.operation === "review") output = { submission: { submission_id: "submitted" }, candidate: { candidate_id: "candidate" }, spec: { goal: "Git object integrity", acceptance: "Verify fixed objects" }, review: { review_version: "version", current: true, verification: "host_verified", human_eligible: true, ordinary_eligible: true, reasons: [], required_checks: [{ check_id: "objects", description: "Verify objects", verifier: "git_tree_integrity", sources: ["host_verified"], status: "passed", source: "host_verified", evidence_id: "one" }, testCheck] }, host_checks: { items: [receipt("one"), testReceipt], next: 1 }, reworks: { items: [handoff("rework-one")], next: 9 }, decisions: { items: [] } };
+      else if (input.operation === "review") output = { submission: { submission_id: "submitted" }, candidate: { candidate_id: "candidate" }, spec: { goal: "Git object integrity", acceptance: "Verify fixed objects" }, review: { review_version: "version", current: true, verification: "host_verified", human_eligible: true, ordinary_eligible: true, reasons: [], required_checks: [{ check_id: "objects", description: "Verify objects", verifier: "git_tree_integrity", sources: ["host_verified"], status: "passed", source: "host_verified", evidence_id: "one" }, testCheck, commandCheck] }, host_checks: { items: [receipt("one"), testReceipt, commandReceipt], next: 1 }, reworks: { items: [handoff("rework-one")], next: 9 }, decisions: { items: [] } };
       else if (input.operation === "host_checks") { assert.equal(input.after, 1);assert.ok(!("request_id" in input));output = { items: [receipt("two")] }; }
       else if (input.operation === "reworks") { assert.equal(input.after, 9); assert.ok(!("request_id" in input)); output = { items: [{ ...handoff("rework-two"), state: "accepted", resolved: true, replacement_recorded: true }] }; }
       else throw new Error("Unexpected write " + input.operation);
@@ -125,7 +132,8 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     await dialog.getByText("Run approved by real-user · allow-once", { exact: true }).waitFor();
     await dialog.getByText("Case 1 · returned · passed · " + "e".repeat(64), { exact: true }).waitFor();
     await dialog.getByText("prices.js · Host artifact identity · " + "d".repeat(64), { exact: true }).waitFor();
-    assert.deepEqual(await dialog.getByLabel("Check result").evaluateAll(selects => selects.map(select => Array.from(select.options, option => option.value))), [["", "failed"], ["", "failed"]]);
+    for (const line of ["Isolated project command · finished · project-result", "Run approved by real-user · command-approval", "Read-only candidate · File count: 2 · 30", "Exit code: 0", "Check stop confirmed: On", "Output digest: " + "d".repeat(64) + " · 10"]) await dialog.getByText(line, { exact: true }).waitFor();
+    assert.deepEqual(await dialog.getByLabel("Check result").evaluateAll(selects => selects.map(select => Array.from(select.options, option => option.value))), [["", "failed"], ["", "failed"], ["", "failed"]]);
     await dialog.getByRole("button", { name: "Load more · Host check evidence", exact: true }).click();
     await dialog.getByText("Git tree integrity (not tests) · " + "b".repeat(64), { exact: true }).waitFor();
     assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, "long result references fit a mobile dialog");

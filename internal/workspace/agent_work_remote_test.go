@@ -212,7 +212,7 @@ func TestRemoteStructuredWorkStrictLegacyFallback(t *testing.T) {
 func TestRemoteStructuredWorkRequiredChecksNegotiation(t *testing.T) {
 	t.Parallel()
 	check := agentWorkCheckRequirement{ID: "tests", Description: "Read the exact native test output", Sources: []string{"agent_observed"}}
-	for _, scenario := range []string{"supported", "legacy_v1", "legacy_v1_without_checks", "explicit_unsupported", "invalid_response", "builtin_verifier", "content_review", "isolated_test"} {
+	for _, scenario := range []string{"supported", "legacy_v1", "legacy_v1_without_checks", "explicit_unsupported", "invalid_response", "builtin_verifier", "content_review", "isolated_test", "isolated_command"} {
 		t.Run(scenario, func(t *testing.T) {
 			runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1)}
 			checks := []agentWorkCheckRequirement{check}
@@ -224,6 +224,9 @@ func TestRemoteStructuredWorkRequiredChecksNegotiation(t *testing.T) {
 			}
 			if scenario == "isolated_test" {
 				checks[0] = workJSTestRequirement()
+			}
+			if scenario == "isolated_command" {
+				checks[0] = workCommandRequirement()
 			}
 			if scenario == "legacy_v1_without_checks" {
 				checks = nil
@@ -275,7 +278,7 @@ func TestRemoteStructuredWorkRequiredChecksNegotiation(t *testing.T) {
 						altered := *request.Agent
 						share := *altered.WorkShare
 						altered.WorkShare = &share
-						for _, extended := range []agentWorkCheckRequirement{independentContentRequirement(), workJSTestRequirement()} {
+						for _, extended := range []agentWorkCheckRequirement{independentContentRequirement(), workJSTestRequirement(), workCommandRequirement()} {
 							share.Spec.RequiredChecks = []agentWorkCheckRequirement{extended}
 							if validateRemoteWorkShare(altered, peer) == nil {
 								t.Errorf("未协商的 %s 合同进入远端结构化分享", extended.Verifier)
@@ -332,9 +335,9 @@ func TestRemoteStructuredWorkRequiredChecksNegotiation(t *testing.T) {
 			if err := json.Unmarshal(out.data(t), &task); err != nil {
 				t.Fatal(err)
 			}
-			wantFallback := scenario == "legacy_v1" || scenario == "explicit_unsupported" || scenario == "builtin_verifier" || scenario == "content_review" || scenario == "isolated_test"
+			wantFallback := scenario == "legacy_v1" || scenario == "explicit_unsupported" || scenario == "builtin_verifier" || scenario == "content_review" || scenario == "isolated_test" || scenario == "isolated_command"
 			wantProbes := 1
-			if len(checks) == 0 || scenario == "builtin_verifier" || scenario == "content_review" || scenario == "isolated_test" {
+			if len(checks) == 0 || scenario == "builtin_verifier" || scenario == "content_review" || scenario == "isolated_test" || scenario == "isolated_command" {
 				wantProbes = 0
 			}
 			if structured == wantFallback || task.ContextIncomplete != wantFallback || probes != wantProbes {

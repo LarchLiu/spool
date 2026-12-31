@@ -215,6 +215,7 @@ func (a *App) observeHumanWorkCandidate(ctx context.Context, identity authIdenti
 			}
 			snapshot.verifiedFiles = review.verifiedFiles
 			snapshot.gitIntegrity = review.gitIntegrity
+			snapshot.commandSnapshots = review.commandSnapshots
 		}
 		return snapshot, nil
 	})
@@ -316,6 +317,13 @@ func (a *App) agentWorkHuman(ctx context.Context, identity authIdentity, in agen
 	}
 	if in.Operation == "decide" && (len(in.Checks) > 0 || !slices.Contains([]string{"accept", "reject", "accept_unverified"}, in.Decision) || strings.TrimSpace(in.Reason) == "" || !validWorkText(512, in.Reason) || in.AcceptRisk != (in.Decision == "accept_unverified")) {
 		return nil, errAgentWorkAccess
+	}
+	scope := agentMCPGrant{identity: identity, chat: in.OriginChat}
+	raw, _ := json.Marshal(in)
+	var err error
+	ctx, err = a.preflightWorkRemoteRecords(ctx, scope, raw, in.Operation)
+	if err != nil {
+		return nil, err
 	}
 	if write {
 		prior, err := a.humanWorkOperation(ctx, identity, in.OriginChat, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {

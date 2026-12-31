@@ -18,8 +18,9 @@ type agentWorkCheckRequirement struct {
 	// 仅显式选择的内建检查可使用宿主检查证据；名称和描述不能暗示执行方法。
 	Verifier string `json:"verifier,omitempty"`
 	// 内容审核路径随说明冻结，不能由调用者临时缩小为更容易通过的文件子集。
-	ReviewPaths []string        `json:"review_paths,omitempty"`
-	Test        *workJSTestSpec `json:"test,omitempty"`
+	ReviewPaths []string         `json:"review_paths,omitempty"`
+	Test        *workJSTestSpec  `json:"test,omitempty"`
+	Command     *workCommandSpec `json:"command,omitempty"`
 }
 
 type agentWorkRequiredCheck struct {
@@ -35,8 +36,9 @@ var workCheckID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 func workChecksSchema() map[string]any {
 	return map[string]any{"type": "array", "maxItems": 8, "items": codeModeSchema(map[string]any{
 		"check_id": workText(64), "description": workText(256),
-		"verifier":     map[string]any{"type": "string", "enum": []string{workGitTreeVerifier, workContentReviewer, workJSTestVerifier}},
+		"verifier":     map[string]any{"type": "string", "enum": []string{workGitTreeVerifier, workContentReviewer, workJSTestVerifier, workCommandVerifier}},
 		"test":         workJSTestSchema(),
+		"command":      workCommandSchema(),
 		"review_paths": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": workText(256)},
 		"sources": map[string]any{"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true,
 			"items": map[string]any{"type": "string", "enum": []string{"agent_observed", "host_verified", "independent_review", "human_confirmed"}}}}, "check_id", "description", "sources")}
@@ -54,7 +56,14 @@ func validateWorkChecks(checks []agentWorkCheckRequirement) error {
 		if check.Test != nil && check.Verifier != workJSTestVerifier {
 			return errors.New("A test contract requires the isolated_js_test verifier")
 		}
+		if check.Command != nil && check.Verifier != workCommandVerifier {
+			return errors.New("A project command requires isolated_project_command")
+		}
 		switch check.Verifier {
+		case workCommandVerifier:
+			if !slices.Contains(check.Sources, "host_verified") || check.ReviewPaths != nil || !check.Command.valid() {
+				return errors.New("A project command requires host_verified, an exact local image ID and frozen bounded argv")
+			}
 		case workJSTestVerifier:
 			if !slices.Contains(check.Sources, "host_verified") || check.ReviewPaths != nil || !check.Test.valid() {
 				return errors.New("An isolated JS test requires host_verified, a .js script, optional distinct files and 1-8 frozen input/expected string cases")
@@ -99,6 +108,10 @@ func workChecksText(checks []agentWorkCheckRequirement) string {
 		text += check.ID + check.Description + check.Verifier + strings.Join(check.ReviewPaths, "") + strings.Join(check.Sources, "")
 		if check.Test != nil {
 			body, _ := json.Marshal(check.Test)
+			text += string(body)
+		}
+		if check.Command != nil {
+			body, _ := json.Marshal(check.Command)
 			text += string(body)
 		}
 	}
@@ -180,8 +193,11 @@ func reviewWorkRequiredChecks(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 			continue
 		}
 		// 同一候选的新测试取代先前的通过；中断或未核实不能沿用旧通过。重采集只继承阻断事实。
-		if current && observed.Verifier == workJSTestVerifier {
+		if current && (observed.Verifier == workJSTestVerifier || observed.Verifier == workCommandVerifier) {
 			delete(hostChecks, id)
+		}
+		if observed.Command != nil && !observed.Command.CleanupConfirmed && observed.State != "running" {
+			r.reason("host_check_stop_unconfirmed")
 		}
 		if observed.Source != "host_verified" || observed.Verification != "verified" {
 			continue
@@ -191,6 +207,22 @@ func reviewWorkRequiredChecks(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 			hostChecks[id] = observed
 		} else if current && observed.Status == "passed" {
 			hostChecks[id] = observed
+		}
+	}
+	// 旧候选或旧修订的运行中检查与容器停止责任不能被新候选或新通过掩盖。
+	cleanupBodies, err := workReviewBodies(ctx, tx, h, "command_stop_obligations", `SELECT h.body FROM agent_work_host_checks h JOIN agent_work_candidates c ON c.candidate_id=h.candidate_id WHERE h.user_id=? AND h.origin_chat=? AND json_extract(c.body,'$.work_id')=? AND json_extract(h.body,'$.command.cleanup_confirmed')=0 AND json_extract(h.body,'$.state') IN ('running','interrupted','cleanup_unconfirmed') ORDER BY h.sequence LIMIT 1025`, 1024, grant.identity.User.ID, grant.chat, candidate.WorkID)
+	if err != nil {
+		return err
+	}
+	for _, body := range cleanupBodies {
+		var observed agentWorkHostCheck
+		if err := json.Unmarshal(body, &observed); err != nil {
+			return err
+		}
+		if observed.State == "running" {
+			r.reason("host_check_running")
+		} else {
+			r.reason("host_check_stop_unconfirmed")
 		}
 	}
 	independentBodies, err := workReviewBodies(ctx, tx, h, "independent_reviews", `SELECT body FROM agent_work_independent_reviews WHERE user_id=? AND origin_chat=? AND candidate_id=? ORDER BY sequence LIMIT 33`, 32, grant.identity.User.ID, grant.chat, candidate.ID)
@@ -266,8 +298,14 @@ func reviewWorkRequiredChecks(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 			}
 		}
 		if observed, ok := hostChecks[requirement.ID]; ok && observed.Verifier == requirement.Verifier && slices.Contains(requirement.Sources, "host_verified") {
-			if observed.Status == "failed" || check.Status != "failed" && (observed.Verifier != workJSTestVerifier || observed.completeJSTest(requirement)) {
+			if observed.Status == "failed" || check.Status != "failed" && (observed.Verifier != workJSTestVerifier || observed.completeJSTest(requirement)) && (observed.Verifier != workCommandVerifier || observed.completeCommand(requirement)) {
 				check.Status, check.Source, check.EvidenceID, check.ConfirmedBy = observed.Status, observed.Source, observed.ID, observed.CheckedBy
+				if observed.Verifier == workCommandVerifier {
+					check.ConfirmedBy = ""
+					if observed.Status == "passed" {
+						r.commandSnapshots = append(r.commandSnapshots, observed.Command.workCommandSnapshot)
+					}
+				}
 				if observed.Verifier == workJSTestVerifier {
 					check.ConfirmedBy = "" // 人工批准执行不是人工确认测试通过。
 					if observed.Status == "passed" {

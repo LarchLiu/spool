@@ -63,7 +63,7 @@ func (in *agentWorkEvidenceInput) validate() error {
 func (a *App) parentWorkEvidenceCapabilities(grant agentMCPGrant) []codeModeCapability {
 	id := workText(128)
 	return []codeModeCapability{
-		workCapability("record_evidence", "write", "Bind an existing report from the candidate's exact local structured execution to that candidate and its frozen work/item revisions. check_name is only a label, not an acceptance requirement. Source is fixed as worker_claim even for a parent summary; records never assert checks passed, candidate consistency or acceptance. Does not execute tools, grant permission or resolve failures. Use a stable request_id; duplicate report/check bindings do not create progress.",
+		workCapability("record_evidence", "write", "Bind an existing report from the candidate's exact owned structured execution (local or explicitly negotiated remote) to that candidate and its frozen work/item revisions. check_name is only a label, not an acceptance requirement. Source is fixed as worker_claim even for a parent summary; records never assert checks passed, candidate consistency or acceptance. Does not execute tools, grant permission or resolve failures. Use a stable request_id; duplicate report/check bindings do not create progress.",
 			codeModeSchema(map[string]any{"candidate_id": id, "request_id": id, "report_id": id, "check_name": workText(160)}, "candidate_id", "request_id", "report_id", "check_name"),
 			func(ctx context.Context, in agentWorkEvidenceInput) (any, error) {
 				if err := in.validate(); err != nil {
@@ -123,9 +123,6 @@ func (a *App) readWorkEvidenceCandidate(ctx context.Context, tx *sql.Tx, grant a
 	if err != nil {
 		return candidate, err
 	}
-	if candidate.Request.Execution.Server != localAgentServer {
-		return candidate, errAgentWorkAccess
-	}
 	item, _, _, err := a.ownedWorkExecution(ctx, tx, grant, candidate.Request.Execution)
 	if err != nil {
 		return candidate, err
@@ -137,6 +134,16 @@ func (a *App) readWorkEvidenceCandidate(ctx context.Context, tx *sql.Tx, grant a
 		if err := (&approvedAgentWork{item: item}).checkCurrent(ctx, tx); err != nil {
 			return candidate, err
 		}
+	}
+	if candidate.Request.Execution.Server != localAgentServer {
+		proof, err := a.checkWorkRemoteProofTx(ctx, tx, grant, candidate.Request.Execution)
+		if err != nil || candidate.Remote == nil || candidate.Remote.ShareID != proof.Origin.ShareID || candidate.Remote.ShareRevision != proof.Origin.ShareRevision || proof.Item != candidate.agentWorkAssignmentRef || proof.WorkID != candidate.WorkID || proof.SpecRevision != candidate.SpecRevision {
+			return candidate, errAgentWorkAccess
+		}
+		if current && candidate.Remote.ScopeDigest != proof.Origin.ScopeDigest {
+			return candidate, errAgentWorkRevision
+		}
+		return candidate, nil
 	}
 	var accessible bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p JOIN project_members m ON m.project_id=p.id WHERE p.id=? AND m.user_id=? AND p.archived=0)`, item.Project, grant.identity.User.ID).Scan(&accessible); err != nil {

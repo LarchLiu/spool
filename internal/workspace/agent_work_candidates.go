@@ -45,20 +45,21 @@ type agentWorkCandidateInput struct {
 
 type agentWorkCandidate struct {
 	agentWorkAssignmentRef
-	ID               string                  `json:"candidate_id"`
-	WorkID           string                  `json:"work_id"`
-	SpecRevision     int                     `json:"spec_revision"`
-	Request          agentWorkCandidateInput `json:"request"`
-	Head             string                  `json:"head,omitempty"`
-	Tree             string                  `json:"tree,omitempty"`
-	Digest           string                  `json:"digest,omitempty"`
-	FileCount        int                     `json:"file_count"`
-	IdentityVerified bool                    `json:"identity_verified"`
-	Immutable        bool                    `json:"immutable"`
-	Verification     string                  `json:"verification"`
-	Reason           string                  `json:"reason"`
-	Source           string                  `json:"source"`
-	CreatedAt        int64                   `json:"created_at"`
+	ID               string                     `json:"candidate_id"`
+	WorkID           string                     `json:"work_id"`
+	SpecRevision     int                        `json:"spec_revision"`
+	Request          agentWorkCandidateInput    `json:"request"`
+	Head             string                     `json:"head,omitempty"`
+	Tree             string                     `json:"tree,omitempty"`
+	Digest           string                     `json:"digest,omitempty"`
+	FileCount        int                        `json:"file_count"`
+	IdentityVerified bool                       `json:"identity_verified"`
+	Immutable        bool                       `json:"immutable"`
+	Verification     string                     `json:"verification"`
+	Reason           string                     `json:"reason"`
+	Source           string                     `json:"source"`
+	CreatedAt        int64                      `json:"created_at"`
+	Remote           *workRemoteCandidateOrigin `json:"remote,omitempty"`
 }
 
 func (in *agentWorkCandidateInput) validate() error {
@@ -84,7 +85,7 @@ func (in *agentWorkCandidateInput) validate() error {
 func (a *App) parentWorkCandidateCapabilities(grant agentMCPGrant) []codeModeCapability {
 	id, revision := workText(128), workInteger(1, 1<<30)
 	return []codeModeCapability{
-		workCapability("capture_candidate", "write", "Capture a complete bounded candidate identity for an exact locally owned structured execution. git_commit requires a full immutable commit ID; git_worktree includes HEAD, index and tracked/untracked non-ignored files; files hashes explicitly named relative artifacts. Does not run checks or accept work. Mutable snapshots are always unverified: matching digests do not prove coordinated or unchanged execution. Remote evidence capture is not yet negotiated.",
+		workCapability("capture_candidate", "write", "Capture a complete bounded candidate identity for an exact owned structured execution. git_commit requires a full immutable commit ID; git_worktree includes HEAD, index and tracked/untracked non-ignored files; files hashes explicitly named relative artifacts. Does not run checks or accept work. Mutable snapshots are always unverified: matching digests do not prove coordinated or unchanged execution. Remote capture requires work-candidates-v1 and supports only exact git_commit identities; signed remote snapshots stay unverified on this host and cannot qualify for Agent acceptance. Every remote access rechecks current scope and task permission, without restarting the Worker.",
 			codeModeSchema(map[string]any{"execution": workExecutionSchema(), "request_id": id,
 				"kind": map[string]any{"type": "string", "enum": []string{"git_commit", "git_worktree", "files"}}, "commit": workText(64),
 				"paths": map[string]any{"type": "array", "maxItems": 16, "items": workText(256)}}, "execution", "request_id", "kind"),
@@ -134,6 +135,12 @@ func (a *App) parentWorkCandidateCapabilities(grant agentMCPGrant) []codeModeCap
 						return nil, err
 					}
 					for _, candidate := range page.Items {
+						if candidate.Request.Execution.Server != localAgentServer {
+							if _, err := a.readWorkEvidenceCandidate(ctx, tx, grant, candidate.ID, false); err != nil {
+								return nil, err
+							}
+							continue
+						}
 						item, _, _, err := a.ownedWorkExecution(ctx, tx, grant, candidate.Request.Execution)
 						if err != nil || item.agentWorkAssignmentRef != candidate.agentWorkAssignmentRef {
 							return nil, errAgentWorkAccess
@@ -168,6 +175,14 @@ func (a *App) checkWorkCandidateTarget(ctx context.Context, tx *sql.Tx, grant ag
 	}
 	target.Item = item
 	target.Project.ID = item.Project
+	if item.Server != localAgentServer {
+		proof, err := a.checkWorkRemoteProofTx(ctx, tx, grant, ref)
+		if err != nil || proof.Item != item.agentWorkAssignmentRef || proof.WorkID != item.WorkID || proof.SpecRevision != item.SpecRevision {
+			return target, errAgentWorkAccess
+		}
+		target.Project.Path = proof.Origin.ScopeDigest
+		return target, nil
+	}
 	err = tx.QueryRowContext(ctx, `SELECT p.path FROM projects p JOIN project_members m ON m.project_id=p.id WHERE p.id=? AND m.user_id=? AND p.archived=0`,
 		item.Project, grant.identity.User.ID).Scan(&target.Project.Path)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -197,7 +212,7 @@ func (a *App) captureWorkCandidate(ctx context.Context, grant agentMCPGrant, in 
 		return nil, err
 	}
 	if in.Execution.Server != localAgentServer {
-		return nil, errors.New("Remote candidate capture requires explicit evidence protocol support; remote claims are not host-verified candidates")
+		return a.captureRemoteWorkCandidate(ctx, grant, in)
 	}
 	var prior agentWorkCandidate
 	var found bool
@@ -273,7 +288,7 @@ func (a *App) observeWorkCandidate(ctx context.Context, directory, project strin
 		return candidate, err
 	}
 	if in.Kind == "git_commit" {
-		commit, err := readWorkspaceGit(ctx, directory, 256, "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", in.Commit+"^{commit}")
+		commit, err := readWorkspaceGit(ctx, directory, 256, "--no-lazy-fetch", "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", in.Commit+"^{commit}")
 		if err != nil || strings.TrimSpace(string(commit)) != in.Commit {
 			return candidate, errWorkCandidateUnavailable
 		}
@@ -285,11 +300,11 @@ func (a *App) observeWorkCandidate(ctx context.Context, directory, project strin
 		if path := strings.TrimSuffix(strings.TrimSuffix(string(prefix), "\n"), "/"); path != "" {
 			treeRef = in.Commit + ":" + path
 		}
-		tree, err := readWorkspaceGit(ctx, directory, 256, "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", treeRef)
+		tree, err := readWorkspaceGit(ctx, directory, 256, "--no-lazy-fetch", "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", treeRef)
 		if err != nil || !gitCommitID.MatchString(strings.TrimSpace(string(tree))) {
 			return candidate, errWorkCandidateUnavailable
 		}
-		kind, err := readWorkspaceGit(ctx, directory, 32, "--no-replace-objects", "cat-file", "-t", strings.TrimSpace(string(tree)))
+		kind, err := readWorkspaceGit(ctx, directory, 32, "--no-lazy-fetch", "--no-replace-objects", "cat-file", "-t", strings.TrimSpace(string(tree)))
 		if err != nil || strings.TrimSpace(string(kind)) != "tree" {
 			return candidate, errWorkCandidateUnavailable
 		}
@@ -301,7 +316,7 @@ func (a *App) observeWorkCandidate(ctx context.Context, directory, project strin
 	h := sha256.New()
 	candidateHashField(h, []byte(in.Kind))
 	if in.Kind == "git_worktree" {
-		head, err := readWorkspaceGit(ctx, directory, 256, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}")
+		head, err := readWorkspaceGit(ctx, directory, 256, "--no-lazy-fetch", "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}")
 		if err != nil || !gitCommitID.MatchString(strings.TrimSpace(string(head))) {
 			return candidate, errWorkCandidateUnavailable
 		}

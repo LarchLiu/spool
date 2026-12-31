@@ -35,8 +35,9 @@ type agentWorkReview struct {
 	UnresolvedReportIDs []string                 `json:"unresolved_report_ids"`
 	Reasons             []string                 `json:"reasons"`
 	// 仅用于接受前重验，来源是已纳入版本指纹的精确收据，不写回审阅 JSON。
-	verifiedFiles [][]workReviewArtifact
-	gitIntegrity  bool
+	verifiedFiles    [][]workReviewArtifact
+	gitIntegrity     bool
+	commandSnapshots []workCommandSnapshot
 }
 
 func (r *agentWorkReview) reason(reason string) {
@@ -269,6 +270,16 @@ func (a *App) reviewWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 			}
 		}
 	}
+	if candidate.Remote != nil {
+		proof, err := workRemoteProof(ctx, grant, candidate.Request.Execution)
+		if err != nil {
+			return r, err
+		}
+		if candidate.Remote.ScopeDigest != proof.Origin.ScopeDigest {
+			r.Current = false
+			r.reason("remote_scope_changed")
+		}
+	}
 	if !candidate.Immutable || !candidate.IdentityVerified {
 		r.reason("candidate_write_coordination_unverified")
 	}
@@ -282,7 +293,7 @@ func (a *App) reviewWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 			r.HumanEligible = false
 		}
 	}
-	for _, reason := range []string{"stop_obligation_unconfirmed", "work_execution_query_uncertain", "failed_native_observation", "failed_host_check", "host_check_running", "failed_independent_review", "independent_review_running", "execution_facts_conflict", "unresolved_failed_executions"} {
+	for _, reason := range []string{"stop_obligation_unconfirmed", "work_execution_query_uncertain", "failed_native_observation", "failed_host_check", "host_check_running", "host_check_stop_unconfirmed", "failed_independent_review", "independent_review_running", "execution_facts_conflict", "unresolved_failed_executions"} {
 		if slices.Contains(r.Reasons, reason) {
 			r.HumanEligible = false
 		}

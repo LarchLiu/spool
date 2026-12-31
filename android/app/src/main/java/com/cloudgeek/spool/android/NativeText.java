@@ -171,6 +171,7 @@ final class NativeText {
             case "Check execution status": return "核查执行状态";
             case "Check for updates": return "检查更新";
             case "Check result": return "检查结果";
+            case "Check stop confirmed": return "检查停止已确认";
             case "Checking for updates...": return "正在检查更新…";
             case "Checking project permissions…": return "正在检查项目权限…";
             case "Checklist extraction creates threads.": return "从清单提取 Thread。";
@@ -220,13 +221,13 @@ final class NativeText {
             case "Command execution": return "执行命令";
             case "Commit message": return "提交信息";
             case "Commit staged changes": return "提交已暂存修改";
-            case "Compact": return "紧凑";
             default: return null;
         }
     }
 
     private static String chinese1(String key) {
         switch (key) {
+            case "Compact": return "紧凑";
             case "Compact context": return "压缩上下文";
             case "Compact older conversation history": return "压缩较早的对话历史";
             case "Compacted history could not be confirmed. Reload this chat to check its native history.": return "无法确认压缩后的历史。请重新加载此聊天以检查原生历史。";
@@ -260,6 +261,7 @@ final class NativeText {
             case "Connecting…": return "正在连接…";
             case "Connection": return "连接";
             case "Connection failed": return "连接异常";
+            case "Container image": return "容器镜像";
             case "Content review (not tests)": return "内容审核（非测试）";
             case "Contents": return "目录";
             case "Context compaction completed.": return "上下文压缩已完成。";
@@ -425,14 +427,14 @@ final class NativeText {
             case "Enable embedded Tailscale before using an Auth Key.": return "请先开启内置 Tailscale，再使用 Auth Key。";
             case "Enable full access": return "启用完全访问";
             case "Enable full screen": return "启用全屏";
-            case "Enlarge diagram": return "放大查看";
-            case "Enter a chat title of 1–200 characters": return "请输入 1–200 个字符的对话标题";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Enlarge diagram": return "放大查看";
+            case "Enter a chat title of 1–200 characters": return "请输入 1–200 个字符的对话标题";
             case "Enter a conversation name": return "请输入会话名称";
             case "Enter a finite number or leave this field empty.": return "请输入有限数值，或将此字段留空。";
             case "Enter a message of up to 2000 characters.": return "请输入不超过 2000 字的消息。";
@@ -450,6 +452,7 @@ final class NativeText {
             case "Example message": return "示例消息";
             case "Excel preview": return "Excel 预览";
             case "Execution status unverified": return "执行状态未核实";
+            case "Exit code": return "退出码";
             case "Exit code {code}": return "退出码 {code}";
             case "Expand commit area": return "展开提交区";
             case "Expanded": return "已展开";
@@ -600,6 +603,7 @@ final class NativeText {
             case "Invalid upload filename": return "上传文件名无效";
             case "Invite people": return "邀请成员";
             case "Isolated JavaScript tests": return "隔离的 JavaScript 测试";
+            case "Isolated project command": return "隔离项目检查";
             case "Kanban": return "看板";
             case "Keep current mode": return "保持当前模式";
             case "Keep current model": return "保持当前模型";
@@ -629,16 +633,16 @@ final class NativeText {
             case "Loading conversation…": return "正在加载对话…";
             case "Loading diff…": return "正在加载差异…";
             case "Loading earlier messages…": return "正在加载更早的消息…";
-            case "Loading files…": return "正在加载文件…";
-            case "Loading file…": return "正在加载文件…";
-            case "Loading interactive component…": return "正在加载交互组件…";
-            case "Loading session directory…": return "正在加载会话目录…";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Loading files…": return "正在加载文件…";
+            case "Loading file…": return "正在加载文件…";
+            case "Loading interactive component…": return "正在加载交互组件…";
+            case "Loading session directory…": return "正在加载会话目录…";
             case "Loading tool details…": return "正在加载工具详情…";
             case "Loading…": return "正在加载…";
             case "Local": return "本地";
@@ -777,6 +781,7 @@ final class NativeText {
             case "Or pick one you like": return "也可以选一个喜欢的";
             case "Other answer": return "其他回答";
             case "Other windows changed these colors. Your draft is kept. Reload or confirm overwrite.": return "其他窗口已更改这些配色，草稿已保留。请重新加载或确认覆盖。";
+            case "Output digest": return "输出摘要";
             case "Output truncated. Read conversation history for details.": return "内容已截断，可查看会话历史了解详情。";
             case "Output truncated. Read remote history for details.": return "内容已截断，可读取远端历史了解详情。";
             case "Overview": return "概览";
@@ -834,17 +839,17 @@ final class NativeText {
             case "Preparing Agent…": return "正在准备 Agent…";
             case "Preparing device identity…": return "正在生成设备身份…";
             case "Preparing goal control…": return "正在准备目标控制…";
-            case "Preparing native command…": return "正在准备原生命令…";
-            case "Preparing to compact context…": return "正在准备压缩上下文…";
-            case "Preview": return "预览";
-            case "Preview action": return "预览操作";
-            case "Preview input": return "预览输入框";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "Preparing native command…": return "正在准备原生命令…";
+            case "Preparing to compact context…": return "正在准备压缩上下文…";
+            case "Preview": return "预览";
+            case "Preview action": return "预览操作";
+            case "Preview input": return "预览输入框";
             case "Preview only: your display mode and saved colors do not change.": return "仅供预览，不会改变显示模式或已保存的配色。";
             case "Preview truncated. Download the full file to see all content.": return "预览内容已截断，下载文件可查看完整内容。";
             case "Preview {name}": return "预览 {name}";
@@ -891,6 +896,7 @@ final class NativeText {
             case "Read the documents and check source code when needed to answer": return "读取文档，必要时回查源码回答问题";
             case "Read {path}": return "读取 {path}";
             case "Read-only": return "只读";
+            case "Read-only candidate": return "只读候选";
             case "Readability conflicts": return "可读性冲突";
             case "Reading font": return "正文字体";
             case "Reading font and spacing affect prose, not controls, inputs, code, or wide tables.": return "正文字体和行距仅影响正文，不影响控件、输入框、代码或宽表格。";
@@ -932,6 +938,7 @@ final class NativeText {
             case "Remote connection": return "远程连接";
             case "Remote desktop": return "远程桌面";
             case "Remote history": return "远端历史";
+            case "Remote identity is not a host-verified check. Explicit risk acceptance is required.": return "远端身份不等于宿主核验检查通过，接受时必须明确确认未核验风险。";
             case "Remove reference to {thread}": return "移除对 {thread} 的引用";
             case "Remove remote target": return "移除远端目标";
             case "Remove {name}": return "移除 {name}";
@@ -1038,6 +1045,12 @@ final class NativeText {
             case "Send answers": return "提交回答";
             case "Send failed": return "发送失败";
             case "Send group message": return "发送群聊消息";
+            default: return null;
+        }
+    }
+
+    private static String chinese5(String key) {
+        switch (key) {
             case "Send message": return "发送消息";
             case "Send now": return "立即发送";
             case "Send private message": return "发送私聊消息";
@@ -1045,12 +1058,7 @@ final class NativeText {
             case "Send voice message": return "发送语音消息";
             case "Sending…": return "发送中…";
             case "Serif": return "衬线字体";
-            default: return null;
-        }
-    }
-
-    private static String chinese5(String key) {
-        switch (key) {
+            case "Server": return "服务器";
             case "Server connection": return "服务器连接";
             case "Server identity (SHA-256)": return "服务器身份（SHA-256）";
             case "Server settings": return "服务器设置";
@@ -1087,6 +1095,7 @@ final class NativeText {
             case "Skip confirmation when sending messages to subagents within the selected scope. This does not grant additional permissions.": return "在所选范围内给子 Agent 留言时免于确认。这不会授予额外权限。";
             case "Skip permission checks. Only use in trusted projects.": return "不进行权限检查，仅用于可信项目。";
             case "Small text": return "小字号";
+            case "Snapshot digest": return "快照摘要";
             case "Some history steps could not be read": return "部分历史步骤未能读取";
             case "Some preferences could not be reset: {groups}. Retry those groups.": return "部分设置组未能恢复默认：{groups}。请重试这些组。";
             case "Some rounds are not shown in this recent-call window.": return "部分轮次不在当前近期调用窗口中。";
@@ -1242,6 +1251,12 @@ final class NativeText {
             case "Tracked": return "已跟踪";
             case "Tracked files will be restored to their staged version. Untracked files will be deleted. Staged changes are kept. This cannot be undone.": return "已跟踪文件将恢复到暂存区的版本，未跟踪文件将被删除。已暂存的修改会保留。此操作无法撤销。";
             case "Transcribing…": return "正在转写…";
+            default: return null;
+        }
+    }
+
+    private static String chinese6(String key) {
+        switch (key) {
             case "Transparency effects": return "透明效果";
             case "Trusted server": return "互信服务器";
             case "Turn on Wireless debugging in Developer options, then try again.": return "请在开发者选项中打开“无线调试”，然后重试。";
@@ -1251,12 +1266,6 @@ final class NativeText {
             case "Unavailable": return "不可用";
             case "Undo correction": return "撤销修正";
             case "Unknown: {value}": return "未知：{value}";
-            default: return null;
-        }
-    }
-
-    private static String chinese6(String key) {
-        switch (key) {
             case "Unpin chat": return "取消置顶聊天";
             case "Unstage all": return "全部取消暂存";
             case "Unstage {path}": return "取消暂存 {path}";
@@ -1331,6 +1340,7 @@ final class NativeText {
             case "Work authorizations": return "工作授权";
             case "Work context incomplete. Independent verification is unavailable.": return "工作上下文不完整，无法独立核查。";
             case "Work in progress": return "工作进行中";
+            case "Work share": return "工作分享";
             case "Worked for {minutes}m {seconds}s": return "已工作 {minutes} 分 {seconds} 秒";
             case "Worked for {seconds}s": return "已工作 {seconds} 秒";
             case "Worker report (not verified)": return "Worker 报告（未经核实）";
@@ -1447,6 +1457,12 @@ final class NativeText {
             case "meetings.notesRunning": return "正在生成纪要和待办…";
             case "meetings.notesSendTo": return "为生成纪要和建议待办，会议标题、正文、时间戳和说话人标签将发送给{agent} 及其模型提供方，必要时分批发送。没有可用的对话稿时，会改用符合长度限制的原始转录，其中可能包含手工标注的说话人姓名。正文也可能含有可识别身份的信息。不会发送录音或对话稿显示名称。";
             case "meetings.notificationsRequired": return "请先允许通知，再录制会议。";
+            default: return null;
+        }
+    }
+
+    private static String chinese7(String key) {
+        switch (key) {
             case "meetings.openNotesChat": return "打开纪要会话";
             case "meetings.openProject": return "打开 {project} 的会议";
             case "meetings.pause": return "暂停录音";
@@ -1457,12 +1473,6 @@ final class NativeText {
             case "meetings.recordedTime": return "已录时长";
             case "meetings.recordingUnavailable": return "此设备正在为另一个项目录音。";
             case "meetings.resume": return "继续录音";
-            default: return null;
-        }
-    }
-
-    private static String chinese7(String key) {
-        switch (key) {
             case "meetings.retryNotes": return "重新生成纪要和待办";
             case "meetings.returnPaused": return "录音已暂停 · 返回会议";
             case "meetings.returnPausing": return "正在暂停录音 · 返回会议";
@@ -1520,6 +1530,7 @@ final class NativeText {
             default: return null;
         }
     }
+
     private static String japanese(String key) {
         String value;
         if ((value = japanese0(key)) != null) return value;
@@ -1684,6 +1695,7 @@ final class NativeText {
             case "Check execution status": return "実行状態を確認";
             case "Check for updates": return "アップデートを確認";
             case "Check result": return "チェック結果";
+            case "Check stop confirmed": return "チェックの停止を確認済み";
             case "Checking for updates...": return "アップデートを確認中…";
             case "Checking project permissions…": return "プロジェクトの権限を確認中…";
             case "Checklist extraction creates threads.": return "チェックリストから Thread を作成します。";
@@ -1733,13 +1745,13 @@ final class NativeText {
             case "Command execution": return "コマンドの実行";
             case "Commit message": return "コミットメッセージ";
             case "Commit staged changes": return "ステージ済みの変更をコミット";
-            case "Compact": return "コンパクト";
             default: return null;
         }
     }
 
     private static String japanese1(String key) {
         switch (key) {
+            case "Compact": return "コンパクト";
             case "Compact context": return "コンテキストを圧縮";
             case "Compact older conversation history": return "古い会話履歴を圧縮";
             case "Compacted history could not be confirmed. Reload this chat to check its native history.": return "圧縮後の履歴を確認できませんでした。このチャットを再読み込みしてネイティブ履歴を確認してください。";
@@ -1773,6 +1785,7 @@ final class NativeText {
             case "Connecting…": return "接続中…";
             case "Connection": return "接続";
             case "Connection failed": return "接続エラー";
+            case "Container image": return "コンテナーイメージ";
             case "Content review (not tests)": return "内容レビュー（テストではありません）";
             case "Contents": return "目次";
             case "Context compaction completed.": return "コンテキストの圧縮が完了しました。";
@@ -1938,14 +1951,14 @@ final class NativeText {
             case "Enable embedded Tailscale before using an Auth Key.": return "Auth Key を使う前に内蔵 Tailscale を有効にしてください。";
             case "Enable full access": return "フルアクセスを有効化";
             case "Enable full screen": return "全画面表示を有効化";
-            case "Enlarge diagram": return "図を拡大表示";
-            case "Enter a chat title of 1–200 characters": return "チャットのタイトルを1～200文字で入力してください";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Enlarge diagram": return "図を拡大表示";
+            case "Enter a chat title of 1–200 characters": return "チャットのタイトルを1～200文字で入力してください";
             case "Enter a conversation name": return "会話名を入力してください";
             case "Enter a finite number or leave this field empty.": return "有限の数値を入力するか、このフィールドを空欄にしてください。";
             case "Enter a message of up to 2000 characters.": return "2000 文字以内のメッセージを入力してください。";
@@ -1963,6 +1976,7 @@ final class NativeText {
             case "Example message": return "メッセージの例";
             case "Excel preview": return "Excel プレビュー";
             case "Execution status unverified": return "実行状態は未確認";
+            case "Exit code": return "終了コード";
             case "Exit code {code}": return "終了コード {code}";
             case "Expand commit area": return "コミット欄を展開";
             case "Expanded": return "展開済み";
@@ -2113,6 +2127,7 @@ final class NativeText {
             case "Invalid upload filename": return "アップロードするファイル名が無効です";
             case "Invite people": return "メンバーを招待";
             case "Isolated JavaScript tests": return "隔離環境での JavaScript テスト";
+            case "Isolated project command": return "分離されたプロジェクトチェック";
             case "Kanban": return "カンバン";
             case "Keep current mode": return "現在のモードを維持";
             case "Keep current model": return "現在のモデルを維持";
@@ -2142,16 +2157,16 @@ final class NativeText {
             case "Loading conversation…": return "会話を読み込み中…";
             case "Loading diff…": return "差分を読み込み中…";
             case "Loading earlier messages…": return "以前のメッセージを読み込み中…";
-            case "Loading files…": return "ファイル一覧を読み込み中…";
-            case "Loading file…": return "ファイルを読み込み中…";
-            case "Loading interactive component…": return "インタラクティブコンポーネントを読み込み中…";
-            case "Loading session directory…": return "セッションディレクトリを読み込み中…";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Loading files…": return "ファイル一覧を読み込み中…";
+            case "Loading file…": return "ファイルを読み込み中…";
+            case "Loading interactive component…": return "インタラクティブコンポーネントを読み込み中…";
+            case "Loading session directory…": return "セッションディレクトリを読み込み中…";
             case "Loading tool details…": return "ツールの詳細を読み込み中…";
             case "Loading…": return "読み込み中…";
             case "Local": return "ローカル";
@@ -2290,6 +2305,7 @@ final class NativeText {
             case "Or pick one you like": return "好きなアバターを選ぶ";
             case "Other answer": return "その他の回答";
             case "Other windows changed these colors. Your draft is kept. Reload or confirm overwrite.": return "別のウィンドウで配色が変更されました。下書きは保持されています。再読み込みするか、上書きを確認してください。";
+            case "Output digest": return "出力ダイジェスト";
             case "Output truncated. Read conversation history for details.": return "出力は省略されています。詳細は会話履歴を確認してください。";
             case "Output truncated. Read remote history for details.": return "出力は省略されています。詳細はリモート履歴を確認してください。";
             case "Overview": return "概要";
@@ -2347,17 +2363,17 @@ final class NativeText {
             case "Preparing Agent…": return "Agent を準備中…";
             case "Preparing device identity…": return "端末の識別情報を準備中…";
             case "Preparing goal control…": return "目標の操作を準備中…";
-            case "Preparing native command…": return "ネイティブコマンドを準備中…";
-            case "Preparing to compact context…": return "コンテキストの圧縮を準備中…";
-            case "Preview": return "プレビュー";
-            case "Preview action": return "プレビュー操作";
-            case "Preview input": return "プレビュー入力欄";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "Preparing native command…": return "ネイティブコマンドを準備中…";
+            case "Preparing to compact context…": return "コンテキストの圧縮を準備中…";
+            case "Preview": return "プレビュー";
+            case "Preview action": return "プレビュー操作";
+            case "Preview input": return "プレビュー入力欄";
             case "Preview only: your display mode and saved colors do not change.": return "プレビューのみです。表示モードや保存済みの配色は変わりません。";
             case "Preview truncated. Download the full file to see all content.": return "プレビューは省略されています。全体はダウンロードして確認してください。";
             case "Preview {name}": return "{name}をプレビュー";
@@ -2404,6 +2420,7 @@ final class NativeText {
             case "Read the documents and check source code when needed to answer": return "文書を読み、必要に応じてソースを確認して回答";
             case "Read {path}": return "{path} を読み取り";
             case "Read-only": return "読み取り専用";
+            case "Read-only candidate": return "読み取り専用の候補";
             case "Readability conflicts": return "読みやすさの問題";
             case "Reading font": return "本文フォント";
             case "Reading font and spacing affect prose, not controls, inputs, code, or wide tables.": return "本文フォントと行間は本文にのみ適用され、操作部品、入力欄、コード、幅の広い表には影響しません。";
@@ -2445,6 +2462,7 @@ final class NativeText {
             case "Remote connection": return "リモート接続";
             case "Remote desktop": return "リモートデスクトップ";
             case "Remote history": return "リモート履歴";
+            case "Remote identity is not a host-verified check. Explicit risk acceptance is required.": return "リモートの識別情報はホスト検証の合格を意味しません。未検証のリスクを明示的に承認する必要があります。";
             case "Remove reference to {thread}": return "{thread} の参照を削除";
             case "Remove remote target": return "リモート送信先を解除";
             case "Remove {name}": return "{name}を削除";
@@ -2551,6 +2569,12 @@ final class NativeText {
             case "Send answers": return "回答を送信";
             case "Send failed": return "送信失敗";
             case "Send group message": return "グループメッセージを送信";
+            default: return null;
+        }
+    }
+
+    private static String japanese5(String key) {
+        switch (key) {
             case "Send message": return "メッセージを送信";
             case "Send now": return "今すぐ送信";
             case "Send private message": return "プライベートメッセージを送信";
@@ -2558,12 +2582,7 @@ final class NativeText {
             case "Send voice message": return "音声メッセージを送信";
             case "Sending…": return "送信中…";
             case "Serif": return "セリフ体";
-            default: return null;
-        }
-    }
-
-    private static String japanese5(String key) {
-        switch (key) {
+            case "Server": return "サーバー";
             case "Server connection": return "サーバー接続";
             case "Server identity (SHA-256)": return "Server identity (SHA-256)";
             case "Server settings": return "サーバー設定";
@@ -2600,6 +2619,7 @@ final class NativeText {
             case "Skip confirmation when sending messages to subagents within the selected scope. This does not grant additional permissions.": return "選択した範囲の子 Agent へのメッセージ送信時に確認を省略します。追加の権限は付与しません。";
             case "Skip permission checks. Only use in trusted projects.": return "権限チェックを省略します。信頼できるプロジェクトでのみ使用してください。";
             case "Small text": return "小さい文字";
+            case "Snapshot digest": return "スナップショットのダイジェスト";
             case "Some history steps could not be read": return "一部の履歴ステップを読み取れませんでした";
             case "Some preferences could not be reset: {groups}. Retry those groups.": return "一部の設定グループを既定に戻せませんでした：{groups}。該当するグループでやり直してください。";
             case "Some rounds are not shown in this recent-call window.": return "この最近の呼び出し一覧には、一部のラウンドが表示されていません。";
@@ -2755,6 +2775,12 @@ final class NativeText {
             case "Tracked": return "追跡済み";
             case "Tracked files will be restored to their staged version. Untracked files will be deleted. Staged changes are kept. This cannot be undone.": return "追跡済みファイルをステージ済みの内容に戻し、未追跡ファイルを削除します。ステージ済みの変更は保持されます。この操作は元に戻せません。";
             case "Transcribing…": return "文字起こし中…";
+            default: return null;
+        }
+    }
+
+    private static String japanese6(String key) {
+        switch (key) {
             case "Transparency effects": return "透過効果";
             case "Trusted server": return "信頼済みサーバー";
             case "Turn on Wireless debugging in Developer options, then try again.": return "開発者向けオプションで「ワイヤレスデバッグ」をオンにしてから、もう一度お試しください。";
@@ -2764,12 +2790,6 @@ final class NativeText {
             case "Unavailable": return "利用不可";
             case "Undo correction": return "修正を取り消す";
             case "Unknown: {value}": return "不明：{value}";
-            default: return null;
-        }
-    }
-
-    private static String japanese6(String key) {
-        switch (key) {
             case "Unpin chat": return "チャットのピン留めを解除";
             case "Unstage all": return "すべてステージ解除";
             case "Unstage {path}": return "{path} のステージを解除";
@@ -2844,6 +2864,7 @@ final class NativeText {
             case "Work authorizations": return "作業の許可";
             case "Work context incomplete. Independent verification is unavailable.": return "作業コンテキストが不完全なため、独立した検証はできません。";
             case "Work in progress": return "作業中";
+            case "Work share": return "作業の共有";
             case "Worked for {minutes}m {seconds}s": return "実行時間 {minutes} 分 {seconds} 秒";
             case "Worked for {seconds}s": return "実行時間 {seconds} 秒";
             case "Worker report (not verified)": return "ワーカーの報告（未検証）";
@@ -2960,6 +2981,12 @@ final class NativeText {
             case "meetings.notesRunning": return "議事録とタスクを作成しています…";
             case "meetings.notesSendTo": return "議事録とタスク案の作成では、{agent} とそのモデルの提供元に会議のタイトル、本文、タイムスタンプ、話者ラベルが送られます。必要に応じて分割して送信します。使用できる対話稿がない場合は、上限内であれば元の文字起こしを使います。手動で設定した話者名が含まれる場合があります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られません。";
             case "meetings.notificationsRequired": return "会議を録音する前に通知を許可してください。";
+            default: return null;
+        }
+    }
+
+    private static String japanese7(String key) {
+        switch (key) {
             case "meetings.openNotesChat": return "議事録のチャットを開く";
             case "meetings.openProject": return "{project} の会議を開く";
             case "meetings.pause": return "録音を一時停止";
@@ -2970,12 +2997,6 @@ final class NativeText {
             case "meetings.recordedTime": return "録音時間";
             case "meetings.recordingUnavailable": return "この端末は別のプロジェクトを録音しています。";
             case "meetings.resume": return "録音を再開";
-            default: return null;
-        }
-    }
-
-    private static String japanese7(String key) {
-        switch (key) {
             case "meetings.retryNotes": return "議事録とタスクを再作成";
             case "meetings.returnPaused": return "録音一時停止中・会議に戻る";
             case "meetings.returnPausing": return "録音を一時停止しています・会議に戻る";
@@ -3033,6 +3054,7 @@ final class NativeText {
             default: return null;
         }
     }
+
     private static String english(String key) {
         String value;
         if ((value = english0(key)) != null) return value;

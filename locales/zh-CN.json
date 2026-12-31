@@ -2546,5 +2546,14 @@
   "Replacement execution": "返修执行",
   "Rework remains unresolved": "返修尚未完成",
   "Rework accepted": "返修已验收",
-  "Explicit replacement recorded": "已记录显式替代"
+  "Explicit replacement recorded": "已记录显式替代",
+  "Isolated project command": "隔离项目检查",
+  "Read-only candidate": "只读候选",
+  "Container image": "容器镜像",
+  "Check stop confirmed": "检查停止已确认",
+  "Exit code": "退出码",
+  "Output digest": "输出摘要",
+  "Work share": "工作分享",
+  "Snapshot digest": "快照摘要",
+  "Remote identity is not a host-verified check. Explicit risk acceptance is required.": "远端身份不等于宿主核验检查通过，接受时必须明确确认未核验风险。"
 }

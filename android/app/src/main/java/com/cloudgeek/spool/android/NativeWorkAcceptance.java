@@ -207,6 +207,18 @@ final class NativeWorkAcceptance {
         }
         if (!item.optString("result_ref").isEmpty()) text(dialog.body, ui.t("Digest") + ": " + item.optString("result_ref"));
     }
+    private void commandReceipt(JSONObject item, JSONObject command) {
+        text(dialog.body, ui.t("Isolated project command") + " · " + item.optString("state") + " · " + item.optString("host_check_id"));
+        text(dialog.body, ui.t("Run approved by {name}", "name", item.optString("checked_by")) + " · " + command.optString("approval_id"));
+        JSONObject spec = command.optJSONObject("spec");
+        if (spec != null) { text(dialog.body, ui.t("Container image") + ": " + spec.optString("image")); text(dialog.body, String.valueOf(spec.optJSONArray("argv"))); }
+        text(dialog.body, ui.t("Read-only candidate") + " · " + ui.t("File count") + ": " + command.optInt("file_count") + " · " + command.optInt("bytes"));
+        text(dialog.body, ui.t("Digest") + ": " + command.optString("snapshot_digest"));
+        text(dialog.body, item.optString("environment") + " · " + command.optString("runtime_digest"));
+        if (!command.isNull("exit_code")) text(dialog.body, ui.t("Exit code") + ": " + command.optInt("exit_code"));
+        text(dialog.body, ui.t("Output digest") + ": " + command.optString("output_digest") + " · " + command.optInt("output_bytes"));
+        text(dialog.body, ui.t("Check stop confirmed") + ": " + ui.t(command.optBoolean("cleanup_confirmed") ? "On" : "Off"));
+    }
     private void reworkReceipt(JSONObject item) {
         text(dialog.body, ui.t(item.optBoolean("resolved") ? "Rework accepted" : "Rework remains unresolved") + " · " + item.optString("rework_id"));
         if (item.optBoolean("resolved") && item.optString("state").equals("accepted_unverified")) text(dialog.body, ui.t("Candidate accepted with unverified risk"));
@@ -234,9 +246,10 @@ final class NativeWorkAcceptance {
             JSONObject item = items.optJSONObject(i); if (item == null) continue;
             JSONObject request = item.optJSONObject("request");
             if (kind.equals("host_checks")) {
-                JSONObject test = item.optJSONObject("test");
-                text(dialog.body, (request == null ? "" : request.optString("check_id")) + " · " + item.optString("status") + " · " + ui.t(evidenceLabel(item.optString("source"))) + (test == null ? " · " + item.optString("checked_by") : ""));
-                if (test != null) testReceipt(item, test);
+                JSONObject test = item.optJSONObject("test"), command = item.optJSONObject("command");
+                text(dialog.body, (request == null ? "" : request.optString("check_id")) + " · " + item.optString("status") + " · " + ui.t(evidenceLabel(item.optString("source"))) + (test == null && command == null ? " · " + item.optString("checked_by") : ""));
+                if (command != null) commandReceipt(item, command);
+                else if (test != null) testReceipt(item, test);
                 else text(dialog.body, (item.optString("verifier").equals("git_tree_integrity") ? ui.t("Git tree integrity (not tests)") : item.optString("verifier")) + " · " + item.optString("result_ref"));
                 if (!item.optString("reason").isEmpty()) text(dialog.body, item.optString("reason"));
             } else if (kind.equals("independent_reviews")) {
@@ -282,6 +295,14 @@ final class NativeWorkAcceptance {
             default -> "";
         };
         text(dialog.body, ui.t("Candidate") + ": " + candidate.optString("candidate_id") + (label.isEmpty() ? "" : " · " + label));
+        JSONObject remote = candidate.optJSONObject("remote");
+        if (remote != null) {
+            JSONObject execution = request == null ? null : request.optJSONObject("execution");
+            text(dialog.body, ui.t("Server") + ": " + (execution == null ? "" : execution.optString("server")));
+            text(dialog.body, ui.t("Work share") + ": " + remote.optString("share_id") + " · " + remote.optInt("share_revision"));
+            text(dialog.body, ui.t("Snapshot digest") + ": " + remote.optString("snapshot_digest"));
+            text(dialog.body, ui.t("Remote identity is not a host-verified check. Explicit risk acceptance is required."));
+        }
         if (!candidate.optString("head").isEmpty()) text(dialog.body, "HEAD: " + candidate.optString("head"));
         if (!candidate.optString("tree").isEmpty()) text(dialog.body, ui.t("Git tree") + ": " + candidate.optString("tree"));
         if (!candidate.optString("digest").isEmpty()) text(dialog.body, ui.t("Digest") + ": " + candidate.optString("digest"));
@@ -310,6 +331,8 @@ final class NativeWorkAcceptance {
                 JSONObject check=checks.optJSONObject(i);if(check==null)continue;
                 text(dialog.body,check.optString("description")+" · "+check.optString("check_id")+" · "+check.optString("status")+" "+check.optString("confirmed_by"));
                 if (check.optString("verifier").equals("git_tree_integrity")) text(dialog.body,ui.t("Git tree integrity (not tests)"));
+                JSONObject command = check.optJSONObject("command");
+                if (command != null) { text(dialog.body, ui.t("Isolated project command")); text(dialog.body, ui.t("Container image") + ": " + command.optString("image")); text(dialog.body, String.valueOf(command.optJSONArray("argv"))); }
                 if (check.optJSONObject("test") != null) testContract(check.optJSONObject("test"));
                 if (check.optString("verifier").equals("independent_content_review")) {
                     text(dialog.body, ui.t("Content review (not tests)"));

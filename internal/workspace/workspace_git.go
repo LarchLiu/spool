@@ -87,6 +87,11 @@ func (b *gitOutput) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
+// bytes.Buffer.ReadFrom 会绕过 Write；io.Copy 的快捷路径也必须遵守限额。
+func (b *gitOutput) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(struct{ io.Writer }{b}, r)
+}
+
 // Keep Git reads bounded and independent of inherited repository overrides,
 // user diff programs, hooks, fsmonitor and textconv filters.
 func readWorkspaceGit(ctx context.Context, directory string, limit int, args ...string) ([]byte, error) {

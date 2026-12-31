@@ -75,7 +75,7 @@ type agentWorkAcceptance struct {
 func (a *App) parentWorkAcceptanceCapabilities(grant agentMCPGrant) []codeModeCapability {
 	id := workText(128)
 	return []codeModeCapability{
-		workCapability("submit_candidate", "write", "Explicitly submit a captured local candidate with an existing ready/no_work report from its exact execution. Freeze all currently bound evidence/read receipt IDs; neither capture nor submission accepts work. Stable request_id retries preserve the original submission. A newer explicit submission supersedes the prior submission for that item revision; merely capturing another identity does not.",
+		workCapability("submit_candidate", "write", "Explicitly submit a captured candidate with an existing ready/no_work report from its exact owned execution. Remote candidates require negotiated provenance and remain unverified; this does not grant remote checks or Agent risk acceptance. Freeze all currently bound evidence/read receipt IDs; neither capture nor submission accepts work. Stable request_id retries preserve the original submission. A newer explicit submission supersedes the prior submission for that item revision; merely capturing another identity does not.",
 			codeModeSchema(map[string]any{"candidate_id": id, "request_id": id, "report_id": id}, "candidate_id", "request_id", "report_id"),
 			func(ctx context.Context, in agentWorkSubmissionInput) (any, error) {
 				if !chatmodel.ValidID(in.CandidateID) || !chatmodel.ValidID(in.RequestID) || !chatmodel.ValidID(in.ReportID) {
@@ -206,16 +206,30 @@ func (a *App) submitWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 }
 
 type workCandidateSnapshot struct {
-	Candidate     agentWorkCandidate
-	Target        workCandidateTarget
-	verifiedFiles [][]workReviewArtifact
-	gitIntegrity  bool
-	boundaries    string
+	Candidate        agentWorkCandidate
+	Target           workCandidateTarget
+	verifiedFiles    [][]workReviewArtifact
+	gitIntegrity     bool
+	commandSnapshots []workCommandSnapshot
+	boundaries       string
 }
 
 // 接受时只复核输入，不重跑测试。仅解析 commit/tree 名称无法发现测试后缺失或损坏的 blob。
 func (s *workCandidateSnapshot) observe(ctx context.Context, a *App) error {
 	candidate := s.Candidate
+	if candidate.Request.Execution.Server != localAgentServer {
+		return s.observeRemote(ctx, a)
+	}
+	for _, expected := range s.commandSnapshots {
+		observed, boundaries, err := a.workCommandSnapshot(ctx, s.Target, candidate, "")
+		if err != nil {
+			return err
+		}
+		if observed != expected || s.boundaries != "" && s.boundaries != boundaries {
+			return errWorkCandidateUnavailable
+		}
+		s.boundaries = boundaries
+	}
 	if len(s.verifiedFiles) > 0 {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -334,7 +348,7 @@ func (a *App) decideWorkCandidateRequest(ctx context.Context, grant agentMCPGran
 			return nil, errors.New("Current ordinary acceptance qualification is required before checking the candidate")
 		}
 		target, err := a.checkWorkCandidateTarget(ctx, tx, grant, candidate.Request.Execution)
-		return workCandidateSnapshot{Candidate: candidate, Target: target, verifiedFiles: review.verifiedFiles, gitIntegrity: review.gitIntegrity}, err
+		return workCandidateSnapshot{Candidate: candidate, Target: target, verifiedFiles: review.verifiedFiles, gitIntegrity: review.gitIntegrity, commandSnapshots: review.commandSnapshots}, err
 	})
 	if err != nil {
 		return nil, err
