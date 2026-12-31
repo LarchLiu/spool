@@ -154,7 +154,7 @@ func (a *App) reserveWorkJSTest(ctx context.Context, grant agentMCPGrant, in age
 		return nil, err
 	}
 	check := agentWorkHostCheck{
-		ID: chatmodel.NewID(), Request: in, WorkID: candidate.WorkID, SpecRevision: candidate.SpecRevision,
+		ID: chatmodel.NewID(), Request: in, WorkID: candidate.WorkID, SpecRevision: candidate.SpecRevision, RemoteInputs: remoteInputProof(ctx, candidate),
 		agentWorkAssignmentRef: candidate.agentWorkAssignmentRef, Execution: candidate.Request.Execution,
 		Verifier: workJSTestVerifier, Head: candidate.Head, Tree: candidate.Tree, Environment: workJSTestEnvironment,
 		Source: "host_observed", Verification: "unverified", State: "running", Status: "unverified", Calls: []workGitCheckCall{},
@@ -162,6 +162,10 @@ func (a *App) reserveWorkJSTest(ctx context.Context, grant agentMCPGrant, in age
 		Test: &workJSTestReceipt{ApprovalID: approval.ID, EngineDigest: fmt.Sprintf("%x", codemode.GuestSHA256()), ContractDigest: workTestDigest(target.Requirement), Artifacts: workFileArtifacts(files), Cases: []workJSTestResult{}},
 	}
 	run := &workJSTestRun{target, boundaries, files, check, release}
+	if err := a.refreshWorkVerifiedInputs(ctx, grant, candidate); err != nil {
+		release()
+		return nil, err
+	}
 	_, err = a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
 		if err := run.authorize(ctx, a, tx, grant); err != nil {
 			return nil, err
@@ -239,20 +243,23 @@ func (a *App) runWorkJSTest(ctx context.Context, grant agentMCPGrant, run *workJ
 			_, _ = a.store.db.ExecContext(cleanup, `UPDATE agent_work_host_checks SET body=json_set(body,'$.state','interrupted','$.reason','test_interrupted') WHERE host_check_id=? AND json_extract(body,'$.state')='running'`, check.ID)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	if err := a.refreshWorkVerifiedInputs(ctx, grant, run.target.Candidate); err != nil {
+		return nil, err
+	}
+	executionCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	stop := context.AfterFunc(grant.ctx, cancel)
 	defer stop()
-	// 每例最多两秒，执行时没有外部 I/O。每次启动和最终提交都重新复验权限与冻结范围。
+	// 完整远端输入在执行前后复验，不占本机沙箱预算；每例仍复验当前授权。
 	for i, example := range run.target.Requirement.Test.Cases {
-		_, err := a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
-			return nil, run.authorize(ctx, a, tx, grant)
+		_, err := a.parentWorkOperation(executionCtx, grant, true, func(tx *sql.Tx) (any, error) {
+			return nil, run.authorize(executionCtx, a, tx, grant)
 		})
 		if err != nil {
 			return nil, err
 		}
-		result := executeWorkJSCase(ctx, run.files, i+1, example)
-		if err := ctx.Err(); err != nil {
+		result := executeWorkJSCase(executionCtx, run.files, i+1, example)
+		if err := executionCtx.Err(); err != nil {
 			return nil, err
 		}
 		check.Test.Cases = append(check.Test.Cases, result)
@@ -268,6 +275,9 @@ func (a *App) runWorkJSTest(ctx context.Context, grant agentMCPGrant, run *workJ
 	check.State = "finished"
 	if check.Status == "passed" || check.Status == "failed" {
 		check.Source, check.Verification = "host_verified", "verified"
+	}
+	if err := a.refreshWorkVerifiedInputs(ctx, grant, run.target.Candidate); err != nil {
+		return nil, err
 	}
 	check.ResultRef = workTestDigest(check)
 	value, err := a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {

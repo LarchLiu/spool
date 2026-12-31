@@ -2559,5 +2559,9 @@
   "Output digest": "出力ダイジェスト",
   "Work share": "作業の共有",
   "Snapshot digest": "スナップショットのダイジェスト",
-  "Remote identity is not a host-verified check. Explicit risk acceptance is required.": "リモートの識別情報はホスト検証の合格を意味しません。未検証のリスクを明示的に承認する必要があります。"
+  "Remote identity alone does not verify checks. Source-host checks must verify the exact immutable inputs.": "リモートの識別情報だけではチェックを検証できません。送信元ホストのチェックで、同じ候補の不変入力を検証する必要があります。",
+  "Source-host input verification": "送信元ホストの入力検証",
+  "Object count": "オブジェクト数",
+  "Configuration digest": "設定ダイジェスト",
+  "Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation.": "リモートの承認は送信元ホストでのみ有効です。委派するたびに、送信先の権限と設定を再確認します。"
 }

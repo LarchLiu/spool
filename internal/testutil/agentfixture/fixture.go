@@ -153,6 +153,9 @@ func Run(t *testing.T) {
 		}
 	}
 	thread := "native-session-123"
+	if os.Getenv("SPOOL_TEST_NATIVE_SESSION") == "process" {
+		thread = fmt.Sprintf("fixture-session-%d", os.Getpid())
+	}
 	for i, arg := range os.Args {
 		if arg == "--resume" && i+1 < len(os.Args) {
 			thread = os.Args[i+1]

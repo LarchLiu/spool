@@ -21,6 +21,8 @@ type workDelegationHistory struct {
 	Active      bool   `json:"active"`
 	Deliverable string `json:"deliverable"`
 	ProjectName string `json:"project_name"`
+	ServerName  string `json:"server_name,omitempty"`
+	generation  string
 	key         string
 }
 
@@ -41,7 +43,7 @@ func (a *App) liveWorkDelegationGrant(scope agentMCPGrant, entry workDelegationH
 			continue
 		}
 		live, ok := current.workDelegations[entry.key]
-		if ok && live.id == entry.ID && live.epoch == current.writeEpoch && live.authority == authority && current.ctx != nil && current.ctx.Err() == nil && len(current.steers) == 0 {
+		if ok && live.id == entry.ID && live.epoch == current.writeEpoch && live.authority == authority && live.serverGeneration == entry.generation && current.ctx != nil && current.ctx.Err() == nil && len(current.steers) == 0 {
 			return *current, true
 		}
 	}
@@ -70,21 +72,24 @@ func (a *App) workDelegationPage(ctx context.Context, tx *sql.Tx, scope agentMCP
 		}
 	}
 	// 先按目标权限过滤；历史不向已失权的项目成员披露目标和输入引用。
-	rows, err := tx.QueryContext(ctx, `SELECT d.sequence,d.approval_id,d.origin_turn,d.request_id,d.body,d.created_at,d.revoked_at,d.scope_key,p.name,
+	rows, err := tx.QueryContext(ctx, `SELECT d.sequence,d.approval_id,d.origin_turn,d.request_id,d.body,d.created_at,d.revoked_at,d.scope_key,COALESCE(p.name,''),
 		(SELECT COUNT(*) FROM agent_work_delegation_uses u WHERE u.approval_id=d.approval_id)
-		FROM agent_work_delegations d JOIN projects p ON p.id=json_extract(d.body,'$.project_id') AND p.archived=0
-		JOIN project_members m ON m.project_id=p.id AND m.user_id=d.user_id
-		WHERE d.user_id=? AND d.origin_chat=? AND (?=0 OR d.sequence<?) ORDER BY d.sequence DESC LIMIT 9`, user, scope.chat, after, after)
+		FROM agent_work_delegations d LEFT JOIN projects p ON p.id=json_extract(d.body,'$.project_id') AND p.archived=0
+		LEFT JOIN project_members m ON m.project_id=p.id AND m.user_id=d.user_id
+		WHERE d.user_id=? AND d.origin_chat=? AND (?=0 OR d.sequence<?)
+		AND (COALESCE(json_extract(d.body,'$.server'),'local')<>'local' OR m.user_id IS NOT NULL) ORDER BY d.sequence DESC LIMIT 9`, user, scope.chat, after, after)
 	if err != nil {
 		return page, err
 	}
 	defer rows.Close()
 	var last int64
+	scanned := 0
 	for rows.Next() {
-		if len(page.Items) == 8 {
+		if scanned == 8 {
 			page.Next = last
 			break
 		}
+		scanned++
 		var entry workDelegationHistory
 		var body string
 		if err := rows.Scan(&last, &entry.ID, &entry.Turn, &entry.Request, &body, &entry.Created, &entry.Revoked, &entry.key, &entry.ProjectName, &entry.Uses); err != nil {
@@ -92,6 +97,14 @@ func (a *App) workDelegationPage(ctx context.Context, tx *sql.Tx, scope agentMCP
 		}
 		if err := json.Unmarshal([]byte(body), &entry.workDelegationScope); err != nil {
 			return page, err
+		}
+		if entry.Server != "" && entry.Server != localAgentServer {
+			peer, err := federationPeer(tx, entry.Server)
+			if err != nil || !a.federationCodeModeRoute(peer, user) {
+				continue
+			}
+			entry.ServerName, entry.generation = peer.Name, peer.generation
+			entry.ProjectName = entry.Project
 		}
 		page.Items = append(page.Items, entry)
 	}
@@ -117,6 +130,10 @@ func (a *App) workDelegationPage(ctx context.Context, tx *sql.Tx, scope agentMCP
 		}
 		current, ok := a.liveWorkDelegationGrant(scope, *entry, authority)
 		if !ok || (&approvedAgentWork{item: item}).checkCurrent(ctx, tx) != nil {
+			continue
+		}
+		if entry.Server != "" && entry.Server != localAgentServer {
+			entry.Active = item.Server == entry.Server && item.Project == entry.Project && a.checkRemoteWorkSourceTx(ctx, tx, current, entry.Server) == nil
 			continue
 		}
 		project := Project{ID: item.Project, Name: entry.ProjectName}

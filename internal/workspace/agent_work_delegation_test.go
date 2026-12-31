@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +140,133 @@ func TestWorkDelegationExplicitGrantReworkAndAudit(t *testing.T) {
 	}
 	if !m.execute(t, "delegate", f.args(), func(chatmodel.ApprovalRequest) bool { return false }).Result.IsError {
 		t.Fatal("new native mode was accepted")
+	}
+}
+
+func TestWorkDelegationObservedDirectoryCannotRevive(t *testing.T) {
+	t.Parallel()
+	f := newWorkDelegationFixture(t)
+	m := f.m
+	id, first := f.authorize(t)
+	f.worker(t)
+	f.runner.advance <- struct{}{}
+	var completed remoteAgentMCPTask
+	if err := json.Unmarshal(m.execute(t, "task", map[string]any{"server": "local", "task_id": first.ID, "wait_seconds": 3}, nil).data(t), &completed); err != nil || completed.Status != "completed" {
+		t.Fatalf("worker did not finish before directory replacement: %+v (%v)", completed, err)
+	}
+	m.a.turns.Wait()
+	project, err := m.a.store.Project(m.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "original")
+	swapped := false
+	restore := func() {
+		if !swapped {
+			return
+		}
+		if err := os.Remove(project.Path); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := os.Rename(backup, project.Path); err != nil {
+			t.Fatal(err)
+		}
+		swapped = false
+	}
+	t.Cleanup(func() {
+		// 即使回归意外准入了新任务，也先停止并等待夹具拥有的执行。
+		_ = m.a.Close()
+		restore()
+	})
+	if err := os.Rename(project.Path, backup); err != nil {
+		t.Fatal(err)
+	}
+	swapped = true
+	if err := os.Mkdir(project.Path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	deny := func(chatmodel.ApprovalRequest) bool { return false }
+	if !m.execute(t, "delegate", f.args(), deny).Result.IsError {
+		t.Fatal("replacement directory reused the old authorization")
+	}
+	m.a.turns.Wait()
+	restore()
+	if !m.execute(t, "delegate", f.args(), deny).Result.IsError {
+		t.Fatal("restoring the directory revived the old authorization")
+	}
+	if p := f.page(t); len(p.Items) != 1 || p.Items[0].ID != id || p.Items[0].Active || p.Items[0].Uses != 1 {
+		t.Fatalf("directory invalidation changed history or restored the binding: %+v", p)
+	}
+	// 历史请求仍只恢复原任务，既不重新询问，也不发布旧运行资格。
+	args := f.args()
+	args["request_id"] = first.RequestID
+	var replay remoteAgentMCPTask
+	if err := json.Unmarshal(m.execute(t, "delegate", args, nil).data(t), &replay); err != nil || replay.ID != first.ID || replay.TurnID != first.TurnID {
+		t.Fatalf("original request no longer recovers its exact execution: %+v (%v)", replay, err)
+	}
+	if p := f.page(t); p.Items[0].Active || p.Items[0].Uses != 1 {
+		t.Fatalf("replay restored authorization or admitted another execution: %+v", p)
+	}
+}
+
+func TestWorkDelegationOneTimeApprovalRejectsRestoredAuthority(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"constraints", "confirm_each"} {
+		for _, change := range []string{"membership", "agent"} {
+			t.Run(mode+"/"+change, func(t *testing.T) {
+				f := newWorkDelegationFixture(t)
+				m := f.m
+				if mode == "constraints" {
+					var spec agentWorkSpec
+					if err := json.Unmarshal(callWorkTest(t, m, m.config, "save_spec", map[string]any{"goal": "Review", "scope": "Source", "acceptance": "Explain result", "input_excerpt": "Review the remote project", "constraints": "Confirm every assignment"}).data(t), &spec); err != nil {
+						t.Fatal(err)
+					}
+					if err := json.Unmarshal(callWorkTest(t, m, m.config, "save_item", map[string]any{"work_id": spec.WorkID, "spec_revision": spec.Revision, "agent": "codex", "required": true, "deliverable": "Inspect"}).data(t), &f.item); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					humanWorkResult[workDelegationPage](t, f.workHumanFixture, agentWorkHumanRequest{Operation: "limit_delegation", OriginChat: m.origin, OriginTurn: m.turn, Decision: "confirm_each"})
+				}
+				out := m.executeDecision(t, "federation.delegate", f.args(), func(request chatmodel.ApprovalRequest) chatmodel.ApprovalResponse {
+					if len(request.Decisions) != 0 {
+						t.Fatal("single-use approval offered reusable authorization")
+					}
+					if change == "membership" {
+						if _, err := m.a.store.db.Exec(`DELETE FROM project_members WHERE user_id=? AND project_id=?`, m.identity.User.ID, m.project); err != nil {
+							t.Fatal(err)
+						}
+						if _, err := m.a.store.db.Exec(`INSERT INTO project_members(project_id,user_id) VALUES(?,?)`, m.project, m.identity.User.ID); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						for _, enabled := range []bool{false, true} {
+							if err := m.a.store.ConfigureAgent(chatmodel.BackendCodex, enabled, ""); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					return chatmodel.ApprovalResponse{Decision: "allow"}
+				})
+				if !out.Result.IsError {
+					t.Fatal("late single-use approval survived revoked and restored authority")
+				}
+				var tasks int
+				if err := m.a.store.db.QueryRow(`SELECT COUNT(*) FROM federation_agent_tasks`).Scan(&tasks); err != nil || tasks != 0 {
+					t.Fatalf("late approval admitted a task: %d (%v)", tasks, err)
+				}
+				var fresh remoteAgentMCPTask
+				if err := json.Unmarshal(m.execute(t, "delegate", f.args(), allowFederationCodeMode).data(t), &fresh); err != nil {
+					t.Fatal(err)
+				}
+				f.worker(t)
+				f.runner.advance <- struct{}{}
+				m.execute(t, "task", map[string]any{"server": "local", "task_id": fresh.ID, "wait_seconds": 3}, nil).data(t)
+				m.a.turns.Wait()
+				if p := f.page(t); len(p.Items) != 0 {
+					t.Fatalf("single-use approval created a reusable binding: %+v", p)
+				}
+			})
+		}
 	}
 }
 

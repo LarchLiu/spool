@@ -244,6 +244,11 @@ func TestRemoteStructuredWorkRequiredChecksNegotiation(t *testing.T) {
 				if err := json.Unmarshal(body, &request); err != nil {
 					return nil, err
 				}
+				if request.Agent != nil && request.Agent.Operation == federationWorkChecksV2 {
+					// 此矩阵刻意模拟不支持高级合同的旧端，明确拒绝独立 v2 探测。
+					answer := federationAgentPayload{Operation: request.Agent.Operation, Error: federationUnknownOperation}
+					return (federationMessage{Version: request.Version, From: request.To, To: request.From, Action: request.Action, Nonce: request.Nonce, SentAt: time.Now().UnixMilli(), Active: true, Response: true, Agent: &answer}).encode(key)
+				}
 				if request.Agent != nil && request.Agent.Operation == federationWorkRequiredChecks {
 					probes++
 					// An extension probe must not itself send any new fields to the old decoder.

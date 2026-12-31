@@ -35,9 +35,10 @@ type agentWorkReview struct {
 	UnresolvedReportIDs []string                 `json:"unresolved_report_ids"`
 	Reasons             []string                 `json:"reasons"`
 	// 仅用于接受前重验，来源是已纳入版本指纹的精确收据，不写回审阅 JSON。
-	verifiedFiles    [][]workReviewArtifact
-	gitIntegrity     bool
-	commandSnapshots []workCommandSnapshot
+	verifiedFiles          [][]workReviewArtifact
+	gitIntegrity           bool
+	commandSnapshots       []workCommandSnapshot
+	remoteIdentityVerified bool
 }
 
 func (r *agentWorkReview) reason(reason string) {
@@ -280,11 +281,12 @@ func (a *App) reviewWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 			r.reason("remote_scope_changed")
 		}
 	}
-	if !candidate.Immutable || !candidate.IdentityVerified {
-		r.reason("candidate_write_coordination_unverified")
-	}
 	if err := reviewWorkRequiredChecks(ctx, tx, grant, candidate, spec, h, &r); err != nil {
 		return r, err
+	}
+	identityVerified := candidate.IdentityVerified || candidate.Remote != nil && r.remoteIdentityVerified
+	if !candidate.Immutable || !identityVerified {
+		r.reason("candidate_write_coordination_unverified")
 	}
 	r.HumanEligible = r.Current && r.ReportCurrent && len(spec.RequiredChecks) > 0 && r.UnresolvedReports == 0 &&
 		(r.ExecutionStatus == "completed" || r.ExecutionStatus == "parent_execution_available")
@@ -298,7 +300,7 @@ func (a *App) reviewWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 			r.HumanEligible = false
 		}
 	}
-	r.OrdinaryEligible = r.HumanEligible && candidate.Immutable && candidate.IdentityVerified
+	r.OrdinaryEligible = r.HumanEligible && candidate.Immutable && identityVerified
 	if r.OrdinaryEligible {
 		r.Verification = r.Checks[0].Source
 		for _, check := range r.Checks {

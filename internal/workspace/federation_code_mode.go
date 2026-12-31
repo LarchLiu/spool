@@ -187,7 +187,7 @@ func (a *App) callFederationCodeMode(ctx context.Context, grant agentMCPGrant, r
 
 func (a *App) callAgentCodeModeTarget(ctx context.Context, grant agentMCPGrant, request remoteAgentOperation) (json.RawMessage, error) {
 	call := func(input remoteAgentOperation) (json.RawMessage, error) {
-		return a.remoteAgentAuthorized(ctx, grant.identity, grant.chat, grant.turn, input, func(operation string) error {
+		body, err := a.remoteAgentAuthorized(ctx, grant.identity, grant.chat, grant.turn, input, func(operation string) error {
 			if err := a.authorizeFederationCodeMode(grant, operation); err != nil {
 				return err
 			}
@@ -195,10 +195,17 @@ func (a *App) callAgentCodeModeTarget(ctx context.Context, grant agentMCPGrant, 
 				if err := checkDelegationLimit(a.store.db.QueryRow, grant, input.delegationLimit); err != nil {
 					return err
 				}
+				if err := a.authorizeRemoteWorkDelegation(ctx, grant, input); err != nil {
+					return err
+				}
 				return a.authorizeRemoteReworkAdmission(ctx, grant, input)
 			}
 			return nil
 		})
+		if err != nil && input.Operation == "delegate" {
+			a.invalidateRemoteWorkDelegation(grant, input.remoteWork)
+		}
+		return body, err
 	}
 	switch request.Operation {
 	case "calls":

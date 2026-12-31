@@ -75,7 +75,7 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     for (const line of [`Candidate: candidate · ${immutable ? "Git commit" : "Git worktree"}`, `HEAD: ${candidate.head}`,
       immutable ? `Git tree: ${candidate.tree}` : `Digest: ${candidate.digest}`]) await dialog.getByText(line, { exact: true }).waitFor();
     if (remote) for (const line of ["Server: remote-server", "Work share: remote-share · 1", `Snapshot digest: ${candidate.remote.snapshot_digest}`,
-      "Remote identity is not a host-verified check. Explicit risk acceptance is required."]) await dialog.getByText(line, { exact: true }).first().waitFor();
+      "Remote identity alone does not verify checks. Source-host checks must verify the exact immutable inputs."]) await dialog.getByText(line, { exact: true }).first().waitFor();
     if (remote) {
       for (const line of ["Native check read receipts", "Native output reads do not verify this candidate or satisfy required checks.", "remote-check · completed · agent_observed · Unverified · first-read", "Observed by actual-reader · codex · parent-turn", "Server: remote-server · remote-task · remote-turn", "codex · remote-chat · native-session · native-turn", "Exit code: 0"]) await dialog.getByText(line, { exact: true }).waitFor();
       await dialog.getByRole("button", { name: "Load more · Native check read receipts", exact: true }).click();
@@ -119,7 +119,7 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
   await context.test("host evidence is distinct from human confirmation and remains paged read-only", async check => {
     const page = await browser.newPage({ locale: "en-US", viewport: { width: 390, height: 844 } });check.after(() => page.close());page.setDefaultTimeout(5000);
     const calls = [];
-    const receipt = id => ({ host_check_id: id, request: { check_id: "objects" }, verifier: "git_tree_integrity", source: "host_verified", status: "passed", checked_by: "real-user", result_ref: (id === "one" ? "a" : "b").repeat(64) });
+    const receipt = id => ({ host_check_id: id, request: { check_id: "objects" }, verifier: "git_tree_integrity", source: "host_verified", status: "passed", checked_by: "real-user", remote_inputs: { candidate_id: "candidate", input_digest: "f".repeat(64), object_count: 5, bytes: 180 }, result_ref: (id === "one" ? "a" : "b").repeat(64) });
     const testCheck = { check_id: "prices", description: "Test prices", verifier: "isolated_js_test", test: { path: "prices.js", files: ["rates.json"], cases: [{ input: "5", expected: "15" }] }, sources: ["host_verified"], status: "passed", source: "host_verified", evidence_id: "prices-result" };
     const testReceipt = { ...receipt("prices-result"), verifier: testCheck.verifier, request: { check_id: "prices" }, state: "finished", environment: "quickjs_wasm_v1", test: { approval_id: "allow-once", engine_digest: "c".repeat(64), artifacts: [{ path: "prices.js", content_digest: "d".repeat(64) }], cases: [{ index: 1, exit_status: "returned", status: "passed", output_digest: "e".repeat(64) }] } };
     const commandSpec = { image: "sha256:" + "a".repeat(64), argv: ["/bin/sh", "/source/test.sh"] };
@@ -130,7 +130,7 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     await page.route("**/api/work/acceptance", async route => {
       const input = route.request().postDataJSON();calls.push(input);let output;
       if (input.operation === "list") output = { items: [{ submission_id: "submitted", item_id: "item", item_revision: 1, request: { candidate_id: "candidate" } }] };
-      else if (input.operation === "review") output = { submission: { submission_id: "submitted" }, candidate: { candidate_id: "candidate" }, spec: { goal: "Git object integrity", acceptance: "Verify fixed objects" }, review: { review_version: "version", current: true, verification: "host_verified", human_eligible: true, ordinary_eligible: true, reasons: [], required_checks: [{ check_id: "objects", description: "Verify objects", verifier: "git_tree_integrity", sources: ["host_verified"], status: "passed", source: "host_verified", evidence_id: "one" }, testCheck, commandCheck] }, host_checks: { items: [receipt("one"), testReceipt, commandReceipt], next: 1 }, reworks: { items: [handoff("rework-one")], next: 9 }, decisions: { items: [] } };
+      else if (input.operation === "review") output = { submission: { submission_id: "submitted" }, candidate: { candidate_id: "candidate", identity_verified: false, immutable: true, request: { kind: "git_commit", execution: { server: "remote-server" } }, remote: { share_id: "remote-share", share_revision: 1, snapshot_digest: "a".repeat(64) } }, spec: { goal: "Git object integrity", acceptance: "Verify fixed objects" }, review: { review_version: "version", current: true, verification: "host_verified", human_eligible: true, ordinary_eligible: true, reasons: [], required_checks: [{ check_id: "objects", description: "Verify objects", verifier: "git_tree_integrity", sources: ["host_verified"], status: "passed", source: "host_verified", evidence_id: "one" }, testCheck, commandCheck] }, host_checks: { items: [receipt("one"), testReceipt, commandReceipt], next: 1 }, reworks: { items: [handoff("rework-one")], next: 9 }, decisions: { items: [] } };
       else if (input.operation === "host_checks") { assert.equal(input.after, 1);assert.ok(!("request_id" in input));output = { items: [receipt("two")] }; }
       else if (input.operation === "reworks") { assert.equal(input.after, 9); assert.ok(!("request_id" in input)); output = { items: [{ ...handoff("rework-two"), state: "accepted", resolved: true, replacement_recorded: true }] }; }
       else throw new Error("Unexpected write " + input.operation);
@@ -139,6 +139,10 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     await page.goto(server.url.href);await page.getByRole("button", { name: "Work acceptance", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Work acceptance" });await dialog.getByRole("button", { name: "item · 1 · candidate" }).click();
     await dialog.getByText("Current submission · Host verified", { exact: true }).waitFor();
+    await dialog.getByText("Source-host input verification: candidate · " + "f".repeat(64) + " · Object count: 5 · 180", { exact: true }).first().waitFor();
+    assert.equal(await dialog.getByRole("checkbox").count(), 0, "source-verified remote candidates do not require risk acceptance");
+    await dialog.getByLabel("Decision basis").fill("Reviewed source-host verification");
+    assert.equal(await dialog.getByRole("button", { name: "Accept candidate", exact: true }).isEnabled(), true);
     await dialog.getByRole("group").getByText("Git tree integrity (not tests)", { exact: true }).waitFor();
     assert.equal(await dialog.getByText("Human confirmed", { exact: true }).count(), 0);
     await dialog.getByText("Isolated JavaScript tests · prices.js", { exact: true }).waitFor();
@@ -196,7 +200,7 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
   });
   await context.test("work authorization is revocable before submission and separate from the account setting", async check => {
     const page = await browser.newPage({ locale: "en-US", viewport: { width: 390, height: 844 } }); check.after(() => page.close()); page.setDefaultTimeout(5000);
-    const calls = [], entry = { approval_id: "original", origin_turn: "parent-turn", active: true, deliverable: "Check sources", agent: "codex", project_name: "Local project", project_id: "target", input_digest: "a".repeat(64), uses: 2 };
+    const calls = [], entry = { approval_id: "original", origin_turn: "parent-turn", active: true, deliverable: "Check sources", agent: "codex", project_name: "Remote project", project_id: "target", server: "remote-server", server_name: "Remote host", configuration_digest: "b".repeat(64), input_digest: "a".repeat(64), uses: 2 };
     await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
     await page.route("**/api/work/acceptance", route => {
       const input = route.request().postDataJSON(); calls.push(input);
@@ -208,6 +212,9 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     const dialog = page.getByRole("dialog");
     await dialog.getByText("No submitted candidates").waitFor(); await dialog.getByRole("button", { name: "Work authorizations" }).click();
     await dialog.getByText("Active · Assignments authorized: 2").waitFor();
+    await dialog.getByText("Remote host (remote-server) · Remote project (target) · Project directory", { exact: true }).waitFor();
+    await dialog.getByText("Configuration digest: " + "b".repeat(64), { exact: true }).waitFor();
+    await dialog.getByText("Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation.", { exact: true }).waitFor();
     assert.ok(await dialog.locator(".remote-calls-body").evaluate(element => element.scrollWidth <= element.clientWidth + 1));
     await dialog.getByRole("button", { name: "Revoke work authorization" }).click();
     await dialog.getByText("Authorization revoked · Assignments authorized: 2").waitFor();

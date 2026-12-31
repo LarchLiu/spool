@@ -128,6 +128,10 @@ func (a *App) confirmCodeModeFederation(ctx context.Context, grant agentMCPGrant
 			return err
 		}
 	}
+	if operation.Operation == "delegate" && operation.Work != nil {
+		// 工作分享确认包含完整消息、上下文和执行范围，不能另由账号策略放行。
+		return ctx.Err()
+	}
 	if operation.delegationLimit == "" && preferences.Allows(operation.Operation, operation.Server) {
 		// 策略只替代此次明确委派的确认；真实授权和最新设置在外发前再次检查。
 		operation.autoApproved = true

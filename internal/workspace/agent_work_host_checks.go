@@ -70,6 +70,7 @@ type agentWorkHostCheck struct {
 	CheckedBy    string                `json:"checked_by"`
 	CheckedTurn  string                `json:"checked_turn"`
 	CreatedAt    int64                 `json:"created_at"`
+	RemoteInputs *workRemoteInputProof `json:"remote_inputs,omitempty"`
 }
 
 type workHostCheckTarget struct {
@@ -83,7 +84,7 @@ func (a *App) parentWorkHostCheckCapabilities(grant agentMCPGrant) []codeModeCap
 	id := workText(128)
 	return []codeModeCapability{
 		a.stopWorkCommandCapability(grant),
-		workCapability("verify_check", "write", "Run a frozen host_verified check on an exact immutable local git_commit. git_tree_integrity checks scoped object hashes only, NOT tests. isolated_js_test compares frozen examples in fresh QuickJS sandboxes. isolated_project_command runs only the frozen argv in an exact already-installed local Linux image with a verified read-only candidate export, no network or image pull, disposable outputs and no host credentials. Both execution verifiers require fresh one-time human approval; no host shell, native grants, delegation or acceptance. Missing runtime, incomplete output or unconfirmed container stop cannot qualify. Stable request_id recovers the original receipt without rerunning.",
+		workCapability("verify_check", "write", "Run a frozen host_verified check on an exact immutable local git_commit or a remote git_commit whose complete raw inputs are independently verified on this source host. Remote inputs require work-verified-inputs-v1 and separate one-time human approval to download; signatures alone cannot qualify. Persist remote_inputs proof without raw content. git_tree_integrity checks scoped object hashes only, NOT tests. isolated_js_test compares frozen examples in fresh QuickJS sandboxes. isolated_project_command runs only the frozen argv in an exact already-installed local Linux image with a verified read-only candidate export, no network or image pull, disposable outputs and no host credentials. Both execution verifiers require fresh one-time human approval; no host shell, native grants, delegation or acceptance. Missing runtime, incomplete output or unconfirmed container stop cannot qualify. Stable request_id recovers the original receipt without rerunning.",
 			codeModeSchema(map[string]any{"candidate_id": id, "request_id": id, "check_id": workText(64)}, "candidate_id", "request_id", "check_id"),
 			func(ctx context.Context, in agentWorkHostCheckInput) (any, error) {
 				return a.verifyWorkHostCheck(ctx, grant, in)
@@ -150,6 +151,12 @@ func (a *App) workHostCheckTarget(ctx context.Context, tx *sql.Tx, grant agentMC
 	if err != nil {
 		return out, err
 	}
+	if candidate.Remote != nil {
+		if _, err := workInput(ctx, candidate); err != nil {
+			return out, err
+		}
+		candidate.IdentityVerified = true
+	}
 	for _, requirement := range spec.RequiredChecks {
 		if requirement.ID != in.CheckID || !slices.Contains(requirement.Sources, "host_verified") || candidate.Request.Kind != "git_commit" || !candidate.Immutable || !candidate.IdentityVerified {
 			continue
@@ -160,15 +167,8 @@ func (a *App) workHostCheckTarget(ctx context.Context, tx *sql.Tx, grant agentMC
 			if err := validateWorkChecks([]agentWorkCheckRequirement{requirement}); err != nil {
 				return out, err
 			}
-			if err := tx.QueryRowContext(ctx, `SELECT name FROM projects WHERE id=?`, target.Project.ID).Scan(&target.Project.Name); err != nil {
-				return out, err
-			}
-			if err := a.checkLocalDelegationTx(ctx, tx, grant, target.Project); err != nil {
-				return out, err
-			}
-			// 只复用账号与项目的单调撤权代次；隔离测试没有原生执行者和原生权限。
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(revision),0) FROM agent_work_delegation_epochs
-				WHERE scope IN ('user:'||?, 'project:'||(SELECT project_id FROM sessions WHERE id=?), 'project:'||?)`, grant.identity.User.ID, grant.chat, target.Project.ID).Scan(&out.Authority); err != nil {
+			out.Authority, err = a.workCheckAuthority(ctx, tx, grant, &target, candidate)
+			if err != nil {
 				return out, err
 			}
 		default:
@@ -198,7 +198,7 @@ func (a *App) verifyWorkHostCheck(ctx context.Context, grant agentMCPGrant, in a
 	if !chatmodel.ValidID(in.CandidateID) || !chatmodel.ValidID(in.RequestID) || !workCheckID.MatchString(in.CheckID) {
 		return nil, errAgentWorkAccess
 	}
-	value, err := a.prepareWorkHostCheck(ctx, grant, in)
+	ctx, value, err := a.prepareWorkHostCheck(ctx, grant, in)
 	if err != nil {
 		return nil, err
 	}
@@ -210,13 +210,21 @@ func (a *App) verifyWorkHostCheck(ctx context.Context, grant agentMCPGrant, in a
 	case *workCommandRun:
 		return a.runWorkCommand(ctx, grant, check)
 	default:
-		return a.verifyWorkGitObjects(ctx, grant, in, value.(workHostCheckTarget))
+		return nil, errWorkCheckUnavailable
 	}
 }
 
-func (a *App) prepareWorkHostCheck(ctx context.Context, grant agentMCPGrant, in agentWorkHostCheckInput) (any, error) {
-	// 只串行同请求的审批和占位，运行期间的重试应立即返回已持久化的收据。
+func (a *App) prepareWorkHostCheck(ctx context.Context, grant agentMCPGrant, in agentWorkHostCheckInput) (context.Context, any, error) {
+	// 下载确认也属于同请求的审批阶段；运行期间释放锁，重试只读持久收据。
 	defer a.federationAgentLocks.lock("host-check\n" + grant.chat + "\n" + in.RequestID)()
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return ctx, nil, err
+	}
+	ctx, err = a.prepareWorkVerifiedInputs(ctx, grant, raw, "work.verify_check")
+	if err != nil {
+		return ctx, nil, err
+	}
 	value, err := a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
 		if stored, found, err := readWorkHostCheckRequest(ctx, tx, grant, in); err != nil || found {
 			if err != nil {
@@ -232,34 +240,41 @@ func (a *App) prepareWorkHostCheck(ctx context.Context, grant agentMCPGrant, in 
 		return target, checkWorkHostCheckBudget(ctx, tx, grant, in.CandidateID)
 	})
 	if err != nil {
-		return nil, err
+		return ctx, nil, err
 	}
 	if target, ok := value.(workHostCheckTarget); ok && target.Requirement.Verifier == workCommandVerifier {
-		return a.reserveWorkCommand(ctx, grant, in, target)
+		run, err := a.reserveWorkCommand(ctx, grant, in, target)
+		return ctx, run, err
 	}
 	if target, ok := value.(workHostCheckTarget); ok && target.Requirement.Verifier == workJSTestVerifier {
-		return a.reserveWorkJSTest(ctx, grant, in, target)
+		run, err := a.reserveWorkJSTest(ctx, grant, in, target)
+		return ctx, run, err
 	}
-	return value, nil
+	if target, ok := value.(workHostCheckTarget); ok {
+		check, err := a.verifyWorkGitObjects(ctx, grant, in, target)
+		return ctx, check, err
+	}
+	return ctx, value, nil
 }
 
 func (a *App) verifyWorkGitObjects(ctx context.Context, grant agentMCPGrant, in agentWorkHostCheckInput, target workHostCheckTarget) (any, error) {
-	workspace, err := a.store.resolveDelegationWorkspace(ctx, target.Target.Project, target.Target.Item.Workspace)
+	reader, allowed, boundaries, err := a.workCheckObjectReader(ctx, target.Target, target.Candidate)
 	if err != nil {
 		return nil, err
 	}
-	boundaries, projects, err := workHostProjectBoundaries(ctx, a.store.db)
-	if err != nil {
-		return nil, err
+	// 本机 Git 或本次远端内存对象的复算均不占 SQLite 事务或 live 锁。
+	check := runWorkGitTreeCheckWithReader(ctx, target.Candidate, allowed, reader)
+	if target.Candidate.Remote != nil {
+		check.Environment = workRemoteObjectEnvironment
+		check.RemoteInputs = remoteInputProof(ctx, target.Candidate)
+		for i := range check.Calls {
+			check.Calls[i].Args = append([]string{"source_memory_verify"}, check.Calls[i].Args[2:]...)
+			check.Calls[i].ExitCode = nil
+		}
+		if err := a.refreshWorkVerifiedInputs(ctx, grant, target.Candidate); err != nil {
+			return nil, err
+		}
 	}
-	mappings := localSessionProjects(projects)
-	allowed := func(path string) bool {
-		return !a.store.protectedServicePath(path) && matchLocalSessionProject(path, mappings).ID == target.Target.Project.ID
-	}
-	// 对象内容和 Git 子进程 I/O 不占 SQLite 事务或 live 锁；保护/私有嵌套路径仍受约束。
-	check := runWorkGitTreeCheck(ctx, workspace.Directory, target.Candidate, func(path string) bool {
-		return workspaceGitPath(workspace.Directory, path, allowed)
-	})
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -267,6 +282,10 @@ func (a *App) verifyWorkGitObjects(ctx context.Context, grant agentMCPGrant, in 
 	check.WorkID, check.SpecRevision = target.Candidate.WorkID, target.Candidate.SpecRevision
 	check.agentWorkAssignmentRef, check.Execution = target.Candidate.agentWorkAssignmentRef, target.Candidate.Request.Execution
 	check.CheckedBy, check.CheckedTurn, check.CreatedAt = grant.identity.User.ID, grant.turn, time.Now().UnixMilli()
+	if check.RemoteInputs != nil {
+		check.ResultRef = ""
+		check.ResultRef = workTestDigest(check)
+	}
 	return a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
 		current, err := a.workHostCheckTarget(ctx, tx, grant, in)
 		if err != nil {
@@ -393,7 +412,15 @@ func workGitTreeObjects(body []byte, oidBytes int) ([]workGitObject, error) {
 	return objects, nil
 }
 
-func runWorkGitTreeCheck(ctx context.Context, directory string, candidate agentWorkCandidate, allowed func(string) bool) (check agentWorkHostCheck) {
+type workGitReader func(context.Context, int, ...string) ([]byte, error)
+
+func runWorkGitTreeCheck(ctx context.Context, directory string, candidate agentWorkCandidate, allowed func(string) bool) agentWorkHostCheck {
+	return runWorkGitTreeCheckWithReader(ctx, candidate, allowed, func(ctx context.Context, limit int, args ...string) ([]byte, error) {
+		return readWorkspaceGit(ctx, directory, limit, args...)
+	})
+}
+
+func runWorkGitTreeCheckWithReader(ctx context.Context, candidate agentWorkCandidate, allowed func(string) bool, reader workGitReader) (check agentWorkHostCheck) {
 	check = agentWorkHostCheck{Verifier: workGitTreeVerifier, Head: candidate.Head, Tree: candidate.Tree,
 		Environment: "workspace_git_read_v1:no_replace:no_lazy_fetch:immutable_object_database", Source: "host_observed", Verification: "unverified", Status: "unverified", Reason: "git_objects_unavailable", Calls: []workGitCheckCall{}}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -406,7 +433,7 @@ func runWorkGitTreeCheck(ctx context.Context, directory string, candidate agentW
 	}()
 	read := func(limit int, args ...string) ([]byte, error) {
 		args = append([]string{"--no-lazy-fetch", "--no-replace-objects"}, args...)
-		body, err := readWorkspaceGit(ctx, directory, limit, args...)
+		body, err := reader(ctx, limit, args...)
 		digest := sha256.Sum256(body)
 		call := workGitCheckCall{Args: args, Bytes: len(body), Digest: hex.EncodeToString(digest[:])}
 		if err == nil {

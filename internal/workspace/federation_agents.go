@@ -80,6 +80,10 @@ type federationAgentPayload struct {
 	Approval     *approvalInput         `json:"approval,omitempty"`
 	// 仅在独立 work-sharing 协商成功且实际分享时发送；旧严格端不收到此字段。
 	WorkShare *remoteWorkShare `json:"work_share,omitempty"`
+	// 扩展合同必须先协商 v2；默认值省略，旧端不会收到新字段。
+	WorkChecksVersion int `json:"work_checks_version,omitempty"`
+	// 仅经 work-delegation-v1 协商和源端真实批准后发送。
+	WorkDelegationScope string `json:"work_delegation_scope,omitempty"`
 	// 仅在 work-reworks-v1 显式协商后发送；不扩展旧 work_share 合同。
 	WorkRework *agentWorkRework `json:"work_rework,omitempty"`
 	Result     json.RawMessage  `json:"result,omitempty"`
@@ -242,14 +246,14 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	if err != nil || verified.Subject == nil {
 		return fail(errFederationDenied)
 	}
-	if request.Operation == federationAttentionCapability || request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability || request.Operation == federationDSHCapability || request.Operation == federationACPCapability || request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates || request.Operation == federationWorkReworks || request.Operation == federationWorkCheckReads {
+	if request.Operation == federationAttentionCapability || request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability || request.Operation == federationDSHCapability || request.Operation == federationACPCapability || request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates || request.Operation == federationWorkReworks || request.Operation == federationWorkCheckReads || request.Operation == federationWorkVerifiedInputs || request.Operation == federationWorkChecksV2 || request.Operation == federationWorkDelegation {
 		// 探测只返回协议支持情况，不创建联邦用户，也不读取项目。
 		current, err := federationPeer(a.store.db, peer.ID)
 		if err != nil || !current.Accept || current.generation != peer.generation {
 			return fail(errFederationDenied)
 		}
 		answer.Result = json.RawMessage(`true`)
-		if request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates || request.Operation == federationWorkReworks || request.Operation == federationWorkCheckReads {
+		if request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates || request.Operation == federationWorkReworks || request.Operation == federationWorkCheckReads || request.Operation == federationWorkVerifiedInputs || request.Operation == federationWorkChecksV2 || request.Operation == federationWorkDelegation {
 			answer.Result, _ = json.Marshal(remoteWorkSupport{Version: 1, Read: true, Report: true})
 		}
 		if backend := dynamicDelegationBackend(request.Operation, ""); backend != "" {
@@ -293,7 +297,7 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		return nil
 	}
 	authorizeWrite := func() error { return authorize(ctx, a.store.db) }
-	if !isDynamicFederationDelegation(request.Operation) && request.Operation != "config" && requiresFederationWorkspace(request.Operation) != (request.WorkspaceID != "") ||
+	if !isDynamicFederationDelegation(request.Operation) && request.Operation != "config" && request.Operation != federationWorkDelegationScope && requiresFederationWorkspace(request.Operation) != (request.WorkspaceID != "") ||
 		request.WorkspaceID != "" && !validDelegationWorkspaceID(request.WorkspaceID) {
 		return fail(errDelegationWorkspaceUnavailable)
 	}
@@ -374,6 +378,10 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 			return fail(errFederationDenied)
 		}
 		result, err = a.delegateFederationAgent(ctx, peer, identity, request, *verified.Subject, checked, func(ctx context.Context) error { return authorize(ctx, a.store.db) })
+	case federationWorkDelegationScope:
+		result, err = a.receiveRemoteWorkDelegationScope(ctx, peer, identity, request, authorize)
+	case federationWorkVerifiedInput:
+		result, err = a.receiveRemoteWorkVerifiedInput(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, func(tx *sql.Tx) error { return authorize(ctx, tx) })
 	case federationWorkCheckRead:
 		result, err = a.receiveRemoteWorkCheck(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, func(tx *sql.Tx) error { return authorize(ctx, tx) })
 	case federationWorkCandidate:
@@ -718,12 +726,25 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 			return empty, err
 		}
 	}
+	var workScope remoteWorkDelegationState
+	if request.WorkDelegationScope != "" {
+		workScope, err = a.remoteWorkDelegationState(ctx, peer, identity, request)
+		if err != nil || workScope.Digest != request.WorkDelegationScope {
+			return empty, errAgentWorkRevision
+		}
+	}
 	// A stopping or updating server starts no turn. Say so before creating a
 	// conversation that would stay behind empty.
 	if err := a.turnStartRefusal(); err != nil {
 		return empty, err
 	}
 	authorizeStart := func(ctx context.Context, existing, inspectIdlePolicy bool) error {
+		if request.WorkDelegationScope != "" {
+			current, err := a.remoteWorkDelegationState(ctx, peer, identity, request)
+			if err != nil || current.Digest != workScope.Digest {
+				return errAgentWorkRevision
+			}
+		}
 		if err := authorizeWrite(ctx); err != nil {
 			return err
 		}
@@ -838,6 +859,11 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		input.agentTaskMessages.structuredWork = true
 		input.agentTaskMessages.collaborationTurn = ""
 		input.checkTurnCommit = func(tx *sql.Tx, turn chatmodel.Turn) error {
+			if request.WorkDelegationScope != "" {
+				if err := workScope.check(ctx, a, tx, identity.User.ID, request.Backend); err != nil {
+					return err
+				}
+			}
 			if err := a.store.checkAgentTaskMessageChildSource(ctx, tx, *input.agentTaskMessages); err != nil {
 				return err
 			}
@@ -1391,6 +1417,10 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 		}
 	}
 	request := operation.federationAgentPayload
+	if operation.remoteWork == nil || operation.remoteWork.incomplete {
+		request.WorkChecksVersion = 0
+		request.WorkDelegationScope = ""
+	}
 	if operation.remoteWork != nil && !operation.remoteWork.incomplete {
 		share := operation.remoteWork.share
 		request.WorkShare = &share

@@ -75,7 +75,7 @@ type agentWorkAcceptance struct {
 func (a *App) parentWorkAcceptanceCapabilities(grant agentMCPGrant) []codeModeCapability {
 	id := workText(128)
 	return []codeModeCapability{
-		workCapability("submit_candidate", "write", "Explicitly submit a captured candidate with an existing ready/no_work report from its exact owned execution. Remote candidates require negotiated provenance and remain unverified; this does not grant remote checks or Agent risk acceptance. Freeze all currently bound evidence/read receipt IDs; neither capture nor submission accepts work. Stable request_id retries preserve the original submission. A newer explicit submission supersedes the prior submission for that item revision; merely capturing another identity does not.",
+		workCapability("submit_candidate", "write", "Explicitly submit a captured candidate with an existing ready/no_work report from its exact owned execution. Remote capture records retain their negotiated provenance and original unverified status. Source-host verified input/check receipts may separately qualify ordinary acceptance; submission grants neither check execution nor Agent risk acceptance. Freeze all currently bound evidence/read receipt IDs; neither capture nor submission accepts work. Stable request_id retries preserve the original submission. A newer explicit submission supersedes the prior submission for that item revision; merely capturing another identity does not.",
 			codeModeSchema(map[string]any{"candidate_id": id, "request_id": id, "report_id": id}, "candidate_id", "request_id", "report_id"),
 			func(ctx context.Context, in agentWorkSubmissionInput) (any, error) {
 				if !chatmodel.ValidID(in.CandidateID) || !chatmodel.ValidID(in.RequestID) || !chatmodel.ValidID(in.ReportID) {

@@ -74,36 +74,9 @@ func (a *App) receiveRemoteWorkCheck(ctx context.Context, peer, subject, user st
 	}
 	var origin workRemoteCandidateOrigin
 	readTarget := func(tx *sql.Tx) (workCheckTarget, error) {
-		if err := authorize(tx); err != nil {
-			return workCheckTarget{}, err
-		}
-		child, err := a.store.checkAgentTaskMessageTarget(ctx, tx, agentTaskMessageScope{peer: peer, subject: subject, user: user, parent: request.OriginChat, task: request.TaskID}, "", "", false)
+		_, candidate, child, err := a.remoteWorkObjectTarget(ctx, tx, peer, subject, user, request.OriginChat, in, authorize)
 		if err != nil {
 			return workCheckTarget{}, err
-		}
-		var body, turn string
-		if err := tx.QueryRowContext(ctx, `SELECT body,turn_id FROM agent_work_remote_copies WHERE task_id=? AND peer_id=? AND subject=? AND user_id=? AND origin_chat=?`, request.TaskID, peer, subject, user, request.OriginChat).Scan(&body, &turn); err != nil || turn != in.Execution.TurnID {
-			return workCheckTarget{}, errAgentWorkAccess
-		}
-		var share remoteWorkShare
-		if json.Unmarshal([]byte(body), &share) != nil || share.Item.Server != in.Execution.Server {
-			return workCheckTarget{}, errAgentWorkAccess
-		}
-		candidate, err := readWorkJSON[agentWorkCandidate](tx.QueryRowContext(ctx, `SELECT body FROM agent_work_remote_candidates WHERE task_id=? AND turn_id=? AND candidate_id=?`, request.TaskID, turn, in.CandidateID))
-		if err != nil {
-			return workCheckTarget{}, err
-		}
-		var project Project
-		if err := tx.QueryRowContext(ctx, `SELECT p.id,p.path FROM projects p JOIN project_members m ON m.project_id=p.id JOIN sessions s ON s.project_id=p.id WHERE p.id=? AND p.archived=0 AND m.user_id=? AND s.id=?`, share.Item.Project, user, child).Scan(&project.ID, &project.Path); err != nil {
-			return workCheckTarget{}, errAgentWorkAccess
-		}
-		boundaries, _, err := workHostProjectBoundaries(ctx, tx)
-		if err != nil {
-			return workCheckTarget{}, err
-		}
-		scope := remoteCandidateScope(share, project, boundaries)
-		if candidate.Remote == nil || candidate.Request.Execution != in.Execution || candidate.agentWorkAssignmentRef != scope.Item || candidate.WorkID != scope.WorkID || candidate.SpecRevision != scope.SpecRevision || candidate.Remote.ShareID != scope.Origin.ShareID || candidate.Remote.ShareRevision != scope.Origin.ShareRevision || candidate.Remote.ScopeDigest != scope.Origin.ScopeDigest {
-			return workCheckTarget{}, errAgentWorkRevision
 		}
 		origin = *candidate.Remote
 		return workCheckNativeTarget(ctx, tx, workCheckTarget{Candidate: candidate, Chat: child})

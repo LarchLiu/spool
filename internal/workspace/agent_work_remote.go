@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS agent_work_remote_shares(
  origin_chat TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
  server TEXT NOT NULL, request_id TEXT NOT NULL, origin_turn TEXT NOT NULL,
  fingerprint TEXT NOT NULL, share_id TEXT NOT NULL, body TEXT NOT NULL,
- peer_generation TEXT NOT NULL DEFAULT '',
+ peer_generation TEXT NOT NULL DEFAULT '', delegation_scope TEXT NOT NULL DEFAULT '',
+ delegation_approval_id TEXT NOT NULL DEFAULT '',
  context_incomplete INTEGER NOT NULL, task_id TEXT NOT NULL DEFAULT '', turn_id TEXT NOT NULL DEFAULT '',
  PRIMARY KEY(user_id,server,request_id)
 );
@@ -45,15 +46,18 @@ CREATE TABLE IF NOT EXISTS agent_work_remote_reports(
 
 func migrateRemoteWorkShareSchema(db *sql.DB) error {
 	return execInTransaction(db, func(tx *sql.Tx) error {
-		var exists bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_work_remote_shares') WHERE name='peer_generation')`).Scan(&exists); err != nil {
-			return err
+		for _, column := range []string{"peer_generation", "delegation_scope", "delegation_approval_id"} {
+			var exists bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_work_remote_shares') WHERE name=?)`, column).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				if _, err := tx.Exec(`ALTER TABLE agent_work_remote_shares ADD COLUMN ` + column + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+					return err
+				}
+			}
 		}
-		if exists {
-			return nil
-		}
-		_, err := tx.Exec(`ALTER TABLE agent_work_remote_shares ADD COLUMN peer_generation TEXT NOT NULL DEFAULT ''`)
-		return err
+		return nil
 	})
 }
 
@@ -81,6 +85,8 @@ type approvedRemoteWork struct {
 	generation   string
 	recoveryOnly bool
 	rework       *agentWorkRework
+	delegation   *workDelegationAdmission
+	approvalID   string // 仅关联已提交分享的审计，不用于恢复运行授权。
 }
 
 type remoteWorkSupport struct {
@@ -242,9 +248,9 @@ func (a *App) prepareRemoteAgentWork(ctx context.Context, grant agentMCPGrant, i
 		return errFederationDenied
 	}
 	fingerprint := remoteWorkFingerprint(*in)
-	var previous, origin, body, originTurn, generation string
+	var previous, origin, body, originTurn, generation, approvalID string
 	var incomplete bool
-	err = a.store.db.QueryRowContext(ctx, `SELECT fingerprint,origin_chat,body,context_incomplete,origin_turn,peer_generation FROM agent_work_remote_shares WHERE user_id=? AND server=? AND request_id=?`, grant.identity.User.ID, in.Server, in.RequestID).Scan(&previous, &origin, &body, &incomplete, &originTurn, &generation)
+	err = a.store.db.QueryRowContext(ctx, `SELECT fingerprint,origin_chat,body,context_incomplete,origin_turn,peer_generation,delegation_scope,delegation_approval_id FROM agent_work_remote_shares WHERE user_id=? AND server=? AND request_id=?`, grant.identity.User.ID, in.Server, in.RequestID).Scan(&previous, &origin, &body, &incomplete, &originTurn, &generation, &in.WorkDelegationScope, &approvalID)
 	if err == nil {
 		if previous != fingerprint || origin != grant.chat {
 			return errors.New("Request ID already belongs to different work sharing input")
@@ -256,7 +262,7 @@ func (a *App) prepareRemoteAgentWork(ctx context.Context, grant agentMCPGrant, i
 		if generation == "" || generation != peer.generation {
 			return errors.New("The approved remote work target configuration changed; do not reuse this sharing approval")
 		}
-		in.remoteWork = &approvedRemoteWork{share: share, incomplete: incomplete, originTurn: originTurn, fingerprint: fingerprint, generation: generation, recoveryOnly: originTurn != grant.turn}
+		in.remoteWork = &approvedRemoteWork{share: share, incomplete: incomplete, originTurn: originTurn, fingerprint: fingerprint, generation: generation, recoveryOnly: originTurn != grant.turn, approvalID: approvalID}
 		if in.reworkAcceptanceID != "" {
 			record, err := readWorkJSON[agentWorkRework](a.store.db.QueryRowContext(ctx, `SELECT body FROM agent_work_remote_rework_shares WHERE share_id=?`, share.ID))
 			if err != nil || record.Cause.AcceptanceID != in.reworkAcceptanceID || record.InputDigest != in.reworkInputDigest {
@@ -368,11 +374,17 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 	}
 	// required_checks 扩展必须单独协商；旧 v1 的严格 decoder 不认识该字段。
 	// 不删除合同来伪装支持：缺少扩展时沿用完整原文的 context-incomplete 分享。
-	// 现有远端合同没有协商 verifier 字段；完整原文降级，不向严格 decoder 发送新键。
-	if !remoteWorkChecksSupported(work.share.Spec.RequiredChecks) {
-		supported = false
+	// 高级 verifier 通过独立 v2 协商；旧端保持完整原文降级。
+	if supported && !remoteWorkChecksSupported(work.share.Spec.RequiredChecks) {
+		supported, err = a.probeRemoteWorkCapability(ctx, grant.identity, peer, federationWorkChecksV2, authorize)
+		if err != nil {
+			return err
+		}
+		if supported {
+			in.WorkChecksVersion = 2
+		}
 	}
-	if supported && len(work.share.Spec.RequiredChecks) != 0 {
+	if supported && len(work.share.Spec.RequiredChecks) != 0 && in.WorkChecksVersion == 0 {
 		supported, err = a.probeRemoteWorkCapability(ctx, grant.identity, peer, federationWorkRequiredChecks, authorize)
 		if err != nil {
 			return err
@@ -426,12 +438,18 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 			title = "Delegate a new remote rework execution"
 			detail += remoteReworkApprovalDetail(work, in)
 		}
-		answer, err := a.requestScopedApproval(ctx, grant.chat, grant.turn, grant.identity.User.ID, chatmodel.ApprovalRequest{Kind: "permission", Title: title, Detail: detail})
-		if err != nil {
+		if err := a.confirmRemoteWorkDelegation(ctx, grant, in, peer, title, detail); err != nil {
 			return err
 		}
-		if !answer.Allow {
-			return errors.New("The user declined sharing the work context")
+		if work.delegation != nil && work.delegation.scope.Configuration != "" {
+			state, err := a.readRemoteWorkDelegationScope(ctx, grant, *in, peer)
+			if err != nil || state.Digest != work.delegation.scope.Configuration {
+				a.invalidateRemoteWorkDelegation(grant, work)
+				return errors.New("The frozen remote Agent configuration changed. Confirm again.")
+			}
+		}
+		if work.delegation != nil {
+			in.WorkDelegationScope = work.delegation.scope.Configuration
 		}
 		if work.rework != nil {
 			raw, _ := json.Marshal(map[string]string{"acceptance_id": work.rework.Cause.AcceptanceID})
@@ -463,19 +481,37 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 		if err := a.checkRemoteReworkCurrent(ctx, tx, grant, work); err != nil {
 			return err
 		}
+		if err := a.checkRemoteWorkDelegationTx(ctx, tx, grant, *in); err != nil {
+			return err
+		}
+		if d := work.delegation; d != nil && d.issue {
+			body, err := json.Marshal(d.scope)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO agent_work_delegations(approval_id,user_id,origin_chat,origin_turn,request_id,scope_key,body,created_at) VALUES(?,?,?,?,?,?,?,?)`, d.live.id, grant.identity.User.ID, grant.chat, grant.turn, in.RequestID, d.key, string(body), time.Now().UnixMilli()); err != nil {
+				return err
+			}
+		}
 		if work.rework != nil {
 			body, _ := json.Marshal(work.rework)
 			if _, err := tx.ExecContext(ctx, `INSERT INTO agent_work_remote_rework_shares(share_id,body,user_id,origin_chat) VALUES(?,?,?,?)`, work.share.ID, string(body), grant.identity.User.ID, grant.chat); err != nil {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO agent_work_remote_shares(user_id,origin_chat,server,request_id,origin_turn,fingerprint,share_id,body,context_incomplete,peer_generation) VALUES(?,?,?,?,?,?,?,?,?,?)`, grant.identity.User.ID, grant.chat, in.Server, in.RequestID, grant.turn, work.fingerprint, work.share.ID, string(encoded), work.incomplete, work.generation)
+		if d := work.delegation; d != nil {
+			work.approvalID = d.live.id
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO agent_work_remote_shares(user_id,origin_chat,server,request_id,origin_turn,fingerprint,share_id,body,context_incomplete,peer_generation,delegation_scope,delegation_approval_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, grant.identity.User.ID, grant.chat, in.Server, in.RequestID, grant.turn, work.fingerprint, work.share.ID, string(encoded), work.incomplete, work.generation, in.WorkDelegationScope, work.approvalID)
 		if err != nil {
 			return err
 		}
 		if err := a.agentMCP.commitWrite(ctx, grant, func() error {
-			if err := tx.Commit(); err != nil {
+			if err := work.delegation.commit(a.agentMCP.grants[tokenHash(grant.token)], tx.Commit); err != nil {
 				return err
+			}
+			if work.delegation != nil {
+				work.delegation.issue = false
 			}
 			// commitWrite 持有 runtime.mu：与原登录的 grant 原子绑定，
 			// 幂等恢复、其他登录或新父回合不能接管此分享的 Attention。
@@ -539,11 +575,20 @@ func (a *App) bindRemoteAgentWork(identity authIdentity, server, origin, request
 	if err := bindRemoteRework(ctx, tx, grant, work, task); err != nil {
 		return err
 	}
+	if err := recordRemoteWorkDelegationUse(ctx, tx, grant, work, task); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `UPDATE agent_work_remote_shares SET task_id=?,turn_id=? WHERE user_id=? AND server=? AND request_id=?`, task.ID, task.TurnID, identity.User.ID, server, request)
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if work.approvalID != "" {
+		a.store.changes.publish(changeNavigation)
+	}
+	return nil
 }
 
 // work-required-checks-v1 只协商普通检查合同，不能因两端恰好都能解码新键而隐式启用。
@@ -562,7 +607,16 @@ func validateRemoteWorkShare(request federationAgentPayload, peer FederationPeer
 	}
 	share := request.WorkShare
 	if share == nil {
+		if request.WorkChecksVersion != 0 || request.WorkDelegationScope != "" {
+			return errFederationDenied
+		}
 		return nil
+	}
+	if request.WorkDelegationScope != "" && (len(request.WorkDelegationScope) != 64 || !gitCommitID.MatchString(request.WorkDelegationScope)) {
+		return errFederationDenied
+	}
+	if request.WorkChecksVersion != 0 && request.WorkChecksVersion != 2 {
+		return errFederationDenied
 	}
 	if request.OriginChat == "" || request.OriginTurn == "" || request.Conversation != "" || chatmodel.ParseSlashCommand(request.Message) != nil ||
 		share.Source.Server != peer.ID || share.Source.Chat != request.OriginChat || share.Source.Project != share.Spec.Project || !chatmodel.ValidID(share.Source.Project) ||
@@ -571,7 +625,7 @@ func validateRemoteWorkShare(request federationAgentPayload, peer FederationPeer
 		share.Item.Project != request.Project || share.Item.Backend != request.Backend || share.Item.Workspace != request.WorkspaceID || len(share.Dependencies) != len(share.Item.Dependencies) || len(share.Dependencies) > 4 {
 		return errFederationDenied
 	}
-	if !remoteWorkChecksSupported(share.Spec.RequiredChecks) {
+	if !remoteWorkChecksSupported(share.Spec.RequiredChecks) && request.WorkChecksVersion != 2 {
 		return errFederationDenied
 	}
 	if err := validateWorkChecks(share.Spec.RequiredChecks); err != nil {

@@ -3,7 +3,6 @@ package workspace
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -112,23 +111,7 @@ func TestWorkPendingAcceptanceInstalledDSHContinuesOnceAndHandsBack(t *testing.T
 			}
 			arguments, _ = json.Marshal(map[string]string{"code": code})
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		frame := func(event string, value any) {
-			data, _ := json.Marshal(value)
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
-		}
-		frame("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": fmt.Sprintf("work-%d", n), "type": "message", "role": "assistant", "model": "deepseek-flash", "content": []any{}, "stop_reason": nil, "usage": map[string]any{"input_tokens": 1, "output_tokens": 0}}})
-		block := map[string]any{"type": kind, "text": ""}
-		delta := map[string]any{"type": "text_delta", "text": content}
-		if kind == "tool_use" {
-			block = map[string]any{"type": kind, "id": fmt.Sprintf("work-call-%d", n), "name": execute, "input": map[string]any{}}
-			delta = map[string]any{"type": "input_json_delta", "partial_json": string(arguments)}
-		}
-		frame("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": block})
-		frame("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": delta})
-		frame("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
-		frame("message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": map[string]any{"output_tokens": 3}})
-		frame("message_stop", map[string]any{"type": "message_stop"})
+		writeWorkDSHResponse(w, n, execute, kind, stop, content, arguments)
 	}))
 	t.Cleanup(provider.Close)
 	t.Setenv("DEEPSEEK_BASE_URL", provider.URL)

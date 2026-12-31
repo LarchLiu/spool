@@ -240,6 +240,7 @@ final class NativeText {
             case "Complete authorization on the linked page, then confirm here.": return "请在链接页面完成授权，然后在这里确认。";
             case "Completed": return "已完成";
             case "Completed work": return "已完成工作";
+            case "Configuration digest": return "配置摘要";
             case "Configuration not discovered yet": return "配置尚未发现";
             case "Confirm": return "确认";
             case "Confirm and connect": return "确认并连接";
@@ -426,13 +427,13 @@ final class NativeText {
             case "Enable bypass": return "确认跳过检查";
             case "Enable embedded Tailscale before using an Auth Key.": return "请先开启内置 Tailscale，再使用 Auth Key。";
             case "Enable full access": return "启用完全访问";
-            case "Enable full screen": return "启用全屏";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Enable full screen": return "启用全屏";
             case "Enlarge diagram": return "放大查看";
             case "Enter a chat title of 1–200 characters": return "请输入 1–200 个字符的对话标题";
             case "Enter a conversation name": return "请输入会话名称";
@@ -632,13 +633,13 @@ final class NativeText {
             case "Loading agent settings…": return "正在加载 Agent 设置…";
             case "Loading conversation…": return "正在加载对话…";
             case "Loading diff…": return "正在加载差异…";
-            case "Loading earlier messages…": return "正在加载更早的消息…";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Loading earlier messages…": return "正在加载更早的消息…";
             case "Loading files…": return "正在加载文件…";
             case "Loading file…": return "正在加载文件…";
             case "Loading interactive component…": return "正在加载交互组件…";
@@ -759,6 +760,7 @@ final class NativeText {
             case "Not now": return "暂不处理";
             case "Not pushed": return "尚未推送";
             case "Notionists": return "Notionists";
+            case "Object count": return "对象数量";
             case "Observed by {name}": return "实际读取者：{name}";
             case "Off": return "关闭";
             case "Offline": return "离线";
@@ -837,14 +839,14 @@ final class NativeText {
             case "Prepare DeepSeek Harness before using native Skills": return "使用原生 Skill 前，请先准备 DeepSeek Harness";
             case "Prepare a project first.": return "先准备一个项目。";
             case "Prepare agent": return "准备 Agent";
-            case "Prepare creates or resumes an agent session.": return "准备会创建或恢复 Agent 会话。";
-            case "Prepare this chat's Agent before using native commands.": return "请先准备此聊天的 Agent，再使用原生命令。";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "Prepare creates or resumes an agent session.": return "准备会创建或恢复 Agent 会话。";
+            case "Prepare this chat's Agent before using native commands.": return "请先准备此聊天的 Agent，再使用原生命令。";
             case "Preparing Agent…": return "正在准备 Agent…";
             case "Preparing device identity…": return "正在生成设备身份…";
             case "Preparing goal control…": return "正在准备目标控制…";
@@ -938,11 +940,12 @@ final class NativeText {
             case "Relay registration was rejected. Check the token or whether automatic registration is allowed.": return "中继拒绝注册。请检查令牌，或确认中继是否允许自动注册。";
             case "Reload colors": return "重新加载配色";
             case "Remaining work": return "剩余工作";
+            case "Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation.": return "远端授权仅在源宿主生效，每次委派前仍须重新核对目标权限和配置。";
             case "Remote calls currently accept text only": return "跨服调用目前仅支持文本";
             case "Remote connection": return "远程连接";
             case "Remote desktop": return "远程桌面";
             case "Remote history": return "远端历史";
-            case "Remote identity is not a host-verified check. Explicit risk acceptance is required.": return "远端身份不等于宿主核验检查通过，接受时必须明确确认未核验风险。";
+            case "Remote identity alone does not verify checks. Source-host checks must verify the exact immutable inputs.": return "仅有远端身份不能证明检查通过，源宿主检查必须核实同一候选的不可变输入。";
             case "Remove reference to {thread}": return "移除对 {thread} 的引用";
             case "Remove remote target": return "移除远端目标";
             case "Remove {name}": return "移除 {name}";
@@ -1042,15 +1045,15 @@ final class NativeText {
             case "Select MCPs for this chat": return "选择此对话使用的 MCP";
             case "Select model": return "选择模型";
             case "Select online people": return "选择在线成员";
-            case "Select this chat's current agent to run session commands": return "请选择此会话当前的 Agent 来执行会话命令";
-            case "Select this chat's current agent to view or clear its goal": return "请切回此聊天当前的 Agent，再查看或清除目标";
-            case "Selected": return "已选择";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "Select this chat's current agent to run session commands": return "请选择此会话当前的 Agent 来执行会话命令";
+            case "Select this chat's current agent to view or clear its goal": return "请切回此聊天当前的 Agent，再查看或清除目标";
+            case "Selected": return "已选择";
             case "Selected conversation": return "已选会话";
             case "Send answers": return "提交回答";
             case "Send failed": return "发送失败";
@@ -1108,6 +1111,7 @@ final class NativeText {
             case "Source": return "源码";
             case "Source baseline": return "源码基线";
             case "Source evidence": return "源码依据";
+            case "Source-host input verification": return "源宿主输入核验";
             case "Spool Relay": return "Spool 中继";
             case "Stage all": return "全部暂存";
             case "Stage {path}": return "暂存 {path}";
@@ -1247,16 +1251,16 @@ final class NativeText {
             case "Title": return "标题";
             case "To": return "到";
             case "Too many active groups. Try again after unused groups close.": return "当前群聊数量已达上限，请等待闲置群聊关闭后再试。";
-            case "Too many devices are pairing. Try again shortly.": return "正在配对的设备过多，请稍后重试。";
-            case "Tool approval": return "工具授权";
-            case "Tool input": return "工具输入";
-            case "Tool result": return "工具结果";
             default: return null;
         }
     }
 
     private static String chinese6(String key) {
         switch (key) {
+            case "Too many devices are pairing. Try again shortly.": return "正在配对的设备过多，请稍后重试。";
+            case "Tool approval": return "工具授权";
+            case "Tool input": return "工具输入";
+            case "Tool result": return "工具结果";
             case "Toon Head": return "Toon Head";
             case "Tracked": return "已跟踪";
             case "Tracked files will be restored to their staged version. Untracked files will be deleted. Staged changes are kept. This cannot be undone.": return "已跟踪文件将恢复到暂存区的版本，未跟踪文件将被删除。已暂存的修改会保留。此操作无法撤销。";
@@ -1453,16 +1457,16 @@ final class NativeText {
             case "meetings.noTranscript": return "暂无转录。";
             case "meetings.notes": return "纪要";
             case "meetings.notesConfirm": return "为生成纪要和建议待办，会议标题、正文、时间戳和说话人标签将发送给所选 Agent 及其模型提供方，必要时分批发送。没有可用的对话稿时，会改用符合长度限制的原始转录，其中可能包含手工标注的说话人姓名。正文也可能含有可识别身份的信息。不会发送录音或对话稿显示名称。";
-            case "meetings.notesFailed": return "未能生成会议纪要和待办。";
-            case "meetings.notesGeneratedBy": return "由 {agent} 生成";
-            case "meetings.notesInputDialogue": return "输入来源：对话稿";
-            case "meetings.notesInputTranscript": return "输入来源：原始转录";
             default: return null;
         }
     }
 
     private static String chinese7(String key) {
         switch (key) {
+            case "meetings.notesFailed": return "未能生成会议纪要和待办。";
+            case "meetings.notesGeneratedBy": return "由 {agent} 生成";
+            case "meetings.notesInputDialogue": return "输入来源：对话稿";
+            case "meetings.notesInputTranscript": return "输入来源：原始转录";
             case "meetings.notesInputTranscriptFallback": return "输入来源：原始转录（对话稿超出处理上限）";
             case "meetings.notesRunning": return "正在生成纪要和待办…";
             case "meetings.notesSendTo": return "为生成纪要和建议待办，会议标题、正文、时间戳和说话人标签将发送给{agent} 及其模型提供方，必要时分批发送。没有可用的对话稿时，会改用符合长度限制的原始转录，其中可能包含手工标注的说话人姓名。正文也可能含有可识别身份的信息。不会发送录音或对话稿显示名称。";
@@ -1768,6 +1772,7 @@ final class NativeText {
             case "Complete authorization on the linked page, then confirm here.": return "リンク先で認証を完了してから、ここで確認してください。";
             case "Completed": return "完了";
             case "Completed work": return "完了した作業";
+            case "Configuration digest": return "設定ダイジェスト";
             case "Configuration not discovered yet": return "設定はまだ検出されていません";
             case "Confirm": return "確認";
             case "Confirm and connect": return "Confirm and connect";
@@ -1954,13 +1959,13 @@ final class NativeText {
             case "Enable bypass": return "スキップを有効化";
             case "Enable embedded Tailscale before using an Auth Key.": return "Auth Key を使う前に内蔵 Tailscale を有効にしてください。";
             case "Enable full access": return "フルアクセスを有効化";
-            case "Enable full screen": return "全画面表示を有効化";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Enable full screen": return "全画面表示を有効化";
             case "Enlarge diagram": return "図を拡大表示";
             case "Enter a chat title of 1–200 characters": return "チャットのタイトルを1～200文字で入力してください";
             case "Enter a conversation name": return "会話名を入力してください";
@@ -2160,13 +2165,13 @@ final class NativeText {
             case "Loading agent settings…": return "Agent 設定を読み込み中…";
             case "Loading conversation…": return "会話を読み込み中…";
             case "Loading diff…": return "差分を読み込み中…";
-            case "Loading earlier messages…": return "以前のメッセージを読み込み中…";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Loading earlier messages…": return "以前のメッセージを読み込み中…";
             case "Loading files…": return "ファイル一覧を読み込み中…";
             case "Loading file…": return "ファイルを読み込み中…";
             case "Loading interactive component…": return "インタラクティブコンポーネントを読み込み中…";
@@ -2287,6 +2292,7 @@ final class NativeText {
             case "Not now": return "今はしない";
             case "Not pushed": return "未プッシュ";
             case "Notionists": return "Notionists";
+            case "Object count": return "オブジェクト数";
             case "Observed by {name}": return "{name} による観察";
             case "Off": return "オフ";
             case "Offline": return "オフライン";
@@ -2365,14 +2371,14 @@ final class NativeText {
             case "Prepare DeepSeek Harness before using native Skills": return "ネイティブスキルを使う前に DeepSeek Harness を準備してください";
             case "Prepare a project first.": return "まずプロジェクトを準備しましょう。";
             case "Prepare agent": return "Agent を準備";
-            case "Prepare creates or resumes an agent session.": return "準備すると Agent セッションを作成または再開します。";
-            case "Prepare this chat's Agent before using native commands.": return "ネイティブコマンドを使う前に、このチャットの Agent を準備してください。";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "Prepare creates or resumes an agent session.": return "準備すると Agent セッションを作成または再開します。";
+            case "Prepare this chat's Agent before using native commands.": return "ネイティブコマンドを使う前に、このチャットの Agent を準備してください。";
             case "Preparing Agent…": return "Agent を準備中…";
             case "Preparing device identity…": return "端末の識別情報を準備中…";
             case "Preparing goal control…": return "目標の操作を準備中…";
@@ -2466,11 +2472,12 @@ final class NativeText {
             case "Relay registration was rejected. Check the token or whether automatic registration is allowed.": return "登録が拒否されました。トークンまたは自動登録の許可を確認してください。";
             case "Reload colors": return "配色を再読み込み";
             case "Remaining work": return "残りの作業";
+            case "Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation.": return "リモートの承認は送信元ホストでのみ有効です。委派するたびに、送信先の権限と設定を再確認します。";
             case "Remote calls currently accept text only": return "リモート呼び出しは現在テキストのみ対応しています";
             case "Remote connection": return "リモート接続";
             case "Remote desktop": return "リモートデスクトップ";
             case "Remote history": return "リモート履歴";
-            case "Remote identity is not a host-verified check. Explicit risk acceptance is required.": return "リモートの識別情報はホスト検証の合格を意味しません。未検証のリスクを明示的に承認する必要があります。";
+            case "Remote identity alone does not verify checks. Source-host checks must verify the exact immutable inputs.": return "リモートの識別情報だけではチェックを検証できません。送信元ホストのチェックで、同じ候補の不変入力を検証する必要があります。";
             case "Remove reference to {thread}": return "{thread} の参照を削除";
             case "Remove remote target": return "リモート送信先を解除";
             case "Remove {name}": return "{name}を削除";
@@ -2570,15 +2577,15 @@ final class NativeText {
             case "Select MCPs for this chat": return "この会話で使用する MCP を選択";
             case "Select model": return "モデルを選択";
             case "Select online people": return "オンラインのメンバーを選択";
-            case "Select this chat's current agent to run session commands": return "会話コマンドを実行するには、この会話の現在のエージェントを選択してください";
-            case "Select this chat's current agent to view or clear its goal": return "目標の表示・解除には、このチャットの現在のエージェントを選択してください";
-            case "Selected": return "選択中";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "Select this chat's current agent to run session commands": return "会話コマンドを実行するには、この会話の現在のエージェントを選択してください";
+            case "Select this chat's current agent to view or clear its goal": return "目標の表示・解除には、このチャットの現在のエージェントを選択してください";
+            case "Selected": return "選択中";
             case "Selected conversation": return "選択中の会話";
             case "Send answers": return "回答を送信";
             case "Send failed": return "送信失敗";
@@ -2636,6 +2643,7 @@ final class NativeText {
             case "Source": return "ソース";
             case "Source baseline": return "ソース基準";
             case "Source evidence": return "ソースの根拠";
+            case "Source-host input verification": return "送信元ホストの入力検証";
             case "Spool Relay": return "Spool リレー";
             case "Stage all": return "すべてステージ";
             case "Stage {path}": return "{path} をステージ";
@@ -2775,16 +2783,16 @@ final class NativeText {
             case "Title": return "タイトル";
             case "To": return "比較先";
             case "Too many active groups. Try again after unused groups close.": return "グループ数が上限に達しました。使われていないグループが閉じてからお試しください。";
-            case "Too many devices are pairing. Try again shortly.": return "ペア設定中のデバイスが多すぎます。しばらくしてから、もう一度お試しください。";
-            case "Tool approval": return "ツールの承認";
-            case "Tool input": return "ツールの入力";
-            case "Tool result": return "ツール結果";
             default: return null;
         }
     }
 
     private static String japanese6(String key) {
         switch (key) {
+            case "Too many devices are pairing. Try again shortly.": return "ペア設定中のデバイスが多すぎます。しばらくしてから、もう一度お試しください。";
+            case "Tool approval": return "ツールの承認";
+            case "Tool input": return "ツールの入力";
+            case "Tool result": return "ツール結果";
             case "Toon Head": return "Toon Head";
             case "Tracked": return "追跡済み";
             case "Tracked files will be restored to their staged version. Untracked files will be deleted. Staged changes are kept. This cannot be undone.": return "追跡済みファイルをステージ済みの内容に戻し、未追跡ファイルを削除します。ステージ済みの変更は保持されます。この操作は元に戻せません。";
@@ -2981,16 +2989,16 @@ final class NativeText {
             case "meetings.noTranscript": return "文字起こしはまだありません。";
             case "meetings.notes": return "議事録";
             case "meetings.notesConfirm": return "議事録とタスク案の作成では、選択したエージェントとそのモデルの提供元に会議のタイトル、本文、タイムスタンプ、話者ラベルが送られます。必要に応じて分割して送信します。使用できる対話稿がない場合は、上限内であれば元の文字起こしを使います。手動で設定した話者名が含まれる場合があります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られません。";
-            case "meetings.notesFailed": return "議事録とタスクを作成できませんでした。";
-            case "meetings.notesGeneratedBy": return "{agent} が作成";
-            case "meetings.notesInputDialogue": return "入力元：対話稿";
-            case "meetings.notesInputTranscript": return "入力元：元の文字起こし";
             default: return null;
         }
     }
 
     private static String japanese7(String key) {
         switch (key) {
+            case "meetings.notesFailed": return "議事録とタスクを作成できませんでした。";
+            case "meetings.notesGeneratedBy": return "{agent} が作成";
+            case "meetings.notesInputDialogue": return "入力元：対話稿";
+            case "meetings.notesInputTranscript": return "入力元：元の文字起こし";
             case "meetings.notesInputTranscriptFallback": return "入力元：元の文字起こし（対話稿が処理上限を超過）";
             case "meetings.notesRunning": return "議事録とタスクを作成しています…";
             case "meetings.notesSendTo": return "議事録とタスク案の作成では、{agent} とそのモデルの提供元に会議のタイトル、本文、タイムスタンプ、話者ラベルが送られます。必要に応じて分割して送信します。使用できる対話稿がない場合は、上限内であれば元の文字起こしを使います。手動で設定した話者名が含まれる場合があります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られません。";

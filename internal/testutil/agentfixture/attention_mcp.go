@@ -80,7 +80,7 @@ func (m *attentionFixtureMCP) configureCodex(value map[string]any) {
 func (m *attentionFixtureMCP) prompt(prompt string) (string, bool) {
 	var operation string
 	var args any
-	workOperation, workCode, workHandled := workAcceptanceFixtureCode(prompt)
+	workOperation, workCode, workHandled := WorkAcceptanceFixtureCode(prompt)
 	switch {
 	case workHandled:
 		operation = workOperation
@@ -110,31 +110,17 @@ func (m *attentionFixtureMCP) prompt(prompt string) (string, bool) {
 	if workHandled {
 		code = workCode
 	}
-	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "execute", "arguments": map[string]any{"code": code}}})
-	request, err := http.NewRequest(http.MethodPost, m.url, bytes.NewReader(body))
+	result, err := m.execute(code)
+	if err == nil && operation == "work.acceptance-full" {
+		result, err = m.execute(WorkAcceptanceReworkCode(result))
+		if err == nil {
+			result, err = m.execute(WorkAcceptanceFinishCode(result))
+		}
+	}
 	if err != nil {
-		return "Attention MCP request unavailable: " + err.Error(), true
+		return err.Error(), true
 	}
-	request.Header.Set("Authorization", m.authorization)
-	request.Header.Set("Content-Type", "application/json")
-	response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
-	if err != nil {
-		return "Attention MCP transport failed: " + err.Error(), true
-	}
-	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	var result struct {
-		Result struct {
-			IsError    bool `json:"isError"`
-			Structured struct {
-				Result json.RawMessage `json:"result"`
-			} `json:"structuredContent"`
-		} `json:"result"`
-	}
-	if err != nil || response.StatusCode != http.StatusOK || json.Unmarshal(data, &result) != nil || result.Result.IsError || len(result.Result.Structured.Result) == 0 {
-		return "Attention MCP call failed: " + string(data), true
-	}
-	entry, _ := json.Marshal(map[string]any{"operation": operation, "pid": os.Getpid(), "result": result.Result.Structured.Result})
+	entry, _ := json.Marshal(map[string]any{"operation": operation, "pid": os.Getpid(), "result": result})
 	filename := "fixture-attention-events.jsonl"
 	if workHandled {
 		filename = "fixture-work-events.jsonl"
@@ -149,4 +135,32 @@ func (m *attentionFixtureMCP) prompt(prompt string) (string, bool) {
 		return "Attention fixture recording failed", true
 	}
 	return operation + " succeeded", true
+}
+
+func (m *attentionFixtureMCP) execute(code string) (json.RawMessage, error) {
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "execute", "arguments": map[string]any{"code": code}}})
+	request, err := http.NewRequest(http.MethodPost, m.url, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("Attention MCP request unavailable: %w", err)
+	}
+	request.Header.Set("Authorization", m.authorization)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("Attention MCP transport failed: %w", err)
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	var result struct {
+		Result struct {
+			IsError    bool `json:"isError"`
+			Structured struct {
+				Result json.RawMessage `json:"result"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err != nil || response.StatusCode != http.StatusOK || json.Unmarshal(data, &result) != nil || result.Result.IsError || len(result.Result.Structured.Result) == 0 {
+		return nil, fmt.Errorf("Attention MCP call failed: %s", data)
+	}
+	return result.Result.Structured.Result, nil
 }

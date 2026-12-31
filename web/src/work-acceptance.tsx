@@ -21,15 +21,19 @@ type Submission = { submission_id: string; item_id: string; item_revision: numbe
 type TestSpec = { path: string; files?: string[]; cases: { input: string; expected: string }[] };
 type CommandSpec = { image: string; argv: string[] };
 type Check = { check_id: string; description: string; sources: string[]; status: string; confirmed_by?: string; source?: string; evidence_id?: string; verifier?: string; review_paths?: string[]; test?: TestSpec; command?: CommandSpec };
+type RemoteInputProof = { candidate_id: string; input_digest: string; object_count: number; bytes: number };
+function SourceInputVerification({ proof, t }: { proof?: RemoteInputProof; t: Translator }) {
+  return proof ? <p>{t("Source-host input verification")}: {proof.candidate_id} · {proof.input_digest} · {t("Object count")}: {proof.object_count} · {proof.bytes}</p> : null;
+}
 type IndependentReview = {
   review_id: string; request: { check_id: string }; source: string; state: string; status: string; reviewer: string;
   model?: string; receiver: string; native_session?: string; native_turn?: string; basis?: string; reason?: string;
-  input_digest: string; result_digest?: string;
+  input_digest: string; result_digest?: string; remote_inputs?: RemoteInputProof;
   artifacts: { path: string; source: string; content_digest: string }[];
 };
 type HostCheck = {
   host_check_id: string; request: { check_id: string }; verifier: string; status: string; source: string; checked_by: string; result_ref: string; reason?: string;
-  state?: string; environment?: string;
+  state?: string; environment?: string; remote_inputs?: RemoteInputProof;
   command?: { spec: CommandSpec; approval_id: string; runtime_digest: string; snapshot_digest: string; file_count: number; bytes: number; exit_code?: number; output_digest?: string; output_bytes: number; cleanup_confirmed: boolean };
   test?: {
     approval_id: string; engine_digest: string; artifacts: { path: string; content_digest: string }[];
@@ -54,7 +58,7 @@ type Rework = {
 type Page<T> = { items: T[]; next?: number };
 type Authorization = {
   approval_id: string; origin_turn: string; work_id: string; spec_revision: number; item_id: string; item_revision: number;
-  project_name: string; project_id: string; workspace_id?: string; agent: string; model?: string; reasoning_effort?: string;
+  project_name: string; project_id: string; server?: string; server_name?: string; configuration_digest?: string; workspace_id?: string; agent: string; model?: string; reasoning_effort?: string;
   permission_mode: string; input_digest: string; dependency_report_ids?: string[]; deliverable: string; active: boolean; revoked_at?: number; uses: number;
 };
 type Authorizations = Page<Authorization> & { origin_turn?: string; mode?: "confirm_each" | "paused"; auto_delegate: boolean };
@@ -88,7 +92,7 @@ function CandidateIdentity({ candidate, t }: { candidate: Review["candidate"]; t
       <p>{t("Server")}: {candidate.request?.execution?.server}</p>
       <p>{t("Work share")}: {candidate.remote.share_id} · {candidate.remote.share_revision}</p>
       <p>{t("Snapshot digest")}: {candidate.remote.snapshot_digest}</p>
-      <p>{t("Remote identity is not a host-verified check. Explicit risk acceptance is required.")}</p>
+      <p>{t("Remote identity alone does not verify checks. Source-host checks must verify the exact immutable inputs.")}</p>
     </>}
     {candidate.head && <p>HEAD: {candidate.head}</p>}
     {candidate.tree && <p>{t("Git tree")}: {candidate.tree}</p>}
@@ -192,11 +196,13 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
         {grants.items.map(entry => <section key={entry.approval_id}>
           <h4>{entry.deliverable}</h4>
           <p role="status">{t(entry.revoked_at ? "Authorization revoked" : entry.active ? "Active" : "Expired")} · {t("Assignments authorized: {count}", { count: entry.uses })}</p>
-          <p>{t("Local")} · {entry.project_name} ({entry.project_id}) · {entry.workspace_id || t("Project directory")}</p>
+          <p>{entry.server && entry.server !== "local" ? `${entry.server_name || entry.server} (${entry.server})` : t("Local")} · {entry.project_name} ({entry.project_id}) · {entry.workspace_id || t("Project directory")}</p>
           <p>{[entry.agent, entry.model || t("Default"), entry.reasoning_effort, entry.permission_mode].filter(Boolean).join(" · ")}</p>
           <p>{t("Parent turn")}: {entry.origin_turn}</p>
           <p>{entry.work_id} · {entry.spec_revision} / {entry.item_id} · {entry.item_revision}</p>
           <p>{t("Approved inputs")}: {[entry.input_digest, ...(entry.dependency_report_ids ?? [])].join(" · ")}</p>
+          {entry.configuration_digest && <p>{t("Configuration digest")}: {entry.configuration_digest}</p>}
+          {entry.server && entry.server !== "local" && <p>{t("Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation.")}</p>}
           {!entry.revoked_at && entry.origin_turn === grants.origin_turn && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "revoke_delegation", approval_id: entry.approval_id })}>{t("Revoke work authorization")}</button>}
         </section>)}
         {!!grants.next && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "delegations", after: grants.next })}>{t("Load more")}</button>}
@@ -274,6 +280,7 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
             {check.test.cases.map(result => <p key={result.index}>{t("Case {number}", { number: result.index })} · {result.exit_status} · {result.status}{result.output_digest && ` · ${result.output_digest}`}</p>)}
             {check.result_ref && <p>{t("Digest")}: {check.result_ref}</p>}
           </> : <p>{check.verifier === "git_tree_integrity" ? t("Git tree integrity (not tests)") : check.verifier} · {check.result_ref}</p>}
+          <SourceInputVerification proof={check.remote_inputs} t={t} />
           {check.reason && <p>{check.reason}</p>}
         </div>)}
         {!!value.host_checks?.next && <button type="button" disabled={busy} onClick={() => void run(() => history("host_checks"))}>{t("Load more")} · {t("Host check evidence")}</button>}
@@ -283,6 +290,7 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
           <p>{[receipt.reviewer, receipt.model, receipt.receiver, receipt.native_session, receipt.native_turn].filter(Boolean).join(" · ")}</p>
           {receipt.basis && <p>{receipt.basis}</p>}
           {receipt.reason && <p>{receipt.reason}</p>}
+          <SourceInputVerification proof={receipt.remote_inputs} t={t} />
           <p>{t("Review input digest")}: {receipt.input_digest}</p>
           {receipt.result_digest && <p>{t("Review result digest")}: {receipt.result_digest}</p>}
           {receipt.artifacts.map(file => <p key={file.path}>{file.path} · {file.source === "host_artifact_identity" ? t("Host artifact identity") : file.source} · {file.content_digest}</p>)}

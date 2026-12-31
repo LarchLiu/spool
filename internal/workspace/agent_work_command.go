@@ -84,21 +84,13 @@ func (a *App) workCommandSnapshot(ctx context.Context, target workCandidateTarge
 	var snapshot workCommandSnapshot
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	workspace, err := a.store.resolveDelegationWorkspace(ctx, target.Project, target.Item.Workspace)
+	reader, allowed, boundaries, err := a.workCheckObjectReader(ctx, target, candidate)
 	if err != nil {
 		return snapshot, "", err
 	}
-	trees := workReviewTrees{directory: workspace.Directory, cache: map[string][]workGitObject{}, remaining: 4 << 20}
+	trees := workReviewTrees{reader: reader, cache: map[string][]workGitObject{}, remaining: 4 << 20}
 	if err := trees.verifyScope(ctx, candidate); err != nil {
 		return snapshot, "", err
-	}
-	boundaries, projects, err := workHostProjectBoundaries(ctx, a.store.db)
-	if err != nil {
-		return snapshot, "", err
-	}
-	mappings := localSessionProjects(projects)
-	allowed := func(path string) bool {
-		return !a.store.protectedServicePath(path) && matchLocalSessionProject(path, mappings).ID == target.Project.ID
 	}
 	pending := []workGitObject{{Kind: "tree", ID: candidate.Tree}}
 	h := sha256.New()
@@ -113,10 +105,10 @@ func (a *App) workCommandSnapshot(ctx context.Context, target workCandidateTarge
 			return snapshot, "", errWorkCandidateUnavailable
 		}
 		seen[object.Path] = true
-		if visited > 8192 || len(pending) > 8192 || total >= 64<<20 || object.Symlink || object.Path != "" && !workspaceGitPath(workspace.Directory, object.Path, allowed) {
+		if visited > 8192 || len(pending) > 8192 || total >= 64<<20 || object.Symlink || object.Path != "" && !allowed(object.Path) {
 			return snapshot, "", errWorkCandidateUnavailable
 		}
-		body, err := readWorkspaceGit(ctx, workspace.Directory, (64<<20)-total, "--no-lazy-fetch", "--no-replace-objects", "cat-file", object.Kind, object.ID)
+		body, err := reader(ctx, (64<<20)-total, "--no-lazy-fetch", "--no-replace-objects", "cat-file", object.Kind, object.ID)
 		if err != nil || workGitObjectHash(object.Kind, body, object.ID) != object.ID {
 			return snapshot, "", errWorkCandidateUnavailable
 		}
@@ -295,7 +287,7 @@ func (a *App) reserveWorkCommand(ctx context.Context, grant agentMCPGrant, in ag
 		return nil, err
 	}
 	candidate := target.Candidate
-	check := agentWorkHostCheck{ID: chatmodel.NewID(), Request: in, WorkID: candidate.WorkID, SpecRevision: candidate.SpecRevision, agentWorkAssignmentRef: candidate.agentWorkAssignmentRef, Execution: candidate.Request.Execution, Verifier: workCommandVerifier, Head: candidate.Head, Tree: candidate.Tree, Environment: workCommandEnvironment, Source: "host_observed", Verification: "unverified", Status: "unverified", State: "running", Calls: []workGitCheckCall{}, CheckedBy: grant.identity.User.ID, CheckedTurn: grant.turn, CreatedAt: time.Now().UnixMilli(), Command: &workCommandReceipt{Spec: *target.Requirement.Command, ContractDigest: workTestDigest(target.Requirement), workCommandSnapshot: snapshot}}
+	check := agentWorkHostCheck{RemoteInputs: remoteInputProof(ctx, candidate), ID: chatmodel.NewID(), Request: in, WorkID: candidate.WorkID, SpecRevision: candidate.SpecRevision, agentWorkAssignmentRef: candidate.agentWorkAssignmentRef, Execution: candidate.Request.Execution, Verifier: workCommandVerifier, Head: candidate.Head, Tree: candidate.Tree, Environment: workCommandEnvironment, Source: "host_observed", Verification: "unverified", Status: "unverified", State: "running", Calls: []workGitCheckCall{}, CheckedBy: grant.identity.User.ID, CheckedTurn: grant.turn, CreatedAt: time.Now().UnixMilli(), Command: &workCommandReceipt{Spec: *target.Requirement.Command, ContractDigest: workTestDigest(target.Requirement), workCommandSnapshot: snapshot}}
 	run := &workCommandRun{target: target, boundaries: boundaries, check: check, directory: directory, binary: binary, socket: socket}
 	runtime, err := workDockerIdentity(ctx, run)
 	if err != nil {
@@ -318,6 +310,10 @@ func (a *App) reserveWorkCommand(ctx context.Context, grant agentMCPGrant, in ag
 	run.check.Command.ApprovalID = approval.ID
 	run.release, err = a.agentMCP.reserveCodeModeGuest("work-command\n" + grant.chat)
 	if err != nil {
+		return nil, err
+	}
+	if err := a.refreshWorkVerifiedInputs(ctx, grant, candidate); err != nil {
+		run.release()
 		return nil, err
 	}
 	_, err = a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
@@ -455,6 +451,9 @@ func (a *App) runWorkCommand(ctx context.Context, grant agentMCPGrant, run *work
 	stop := context.AfterFunc(grant.ctx, cancel)
 	defer stop()
 	authorize := func() error {
+		if err := a.refreshWorkVerifiedInputs(runCtx, grant, run.target.Candidate); err != nil {
+			return err
+		}
 		_, err := a.parentWorkOperation(runCtx, grant, true, func(tx *sql.Tx) (any, error) { return nil, run.authorize(runCtx, a, tx, grant) })
 		return err
 	}
@@ -482,21 +481,26 @@ func (a *App) runWorkCommand(ctx context.Context, grant agentMCPGrant, run *work
 		return nil, err
 	}
 	run.check.Command.LaunchAttempted = true
-	done := make(chan struct{})
+	watchCtx, stopWatch := context.WithCancel(runCtx)
+	defer stopWatch()
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
+		ticks := 0
 		for {
 			select {
-			case <-done:
-				return
-			case <-runCtx.Done():
+			case <-watchCtx.Done():
 				return
 			case <-ticker.C:
-				if authorize() != nil {
-					cancel()
+				_, err := a.parentWorkOperation(watchCtx, grant, true, func(tx *sql.Tx) (any, error) { return nil, run.authorize(watchCtx, a, tx, grant) })
+				ticks++
+				// 本机撤权每秒检查；远端完整读取最多每 30 秒，启动与结算另行强复验。
+				if err != nil || ticks%30 == 0 && a.refreshWorkVerifiedInputs(watchCtx, grant, run.target.Candidate) != nil {
+					if watchCtx.Err() == nil {
+						cancel()
+					}
 					return
 				}
 			}
@@ -507,7 +511,7 @@ func (a *App) runWorkCommand(ctx context.Context, grant agentMCPGrant, run *work
 	cmd.Stdout = output
 	cmd.Stderr = output
 	runErr := cmd.Run()
-	close(done)
+	stopWatch()
 	<-watchDone
 	check.Command.OutputBytes = output.Len()
 	check.Command.OutputDigest = fmt.Sprintf("%x", sha256.Sum256(output.Bytes()))
@@ -554,6 +558,9 @@ func (a *App) runWorkCommand(ctx context.Context, grant agentMCPGrant, run *work
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	if err := a.refreshWorkVerifiedInputs(ctx, grant, run.target.Candidate); err != nil {
+		return nil, err
 	}
 	check.ResultRef = workTestDigest(check)
 	value, err := a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {

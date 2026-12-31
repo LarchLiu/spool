@@ -344,7 +344,7 @@ public class MainActivityRemoteAgentsTest {
                 assertTrue(body.contains("Server: remote-server"));
                 assertTrue(body.contains("Work share: remote-share · 1"));
                 assertTrue(body.contains("Snapshot digest: " + "c".repeat(64)));
-                assertTrue(body.contains("Remote identity is not a host-verified check. Explicit risk acceptance is required."));
+                assertTrue(body.contains("Remote identity alone does not verify checks. Source-host checks must verify the exact immutable inputs."));
                 for (String line : List.of("Native check read receipts", "Observed by actual-reader · codex · parent-turn", "Server: remote-server · remote-task · remote-turn", "codex · remote-chat · native-session · native-turn", "Native output reads do not verify this candidate or satisfy required checks.", "remote-check · completed · agent_observed · Unverified · first-read")) assertTrue(line, body.contains(line));
                 button(dialog.body, "Load more · Native check read receipts").performClick(); drain(h);
                 assertTrue(allText(dialog.body).contains("remote-check · completed · agent_observed · Unverified · second-read"));
@@ -391,13 +391,16 @@ public class MainActivityRemoteAgentsTest {
             Fixture fixture = new Fixture();
             fixture.workGrants = json("auto_delegate", true, "origin_turn", "parent-turn", "items", new JSONArray().put(json(
                     "approval_id", "original", "origin_turn", "parent-turn", "active", true, "deliverable", "Check sources", "agent", "codex",
-                    "project_name", "Local project", "project_id", "target", "input_digest", "a".repeat(64), "uses", 2)));
+                    "project_name", "Remote project", "project_id", "target", "server", "remote-server", "server_name", "Remote host", "configuration_digest", "b".repeat(64), "input_digest", "a".repeat(64), "uses", 2)));
             prepare(h, fixture); button(h.get("root"), "Work acceptance").performClick(); drain(h);
             NativeWorkAcceptance work = ReflectionHelpers.getField(h.get("remoteAgents"), "workDialog");
             NativeDialog dialog = ReflectionHelpers.getField(work, "dialog");
             assertTrue(allText(dialog.body).contains("No submitted candidates"));
             button(dialog.body, "Work authorizations").performClick(); drain(h);
             assertTrue(allText(dialog.body).contains("Check sources")); assertTrue(allText(dialog.body).contains("Assignments authorized: 2"));
+            assertTrue(allText(dialog.body).contains("Remote host (remote-server) · Remote project (target) · Project directory"));
+            assertTrue(allText(dialog.body).contains("Configuration digest: " + "b".repeat(64)));
+            assertTrue(allText(dialog.body).contains("Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation."));
             button(dialog.body, "Revoke work authorization").performClick(); drain(h);
             assertTrue(allText(dialog.body).contains("Authorization revoked")); assertTrue(allText(dialog.body).contains("Account setting for ordinary delegation: On"));
             button(dialog.body, "Confirm each delegation").performClick(); drain(h);
@@ -413,7 +416,9 @@ public class MainActivityRemoteAgentsTest {
             fixture.workChecks = new JSONArray().put(json("check_id","objects","description","Verify objects","verifier","git_tree_integrity","sources",new JSONArray().put("host_verified"),"status","passed","source","host_verified","evidence_id","one"));
             fixture.workChecks.put(json("check_id", "prices", "description", "Test prices", "verifier", "isolated_js_test", "sources", new JSONArray().put("host_verified"), "status", "passed", "source", "host_verified", "evidence_id", "prices-result",
                     "test", json("path", "prices.js", "files", new JSONArray().put("rates.json"), "cases", new JSONArray().put(json("input", "5", "expected", "15")))));
+            fixture.workCandidate = json("candidate_id", "candidate", "immutable", true, "identity_verified", false, "request", json("kind", "git_commit", "execution", json("server", "remote-server")), "remote", json("share_id", "remote-share", "share_revision", 1, "snapshot_digest", "a".repeat(64)));
             fixture.workHostPage = json("items",new JSONArray().put(json("host_check_id","one","request",json("check_id","objects"),"verifier","git_tree_integrity","status","passed","source","host_verified","checked_by","real-user","result_ref","result-one")),"next",1);
+            fixture.workHostPage.getJSONArray("items").getJSONObject(0).put("remote_inputs", json("candidate_id", "candidate", "input_digest", "f".repeat(64), "object_count", 5, "bytes", 180));
             fixture.workHostPage.getJSONArray("items").put(json("host_check_id", "prices-result", "request", json("check_id", "prices"), "verifier", "isolated_js_test", "state", "finished", "status", "passed", "source", "host_verified", "checked_by", "real-user", "environment", "quickjs_wasm_v1",
                     "test", json("approval_id", "allow-once", "engine_digest", "engine", "artifacts", new JSONArray().put(json("path", "prices.js", "content_digest", "script-hash")), "cases", new JSONArray().put(json("index", 1, "exit_status", "returned", "status", "passed", "output_digest", "output-hash")))));
             JSONObject commandSpec = json("image", "sha256:" + "a".repeat(64), "argv", new JSONArray().put("/bin/sh").put("/source/test.sh"));
@@ -427,6 +432,10 @@ public class MainActivityRemoteAgentsTest {
             NativeDialog dialog = ReflectionHelpers.getField(work,"dialog");
             button(dialog.body,"item · 1 · candidate").performClick(); drain(h);
             assertTrue(allText(dialog.body).contains("Current submission · Host verified"));
+            assertTrue(allText(dialog.body).contains("Source-host input verification: candidate · " + "f".repeat(64) + " · Object count: 5 · 180"));
+            assertNull(button(dialog.body, "I accept the unverified candidate risk. Required checks and known failures cannot be skipped."));
+            ((android.widget.EditText) description(dialog.body, "Decision basis")).setText("Reviewed source-host verification"); idle();
+            assertTrue(button(dialog.body, "Accept candidate").isEnabled());
             assertTrue(allText(dialog.body).contains("Host verified · one"));
             assertFalse(allText(dialog.body).contains("human_confirmed"));
             assertTrue(allText(dialog.body).contains("Git tree integrity (not tests)"));

@@ -282,7 +282,7 @@ func TestWorkCommandRunningRetryAndRevocation(t *testing.T) {
 	var value any
 	var err error
 	prepared := make(chan struct{})
-	go func() { defer close(prepared); value, err = m.a.prepareWorkHostCheck(ctx, grant, in) }()
+	go func() { defer close(prepared); _, value, err = m.a.prepareWorkHostCheck(ctx, grant, in) }()
 	f := adminCodeModeFixture{app: m.a, grant: grant, user: m.identity.User}
 	answerAdminApproval(t, f, waitAdminApproval(t, f))
 	<-prepared

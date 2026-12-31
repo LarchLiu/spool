@@ -231,7 +231,7 @@ func TestWorkJSTestRunningInterruptionAndLease(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		value, err = m.a.prepareWorkHostCheck(context.WithValue(ctx, codeModeApprovalGrantKey{}, grant), grant, in)
+		_, value, err = m.a.prepareWorkHostCheck(context.WithValue(ctx, codeModeApprovalGrantKey{}, grant), grant, in)
 	}()
 	defer func() { cancel(); <-done }()
 	f := adminCodeModeFixture{app: m.a, grant: grant, user: m.identity.User}

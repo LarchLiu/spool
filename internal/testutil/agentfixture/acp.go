@@ -28,6 +28,8 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 	session := os.Getenv("SPOOL_TEST_ACP_SESSION")
 	if session == "" {
 		session = "opaque:session/中文 value"
+	} else if session == "process" {
+		session = fmt.Sprintf("fixture-acp-%d", os.Getpid())
 	}
 	token := ""
 	attentionMCP := newAttentionFixtureMCP()

@@ -322,7 +322,13 @@ func reviewWorkRequiredChecks(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 			check.Status, check.Source, check.EvidenceID, check.ConfirmedBy = observed.Status, observed.Source, observed.ID, ""
 			if observed.Status == "passed" {
 				r.verifiedFiles = append(r.verifiedFiles, observed.Artifacts)
+				if validWorkInputProof(observed.RemoteInputs, candidate) {
+					r.remoteIdentityVerified = true
+				}
 			}
+		}
+		if observed, ok := hostChecks[requirement.ID]; ok && check.EvidenceID == observed.ID && check.Status == "passed" && validWorkInputProof(observed.RemoteInputs, candidate) {
+			r.remoteIdentityVerified = true
 		}
 		r.Checks = append(r.Checks, check)
 		if check.Status != "passed" {

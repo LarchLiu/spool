@@ -264,6 +264,7 @@ func (a *App) requestWorkRemoteCandidate(ctx context.Context, grant agentMCPGran
 func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGrant, raw json.RawMessage, operation string) (context.Context, error) {
 	var input struct {
 		CandidateID  string                `json:"candidate_id"`
+		HostCheckID  string                `json:"host_check_id"`
 		AcceptanceID string                `json:"acceptance_id"`
 		RequestID    string                `json:"request_id"`
 		SubmissionID string                `json:"submission_id"`
@@ -287,6 +288,9 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 	args := []any{grant.identity.User.ID, grant.chat, input.CandidateID}
 	pending, list := operation == "pending", operation == "list"
 	switch {
+	case input.HostCheckID != "" && operation == "work.stop_check":
+		query = `SELECT c.sequence,c.body FROM agent_work_candidates c JOIN agent_work_host_checks h ON h.candidate_id=c.candidate_id WHERE c.user_id=? AND c.origin_chat=? AND h.user_id=c.user_id AND h.origin_chat=c.origin_chat AND h.host_check_id=?`
+		args[2] = input.HostCheckID
 	case input.AcceptanceID != "":
 		query = `SELECT c.sequence,c.body FROM agent_work_candidates c JOIN agent_work_submissions s ON s.candidate_id=c.candidate_id JOIN agent_work_acceptances d ON d.submission_id=s.submission_id WHERE c.user_id=? AND c.origin_chat=? AND d.acceptance_id=?`
 		args[2] = input.AcceptanceID
@@ -495,7 +499,7 @@ func workRemoteProof(ctx context.Context, grant agentMCPGrant, ref agentWorkExec
 	return proof, nil
 }
 func (a *App) guardRemoteWorkCapabilities(grant agentMCPGrant, caps []codeModeCapability) []codeModeCapability {
-	guarded := []string{"work.capture_candidate", "work.candidates", "work.record_evidence", "work.evidence", "work.submit_candidate", "work.submissions", "work.review_candidate", "work.decide_candidate", "work.acceptances", "work.host_checks", "work.check_reads", "work.check_tools", "work.read_check", "work.independent_reviews", "work.reworks", "work.delegate_rework"}
+	guarded := []string{"work.capture_candidate", "work.candidates", "work.record_evidence", "work.evidence", "work.submit_candidate", "work.submissions", "work.review_candidate", "work.decide_candidate", "work.acceptances", "work.host_checks", "work.verify_check", "work.review_check", "work.stop_check", "work.check_reads", "work.check_tools", "work.read_check", "work.independent_reviews", "work.reworks", "work.delegate_rework"}
 	for i := range caps {
 		if !slices.Contains(guarded, caps[i].ID) {
 			continue
@@ -591,6 +595,44 @@ func (s *workCandidateSnapshot) observeRemote(ctx context.Context, a *App) error
 	candidate := receipt.Candidate
 	if candidate == nil || candidate.ID != s.Candidate.ID || candidate.Head != s.Candidate.Head || candidate.Tree != s.Candidate.Tree || candidate.WorkID != s.Candidate.WorkID || candidate.SpecRevision != s.Candidate.SpecRevision || candidate.agentWorkAssignmentRef != s.Candidate.agentWorkAssignmentRef || workTestDigest(candidate.Request) != workTestDigest(s.Candidate.Request) || receipt.Item != s.Candidate.agentWorkAssignmentRef || receipt.WorkID != s.Candidate.WorkID || receipt.SpecRevision != s.Candidate.SpecRevision || workTestDigest(candidate.Remote) != workTestDigest(s.Candidate.Remote) || workTestDigest(receipt.Origin) != workTestDigest(s.Candidate.Remote) {
 		return errWorkCandidateUnavailable
+	}
+	if s.gitIntegrity || len(s.verifiedFiles) > 0 || len(s.commandSnapshots) > 0 {
+		input, err := a.requestWorkVerifiedInput(ctx, access.Grant, s.Candidate)
+		if err != nil {
+			return err
+		}
+		verified := context.WithValue(ctx, workVerifiedInputKey{}, &input)
+		for _, expected := range s.commandSnapshots {
+			observed, boundaries, err := a.workCommandSnapshot(verified, s.Target, s.Candidate, "")
+			if err != nil {
+				return err
+			}
+			if observed != expected {
+				return errWorkCandidateUnavailable
+			}
+			s.boundaries = boundaries
+		}
+		for _, artifacts := range s.verifiedFiles {
+			paths := make([]string, len(artifacts))
+			for i, file := range artifacts {
+				paths[i] = file.Path
+			}
+			files, boundaries, err := a.workImmutableTextFiles(verified, s.Target, s.Candidate, paths)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(artifacts, workFileArtifacts(files)) {
+				return errWorkCandidateUnavailable
+			}
+			s.boundaries = boundaries
+		}
+		if s.gitIntegrity {
+			boundaries, _, err := workHostProjectBoundaries(ctx, a.store.db)
+			if err != nil {
+				return err
+			}
+			s.boundaries = boundaries
+		}
 	}
 	return nil
 }

@@ -117,7 +117,9 @@ final class NativeWorkAcceptance {
                 boolean revoked = entry.optLong("revoked_at") != 0;
                 text(dialog.body, entry.optString("deliverable"));
                 text(dialog.body, ui.t(revoked ? "Authorization revoked" : entry.optBoolean("active") ? "Active" : "Expired") + " · " + ui.t("Assignments authorized: {count}", "count", entry.optInt("uses")));
-                text(dialog.body, ui.t("Local") + " · " + entry.optString("project_name") + " (" + entry.optString("project_id") + ") · " + entry.optString("workspace_id", ui.t("Project directory")));
+                String server = entry.optString("server");
+                String serverLabel = server.isEmpty() || server.equals("local") ? ui.t("Local") : entry.optString("server_name", server) + " (" + server + ")";
+                text(dialog.body, serverLabel + " · " + entry.optString("project_name") + " (" + entry.optString("project_id") + ") · " + entry.optString("workspace_id", ui.t("Project directory")));
                 String effort = entry.optString("reasoning_effort");
                 text(dialog.body, entry.optString("agent") + " · " + entry.optString("model", ui.t("Default")) + (effort.isEmpty() ? "" : " · " + effort) + " · " + entry.optString("permission_mode"));
                 text(dialog.body, ui.t("Parent turn") + ": " + entry.optString("origin_turn"));
@@ -126,6 +128,8 @@ final class NativeWorkAcceptance {
                 JSONArray reports = entry.optJSONArray("dependency_report_ids");
                 for (int j = 0; reports != null && j < reports.length(); j++) refs.append(" · ").append(reports.optString(j));
                 text(dialog.body, ui.t("Approved inputs") + ": " + refs);
+                if (!entry.optString("configuration_digest").isEmpty()) text(dialog.body, ui.t("Configuration digest") + ": " + entry.optString("configuration_digest"));
+                if (!server.isEmpty() && !server.equals("local")) text(dialog.body, ui.t("Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation."));
                 if (!revoked && !turn.isEmpty() && turn.equals(entry.optString("origin_turn"))) button("Revoke work authorization", () -> authorizations(json("operation", "revoke_delegation", "approval_id", entry.optString("approval_id"))));
             }
             long next = page.optLong("next");
@@ -234,6 +238,10 @@ final class NativeWorkAcceptance {
         if (!item.isNull("reported_exit_code")) text(dialog.body, ui.t("Exit code") + ": " + item.optInt("reported_exit_code"));
         text(dialog.body, ui.t("Digest") + ": " + item.optString("fingerprint"));
     }
+    private void sourceInputVerification(JSONObject proof) {
+        if (proof == null) return;
+        text(dialog.body, ui.t("Source-host input verification") + ": " + proof.optString("candidate_id") + " · " + proof.optString("input_digest") + " · " + ui.t("Object count") + ": " + proof.optInt("object_count") + " · " + proof.optInt("bytes"));
+    }
     private void reworkReceipt(JSONObject item) {
         text(dialog.body, ui.t(item.optBoolean("resolved") ? "Rework accepted" : "Rework remains unresolved") + " · " + item.optString("rework_id"));
         if (item.optBoolean("resolved") && item.optString("state").equals("accepted_unverified")) text(dialog.body, ui.t("Candidate accepted with unverified risk"));
@@ -273,6 +281,7 @@ final class NativeWorkAcceptance {
                 if (command != null) commandReceipt(item, command);
                 else if (test != null) testReceipt(item, test);
                 else text(dialog.body, (item.optString("verifier").equals("git_tree_integrity") ? ui.t("Git tree integrity (not tests)") : item.optString("verifier")) + " · " + item.optString("result_ref"));
+                sourceInputVerification(item.optJSONObject("remote_inputs"));
                 if (!item.optString("reason").isEmpty()) text(dialog.body, item.optString("reason"));
             } else if (kind.equals("independent_reviews")) {
                 text(dialog.body, (request == null ? "" : request.optString("check_id")) + " · " + item.optString("state") + " · " + item.optString("status") + " · " + ui.t(evidenceLabel(item.optString("source"))) + " · " + item.optString("review_id"));
@@ -283,6 +292,7 @@ final class NativeWorkAcceptance {
                 text(dialog.body, String.join(" · ", execution));
                 if (!item.optString("basis").isEmpty()) text(dialog.body, item.optString("basis"));
                 if (!item.optString("reason").isEmpty()) text(dialog.body, item.optString("reason"));
+                sourceInputVerification(item.optJSONObject("remote_inputs"));
                 text(dialog.body, ui.t("Review input digest") + ": " + item.optString("input_digest"));
                 if (!item.optString("result_digest").isEmpty()) text(dialog.body, ui.t("Review result digest") + ": " + item.optString("result_digest"));
                 JSONArray artifacts = item.optJSONArray("artifacts");
@@ -323,7 +333,7 @@ final class NativeWorkAcceptance {
             text(dialog.body, ui.t("Server") + ": " + (execution == null ? "" : execution.optString("server")));
             text(dialog.body, ui.t("Work share") + ": " + remote.optString("share_id") + " · " + remote.optInt("share_revision"));
             text(dialog.body, ui.t("Snapshot digest") + ": " + remote.optString("snapshot_digest"));
-            text(dialog.body, ui.t("Remote identity is not a host-verified check. Explicit risk acceptance is required."));
+            text(dialog.body, ui.t("Remote identity alone does not verify checks. Source-host checks must verify the exact immutable inputs."));
         }
         if (!candidate.optString("head").isEmpty()) text(dialog.body, "HEAD: " + candidate.optString("head"));
         if (!candidate.optString("tree").isEmpty()) text(dialog.body, ui.t("Git tree") + ": " + candidate.optString("tree"));

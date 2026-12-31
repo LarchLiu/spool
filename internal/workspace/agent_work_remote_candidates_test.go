@@ -14,8 +14,13 @@ import (
 
 func remoteCandidateFixture(t *testing.T) (federationCodeModeFixture, agentWorkCandidateInput, agent.AgentRequest, string) {
 	t.Helper()
+	return remoteCandidateCheckFixture(t, []agentWorkCheckRequirement{{ID: "smoke", Description: "Compare the exact remote candidate", Sources: []string{"human_confirmed"}}}, nil)
+}
+
+func remoteCandidateCheckFixture(t *testing.T, checks []agentWorkCheckRequirement, files map[string]string) (federationCodeModeFixture, agentWorkCandidateInput, agent.AgentRequest, string) {
+	t.Helper()
 	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1), advance: make(chan struct{}, 1)}
-	m, _, item := remoteWorkSetup(t, runner, agentWorkCheckRequirement{ID: "smoke", Description: "Compare the exact remote candidate", Sources: []string{"human_confirmed"}})
+	m, _, item := remoteWorkSetup(t, runner, checks...)
 	project, err := m.b.store.Project(m.project)
 	if err != nil {
 		t.Fatal(err)
@@ -23,6 +28,9 @@ func remoteCandidateFixture(t *testing.T) (federationCodeModeFixture, agentWorkC
 	sessionFileGit(t, project.Path, "init", "-b", "remote-candidate")
 	writeSessionFile(t, project.Path, "artifact.txt", "original remote artifact")
 	writeSessionFile(t, project.Path, "nested/code.txt", "original nested object")
+	for path, body := range files {
+		writeSessionFile(t, project.Path, path, body)
+	}
 	sessionFileGit(t, project.Path, "add", ".")
 	sessionFileGit(t, project.Path, "commit", "-m", "remote candidate fixture")
 	commit := sessionFileGit(t, project.Path, "rev-parse", "HEAD")

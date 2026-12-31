@@ -65,6 +65,7 @@ type agentWorkIndependentReview struct {
 	RequestedBy   string                `json:"requested_by"`
 	RequestedTurn string                `json:"requested_turn"`
 	CreatedAt     int64                 `json:"created_at"`
+	RemoteInputs  *workRemoteInputProof `json:"remote_inputs,omitempty"`
 }
 
 type workReviewArtifact struct {
@@ -93,7 +94,7 @@ func validWorkReviewPath(path string) bool {
 func (a *App) parentWorkIndependentReviewCapabilities(grant agentMCPGrant) []codeModeCapability {
 	id := workText(128)
 	return []codeModeCapability{
-		workCapability("review_check", "write", "Start one explicitly confirmed independent_content_review using a NEW no-tools Codex execution on the exact immutable local git_commit candidate. Review every review_paths file frozen in the WorkSpec (32 KiB total); cannot choose a subset, invoke tests, use MCP or reuse an implementation session. Retain actual reviewer, native execution, input/result digests and immutable artifact evidence. Only this explicit content check can qualify independent_review. Every new request requires human confirmation regardless of parent_review/delegate preferences. Stable request_id recovers an existing running/finished/interrupted receipt without restarting; errors or missing native facts remain unverified.", codeModeSchema(map[string]any{"candidate_id": id, "request_id": id, "check_id": workText(64)}, "candidate_id", "request_id", "check_id"), func(ctx context.Context, in agentWorkHostCheckInput) (any, error) {
+		workCapability("review_check", "write", "Start one explicitly confirmed independent_content_review using a NEW no-tools local Codex execution on the exact immutable git_commit candidate. A remote candidate first requires separately confirmed work-verified-inputs-v1 raw input download and independent source-host hash verification; signatures alone are not verified inputs. Review every review_paths file frozen in the WorkSpec (32 KiB total); cannot choose a subset, invoke tests, use MCP or reuse an implementation session. Retain actual reviewer, native execution, input/result digests and immutable artifact evidence. Only this explicit content check can qualify independent_review. Every new request requires human confirmation regardless of parent_review/delegate preferences. Stable request_id recovers an existing running/finished/interrupted receipt without restarting; errors or missing native facts remain unverified.", codeModeSchema(map[string]any{"candidate_id": id, "request_id": id, "check_id": workText(64)}, "candidate_id", "request_id", "check_id"), func(ctx context.Context, in agentWorkHostCheckInput) (any, error) {
 			return a.runWorkIndependentReview(ctx, grant, in)
 		}),
 		workCapability("independent_reviews", "read", "Read two durable independent content review receipts for an exact candidate under current permission. Actual reviewer conclusions and underlying host_artifact_identity evidence remain distinct from host-verified test execution and human confirmation. No model invocation, grant restoration or acceptance. Pass next as after.", codeModeSchema(map[string]any{"candidate_id": id, "after": workInteger(1, 1<<53-1)}, "candidate_id"), func(ctx context.Context, in struct {
@@ -156,15 +157,19 @@ func (a *App) workContentReviewTarget(ctx context.Context, tx *sql.Tx, grant age
 	if err != nil {
 		return out, err
 	}
+	if candidate.Remote != nil {
+		if _, err := workInput(ctx, candidate); err != nil {
+			return out, err
+		}
+		candidate.IdentityVerified = true
+	}
 	for _, requirement := range spec.RequiredChecks {
 		if requirement.ID != in.CheckID || requirement.Verifier != workContentReviewer || !slices.Contains(requirement.Sources, "independent_review") || candidate.Request.Kind != "git_commit" || !candidate.Immutable || !candidate.IdentityVerified {
 			continue
 		}
 		// 新执行必须仍具备目标项目的创建权限，不能只依据历史读取权限。
-		if err := tx.QueryRowContext(ctx, `SELECT name FROM projects WHERE id=?`, target.Project.ID).Scan(&target.Project.Name); err != nil {
-			return out, err
-		}
-		if err := a.checkLocalDelegationTx(ctx, tx, grant, target.Project); err != nil {
+		out.Authority, err = a.workCheckAuthority(ctx, tx, grant, &target, candidate)
+		if err != nil {
 			return out, err
 		}
 		if a.runner == nil {
@@ -233,8 +238,16 @@ func (a *App) workContentReviewPreflight(ctx context.Context, grant agentMCPGran
 // 仅解析路径上的目录，不会为了检查一个文件而读取无关 blob。
 type workReviewTrees struct {
 	directory string
+	reader    workGitReader
 	cache     map[string][]workGitObject
 	remaining int
+}
+
+func (trees *workReviewTrees) read(ctx context.Context, limit int, args ...string) ([]byte, error) {
+	if trees.reader != nil {
+		return trees.reader(ctx, limit, args...)
+	}
+	return readWorkspaceGit(ctx, trees.directory, limit, args...)
 }
 
 func (trees *workReviewTrees) lookup(ctx context.Context, tree, path, kind string) (string, error) {
@@ -245,7 +258,7 @@ func (trees *workReviewTrees) lookup(ctx context.Context, tree, path, kind strin
 			if len(trees.cache) >= 64 || trees.remaining <= 0 {
 				return "", errWorkCandidateUnavailable
 			}
-			body, err := readWorkspaceGit(ctx, trees.directory, trees.remaining, "--no-lazy-fetch", "--no-replace-objects", "cat-file", "tree", tree)
+			body, err := trees.read(ctx, trees.remaining, "--no-lazy-fetch", "--no-replace-objects", "cat-file", "tree", tree)
 			if err != nil || workGitObjectHash("tree", body, tree) != tree {
 				return "", errWorkCandidateUnavailable
 			}
@@ -279,11 +292,11 @@ func (trees *workReviewTrees) lookup(ctx context.Context, tree, path, kind strin
 }
 
 func (trees *workReviewTrees) verifyScope(ctx context.Context, candidate agentWorkCandidate) error {
-	prefix, err := readWorkspaceGit(ctx, trees.directory, 4096, "--no-lazy-fetch", "--no-replace-objects", "rev-parse", "--show-prefix")
+	prefix, err := trees.read(ctx, 4096, "--no-lazy-fetch", "--no-replace-objects", "rev-parse", "--show-prefix")
 	if err != nil {
 		return errWorkCandidateUnavailable
 	}
-	body, err := readWorkspaceGit(ctx, trees.directory, 1<<20, "--no-lazy-fetch", "--no-replace-objects", "cat-file", "commit", candidate.Head)
+	body, err := trees.read(ctx, 1<<20, "--no-lazy-fetch", "--no-replace-objects", "cat-file", "commit", candidate.Head)
 	if err != nil || workGitObjectHash("commit", body, candidate.Head) != candidate.Head {
 		return errWorkCandidateUnavailable
 	}
@@ -305,26 +318,18 @@ func (trees *workReviewTrees) verifyScope(ctx context.Context, candidate agentWo
 func (a *App) workImmutableTextFiles(ctx context.Context, target workCandidateTarget, candidate agentWorkCandidate, paths []string) ([]workReviewFile, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	workspace, err := a.store.resolveDelegationWorkspace(ctx, target.Project, target.Item.Workspace)
+	reader, allowed, boundaries, err := a.workCheckObjectReader(ctx, target, candidate)
 	if err != nil {
 		return nil, "", err
 	}
-	trees := workReviewTrees{directory: workspace.Directory, cache: map[string][]workGitObject{}, remaining: 4 << 20}
+	trees := workReviewTrees{reader: reader, cache: map[string][]workGitObject{}, remaining: 4 << 20}
 	if err := trees.verifyScope(ctx, candidate); err != nil {
 		return nil, "", err
-	}
-	boundaries, projects, err := workHostProjectBoundaries(ctx, a.store.db)
-	if err != nil {
-		return nil, "", err
-	}
-	mappings := localSessionProjects(projects)
-	allowed := func(path string) bool {
-		return !a.store.protectedServicePath(path) && matchLocalSessionProject(path, mappings).ID == target.Project.ID
 	}
 	files := []workReviewFile{}
 	total := 0
 	for _, path := range paths {
-		if !validWorkReviewPath(path) || !workspaceGitPath(workspace.Directory, path, allowed) {
+		if !validWorkReviewPath(path) || !allowed(path) {
 			return nil, "", errWorkCandidateUnavailable
 		}
 		object, err := trees.lookup(ctx, candidate.Tree, path, "blob")
@@ -334,11 +339,11 @@ func (a *App) workImmutableTextFiles(ctx context.Context, target workCandidateTa
 		if total >= 32<<10 {
 			return nil, "", errWorkCandidateUnavailable
 		}
-		body, err := readWorkspaceGit(ctx, workspace.Directory, (32<<10)-total, "--no-lazy-fetch", "--no-replace-objects", "cat-file", "blob", object)
+		body, err := reader(ctx, (32<<10)-total, "--no-lazy-fetch", "--no-replace-objects", "cat-file", "blob", object)
 		if err != nil || !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 || workGitObjectHash("blob", body, object) != object {
 			return nil, "", errWorkCandidateUnavailable
 		}
-		if !workspaceGitPath(workspace.Directory, path, allowed) {
+		if !allowed(path) {
 			return nil, "", errWorkCandidateUnavailable
 		}
 		total += len(body)
@@ -399,34 +404,45 @@ func (admission workReviewAdmission) check(ctx context.Context, a *App, tx *sql.
 	return nil
 }
 
-func (a *App) reserveWorkIndependentReview(ctx context.Context, grant agentMCPGrant, in agentWorkHostCheckInput) (agentWorkIndependentReview, *workReviewAdmission, error) {
+func (a *App) reserveWorkIndependentReview(ctx context.Context, grant agentMCPGrant, in agentWorkHostCheckInput) (context.Context, agentWorkIndependentReview, *workReviewAdmission, error) {
 	var empty agentWorkIndependentReview
-	// 只串行审批与占位，运行中的同请求重试可以立即读回原收据。
+	// 下载确认与审核占位共用同请求锁；执行期间释放锁，重试只读原收据。
 	defer a.federationAgentLocks.lock("work-review\n" + grant.chat + "\n" + in.RequestID)()
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return ctx, empty, nil, err
+	}
+	ctx, err = a.prepareWorkVerifiedInputs(ctx, grant, raw, "work.review_check")
+	if err != nil {
+		return ctx, empty, nil, err
+	}
 	value, err := a.workContentReviewPreflight(ctx, grant, in)
 	if err != nil {
-		return empty, nil, err
+		return ctx, empty, nil, err
 	}
 	if prior, ok := value.(agentWorkIndependentReview); ok {
-		return prior, nil, nil
+		return ctx, prior, nil, nil
 	}
 	target := value.(workContentReviewTarget)
 	input, artifacts, boundaries, err := a.workContentReviewInput(ctx, target)
 	if err != nil {
-		return empty, nil, err
+		return ctx, empty, nil, err
 	}
 	digest := sha256.Sum256([]byte(input))
 	paths, _ := json.Marshal(target.Requirement.ReviewPaths)
 	detail := fmt.Sprintf("Send complete file contents once to a NEW no-tools Codex execution at %s for content review. No tests, tool grants or acceptance.\nProject: %q (%s)\nWork: %s @ %d\nItem: %s @ %d\nCandidate: %s\nCommit: %s\nTree: %s\nCheck: %s\nRequirement: %q\nExact files: %s\nInput digest: %x", agent.CodexWorkReviewReceiver, target.Target.Project.Name, target.Target.Project.ID, target.Candidate.WorkID, target.Candidate.SpecRevision, target.Candidate.ItemID, target.Candidate.ItemRevision, in.CandidateID, target.Candidate.Head, target.Candidate.Tree, in.CheckID, target.Requirement.Description, paths, digest)
 	answer, err := a.requestScopedApproval(ctx, grant.chat, grant.turn, grant.identity.User.ID, chatmodel.ApprovalRequest{Kind: "permission", Title: "Independent candidate content review", Detail: detail})
 	if err != nil {
-		return empty, nil, err
+		return ctx, empty, nil, err
 	}
 	if !answer.Allow {
-		return empty, nil, errors.New("The user declined independent content review")
+		return ctx, empty, nil, errors.New("The user declined independent content review")
 	}
-	review := agentWorkIndependentReview{ID: chatmodel.NewID(), Request: in, WorkID: target.Candidate.WorkID, SpecRevision: target.Candidate.SpecRevision, agentWorkAssignmentRef: target.Candidate.agentWorkAssignmentRef, Execution: target.Candidate.Request.Execution, Head: target.Candidate.Head, Tree: target.Candidate.Tree, Verifier: workContentReviewer, State: "running", Status: "unverified", Source: "host_observed", Verification: "unverified", Reviewer: chatmodel.BackendCodex, Receiver: agent.CodexWorkReviewReceiver, ReviewerChat: chatmodel.NewID(), ReviewerTurn: chatmodel.NewID(), InputDigest: hex.EncodeToString(digest[:]), Environment: "codex_fresh_ephemeral_no_tools_v1", Artifacts: artifacts, RequestedBy: grant.identity.User.ID, RequestedTurn: grant.turn, CreatedAt: time.Now().UnixMilli()}
+	review := agentWorkIndependentReview{RemoteInputs: remoteInputProof(ctx, target.Candidate), ID: chatmodel.NewID(), Request: in, WorkID: target.Candidate.WorkID, SpecRevision: target.Candidate.SpecRevision, agentWorkAssignmentRef: target.Candidate.agentWorkAssignmentRef, Execution: target.Candidate.Request.Execution, Head: target.Candidate.Head, Tree: target.Candidate.Tree, Verifier: workContentReviewer, State: "running", Status: "unverified", Source: "host_observed", Verification: "unverified", Reviewer: chatmodel.BackendCodex, Receiver: agent.CodexWorkReviewReceiver, ReviewerChat: chatmodel.NewID(), ReviewerTurn: chatmodel.NewID(), InputDigest: hex.EncodeToString(digest[:]), Environment: "codex_fresh_ephemeral_no_tools_v1", Artifacts: artifacts, RequestedBy: grant.identity.User.ID, RequestedTurn: grant.turn, CreatedAt: time.Now().UnixMilli()}
 	admission := &workReviewAdmission{target, input, boundaries}
+	if err := a.refreshWorkVerifiedInputs(ctx, grant, target.Candidate); err != nil {
+		return ctx, empty, nil, err
+	}
 	// 先持久保留执行准入；崩溃或失去授权后的重试只读该事实，不重复模型调用。
 	_, err = a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
 		if err := admission.check(ctx, a, tx, grant, in); err != nil {
@@ -443,16 +459,16 @@ func (a *App) reserveWorkIndependentReview(ctx context.Context, grant agentMCPGr
 		return nil, err
 	})
 	if err != nil {
-		return empty, nil, err
+		return ctx, empty, nil, err
 	}
-	return review, admission, nil
+	return ctx, review, admission, nil
 }
 
 func (a *App) runWorkIndependentReview(ctx context.Context, grant agentMCPGrant, in agentWorkHostCheckInput) (any, error) {
 	if !chatmodel.ValidID(in.CandidateID) || !chatmodel.ValidID(in.RequestID) || !workCheckID.MatchString(in.CheckID) {
 		return nil, errAgentWorkAccess
 	}
-	review, admission, err := a.reserveWorkIndependentReview(ctx, grant, in)
+	ctx, review, admission, err := a.reserveWorkIndependentReview(ctx, grant, in)
 	if err != nil {
 		return nil, err
 	}
@@ -475,6 +491,9 @@ func (a *App) runWorkIndependentReview(ctx context.Context, grant agentMCPGrant,
 	}
 	defer os.RemoveAll(directory)
 	authorize := func(ctx context.Context) error {
+		if err := a.refreshWorkVerifiedInputs(ctx, grant, admission.target.Candidate); err != nil {
+			return err
+		}
 		_, err := a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) { return nil, admission.check(ctx, a, tx, grant, in) })
 		return err
 	}
@@ -483,21 +502,25 @@ func (a *App) runWorkIndependentReview(ctx context.Context, grant agentMCPGrant,
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	done := make(chan struct{})
+	watchCtx, stopWatch := context.WithCancel(runCtx)
+	defer stopWatch()
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
+		ticks := 0
 		for {
 			select {
-			case <-done:
-				return
-			case <-runCtx.Done():
+			case <-watchCtx.Done():
 				return
 			case <-ticker.C:
-				if authorize(runCtx) != nil {
-					cancel()
+				_, err := a.parentWorkOperation(watchCtx, grant, true, func(tx *sql.Tx) (any, error) { return nil, admission.check(watchCtx, a, tx, grant, in) })
+				ticks++
+				if err != nil || ticks%30 == 0 && a.refreshWorkVerifiedInputs(watchCtx, grant, admission.target.Candidate) != nil {
+					if watchCtx.Err() == nil {
+						cancel()
+					}
 					return
 				}
 			}
@@ -505,6 +528,9 @@ func (a *App) runWorkIndependentReview(ctx context.Context, grant agentMCPGrant,
 	}()
 	// 会话创建与回合启动是两个独立的原生确认。分别持久化，不能等终稿才补写执行身份。
 	recordNative := func(ctx context.Context, query string, args ...any) error {
+		if err := a.refreshWorkVerifiedInputs(ctx, grant, admission.target.Candidate); err != nil {
+			return err
+		}
 		_, err := a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
 			if err := admission.check(ctx, a, tx, grant, in); err != nil {
 				return nil, err
@@ -560,7 +586,7 @@ func (a *App) runWorkIndependentReview(ctx context.Context, grant agentMCPGrant,
 		}
 		return runCtx.Err()
 	})
-	close(done)
+	stopWatch()
 	<-watchDone
 	if err := runCtx.Err(); err != nil {
 		return nil, err
@@ -569,6 +595,9 @@ func (a *App) runWorkIndependentReview(ctx context.Context, grant agentMCPGrant,
 	review.Reason = "review_execution_unverified"
 	if runErr == nil {
 		settleWorkContentReview(&review, admission.target.Requirement, result)
+	}
+	if err := a.refreshWorkVerifiedInputs(ctx, grant, admission.target.Candidate); err != nil {
+		return nil, err
 	}
 	value, err := a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
 		if err := admission.check(ctx, a, tx, grant, in); err != nil {

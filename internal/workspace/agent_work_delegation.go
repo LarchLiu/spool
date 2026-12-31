@@ -90,34 +90,44 @@ func checkDelegationLimit(query func(string, ...any) *sql.Row, grant agentMCPGra
 // 正文只在原有工作记录和审批中出现；审计只保留精确引用与摘要。
 type workDelegationScope struct {
 	agentWorkAssignmentRef
-	WorkID       string            `json:"work_id"`
-	SpecRevision int               `json:"spec_revision"`
-	Project      string            `json:"project_id"`
-	Workspace    string            `json:"workspace_id,omitempty"`
-	Backend      chatmodel.Backend `json:"agent"`
-	Model        string            `json:"model,omitempty"`
-	Effort       string            `json:"reasoning_effort,omitempty"`
-	Permission   string            `json:"permission_mode"`
-	InputDigest  string            `json:"input_digest"`
-	Dependencies []string          `json:"dependency_report_ids,omitempty"`
+	WorkID        string            `json:"work_id"`
+	SpecRevision  int               `json:"spec_revision"`
+	Project       string            `json:"project_id"`
+	Workspace     string            `json:"workspace_id,omitempty"`
+	Backend       chatmodel.Backend `json:"agent"`
+	Model         string            `json:"model,omitempty"`
+	Effort        string            `json:"reasoning_effort,omitempty"`
+	Permission    string            `json:"permission_mode"`
+	InputDigest   string            `json:"input_digest"`
+	Dependencies  []string          `json:"dependency_report_ids,omitempty"`
+	Configuration string            `json:"configuration_digest,omitempty"`
+	Server        string            `json:"server,omitempty"`
 }
 
 type liveWorkDelegation struct {
-	id        string
-	epoch     uint64
-	authority int64
-	directory os.FileInfo
+	id               string
+	epoch            uint64
+	authority        int64
+	directory        os.FileInfo
+	configurationKey string
+	configuration    string
+	serverGeneration string
 }
 
 // 项目保存会重建成员关系。即使撤权后恢复了相同设置，也不能复活原授权或迟到的批准。
 // 各代次单调递增；只比较同一账号、父聊天、目标项目和执行者的固定集合。
 func (s workDelegationScope) authorityRevision(ctx context.Context, query func(context.Context, string, ...any) *sql.Row, grant agentMCPGrant) (int64, error) {
 	var revision int64
+	if s.Server != "" && s.Server != localAgentServer {
+		err := query(ctx, `SELECT COALESCE(SUM(revision),0) FROM agent_work_delegation_epochs
+			WHERE scope IN ('user:'||?, 'project:'||(SELECT project_id FROM sessions WHERE id=?))`, grant.identity.User.ID, grant.chat).Scan(&revision)
+		return revision, err
+	}
 	var mode string
 	err := query(ctx, `SELECT COALESCE(SUM(revision),0), COALESCE((SELECT mode FROM project_permission_preferences WHERE project_id=? AND backend=?),'')
 		FROM agent_work_delegation_epochs WHERE scope IN ('user:'||?, 'project:'||(SELECT project_id FROM sessions WHERE id=?),
 		'project:'||?, 'permission:'||?||':'||?, 'agent:'||?)`, s.Project, s.Backend, grant.identity.User.ID, grant.chat, s.Project, s.Project, s.Backend, s.Backend).Scan(&revision, &mode)
-	if err == nil && mode != "" && mode != s.Permission {
+	if err == nil && (s.Server == "" || s.Server == localAgentServer) && mode != "" && mode != s.Permission {
 		return 0, errAgentWorkRevision
 	}
 	return revision, err
@@ -153,6 +163,62 @@ func (a *App) workDelegationExecutor(ctx context.Context, query func(context.Con
 	return workDelegationDigest(binary, record.Executable, record.ResolvedPath, record.Version, record.ConfigRevision, record.Catalog)
 }
 
+// 动态执行者只对显式冻结全部可选值的目录提供复用，无法核实默认值时保留单次确认。
+func (a *App) workDynamicDelegationConfiguration(ctx context.Context, in localDelegationInput, project Project, directory string) (string, error) {
+	if !isDynamicDelegationBackend(in.Backend) {
+		return "", nil
+	}
+	var options []chatmodel.AgentConfigOption
+	var scope any
+	if in.Backend == chatmodel.BackendDSH {
+		catalog, permission, err := a.dshDelegationCatalog(ctx, directory, in.ConfigOptions)
+		if err != nil {
+			return "", err
+		}
+		mode, err := a.dshDelegationPermission(project.ID, catalog, permission)
+		if err != nil {
+			return "", err
+		}
+		if mode == "" {
+			return "", nil
+		}
+		options, scope = catalog, mode
+	} else {
+		full, allowed, err := a.acpDelegationState(acpDelegationScope{project: project, directory: directory}, in.Backend)
+		if err != nil {
+			return "", err
+		}
+		if full.Scope == "" || len(allowed) == 0 {
+			return "", nil
+		}
+		options, scope = allowed, full
+	}
+	settings := mergeAgentConfigChoices(nil, in.ConfigOptions)
+	if in.Backend == chatmodel.BackendDSH {
+		if in.Model != "" {
+			settings["model"], _ = json.Marshal(in.Model)
+		}
+		if in.Effort != "" {
+			settings["reasoning_effort"], _ = json.Marshal(in.Effort)
+		}
+	}
+	for _, option := range options {
+		if option.Category == "permission" {
+			continue
+		}
+		if len(settings[option.ID]) == 0 {
+			return "", nil
+		}
+		if option.Type == "select" {
+			var value string
+			if json.Unmarshal(settings[option.ID], &value) != nil || value == "" {
+				return "", nil
+			}
+		}
+	}
+	return workDelegationDigest(scope, options, settings)
+}
+
 func (a *App) confirmLocalDelegation(ctx context.Context, grant agentMCPGrant, in *localDelegationInput, project Project, directory string, info os.FileInfo, permission, detail, workDetail string, work *approvedAgentWork) error {
 	limit, err := readDelegationLimit(a.store.db.QueryRow, grant)
 	if err != nil {
@@ -174,22 +240,46 @@ func (a *App) confirmLocalDelegation(ctx context.Context, grant agentMCPGrant, i
 		admission := &workDelegationAdmission{work: work}
 		in.admission = admission
 		// 无法冻结动态默认配置或判定自由文本限制时，保留单次人工确认。
-		if limit == "" && work.spec.Constraints == "" && in.Backend.Native() {
-			item := work.item
+		configuration, err := a.workDynamicDelegationConfiguration(ctx, *in, project, directory)
+		if err != nil {
+			return err
+		}
+		configurationKey := ""
+		if isDynamicDelegationBackend(in.Backend) {
+			configurationKey, err = workDelegationDigest(project.ID, directory, work.item.agentWorkAssignmentRef, in.Backend, in.Model, in.Effort, in.ConfigOptions)
+			if err != nil {
+				return err
+			}
+			a.agentMCP.mu.Lock()
+			current := a.agentMCP.grants[tokenHash(grant.token)]
+			if current != nil && current.ctx == grant.ctx {
+				for key, live := range current.workDelegations {
+					if live.configurationKey == configurationKey && live.configuration != configuration {
+						delete(current.workDelegations, key)
+					}
+				}
+			}
+			a.agentMCP.mu.Unlock()
+		}
+		// 单次确认也冻结当前权能和执行者；不能因无法提供复用授权而放行迟到批准。
+		item := work.item
+		admission.scope = workDelegationScope{agentWorkAssignmentRef: item.agentWorkAssignmentRef, WorkID: item.WorkID, SpecRevision: item.SpecRevision,
+			Project: project.ID, Workspace: item.Workspace, Backend: in.Backend, Model: in.Model, Effort: in.Effort, Permission: permission, Dependencies: item.Dependencies, Configuration: configuration}
+		admission.executor, err = a.workDelegationExecutor(ctx, a.store.db.QueryRowContext, in.Backend)
+		if err != nil {
+			return err
+		}
+		authority, err := admission.scope.authorityRevision(ctx, a.store.db.QueryRowContext, grant)
+		if err != nil {
+			return err
+		}
+		admission.live = liveWorkDelegation{epoch: grant.writeEpoch, authority: authority, directory: info, configurationKey: configurationKey, configuration: configuration}
+		if limit == "" && work.spec.Constraints == "" && (in.Backend.Native() || configuration != "") {
 			digest, err := workDelegationDigest(workDetail, in.Message, in.Context, agentWorkPrompt)
 			if err != nil {
 				return err
 			}
-			admission.scope = workDelegationScope{agentWorkAssignmentRef: item.agentWorkAssignmentRef, WorkID: item.WorkID, SpecRevision: item.SpecRevision,
-				Project: project.ID, Workspace: item.Workspace, Backend: in.Backend, Model: in.Model, Effort: in.Effort, Permission: permission, InputDigest: digest, Dependencies: item.Dependencies}
-			admission.executor, err = a.workDelegationExecutor(ctx, a.store.db.QueryRowContext, in.Backend)
-			if err != nil {
-				return err
-			}
-			authority, err := admission.scope.authorityRevision(ctx, a.store.db.QueryRowContext, grant)
-			if err != nil {
-				return err
-			}
+			admission.scope.InputDigest = digest
 			admission.key, err = workDelegationDigest(localAgentServer, user, grant.chat, grant.turn, admission.scope, project.Name, project.Path, directory, admission.executor, authority)
 			if err != nil {
 				return err
@@ -199,6 +289,11 @@ func (a *App) confirmLocalDelegation(ctx context.Context, grant agentMCPGrant, i
 			var live liveWorkDelegation
 			if current != nil && current.ctx == grant.ctx {
 				live = current.workDelegations[admission.key]
+				if live.id != "" && !os.SameFile(live.directory, info) {
+					// 已观察到目录替换后单调撤去旧绑定；恢复原目录不能复活原批准。
+					delete(current.workDelegations, admission.key)
+					live = liveWorkDelegation{}
+				}
 			}
 			a.agentMCP.mu.Unlock()
 			if live.id != "" && live.epoch == grant.writeEpoch && os.SameFile(live.directory, info) {
@@ -208,12 +303,12 @@ func (a *App) confirmLocalDelegation(ctx context.Context, grant agentMCPGrant, i
 					return err
 				}
 			}
-			admission.live = liveWorkDelegation{epoch: grant.writeEpoch, authority: authority, directory: info}
+			admission.live = liveWorkDelegation{epoch: grant.writeEpoch, authority: authority, directory: info, configurationKey: configurationKey, configuration: configuration}
 			request.Detail += fmt.Sprintf("\n\nLocal parent: %s / %s\nRequest: %s\nInput digest: %s", grant.chat, grant.turn, in.RequestID, digest)
 			request.Decisions = []chatmodel.ApprovalDecision{
 				{ID: "deny", Label: "Deny", Kind: "deny"},
 				{ID: "allow", Label: "Allow once", Kind: "approve"},
-				{ID: allowWorkTurn, Label: "Allow this work item for this turn", Kind: "approve", Description: "Only identical local assignments and rework with the same inputs, workspace, agent and permissions. No messaging, native permissions or background access."},
+				{ID: allowWorkTurn, Label: "Allow this work item for this turn", Kind: "approve", Description: "Only identical local assignments and rework with the same inputs, workspace, agent, explicitly frozen configuration and permissions. No messaging, native permissions or background access."},
 			}
 		}
 		if len(request.Detail) > 24<<10 {

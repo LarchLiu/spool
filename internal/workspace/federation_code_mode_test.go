@@ -139,11 +139,11 @@ func (m federationCodeModeFixture) executeDecision(t *testing.T, id string, args
 	}()
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
-	answered := false
+	answered := make(map[string]bool)
 	for {
 		select {
 		case response := <-result:
-			if decide != nil && !answered {
+			if decide != nil && len(answered) == 0 {
 				t.Fatalf("operation completed without requesting approval: %s", response.Body.String())
 			}
 			var value federationCodeModeResponse
@@ -152,13 +152,10 @@ func (m federationCodeModeFixture) executeDecision(t *testing.T, id string, args
 			}
 			return value
 		case <-tick.C:
-			if answered {
-				continue
-			}
 			m.a.liveMu.Lock()
 			pending := m.a.live[m.origin].PendingApproval
 			m.a.liveMu.Unlock()
-			if pending == nil {
+			if pending == nil || answered[pending.ID] {
 				continue
 			}
 			if decide == nil {
@@ -173,7 +170,7 @@ func (m federationCodeModeFixture) executeDecision(t *testing.T, id string, args
 			if status != http.StatusOK || err != nil {
 				t.Fatalf("could not resolve scoped approval: %d %v", status, err)
 			}
-			answered = true
+			answered[pending.ID] = true
 		case <-ctx.Done():
 			t.Fatalf("Code Mode operation %s timed out: %v", id, ctx.Err())
 		}

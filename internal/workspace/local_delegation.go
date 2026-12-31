@@ -279,6 +279,17 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		if current != permission {
 			return errors.New("The target project's Agent permission mode changed. Confirm the delegation again.")
 		}
+		if in.admission != nil && in.admission.scope.Configuration != "" {
+			configuration, err := a.workDynamicDelegationConfiguration(ctx, in, p, workspace.Directory)
+			if err != nil || configuration != in.admission.scope.Configuration {
+				a.agentMCP.mu.Lock()
+				if current := a.agentMCP.grants[tokenHash(grant.token)]; current != nil && current.ctx == grant.ctx {
+					delete(current.workDelegations, in.admission.key)
+				}
+				a.agentMCP.mu.Unlock()
+				return errors.New("The frozen dynamic Agent configuration changed. Confirm again.")
+			}
+		}
 		return nil
 	}
 	if err := checkPermission(ctx, targetConversation, true); err != nil {

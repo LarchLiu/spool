@@ -2559,5 +2559,9 @@
   "Output digest": "Output digest",
   "Work share": "Work share",
   "Snapshot digest": "Snapshot digest",
-  "Remote identity is not a host-verified check. Explicit risk acceptance is required.": "Remote identity is not a host-verified check. Explicit risk acceptance is required."
+  "Remote identity alone does not verify checks. Source-host checks must verify the exact immutable inputs.": "Remote identity alone does not verify checks. Source-host checks must verify the exact immutable inputs.",
+  "Source-host input verification": "Source-host input verification",
+  "Object count": "Object count",
+  "Configuration digest": "Configuration digest",
+  "Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation.": "Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation."
 }

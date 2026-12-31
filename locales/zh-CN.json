@@ -2559,5 +2559,9 @@
   "Output digest": "输出摘要",
   "Work share": "工作分享",
   "Snapshot digest": "快照摘要",
-  "Remote identity is not a host-verified check. Explicit risk acceptance is required.": "远端身份不等于宿主核验检查通过，接受时必须明确确认未核验风险。"
+  "Remote identity alone does not verify checks. Source-host checks must verify the exact immutable inputs.": "仅有远端身份不能证明检查通过，源宿主检查必须核实同一候选的不可变输入。",
+  "Source-host input verification": "源宿主输入核验",
+  "Object count": "对象数量",
+  "Configuration digest": "配置摘要",
+  "Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation.": "远端授权仅在源宿主生效，每次委派前仍须重新核对目标权限和配置。"
 }
