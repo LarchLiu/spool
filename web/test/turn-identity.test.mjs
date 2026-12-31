@@ -306,6 +306,15 @@ test("policy audit records describe settings automation instead of a manual user
   assert.equal((html.match(/<time /g) || []).length, 1);
 });
 
+test("work authorization is not an account preference or a new human click", () => {
+  const html = render(TurnActions, {
+    chat, turn: { ...turn, actions: [{ id: "reuse", source: "work_turn", user_id: bob.id, kind: "approve", created_at: 1000 }] }, locale: "en", t,
+  });
+  assert.match(html, /Automatically confirmed by work authorization \(authorized account: Bob\)/);
+  assert.match(html, /lucide-settings2/);
+  assert.doesNotMatch(html, /Approved by Bob|confirmed by settings|<img/);
+});
+
 test("parent review audit records use the reviewer backend icon and retain the authorized account", () => {
   for (const [backend, name] of [["codex", "Codex"], ["claude", "Claude"], ["deepseek-harness", "DeepSeek Harness"], ["acp:antigravity", "Antigravity"]]) {
     for (const [kind, label] of [["approve", "Approved"], ["deny", "Denied"], ["review_handoff", "Handed off to human review"]]) {

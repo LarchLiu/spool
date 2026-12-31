@@ -272,6 +272,40 @@ func validNotesMCPName(name string) bool {
 	return true
 }
 
+// CodexWorkReviewReceiver 是一次性审核审批展示并固定的唯一接收端。
+const CodexWorkReviewReceiver = codexOpenAIReceiver
+
+// 部分版本不在 turn/completed 重发 items；若附带原生终稿，不允许它与已交付的终稿冲突。
+func codexWorkReviewTerminalMatches(params map[string]any, messageID, text string) bool {
+	turn, _ := params["turn"].(map[string]any)
+	if messageID == "" || turn["error"] != nil {
+		return false
+	}
+	raw, present := turn["items"]
+	if !present {
+		return true
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return false
+	}
+	seen := false
+	for _, value := range items {
+		item, _ := value.(map[string]any)
+		switch codexItemKind(item) {
+		case "reasoning", "usermessage":
+		case "agentmessage":
+			if seen || item["id"] != messageID || item["text"] != text || (item["phase"] != nil && item["phase"] != "final_answer") {
+				return false
+			}
+			seen = true
+		default:
+			return false
+		}
+	}
+	return len(items) == 0 || seen
+}
+
 func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit func(AgentEvent) error) (AgentResult, error, bool) {
 	if request.NotesOnly && p.sessionID != "" {
 		return AgentResult{}, fmt.Errorf("meeting notes cannot reuse a native thread; no message was sent"), false
@@ -290,6 +324,7 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 	}
 	if p.sessionID == "" {
 		var sourceReceiver string
+		receiver := request.MeetingReceiver
 		params := map[string]any{
 			"cwd": request.WorkingDirectory, "approvalPolicy": permissions.policy, "approvalsReviewer": permissions.reviewer,
 			"sandbox": permissions.sandbox,
@@ -305,6 +340,13 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			settings, ok := config["config"].(map[string]any)
 			if request.NotesOnly && !ok {
 				return result, fmt.Errorf("could not inspect Codex tool configuration; no message was sent"), false
+			}
+			if request.WorkReview {
+				// 不替用户切换 provider。只接受已显式配置、可在新线程再次核对的接收端。
+				if settings["model_provider"] != codexOpenAIProvider || settings["openai_base_url"] != CodexWorkReviewReceiver {
+					return result, errors.New("cannot verify the approved Codex work review receiver; no message was sent"), false
+				}
+				receiver = CodexWorkReviewReceiver
 			}
 			rawServers := settings["mcp_servers"]
 			servers, ok := rawServers.(map[string]any)
@@ -380,11 +422,11 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		if request.Model != "" {
 			params["model"] = request.Model
 		}
-		if request.MeetingReceiver != "" {
+		if receiver != "" {
 			params["modelProvider"] = codexOpenAIProvider
 			// Pin the confirmed endpoint into the new thread's effective config,
 			// independent of account changes or the empty workspace's defaults.
-			params["config"].(map[string]any)["openai_base_url"] = request.MeetingReceiver
+			params["config"].(map[string]any)["openai_base_url"] = receiver
 		}
 		method := "thread/start"
 		if request.NativeSessionID != "" {
@@ -418,8 +460,18 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		if !chatmodel.ValidID(id) || (request.NativeSessionID != "" && id != request.NativeSessionID) {
 			return result, fmt.Errorf("Codex returned an invalid or different thread ID; no message was sent"), false
 		}
+		if request.WorkReview {
+			thread, _ := response["thread"].(map[string]any)
+			turns, ok := thread["turns"].([]any)
+			if thread["ephemeral"] != true || !ok || len(turns) != 0 || stringValue(response["model"]) == "" {
+				return result, errors.New("cannot verify a fresh ephemeral Codex work review thread; no message was sent"), false
+			}
+		}
 		provider := codexThreadModelProvider(response)
-		if request.MeetingReceiver != "" && (provider != codexOpenAIProvider || p.codexMeetingReceiver(ctx, request.WorkingDirectory, provider) != request.MeetingReceiver) {
+		if receiver != "" && (provider != codexOpenAIProvider || p.codexMeetingReceiver(ctx, request.WorkingDirectory, provider) != receiver) {
+			if request.WorkReview {
+				return result, errors.New("cannot verify the approved Codex work review receiver; no message was sent"), false
+			}
 			return result, errCodexMeetingReceiver, false
 		}
 		if provider == codexOpenAIProvider {
@@ -553,7 +605,13 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		params["approvalPolicy"] = "never"
 		params["sandboxPolicy"] = map[string]any{"type": "readOnly"}
 	}
-	if request.DialogueReview {
+	if request.WorkReview {
+		params["outputSchema"] = map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+			"status": map[string]any{"type": "string", "enum": []string{"passed", "failed", "unverified"}},
+			"basis":  map[string]any{"type": "string"},
+			"paths":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		}, "required": []string{"status", "basis", "paths"}}
+	} else if request.DialogueReview {
 		params["outputSchema"] = codexMeetingDialogueReviewSchema()
 	} else if request.NotesOnly {
 		params["outputSchema"] = codexMeetingNotesSchema()
@@ -606,6 +664,8 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		}
 	}
 	items := make(map[string]string)
+	// 审核不能仅凭流式片段给出通过结论。只认可与流一致的单条原生终稿。
+	var reviewMessage string
 	messagePhases := make(map[string]string)
 	emitMessage := func(id, delta string) error {
 		part := chatmodel.Part{ID: id, Phase: messagePhases[id], Role: "assistant", Kind: "text", TextOrigin: chatmodel.TextOriginModel, Model: result.Model, Text: delta}
@@ -712,6 +772,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		// Legacy thread/compacted has no turnId. Thread identity was checked
 		// above; modern contextCompaction items additionally match this turn.
 		if method == "thread/compacted" {
+			if request.WorkReview {
+				return result, errors.New("Codex work review context was compacted"), false
+			}
 			if err := emit(AgentEvent{Type: "compaction"}); err != nil {
 				return result, err, false
 			}
@@ -785,6 +848,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			}
 		case "item/agentMessage/delta":
 			id, delta := stringValue(params["itemId"]), stringValue(params["delta"])
+			if request.WorkReview && (id == "" || reviewMessage != "" || len(result.Text)+len(delta) > 4096) {
+				return result, errors.New("invalid Codex work review stream"), false
+			}
 			items[id] += delta
 			result.Text += delta
 			if delta != "" {
@@ -798,6 +864,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 				return result, err, false
 			}
 			if codexCompactionItem(item) {
+				if request.WorkReview {
+					return result, errors.New("Codex work review context was compacted"), false
+				}
 				if err := emit(AgentEvent{Type: "compaction", Compacting: method == "item/started"}); err != nil {
 					return result, err, false
 				}
@@ -836,6 +905,12 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 				}
 				full := stringValue(item["text"])
 				previous := items[id]
+				if request.WorkReview {
+					if id == "" || reviewMessage != "" || full == "" || len(full) > 4096 || !strings.HasPrefix(full, previous) || result.Text != previous || (messagePhases[id] != "" && messagePhases[id] != "final_answer") {
+						return result, errors.New("ambiguous Codex work review output"), false
+					}
+					reviewMessage = id
+				}
 				if strings.HasPrefix(full, previous) && len(full) > len(previous) {
 					delta := full[len(previous):]
 					result.Text += delta
@@ -930,6 +1005,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			}
 			switch nestedString(params, "turn", "status") {
 			case "completed":
+				if request.WorkReview && (len(items) != 1 || items[reviewMessage] != result.Text || !codexWorkReviewTerminalMatches(params, reviewMessage, result.Text)) {
+					return result, errors.New("missing or conflicting Codex work review message"), false
+				}
 				if strings.TrimSpace(result.Text) == "" {
 					return result, fmt.Errorf("Codex finished without an assistant message"), true
 				}

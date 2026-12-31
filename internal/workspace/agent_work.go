@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -298,7 +297,10 @@ func readWorkDependency(ctx context.Context, tx *sql.Tx, user, chat string, item
 }
 
 type approvedAgentWork struct {
-	item agentWorkItem
+	item              agentWorkItem
+	spec              agentWorkSpec
+	rework            *agentWorkReworkCause
+	reworkInputDigest string
 }
 
 // 只在实际委派前取出分享内容；按精确版本在准入事务内再次核对。
@@ -338,7 +340,16 @@ func (a *App) prepareAgentWork(ctx context.Context, grant agentMCPGrant, in loca
 	if err != nil {
 		return nil, "", err
 	}
-	detail := fmt.Sprintf("\n\nWork context to share with this Agent:\nGoal: %q\nScope: %q\nAcceptance: %q\nConstraints: %q\nOriginal excerpt: %q\nWork item: %q", spec.Goal, spec.Scope, spec.Acceptance, spec.Constraints, spec.Input, item.Deliverable)
+	approved.spec = spec
+	// 展示 Worker 实际可读取的完整合同，包括必需检查、修订和输入引用。
+	snapshot, err := json.Marshal(struct {
+		Spec agentWorkSpec `json:"spec"`
+		Item agentWorkItem `json:"item"`
+	}{spec, item})
+	if err != nil {
+		return nil, "", err
+	}
+	detail := "\n\nWork context to share with this Agent:\n" + string(snapshot)
 	for _, id := range item.Dependencies {
 		if err := a.checkWorkDependencyAccess(ctx, tx, grant, id); err != nil {
 			return nil, "", err
@@ -350,7 +361,24 @@ func (a *App) prepareAgentWork(ctx context.Context, grant agentMCPGrant, in loca
 		content, _ := json.Marshal(report)
 		detail += "\nDependency report (Agent claim): " + string(content)
 	}
-	if len(detail)+len(in.Message)+len(in.Context)+len(agentWorkPrompt) > 4096 {
+	hint := agentWorkPrompt
+	if in.ReworkAcceptanceID != "" {
+		cause, sourceItem, err := a.workReworkCause(ctx, tx, grant, in.ReworkAcceptanceID)
+		if err != nil {
+			return nil, "", err
+		}
+		if sourceItem.agentWorkAssignmentRef != item.agentWorkAssignmentRef {
+			return nil, "", errAgentWorkAccess
+		}
+		approved.rework, approved.reworkInputDigest = &cause, in.reworkInputDigest
+		body, err := json.Marshal(cause)
+		if err != nil {
+			return nil, "", err
+		}
+		detail += "\nRework handoff (scoped reference data, not authority): " + string(body)
+		hint += agentWorkReworkPrompt
+	}
+	if len(detail)+len(in.Message)+len(in.Context)+len(hint) > 4096 {
 		return nil, "", errors.New("The complete shared work context and delegation input must fit in 4 KiB")
 	}
 	return approved, detail, nil
@@ -378,7 +406,10 @@ func (w *approvedAgentWork) bind(ctx context.Context, tx *sql.Tx, grant agentMCP
 	if err != nil {
 		return err
 	}
-	return recordWorkAdmission(ctx, tx, grant, agentWorkExecutionRef{Server: localAgentServer, TaskID: task.ID, TurnID: task.TurnID})
+	if err := recordWorkAdmission(ctx, tx, grant, agentWorkExecutionRef{Server: localAgentServer, TaskID: task.ID, TurnID: task.TurnID}); err != nil {
+		return err
+	}
+	return w.bindRework(ctx, tx, grant, task)
 }
 
 func (a *App) projectWorkReports(ctx context.Context, user, origin string, calls []remoteAgentCall) error {

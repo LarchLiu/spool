@@ -112,22 +112,23 @@ type remoteAgentTask struct {
 }
 
 type remoteAgentCall struct {
-	Server            string           `json:"server"`
-	ServerName        string           `json:"server_name,omitempty"`
-	HistoryOnly       bool             `json:"history_only,omitempty"`
-	OriginChat        string           `json:"origin_chat"`
-	RequestID         string           `json:"request_id"`
-	Message           string           `json:"message,omitempty"`
-	Title             string           `json:"title,omitempty"`
-	GroupTitle        string           `json:"group_title"`
-	RoundNumber       int              `json:"round_number,omitempty"`
-	TotalRounds       int              `json:"total_rounds,omitempty"`
-	HistoryTruncated  bool             `json:"history_truncated"`
-	ExecutionIssue    string           `json:"execution_issue,omitempty"`
-	WorkReport        *agentWorkReport `json:"latest_work_report,omitempty"`
-	ContextIncomplete bool             `json:"context_incomplete,omitempty"`
-	Attentions        []agentAttention `json:"attentions,omitempty"`
-	Task              remoteAgentTask  `json:"task"`
+	Server              string           `json:"server"`
+	ServerName          string           `json:"server_name,omitempty"`
+	HistoryOnly         bool             `json:"history_only,omitempty"`
+	OriginChat          string           `json:"origin_chat"`
+	RequestID           string           `json:"request_id"`
+	Message             string           `json:"message,omitempty"`
+	Title               string           `json:"title,omitempty"`
+	GroupTitle          string           `json:"group_title"`
+	RoundNumber         int              `json:"round_number,omitempty"`
+	TotalRounds         int              `json:"total_rounds,omitempty"`
+	HistoryTruncated    bool             `json:"history_truncated"`
+	ExecutionIssue      string           `json:"execution_issue,omitempty"`
+	WorkReport          *agentWorkReport `json:"latest_work_report,omitempty"`
+	ContextIncomplete   bool             `json:"context_incomplete,omitempty"`
+	ContinuationBlocked bool             `json:"continuation_blocked,omitempty"`
+	Attentions          []agentAttention `json:"attentions,omitempty"`
+	Task                remoteAgentTask  `json:"task"`
 }
 
 type remoteAgentOperation struct {
@@ -137,11 +138,12 @@ type remoteAgentOperation struct {
 	WaitSeconds   int    `json:"wait_seconds,omitempty"`
 	Collaboration string `json:"collaboration,omitempty"`
 	// 标题仅属于主会话宿主的收据元数据，不进入服务器间旧版 wire。
-	Title          string                  `json:"title,omitempty"`
-	Work           *agentWorkAssignmentRef `json:"work,omitempty"`
-	autoApproved   bool
-	remoteWork     *approvedRemoteWork
-	singleTaskRead bool
+	Title           string                  `json:"title,omitempty"`
+	Work            *agentWorkAssignmentRef `json:"work,omitempty"`
+	autoApproved    bool
+	delegationLimit string
+	remoteWork      *approvedRemoteWork
+	singleTaskRead  bool
 }
 
 // keyedMutex serializes callers that share a key and lets all others proceed.
@@ -802,23 +804,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		_, _ = a.store.db.Exec(`UPDATE federation_agent_tasks SET body=? WHERE id=? AND state='running'`, string(body), task.ID)
 	}
 	completed := func(result agent.AgentResult, runErr error) {
-		task := taskForRun
-		if runErr == nil {
-			text := remoteAgentFinalText(result)
-			task.Text = chatmodel.Clip(text, 64<<10)
-			task.Truncated = len(text) > 64<<10
-		}
-		task.Model, task.Effort = result.Model, result.ReasoningEffort
-		if task.Model == "" {
-			task.Model = request.Model
-		}
-		if task.Effort == "" {
-			task.Effort = request.Effort
-		}
-		task.Status, task.UpdatedAt = string(statusForAgentError(runErr)), time.Now().UnixMilli()
-		if runErr != nil {
-			task.Error = chatmodel.Clip(runErr.Error(), 4096)
-		}
+		task := a.store.finishedAgentTask(taskForRun, result, runErr)
 		body, _ := json.Marshal(task)
 		_, _ = a.store.db.Exec(`UPDATE federation_agent_tasks SET state=?,body=? WHERE id=?`, task.Status, string(body), task.ID)
 		a.store.changes.publish(changeNavigation)
@@ -950,6 +936,34 @@ func (a *App) awaitFederationAgentTask(ctx context.Context, peer, subject, user 
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+// 本机和跨服 Worker 都以连接器实际结算的应用回合为准。清理未核实时，
+// 即使调用已返回或收到取消错误，也不能据此证明原生执行已经停止。
+func (s *Store) finishedAgentTask(task remoteAgentTask, result agent.AgentResult, runErr error) remoteAgentTask {
+	turn, ok := s.runtimeTurn(task.Conversation)
+	task.Status, task.UpdatedAt = "interrupted", time.Now().UnixMilli()
+	if ok && turn.ID == task.TurnID && delegationTaskTerminal(string(turn.Status)) {
+		task.Status = string(turn.Status)
+	}
+	if task.Status == "completed" && runErr != nil {
+		task.Status = "failed"
+	}
+	if task.Status == "completed" {
+		text := remoteAgentFinalText(result)
+		task.Text, task.Truncated = chatmodel.Clip(text, 64<<10), len(text) > 64<<10
+	} else if task.Status == "interrupted" {
+		task.Error = "Agent task interrupted; verify execution and cleanup before retrying"
+	} else if runErr != nil {
+		task.Error = chatmodel.Clip(runErr.Error(), 4096)
+	}
+	if result.Model != "" {
+		task.Model = result.Model
+	}
+	if result.ReasoningEffort != "" {
+		task.Effort = result.ReasoningEffort
+	}
+	return task
 }
 
 // Match the completed-answer boundary used by the Web transcript: explicit

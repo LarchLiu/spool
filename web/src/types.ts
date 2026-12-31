@@ -369,7 +369,7 @@ export type TurnAction = {
   kind: "stop" | "approve" | "deny" | "cancel" | "respond" | "review_handoff";
   approval_id?: string;
   summary?: string;
-  source?: "policy" | "agent";
+  source?: "policy" | "agent" | "work_turn";
   agent?: Backend;
   created_at: number;
 };

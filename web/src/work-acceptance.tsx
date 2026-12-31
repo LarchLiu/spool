@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ClipboardList, X } from "lucide-react";
+import { newRequestID } from "./api";
 import type { MessageKey, Translator } from "./i18n";
 import type { RemoteAgents } from "./remote-agents";
 import { byteLength } from "./intelligent-ui/protocol";
@@ -17,20 +18,69 @@ function BasisInput({ title, value, budget, disabled, t, onChange }: { title: "V
 }
 
 type Submission = { submission_id: string; item_id: string; item_revision: number; request: { candidate_id: string } };
-type Check = { check_id: string; description: string; sources: string[]; status: string; confirmed_by?: string };
+type TestSpec = { path: string; files?: string[]; cases: { input: string; expected: string }[] };
+type Check = { check_id: string; description: string; sources: string[]; status: string; confirmed_by?: string; source?: string; evidence_id?: string; verifier?: string; review_paths?: string[]; test?: TestSpec };
+type IndependentReview = {
+  review_id: string; request: { check_id: string }; source: string; state: string; status: string; reviewer: string;
+  model?: string; receiver: string; native_session?: string; native_turn?: string; basis?: string; reason?: string;
+  input_digest: string; result_digest?: string;
+  artifacts: { path: string; source: string; content_digest: string }[];
+};
+type HostCheck = {
+  host_check_id: string; request: { check_id: string }; verifier: string; status: string; source: string; checked_by: string; result_ref: string; reason?: string;
+  state?: string; environment?: string;
+  test?: {
+    approval_id: string; engine_digest: string; artifacts: { path: string; content_digest: string }[];
+    cases: { index: number; exit_status: string; status: string; output_digest?: string }[];
+  };
+};
+function evidenceLabel(source?: string): MessageKey {
+  if (source === "independent_review") return "Independent review";
+  return source === "host_verified" ? "Host verified" : source === "human_confirmed" ? "Human confirmed" : source === "verified" ? "Verified evidence" : "Unverified";
+}
+type Rework = {
+  rework_id: string; target: { task_id: string; turn_id: string }; state: string; resolved: boolean; replacement_recorded: boolean;
+  cause: { acceptance_id: string; candidate_id: string; reason: string; source: string; decided_by: string; head?: string; tree?: string; digest?: string;
+    required_checks: { check_id: string; status: string; source?: string; evidence_id?: string }[] };
+};
 type Page<T> = { items: T[]; next?: number };
+type Authorization = {
+  approval_id: string; origin_turn: string; work_id: string; spec_revision: number; item_id: string; item_revision: number;
+  project_name: string; project_id: string; workspace_id?: string; agent: string; model?: string; reasoning_effort?: string;
+  permission_mode: string; input_digest: string; dependency_report_ids?: string[]; deliverable: string; active: boolean; revoked_at?: number; uses: number;
+};
+type Authorizations = Page<Authorization> & { origin_turn?: string; mode?: "confirm_each" | "paused"; auto_delegate: boolean };
 type Confirmation = { confirmation_id: string; source: string; confirmed_by: string; request: { checks: { check_id: string; status: string; basis: string }[] } };
 type Decision = { acceptance_id: string; source: string; decided_by: string; current: boolean; request: { decision: string; reason: string } };
 type Review = {
   submission: Submission;
-  candidate: { candidate_id: string; head?: string; tree?: string; digest?: string; immutable: boolean; identity_verified: boolean };
+  candidate: {
+    candidate_id: string; request?: { kind: "git_commit" | "git_worktree" | "files"; paths?: string[] };
+    head?: string; tree?: string; digest?: string; file_count?: number; immutable: boolean; identity_verified: boolean;
+  };
   spec: { goal: string; acceptance: string };
   review: { review_version: string; current: boolean; human_eligible: boolean; ordinary_eligible: boolean; verification: string; reasons: string[]; required_checks: Check[] };
   decisions: Page<Decision>;
   confirmations?: Page<Confirmation>;
+  host_checks?: Page<HostCheck>;
+  independent_reviews?: Page<IndependentReview>;
+  reworks?: Page<Rework>;
   acceptance_state?: string;
   handed_back?: boolean;
 };
+
+function CandidateIdentity({ candidate, t }: { candidate: Review["candidate"]; t: Translator }) {
+  const kind = candidate.request?.kind;
+  const label = kind === "git_commit" ? t("Git commit") : kind === "git_worktree" ? t("Git worktree") : kind === "files" ? t("Files") : "";
+  return <>
+    <p>{t("Candidate")}: {candidate.candidate_id}{label && ` · ${label}`}</p>
+    {candidate.head && <p>HEAD: {candidate.head}</p>}
+    {candidate.tree && <p>{t("Git tree")}: {candidate.tree}</p>}
+    {candidate.digest && <p>{t("Digest")}: {candidate.digest}</p>}
+    {kind !== "git_commit" && candidate.file_count != null && <p>{t("File count")}: {candidate.file_count}</p>}
+    {!!candidate.request?.paths?.length && <p className="remote-call-input">{candidate.request.paths.join("\n")}</p>}
+  </>;
+}
 
 export function WorkAcceptanceControl({ remote, t }: { remote: RemoteAgents; t: Translator }) {
   const [open, setOpen] = useState(false);
@@ -44,9 +94,11 @@ export function WorkAcceptanceControl({ remote, t }: { remote: RemoteAgents; t: 
 function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: Translator; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const alive = useRef(false);
-  const [items, setItems] = useState<Submission[]>([]);
+  const [items, setItems] = useState<Submission[]>();
   const [next, setNext] = useState(0);
   const [value, setValue] = useState<Review>();
+  const [canViewGrants, setCanViewGrants] = useState(false);
+  const [grants, setGrants] = useState<Authorizations>();
   const [drafts, setDrafts] = useState<Record<string, { status: string; basis: string }>>({});
   const [reason, setReason] = useState("");
   const [risk, setRisk] = useState(false);
@@ -59,8 +111,17 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
     finally { if (alive.current) setBusy(false); }
   }
   async function list(after = 0) {
-    const page = await remote.work<{ items: Submission[]; next?: number }>({ operation: "list", ...(after ? { after } : {}) });
-    if (alive.current) { setItems(after ? old => [...old, ...page.items] : page.items); setNext(page.next ?? 0); }
+    const page = await remote.work<Page<Submission> & { work_delegations?: boolean }>({ operation: "list", ...(after ? { after } : {}) });
+    if (alive.current) {
+      if (!after) setCanViewGrants(page.work_delegations === true);
+      setItems(after ? old => [...(old ?? []), ...page.items] : page.items); setNext(page.next ?? 0);
+    }
+  }
+  function authorizations(fields: Record<string, unknown> = { operation: "delegations" }) {
+    void run(async () => {
+      const page = await remote.work<Authorizations>(fields);
+      if (alive.current) setGrants(page);
+    });
   }
   async function review(id: string) {
     const data = await remote.work<Review>({ operation: "review", submission_id: id });
@@ -74,14 +135,14 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
     if (!value) return;
     const request = { submission_id: value.submission.submission_id, review_version: value.review.review_version, ...fields };
     const key = JSON.stringify(request);
-    if (retry.current?.key !== key) retry.current = { key, id: crypto.randomUUID() };
+    if (retry.current?.key !== key) retry.current = { key, id: newRequestID() };
     await remote.work({ ...request, request_id: retry.current.id });
     retry.current = undefined;
     if (alive.current) { setDrafts({}); await review(value.submission.submission_id); }
   }
-  async function history(kind: "confirmations" | "decisions") {
+  async function history(kind: "confirmations" | "decisions" | "host_checks" | "independent_reviews" | "reworks") {
     if (!value) return;
-    const page = await remote.work<Page<Confirmation | Decision>>({ operation: kind, submission_id: value.submission.submission_id, after: value[kind]?.next });
+    const page = await remote.work<Page<Confirmation | Decision | HostCheck | IndependentReview | Rework>>({ operation: kind, submission_id: value.submission.submission_id, after: value[kind]?.next });
     if (alive.current) setValue(old => old ? { ...old, [kind]: { items: [...(old[kind]?.items ?? []), ...page.items], next: page.next } } : old);
   }
   const checks = value?.review.required_checks ?? [];
@@ -95,15 +156,45 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
     <div className="dialog-heading"><h2>{t("Work acceptance")}</h2><button type="button" className="icon" aria-label={t("Close")} onClick={close}><X size={18} /></button></div>
     <div className="remote-calls-body">
       {error && <p className="error" role="alert">{error}</p>}
-      {!value ? <div className="remote-calls-list">
-        {!items.length && !busy && <p>{t("No submitted candidates")}</p>}
-        {items.map(item => <button type="button" key={item.submission_id} disabled={busy} onClick={() => void run(() => review(item.submission_id))}>{item.item_id} · {item.item_revision} · {item.request.candidate_id}</button>)}
+      {grants ? <article className="remote-agent-task">
+        <div className="remote-agent-heading">
+          <button type="button" disabled={busy} onClick={() => { setGrants(undefined); setError(""); }}>{t("Back")}</button>
+          <h3>{t("Work authorizations")}</h3>
+          <button type="button" disabled={busy} onClick={() => authorizations()}>{t("Refresh")}</button>
+        </div>
+        <p>{t("Account setting for ordinary delegation")}: {t(grants.auto_delegate ? "On" : "Off")}</p>
+        {grants.origin_turn && <>
+          <p>{t("Parent turn")}: {grants.origin_turn}</p>
+          <p>{t("These limits apply to all new local and remote delegations until the turn ends. They cannot be relaxed during this turn. Running tasks are not stopped.")}</p>
+          {grants.mode && <p role="status">{t(grants.mode === "paused" ? "New delegations paused" : "Each delegation requires confirmation")}</p>}
+          <div className="remote-agent-actions">
+            {!grants.mode && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "limit_delegation", origin_turn: grants.origin_turn, decision: "confirm_each" })}>{t("Confirm each delegation")}</button>}
+            {grants.mode !== "paused" && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "limit_delegation", origin_turn: grants.origin_turn, decision: "paused" })}>{t("Pause new delegations")}</button>}
+          </div>
+        </>}
+        {!grants.items.length && <p>{t("No temporary work authorizations")}</p>}
+        {grants.items.map(entry => <section key={entry.approval_id}>
+          <h4>{entry.deliverable}</h4>
+          <p role="status">{t(entry.revoked_at ? "Authorization revoked" : entry.active ? "Active" : "Expired")} · {t("Assignments authorized: {count}", { count: entry.uses })}</p>
+          <p>{t("Local")} · {entry.project_name} ({entry.project_id}) · {entry.workspace_id || t("Project directory")}</p>
+          <p>{[entry.agent, entry.model || t("Default"), entry.reasoning_effort, entry.permission_mode].filter(Boolean).join(" · ")}</p>
+          <p>{t("Parent turn")}: {entry.origin_turn}</p>
+          <p>{entry.work_id} · {entry.spec_revision} / {entry.item_id} · {entry.item_revision}</p>
+          <p>{t("Approved inputs")}: {[entry.input_digest, ...(entry.dependency_report_ids ?? [])].join(" · ")}</p>
+          {!entry.revoked_at && entry.origin_turn === grants.origin_turn && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "revoke_delegation", approval_id: entry.approval_id })}>{t("Revoke work authorization")}</button>}
+        </section>)}
+        {!!grants.next && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "delegations", after: grants.next })}>{t("Load more")}</button>}
+      </article> : !value ? <div className="remote-calls-list">
+        {canViewGrants && <button type="button" disabled={busy} onClick={() => authorizations()}>{t("Work authorizations")}</button>}
+        {!items && (error ? <button type="button" disabled={busy} onClick={() => void run(() => list())}>{t("Retry")}</button> : <p role="status">{t("Loading…")}</p>)}
+        {items?.length === 0 && !busy && <p>{t("No submitted candidates")}</p>}
+        {items?.map(item => <button type="button" key={item.submission_id} disabled={busy} onClick={() => void run(() => review(item.submission_id))}>{item.item_id} · {item.item_revision} · {item.request.candidate_id}</button>)}
         {!!next && <button type="button" disabled={busy} onClick={() => void run(() => list(next))}>{t("Load more")}</button>}
       </div> : <article className="remote-agent-task">
         <button type="button" disabled={busy} onClick={() => { setValue(undefined); setDrafts({}); setReason(""); }}>{t("Back")}</button>
         <h3>{value.spec.goal}</h3><p>{value.spec.acceptance}</p>
-        <p>{t("Candidate")}: {value.candidate.candidate_id}</p><p>{value.candidate.head || value.candidate.digest} {value.candidate.tree}</p>
-        <p role="status">{t(value.review.current ? "Current submission" : "Expired submission")} · {t(value.review.verification === "human_confirmed" ? "Human confirmed" : "Unverified")}</p>
+        <CandidateIdentity candidate={value.candidate} t={t} />
+        <p role="status">{t(value.review.current ? "Current submission" : "Expired submission")} · {t(evidenceLabel(value.review.verification))}</p>
         {value.acceptance_state && <p role="status">{t(({ pending_acceptance: "Pending acceptance", rework: "Rework required", accepted: "Candidate accepted", accepted_unverified: "Candidate accepted with unverified risk", expired_submission: "Expired submission" } as Record<string, MessageKey>)[value.acceptance_state] ?? "Pending acceptance")}</p>}
         {value.handed_back && <p>{t("The turn ended without completing acceptance. You can take over here; no execution was restarted.")}</p>}
         {value.review.reasons.length > 0 && <ul>{value.review.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
@@ -111,6 +202,18 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
         {!checks.length && <p>{t("Required check contract is missing")}</p>}
         {checks.map(check => <fieldset key={check.check_id} disabled={busy || !value.review.current}>
           <legend>{check.description} · {check.check_id}</legend><p>{check.status} {check.confirmed_by}</p>
+          {check.verifier === "git_tree_integrity" && <p>{t("Git tree integrity (not tests)")}</p>}
+          {check.test && <>
+            <p>{t("Isolated JavaScript tests")} · {check.test.path}</p>
+            {check.test.files?.map(path => <p key={path}>{path}</p>)}
+            <p>{t("Input → expected output")}</p>
+            {check.test.cases.map((example, i) => <p key={i} className="remote-call-input">{t("Case {number}", { number: i + 1 })}: {JSON.stringify(example.input)} → {JSON.stringify(example.expected)}</p>)}
+          </>}
+          {check.verifier === "independent_content_review" && <>
+            <p>{t("Content review (not tests)")}</p>
+            {check.review_paths?.map(path => <p key={path}>{path}</p>)}
+          </>}
+          {check.source && <p>{t(evidenceLabel(check.source))} · {check.evidence_id}</p>}
           <label>{t("Check result")}<select value={drafts[check.check_id]?.status ?? ""} onChange={event => setDrafts(old => ({ ...old, [check.check_id]: { basis: old[check.check_id]?.basis ?? "", status: event.target.value } }))}><option value="">—</option>{check.sources.includes("human_confirmed") && <option value="passed">{t("Passed")}</option>}<option value="failed">{t("Failed")}</option></select></label>
           <BasisInput title="Verification basis" budget={256} value={drafts[check.check_id]?.basis ?? ""} disabled={busy || !value.review.current} t={t} onChange={basis => setDrafts(old => ({ ...old, [check.check_id]: { status: old[check.check_id]?.status ?? "", basis } }))} />
         </fieldset>)}
@@ -123,6 +226,45 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
           <button type="button" disabled={busy || !validReason || !value.review.human_eligible || !value.review.ordinary_eligible && !risk} onClick={() => void run(() => mutate({ operation: "decide", decision: value.review.ordinary_eligible ? "accept" : "accept_unverified", reason, ...(!value.review.ordinary_eligible ? { accept_unverified_risk: true } : {}) }))}>{t("Accept candidate")}</button>
           <button type="button" disabled={busy} onClick={() => void run(() => review(value.submission.submission_id))}>{t("Refresh")}</button>
         </div>
+        {!!value.host_checks?.items.length && <h4>{t("Host check evidence")}</h4>}
+        {value.host_checks?.items.map(check => <div key={check.host_check_id}>
+          <p>{check.request.check_id} · {check.status} · {t(evidenceLabel(check.source))}{!check.test && ` · ${check.checked_by}`}</p>
+          {check.test ? <>
+            <p>{t("Isolated JavaScript tests")} · {check.state} · {check.host_check_id}</p>
+            <p>{t("Run approved by {name}", { name: check.checked_by })} · {check.test.approval_id}</p>
+            <p>{check.environment} · {check.test.engine_digest}</p>
+            {check.test.artifacts.map(file => <p key={file.path}>{file.path} · {t("Host artifact identity")} · {file.content_digest}</p>)}
+            {check.test.cases.map(result => <p key={result.index}>{t("Case {number}", { number: result.index })} · {result.exit_status} · {result.status}{result.output_digest && ` · ${result.output_digest}`}</p>)}
+            {check.result_ref && <p>{t("Digest")}: {check.result_ref}</p>}
+          </> : <p>{check.verifier === "git_tree_integrity" ? t("Git tree integrity (not tests)") : check.verifier} · {check.result_ref}</p>}
+          {check.reason && <p>{check.reason}</p>}
+        </div>)}
+        {!!value.host_checks?.next && <button type="button" disabled={busy} onClick={() => void run(() => history("host_checks"))}>{t("Load more")} · {t("Host check evidence")}</button>}
+        {!!value.independent_reviews?.items.length && <h4>{t("Independent review evidence")}</h4>}
+        {value.independent_reviews?.items.map(receipt => <div key={receipt.review_id}>
+          <p>{receipt.request.check_id} · {receipt.state} · {receipt.status} · {t(evidenceLabel(receipt.source))} · {receipt.review_id}</p>
+          <p>{[receipt.reviewer, receipt.model, receipt.receiver, receipt.native_session, receipt.native_turn].filter(Boolean).join(" · ")}</p>
+          {receipt.basis && <p>{receipt.basis}</p>}
+          {receipt.reason && <p>{receipt.reason}</p>}
+          <p>{t("Review input digest")}: {receipt.input_digest}</p>
+          {receipt.result_digest && <p>{t("Review result digest")}: {receipt.result_digest}</p>}
+          {receipt.artifacts.map(file => <p key={file.path}>{file.path} · {file.source === "host_artifact_identity" ? t("Host artifact identity") : file.source} · {file.content_digest}</p>)}
+        </div>)}
+        {!!value.independent_reviews?.next && <button type="button" disabled={busy} onClick={() => void run(() => history("independent_reviews"))}>{t("Load more")} · {t("Independent review evidence")}</button>}
+        {!!value.reworks?.items.length && <h4>{t("Rework handoffs")}</h4>}
+        {value.reworks?.items.map(entry => <section key={entry.rework_id}>
+          <p role="status">{t(entry.resolved ? "Rework accepted" : "Rework remains unresolved")} · {entry.rework_id}</p>
+          {entry.resolved && entry.state === "accepted_unverified" && <p>{t("Candidate accepted with unverified risk")}</p>}
+          <p>{t("Rejected candidate")}: {entry.cause.candidate_id} · {entry.cause.acceptance_id}</p>
+          <p>{entry.cause.reason}</p><p>{entry.cause.source} · {entry.cause.decided_by}</p>
+          {entry.cause.head && <p>HEAD: {entry.cause.head}</p>}
+          {entry.cause.tree && <p>{t("Git tree")}: {entry.cause.tree}</p>}
+          {entry.cause.digest && <p>{t("Digest")}: {entry.cause.digest}</p>}
+          {entry.cause.required_checks.map(check => <p key={check.check_id}>{check.check_id} · {check.status} · {check.source} · {check.evidence_id}</p>)}
+          <p>{t("Replacement execution")}: {entry.target.task_id} · {entry.target.turn_id}</p>
+          <p>{t("Explicit replacement recorded")}: {t(entry.replacement_recorded ? "On" : "Off")}</p>
+        </section>)}
+        {!!value.reworks?.next && <button type="button" disabled={busy} onClick={() => void run(() => history("reworks"))}>{t("Load more")} · {t("Rework handoffs")}</button>}
         {value.confirmations?.items.map(confirmation => <div key={confirmation.confirmation_id}><p>{confirmation.source} · {confirmation.confirmed_by}</p>{confirmation.request.checks.map(check => <p key={check.check_id}>{check.check_id} · {check.status}: {check.basis}</p>)}</div>)}
         {!!value.confirmations?.next && <button type="button" disabled={busy} onClick={() => void run(() => history("confirmations"))}>{t("Load more")} · {t("Verification basis")}</button>}
         {value.decisions.items.map(decision => <p key={decision.acceptance_id}>{decision.request.decision} · {decision.source} · {decision.decided_by} · {t(decision.current ? "Current submission" : "Expired submission")}: {decision.request.reason}</p>)}

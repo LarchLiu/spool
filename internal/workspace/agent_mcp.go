@@ -43,8 +43,11 @@ type agentMCPGrant struct {
 	messageTask    *agentTaskMessageScope
 	// 仅在一次原生系统续接调用期间存在；不持久化，也不授予执行权限。
 	attentionResume *agentAttention
+	attentionWait   remoteAttentionWait // 仅当前远端 Worker 回合的等待意图，不是授权。
 	// 已确认远程分享只绑定原父回合的运行时 grant；重启或新回合不会重建。
 	attentionShares map[string]struct{}
+	// 只有真实准入提交后才绑定；不得从持久决策恢复。
+	workDelegations map[string]liveWorkDelegation
 	// nil between turns
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -120,6 +123,7 @@ func (a *App) agentMCPGrant(ctx context.Context, identity authIdentity, chat, tu
 		if grant.ctx == grantCtx {
 			grant.ctx, grant.cancel, grant.expired, grant.steers = nil, nil, time.Now(), nil
 			grant.attentionShares = nil
+			grant.workDelegations = nil
 		}
 		runtime.mu.Unlock()
 	}, nil

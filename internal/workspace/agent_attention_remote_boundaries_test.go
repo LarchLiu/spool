@@ -3,12 +3,113 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
 )
+
+func TestRemoteAttentionCompletionWithoutPendingWait(t *testing.T) {
+	for _, scenario := range []string{"unused", "nonblocking", "ack", "returned"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, worker, request, runner := startAttentionExecution(t, true)
+			grant := delegationTestGrant(worker, request.MCP)
+			if scenario != "unused" {
+				ask := agentAttentionAsk{RequestID: chatmodel.NewID(), Question: "Which path?", Recipient: attentionUser, Wait: scenario != "nonblocking"}
+				v, err := worker.callCodeModeCapability(t.Context(), grant, "attention.ask", mustJSON(t, ask))
+				if err != nil {
+					t.Fatal(err)
+				}
+				target := agentAttentionTarget{ID: v.(agentAttention).ID, TaskID: grant.messageTask.task, TurnID: grant.turn}
+				if !ask.Wait {
+					// 同一请求改成 wait=true 被明确拒绝，不能留下假等待。
+					ask.Wait = true
+					if _, err := worker.callCodeModeCapability(t.Context(), grant, "attention.ask", mustJSON(t, ask)); err == nil {
+						t.Fatal("conflicting request was accepted")
+					}
+				} else {
+					if _, err := m.a.respondAgentAttention(t.Context(), m.identity, m.origin, nil, agentAttentionRespond{Server: m.peer, agentAttentionTarget: target, Text: "First path"}); err != nil {
+						t.Fatal(err)
+					}
+					codeModeResultData(t, testCodeModeCapability(t.Context(), worker, request.MCP, "attention.wait", mustJSON(t, target)))
+					codeModeResultData(t, testCodeModeCapability(t.Context(), worker, request.MCP, "attention.ack", mustJSON(t, agentAttentionAckInput{agentAttentionTarget: target, AnswerRevision: 1, Return: scenario == "returned"})))
+					codeModeResultData(t, testCodeModeCapability(t.Context(), worker, request.MCP, "attention.ask", mustJSON(t, ask)))
+				}
+			}
+			dial := worker.federationDial
+			var attempts atomic.Int32
+			worker.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
+				var msg federationMessage
+				if json.Unmarshal(body, &msg) == nil && msg.Agent != nil && msg.Agent.Attention != nil {
+					attempts.Add(1)
+					return nil, errors.New("parent offline")
+				}
+				return dial(ctx, peer, body)
+			}
+			runner.advance <- struct{}{}
+			waitAttentionExecutions(t, worker)
+			var result remoteAgentMCPTask
+			if err := json.Unmarshal(m.execute(t, "task", map[string]any{"server": m.peer, "task_id": grant.messageTask.task}, nil).data(t), &result); err != nil || attempts.Load() != 0 || result.Status != "completed" || result.Text != "Result independent of messages" {
+				t.Fatalf("successful task depended on parent availability: %+v calls=%d %v", result, attempts.Load(), err)
+			}
+		})
+	}
+}
+
+func TestRemoteAttentionLostAskReceiptRecoversExactWait(t *testing.T) {
+	m, worker, request, runner := startAttentionExecution(t, true)
+	grant := delegationTestGrant(worker, request.MCP)
+	ctx, cancel := context.WithTimeout(context.WithValue(t.Context(), agentTaskMessagesKey{}, *grant.messageTask), 5*time.Second)
+	defer cancel()
+	dial := worker.federationDial
+	worker.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
+		_, err := dial(ctx, peer, body)
+		if err == nil {
+			err = errors.New("lost ask receipt after commit")
+		}
+		return nil, err
+	}
+	ask := agentAttentionAsk{RequestID: chatmodel.NewID(), Question: "Recover this decision?", Recipient: attentionUser, Wait: true}
+	if _, err := worker.callCodeModeCapability(ctx, grant, "attention.ask", mustJSON(t, ask)); err == nil {
+		t.Fatal("expected lost receipt")
+	}
+	worker.federationDial = dial
+	target := agentAttentionTarget{TaskID: grant.messageTask.task, TurnID: grant.turn}
+	if err := m.a.store.db.QueryRow(`SELECT id FROM agent_attentions WHERE request_id=?`, ask.RequestID).Scan(&target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.a.respondAgentAttention(ctx, m.identity, m.origin, nil, agentAttentionRespond{Server: m.peer, agentAttentionTarget: target, Text: "First path"}); err != nil {
+		t.Fatal(err)
+	}
+	item, err := worker.awaitWorkerAttention(ctx, grant.chat, grant.turn)
+	if err != nil || item == nil || item.ID != target.ID || item.Answer == nil || item.Answer.ReadAt != 0 {
+		t.Fatalf("lost ask did not recover the waiting answer: %+v %v", item, err)
+	}
+	clear, err := worker.beginAttentionResume(grant.chat, grant.turn, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear()
+	codeModeResultData(t, testCodeModeCapability(ctx, worker, request.MCP, "attention.ack", mustJSON(t, agentAttentionAckInput{agentAttentionTarget: target, AnswerRevision: 1})))
+	clear()
+	worker.federationDial = func(context.Context, FederationPeer, []byte) ([]byte, error) {
+		return nil, errors.New("parent offline after ack")
+	}
+	if err := worker.markAttentionResume(ctx, grant.chat, grant.turn, *item); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := worker.awaitWorkerAttention(ctx, grant.chat, grant.turn); err != nil || next != nil {
+		t.Fatalf("acknowledged wait was not cleared: %+v %v", next, err)
+	}
+	if stored := storedAttention(t, m.a, item.ID); stored.State != attentionAcked || stored.SystemResumes != 1 || stored.Answer.ReadAt == 0 {
+		t.Fatalf("wrong recovery receipts: %+v", stored)
+	}
+	runner.advance <- struct{}{}
+	waitAttentionExecutions(t, worker)
+}
 
 func TestRemoteAttentionWaitRechecksBothHosts(t *testing.T) {
 	for _, action := range []string{"source login", "source expiry", "source generation", "target generation", "target project", "parent grant", "source close", "target close"} {

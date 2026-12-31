@@ -60,14 +60,15 @@ test("remote DSH negotiates dynamic options and fences defaults, errors and pare
     check.after(() => page.close());
     page.setDefaultTimeout(5000);
     const requests = [], pageErrors = [];
-    let releaseCatalog;
+    let releaseCatalog, blockedCall;
+    if (scenario === "old") await page.addInitScript(() => Object.defineProperty(crypto, "randomUUID", { value: undefined }));
     check.after(() => releaseCatalog?.());
     page.on("pageerror", error => pageErrors.push(error.message));
     await page.route("**/api/federation/agents", async route => {
       const input = route.request().postDataJSON(); requests.push(input); let output;
       if (input.operation === "servers") output = [{ id: "peer", name: "Trusted Peer" }];
       else if (input.operation === "projects") output = [{ id: "target", name: "Target Project", can_create: true }];
-      else if (input.operation === "calls") output = [];
+      else if (input.operation === "calls") output = blockedCall ? [blockedCall] : [];
       else if (input.operation === "agents") { assert.ok(!("config_options" in input)); output = [legacy]; }
       else if (input.operation === "dsh-delegation") {
         if (scenario === "old") { await route.fulfill({ status: 404, json: { error: "Unsupported operation" } }); return; }
@@ -88,7 +89,10 @@ test("remote DSH negotiates dynamic options and fences defaults, errors and pare
           config_options: [option("model", "model", ["model-one", "model-two"]), option("provider", "other", ["provider-one"]),
             option("effort", "thought_level", values.model === "model-two" ? ["high"] : ["low"]), option("permission", "permission", ["ask", "auto"])] };
       } else if (input.operation === "delegate") {
+        if (scenario === "old" && requests.filter(item => item.operation === "delegate").length === 1)
+          return route.fulfill({ status: 503, json: { error: "Temporary failure" } });
         output = { task_id: input.request_id, request_id: input.request_id, conversation_id: "child", project_id: "target", agent: input.agent, status: "completed" };
+        if (scenario === "old") blockedCall = { server: input.server, request_id: input.request_id, task: output, continuation_blocked: true };
       } else throw new Error("Unexpected operation " + input.operation);
       if (scenario === "late") await route.fulfill({ json: output }).catch(() => {});
       else await route.fulfill({ json: output });
@@ -99,10 +103,19 @@ test("remote DSH negotiates dynamic options and fences defaults, errors and pare
     if (scenario === "old") {
       await page.waitForFunction(() => window.errors.length > 0);
       assert.equal(await page.getByRole("tab", { name: "DeepSeek Harness" }).count(), 0);
-      await page.getByRole("button", { name: "Send remote" }).click();
-      await page.waitForFunction(() => window.remote.target.conversation==='child');
-      const sent = requests.find(input => input.operation === "delegate");
+      const send = page.getByRole("button", { name: "Send remote" });
+      await send.click();
+      await page.waitForFunction(() => window.errors.some(message => message.includes("Temporary failure")));
+      await send.click();
+      await page.waitForFunction(() => window.remote.target.conversation === 'child' && window.remote.calls[0]?.continuation_blocked && !window.remote.busy);
+      const [sent, retry] = requests.filter(input => input.operation === "delegate");
+      assert.match(sent.request_id, /^[a-zA-Z0-9_][a-zA-Z0-9_-]{7,127}$/);
+      assert.equal(retry.request_id, sent.request_id);
       assert.equal(sent.agent, "codex"); assert.equal(sent.model, "codex-one"); assert.ok(!("config_options" in sent));
+      assert.equal(await send.isDisabled(), true);
+      assert.equal(await page.evaluate(() => window.remote.resume(window.remote.calls[0])), false);
+      await page.getByRole("button", { name: "New remote conversation" }).click();
+      await page.waitForFunction(() => window.remote.ready);
     } else {
       await page.getByRole("tab", { name: "DeepSeek Harness" }).click();
       if (scenario === "late") {
@@ -558,6 +571,14 @@ test(
               .map((input) => input.approval.decision),
             ["human", "allow"],
           );
+          const resume = dialog.getByRole("button", { name: "Continue conversation", exact: true });
+          await resume.waitFor(); // 兼容未返回 continuation_blocked 的旧宿主。
+          latest.continuation_blocked = true;
+          await dialog.getByText("This work conversation cannot be continued.", { exact: true }).waitFor();
+          assert.equal(await resume.count(), 0);
+          assert.equal(await dialog.getByRole("button", { name: "Use result as context" }).count(), 1);
+          await dialog.getByRole("button", { name: "Visible round 1 · Completed" }).click();
+          assert.equal(await resume.count(), 0, "An older round cannot continue the same work conversation");
           await dialog
             .getByRole("button", { name: "Remote history", exact: true })
             .click();
@@ -658,6 +679,7 @@ test(
           ]);
           await dialog.getByRole("button", { name: "Back", exact: true }).click();
           await list.getByRole("button", { name: /^Another server/ }).click();
+          assert.equal(await resume.count(), 1, "Another server's conversation ID is independent");
           const remoteQuestion = dialog.getByRole("region", { name: "Attention" });
           await remoteQuestion.getByRole("textbox", { name: "Your answer" }).fill("Keep the remote result");
           await remoteQuestion.getByRole("button", { name: "Submit answer", exact: true }).click();
@@ -665,6 +687,7 @@ test(
           assert.deepEqual(attentionRequests.at(-1), {server: "server-c", attention_id: "remote-answer", task_id: "other-server", turn_id: "other-server-turn", text: "Keep the remote result"});
           await dialog.getByRole("button", { name: "Back", exact: true }).click();
           // A historical round stays read-only even beside a live, authorized round.
+          delete latest.continuation_blocked;
           old.history_only = true;
           old.group_title = "";
           old.task.pending_approval = {

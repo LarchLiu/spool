@@ -66,24 +66,29 @@ func (s *Store) recordDelegationObservation(ctx context.Context, user, origin, s
 	if task.TurnID == "" || !delegationTaskPending(task.Status) && !delegationTaskTerminal(task.Status) {
 		return nil
 	}
-	terminal := delegationTaskTerminal(task.Status) && task.Status != "interrupted"
 	manualOrphan := len(verifiedOrphan) != 0 && verifiedOrphan[0]
-	now := time.Now().UnixMilli()
-	_, err := s.db.ExecContext(ctx, `UPDATE agent_delegation_executions SET
-		last_status=CASE WHEN last_status IN ('completed','failed','stopped') THEN last_status ELSE ? END,
-		verified_at=?, query_issue='',
-		orphan_verified_at=CASE WHEN ? THEN ? ELSE orphan_verified_at END,
-		stop_state=CASE WHEN ? AND stop_attempt<>'' THEN 'confirmed' ELSE stop_state END,
-		stop_reason=CASE WHEN ? AND stop_attempt<>'' THEN '' ELSE stop_reason END,
-		stop_at=CASE WHEN ? AND stop_state IN ('requested','unconfirmed') THEN ? ELSE stop_at END
-		WHERE user_id=? AND origin_chat=? AND peer_id=? AND task_id=? AND turn_id=?`,
-		task.Status, now, manualOrphan, now, terminal, terminal, terminal, now, user, origin, server, task.ID, task.TurnID)
+	err := updateDelegationExecution(ctx, s.db, user, origin, server, task, manualOrphan)
 	if err == nil && delegationTaskTerminal(task.Status) {
 		// 仅已核实的精确终态使问题过期；失联或查询错误不改写答复事实。
 		_, err = s.db.ExecContext(ctx, `UPDATE agent_attentions SET body=json_set(body,'$.state','expired','$.reason','execution_inactive')
 			WHERE user_id=? AND origin_chat=? AND server=? AND task_id=? AND turn_id=?
 			AND json_extract(body,'$.state') IN ('awaiting_answer','awaiting_worker')`, user, origin, server, task.ID, task.TurnID)
 	}
+	return err
+}
+
+func updateDelegationExecution(ctx context.Context, db collaborationExecer, user, origin, server string, task remoteAgentTask, manualOrphan bool) error {
+	terminal := delegationTaskTerminal(task.Status) && task.Status != "interrupted"
+	now := time.Now().UnixMilli()
+	_, err := db.ExecContext(ctx, `UPDATE agent_delegation_executions SET
+		last_status=CASE WHEN last_status IN ('completed','failed','stopped') OR (last_status='interrupted' AND NOT ?) THEN last_status ELSE ? END,
+		verified_at=?, query_issue='',
+		orphan_verified_at=CASE WHEN ? THEN ? ELSE orphan_verified_at END,
+		stop_state=CASE WHEN ? AND stop_attempt<>'' THEN 'confirmed' ELSE stop_state END,
+		stop_reason=CASE WHEN ? AND stop_attempt<>'' THEN '' ELSE stop_reason END,
+		stop_at=CASE WHEN ? AND stop_state IN ('requested','unconfirmed') THEN ? ELSE stop_at END
+		WHERE user_id=? AND origin_chat=? AND peer_id=? AND task_id=? AND turn_id=?`,
+		terminal, task.Status, now, manualOrphan, now, terminal, terminal, terminal, now, user, origin, server, task.ID, task.TurnID)
 	return err
 }
 

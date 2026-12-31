@@ -286,6 +286,8 @@ for (const key of [
  'This request requires device verification in the Codex app.',
  'Delegate to a remote agent',
  'Stop a remote agent task',
+ 'Allow this work item for this turn',
+ 'Only identical local assignments and rework with the same inputs, workspace, agent and permissions. No messaging, native permissions or background access.',
  'Answer',
 ]) textKeys.add(key);
 // Wiki API errors also arrive dynamically from the server.

@@ -156,6 +156,10 @@ func (a *App) awaitWorkerAttention(ctx context.Context, child, turn string) (*ag
 		return nil, errAttentionAccess
 	}
 	if scope.peer != localAgentServer {
+		// 协商支持桥不等于需要等待。没有未决问题时，原生成功不依赖父宿主在线。
+		if grant.attentionWait.id == "" && !grant.attentionWait.uncertain {
+			return nil, nil
+		}
 		return a.awaitRemoteWorkerAttention(ctx, grant)
 	}
 	return a.awaitLocalWorkerAttention(ctx, grant, attentionIdleWindow)
@@ -324,6 +328,10 @@ func (a *App) markAttentionResume(ctx context.Context, child, turn string, item 
 	if err != nil {
 		return err
 	}
-	_, err = a.markAttentionAnswerDelivered(ctx, grant, item, true)
+	// 续接内的精确 ack 已在父宿主一并写入交付收据。也可能已开始等待下一题。
+	if grant.messageTask.peer != localAgentServer && grant.attentionWait.id != item.ID {
+		return nil
+	}
+	_, err = a.markAttentionAnswersDelivered(ctx, grant, []agentAttention{item}, true)
 	return err
 }

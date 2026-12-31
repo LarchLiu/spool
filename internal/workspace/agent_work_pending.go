@@ -110,8 +110,12 @@ func workAcceptanceHandedBack(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 func (a *App) pendingWorkAcceptance(ctx context.Context, grant agentMCPGrant, reserve bool) (agentWorkPendingBatch, error) {
 	value, err := a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
 		batch := agentWorkPendingBatch{Items: []agentWorkPendingAcceptance{}}
+		// 完整集合的指纹尚未确定。只暂存 ID，成功后删除，出错则随事务回滚。
+		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE work_pending_candidates(candidate_id TEXT NOT NULL)`); err != nil {
+			return batch, err
+		}
 		// 仅处理本回合明确提交/实施的工作，不以旧历史唤醒无关新回合。
-		rows, err := tx.QueryContext(ctx, `SELECT s.body FROM agent_work_submissions s WHERE s.user_id=? AND s.origin_chat=?
+		rows, err := tx.QueryContext(ctx, `SELECT s.submission_id FROM agent_work_submissions s WHERE s.user_id=? AND s.origin_chat=?
 		 AND NOT EXISTS(SELECT 1 FROM agent_work_submissions newer WHERE newer.user_id=s.user_id AND newer.origin_chat=s.origin_chat AND newer.item_id=s.item_id AND newer.sequence>s.sequence)
 		 AND (json_extract(s.body,'$.submitted_turn')=? OR EXISTS(
 		 SELECT 1 FROM agent_work_parent_executions p JOIN agent_work_items i ON i.item_id=p.item_id AND i.revision=p.item_revision
@@ -119,38 +123,21 @@ func (a *App) pendingWorkAcceptance(ctx context.Context, grant agentMCPGrant, re
 		 SELECT 1 FROM agent_work_assignments a JOIN agent_work_items i ON i.item_id=a.item_id AND i.revision=a.item_revision
 		 JOIN agent_delegation_executions e ON e.user_id=a.user_id AND e.origin_chat=a.origin_chat AND e.peer_id=a.server AND e.task_id=a.task_id AND e.turn_id=a.turn_id
 		 WHERE a.user_id=s.user_id AND a.origin_chat=s.origin_chat AND e.origin_turn=? AND i.work_id=json_extract(s.body,'$.work_id')))
-		 ORDER BY s.item_id LIMIT 129`, grant.identity.User.ID, grant.chat, grant.turn, grant.turn, grant.turn)
+		 ORDER BY s.item_id`, grant.identity.User.ID, grant.chat, grant.turn, grant.turn, grant.turn)
 		if err != nil {
 			return batch, err
 		}
-		submissions := []agentWorkSubmission{}
+		defer rows.Close()
+		// 逐项写出与 json.Marshal(keys) 一致的数组，保留已有去重指纹；
+		// 不使用报告 ID/序号、评论或日志，也不在内存中累积全部说明和候选。
+		h := sha256.New()
+		h.Write([]byte{'['})
 		for rows.Next() {
-			if len(submissions) == 128 {
-				rows.Close()
-				return batch, errors.New("Pending acceptance exceeds its bounded work budget")
-			}
-			var body string
-			var submission agentWorkSubmission
-			if err := rows.Scan(&body); err != nil {
-				rows.Close()
+			var id string
+			if err := rows.Scan(&id); err != nil {
 				return batch, err
 			}
-			if err := json.Unmarshal([]byte(body), &submission); err != nil {
-				rows.Close()
-				return batch, err
-			}
-			submissions = append(submissions, submission)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return batch, err
-		}
-		// 去重只使用候选身份、最新要求及必要待办，不使用报告 ID/序号、评论或日志。
-		keys := []any{}
-		candidateIDs := []string{}
-		for _, submission := range submissions {
-			review, err := a.reviewWorkCandidate(ctx, tx, grant, submission.ID)
+			review, err := a.reviewWorkCandidate(ctx, tx, grant, id)
 			if err != nil {
 				return batch, err
 			}
@@ -161,7 +148,7 @@ func (a *App) pendingWorkAcceptance(ctx context.Context, grant agentMCPGrant, re
 			if state == "accepted" || state == "accepted_unverified" || state == "rework" {
 				continue
 			}
-			_, candidate, err := a.readWorkSubmission(ctx, tx, grant, submission.ID)
+			_, candidate, err := a.readWorkSubmission(ctx, tx, grant, id)
 			if err != nil {
 				return batch, err
 			}
@@ -181,27 +168,36 @@ func (a *App) pendingWorkAcceptance(ctx context.Context, grant agentMCPGrant, re
 				checks = append(checks, check.ID+":"+check.Status)
 				pendingChecks = append(pendingChecks, agentWorkPendingCheck{ID: check.ID, Status: check.Status})
 			}
+			if batch.Count > 0 {
+				h.Write([]byte{','})
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO temp.work_pending_candidates VALUES(?)`, candidate.ID); err != nil {
+				return batch, err
+			}
 			batch.Count++
-			candidateIDs = append(candidateIDs, candidate.ID)
 			if len(batch.Items) < 8 {
 				batch.Items = append(batch.Items, agentWorkPendingAcceptance{WorkID: spec.WorkID, SpecRevision: spec.Revision,
-					agentWorkAssignmentRef: item.agentWorkAssignmentRef, SubmissionID: submission.ID, CandidateID: candidate.ID,
+					agentWorkAssignmentRef: item.agentWorkAssignmentRef, SubmissionID: id, CandidateID: candidate.ID,
 					Verification: review.Verification, Checks: pendingChecks, Reasons: reasons})
 			}
 			keyReasons := slices.DeleteFunc(slices.Clone(reasons), func(reason string) bool {
 				return reason == "report_superseded" || reason == "submission_superseded"
 			})
-			keys = append(keys, []any{spec, item, candidate.Request.Kind, candidate.Request.Paths, candidate.Head, candidate.Tree, candidate.Digest, checks, keyReasons})
+			key, err := json.Marshal([]any{spec, item, candidate.Request.Kind, candidate.Request.Paths, candidate.Head, candidate.Tree, candidate.Digest, checks, keyReasons})
+			if err != nil {
+				return batch, err
+			}
+			h.Write(key)
 		}
-		if len(batch.Items) == 0 {
-			return batch, nil
-		}
-		encoded, err := json.Marshal(keys)
-		if err != nil {
+		if err := rows.Err(); err != nil {
 			return batch, err
 		}
-		digest := sha256.Sum256(encoded)
-		fingerprint := hex.EncodeToString(digest[:])
+		if batch.Count == 0 {
+			_, err = tx.ExecContext(ctx, `DROP TABLE temp.work_pending_candidates`)
+			return batch, err
+		}
+		h.Write([]byte{']'})
+		fingerprint := hex.EncodeToString(h.Sum(nil))
 		var count, previous int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*),COUNT(CASE WHEN fingerprint=? THEN 1 END) FROM agent_work_acceptance_handoffs WHERE user_id=? AND origin_chat=? AND origin_turn=?`, fingerprint, grant.identity.User.ID, grant.chat, grant.turn).Scan(&count, &previous); err != nil {
 			return batch, err
@@ -224,12 +220,12 @@ func (a *App) pendingWorkAcceptance(ctx context.Context, grant agentMCPGrant, re
 		if err != nil {
 			return batch, err
 		}
-		for _, id := range candidateIDs {
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO agent_work_acceptance_handoff_candidates VALUES(?,?,?,?,?)`, grant.identity.User.ID, grant.chat, grant.turn, fingerprint, id); err != nil {
-				return batch, err
-			}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO agent_work_acceptance_handoff_candidates
+		 SELECT ?,?,?,?,candidate_id FROM temp.work_pending_candidates`, grant.identity.User.ID, grant.chat, grant.turn, fingerprint); err != nil {
+			return batch, err
 		}
-		return batch, nil
+		_, err = tx.ExecContext(ctx, `DROP TABLE temp.work_pending_candidates`)
+		return batch, err
 	})
 	if err != nil {
 		return agentWorkPendingBatch{}, err

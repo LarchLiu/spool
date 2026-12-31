@@ -122,7 +122,13 @@ func (a *App) confirmCodeModeFederation(ctx context.Context, grant agentMCPGrant
 	if err != nil {
 		return err
 	}
-	if preferences.Allows(operation.Operation, operation.Server) {
+	if operation.Operation == "delegate" {
+		operation.delegationLimit, err = readDelegationLimit(a.store.db.QueryRow, grant)
+		if err != nil {
+			return err
+		}
+	}
+	if operation.delegationLimit == "" && preferences.Allows(operation.Operation, operation.Server) {
 		// 策略只替代此次明确委派的确认；真实授权和最新设置在外发前再次检查。
 		operation.autoApproved = true
 		return ctx.Err()

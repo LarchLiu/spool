@@ -102,18 +102,33 @@ func (m federationCodeModeFixture) rpc(ctx context.Context, token, method string
 
 func (m federationCodeModeFixture) execute(t *testing.T, operation string, args any, decide func(chatmodel.ApprovalRequest) bool) federationCodeModeResponse {
 	t.Helper()
+	return m.executeCapability(t, "federation."+operation, args, decide)
+}
+
+func (m federationCodeModeFixture) executeCapability(t *testing.T, id string, args any, decide func(chatmodel.ApprovalRequest) bool) federationCodeModeResponse {
+	t.Helper()
+	if decide == nil {
+		return m.executeDecision(t, id, args, nil)
+	}
+	return m.executeDecision(t, id, args, func(request chatmodel.ApprovalRequest) chatmodel.ApprovalResponse {
+		return chatmodel.ApprovalResponse{Allow: decide(request)}
+	})
+}
+
+func (m federationCodeModeFixture) executeDecision(t *testing.T, id string, args any, decide func(chatmodel.ApprovalRequest) chatmodel.ApprovalResponse) federationCodeModeResponse {
+	t.Helper()
 	arguments, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := fmt.Sprintf(`return await api.call(%q, %s);`, "federation."+operation, arguments)
+	code := fmt.Sprintf(`return await api.call(%q, %s);`, id, arguments)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	result := make(chan *httptest.ResponseRecorder, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		if m.direct {
-			result <- testCodeModeCapability(ctx, m.a, m.config, "federation."+operation, arguments)
+			result <- testCodeModeCapability(ctx, m.a, m.config, id, arguments)
 		} else {
 			result <- m.rpc(ctx, m.config.Token, "tools/call", map[string]any{"name": "execute", "arguments": map[string]string{"code": code}})
 		}
@@ -153,13 +168,14 @@ func (m federationCodeModeFixture) execute(t *testing.T, operation string, args 
 			if !ok {
 				t.Fatal("active parent chat disappeared")
 			}
-			status, err := m.a.resolveChatApproval(chat, m.identity.User.ID, approvalInput{ID: pending.ID, TurnID: m.turn, Allow: decide(*pending)})
+			answer := decide(*pending)
+			status, err := m.a.resolveChatApproval(chat, m.identity.User.ID, approvalInput{ID: pending.ID, TurnID: m.turn, Allow: answer.Allow, Decision: answer.Decision})
 			if status != http.StatusOK || err != nil {
 				t.Fatalf("could not resolve scoped approval: %d %v", status, err)
 			}
 			answered = true
 		case <-ctx.Done():
-			t.Fatalf("Code Mode operation %s timed out: %v", operation, ctx.Err())
+			t.Fatalf("Code Mode operation %s timed out: %v", id, ctx.Err())
 		}
 	}
 }

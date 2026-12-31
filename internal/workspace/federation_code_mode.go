@@ -69,7 +69,7 @@ func remoteAgentTools() []mcpTool {
 			properties["title"] = map[string]any{"type": "string", "maxLength": 80, "description": "Optional short task title for this parent's Agent Calls. At most 80 Unicode characters; omit when empty. Stored on this host only, not sent to the target server."}
 			properties["collaboration"] = str("Sibling messaging group within this parent turn. Omit for the default group; use distinct labels for independent proposals. Up to 64 ASCII letters, digits, underscores or hyphens. A nonempty label requires peer messaging; with no label, older servers may accept without joining.")
 			work := workAssignmentSchema()
-			work["description"] = "Optional exact work item revision from work.save_item. Requires a new child and no sibling messaging. The host separately confirms the complete shared snapshot within the 4 KiB budget. Remote read/report support is negotiated independently; older targets can receive only separately approved complete original excerpts as context_incomplete, with parent_summary reports. Missing critical scope is refused."
+			work["description"] = "Optional exact work item revision from work.save_item. Requires a new child and no sibling messaging. The host confirms the complete shared snapshot within the 4 KiB budget. For local rework use a fresh request_id and the identical item, message, context and executor settings. Only an explicit human turn authorization can waive repeated confirmation; changes require confirmation. Remote read/report support is negotiated independently; older targets can receive only separately approved complete original excerpts as context_incomplete, with parent_summary reports. Missing critical scope is refused."
 			properties["work"] = work
 		}
 		required := entry.required
@@ -188,7 +188,13 @@ func (a *App) callFederationCodeMode(ctx context.Context, grant agentMCPGrant, r
 func (a *App) callAgentCodeModeTarget(ctx context.Context, grant agentMCPGrant, request remoteAgentOperation) (json.RawMessage, error) {
 	call := func(input remoteAgentOperation) (json.RawMessage, error) {
 		return a.remoteAgentAuthorized(ctx, grant.identity, grant.chat, grant.turn, input, func(operation string) error {
-			return a.authorizeFederationCodeMode(grant, operation)
+			if err := a.authorizeFederationCodeMode(grant, operation); err != nil {
+				return err
+			}
+			if operation == "delegate" {
+				return checkDelegationLimit(a.store.db.QueryRow, grant, input.delegationLimit)
+			}
+			return nil
 		})
 	}
 	switch request.Operation {

@@ -137,7 +137,9 @@ final class NativeTurnActions extends LinearLayout {
             String key = kind.equals("stop") ? "Stopped by {name}" : kind.equals("approve") ? "Approved by {name}" : kind.equals("respond") ? "Answered by {name}" : kind.equals("cancel") ? "Cancelled by {name}" : "Denied by {name}";
             String source = action.optString("source"), agent = action.optString("agent");
             String label;
-            if (source.equals("policy")) label = ui.t(kind.equals("deny")
+            boolean workAuthorization = source.equals("work_turn");
+            if (workAuthorization) label = ui.t("Automatically confirmed by work authorization (authorized account: {name})", "name", name);
+            else if (source.equals("policy")) label = ui.t(kind.equals("deny")
                     ? "Denied by settings (authorized account: {name})"
                     : "Automatically confirmed by settings (authorized account: {name})", "name", name);
             else if (source.equals("agent")) label = ui.t(kind.equals("review_handoff")
@@ -147,12 +149,12 @@ final class NativeTurnActions extends LinearLayout {
                     : "Reviewed by parent agent {agent} (authorized account: {name})", "name", name, "agent", NativeAgentPresentation.name(agent));
             else label = ui.t(key, "name", name);
             String summary = action.optString("summary");
-            boolean automated = source.equals("policy") || source.equals("agent");
+            boolean automated = workAuthorization || source.equals("policy") || source.equals("agent");
             avatar.setImportantForAccessibility(automated ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             if (automated) {
                 // A recycled human avatar's asynchronous decode must not replace the decision-maker icon.
                 avatar.setTag(null); avatar.setContentDescription(null);
-                avatar.setImageDrawable(NativeIcons.drawable(ui.context, source.equals("policy") ? "settings" : NativeAgentPresentation.icon(agent), ui.muted, ui.dp(18)));
+                avatar.setImageDrawable(NativeIcons.drawable(ui.context, workAuthorization || source.equals("policy") ? "settings" : NativeAgentPresentation.icon(agent), ui.muted, ui.dp(18)));
             } else if (person != null && ui.avatars != null) ui.avatars.bind(avatar, ui, person, 18);
             else if (avatar.getTag() != null || avatar.getDrawable() != null) {
                 // Invalidate any asynchronous decode belonging to the previous operator.

@@ -21,6 +21,7 @@ type remoteAttentionRequest struct {
 	Target    *agentAttentionTarget   `json:"target,omitempty"`
 	Ack       *agentAttentionAckInput `json:"ack,omitempty"`
 	Delivered *agentAttention         `json:"delivered,omitempty"`
+	Batch     []agentAttention        `json:"batch,omitempty"`
 	Resumed   bool                    `json:"resumed,omitempty"`
 	Release   bool                    `json:"release,omitempty"`
 }
@@ -30,7 +31,54 @@ type remoteAttentionNext struct {
 	Waiting bool            `json:"waiting"`
 }
 
+// 父宿主每个执行至多允许一个正在等待的问题。未收到签名回执的 ask 也可能已落库，
+// 不能因之后另一个请求被拒绝或旧问题被 ack 而放弃查询。
+type remoteAttentionWait struct {
+	id               string
+	requestID        string // 已确认的 ask 即使重试丢回执也不可能另开问题。
+	uncertain        bool
+	uncertainRequest string // 多个不同请求的回执丢失时为空，只能以父宿主的当前事实消歧。
+}
+
+func (a *App) updateRemoteAttentionWait(grant agentMCPGrant, update func(*remoteAttentionWait)) {
+	a.agentMCP.mu.Lock()
+	defer a.agentMCP.mu.Unlock()
+	current := a.agentMCP.grants[tokenHash(grant.token)]
+	if current != nil && current.ctx == grant.ctx && current.turn == grant.turn && current.messageTask == grant.messageTask {
+		update(&current.attentionWait)
+	}
+}
+
+func (a *App) observeRemoteAttention(grant agentMCPGrant, ask *agentAttentionAsk, item agentAttention) {
+	if !item.Wait {
+		return
+	}
+	a.updateRemoteAttentionWait(grant, func(wait *remoteAttentionWait) {
+		switch item.State {
+		case attentionOpen, attentionReady:
+			if wait.id != item.ID {
+				wait.requestID = ""
+			}
+			if ask != nil {
+				wait.requestID = ask.RequestID
+			}
+			wait.id, wait.uncertain, wait.uncertainRequest = item.ID, false, ""
+		case attentionAcked, attentionReturn, attentionExpiry:
+			if wait.id == item.ID {
+				wait.id = ""
+			}
+			if ask != nil && wait.uncertainRequest == ask.RequestID {
+				wait.uncertain, wait.uncertainRequest = false, ""
+			}
+		}
+	})
+}
+
 func (in remoteAttentionRequest) valid() bool {
+	if in.Batch != nil {
+		return in.Operation == "delivered-batch" && len(in.Batch) >= 2 && len(in.Batch) <= attentionLimit &&
+			in.Target == nil && in.Ask == nil && in.Ack == nil && in.Delivered == nil && !in.Resumed && !in.Release
+	}
 	switch in.Operation {
 	case "ask":
 		return in.Ask != nil && in.Ask.valid() && in.Target == nil && in.Ack == nil && in.Delivered == nil && !in.Resumed && !in.Release
@@ -275,6 +323,14 @@ func (a *App) remoteAttentionStep(ctx context.Context, tx *sql.Tx, peer Federati
 		}
 		return result, changed, result.Waiting, parent, err
 	}
+	if in.Operation == "delivered-batch" {
+		items, changed, err := deliverAttentionAnswersTx(ctx, tx, m.user, m.parent, m.turn, m.Server, m.TaskID, request.TurnID, in.Batch, false)
+		// 收据只回传执行、状态和确切答复；八份转义后的问题原文可能超出签名响应上限。
+		for i := range items {
+			items[i].Question, items[i].Options, items[i].Decisions = "", nil, nil
+		}
+		return items, changed, false, parent, err
+	}
 	var target agentAttentionTarget
 	switch {
 	case in.Target != nil:
@@ -316,6 +372,11 @@ func (a *App) childRemoteAttention(ctx context.Context, grant agentMCPGrant, in 
 	}
 	if in.Target != nil && (in.Target.TaskID != grant.messageTask.task || in.Target.TurnID != grant.turn) || in.Ack != nil && (in.Ack.TaskID != grant.messageTask.task || in.Ack.TurnID != grant.turn) || in.Delivered != nil && (in.Delivered.TaskID != grant.messageTask.task || in.Delivered.TurnID != grant.turn) {
 		return nil, errAttentionAccess
+	}
+	for _, item := range in.Batch {
+		if item.TaskID != grant.messageTask.task || item.TurnID != grant.turn || item.ParentTurn != grant.messageTask.attentionTurn {
+			return nil, errAttentionAccess
+		}
 	}
 	if in.Resumed {
 		current, err := a.agentMCP.currentGrant(grant)
@@ -362,7 +423,22 @@ func (a *App) childRemoteAttention(ctx context.Context, grant agentMCPGrant, in 
 	// Worker 可早于主宿主保存已确认回执启动，只对明确的未就绪拒绝作有界重试。
 	readyUntil := time.Now().Add(5 * time.Second)
 	for {
-		answer, err := a.federationSendAuthorized(ctx, peer, federationMessage{Action: federationAgentAction, Value: scope.sourceRef, Agent: &request}, authorize)
+		var uncertain bool
+		answer, err := a.federationSendTracked(ctx, peer, federationMessage{Action: federationAgentAction, Value: scope.sourceRef, Agent: &request}, authorize, &uncertain)
+		// 发出后到完整校验答复前都可能已创建问题；发送前失败或明确拒绝则不新增等待。
+		if in.Ask != nil && in.Ask.Wait && (uncertain || err == nil && answer.Agent != nil && answer.Agent.Error == "") {
+			a.updateRemoteAttentionWait(grant, func(wait *remoteAttentionWait) {
+				if wait.requestID == in.Ask.RequestID {
+					return
+				}
+				if !wait.uncertain {
+					wait.uncertainRequest = in.Ask.RequestID
+				} else if wait.uncertainRequest != in.Ask.RequestID {
+					wait.uncertainRequest = ""
+				}
+				wait.uncertain = true
+			})
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -409,15 +485,48 @@ func (a *App) awaitRemoteWorkerAttentionWithin(ctx context.Context, grant agentM
 			if err := a.validateRemoteAttention(grant, *result.Item); err != nil {
 				return nil, err
 			}
+			if !result.Item.Wait || result.Item.State != attentionReady || result.Item.Answer == nil {
+				return nil, errAttentionConflict
+			}
+			a.observeRemoteAttention(grant, nil, *result.Item)
 			return result.Item, nil
 		}
 		if !result.Waiting || expired {
+			a.updateRemoteAttentionWait(grant, func(wait *remoteAttentionWait) { *wait = remoteAttentionWait{} })
 			return nil, nil
 		}
 		if wait == 0 && !waitDelegationPoll(ctx, time.Until(deadline)) {
 			return nil, ctx.Err()
 		}
 	}
+}
+
+func (a *App) remoteAttentionDeliveries(ctx context.Context, grant agentMCPGrant, batch []agentAttention, resumed bool) ([]agentAttention, error) {
+	if len(batch) == 1 {
+		item, err := a.remoteAttentionValue(ctx, grant, remoteAttentionRequest{Operation: "delivered", Delivered: &batch[0], Resumed: resumed}, 0)
+		if err != nil {
+			return nil, err
+		}
+		return []agentAttention{item}, nil
+	}
+	// 老宿主不认识批操作时必须整体失败，绝不能拆成多次 delivered。
+	body, err := a.childRemoteAttention(ctx, grant, remoteAttentionRequest{Operation: "delivered-batch", Batch: batch}, 0)
+	if err != nil {
+		return nil, err
+	}
+	var items []agentAttention
+	if json.Unmarshal(body, &items) != nil || len(items) != len(batch) {
+		return nil, errAttentionConflict
+	}
+	for i := range items {
+		if !sameAttentionAnswer(items[i], batch[i]) {
+			return nil, errAttentionConflict
+		}
+	}
+	for _, item := range items {
+		a.observeRemoteAttention(grant, nil, item)
+	}
+	return items, nil
 }
 
 func (a *App) remoteAttentionValue(ctx context.Context, grant agentMCPGrant, in remoteAttentionRequest, wait int) (agentAttention, error) {
@@ -429,7 +538,16 @@ func (a *App) remoteAttentionValue(ctx context.Context, grant agentMCPGrant, in 
 	if err == nil {
 		err = a.validateRemoteAttention(grant, item)
 	}
-	return item, err
+	if err != nil {
+		return agentAttention{}, err
+	}
+	if in.Ask != nil && in.Ask.Wait != item.Wait || in.Target != nil && in.Target.ID != item.ID ||
+		in.Ack != nil && (in.Ack.ID != item.ID || item.Answer == nil || in.Ack.AnswerRevision != item.Answer.Revision) ||
+		in.Operation == "delivered" && !sameAttentionAnswer(*in.Delivered, item) {
+		return agentAttention{}, errAttentionConflict
+	}
+	a.observeRemoteAttention(grant, in.Ask, item)
+	return item, nil
 }
 
 func (a *App) validateRemoteAttention(grant agentMCPGrant, item agentAttention) error {

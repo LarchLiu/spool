@@ -17,7 +17,7 @@ import {
   Server as ServerIcon,
   X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, newRequestID } from "./api";
 import { ApprovalCard } from "./approval-card";
 import { AgentIcon } from "./agent-icon";
 import {
@@ -118,6 +118,7 @@ export type RemoteCall = RemoteCallGroupMetadata & {
   server: string;
   server_name?: string;
   history_only?: boolean;
+  continuation_blocked?: boolean;
   execution_issue?: "unreachable" | "cleanup_unconfirmed";
   context_incomplete?: boolean;
   latest_work_report?: WorkReport;
@@ -148,6 +149,9 @@ export function consumeRemoteMention(draft: string) {
 }
 const running = (task: RemoteTask) =>
   ["running", "awaiting_approval"].includes(task.status);
+const canResume = (call: RemoteCall, blocked: boolean) =>
+  !blocked && call.server !== localDestination && !!call.task.conversation_id &&
+  !call.history_only && !call.execution_issue && !running(call.task);
 // 账本快照与当前回执可以属于同一任务，但不是同一次执行。
 const callKey = (call: RemoteCall) =>
   `${call.server}\n${call.task.task_id}\n${call.task.turn_id ?? ""}`;
@@ -721,9 +725,18 @@ export function useRemoteAgents({
     } else select();
     return true;
   };
+  // 从旧轮次续接也会进入同一服务器的同一子会话。
+  const continuationBlocked = (server: string, conversation?: string) => {
+    if (!conversation) return false;
+    for (const { call } of liveCalls.current.values()) {
+      if (call.continuation_blocked && call.server === server && call.task.conversation_id === conversation) return true;
+    }
+    return false;
+  };
   const send = async (message: string, origin = originChat) => {
     if (!target) throw new Error("No remote target selected");
     if (!enabled || disabled || !target.project.can_create) throw new Error("Read-only");
+    if (continuationBlocked(target.server.id, target.conversation)) throw new Error("This work conversation cannot be continued.");
     if (dynamicBackend && !dynamicDelegationReady)
       throw new Error(`${dynamicBackend} configuration is not ready`);
     const fields = {
@@ -740,7 +753,7 @@ export function useRemoteAgents({
     if (retry.current?.key !== key)
       retry.current = {
         key,
-        id: crypto.randomUUID(),
+        id: newRequestID(),
         server: target.server.id,
         observed: false,
       };
@@ -794,14 +807,15 @@ export function useRemoteAgents({
     if (actionable(entry)) return chat;
   };
   const resume = async (call: RemoteCall) => {
-    if (call.server === localDestination) return false;
     const entry = liveCalls.current.get(callKey(call));
-    if (!entry || !actionable(entry)) return false;
+    if (!entry || !sameTurn(entry.call.task, call.task)) return false;
+    const resumable = () => hasCall(entry) && canResume(entry.call, continuationBlocked(call.server, call.task.conversation_id));
+    if (!resumable()) return false;
     const projects = await operation<Project[]>("projects", {
       server: call.server,
     });
     const project = projects.find((item) => item.id === call.task.project_id);
-    if (!project || !actionable(entry)) return false;
+    if (!project || !resumable()) return false;
     if (!project.can_create) throw new Error("Read-only");
     setConfigSelection(undefined);
     setResumeConfig(isDynamicDelegationBackend(call.task.agent) && call.task.config_options && Object.keys(call.task.config_options).length
@@ -869,7 +883,7 @@ export function useRemoteAgents({
     busy,
     ready:
       enabled && !!chosen?.enabled && !!chosen?.installed && !!target?.project.can_create &&
-      dynamicDelegationReady,
+      !continuationBlocked(target.server.id, target.conversation) && dynamicDelegationReady,
     open,
     menuServer,
     rows,
@@ -1535,6 +1549,7 @@ function RemoteCallsDialog({
     }
   }, [selectedGroup, selected, group, call, showHistory]);
   const local = call?.server === localDestination;
+  const blocked = !local && !!group?.calls.some(round => round.continuation_blocked);
   const historyLabel = t(local ? "Conversation history" : "Remote history");
   const truncatedLabel = t(
     local
@@ -1777,12 +1792,10 @@ function RemoteCallsDialog({
               {call.message && (
                 <p className="remote-call-input">{call.message}</p>
               )}
-              {call.history_only && (
-                <p>
-                  {t(
-                    "Historical remote call. Open the original server to refresh or continue.",
-                  )}
-                </p>
+              {blocked ? (
+                <p>{t("This work conversation cannot be continued.")}</p>
+              ) : call.history_only && (
+                <p>{t("Historical remote call. Open the original server to refresh or continue.")}</p>
               )}
               {result && <MarkdownMessage t={t}>{result}</MarkdownMessage>}
               {call.task.truncated && <p>{truncatedLabel}</p>}
@@ -1838,7 +1851,7 @@ function RemoteCallsDialog({
                     >
                       {t("Stop response")}
                     </button>
-                  ) : !local && !call.execution_issue ? (
+                  ) : canResume(call, blocked) ? (
                     <button
                       type="button"
                       disabled={busy || remote.busy}

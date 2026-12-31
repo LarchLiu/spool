@@ -638,6 +638,11 @@ func Run(t *testing.T) {
 			}
 		}
 		text := "Hello world"
+		if codex && params["outputSchema"] != nil {
+			if response, err := os.ReadFile("fixture-structured-response.json"); err == nil {
+				text = string(response)
+			}
+		}
 		if !codex && strings.Contains(prompt, "refusal-dialog") {
 			send(map[string]any{"type": "stream_event", "event": map[string]any{"type": "message_start", "message": map[string]any{"id": "refused-message"}}})
 			send(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "Retracted refusal."}}})
@@ -867,11 +872,15 @@ func Run(t *testing.T) {
 			log(map[string]any{"method": "elicitation-reply", "value": reply})
 		}
 		if codex {
-			status := "completed"
+			terminal := map[string]any{"id": turnID, "status": "completed"}
 			if strings.Contains(prompt, "failed-turn") {
-				status = "failed"
+				terminal["status"] = "failed"
+				terminal["error"] = map[string]any{"message": "fixture failure"}
 			}
-			notify("turn/completed", map[string]any{"turn": map[string]any{"id": turnID, "status": status, "error": map[string]any{"message": "fixture failure"}}})
+			if strings.Contains(prompt, "conflicting-terminal") {
+				terminal["items"] = []any{map[string]any{"id": "reply", "type": "agentMessage", "text": "different final message"}}
+			}
+			notify("turn/completed", map[string]any{"turn": terminal})
 		} else {
 			subtype := "success"
 			if strings.Contains(prompt, "failed-turn") {

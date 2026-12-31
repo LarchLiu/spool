@@ -150,12 +150,17 @@ func TestAgentDelegationAdmissionRetryReplacesUnstartedOwner(t *testing.T) {
 	failed := running
 	failed.TurnID, failed.Status = "", "failed"
 	state.observe(owner.grant, ref.Server, failed, true)
+	delivery := &agentDelegationDelivery{}
+	op := remoteAgentOperation{Server: ref.Server, federationAgentPayload: federationAgentPayload{Operation: "delegate"}}
+	oldReceipt := mustJSON(t, remoteAgentTaskContext(failed, 1024, 512))
+	delivery.observe(state, op, oldReceipt)
 	state.collectDelegationResults([]agentTaskPeerRef{ref}, map[agentTaskPeerRef]remoteAgentTask{ref: failed})
 	if len(state.snapshot()) != 0 {
 		t.Fatal("failed admission was not delivered")
 	}
 	state.queryHealth(ref, errors.New("unstarted admission"))
 	state.observe(owner.grant, ref.Server, running, true)
+	delivery.delivered(oldReceipt)
 	if len(state.snapshot()) != 1 || state.owned[ref].terminal || state.owned[ref].turn != running.TurnID || state.owned[ref].status != "running" || state.health[ref].failures != 0 {
 		t.Fatalf("real retry escaped waiting or cleanup: owner=%+v health=%+v", state.owned[ref], state.health[ref])
 	}

@@ -278,7 +278,7 @@ func validateACPRequest(request AgentRequest) error {
 	if err := chatmodel.ValidateAgentConfigOptions(chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.ReasoningEffort, ConfigOptions: effectiveAgentConfigOptions(request)}); err != nil {
 		return err
 	}
-	if request.StageReadOnly || request.NotesOnly || request.SummaryOnly || request.DialogueReview || request.EphemeralNotes || request.MeetingReceiver != "" {
+	if request.StageReadOnly || request.NotesOnly || request.SummaryOnly || request.DialogueReview || request.EphemeralNotes || request.WorkReview || request.MeetingReceiver != "" {
 		return errors.New("unsupported_bot_policy: ACP has no verified isolated workflow; no message was sent")
 	}
 	if request.SystemPrompt != "" || len(request.WritableDirectories) != 0 || request.ForkThroughTurn != "" || request.NativeSessionPath != "" {

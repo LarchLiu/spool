@@ -37,7 +37,8 @@ func applyAttentionResponse(item *agentAttention, in agentAttentionRespond, pare
 }
 
 func sameAttentionAnswer(a, b agentAttention) bool {
-	return a.ID == b.ID && a.Server == b.Server && a.TaskID == b.TaskID && a.TurnID == b.TurnID && a.Answer != nil && b.Answer != nil &&
+	return a.ID == b.ID && a.Server == b.Server && a.TaskID == b.TaskID && a.TurnID == b.TurnID && a.ParentTurn == b.ParentTurn && a.Wait == b.Wait &&
+		a.Answer != nil && b.Answer != nil &&
 		a.Answer.Revision == b.Answer.Revision && a.Answer.Text == b.Answer.Text && a.Answer.Option == b.Answer.Option && a.Answer.By == b.Answer.By
 }
 

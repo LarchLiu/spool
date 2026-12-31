@@ -18,6 +18,14 @@ export function getCSRF() {
   return csrf;
 }
 
+export function newRequestID(): string {
+  // 局域网 HTTP 可能没有 randomUUID；非安全上下文仍可使用 getRandomValues。
+  return crypto.randomUUID?.() ?? Array.from(
+    crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 export function dshCompactEventsURL(url: URL) {
   url.searchParams.set("dsh_compact", "1");
   url.searchParams.set("dsh_goal", "1");

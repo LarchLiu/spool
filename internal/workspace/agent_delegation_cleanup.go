@@ -83,7 +83,8 @@ func (a *App) stopOwnedAgentDelegation(ctx context.Context, ref agentTaskPeerRef
 		stopErr = errors.Join(stopErr, a.store.recordDelegationStop(ref, owner, attempt, state, reason))
 	}()
 	call := func(operation string) (remoteAgentTask, error) {
-		op := remoteAgentOperation{Server: ref.Server, federationAgentPayload: federationAgentPayload{Operation: operation, TaskID: ref.TaskID}}
+		// 清理期限只用于核实精确执行和取消，不等待远端工作报告分页。
+		op := remoteAgentOperation{Server: ref.Server, singleTaskRead: true, federationAgentPayload: federationAgentPayload{Operation: operation, TaskID: ref.TaskID}}
 		body, err := a.remoteAgentAuthorized(ctx, owner.grant.identity, owner.grant.chat, owner.grant.turn, op, nil)
 		var task remoteAgentTask
 		if err == nil {

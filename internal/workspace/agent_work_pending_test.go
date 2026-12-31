@@ -57,6 +57,38 @@ func TestWorkPendingAcceptanceIgnoresDuplicateClaimsAndSameIdentity(t *testing.T
 	}
 }
 
+func TestWorkPendingAcceptanceStreamsAllItemsWithBoundedReminder(t *testing.T) {
+	t.Parallel()
+	f := newWorkHumanFixture(t, false)
+	m := f.m
+	for range 128 {
+		var item agentWorkItem
+		if err := json.Unmarshal(remoteWorkCall(t, m.a, m.config, "save_item", map[string]any{
+			"work_id": f.candidate.WorkID, "spec_revision": f.candidate.SpecRevision, "deliverable": "Review artifact", "required": true, "agent": "codex",
+		}).data(t), &item); err != nil {
+			t.Fatal(err)
+		}
+		remoteWorkCall(t, m.a, m.config, "bind_parent", item.agentWorkAssignmentRef).data(t)
+		input := f.candidate.Request
+		input.Execution.ItemID, input.RequestID = item.ItemID, chatmodel.NewID()
+		candidate := captureCandidateForTest(t, m, input)
+		submitCandidateForTest(t, m, candidate, readyCandidateReport(t, m, candidate), chatmodel.NewID())
+	}
+	first := pendingAcceptanceForTest(t, f)
+	if !first.Remind || first.Count != 129 || len(first.Items) != 8 {
+		t.Fatalf("pending count or reminder bound lost: %+v", first)
+	}
+	if again := pendingAcceptanceForTest(t, f); again.Remind || again.Count != first.Count {
+		t.Fatalf("same set refreshed the reminder: %+v", again)
+	}
+	var count int
+	if err := m.a.store.db.QueryRow(`SELECT COUNT(*) FROM agent_work_acceptance_handoff_candidates c
+		JOIN agent_work_acceptance_handoffs h USING(user_id,origin_chat,origin_turn,fingerprint)
+		WHERE h.origin_chat=? AND h.state='handed_back'`, m.origin).Scan(&count); err != nil || count != first.Count {
+		t.Fatalf("handoff omitted candidates outside the reminder: %d (%v)", count, err)
+	}
+}
+
 func TestWorkPendingAcceptanceKeepsRequirementChangesAndRejection(t *testing.T) {
 	t.Parallel()
 	f := newWorkHumanFixture(t, false)

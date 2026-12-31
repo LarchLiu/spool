@@ -36,6 +36,7 @@ final class NativeWorkAcceptance {
     void show() {
         dialog = new NativeDialog(ui, ui.t("Work acceptance"), ui.t("Close"));
         dialog.setOnDismissListener(ignored -> active = false);
+        text(dialog.body, ui.t("Loading…"));
         dialog.show(); list(0);
     }
     void close() { active = false; if (dialog != null) dialog.dismiss(); }
@@ -48,11 +49,15 @@ final class NativeWorkAcceptance {
         buttons.add(view); dialog.body.addView(view); return view;
     }
     private void reset() {
-        eligibility = () -> {}; more = null; buttons.clear(); dialog.body.removeAllViews(); error = NativeDomainPresentation.find(ui).label("", "text.ui"); dialog.body.addView(error);
+        eligibility = () -> {}; more = null; buttons.clear(); dialog.body.removeAllViews();
+        error = NativeDomainPresentation.find(ui).error("");
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        error.setVisibility(View.GONE); dialog.body.addView(error);
     }
     private void request(JSONObject input, java.util.function.Consumer<JSONObject> done) {
         if (!active || busy) return;
         NativeRemoteAgents.put(input, "origin_chat", origin); busy = true;
+        if (error != null) error.setVisibility(View.GONE);
         for (Button view : buttons) view.setEnabled(false);
         host.work(input, value -> {
             if (!active) return;
@@ -62,14 +67,23 @@ final class NativeWorkAcceptance {
         }, failure -> {
             if (!active) return;
             busy = false; for (Button view : buttons) view.setEnabled(true); eligibility.run();
-            if (error != null) error.setText(failure.getMessage());
+            // 首次加载失败时，对话框中还只有加载提示。
+            if (error == null) {
+                reset();
+                button("Retry", () -> list(0));
+            }
+            String message = failure.getMessage();
+            error.setText(message == null || message.isEmpty() ? ui.t("Request failed") : message);
+            error.setVisibility(View.VISIBLE);
         });
     }
     private void list(long after) {
         JSONObject input = json("operation", "list"); if (after > 0) NativeRemoteAgents.put(input, "after", after);
         request(input, page -> {
-            if (after == 0) reset();
-            else if (more != null) { dialog.body.removeView(more); buttons.remove(more); more = null; }
+            if (after == 0) {
+                reset();
+                if (page.optBoolean("work_delegations")) button("Work authorizations", () -> authorizations(json("operation", "delegations")));
+            } else if (more != null) { dialog.body.removeView(more); buttons.remove(more); more = null; }
             JSONArray values = page.optJSONArray("items"); if (values == null) values = new JSONArray();
             if (values.length() == 0 && after == 0) text(dialog.body, ui.t("No submitted candidates"));
             for (int i=0;i<values.length();i++) {
@@ -79,6 +93,43 @@ final class NativeWorkAcceptance {
                 buttons.add(view); dialog.body.addView(view);
             }
             long next = page.optLong("next"); if (next > 0) more = button("Load more", () -> list(next));
+        });
+    }
+    private void authorizations(JSONObject input) {
+        request(input, page -> {
+            reset();
+            button("Back", () -> list(0));
+            text(dialog.body, ui.t("Work authorizations"));
+            button("Refresh", () -> authorizations(json("operation", "delegations")));
+            text(dialog.body, ui.t("Account setting for ordinary delegation") + ": " + ui.t(page.optBoolean("auto_delegate") ? "On" : "Off"));
+            String turn = page.optString("origin_turn"), mode = page.optString("mode");
+            if (!turn.isEmpty()) {
+                text(dialog.body, ui.t("Parent turn") + ": " + turn);
+                text(dialog.body, ui.t("These limits apply to all new local and remote delegations until the turn ends. They cannot be relaxed during this turn. Running tasks are not stopped."));
+                if (!mode.isEmpty()) text(dialog.body, ui.t(mode.equals("paused") ? "New delegations paused" : "Each delegation requires confirmation"));
+                if (mode.isEmpty()) button("Confirm each delegation", () -> authorizations(json("operation", "limit_delegation", "origin_turn", turn, "decision", "confirm_each")));
+                if (!mode.equals("paused")) button("Pause new delegations", () -> authorizations(json("operation", "limit_delegation", "origin_turn", turn, "decision", "paused")));
+            }
+            JSONArray entries = page.optJSONArray("items");
+            if (entries == null || entries.length() == 0) text(dialog.body, ui.t("No temporary work authorizations"));
+            for (int i = 0; entries != null && i < entries.length(); i++) {
+                JSONObject entry = entries.optJSONObject(i); if (entry == null) continue;
+                boolean revoked = entry.optLong("revoked_at") != 0;
+                text(dialog.body, entry.optString("deliverable"));
+                text(dialog.body, ui.t(revoked ? "Authorization revoked" : entry.optBoolean("active") ? "Active" : "Expired") + " · " + ui.t("Assignments authorized: {count}", "count", entry.optInt("uses")));
+                text(dialog.body, ui.t("Local") + " · " + entry.optString("project_name") + " (" + entry.optString("project_id") + ") · " + entry.optString("workspace_id", ui.t("Project directory")));
+                String effort = entry.optString("reasoning_effort");
+                text(dialog.body, entry.optString("agent") + " · " + entry.optString("model", ui.t("Default")) + (effort.isEmpty() ? "" : " · " + effort) + " · " + entry.optString("permission_mode"));
+                text(dialog.body, ui.t("Parent turn") + ": " + entry.optString("origin_turn"));
+                text(dialog.body, entry.optString("work_id") + " · " + entry.optInt("spec_revision") + " / " + entry.optString("item_id") + " · " + entry.optInt("item_revision"));
+                StringBuilder refs = new StringBuilder(entry.optString("input_digest"));
+                JSONArray reports = entry.optJSONArray("dependency_report_ids");
+                for (int j = 0; reports != null && j < reports.length(); j++) refs.append(" · ").append(reports.optString(j));
+                text(dialog.body, ui.t("Approved inputs") + ": " + refs);
+                if (!revoked && !turn.isEmpty() && turn.equals(entry.optString("origin_turn"))) button("Revoke work authorization", () -> authorizations(json("operation", "revoke_delegation", "approval_id", entry.optString("approval_id"))));
+            }
+            long next = page.optLong("next");
+            if (next > 0) button("Load more", () -> authorizations(json("operation", "delegations", "after", next)));
         });
     }
     private static int bytes(String value) { return value.getBytes(StandardCharsets.UTF_8).length; }
@@ -124,13 +175,90 @@ final class NativeWorkAcceptance {
         NativeRemoteAgents.put(input,"request_id",requestID);
         request(input, result -> { retryKey=requestID=""; review(id); });
     }
+    private static String evidenceLabel(String source) {
+        if (source.equals("independent_review")) return "Independent review";
+        return source.equals("host_verified") ? "Host verified" : source.equals("human_confirmed") ? "Human confirmed" : source.equals("verified") ? "Verified evidence" : "Unverified";
+    }
+    private void testContract(JSONObject test) {
+        text(dialog.body, ui.t("Isolated JavaScript tests") + " · " + test.optString("path"));
+        JSONArray files = test.optJSONArray("files");
+        for (int i = 0; files != null && i < files.length(); i++) text(dialog.body, files.optString(i));
+        text(dialog.body, ui.t("Input → expected output"));
+        JSONArray cases = test.optJSONArray("cases");
+        for (int i = 0; cases != null && i < cases.length(); i++) {
+            JSONObject example = cases.optJSONObject(i); if (example == null) continue;
+            text(dialog.body, ui.t("Case {number}", "number", i + 1) + ": " + JSONObject.quote(example.optString("input")) + " → " + JSONObject.quote(example.optString("expected")));
+        }
+    }
+    private void testReceipt(JSONObject item, JSONObject test) {
+        text(dialog.body, ui.t("Isolated JavaScript tests") + " · " + item.optString("state") + " · " + item.optString("host_check_id"));
+        text(dialog.body, ui.t("Run approved by {name}", "name", item.optString("checked_by")) + " · " + test.optString("approval_id"));
+        text(dialog.body, item.optString("environment") + " · " + test.optString("engine_digest"));
+        JSONArray files = test.optJSONArray("artifacts");
+        for (int i = 0; files != null && i < files.length(); i++) {
+            JSONObject file = files.optJSONObject(i); if (file == null) continue;
+            text(dialog.body, file.optString("path") + " · " + ui.t("Host artifact identity") + " · " + file.optString("content_digest"));
+        }
+        JSONArray cases = test.optJSONArray("cases");
+        for (int i = 0; cases != null && i < cases.length(); i++) {
+            JSONObject result = cases.optJSONObject(i); if (result == null) continue;
+            String digest = result.optString("output_digest");
+            text(dialog.body, ui.t("Case {number}", "number", result.optInt("index")) + " · " + result.optString("exit_status") + " · " + result.optString("status") + (digest.isEmpty() ? "" : " · " + digest));
+        }
+        if (!item.optString("result_ref").isEmpty()) text(dialog.body, ui.t("Digest") + ": " + item.optString("result_ref"));
+    }
+    private void reworkReceipt(JSONObject item) {
+        text(dialog.body, ui.t(item.optBoolean("resolved") ? "Rework accepted" : "Rework remains unresolved") + " · " + item.optString("rework_id"));
+        if (item.optBoolean("resolved") && item.optString("state").equals("accepted_unverified")) text(dialog.body, ui.t("Candidate accepted with unverified risk"));
+        JSONObject cause = item.optJSONObject("cause"), target = item.optJSONObject("target");
+        if (cause != null) {
+            text(dialog.body, ui.t("Rejected candidate") + ": " + cause.optString("candidate_id") + " · " + cause.optString("acceptance_id"));
+            text(dialog.body, cause.optString("reason"));
+            text(dialog.body, cause.optString("source") + " · " + cause.optString("decided_by"));
+            if (!cause.optString("head").isEmpty()) text(dialog.body, "HEAD: " + cause.optString("head"));
+            if (!cause.optString("tree").isEmpty()) text(dialog.body, ui.t("Git tree") + ": " + cause.optString("tree"));
+            if (!cause.optString("digest").isEmpty()) text(dialog.body, ui.t("Digest") + ": " + cause.optString("digest"));
+            JSONArray checks = cause.optJSONArray("required_checks");
+            for (int i = 0; checks != null && i < checks.length(); i++) {
+                JSONObject check = checks.optJSONObject(i); if (check == null) continue;
+                text(dialog.body, check.optString("check_id") + " · " + check.optString("status") + " · " + check.optString("source") + " · " + check.optString("evidence_id"));
+            }
+        }
+        if (target != null) text(dialog.body, ui.t("Replacement execution") + ": " + target.optString("task_id") + " · " + target.optString("turn_id"));
+        text(dialog.body, ui.t("Explicit replacement recorded") + ": " + ui.t(item.optBoolean("replacement_recorded") ? "On" : "Off"));
+    }
     private void history(String id, String kind, JSONObject page) {
         if (page == null) return;
         JSONArray items = page.optJSONArray("items");
         if (items != null) for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i); if (item == null) continue;
             JSONObject request = item.optJSONObject("request");
-            if (kind.equals("confirmations")) {
+            if (kind.equals("host_checks")) {
+                JSONObject test = item.optJSONObject("test");
+                text(dialog.body, (request == null ? "" : request.optString("check_id")) + " · " + item.optString("status") + " · " + ui.t(evidenceLabel(item.optString("source"))) + (test == null ? " · " + item.optString("checked_by") : ""));
+                if (test != null) testReceipt(item, test);
+                else text(dialog.body, (item.optString("verifier").equals("git_tree_integrity") ? ui.t("Git tree integrity (not tests)") : item.optString("verifier")) + " · " + item.optString("result_ref"));
+                if (!item.optString("reason").isEmpty()) text(dialog.body, item.optString("reason"));
+            } else if (kind.equals("independent_reviews")) {
+                text(dialog.body, (request == null ? "" : request.optString("check_id")) + " · " + item.optString("state") + " · " + item.optString("status") + " · " + ui.t(evidenceLabel(item.optString("source"))) + " · " + item.optString("review_id"));
+                List<String> execution = new ArrayList<>();
+                for (String field : new String[]{"reviewer", "model", "receiver", "native_session", "native_turn"}) {
+                    if (!item.optString(field).isEmpty()) execution.add(item.optString(field));
+                }
+                text(dialog.body, String.join(" · ", execution));
+                if (!item.optString("basis").isEmpty()) text(dialog.body, item.optString("basis"));
+                if (!item.optString("reason").isEmpty()) text(dialog.body, item.optString("reason"));
+                text(dialog.body, ui.t("Review input digest") + ": " + item.optString("input_digest"));
+                if (!item.optString("result_digest").isEmpty()) text(dialog.body, ui.t("Review result digest") + ": " + item.optString("result_digest"));
+                JSONArray artifacts = item.optJSONArray("artifacts");
+                if (artifacts != null) for (int j = 0; j < artifacts.length(); j++) {
+                    JSONObject file = artifacts.optJSONObject(j); if (file == null) continue;
+                    String source = file.optString("source");
+                    text(dialog.body, file.optString("path") + " · " + (source.equals("host_artifact_identity") ? ui.t("Host artifact identity") : source) + " · " + file.optString("content_digest"));
+                }
+            } else if (kind.equals("reworks")) {
+                reworkReceipt(item);
+            } else if (kind.equals("confirmations")) {
                 text(dialog.body, item.optString("source") + " · " + item.optString("confirmed_by"));
                 JSONArray checks = request == null ? null : request.optJSONArray("checks");
                 if (checks != null) for (int j = 0; j < checks.length(); j++) { JSONObject check = checks.optJSONObject(j); if (check != null) text(dialog.body, check.optString("check_id") + " · " + check.optString("status") + ": " + check.optString("basis")); }
@@ -139,10 +267,27 @@ final class NativeWorkAcceptance {
         long next = page.optLong("next");
         if (next > 0) {
             final Button[] more = new Button[1];
-            more[0] = button(ui.t("Load more") + " · " + ui.t(kind.equals("confirmations") ? "Verification basis" : "Decision basis"), () -> request(json("operation", kind, "submission_id", id, "after", next), result -> {
+            more[0] = button(ui.t("Load more") + " · " + ui.t(kind.equals("reworks") ? "Rework handoffs" : kind.equals("host_checks") ? "Host check evidence" : kind.equals("independent_reviews") ? "Independent review evidence" : kind.equals("confirmations") ? "Verification basis" : "Decision basis"), () -> request(json("operation", kind, "submission_id", id, "after", next), result -> {
                 dialog.body.removeView(more[0]); buttons.remove(more[0]); history(id, kind, result);
             }));
         }
+    }
+    private void candidateIdentity(JSONObject candidate) {
+        JSONObject request = candidate.optJSONObject("request");
+        String kind = request == null ? "" : request.optString("kind");
+        String label = switch (kind) {
+            case "git_commit" -> ui.t("Git commit");
+            case "git_worktree" -> ui.t("Git worktree");
+            case "files" -> ui.t("Files");
+            default -> "";
+        };
+        text(dialog.body, ui.t("Candidate") + ": " + candidate.optString("candidate_id") + (label.isEmpty() ? "" : " · " + label));
+        if (!candidate.optString("head").isEmpty()) text(dialog.body, "HEAD: " + candidate.optString("head"));
+        if (!candidate.optString("tree").isEmpty()) text(dialog.body, ui.t("Git tree") + ": " + candidate.optString("tree"));
+        if (!candidate.optString("digest").isEmpty()) text(dialog.body, ui.t("Digest") + ": " + candidate.optString("digest"));
+        if (!kind.equals("git_commit") && !candidate.isNull("file_count")) text(dialog.body, ui.t("File count") + ": " + candidate.optInt("file_count"));
+        JSONArray paths = request == null ? null : request.optJSONArray("paths");
+        for (int i = 0; paths != null && i < paths.length(); i++) text(dialog.body, paths.optString(i));
     }
     private void review(String id) {
         request(json("operation","review","submission_id",id), value -> {
@@ -150,9 +295,8 @@ final class NativeWorkAcceptance {
             JSONObject spec=value.optJSONObject("spec"), candidate=value.optJSONObject("candidate"), review=value.optJSONObject("review");
             if(spec==null || candidate==null || review==null) return;
             text(dialog.body,spec.optString("goal")); text(dialog.body,spec.optString("acceptance"));
-            text(dialog.body,ui.t("Candidate")+": "+candidate.optString("candidate_id"));
-            text(dialog.body,candidate.optString("head",candidate.optString("digest"))+" "+candidate.optString("tree"));
-            text(dialog.body,ui.t(review.optBoolean("current")?"Current submission":"Expired submission")+" · "+ui.t(review.optString("verification").equals("human_confirmed")?"Human confirmed":"Unverified"));
+            candidateIdentity(candidate);
+            text(dialog.body,ui.t(review.optBoolean("current")?"Current submission":"Expired submission")+" · "+ui.t(evidenceLabel(review.optString("verification"))));
             String state = value.optString("acceptance_state");
             String stateLabel = state.equals("pending_acceptance") ? "Pending acceptance" : state.equals("rework") ? "Rework required" : state.equals("accepted") ? "Candidate accepted" : state.equals("accepted_unverified") ? "Candidate accepted with unverified risk" : state.equals("expired_submission") ? "Expired submission" : state;
             if (!stateLabel.isEmpty()) text(dialog.body, ui.t(stateLabel));
@@ -165,6 +309,14 @@ final class NativeWorkAcceptance {
             for(int i=0;i<checks.length();i++) {
                 JSONObject check=checks.optJSONObject(i);if(check==null)continue;
                 text(dialog.body,check.optString("description")+" · "+check.optString("check_id")+" · "+check.optString("status")+" "+check.optString("confirmed_by"));
+                if (check.optString("verifier").equals("git_tree_integrity")) text(dialog.body,ui.t("Git tree integrity (not tests)"));
+                if (check.optJSONObject("test") != null) testContract(check.optJSONObject("test"));
+                if (check.optString("verifier").equals("independent_content_review")) {
+                    text(dialog.body, ui.t("Content review (not tests)"));
+                    JSONArray paths = check.optJSONArray("review_paths");
+                    if (paths != null) for (int j = 0; j < paths.length(); j++) text(dialog.body, paths.optString(j));
+                }
+                if (!check.optString("source").isEmpty()) text(dialog.body,ui.t(evidenceLabel(check.optString("source")))+" · "+check.optString("evidence_id"));
                 JSONArray sources=check.optJSONArray("sources");boolean manual=false;if(sources!=null)for(int j=0;j<sources.length();j++)manual|=sources.optString(j).equals("human_confirmed");
                 Spinner status=new Spinner(ui.context);status.setContentDescription(ui.t("Check result"));
                 status.setAdapter(new ArrayAdapter<>(ui.context,android.R.layout.simple_spinner_dropdown_item,manual ? new String[]{"—",ui.t("Passed"),ui.t("Failed")} : new String[]{"—",ui.t("Failed")}));
@@ -196,6 +348,15 @@ final class NativeWorkAcceptance {
             watch(basis,enable);for(EditText view:bases)watch(view,enable);risk.setOnCheckedChangeListener((view,checked)->enable.run());
             for(Spinner status:statuses)status.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long item){enable.run();}public void onNothingSelected(android.widget.AdapterView<?> parent){enable.run();}});
             eligibility=enable; enable.run();button("Refresh",()->review(id));
+            JSONObject hostChecks=value.optJSONObject("host_checks");
+            if(hostChecks!=null && hostChecks.optJSONArray("items")!=null && hostChecks.optJSONArray("items").length()>0)text(dialog.body,ui.t("Host check evidence"));
+            history(id, "host_checks", hostChecks);
+            JSONObject reviews = value.optJSONObject("independent_reviews");
+            if (reviews != null && reviews.optJSONArray("items") != null && reviews.optJSONArray("items").length() > 0) text(dialog.body, ui.t("Independent review evidence"));
+            history(id, "independent_reviews", reviews);
+            JSONObject reworks = value.optJSONObject("reworks");
+            if (reworks != null && reworks.optJSONArray("items") != null && reworks.optJSONArray("items").length() > 0) text(dialog.body, ui.t("Rework handoffs"));
+            history(id, "reworks", reworks);
             history(id, "confirmations", value.optJSONObject("confirmations"));
             history(id, "decisions", value.optJSONObject("decisions"));
         });

@@ -234,7 +234,9 @@ export function TurnActions({
           // Automation is the decision maker; user_id remains its authorized account,
           // not evidence that the person manually clicked an approval button.
           const automatedLabel =
-            action.source === "policy"
+            action.source === "work_turn"
+              ? t("Automatically confirmed by work authorization (authorized account: {name})", { name })
+              : action.source === "policy"
               ? t(
                   (kind === "deny"
                     ? "Denied by settings (authorized account: {name})"
@@ -276,7 +278,7 @@ export function TurnActions({
                       }));
           return (
             <li key={action.id}>
-              {action.source === "policy" ? (
+              {action.source === "policy" || action.source === "work_turn" ? (
                 <Settings2 size={18} aria-hidden="true" />
               ) : action.source === "agent" ? (
                 action.agent ? (

@@ -345,6 +345,10 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 	}
 	// required_checks 扩展必须单独协商；旧 v1 的严格 decoder 不认识该字段。
 	// 不删除合同来伪装支持：缺少扩展时沿用完整原文的 context-incomplete 分享。
+	// 现有远端合同没有协商 verifier 字段；完整原文降级，不向严格 decoder 发送新键。
+	if !remoteWorkChecksSupported(work.share.Spec.RequiredChecks) {
+		supported = false
+	}
 	if supported && len(work.share.Spec.RequiredChecks) != 0 {
 		supported, err = a.probeRemoteWorkCapability(ctx, grant.identity, peer, federationWorkRequiredChecks, authorize)
 		if err != nil {
@@ -395,6 +399,9 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 			return err
 		}
 		if err := a.checkRemoteWorkSourceTx(ctx, tx, grant, in.Server); err != nil {
+			return err
+		}
+		if err := checkDelegationLimit(tx.QueryRow, grant, in.delegationLimit); err != nil {
 			return err
 		}
 		if err := (&approvedAgentWork{item: work.share.Item}).checkCurrent(ctx, tx); err != nil {
@@ -474,6 +481,16 @@ func (a *App) bindRemoteAgentWork(identity authIdentity, server, origin, request
 	return tx.Commit()
 }
 
+// work-required-checks-v1 只协商普通检查合同，不能因两端恰好都能解码新键而隐式启用。
+func remoteWorkChecksSupported(checks []agentWorkCheckRequirement) bool {
+	for _, check := range checks {
+		if check.Verifier != "" || check.ReviewPaths != nil || check.Test != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func validateRemoteWorkShare(request federationAgentPayload, peer FederationPeer) error {
 	share := request.WorkShare
 	if share == nil {
@@ -484,6 +501,9 @@ func validateRemoteWorkShare(request federationAgentPayload, peer FederationPeer
 		!chatmodel.ValidID(share.ID) || share.Revision != 1 || !chatmodel.ValidID(share.Spec.WorkID) || share.Spec.Revision < 1 || !chatmodel.ValidID(share.Spec.InputTurn) ||
 		!chatmodel.ValidID(share.Item.ItemID) || share.Item.ItemRevision < 1 || share.Item.WorkID != share.Spec.WorkID || share.Item.SpecRevision != share.Spec.Revision ||
 		share.Item.Project != request.Project || share.Item.Backend != request.Backend || share.Item.Workspace != request.WorkspaceID || len(share.Dependencies) != len(share.Item.Dependencies) || len(share.Dependencies) > 4 {
+		return errFederationDenied
+	}
+	if !remoteWorkChecksSupported(share.Spec.RequiredChecks) {
 		return errFederationDenied
 	}
 	if err := validateWorkChecks(share.Spec.RequiredChecks); err != nil {
@@ -858,6 +878,9 @@ func (a *App) refreshRemoteWorkReports(ctx context.Context, identity authIdentit
 		if err != nil {
 			return err
 		}
+		if answer.Agent == nil {
+			return errors.New("Missing remote work report response")
+		}
 		if answer.Agent.Error != "" {
 			return errors.New(answer.Agent.Error)
 		}
@@ -967,22 +990,26 @@ func (a *App) revalidateRemoteWorkTarget(ctx context.Context, grant agentMCPGran
 		return errAgentWorkAccess
 	}
 	if len(refreshReports) != 0 && refreshReports[0] {
-		peer, err := federationPeer(a.store.db, ref.Server)
-		if err != nil {
-			return err
-		}
-		return a.refreshRemoteWorkReports(ctx, grant.identity, peer, grant.chat, task, func() error {
-			if err := a.authorizeFederationCodeMode(grant, "task"); err != nil {
-				return err
-			}
-			current, err := federationPeer(a.store.db, peer.ID)
-			if err != nil || current.generation != peer.generation || !a.federationCodeModeRoute(current, grant.identity.User.ID) {
-				return errFederationDenied
-			}
-			return nil
-		})
+		return a.refreshDelegatedWorkReports(ctx, grant, ref.Server, task)
 	}
 	return nil
+}
+
+func (a *App) refreshDelegatedWorkReports(ctx context.Context, grant agentMCPGrant, server string, task remoteAgentTask) error {
+	peer, err := federationPeer(a.store.db, server)
+	if err != nil {
+		return err
+	}
+	return a.refreshRemoteWorkReports(ctx, grant.identity, peer, grant.chat, task, func() error {
+		if err := a.authorizeFederationCodeMode(grant, "task"); err != nil {
+			return err
+		}
+		current, err := federationPeer(a.store.db, peer.ID)
+		if err != nil || current.generation != peer.generation || !a.federationCodeModeRoute(current, grant.identity.User.ID) {
+			return errFederationDenied
+		}
+		return nil
+	})
 }
 
 // 转述来源与分享修订由源宿主固定；旧目标的普通结果永远不能伪造 Worker 直报。
@@ -1051,12 +1078,14 @@ func (a *App) projectRemoteWorkReports(ctx context.Context, user, origin string,
 		if err != nil || !peer.allows(user) || !a.store.CanControlChat(user, origin) {
 			continue
 		}
-		var incomplete bool
-		err = a.store.db.QueryRowContext(ctx, `SELECT context_incomplete FROM agent_work_remote_shares WHERE user_id=? AND origin_chat=? AND server=? AND task_id=? AND turn_id=?`, user, origin, call.Server, call.Task.ID, call.Task.TurnID).Scan(&incomplete)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		// 续接限制属于整个子会话，与是否已有报告或是否降级分享无关。
+		err = a.store.db.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM agent_work_assignments WHERE user_id=?1 AND origin_chat=?2 AND server=?3 AND conversation_id=?4),
+			COALESCE((SELECT context_incomplete FROM agent_work_remote_shares WHERE user_id=?1 AND origin_chat=?2 AND server=?3 AND task_id=?5 AND turn_id=?6),0)`,
+			user, origin, call.Server, call.Task.Conversation, call.Task.ID, call.Task.TurnID).Scan(&call.ContinuationBlocked, &call.ContextIncomplete)
+		if err != nil {
 			return err
 		}
-		call.ContextIncomplete = incomplete
 		report, err := readWorkJSON[agentWorkReport](a.store.db.QueryRowContext(ctx, `SELECT body FROM agent_work_reports WHERE user_id=? AND origin_chat=? AND server=? AND task_id=? AND turn_id=? ORDER BY sequence DESC LIMIT 1`, user, origin, call.Server, call.Task.ID, call.Task.TurnID))
 		if errors.Is(err, errAgentWorkAccess) {
 			continue
@@ -1064,7 +1093,7 @@ func (a *App) projectRemoteWorkReports(ctx context.Context, user, origin string,
 		if err != nil {
 			return err
 		}
-		if report.Source != "worker_report" && report.Source != "parent_summary" || incomplete && report.Source != "parent_summary" {
+		if report.Source != "worker_report" && report.Source != "parent_summary" || call.ContextIncomplete && report.Source != "parent_summary" {
 			continue
 		}
 		call.WorkReport = &report

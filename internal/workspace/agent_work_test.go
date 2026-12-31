@@ -11,6 +11,27 @@ import (
 	chatmodel "spool/internal/model"
 )
 
+func TestLocalStructuredWorkBudgetsRequiredChecks(t *testing.T) {
+	t.Parallel()
+	var checks []agentWorkCheckRequirement
+	for _, id := range []string{"lint", "unit", "build", "integration", "race", "smoke"} {
+		checks = append(checks, agentWorkCheckRequirement{ID: id, Description: strings.Repeat("x", 230), Sources: []string{"human_confirmed"}})
+	}
+	m, item, _, _ := workCandidateFixtureWithChecks(t, checks)
+	args := map[string]any{"server": "local", "project": m.project, "agent": "codex", "message": strings.Repeat("a", 2900), "request_id": chatmodel.NewID(), "work": item.agentWorkAssignmentRef}
+	if !m.execute(t, "delegate", args, nil).Result.IsError {
+		t.Fatal("未在审批前拒绝含检查合同后超过 4 KiB 的委派")
+	}
+	args["message"] = "Review"
+	m.execute(t, "delegate", args, func(approval chatmodel.ApprovalRequest) bool {
+		if !strings.Contains(approval.Detail, string(mustJSON(t, checks))) {
+			t.Fatal("确认详情与 Worker 的冻结检查合同不符")
+		}
+		return true
+	}).data(t)
+	m.a.turns.Wait()
+}
+
 func TestLocalStructuredWorkPinsContextAndReports(t *testing.T) {
 	t.Parallel()
 	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 2), advance: make(chan struct{}, 2)}

@@ -247,7 +247,7 @@ func execInTransaction(db *sql.DB, fn func(*sql.Tx) error) error {
 func initializeStoreSchema(db *sql.DB) error {
 	// 将建表 DDL 合并到单事务执行，避免每条语句各自触发 WAL 锁与磁盘同步。
 	if err := execInTransaction(db, func(tx *sql.Tx) error {
-		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + agentWorkRemoteSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkAcceptanceSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
+		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + workDelegationSchema + agentWorkRemoteSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkHostCheckSchema + agentWorkIndependentReviewSchema + agentWorkAcceptanceSchema + agentWorkReworkSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
 		return err
 	}); err != nil {
 		return err
@@ -1312,6 +1312,13 @@ func (s *Store) SetInterrupted() error {
 		return err
 	}
 	if _, err = tx.Exec(`UPDATE acp_chat_state SET body=json_set(body,'$.connected',json('false'),'$.status','disconnected')`); err != nil {
+		return err
+	}
+	// 只有拿到运行租约才能结算旧审核；另一个进程只打开数据库不能中断当前执行。
+	if _, err = tx.Exec(`UPDATE agent_work_independent_reviews SET state='interrupted',body=json_set(body,'$.state','interrupted','$.status','unverified','$.reason','host_restarted') WHERE state='running'`); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE agent_work_host_checks SET body=json_set(body,'$.state','interrupted','$.status','unverified','$.reason','host_restarted') WHERE json_extract(body,'$.state')='running'`); err != nil {
 		return err
 	}
 	// The caller owns the runtime lease. Pending steering belonged to the old

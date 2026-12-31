@@ -12,6 +12,129 @@ import (
 	chatmodel "spool/internal/model"
 )
 
+func startAttentionExecution(t *testing.T, remote bool) (federationCodeModeFixture, *App, agent.AgentRequest, *agentTaskMessageTestRunner) {
+	t.Helper()
+	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1), advance: make(chan struct{}, 1)}
+	var m federationCodeModeFixture
+	var worker *App
+	if remote {
+		m = newFederationCodeModeFixture(t, remoteFixtureForTest(t, runner))
+		worker = m.b
+	} else {
+		m = newLocalDelegationCapabilityFixture(t, runner)
+		m.peer, worker = localAgentServer, m.a
+	}
+	m.direct = true
+	m.execute(t, "delegate", map[string]any{"server": m.peer, "project": m.project, "agent": "codex", "message": "Check Attention delivery", "request_id": chatmodel.NewID()}, allowFederationCodeMode).data(t)
+	request := waitDelegationSignal(t, runner.started)
+	if request.MCP == nil || remote && !delegationTestGrant(worker, request.MCP).messageTask.attentionBridge {
+		t.Fatal("missing Attention bridge")
+	}
+	return m, worker, request, runner
+}
+
+func TestAttentionExecuteAtomicDelivery(t *testing.T) {
+	for _, location := range []string{"local", "remote"} {
+		t.Run(location, func(t *testing.T) {
+			m, worker, request, runner := startAttentionExecution(t, location == "remote")
+			grant := delegationTestGrant(worker, request.MCP)
+			var batch []agentAttention
+			var calls []string
+			for _, text := range []string{"First", "Second"} {
+				v, err := worker.callCodeModeCapability(t.Context(), grant, "attention.ask", mustJSON(t, agentAttentionAsk{RequestID: chatmodel.NewID(), Question: text, Recipient: attentionUser}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				target := agentAttentionTarget{ID: v.(agentAttention).ID, TaskID: grant.messageTask.task, TurnID: grant.turn}
+				v, err = m.a.respondAgentAttention(t.Context(), m.identity, m.origin, nil, agentAttentionRespond{Server: m.peer, agentAttentionTarget: target, Text: text})
+				if err != nil {
+					t.Fatal(err)
+				}
+				batch = append(batch, v.(agentAttention))
+				calls = append(calls, `await api.call("attention.wait", `+string(mustJSON(t, target))+`)`)
+			}
+			assertUnread := func() {
+				t.Helper()
+				for _, item := range batch {
+					if answer := storedAttention(t, m.a, item.ID).Answer; answer.ReadAt != 0 || answer.DeliveredAt != 0 {
+						t.Fatalf("partial delivery after failure: %+v", answer)
+					}
+				}
+			}
+			bad := batch[1]
+			bad.ParentTurn = chatmodel.NewID()
+			wrongAnswer := *bad.Answer
+			wrongAnswer.Revision++
+			stale := batch[1]
+			stale.Answer = &wrongAnswer
+			for _, second := range []agentAttention{bad, stale, batch[0]} {
+				if _, err := worker.markAttentionAnswersDelivered(t.Context(), grant, []agentAttention{batch[0], second}, false); err == nil {
+					t.Fatal("invalid batch was accepted")
+				}
+				assertUnread()
+			}
+			if location == "remote" {
+				dial := worker.federationDial
+				var operations []string
+				worker.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
+					var msg federationMessage
+					if json.Unmarshal(body, &msg) == nil && msg.Agent != nil && msg.Agent.Attention != nil {
+						operations = append(operations, msg.Agent.Attention.Operation)
+						if msg.Agent.Attention.Batch != nil {
+							return nil, errors.New("legacy host refused unknown field")
+						}
+					}
+					return dial(ctx, peer, body)
+				}
+				if _, err := worker.markAttentionAnswersDelivered(t.Context(), grant, batch, false); err == nil || len(operations) != 1 || operations[0] != "delivered-batch" {
+					t.Fatalf("batch fell back to single deliveries: %v %v", operations, err)
+				}
+				assertUnread()
+				worker.federationDial = dial
+			}
+			// 在真实 execute 中让第二次 UPDATE 失败，检查第一份收据也随事务回滚。
+			if _, err := m.a.store.db.Exec(`CREATE TRIGGER fail_second_receipt BEFORE UPDATE ON agent_attentions
+				WHEN EXISTS (SELECT 1 FROM agent_attentions WHERE json_extract(body,'$.answer.read_at') IS NOT NULL)
+				BEGIN SELECT RAISE(ABORT,'second receipt failed'); END`); err != nil {
+				t.Fatal(err)
+			}
+			rpc := federationCodeModeFixture{remoteFixture: remoteFixture{a: worker}}
+			code := `const a = ` + calls[0] + `; const b = ` + calls[1] + `; return [a,b,a];`
+			execute := func() federationCodeModeResponse {
+				t.Helper()
+				response := rpc.rpc(t.Context(), request.MCP.Token, "tools/call", map[string]any{"name": "execute", "arguments": map[string]string{"code": code}})
+				var output federationCodeModeResponse
+				if err := json.Unmarshal(response.Body.Bytes(), &output); err != nil {
+					t.Fatal(err)
+				}
+				return output
+			}
+			if output := execute(); !output.Result.IsError || !strings.Contains(string(mustJSON(t, output)), "second receipt failed") {
+				t.Fatalf("missing write failure: %+v", output)
+			}
+			assertUnread()
+			if _, err := m.a.store.db.Exec(`DROP TRIGGER fail_second_receipt`); err != nil {
+				t.Fatal(err)
+			}
+			var returned []agentAttention
+			if err := json.Unmarshal(execute().data(t), &returned); err != nil || len(returned) != 3 {
+				t.Fatalf("missing complete delivery: %+v %v", returned, err)
+			}
+			retry, err := worker.markAttentionAnswersDelivered(t.Context(), grant, batch, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, item := range returned {
+				stored := storedAttention(t, m.a, batch[i%2].ID)
+				if !sameAttentionAnswer(item, stored) || item.Answer.ReadAt == 0 || item.Answer.DeliveredAt == 0 || *item.Answer != *stored.Answer || *item.Answer != *retry[i%2].Answer {
+					t.Fatalf("receipt or idempotent replay mismatch: %+v %+v", item.Answer, stored.Answer)
+				}
+			}
+			runner.advance <- struct{}{}
+		})
+	}
+}
+
 func TestAttentionInputWindowAndDecisionBoundaries(t *testing.T) {
 	for _, remote := range []bool{false, true} {
 		name := localAgentServer

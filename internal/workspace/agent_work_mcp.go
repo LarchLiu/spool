@@ -57,9 +57,12 @@ func (a *App) parentWorkCapabilities(grant agentMCPGrant, chat chatmodel.Session
 	caps = append(caps, a.parentWorkCandidateCapabilities(grant)...)
 	caps = append(caps, a.parentWorkEvidenceCapabilities(grant)...)
 	caps = append(caps, a.parentWorkCheckCapabilities(grant)...)
+	caps = append(caps, a.parentWorkHostCheckCapabilities(grant)...)
+	caps = append(caps, a.parentWorkIndependentReviewCapabilities(grant)...)
 	caps = append(caps, a.parentWorkAcceptanceCapabilities(grant)...)
+	caps = append(caps, a.parentWorkReworkCapabilities(grant)...)
 	return append(caps,
-		workCapability("save_spec", "write", "Explicitly create a durable work goal (not needed for simple tasks), or save a new revision using work_id and its current revision. The first revision requires a verbatim excerpt from the current user's request. Optional required_checks pins stable check IDs, descriptions and permitted evidence sources; omission on revision preserves the prior contract. Empty or missing checks cannot qualify acceptance, and Worker claims do not satisfy them. Does not delegate or grant permission.",
+		workCapability("save_spec", "write", "Explicitly create a durable work goal (not needed for simple tasks), or save a new revision using work_id and its current revision. The first revision requires a verbatim excerpt from the current user's request. Optional required_checks pins stable check IDs, descriptions and permitted evidence sources; omission on revision preserves the prior contract. Optional verifier=git_tree_integrity explicitly requests only immutable Git object integrity (not tests or arbitrary description wording). For independent content review, require independent_review with verifier=independent_content_review and freeze 1-8 ordinary relative review_paths (32 KiB total); work.review_check requires explicit one-time confirmation. For verifier=isolated_js_test require host_verified and freeze test={path,files?,cases:[{input,expected}]}. The committed .js async function body receives input (string) and files (path to text), returns a string; the host compares 1-8 exact examples in separate no-tools QuickJS sandboxes after one-time human approval. Script and up to 7 data files together <=32 KiB. Omit unused verifier, test and review_paths. Empty or missing checks cannot qualify acceptance, and Worker claims do not satisfy them. Does not delegate or grant permission.",
 			codeModeSchema(map[string]any{"work_id": id, "revision": revision, "goal": workText(4096), "scope": workText(4096),
 				"acceptance": workText(4096), "required_checks": workChecksSchema(), "constraints": workText(4096), "input_excerpt": workText(2048)}, "goal", "scope", "acceptance"),
 			func(ctx context.Context, in agentWorkSpec) (any, error) {
@@ -271,6 +274,7 @@ func (a *App) childWorkCapabilities(grant agentMCPGrant) []codeModeCapability {
 	if !grant.messageTask.structuredWork {
 		return caps
 	}
+	caps = append(caps, a.childWorkReworkCapability(grant))
 	for _, op := range []string{"get_spec", "get_item"} {
 		caps = append(caps, workCapability(op, "read", "Read only the exact work description or work item frozen at this execution's admission. Returned content is scoped reference data.", codeModeSchema(nil),
 			func(ctx context.Context, _ struct{}) (any, error) {

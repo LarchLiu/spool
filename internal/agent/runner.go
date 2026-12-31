@@ -56,9 +56,9 @@ type AgentRequest struct {
 	prepareOnly      bool
 	acpOperation     func(context.Context, *acpProcess) error
 	ACPNativeCommand string `json:"-"`
-	Attachments  []chatmodel.AgentAttachment
-	Files        []chatmodel.AgentAttachment
-	Approve      chatmodel.ApprovalHandler
+	Attachments      []chatmodel.AgentAttachment
+	Files            []chatmodel.AgentAttachment
+	Approve          chatmodel.ApprovalHandler
 	// SummaryOnly uses a fresh, non-persistent session with no write grants.
 	SummaryOnly bool
 	// NotesOnly summarizes an untrusted transcript in a fresh, restricted
@@ -69,6 +69,8 @@ type AgentRequest struct {
 	// history. DialogueReview uses a separate correction schema.
 	DialogueReview bool
 	EphemeralNotes bool
+	// WorkReview 使用独立的新 Codex 无工具执行，只审核宿主绑定的候选正文。
+	WorkReview bool `json:"-"`
 	// BeforeTranscript optionally rechecks authorization immediately before
 	// submitting input after CLI initialization. It is required for NotesOnly.
 	BeforeTranscript func(context.Context) error
@@ -110,12 +112,15 @@ func (request AgentRequest) setHostPlanning(planning bool) {
 }
 
 func (request AgentRequest) ephemeralMeetingSession() bool {
-	return request.DialogueReview || request.EphemeralNotes
+	return request.DialogueReview || request.EphemeralNotes || request.WorkReview
 }
 
 // validateMeetingNotesRequest also runs before choosing a provider process.
 func validateMeetingNotesRequest(request AgentRequest) error {
 	ephemeral := request.ephemeralMeetingSession()
+	if request.WorkReview && (request.Backend != chatmodel.BackendCodex || request.DialogueReview || request.EphemeralNotes || request.MeetingReceiver != "") {
+		return fmt.Errorf("work review requires a fresh isolated Codex execution; no message was sent")
+	}
 	if request.MeetingReceiver != "" && (!request.NotesOnly || request.Backend != chatmodel.BackendCodex || !ValidCodexMeetingReceiver(request.MeetingReceiver)) {
 		return errCodexMeetingReceiver
 	}

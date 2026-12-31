@@ -92,8 +92,12 @@ func (d *agentDelegationDelivery) delivered(body json.RawMessage) {
 					if refs := byBody[string(canonical)]; len(refs) == 1 {
 						ref := refs[0]
 						receipt := d.observed[ref]
+						// 同一脚本可在观察到未启动的失败回执后重试，任务 ID 不变但执行已变化。
+						turn, _ := current["turn_id"].(string)
 						receipt.state.mu.Lock()
-						delete(receipt.state.pending, ref)
+						if receipt.state.owned[ref].turn == turn {
+							delete(receipt.state.pending, ref)
+						}
 						receipt.state.mu.Unlock()
 					}
 				}

@@ -39,16 +39,18 @@ type agentWorkSubmissionInput struct {
 
 type agentWorkSubmission struct {
 	agentWorkAssignmentRef
-	ID            string                   `json:"submission_id"`
-	WorkID        string                   `json:"work_id"`
-	SpecRevision  int                      `json:"spec_revision"`
-	Execution     agentWorkExecutionRef    `json:"execution"`
-	Request       agentWorkSubmissionInput `json:"request"`
-	EvidenceIDs   []string                 `json:"evidence_ids"`
-	CheckReadIDs  []string                 `json:"check_read_ids"`
-	SubmittedBy   string                   `json:"submitted_by"`
-	SubmittedTurn string                   `json:"submitted_turn"`
-	CreatedAt     int64                    `json:"created_at"`
+	ID                   string                   `json:"submission_id"`
+	WorkID               string                   `json:"work_id"`
+	SpecRevision         int                      `json:"spec_revision"`
+	Execution            agentWorkExecutionRef    `json:"execution"`
+	Request              agentWorkSubmissionInput `json:"request"`
+	EvidenceIDs          []string                 `json:"evidence_ids"`
+	CheckReadIDs         []string                 `json:"check_read_ids"`
+	HostCheckIDs         []string                 `json:"host_check_ids,omitempty"`
+	IndependentReviewIDs []string                 `json:"independent_review_ids,omitempty"`
+	SubmittedBy          string                   `json:"submitted_by"`
+	SubmittedTurn        string                   `json:"submitted_turn"`
+	CreatedAt            int64                    `json:"created_at"`
 }
 
 type agentWorkDecisionInput struct {
@@ -112,7 +114,7 @@ func (a *App) parentWorkAcceptanceCapabilities(grant agentMCPGrant) []codeModeCa
 					!slices.Contains([]string{"accept", "reject"}, in.Decision) || in.Reason == "" || !validWorkText(512, in.Reason) {
 					return nil, errors.New("A decision needs exact submission/request IDs, a host review version and a bounded reason")
 				}
-				return a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) { return a.decideWorkCandidate(ctx, tx, grant, in) })
+				return a.decideWorkCandidateRequest(ctx, grant, in)
 			}),
 		workCapability("acceptances", "read", "Read two durable decisions for an exact submission under current read permission. current compares each recorded review with current host facts; an expired review never overwrites the historical decision. Reading does not restore grants, inspect native history, restart execution or remove rework responsibility. Pass next as after.",
 			codeModeSchema(map[string]any{"submission_id": id, "after": workInteger(1, 1<<53-1)}, "submission_id"),
@@ -174,6 +176,8 @@ func (a *App) submitWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 	}{
 		{`SELECT evidence_id FROM agent_work_evidence WHERE user_id=? AND origin_chat=? AND candidate_id=? ORDER BY sequence`, &stored.EvidenceIDs},
 		{`SELECT check_read_id FROM agent_work_check_reads WHERE user_id=? AND origin_chat=? AND candidate_id=? ORDER BY sequence`, &stored.CheckReadIDs},
+		{`SELECT host_check_id FROM agent_work_host_checks WHERE user_id=? AND origin_chat=? AND candidate_id=? ORDER BY sequence`, &stored.HostCheckIDs},
+		{`SELECT review_id FROM agent_work_independent_reviews WHERE user_id=? AND origin_chat=? AND candidate_id=? ORDER BY sequence`, &stored.IndependentReviewIDs},
 	} {
 		rows, err := tx.QueryContext(ctx, query.sql, grant.identity.User.ID, grant.chat, candidate.ID)
 		if err != nil {
@@ -199,6 +203,155 @@ func (a *App) submitWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO agent_work_submissions(submission_id,user_id,origin_chat,item_id,item_revision,candidate_id,request_id,body) VALUES(?,?,?,?,?,?,?,?)`, stored.ID, grant.identity.User.ID, grant.chat, stored.ItemID, stored.ItemRevision, candidate.ID, in.RequestID, string(body))
 	return stored, err
+}
+
+type workCandidateSnapshot struct {
+	Candidate     agentWorkCandidate
+	Target        workCandidateTarget
+	verifiedFiles [][]workReviewArtifact
+	gitIntegrity  bool
+	boundaries    string
+}
+
+// 接受时只复核输入，不重跑测试。仅解析 commit/tree 名称无法发现测试后缺失或损坏的 blob。
+func (s *workCandidateSnapshot) observe(ctx context.Context, a *App) error {
+	candidate := s.Candidate
+	if len(s.verifiedFiles) > 0 {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		for _, artifacts := range s.verifiedFiles {
+			paths := make([]string, len(artifacts))
+			for i, file := range artifacts {
+				paths[i] = file.Path
+			}
+			files, boundaries, err := a.workImmutableTextFiles(ctx, s.Target, candidate, paths)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(artifacts, workFileArtifacts(files)) || s.boundaries != "" && s.boundaries != boundaries {
+				return errWorkCandidateUnavailable
+			}
+			s.boundaries = boundaries
+		}
+	}
+	if s.gitIntegrity {
+		if err := s.observeGitIntegrity(ctx, a); err != nil {
+			return err
+		}
+	}
+	if len(s.verifiedFiles) > 0 || s.gitIntegrity {
+		return nil
+	}
+	workspace, err := a.store.resolveDelegationWorkspace(ctx, s.Target.Project, s.Target.Item.Workspace)
+	if err != nil {
+		return err
+	}
+	observed, err := a.observeWorkCandidate(ctx, workspace.Directory, s.Target.Project.ID, candidate.Request)
+	if err != nil {
+		return err
+	}
+	if candidate.Head != observed.Head || candidate.Tree != observed.Tree || candidate.Digest != observed.Digest || candidate.FileCount != observed.FileCount || candidate.Immutable != observed.Immutable || candidate.IdentityVerified != observed.IdentityVerified {
+		return errors.New("Candidate contents changed; capture and submit a new candidate before confirmation")
+	}
+	return nil
+}
+
+// Git 完整性收据覆盖全部对象；只重读和认证对象链，不执行项目测试或另建检查收据。
+func (s *workCandidateSnapshot) observeGitIntegrity(ctx context.Context, a *App) error {
+	workspace, err := a.store.resolveDelegationWorkspace(ctx, s.Target.Project, s.Target.Item.Workspace)
+	if err != nil {
+		return err
+	}
+	boundaries, projects, err := workHostProjectBoundaries(ctx, a.store.db)
+	if err != nil {
+		return err
+	}
+	if s.boundaries != "" && s.boundaries != boundaries {
+		return errWorkCandidateUnavailable
+	}
+	mappings := localSessionProjects(projects)
+	allowed := func(path string) bool {
+		return !a.store.protectedServicePath(path) && matchLocalSessionProject(path, mappings).ID == s.Target.Project.ID
+	}
+	check := runWorkGitTreeCheck(ctx, workspace.Directory, s.Candidate, func(path string) bool {
+		return workspaceGitPath(workspace.Directory, path, allowed)
+	})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if check.Status != "passed" || check.Verification != "verified" {
+		return errWorkCandidateUnavailable
+	}
+	s.boundaries = boundaries
+	return nil
+}
+
+func (s workCandidateSnapshot) checkCurrent(ctx context.Context, a *App, tx *sql.Tx, grant agentMCPGrant) error {
+	current, err := a.checkWorkCandidateTarget(ctx, tx, grant, s.Candidate.Request.Execution)
+	if err != nil {
+		return err
+	}
+	if current.Project.Path != s.Target.Project.Path || current.Item.Workspace != s.Target.Item.Workspace || current.Item.agentWorkAssignmentRef != s.Target.Item.agentWorkAssignmentRef || current.Item.SpecRevision != s.Target.Item.SpecRevision {
+		return errAgentWorkRevision
+	}
+	if s.boundaries != "" {
+		boundaries, _, err := workHostProjectBoundaries(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if boundaries != s.boundaries {
+			return errAgentWorkRevision
+		}
+	}
+	return nil
+}
+
+// 接受已验证检查前仍须核对当前产物；身份 I/O 不在 SQLite 事务或 live 锁内执行。
+func (a *App) decideWorkCandidateRequest(ctx context.Context, grant agentMCPGrant, in agentWorkDecisionInput) (any, error) {
+	if in.Decision != "accept" {
+		return a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) { return a.decideWorkCandidate(ctx, tx, grant, in) })
+	}
+	value, err := a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
+		_, candidate, err := a.readWorkSubmission(ctx, tx, grant, in.SubmissionID)
+		if err != nil {
+			return nil, err
+		}
+		stored, err := readWorkJSON[agentWorkAcceptance](tx.QueryRowContext(ctx, `SELECT body FROM agent_work_acceptances WHERE user_id=? AND origin_chat=? AND request_id=?`, grant.identity.User.ID, grant.chat, in.RequestID))
+		if err == nil {
+			if stored.Request != in {
+				return nil, errors.New("Decision request ID already belongs to different inputs")
+			}
+			return stored, nil
+		}
+		if !errors.Is(err, errAgentWorkAccess) {
+			return nil, err
+		}
+		review, err := a.reviewWorkCandidate(ctx, tx, grant, in.SubmissionID)
+		if err != nil {
+			return nil, err
+		}
+		if !review.Current || review.Version != in.ReviewVersion || !review.OrdinaryEligible {
+			return nil, errors.New("Current ordinary acceptance qualification is required before checking the candidate")
+		}
+		target, err := a.checkWorkCandidateTarget(ctx, tx, grant, candidate.Request.Execution)
+		return workCandidateSnapshot{Candidate: candidate, Target: target, verifiedFiles: review.verifiedFiles, gitIntegrity: review.gitIntegrity}, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := value.(agentWorkAcceptance); ok {
+		return value, nil
+	}
+	before := value.(workCandidateSnapshot)
+	if err := before.observe(ctx, a); err != nil {
+		return nil, err
+	}
+	return a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
+		if err := before.checkCurrent(ctx, a, tx, grant); err != nil {
+			return nil, err
+		}
+		return a.decideWorkCandidate(ctx, tx, grant, in)
+	})
 }
 
 func (a *App) decideWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, in agentWorkDecisionInput) (agentWorkAcceptance, error) {

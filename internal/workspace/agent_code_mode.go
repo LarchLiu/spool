@@ -352,6 +352,24 @@ func (a *App) searchCodeMode(grant agentMCPGrant, raw json.RawMessage) (codeMode
 
 type codeModeApprovalGrantKey struct{}
 
+// 每个聊天只允许一个外层脚本；隔离测试使用单独的实例，也计入每个 App 的四个实例上限。
+func (runtime *agentMCPRuntime) reserveCodeModeGuest(key string) (func(), error) {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if runtime.closed || runtime.executing[key] || len(runtime.executing) >= 4 {
+		return nil, errors.New("Spool Code Mode is busy; try again after the active script finishes")
+	}
+	if runtime.executing == nil {
+		runtime.executing = make(map[string]bool)
+	}
+	runtime.executing[key] = true
+	return func() {
+		runtime.mu.Lock()
+		delete(runtime.executing, key)
+		runtime.mu.Unlock()
+	}, nil
+}
+
 func (a *App) executeCodeMode(ctx context.Context, grant agentMCPGrant, raw json.RawMessage) (json.RawMessage, error) {
 	var input struct {
 		Code string `json:"code"`
@@ -368,24 +386,11 @@ func (a *App) executeCodeMode(ctx context.Context, grant agentMCPGrant, raw json
 	if _, err := a.codeModeSession(grant); err != nil {
 		return nil, err
 	}
-	// At most one script per conversation and four guests per App.
-	// This also serializes in-script approval requests for the same chat turn.
-	runtime := &a.agentMCP
-	runtime.mu.Lock()
-	if runtime.closed || runtime.executing[grant.chat] || len(runtime.executing) >= 4 {
-		runtime.mu.Unlock()
-		return nil, errors.New("Spool Code Mode is busy; try again after the active script finishes")
+	release, err := a.agentMCP.reserveCodeModeGuest(grant.chat)
+	if err != nil {
+		return nil, err
 	}
-	if runtime.executing == nil {
-		runtime.executing = make(map[string]bool)
-	}
-	runtime.executing[grant.chat] = true
-	runtime.mu.Unlock()
-	defer func() {
-		runtime.mu.Lock()
-		delete(runtime.executing, grant.chat)
-		runtime.mu.Unlock()
-	}()
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	stop := context.AfterFunc(grant.ctx, cancel)

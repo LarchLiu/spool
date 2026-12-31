@@ -15,19 +15,30 @@ type agentWorkCheckRequirement struct {
 	ID          string   `json:"check_id"`
 	Description string   `json:"description"`
 	Sources     []string `json:"sources"`
+	// 仅显式选择的内建检查可使用宿主检查证据；名称和描述不能暗示执行方法。
+	Verifier string `json:"verifier,omitempty"`
+	// 内容审核路径随说明冻结，不能由调用者临时缩小为更容易通过的文件子集。
+	ReviewPaths []string        `json:"review_paths,omitempty"`
+	Test        *workJSTestSpec `json:"test,omitempty"`
 }
 
 type agentWorkRequiredCheck struct {
 	agentWorkCheckRequirement
 	Status      string `json:"status"`
 	ConfirmedBy string `json:"confirmed_by,omitempty"`
+	Source      string `json:"source,omitempty"`
+	EvidenceID  string `json:"evidence_id,omitempty"`
 }
 
 var workCheckID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 func workChecksSchema() map[string]any {
 	return map[string]any{"type": "array", "maxItems": 8, "items": codeModeSchema(map[string]any{
-		"check_id": workText(64), "description": workText(256), "sources": map[string]any{"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true,
+		"check_id": workText(64), "description": workText(256),
+		"verifier":     map[string]any{"type": "string", "enum": []string{workGitTreeVerifier, workContentReviewer, workJSTestVerifier}},
+		"test":         workJSTestSchema(),
+		"review_paths": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": workText(256)},
+		"sources": map[string]any{"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true,
 			"items": map[string]any{"type": "string", "enum": []string{"agent_observed", "host_verified", "independent_review", "human_confirmed"}}}}, "check_id", "description", "sources")}
 }
 
@@ -39,6 +50,36 @@ func validateWorkChecks(checks []agentWorkCheckRequirement) error {
 	for _, check := range checks {
 		if !workCheckID.MatchString(check.ID) || seen[check.ID] || strings.TrimSpace(check.Description) == "" || !validWorkText(256, check.Description) || len(check.Sources) == 0 || len(check.Sources) > 4 {
 			return errors.New("Required checks need unique bounded IDs, descriptions and explicit allowed evidence sources")
+		}
+		if check.Test != nil && check.Verifier != workJSTestVerifier {
+			return errors.New("A test contract requires the isolated_js_test verifier")
+		}
+		switch check.Verifier {
+		case workJSTestVerifier:
+			if !slices.Contains(check.Sources, "host_verified") || check.ReviewPaths != nil || !check.Test.valid() {
+				return errors.New("An isolated JS test requires host_verified, a .js script, optional distinct files and 1-8 frozen input/expected string cases")
+			}
+		case "":
+			if len(check.ReviewPaths) != 0 {
+				return errors.New("Review paths require an explicit independent_content_review verifier")
+			}
+		case workGitTreeVerifier:
+			if !slices.Contains(check.Sources, "host_verified") || len(check.ReviewPaths) != 0 {
+				return errors.New("Git integrity requires host_verified and cannot imply content review")
+			}
+		case workContentReviewer:
+			if !slices.Contains(check.Sources, "independent_review") || len(check.ReviewPaths) == 0 || len(check.ReviewPaths) > 8 {
+				return errors.New("Content review requires independent_review and one to eight exact frozen paths")
+			}
+			paths := map[string]bool{}
+			for _, path := range check.ReviewPaths {
+				if !validWorkReviewPath(path) || paths[path] {
+					return errors.New("Content review paths must be unique bounded ordinary relative paths")
+				}
+				paths[path] = true
+			}
+		default:
+			return errors.New("Unsupported verifier; arbitrary test commands are not exposed")
 		}
 		seen[check.ID] = true
 		sources := map[string]bool{}
@@ -55,7 +96,11 @@ func validateWorkChecks(checks []agentWorkCheckRequirement) error {
 func workChecksText(checks []agentWorkCheckRequirement) string {
 	text := ""
 	for _, check := range checks {
-		text += check.ID + check.Description + strings.Join(check.Sources, "")
+		text += check.ID + check.Description + check.Verifier + strings.Join(check.ReviewPaths, "") + strings.Join(check.Sources, "")
+		if check.Test != nil {
+			body, _ := json.Marshal(check.Test)
+			text += string(body)
+		}
 	}
 	return text
 }
@@ -109,6 +154,85 @@ func reviewWorkRequiredChecks(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 		return err
 	}
 	bodies = append(bodies, inherited...)
+	hostBodies, err := workReviewBodies(ctx, tx, h, "host_checks", `SELECT body FROM agent_work_host_checks WHERE user_id=? AND origin_chat=? AND candidate_id=? ORDER BY sequence LIMIT 33`, 32, grant.identity.User.ID, grant.chat, candidate.ID)
+	if err != nil {
+		return err
+	}
+	hostFailures, err := reviewWorkHostArtifactFailures(ctx, tx, grant, candidate, h)
+	if err != nil {
+		return err
+	}
+	hostChecks := make(map[string]agentWorkHostCheck)
+	for _, body := range append(hostBodies, hostFailures...) {
+		var observed agentWorkHostCheck
+		if err := json.Unmarshal(body, &observed); err != nil {
+			return err
+		}
+		if observed.WorkID != candidate.WorkID || observed.SpecRevision != candidate.SpecRevision || observed.agentWorkAssignmentRef != candidate.agentWorkAssignmentRef || observed.Head != candidate.Head || observed.Tree != candidate.Tree {
+			continue
+		}
+		id := observed.Request.CheckID
+		current := observed.Request.CandidateID == candidate.ID
+		if observed.State == "running" {
+			r.reason("host_check_running")
+		}
+		if hostChecks[id].Status == "failed" {
+			continue
+		}
+		// 同一候选的新测试取代先前的通过；中断或未核实不能沿用旧通过。重采集只继承阻断事实。
+		if current && observed.Verifier == workJSTestVerifier {
+			delete(hostChecks, id)
+		}
+		if observed.Source != "host_verified" || observed.Verification != "verified" {
+			continue
+		}
+		if observed.Status == "failed" {
+			r.reason("failed_host_check")
+			hostChecks[id] = observed
+		} else if current && observed.Status == "passed" {
+			hostChecks[id] = observed
+		}
+	}
+	independentBodies, err := workReviewBodies(ctx, tx, h, "independent_reviews", `SELECT body FROM agent_work_independent_reviews WHERE user_id=? AND origin_chat=? AND candidate_id=? ORDER BY sequence LIMIT 33`, 32, grant.identity.User.ID, grant.chat, candidate.ID)
+	if err != nil {
+		return err
+	}
+	independentFailures, err := workReviewBodies(ctx, tx, h, "same_artifact_failed_independent_reviews", `SELECT r.body FROM agent_work_independent_reviews r JOIN agent_work_candidates c ON c.candidate_id=r.candidate_id
+		WHERE r.user_id=? AND r.origin_chat=? AND r.candidate_id<>? AND c.user_id=r.user_id AND c.origin_chat=r.origin_chat
+		AND c.item_id=? AND c.item_revision=? AND json_extract(c.body,'$.work_id')=? AND json_extract(c.body,'$.spec_revision')=?
+		AND json_extract(c.body,'$.request.kind')='git_commit' AND json_extract(c.body,'$.head')=? AND json_extract(c.body,'$.tree')=?
+		AND (json_extract(r.body,'$.status')='failed' OR r.state='running') ORDER BY r.sequence LIMIT 1025`, 1024, grant.identity.User.ID, grant.chat, candidate.ID, candidate.ItemID, candidate.ItemRevision, candidate.WorkID, candidate.SpecRevision, candidate.Head, candidate.Tree)
+	if err != nil {
+		return err
+	}
+	reviews := make(map[string]agentWorkIndependentReview)
+	for _, body := range append(independentBodies, independentFailures...) {
+		var observed agentWorkIndependentReview
+		if err := json.Unmarshal(body, &observed); err != nil {
+			return err
+		}
+		if observed.WorkID != candidate.WorkID || observed.SpecRevision != candidate.SpecRevision || observed.agentWorkAssignmentRef != candidate.agentWorkAssignmentRef || observed.Head != candidate.Head || observed.Tree != candidate.Tree {
+			continue
+		}
+		id := observed.Request.CheckID
+		// 新审核取代同一候选的旧通过；未核实或中断也不能恢复旧通过，已知失败仍保留。
+		if observed.Request.CandidateID == candidate.ID && observed.Verifier == workContentReviewer && reviews[id].Status != "failed" {
+			delete(reviews, id)
+		}
+		if observed.State == "running" {
+			r.reason("independent_review_running")
+			continue
+		}
+		if observed.State != "finished" || observed.Source != "independent_review" || observed.Verification != "verified" || observed.Verifier != workContentReviewer {
+			continue
+		}
+		if observed.Status == "failed" {
+			r.reason("failed_independent_review")
+			reviews[id] = observed
+		} else if observed.Status == "passed" && observed.Request.CandidateID == candidate.ID && reviews[id].Status != "failed" {
+			reviews[id] = observed
+		}
+	}
 	if len(spec.RequiredChecks) == 0 {
 		r.reason("required_check_contract_unavailable")
 		r.reason("same_candidate_checks_unverified")
@@ -132,11 +256,34 @@ func reviewWorkRequiredChecks(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 				if observed.Status == "failed" {
 					check.Status = "failed"
 					check.ConfirmedBy = confirmation.ConfirmedBy
+					check.Source, check.EvidenceID = confirmation.Source, confirmation.ID
 				}
 				if check.Status != "failed" && confirmation.CandidateID == candidate.ID && observed.Status == "passed" && slices.Contains(requirement.Sources, "human_confirmed") {
 					check.Status = "passed"
 					check.ConfirmedBy = confirmation.ConfirmedBy
+					check.Source, check.EvidenceID = confirmation.Source, confirmation.ID
 				}
+			}
+		}
+		if observed, ok := hostChecks[requirement.ID]; ok && observed.Verifier == requirement.Verifier && slices.Contains(requirement.Sources, "host_verified") {
+			if observed.Status == "failed" || check.Status != "failed" && (observed.Verifier != workJSTestVerifier || observed.completeJSTest(requirement)) {
+				check.Status, check.Source, check.EvidenceID, check.ConfirmedBy = observed.Status, observed.Source, observed.ID, observed.CheckedBy
+				if observed.Verifier == workJSTestVerifier {
+					check.ConfirmedBy = "" // 人工批准执行不是人工确认测试通过。
+					if observed.Status == "passed" {
+						r.verifiedFiles = append(r.verifiedFiles, observed.Test.Artifacts)
+					}
+				}
+				if observed.Verifier == workGitTreeVerifier && observed.Status == "passed" {
+					r.gitIntegrity = true
+				}
+			}
+		}
+		if observed, ok := reviews[requirement.ID]; ok && requirement.Verifier == workContentReviewer && slices.Contains(requirement.Sources, "independent_review") && check.Status != "failed" {
+			// 批准发送不等于人工确认检查通过。
+			check.Status, check.Source, check.EvidenceID, check.ConfirmedBy = observed.Status, observed.Source, observed.ID, ""
+			if observed.Status == "passed" {
+				r.verifiedFiles = append(r.verifiedFiles, observed.Artifacts)
 			}
 		}
 		r.Checks = append(r.Checks, check)

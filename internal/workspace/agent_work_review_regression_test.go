@@ -1,9 +1,12 @@
 package workspace
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
@@ -69,6 +72,62 @@ func TestWorkReviewRecapturePreservesArtifactFailures(t *testing.T) {
 	}
 }
 
+func TestWorkReviewUnpolledWorkerFailure(t *testing.T) {
+	t.Parallel()
+	f := newWorkHumanFixture(t, true)
+	humanWorkResult[agentWorkHumanChecks](t, f, f.confirmation(f.review(t).Review.Version, "passed"))
+	m := f.m
+	m.a.runner = &fakeRunner{err: errors.New("执行失败，没有提交报告")}
+	var task remoteAgentMCPTask
+	if err := json.Unmarshal(m.execute(t, "delegate", map[string]any{"server": "local", "project": m.project, "agent": "codex", "message": "Review", "request_id": chatmodel.NewID(), "work": f.candidate.agentWorkAssignmentRef}, allowFederationCodeMode).data(t), &task); err != nil {
+		t.Fatal(err)
+	}
+	m.a.turns.Wait() // 不通过 federation.task 刷新账本。
+	var status string
+	if err := m.a.store.db.QueryRow(`SELECT last_status FROM agent_delegation_executions WHERE task_id=? AND turn_id=?`, task.ID, task.TurnID).Scan(&status); err != nil || status != "failed" {
+		t.Fatalf("回调未写入失败终态：%q %v", status, err)
+	}
+	// 覆盖正常回调、旧宿主未轮询的记录，以及账本和任务表终态冲突。
+	var conflictingVersion string
+	for _, journal := range []string{"failed", "running", "stopped", "interrupted"} {
+		if journal != "failed" {
+			if _, err := m.a.store.db.Exec(`UPDATE agent_delegation_executions SET last_status=? WHERE task_id=?`, journal, task.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r := f.review(t).Review
+		if r.HumanEligible || !slices.Contains(r.Reasons, "unresolved_failed_executions") {
+			t.Fatalf("漏掉未查询的失败执行：%+v", r)
+		}
+		if journal == "stopped" || journal == "interrupted" {
+			if !slices.Contains(r.Reasons, "execution_facts_conflict") || r.Version == conflictingVersion {
+				t.Fatalf("审阅未区分冲突的账本终态 %s：%+v", journal, r)
+			}
+			conflictingVersion = r.Version
+		}
+		requireHumanWorkDenied(t, f, f.decision(r, "accept"))
+	}
+}
+
+func TestWorkReviewMissingHistoricalParentTerminal(t *testing.T) {
+	t.Parallel()
+	f := newWorkHumanFixture(t, true)
+	humanWorkResult[agentWorkHumanChecks](t, f, f.confirmation(f.review(t).Review.Version, "passed"))
+	m, prior := f.m, chatmodel.NewID()
+	if _, err := m.a.store.db.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,started_at) VALUES(?,?,?,1)`, m.origin, prior, m.identity.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.a.store.db.Exec(`INSERT INTO agent_work_parent_executions SELECT user_id,origin_chat,?,item_id,item_revision,json_set(body,'$.turn_id',?) FROM agent_work_parent_executions WHERE origin_chat=? AND turn_id=?`, prior, prior, m.origin, m.turn); err != nil {
+		t.Fatal(err)
+	}
+	r := f.review(t).Review
+	if r.HumanEligible || !slices.Contains(r.Reasons, "work_execution_query_uncertain") {
+		t.Fatalf("不能借当前回合证明历史执行成功：%+v", r)
+	}
+	requireHumanWorkDenied(t, f, f.decision(r, "accept"))
+	requireHumanWorkDenied(t, f, f.decision(r, "accept_unverified"))
+}
+
 func TestWorkReviewRequiresDispositionOfUnreportedExecutionFailures(t *testing.T) {
 	t.Parallel()
 	for _, status := range []string{"failed", "stopped", "interrupted"} {
@@ -103,6 +162,143 @@ func TestWorkReviewRequiresDispositionOfUnreportedExecutionFailures(t *testing.T
 				t.Fatalf("replacement erased stop responsibility: %+v", r)
 			}
 		})
+	}
+}
+
+func TestWorkReviewStreamsLongItemHistory(t *testing.T) {
+	t.Parallel()
+	f := newWorkHumanFixture(t, false)
+	humanWorkResult[agentWorkHumanChecks](t, f, f.confirmation(f.review(t).Review.Version, "passed"))
+	m, ctx := f.m, t.Context()
+	grant := delegationTestGrant(m.a, m.config)
+	// 复用真实工作项，批量写入旧回合而不启动数百个运行器。每次执行仅一条失败。
+	var attempts []agentWorkExecutionRef
+	var last agentWorkReport
+	if err := execInTransaction(m.a.store.db, func(tx *sql.Tx) error {
+		for range 257 {
+			ref := agentWorkExecutionRef{Server: localAgentServer, TurnID: chatmodel.NewID(), ItemID: f.candidate.ItemID}
+			if _, err := tx.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,started_at) VALUES(?,?,?,1)`, m.origin, ref.TurnID, m.identity.User.ID); err != nil {
+				return err
+			}
+			body, _ := json.Marshal(ref)
+			if _, err := tx.Exec(`INSERT INTO agent_work_parent_executions VALUES(?,?,?,?,?,?)`, m.identity.User.ID, m.origin, ref.TurnID, ref.ItemID, f.candidate.ItemRevision, string(body)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO agent_work_parent_terminals VALUES(?,?,'failed')`, m.origin, ref.TurnID); err != nil {
+				return err
+			}
+			if err := recordWorkAdmission(ctx, tx, grant, ref); err != nil {
+				return err
+			}
+			report, err := insertParentWorkReport(ctx, tx, grant, ref, agentWorkReportContent{Status: "failed", Reason: "Prior attempt"})
+			if err != nil {
+				return err
+			}
+			attempts, last = append(attempts, ref), report
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	target := delegateReviewWork(t, m, f.candidate.agentWorkAssignmentRef, m.project)
+	before := f.review(t).Review
+	if before.UnresolvedReports != len(attempts) || len(before.UnresolvedReportIDs) != 8 || before.HumanEligible {
+		t.Fatalf("long history lost failures or exceeded its summary bound: %+v", before)
+	}
+	replace := func(ref agentWorkExecutionRef) {
+		remoteWorkCall(t, m.a, m.config, "replace_execution", agentWorkReplaceInput{Source: ref,
+			Target: agentWorkExecutionRef{Server: localAgentServer, TaskID: target.ID, TurnID: target.TurnID}, Reason: "Rechecked"}).data(t)
+	}
+	for _, ref := range attempts[:len(attempts)-1] {
+		replace(ref)
+	}
+	remaining := f.review(t).Review
+	if remaining.UnresolvedReports != 1 || !slices.Equal(remaining.UnresolvedReportIDs, []string{last.ID}) || !slices.Contains(remaining.Reasons, "unresolved_failed_executions") {
+		t.Fatalf("failure beyond the first page was lost: %+v", remaining)
+	}
+	replace(attempts[len(attempts)-1])
+	resolved := f.review(t).Review
+	if !resolved.HumanEligible || resolved.UnresolvedReports != 0 || resolved.Version == remaining.Version || f.review(t).Review.Version != resolved.Version {
+		t.Fatalf("replacement or stable review lost after paging: %+v", resolved)
+	}
+	if _, err := m.a.store.db.Exec(`UPDATE agent_delegation_executions SET stop_state='requested' WHERE task_id=?`, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.review(t).Review; r.HumanEligible || r.Version == resolved.Version || !slices.Contains(r.Reasons, "stop_obligation_unconfirmed") {
+		t.Fatalf("stop obligation beyond the old execution limit was lost: %+v", r)
+	}
+	replace(f.candidate.Request.Execution)
+	if r := f.review(t).Review; r.Current || !slices.Contains(r.Reasons, "execution_replaced") {
+		t.Fatalf("replacement beyond the first relation page was lost: %+v", r)
+	}
+}
+
+func TestWorkReviewRemoteReplacementFreezesAllKnownFailures(t *testing.T) {
+	t.Parallel()
+	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1), advance: make(chan struct{}, 1)}
+	m, spec, item := remoteWorkSetup(t, runner)
+	var task remoteAgentMCPTask
+	if err := json.Unmarshal(m.execute(t, "delegate", remoteWorkArgs(m, item), allowFederationCodeMode).data(t), &task); err != nil {
+		t.Fatal(err)
+	}
+	var req agent.AgentRequest
+	select {
+	case req = <-runner.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("remote worker did not start")
+	}
+	source := agentWorkExecutionRef{Server: m.peer, TaskID: task.ID, TurnID: task.TurnID}
+	// 先写父转述，随后再同步直报；最后一条直报留到替代之后。
+	for range 2 {
+		parentCandidateReport(t, m, source, agentWorkReportContent{Status: "blocked", Reason: "Known blockage"})
+	}
+	report := func() agentWorkReport {
+		var r agentWorkReport
+		if err := json.Unmarshal(remoteWorkCall(t, m.b, req.MCP, "submit_report", agentWorkReportContent{Status: "failed", Reason: "Worker failure"}).data(t), &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for range 31 {
+		report()
+	}
+	remoteWorkCall(t, m.a, m.config, "reports", source).data(t)
+	var revised agentWorkItem
+	if err := json.Unmarshal(remoteWorkCall(t, m.a, m.config, "save_item", map[string]any{
+		"work_id": spec.WorkID, "spec_revision": spec.Revision, "item_id": item.ItemID, "item_revision": item.ItemRevision,
+		"deliverable": "Local retry", "required": true, "agent": "codex",
+	}).data(t), &revised); err != nil {
+		t.Fatal(err)
+	}
+	remoteWorkCall(t, m.a, m.config, "bind_parent", revised.agentWorkAssignmentRef).data(t)
+	target := agentWorkExecutionRef{Server: localAgentServer, TurnID: m.turn, ItemID: item.ItemID}
+	project, err := m.a.store.Project(spec.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeSessionFile(t, project.Path, "artifact.txt", "Local retry")
+	candidate := captureCandidateForTest(t, m, agentWorkCandidateInput{Execution: target, RequestID: chatmodel.NewID(), Kind: "files", Paths: []string{"artifact.txt"}})
+	submission := submitCandidateForTest(t, m, candidate, readyCandidateReport(t, m, candidate), chatmodel.NewID())
+	if r := reviewCandidateForTest(t, m, submission.ID); r.UnresolvedReports != 33 {
+		t.Fatalf("missing prior remote failures: %+v", r)
+	}
+	replace := agentWorkReplaceInput{Source: source, Target: target, Reason: "Rechecked locally"}
+	var relation agentWorkRelation
+	if err := json.Unmarshal(remoteWorkCall(t, m.a, m.config, "replace_execution", replace).data(t), &relation); err != nil || len(relation.ResolvedReports) != 33 {
+		t.Fatalf("incomplete replacement snapshot: %+v (%v)", relation, err)
+	}
+	resolved := reviewCandidateForTest(t, m, submission.ID)
+	if resolved.UnresolvedReports != 0 {
+		t.Fatalf("replacement left known failures unresolved: %+v", resolved)
+	}
+	late := report()
+	var page struct{ Items []agentWorkReport }
+	if err := json.Unmarshal(remoteWorkCall(t, m.a, m.config, "reports", source).data(t), &page); err != nil || len(page.Items) != 2 || page.Items[0].ID != late.ID || page.Items[0].ResolvedBy != "" || page.Items[1].ResolvedBy != relation.ID {
+		t.Fatalf("late report inherited a replacement: %+v (%v)", page, err)
+	}
+	remoteWorkCall(t, m.a, m.config, "replace_execution", replace).data(t)
+	if r := reviewCandidateForTest(t, m, submission.ID); r.Version == resolved.Version || r.UnresolvedReports != 1 || !slices.Equal(r.UnresolvedReportIDs, []string{late.ID}) {
+		t.Fatalf("replacement retry swallowed a late failure: %+v", r)
 	}
 }
 

@@ -796,6 +796,42 @@ func setDSHChildBridge(app *App, enabled bool) {
 	app.configMu.Unlock()
 }
 
+type unverifiedDSHCleanupRunner struct{ federationDSHMessageRunner }
+
+func (r *unverifiedDSHCleanupRunner) Run(ctx context.Context, req agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	result, err := r.federationDSHMessageRunner.Run(ctx, req, emit)
+	result.AgentState = &chatmodel.AgentState{Cleanup: "cleanup_unverified"}
+	return result, err
+}
+
+func TestDelegatedDSHUnverifiedCleanupKeepsStopObligation(t *testing.T) {
+	t.Setenv("DSH_HOME", t.TempDir())
+	for _, location := range []string{"local", "signed_remote"} {
+		t.Run(location, func(t *testing.T) {
+			runner := &unverifiedDSHCleanupRunner{}
+			runner.started = make(chan agent.AgentRequest, 1)
+			m, target := newDSHChildCapabilityFixture(t, location, runner)
+			args := map[string]any{"server": m.peer, "project": m.project, "agent": chatmodel.BackendDSH, "message": "Inspect", "request_id": chatmodel.NewID()}
+			var task remoteAgentTask
+			if err := json.Unmarshal(m.execute(t, "delegate", args, allowFederationCodeMode).data(t), &task); err != nil {
+				t.Fatal(err)
+			}
+			waitDelegationSignal(t, runner.started)
+			grant := delegationTestGrant(m.a, m.config)
+			state := &agentDelegationWait{store: m.a.store}
+			state.observe(grant, m.peer, task, true)
+			if err := m.a.stopOwnedAgentDelegations(state); err == nil {
+				t.Fatal("清理未核实却确认已停止")
+			}
+			target.turns.Wait()
+			var status, stop string
+			if err := m.a.store.db.QueryRow(`SELECT last_status,stop_state FROM agent_delegation_executions WHERE task_id=? AND turn_id=?`, task.ID, task.TurnID).Scan(&status, &stop); err != nil || status != "interrupted" || stop != "unconfirmed" {
+				t.Fatalf("停止责任丢失：%s %s %v", status, stop, err)
+			}
+		})
+	}
+}
+
 func TestFederationDSHChildMessagesProductionMatrix(t *testing.T) {
 	for _, location := range []string{"local", "signed_remote"} {
 		t.Run(location, func(t *testing.T) {

@@ -27,20 +27,24 @@ const (
 )
 
 type localDelegationInput struct {
-	Project       string
-	Backend       chatmodel.Backend             `json:"agent"`
-	Model         string                        `json:"model"`
-	Effort        string                        `json:"reasoning_effort"`
-	ConfigOptions chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
-	Message       string                        `json:"message"`
-	Context       string                        `json:"context"`
-	RequestID     string                        `json:"request_id"`
-	Conversation  string                        `json:"conversation_id"`
-	WorkspaceID   string                        `json:"workspace_id,omitempty"`
-	Collaboration string                        `json:"collaboration,omitempty"`
-	Title         string                        `json:"title,omitempty"`
-	Work          *agentWorkAssignmentRef       `json:"work,omitempty"`
-	autoApproved  bool
+	Project            string
+	Backend            chatmodel.Backend             `json:"agent"`
+	Model              string                        `json:"model"`
+	Effort             string                        `json:"reasoning_effort"`
+	ConfigOptions      chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
+	Message            string                        `json:"message"`
+	Context            string                        `json:"context"`
+	RequestID          string                        `json:"request_id"`
+	Conversation       string                        `json:"conversation_id"`
+	WorkspaceID        string                        `json:"workspace_id,omitempty"`
+	Collaboration      string                        `json:"collaboration,omitempty"`
+	Title              string                        `json:"title,omitempty"`
+	Work               *agentWorkAssignmentRef       `json:"work,omitempty"`
+	ReworkAcceptanceID string                        `json:"rework_acceptance_id,omitempty"`
+	reworkInputDigest  string
+	autoApproved       bool
+	delegationLimit    string
+	admission          *workDelegationAdmission
 }
 
 func delegationParent(chat chatmodel.Session) bool {
@@ -146,6 +150,10 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	replay := func(task remoteAgentTask) bool {
 		return task.ID != "" && (task.Status != "failed" || task.TurnID != "")
 	}
+	if in.Work != nil {
+		// 同一结构化请求的并发重试只出一次审批。
+		defer a.federationAgentLocks.lock("work-approval\n" + user + "\n" + in.RequestID)()
+	}
 	initialPrior, err := lookup()
 	if err != nil || replay(initialPrior) {
 		return initialPrior, err
@@ -220,24 +228,8 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		collaboration = "None (structured work)"
 	}
 	detail := fmt.Sprintf("Server: Local\nProject: %q (%s)\nAgent: %s\nModel: %q\nReasoning effort: %q%s\nAgent permission mode: %q\nWorkspace: %q (%q)\nConversation to continue: %q\nCollaboration: %s\n\nMessage:\n%q\n\nContext:\n%q", chatmodel.Clip(p.Name, 256), p.ID, in.Backend, in.Model, in.Effort, formatDelegationConfigDetail(in.ConfigOptions), permission, workspace.Name, workspace.Directory, in.Conversation, collaboration, in.Message, in.Context)
-	preferences, err := a.store.DelegationPreferences(user)
-	if err != nil {
+	if err := a.confirmLocalDelegation(ctx, grant, &in, p, workspace.Directory, info, permission, detail, workDetail, approvedWork); err != nil {
 		return empty, err
-	}
-	// 新增的分享内容必须经过明确确认，不沿用普通委派的自动许可。
-	if len(detail)+len(workDetail) > 24<<10 && approvedWork != nil {
-		return empty, errors.New("Structured delegation exceeds the confirmation budget; reduce the shared context")
-	}
-	detail += workDetail
-	in.autoApproved = approvedWork == nil && preferences.Allows("delegate", localAgentServer)
-	if !in.autoApproved {
-		answer, err := a.requestScopedApproval(ctx, grant.chat, grant.turn, user, chatmodel.ApprovalRequest{Kind: "permission", Title: "Delegate to a local agent", Detail: detail})
-		if err != nil {
-			return empty, err
-		}
-		if !answer.Allow {
-			return empty, errors.New("The user declined the local delegation")
-		}
 	}
 	defer a.federationAgentLocks.lock(localAgentServer + "\n" + user + "\n" + in.RequestID)()
 	// Serialize preparation and admission under one parent, not child execution.
@@ -299,6 +291,9 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	}
 	if approvedWork != nil {
 		prompt += agentWorkPrompt
+		if approvedWork.rework != nil {
+			prompt += agentWorkReworkPrompt
+		}
 	}
 	child, task, err := a.reserveLocalDelegation(ctx, grant, p, in, fingerprint, workspace, prior)
 	if err != nil {
@@ -324,10 +319,8 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		if err := a.checkLocalDelegationTx(ctx, tx, grant, p); err != nil {
 			return err
 		}
-		if in.autoApproved {
-			if err := checkDelegationPolicy(tx.QueryRow, user, "delegate", localAgentServer); err != nil {
-				return err
-			}
+		if err := a.checkLocalDelegationApproval(ctx, tx, grant, in); err != nil {
+			return err
 		}
 		running := task
 		var active int
@@ -349,31 +342,34 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 			if err := approvedWork.bind(ctx, tx, grant, running); err != nil {
 				return err
 			}
+			if err := in.admission.record(ctx, tx, grant, running); err != nil {
+				return err
+			}
 		}
 		return a.updateLocalTask(ctx, tx, running)
 	}
-	input.commitTurn = func(commit func() error) error { return a.agentMCP.commitWrite(ctx, grant, commit) }
-	input.agentStarted = func(turn string) { task.TurnID, task.Status, task.Error = turn, "running", "" }
+	input.commitTurn = func(commit func() error) error {
+		return a.agentMCP.commitWrite(ctx, grant, func() error {
+			return in.admission.commit(a.agentMCP.grants[tokenHash(grant.token)], commit)
+		})
+	}
+	input.agentStarted = func(turn string) {
+		task.TurnID, task.Status, task.Error = turn, "running", ""
+		if in.admission != nil && in.admission.action.ID != "" {
+			a.appendDelegationPolicyAction(grant.chat, grant.turn, in.admission.action)
+		}
+	}
 	input.agentFinished = func(result agent.AgentResult, runErr error) {
 		defer cancel()
-		final := task
-		final.Status, final.UpdatedAt = string(statusForAgentError(runErr)), time.Now().UnixMilli()
-		if persisted, ok := a.store.runtimeTurn(child.ID); ok && persisted.ID == task.TurnID && persisted.Status == chatmodel.StatusStopped {
-			final.Status, runErr = string(chatmodel.StatusStopped), context.Canceled
-		}
-		if runErr == nil {
-			text := remoteAgentFinalText(result)
-			final.Text, final.Truncated = chatmodel.Clip(text, 64<<10), len(text) > 64<<10
-		} else {
-			final.Error = chatmodel.Clip(runErr.Error(), 4096)
-		}
-		if result.Model != "" {
-			final.Model = result.Model
-		}
-		if result.ReasoningEffort != "" {
-			final.Effort = result.ReasoningEffort
-		}
-		if err := a.updateLocalTask(context.Background(), a.store.db, final); err != nil {
+		final := a.store.finishedAgentTask(task, result, runErr)
+		// 不依赖父 Agent 或客户端再查询一次才能观察到失败。
+		ctx := context.Background()
+		if err := execInTransaction(a.store.db, func(tx *sql.Tx) error {
+			if err := a.updateLocalTask(ctx, tx, final); err != nil {
+				return err
+			}
+			return updateDelegationExecution(ctx, tx, user, grant.chat, localAgentServer, final, false)
+		}); err != nil {
 			log.Printf("event=child_result_persist_failed task=%s error=%q", final.ID, err)
 		}
 		if !delegationTaskPending(final.Status) {
@@ -529,11 +525,11 @@ func (a *App) reserveLocalDelegation(ctx context.Context, grant agentMCPGrant, p
 	if err := a.checkLocalDelegationTx(ctx, tx, grant, project); err != nil {
 		return child, task, err
 	}
+	if err := a.checkLocalDelegationApproval(ctx, tx, grant, in); err != nil {
+		return child, task, err
+	}
 	var policyAction chatmodel.TurnAction
 	if in.autoApproved {
-		if err := checkDelegationPolicy(tx.QueryRow, user, "delegate", localAgentServer); err != nil {
-			return child, task, err
-		}
 		policyAction, err = insertDelegationPolicyAction(tx, grant, "Delegate to a local agent")
 		if err != nil {
 			return child, task, err

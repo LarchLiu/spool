@@ -442,10 +442,12 @@ func (a *App) replaceWorkExecution(ctx context.Context, tx *sql.Tx, grant agentM
 	}
 	relation = agentWorkRelation{Kind: "replace_execution", WorkID: item.WorkID, Source: &in.Source, Target: &in.Target, ItemID: item.ItemID,
 		FromRevision: old.ItemRevision, ToRevision: item.ItemRevision, FromSpec: old.SpecRevision, ToSpec: item.SpecRevision, Reason: in.Reason, StopObligation: "preserved"}
+	// 单次执行已由写入端限量；远端最多 32 条直报之外，还可能有更早的父转述。
+	// 在替代事务内冻结全部既有失败 ID，不按条数截断，也不纳入之后到达的报告。
 	rows, err := tx.QueryContext(ctx, `SELECT report_id FROM agent_work_reports WHERE user_id=? AND origin_chat=? AND server=? AND task_id=? AND turn_id=?
 		AND json_extract(body,'$.status') IN ('failed','blocked')
 		UNION ALL SELECT report_id FROM agent_work_parent_reports WHERE user_id=? AND origin_chat=? AND turn_id=? AND item_id=?
-		AND json_extract(body,'$.status') IN ('failed','blocked') LIMIT 32`, grant.identity.User.ID, grant.chat, in.Source.Server, in.Source.TaskID, in.Source.TurnID,
+		AND json_extract(body,'$.status') IN ('failed','blocked')`, grant.identity.User.ID, grant.chat, in.Source.Server, in.Source.TaskID, in.Source.TurnID,
 		grant.identity.User.ID, grant.chat, in.Source.TurnID, in.Source.ItemID)
 	if err != nil {
 		return relation, err

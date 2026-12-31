@@ -344,6 +344,8 @@ func (a *App) awaitAgentDelegations(ctx context.Context, state *agentDelegationW
 		} else {
 			wake.close()
 		}
+		// 轮询与停止不拉取分页报告。终态只补拉一次，之后再核实交付权限。
+		a.refreshTerminalWorkReports(ctx, pending, results)
 		// 本批 worker 已全部退出。目标权限可能在收齐兄弟任务期间变化，交付前再次读取。
 		if err := a.recheckDelegationResults(ctx, state, pending, refs, results); err != nil {
 			return nil, err
@@ -403,6 +405,22 @@ func (a *App) queryDelegationBatch(ctx context.Context, state *agentDelegationWa
 	return results, failure
 }
 
+// 整批共用短期限；同步失败不改变执行终态，之后仍可通过 work.reports 重试。
+func (a *App) refreshTerminalWorkReports(ctx context.Context, pending map[agentTaskPeerRef]agentMCPGrant, results map[agentTaskPeerRef]remoteAgentTask) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var workers sync.WaitGroup
+	for ref, task := range results {
+		if ref.Server == localAgentServer || !delegationTaskTerminal(task.Status) {
+			continue
+		}
+		workers.Go(func() {
+			_ = a.refreshDelegatedWorkReports(ctx, pending[ref], ref.Server, task)
+		})
+	}
+	workers.Wait()
+}
+
 func (a *App) recheckDelegationResults(ctx context.Context, state *agentDelegationWait, pending map[agentTaskPeerRef]agentMCPGrant, refs []agentTaskPeerRef, results map[agentTaskPeerRef]remoteAgentTask) error {
 	for _, ref := range refs {
 		if results[ref].ID == "" {
@@ -424,7 +442,10 @@ func (a *App) recheckDelegationResults(ctx context.Context, state *agentDelegati
 			delete(results, ref)
 			continue
 		}
-		if delegationTaskTerminal(task.Status) || state.needsReview(ref, task) {
+		if ref.Server != localAgentServer && !delegationTaskTerminal(results[ref].Status) && delegationTaskTerminal(task.Status) {
+			// 代审在复验期间变成终态，留到下一批走完整的报告同步与权限复验。
+			delete(results, ref)
+		} else if delegationTaskTerminal(task.Status) || state.needsReview(ref, task) {
 			results[ref] = task
 		} else {
 			delete(results, ref)

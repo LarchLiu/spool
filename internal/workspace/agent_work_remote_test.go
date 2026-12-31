@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -161,7 +162,7 @@ func TestRemoteStructuredWorkStrictLegacyFallback(t *testing.T) {
 			if _, present := wire.Agent["context_incomplete"]; present {
 				t.Error("legacy strict target received unknown context_incomplete")
 			}
-			for _, field := range []string{"attention_bridge", "attention"} {
+			for _, field := range []string{"attention_bridge", "attention", "approval_id", "work_delegations", "delegation_limit"} {
 				if _, present := wire.Agent[field]; present {
 					t.Errorf("legacy strict target received unknown %s", field)
 				}
@@ -211,10 +212,19 @@ func TestRemoteStructuredWorkStrictLegacyFallback(t *testing.T) {
 func TestRemoteStructuredWorkRequiredChecksNegotiation(t *testing.T) {
 	t.Parallel()
 	check := agentWorkCheckRequirement{ID: "tests", Description: "Read the exact native test output", Sources: []string{"agent_observed"}}
-	for _, scenario := range []string{"supported", "legacy_v1", "legacy_v1_without_checks", "explicit_unsupported", "invalid_response"} {
+	for _, scenario := range []string{"supported", "legacy_v1", "legacy_v1_without_checks", "explicit_unsupported", "invalid_response", "builtin_verifier", "content_review", "isolated_test"} {
 		t.Run(scenario, func(t *testing.T) {
 			runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1)}
 			checks := []agentWorkCheckRequirement{check}
+			if scenario == "builtin_verifier" {
+				checks[0].Verifier, checks[0].Sources = workGitTreeVerifier, []string{"host_verified"}
+			}
+			if scenario == "content_review" {
+				checks[0] = independentContentRequirement()
+			}
+			if scenario == "isolated_test" {
+				checks[0] = workJSTestRequirement()
+			}
 			if scenario == "legacy_v1_without_checks" {
 				checks = nil
 			}
@@ -257,6 +267,21 @@ func TestRemoteStructuredWorkRequiredChecksNegotiation(t *testing.T) {
 					if !reflect.DeepEqual(request.Agent.WorkShare.Spec.RequiredChecks, checks) {
 						t.Error("structured wire dropped the check contract")
 					}
+					if scenario == "supported" {
+						peer := FederationPeer{ID: request.Agent.WorkShare.Source.Server}
+						if err := validateRemoteWorkShare(*request.Agent, peer); err != nil {
+							t.Errorf("有效的 v1 分享被拒绝: %v", err)
+						}
+						altered := *request.Agent
+						share := *altered.WorkShare
+						altered.WorkShare = &share
+						for _, extended := range []agentWorkCheckRequirement{independentContentRequirement(), workJSTestRequirement()} {
+							share.Spec.RequiredChecks = []agentWorkCheckRequirement{extended}
+							if validateRemoteWorkShare(altered, peer) == nil {
+								t.Errorf("未协商的 %s 合同进入远端结构化分享", extended.Verifier)
+							}
+						}
+					}
 					if scenario == "legacy_v1_without_checks" {
 						var legacySpec struct {
 							WorkID      string `json:"work_id"`
@@ -282,7 +307,7 @@ func TestRemoteStructuredWorkRequiredChecksNegotiation(t *testing.T) {
 			var decide func(chatmodel.ApprovalRequest) bool
 			if scenario != "invalid_response" {
 				decide = func(approval chatmodel.ApprovalRequest) bool {
-					if len(checks) != 0 && !strings.Contains(approval.Detail, check.Description) {
+					if len(checks) != 0 && !strings.Contains(approval.Detail, checks[0].Description) {
 						t.Fatal("sharing approval lost the required check contract")
 					}
 					return true
@@ -307,8 +332,12 @@ func TestRemoteStructuredWorkRequiredChecksNegotiation(t *testing.T) {
 			if err := json.Unmarshal(out.data(t), &task); err != nil {
 				t.Fatal(err)
 			}
-			wantFallback := scenario == "legacy_v1" || scenario == "explicit_unsupported"
-			if structured == wantFallback || task.ContextIncomplete != wantFallback || (len(checks) == 0 && probes != 0) || (len(checks) != 0 && probes != 1) {
+			wantFallback := scenario == "legacy_v1" || scenario == "explicit_unsupported" || scenario == "builtin_verifier" || scenario == "content_review" || scenario == "isolated_test"
+			wantProbes := 1
+			if len(checks) == 0 || scenario == "builtin_verifier" || scenario == "content_review" || scenario == "isolated_test" {
+				wantProbes = 0
+			}
+			if structured == wantFallback || task.ContextIncomplete != wantFallback || probes != wantProbes {
 				t.Fatalf("negotiation misrepresented support: structured=%t probes=%d task=%+v", structured, probes, task)
 			}
 			var request agent.AgentRequest
@@ -432,6 +461,38 @@ func TestRemoteStructuredWorkBudgetAndMissingCriticalInput(t *testing.T) {
 	}
 }
 
+func TestRemoteStructuredWorkAutoWaitImportsFinalReport(t *testing.T) {
+	t.Parallel()
+	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1), advance: make(chan struct{}, 1)}
+	m, _, item := remoteWorkSetup(t, runner)
+	var task remoteAgentTask
+	if err := json.Unmarshal(m.execute(t, "delegate", remoteWorkArgs(m, item), allowFederationCodeMode).data(t), &task); err != nil {
+		t.Fatal(err)
+	}
+	state := &agentDelegationWait{store: m.a.store}
+	state.observe(delegationTestGrant(m.a, m.config), m.peer, task, true)
+	req := waitDelegationSignal(t, runner.started)
+	for range 2 {
+		remoteWorkCall(t, m.b, req.MCP, "submit_report", agentWorkReportContent{Status: "progress", Completed: "Checked source"}).data(t)
+	}
+	var report agentWorkReport
+	if err := json.Unmarshal(remoteWorkCall(t, m.b, req.MCP, "submit_report", agentWorkReportContent{Status: "no_work", Reason: "No changes", Evidence: "Already covered"}).data(t), &report); err != nil {
+		t.Fatal(err)
+	}
+	runner.advance <- struct{}{}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	results, err := m.a.awaitAgentDelegations(ctx, state)
+	if err != nil || len(results) != 1 || results[0].Task.Status != "completed" {
+		t.Fatalf("自动等待没有交付终态：%+v %v", results, err)
+	}
+	body, err := m.a.remoteAgentCalls(ctx, m.identity.User.ID, m.origin, true)
+	var calls []remoteAgentCall
+	if err != nil || json.Unmarshal(body, &calls) != nil || len(calls) != 1 || !calls[0].ContinuationBlocked || calls[0].WorkReport == nil || calls[0].WorkReport.ID != report.ID {
+		t.Fatalf("结构化任务终态缺少最新报告或错误开放续接：%s %v", body, err)
+	}
+}
+
 func TestRemoteStructuredWorkStatusSurvivesReportFailure(t *testing.T) {
 	t.Parallel()
 	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1)}
@@ -441,9 +502,11 @@ func TestRemoteStructuredWorkStatusSurvivesReportFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	dial := m.a.federationDial
+	var refreshes atomic.Int32
 	m.a.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
 		var wire federationMessage
 		if json.Unmarshal(body, &wire) == nil && wire.Agent != nil && wire.Agent.Operation == federationWorkReports {
+			refreshes.Add(1)
 			return nil, errors.New("report endpoint unavailable")
 		}
 		return dial(ctx, peer, body)
@@ -460,6 +523,12 @@ func TestRemoteStructuredWorkStatusSurvivesReportFailure(t *testing.T) {
 	grant := *m.a.agentMCP.grants[tokenHash(m.config.Token)]
 	m.a.agentMCP.mu.Unlock()
 	ref := agentTaskPeerRef{Server: m.peer, TaskID: task.ID}
+	refreshes.Store(0)
+	defer func() {
+		if n := refreshes.Load(); n != 0 {
+			t.Errorf("执行状态轮询和取消不应访问报告端点，实际访问 %d 次", n)
+		}
+	}()
 	if _, err := m.a.queryAgentDelegation(t.Context(), ref, grant, 0); err != nil {
 		t.Fatalf("wait status read depended on reports: %v", err)
 	}

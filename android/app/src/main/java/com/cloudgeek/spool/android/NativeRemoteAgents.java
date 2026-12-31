@@ -159,6 +159,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     boolean busy() { return busy; }
     boolean ready() {
         if (!enabled || !targeted() || busy || !writable || running) return false;
+        if (continuationBlocked(targetServer.optString("id"), conversation)) return false;
         if (isDynamic(selection.backend) && (!dynamicReady() || continuationChoices != null)) return false;
         boolean available = false;
         for (int i = 0; i < agents.length(); i++) {
@@ -897,19 +898,22 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             }
         }
         boolean historyOnly = call.optBoolean("history_only");
+        boolean blocked = !isLocal(call) && (call.optBoolean("continuation_blocked")
+                || continuationBlocked(call.optString("server"), task.optString("conversation_id")));
         JSONObject resultState = copy(task);
         resultState.remove("pending_approval"); resultState.remove("updated_at");
         String issue = call.optString("execution_issue");
         JSONObject report = workReport(call);
         JSONArray attentions = attentions(call);
         String resultKey = json("message", call.optString("message"), "task", resultState, "execution_issue", issue,
-                "report", report, "attentions", attentions, "context_incomplete", call.optBoolean("context_incomplete")).toString();
+                "continuation_blocked", blocked, "report", report, "attentions", attentions, "context_incomplete", call.optBoolean("context_incomplete")).toString();
         if (!resultKey.equals(displayedResult)) {
             displayedResult = resultKey;
             taskResult.removeAllViews();
             text(taskResult, task.optString("agent") + " · " + task.optString("model") + " · " + task.optString("reasoning_effort") + " · " + callStatus(call));
             text(taskResult, call.optString("message"));
-            if (historyOnly) text(taskResult, ui.t("Historical remote call. Open the original server to refresh or continue."));
+            if (blocked) text(taskResult, ui.t("This work conversation cannot be continued."));
+            else if (historyOnly) text(taskResult, ui.t("Historical remote call. Open the original server to refresh or continue."));
             String result = task.optString(task.optString("status").equals("completed") ? "text" : "progress");
             if (!result.isEmpty()) taskResult.addView(NativeMarkdown.view(documentPresentation.ui, result, false, host::open));
             text(taskResult, task.optString("error"));
@@ -948,7 +952,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         }));
         if (!historyOnly) {
             String child = task.optString("conversation_id");
-            if (!isLocal(call) && !running(task) && issue.isEmpty()) {
+            if (canResume(entry)) {
                 taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Continue conversation"), false, () -> resume(entry)));
             } else if (isLocal(call) && !child.isEmpty()) {
                 taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Open child chat"), false, () -> {
@@ -1235,14 +1239,32 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         return false;
     }
 
+    // 从旧轮次续接也会进入同一服务器的同一子会话。
+    private boolean continuationBlocked(String server, String child) {
+        if (child.isEmpty()) return false;
+        for (LiveCall entry : calls.values()) {
+            JSONObject call = entry.value;
+            if (call.optBoolean("continuation_blocked") && server.equals(call.optString("server"))
+                    && child.equals(task(call).optString("conversation_id"))) return true;
+        }
+        return false;
+    }
+
+    private boolean canResume(LiveCall entry) {
+        if (!actionable(entry)) return false;
+        JSONObject call = entry.value, task = task(call);
+        String child = task.optString("conversation_id");
+        return !isLocal(call) && !child.isEmpty() && !running(task) && call.optString("execution_issue").isEmpty()
+                && !continuationBlocked(call.optString("server"), child);
+    }
+
     private void resume(LiveCall entry) {
-        if (!actionable(entry)) return;
+        if (!canResume(entry)) return;
         JSONObject call = entry.value;
         NativeDialog source = dialog;
         String server = call.optString("server"); JSONObject task = task(call);
-        if (isLocal(call)) return;
         request("projects", json("server", server), value -> {
-            if (!actionable(entry) || dialog != source || !source.isShowing()) return;
+            if (!canResume(entry) || dialog != source || !source.isShowing()) return;
             JSONObject project = find((JSONArray) value, task.optString("project_id"));
             if (project == null) { host.error(new IllegalArgumentException(ui.t("No authorized remote projects."))); return; }
             if (!project.optBoolean("can_create")) { host.error(new IllegalArgumentException(ui.t("Read-only"))); return; }
@@ -1440,7 +1462,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         for (LiveCall entry : calls.values()) state.put(new JSONArray()
                 .put(callKey(entry.value)).put(conversationKey(entry.value)).put(entry.value.optString("title")).put(entry.value.optString("message"))
                 .put(label(entry.value)).put(callStatus(entry.value)).put(task(entry.value).optLong("updated_at"))
-                .put(entry.value.optBoolean("history_only")).put(attentions(entry.value)));
+                .put(entry.value.optBoolean("history_only")).put(entry.value.optBoolean("continuation_blocked")).put(attentions(entry.value)));
         return state.toString();
     }
     private String displayState(JSONObject call) {

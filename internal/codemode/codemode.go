@@ -3,6 +3,7 @@ package codemode
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/binary"
 	"encoding/json"
@@ -43,6 +44,15 @@ const (
 
 //go:embed guest/quickjs.wasm
 var guest []byte
+
+// GuestSHA256 标识实际嵌入的解释器，供隔离测试收据记录执行环境。
+func GuestSHA256() [sha256.Size]byte { return sha256.Sum256(guest) }
+
+// 区分脚本本身失败、宿主中断和执行预算耗尽，不依赖可由脚本控制的错误文本。
+var (
+	ErrJavaScript = errors.New("JavaScript")
+	ErrTimeLimit  = errors.New("JavaScript execution time limit exceeded")
+)
 
 type guestEngine struct {
 	runtime  wazero.Runtime
@@ -170,7 +180,7 @@ func execute(ctx context.Context, code string, call func(context.Context, string
 			if !ok {
 				return nil, errors.New("invalid error from JavaScript guest")
 			}
-			return nil, fmt.Errorf("JavaScript: %s", strings.ToValidUTF8(string(data), "�"))
+			return nil, fmt.Errorf("%w: %s", ErrJavaScript, strings.ToValidUTF8(string(data), "�"))
 		case guestUnsettled:
 			return nil, errors.New("JavaScript finished with an unresolved promise")
 		case guestCallLimit:
@@ -266,7 +276,7 @@ func (budget *guestBudget) run(fn api.Function, args ...uint64) (uint64, error) 
 		return 0, err
 	}
 	if budget.remaining <= 0 {
-		return 0, errors.New("JavaScript execution time limit exceeded")
+		return 0, ErrTimeLimit
 	}
 	start := time.Now()
 	ctx, cancel := context.WithDeadline(budget.ctx, start.Add(budget.remaining))
@@ -278,7 +288,7 @@ func (budget *guestBudget) run(fn api.Function, args ...uint64) (uint64, error) 
 		return 0, err
 	}
 	if stepErr == context.DeadlineExceeded || budget.remaining <= 0 {
-		return 0, errors.New("JavaScript execution time limit exceeded")
+		return 0, ErrTimeLimit
 	}
 	if err != nil {
 		return 0, fmt.Errorf("JavaScript guest failed: %w", err)

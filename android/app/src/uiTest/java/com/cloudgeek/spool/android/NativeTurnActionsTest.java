@@ -237,7 +237,9 @@ public class NativeTurnActionsTest {
         drawable.setBounds(0, 0, 18, 18); drawable.draw(new android.graphics.Canvas(image)); return image;
     }
     private void sameIcon(NativeUi ui, String expected, ImageView image) {
-        android.graphics.Bitmap reference = icon(NativeIcons.drawable(ui.context, expected, ui.muted, ui.dp(18)));
+        // 未挂载外观运行时时，审计展示域使用校准后的默认主题，不使用宿主的原始色槽。
+        int muted = NativeCodePresentation.defaults(ui).palette.muted;
+        android.graphics.Bitmap reference = icon(NativeIcons.drawable(ui.context, expected, muted, ui.dp(18)));
         android.graphics.Bitmap actual = icon(image.getDrawable());
         try { assertTrue("Audit uses the shared " + expected + " icon", reference.sameAs(actual)); }
         finally { reference.recycle(); actual.recycle(); }
@@ -255,6 +257,9 @@ public class NativeTurnActionsTest {
             ImageView image = (ImageView) ((ViewGroup) audit.getChildAt(0)).getChildAt(0);
             sameIcon(ui, "settings", image);
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, image.getImportantForAccessibility());
+            audit.bind(new JSONArray().put(record.put("source", "work_turn")));
+            assertEquals("Automatically confirmed by work authorization (authorized account: Bob) · Delegation confirmation", text(audit, 0).getText().toString());
+            sameIcon(ui, "settings", image);
             for (String backend : new String[] {"codex", "claude", "deepseek-harness", "acp:antigravity"}) {
                 for (String kind : new String[] {"approve", "deny", "review_handoff"}) {
                     record.put("source", "agent").put("agent", backend).put("kind", kind);

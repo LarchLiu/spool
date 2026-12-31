@@ -19,7 +19,12 @@ func workCandidateFixture(t *testing.T) (federationCodeModeFixture, agentWorkIte
 
 func workCandidateFixtureWithChecks(t *testing.T, checks []agentWorkCheckRequirement) (federationCodeModeFixture, agentWorkItem, agentWorkExecutionRef, string) {
 	t.Helper()
-	m := newLocalDelegationCapabilityFixture(t, &fakeRunner{})
+	return workCandidateRunnerFixture(t, &fakeRunner{}, checks)
+}
+
+func workCandidateRunnerFixture(t *testing.T, runner agent.AgentRunner, checks []agentWorkCheckRequirement) (federationCodeModeFixture, agentWorkItem, agentWorkExecutionRef, string) {
+	t.Helper()
+	m := newLocalDelegationCapabilityFixture(t, runner)
 	var spec agentWorkSpec
 	input := map[string]any{"goal": "Review the result", "scope": "Project artifacts", "acceptance": "Explain the exact artifact", "input_excerpt": "Review the remote project"}
 	if checks != nil {

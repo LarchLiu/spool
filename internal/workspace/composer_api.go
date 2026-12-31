@@ -433,8 +433,13 @@ func (a *App) requestScopedApproval(ctx context.Context, chatID, turnID, actor s
 // validate checks the normalized response before the approval is consumed. It
 // must not block or acquire liveMu: a rejected response leaves the form open.
 func (a *App) requestValidatedScopedApproval(ctx context.Context, chatID, turnID, actor string, request chatmodel.ApprovalRequest, validate func(chatmodel.ApprovalResponse) error) (chatmodel.ApprovalResponse, error) {
-	grant, _ := ctx.Value(codeModeApprovalGrantKey{}).(agentMCPGrant)
 	request.ID = chatmodel.NewID()
+	return a.awaitScopedApproval(ctx, chatID, turnID, actor, request, validate)
+}
+
+// request.ID 只由宿主生成；允许准入事务关联同一条真实审批审计。
+func (a *App) awaitScopedApproval(ctx context.Context, chatID, turnID, actor string, request chatmodel.ApprovalRequest, validate func(chatmodel.ApprovalResponse) error) (chatmodel.ApprovalResponse, error) {
+	grant, _ := ctx.Value(codeModeApprovalGrantKey{}).(agentMCPGrant)
 	bodyLimit, _ := ctx.Value(approvalBodyLimitKey{}).(int64)
 	review := a.prepareParentReview(ctx, chatID, turnID, actor, &request)
 	pending := &pendingApproval{bodyLimit: bodyLimit, chatID: chatID, turnID: turnID, actor: actor, ctx: ctx, grant: grant, request: request, decision: make(chan chatmodel.ApprovalResponse, 1), finished: make(chan struct{}), validate: validate, review: review, reviewChecked: time.Now()}
