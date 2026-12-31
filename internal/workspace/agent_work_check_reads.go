@@ -36,43 +36,45 @@ type agentWorkCheckInput struct {
 
 type agentWorkCheckRead struct {
 	agentWorkAssignmentRef
-	ID            string                `json:"check_read_id"`
-	WorkID        string                `json:"work_id"`
-	SpecRevision  int                   `json:"spec_revision"`
-	Execution     agentWorkExecutionRef `json:"execution"`
-	Request       agentWorkCheckInput   `json:"request"`
-	SourceChat    string                `json:"source_chat"`
-	SourceSession string                `json:"source_session,omitempty"`
-	SourceTurn    string                `json:"source_turn,omitempty"`
-	SourceAgent   chatmodel.Backend     `json:"source_agent"`
-	ToolID        string                `json:"tool_id"`
-	ToolName      string                `json:"tool_name,omitempty"`
-	Status        string                `json:"reported_status"`
-	ExitCode      *int                  `json:"reported_exit_code,omitempty"`
-	DurationMs    int64                 `json:"reported_duration_ms,omitempty"`
-	Fingerprint   string                `json:"fingerprint"`
-	Source        string                `json:"source"`
-	Verification  string                `json:"verification"`
-	Reason        string                `json:"reason"`
-	ReadState     string                `json:"read_state"`
-	ReadBy        string                `json:"read_by"`
-	ReadTurn      string                `json:"read_turn"`
-	ReadAgent     chatmodel.Backend     `json:"read_agent"`
-	ObservedAt    int64                 `json:"observed_at"`
-	ReadAt        int64                 `json:"read_at"`
-	Output        string                `json:"output,omitempty"`
+	ID            string                     `json:"check_read_id"`
+	WorkID        string                     `json:"work_id"`
+	SpecRevision  int                        `json:"spec_revision"`
+	Execution     agentWorkExecutionRef      `json:"execution"`
+	Request       agentWorkCheckInput        `json:"request"`
+	SourceChat    string                     `json:"source_chat"`
+	SourceSession string                     `json:"source_session,omitempty"`
+	SourceTurn    string                     `json:"source_turn,omitempty"`
+	SourceAgent   chatmodel.Backend          `json:"source_agent"`
+	ToolID        string                     `json:"tool_id"`
+	ToolName      string                     `json:"tool_name,omitempty"`
+	Status        string                     `json:"reported_status"`
+	ExitCode      *int                       `json:"reported_exit_code,omitempty"`
+	DurationMs    int64                      `json:"reported_duration_ms,omitempty"`
+	Fingerprint   string                     `json:"fingerprint"`
+	Source        string                     `json:"source"`
+	Verification  string                     `json:"verification"`
+	Reason        string                     `json:"reason"`
+	ReadState     string                     `json:"read_state"`
+	ReadBy        string                     `json:"read_by"`
+	ReadTurn      string                     `json:"read_turn"`
+	ReadAgent     chatmodel.Backend          `json:"read_agent"`
+	ObservedAt    int64                      `json:"observed_at"`
+	ReadAt        int64                      `json:"read_at"`
+	Output        string                     `json:"output,omitempty"`
+	Remote        *workRemoteCandidateOrigin `json:"remote,omitempty"`
 	// 原生路径只用于当前请求的复验，不进入工具返回或持久记录。
 	target workCheckTarget
 }
 
 type workCheckTarget struct {
-	Candidate  agentWorkCandidate
-	Chat       string
-	Backend    chatmodel.Backend
-	Session    string
-	Path       string
-	NativeTurn string
-	NativeIDs  []string
+	Candidate        agentWorkCandidate
+	Chat             string
+	Backend          chatmodel.Backend
+	Session          string
+	Path             string
+	NativeTurn       string
+	NativeIDs        []string
+	remoteGeneration string
 }
 
 type workCheckTool struct {
@@ -91,12 +93,20 @@ type workCheckTool struct {
 func (a *App) parentWorkCheckCapabilities(grant agentMCPGrant) []codeModeCapability {
 	id := workText(128)
 	return []codeModeCapability{
-		workCapability("check_tools", "read", "List eight complete terminal native tool results from the candidate's exact local execution. Returns refs and full structured fingerprints, not output or read receipts. tool_version is this fingerprint, NOT the UI's text-only version. Pass next as after; missing native history or ambiguous identity is rejected. Does not run checks or assert candidate consistency.",
+		workCapability("check_tools", "read", "List eight complete terminal native tool results from the candidate's exact local or explicitly negotiated remote execution. Returns refs and full structured fingerprints, not output or read receipts. tool_version is this fingerprint, NOT the UI's text-only version. Pass next as after; missing native history or ambiguous identity is rejected. Does not run checks or assert candidate consistency.",
 			codeModeSchema(map[string]any{"candidate_id": id, "after": workText(2048)}, "candidate_id"),
 			func(ctx context.Context, in struct {
 				CandidateID string `json:"candidate_id"`
 				After       string `json:"after"`
 			}) (any, error) {
+				candidate, err := a.workCheckCandidate(ctx, grant, in.CandidateID)
+				if err != nil {
+					return nil, err
+				}
+				if candidate.Request.Execution.Server != localAgentServer {
+					receipt, err := a.requestWorkRemoteCheck(ctx, grant, candidate, "tools", agentWorkCheckInput{}, in.After)
+					return receipt.Tools, err
+				}
 				target, chat, err := a.workCheckSnapshot(ctx, grant, in.CandidateID, "")
 				if err != nil {
 					return nil, err
@@ -105,24 +115,14 @@ func (a *App) parentWorkCheckCapabilities(grant agentMCPGrant) []codeModeCapabil
 				if err != nil {
 					return nil, err
 				}
-				start := 0
-				if in.After != "" {
-					start = slices.IndexFunc(tools, func(tool workCheckTool) bool { return tool.Ref == in.After }) + 1
-					if start == 0 {
-						return nil, errWorkCheckUnavailable
-					}
-				}
-				page := struct {
-					Items []workCheckTool `json:"items"`
-					Next  string          `json:"next,omitempty"`
-				}{Items: tools[start:min(start+8, len(tools))]}
-				if len(tools) > start+8 {
-					page.Next = tools[start+7].Ref
+				page, err := pageWorkCheckTools(tools, in.After)
+				if err != nil {
+					return nil, err
 				}
 				_, err = a.parentWorkOperation(ctx, grant, false, func(tx *sql.Tx) (any, error) { return nil, a.recheckWorkCheckTarget(ctx, tx, grant, target) })
 				return page, err
 			}),
-		workCapability("read_check", "read", "Read one complete bounded native tool output using check_tools' exact ref and structured tool_version. Only returning this complete object in a successful execute result records an agent_observed read receipt. Internal reads, partial objects, strings and failed scripts do not. Native status/exit code are provider facts, not host_verified execution or proof the check ran on this candidate. Does not run tools, accept work or grant permission.",
+		workCapability("read_check", "read", "Read one complete bounded native tool output using check_tools' exact ref and structured tool_version. Only returning this complete object in a successful execute result records an agent_observed read receipt. Internal reads, partial objects, strings and failed scripts do not. Remote reads require work-check-reads-v1 and current exact task/share permission. Native status/exit code and signed remote origins are provider facts, not host_verified execution or proof the check ran on this candidate. Does not run tools, accept work or grant permission.",
 			codeModeSchema(map[string]any{"candidate_id": id, "request_id": id, "tool_ref": workText(2048), "tool_version": workText(64)}, "candidate_id", "request_id", "tool_ref", "tool_version"),
 			func(ctx context.Context, in agentWorkCheckInput) (any, error) { return a.readWorkCheck(ctx, grant, in) }),
 		workCapability("check_reads", "read", "Read two durable native output read receipts for an exact candidate under current permission. Receipts retain provider facts and real reader identity, never raw output. They are historical agent_observed facts with unverified candidate binding, not acceptance. Pass next as after. Does not access native history, restore grants or start execution.",
@@ -138,32 +138,7 @@ func (a *App) parentWorkCheckCapabilities(grant agentMCPGrant) []codeModeCapabil
 					if _, err := a.readWorkEvidenceCandidate(ctx, tx, grant, in.CandidateID, false); err != nil {
 						return nil, err
 					}
-					rows, err := tx.QueryContext(ctx, `SELECT sequence,body FROM agent_work_check_reads WHERE user_id=? AND origin_chat=? AND candidate_id=? AND sequence>? ORDER BY sequence LIMIT 3`, grant.identity.User.ID, grant.chat, in.CandidateID, in.After)
-					if err != nil {
-						return nil, err
-					}
-					defer rows.Close()
-					page := struct {
-						Items []agentWorkCheckRead `json:"items"`
-						Next  int64                `json:"next,omitempty"`
-					}{Items: []agentWorkCheckRead{}}
-					var sequence int64
-					for rows.Next() {
-						if len(page.Items) == 2 {
-							page.Next = sequence
-							break
-						}
-						var body string
-						var item agentWorkCheckRead
-						if err := rows.Scan(&sequence, &body); err != nil {
-							return nil, err
-						}
-						if err := json.Unmarshal([]byte(body), &item); err != nil {
-							return nil, err
-						}
-						page.Items = append(page.Items, item)
-					}
-					return page, rows.Err()
+					return listWorkCheckReads(ctx, tx, grant, in.CandidateID, in.After)
 				})
 			}),
 	}
@@ -184,6 +159,11 @@ func (a *App) workCheckTarget(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 			return target, err
 		}
 	}
+	return workCheckNativeTarget(ctx, tx, target)
+}
+
+func workCheckNativeTarget(ctx context.Context, tx *sql.Tx, target workCheckTarget) (workCheckTarget, error) {
+	candidate := target.Candidate
 	if err := tx.QueryRowContext(ctx, `SELECT backend,native_session_id,native_session_path FROM sessions WHERE id=?`, target.Chat).Scan(&target.Backend, &target.Session, &target.Path); err != nil {
 		return target, err
 	}
@@ -207,6 +187,17 @@ func (a *App) workCheckTarget(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 }
 
 func (a *App) recheckWorkCheckTarget(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, before workCheckTarget) error {
+	if before.Candidate.Request.Execution.Server != localAgentServer {
+		candidate, err := a.readWorkEvidenceCandidate(ctx, tx, grant, before.Candidate.ID, true)
+		if err != nil {
+			return err
+		}
+		access, ok := ctx.Value(workRemoteAccessKey{}).(*workRemoteAccess)
+		if !ok || access.Generations[candidate.Request.Execution.key()] != before.remoteGeneration || workTestDigest(candidate.Remote) != workTestDigest(before.Candidate.Remote) {
+			return errWorkCheckUnavailable
+		}
+		return nil
+	}
 	now, err := a.workCheckTarget(ctx, tx, grant, before.Candidate.ID)
 	if err != nil {
 		return err
@@ -247,8 +238,23 @@ func (a *App) workCheckSnapshot(ctx context.Context, grant agentMCPGrant, id, re
 		return workCheckTarget{}, chat, err
 	}
 	target := value.(workCheckTarget)
+	return a.snapshotWorkCheckNative(ctx, grant.identity.User.ID, target, ref, func(before workCheckTarget, chat chatmodel.Session) (workCheckTarget, error) {
+		value, err := a.parentWorkOperation(ctx, grant, false, func(tx *sql.Tx) (any, error) {
+			now, err := a.workCheckTarget(ctx, tx, grant, id)
+			return finishWorkCheckSnapshot(ctx, tx, before, now, chat, err)
+		})
+		if err != nil {
+			return before, err
+		}
+		return value.(workCheckTarget), nil
+	})
+}
+
+// 两种来源共用原生投影与唯一归属核查；调用者提供自己的授权事务，不合成 runtime grant。
+func (a *App) snapshotWorkCheckNative(ctx context.Context, user string, target workCheckTarget, ref string, recheck func(workCheckTarget, chatmodel.Session) (workCheckTarget, error)) (workCheckTarget, chatmodel.Session, error) {
+	var chat chatmodel.Session
 	// 原生历史 I/O 始终在 SQLite 事务和 live 锁之外。
-	chat, ok := a.accessibleChatContext(ctx, grant.identity.User.ID, target.Chat)
+	chat, ok := a.accessibleChatContext(ctx, user, target.Chat)
 	if !ok {
 		return target, chat, errAgentWorkAccess
 	}
@@ -263,28 +269,26 @@ func (a *App) workCheckSnapshot(ctx context.Context, grant agentMCPGrant, id, re
 	}
 	// attributeTurns 可将已完成回合的 seek anchor 持久解析为原生 ID。
 	// 重新取映射，且拒绝 I/O 期间改变的来源或已有绑定；不改写 history-* ID。
-	value, err = a.parentWorkOperation(ctx, grant, false, func(tx *sql.Tx) (any, error) {
-		now, err := a.workCheckTarget(ctx, tx, grant, id)
-		if err != nil {
-			return nil, err
-		}
-		if !sameWorkCheckSource(now, target) || target.NativeTurn != "" && target.NativeTurn != now.NativeTurn {
-			return nil, errWorkCheckUnavailable
-		}
-		turn, err := workCheckTurn(chat, now.Candidate.Request.Execution.TurnID, now.NativeTurn)
-		if err != nil {
-			return nil, err
-		}
-		now.NativeIDs = slices.Clone(turn.NativeTurnIDs)
-		if turn.NativeTurnID != "" {
-			now.NativeIDs = append(now.NativeIDs, turn.NativeTurnID)
-		}
-		return now, checkWorkCheckNativeOwners(ctx, tx, now)
-	})
+	now, err := recheck(target, chat)
+	return now, chat, err
+}
+
+func finishWorkCheckSnapshot(ctx context.Context, tx *sql.Tx, before, now workCheckTarget, chat chatmodel.Session, err error) (workCheckTarget, error) {
 	if err != nil {
-		return target, chat, err
+		return now, err
 	}
-	return value.(workCheckTarget), chat, nil
+	if !sameWorkCheckSource(now, before) || before.NativeTurn != "" && before.NativeTurn != now.NativeTurn {
+		return now, errWorkCheckUnavailable
+	}
+	turn, err := workCheckTurn(chat, now.Candidate.Request.Execution.TurnID, now.NativeTurn)
+	if err != nil {
+		return now, err
+	}
+	now.NativeIDs = slices.Clone(turn.NativeTurnIDs)
+	if turn.NativeTurnID != "" {
+		now.NativeIDs = append(now.NativeIDs, turn.NativeTurnID)
+	}
+	return now, checkWorkCheckNativeOwners(ctx, tx, now)
 }
 
 func workCheckTurn(chat chatmodel.Session, turnID, nativeID string) (*chatmodel.Turn, error) {
@@ -424,6 +428,13 @@ func (a *App) readWorkCheck(ctx context.Context, grant agentMCPGrant, in agentWo
 	if !chatmodel.ValidID(in.CandidateID) || !chatmodel.ValidID(in.RequestID) || !validWorkText(2048, in.ToolRef) || in.ToolRef == "" || len(in.ToolVersion) != 64 {
 		return read, errWorkCheckUnavailable
 	}
+	candidate, err := a.workCheckCandidate(ctx, grant, in.CandidateID)
+	if err != nil {
+		return read, err
+	}
+	if candidate.Request.Execution.Server != localAgentServer {
+		return a.readRemoteWorkCheck(ctx, grant, candidate, in)
+	}
 	target, chat, err := a.workCheckSnapshot(ctx, grant, in.CandidateID, in.ToolRef)
 	if err != nil {
 		return read, err
@@ -437,13 +448,18 @@ func (a *App) readWorkCheck(ctx context.Context, grant agentMCPGrant, in agentWo
 		return read, errWorkCheckUnavailable
 	}
 	tool := tools[index]
-	candidate := target.Candidate
+	candidate = target.Candidate
 	read = agentWorkCheckRead{agentWorkAssignmentRef: candidate.agentWorkAssignmentRef, ID: chatmodel.NewID(), WorkID: candidate.WorkID, SpecRevision: candidate.SpecRevision,
 		Execution: candidate.Request.Execution, Request: in, SourceChat: target.Chat, SourceSession: target.Session, SourceTurn: tool.NativeTurn, SourceAgent: target.Backend,
 		ToolID: tool.ID, ToolName: tool.Name, Status: tool.Status, ExitCode: tool.ExitCode, DurationMs: tool.duration, Fingerprint: tool.Version,
 		Source: "native_tool", Verification: "unverified", Reason: "candidate_check_binding_unverified", ReadState: "awaiting_delivery",
 		ReadBy: grant.identity.User.ID, ReadTurn: grant.turn, ObservedAt: time.Now().UnixMilli(), Output: tool.output, target: target}
-	_, err = a.parentWorkOperation(ctx, grant, false, func(tx *sql.Tx) (any, error) {
+	return a.finishWorkCheckRead(ctx, grant, read)
+}
+
+func (a *App) finishWorkCheckRead(ctx context.Context, grant agentMCPGrant, read agentWorkCheckRead) (agentWorkCheckRead, error) {
+	target, in := read.target, read.Request
+	_, err := a.parentWorkOperation(ctx, grant, false, func(tx *sql.Tx) (any, error) {
 		if err := a.recheckWorkCheckTarget(ctx, tx, grant, target); err != nil {
 			return nil, err
 		}
@@ -455,7 +471,7 @@ func (a *App) readWorkCheck(ctx context.Context, grant agentMCPGrant, in agentWo
 			return nil, err
 		}
 		if found {
-			if stored.Fingerprint != read.Fingerprint || stored.SourceChat != read.SourceChat || stored.SourceSession != read.SourceSession {
+			if workCheckProviderDigest(stored, false) != workCheckProviderDigest(read, false) {
 				return nil, errWorkCheckUnavailable
 			}
 			stored.Output, stored.ToolName, stored.target = read.Output, read.ToolName, target

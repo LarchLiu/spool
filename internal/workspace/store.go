@@ -247,7 +247,7 @@ func execInTransaction(db *sql.DB, fn func(*sql.Tx) error) error {
 func initializeStoreSchema(db *sql.DB) error {
 	// 将建表 DDL 合并到单事务执行，避免每条语句各自触发 WAL 锁与磁盘同步。
 	if err := execInTransaction(db, func(tx *sql.Tx) error {
-		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + workDelegationSchema + agentWorkRemoteSchema + agentWorkRemoteCandidateSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkHostCheckSchema + agentWorkIndependentReviewSchema + agentWorkAcceptanceSchema + agentWorkReworkSchema + agentWorkCommandSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
+		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + workDelegationSchema + agentWorkRemoteSchema + agentWorkRemoteReworkSchema + agentWorkRemoteCandidateSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkHostCheckSchema + agentWorkIndependentReviewSchema + agentWorkAcceptanceSchema + agentWorkReworkSchema + agentWorkCommandSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
 		return err
 	}); err != nil {
 		return err
@@ -257,6 +257,9 @@ func initializeStoreSchema(db *sql.DB) error {
 	}
 	if err := migrateRemoteWorkShareSchema(db); err != nil {
 		return fmt.Errorf("migrate remote work sharing: %w", err)
+	}
+	if err := migrateWorkReworkSchema(db); err != nil {
+		return fmt.Errorf("migrate work rework execution identities: %w", err)
 	}
 	if err := migrateACPCommandsSchema(db); err != nil {
 		return fmt.Errorf("migrate ACP command catalog: %w", err)

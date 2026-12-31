@@ -80,8 +80,10 @@ type federationAgentPayload struct {
 	Approval     *approvalInput         `json:"approval,omitempty"`
 	// 仅在独立 work-sharing 协商成功且实际分享时发送；旧严格端不收到此字段。
 	WorkShare *remoteWorkShare `json:"work_share,omitempty"`
-	Result    json.RawMessage  `json:"result,omitempty"`
-	Error     string           `json:"error,omitempty"`
+	// 仅在 work-reworks-v1 显式协商后发送；不扩展旧 work_share 合同。
+	WorkRework *agentWorkRework `json:"work_rework,omitempty"`
+	Result     json.RawMessage  `json:"result,omitempty"`
+	Error      string           `json:"error,omitempty"`
 }
 
 type remoteAgentTask struct {
@@ -138,12 +140,14 @@ type remoteAgentOperation struct {
 	WaitSeconds   int    `json:"wait_seconds,omitempty"`
 	Collaboration string `json:"collaboration,omitempty"`
 	// 标题仅属于主会话宿主的收据元数据，不进入服务器间旧版 wire。
-	Title           string                  `json:"title,omitempty"`
-	Work            *agentWorkAssignmentRef `json:"work,omitempty"`
-	autoApproved    bool
-	delegationLimit string
-	remoteWork      *approvedRemoteWork
-	singleTaskRead  bool
+	Title              string                  `json:"title,omitempty"`
+	Work               *agentWorkAssignmentRef `json:"work,omitempty"`
+	autoApproved       bool
+	delegationLimit    string
+	remoteWork         *approvedRemoteWork
+	reworkAcceptanceID string
+	reworkInputDigest  string
+	singleTaskRead     bool
 }
 
 // keyedMutex serializes callers that share a key and lets all others proceed.
@@ -238,14 +242,14 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	if err != nil || verified.Subject == nil {
 		return fail(errFederationDenied)
 	}
-	if request.Operation == federationAttentionCapability || request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability || request.Operation == federationDSHCapability || request.Operation == federationACPCapability || request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates {
+	if request.Operation == federationAttentionCapability || request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability || request.Operation == federationDSHCapability || request.Operation == federationACPCapability || request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates || request.Operation == federationWorkReworks || request.Operation == federationWorkCheckReads {
 		// 探测只返回协议支持情况，不创建联邦用户，也不读取项目。
 		current, err := federationPeer(a.store.db, peer.ID)
 		if err != nil || !current.Accept || current.generation != peer.generation {
 			return fail(errFederationDenied)
 		}
 		answer.Result = json.RawMessage(`true`)
-		if request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates {
+		if request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates || request.Operation == federationWorkReworks || request.Operation == federationWorkCheckReads {
 			answer.Result, _ = json.Marshal(remoteWorkSupport{Version: 1, Read: true, Report: true})
 		}
 		if backend := dynamicDelegationBackend(request.Operation, ""); backend != "" {
@@ -370,6 +374,8 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 			return fail(errFederationDenied)
 		}
 		result, err = a.delegateFederationAgent(ctx, peer, identity, request, *verified.Subject, checked, func(ctx context.Context) error { return authorize(ctx, a.store.db) })
+	case federationWorkCheckRead:
+		result, err = a.receiveRemoteWorkCheck(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, func(tx *sql.Tx) error { return authorize(ctx, tx) })
 	case federationWorkCandidate:
 		result, err = a.receiveRemoteWorkCandidate(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, func(tx *sql.Tx) error { return authorize(ctx, tx) })
 	case federationWorkReports:
@@ -462,6 +468,9 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	if err := validateRemoteWorkShare(request, peer); err != nil {
 		return empty, err
 	}
+	if err := checkRemoteReworkTarget(ctx, a.store.db, peer.ID, source.ID, identity.User.ID, request); err != nil {
+		return empty, err
+	}
 	if request.WorkShare != nil {
 		self, err := a.store.FederationIdentity()
 		if err != nil || request.WorkShare.Item.Server != self.ID {
@@ -519,6 +528,9 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	}
 	if request.WorkShare != nil {
 		prompt += agentWorkPrompt
+		if request.WorkRework != nil {
+			prompt += agentWorkReworkPrompt
+		}
 	}
 	if err := validateMessage(prompt, 0); err != nil {
 		return empty, errors.New("Remote task and context exceed the message limit")
@@ -829,6 +841,9 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 			if err := a.store.checkAgentTaskMessageChildSource(ctx, tx, *input.agentTaskMessages); err != nil {
 				return err
 			}
+			if err := checkRemoteReworkTarget(ctx, tx, peer.ID, source.ID, identity.User.ID, request); err != nil {
+				return err
+			}
 			return bindRemoteWorkCopy(ctx, tx, task, turn.ID)
 		}
 	}
@@ -869,6 +884,9 @@ func (s *Store) saveFederationAgentTaskAdmission(ctx context.Context, peer, subj
 		return err
 	}
 	defer tx.Rollback()
+	if err := checkRemoteReworkTarget(ctx, tx, peer, subject, chat.UserID, request); err != nil {
+		return err
+	}
 	if newChat {
 		if err := insertSession(tx, chat); err != nil {
 			return err
@@ -1248,8 +1266,8 @@ func (a *App) authorizeRemoteAgentSource(ctx context.Context, identity authIdent
 }
 
 func validateRemoteAgentWorkspace(operation remoteAgentOperation) error {
-	if operation.WorkShare != nil {
-		return errors.New("Shared work snapshots are supplied by the host, not client arguments")
+	if operation.WorkShare != nil || operation.WorkRework != nil {
+		return errors.New("Shared work snapshots and rework are supplied by the host, not client arguments")
 	}
 	if operation.Work != nil && (operation.Operation != "delegate" || operation.Conversation != "" || operation.Collaboration != "") {
 		return errors.New("Structured work requires a new child conversation without sibling messaging")
@@ -1376,6 +1394,7 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 	if operation.remoteWork != nil && !operation.remoteWork.incomplete {
 		share := operation.remoteWork.share
 		request.WorkShare = &share
+		request.WorkRework = operation.remoteWork.rework
 	}
 	var configErr error
 	request.ConfigOptions, configErr = normalizeDelegationConfig(request.ConfigOptions)

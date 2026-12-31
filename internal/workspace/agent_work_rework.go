@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	chatmodel "spool/internal/model"
@@ -17,8 +18,9 @@ CREATE TABLE IF NOT EXISTS agent_work_reworks(
  sequence INTEGER PRIMARY KEY AUTOINCREMENT, rework_id TEXT NOT NULL UNIQUE,
  user_id TEXT NOT NULL, origin_chat TEXT NOT NULL, request_id TEXT NOT NULL,
  item_id TEXT NOT NULL, item_revision INTEGER NOT NULL, acceptance_id TEXT NOT NULL,
+ server TEXT NOT NULL DEFAULT 'local',
  task_id TEXT NOT NULL, turn_id TEXT NOT NULL, body TEXT NOT NULL,
- UNIQUE(user_id,origin_chat,request_id), UNIQUE(task_id,turn_id),
+ UNIQUE(user_id,origin_chat,request_id), UNIQUE(server,task_id,turn_id),
  FOREIGN KEY(acceptance_id) REFERENCES agent_work_acceptances(acceptance_id) ON DELETE CASCADE,
  FOREIGN KEY(origin_chat) REFERENCES sessions(id) ON DELETE CASCADE
 );
@@ -94,7 +96,7 @@ type agentWorkReworkInput struct {
 func (a *App) parentWorkReworkCapabilities(grant agentMCPGrant) []codeModeCapability {
 	id := workText(128)
 	return []codeModeCapability{
-		workCapability("delegate_rework", "write", "Explicitly delegate a fresh LOCAL execution for an exact rejection acceptance_id. The host derives the same current item, description, project, Agent and workspace; freezes the rejection reason, candidate identity and recorded check/evidence references; and confirms all shared inputs within 4 KiB. New context does not inherit an ordinary delegation authorization. Existing delegation limits, current permissions and native policy still apply. Stable request_id retries return the original admitted execution. Does not replace an old execution, resolve failures, accept a candidate or close work. Remote rework is unavailable; do not silently change target.",
+		workCapability("delegate_rework", "write", "Explicitly delegate a fresh local or explicitly negotiated remote execution for an exact rejection acceptance_id. The host derives the same current item, description, project, Agent and workspace; freezes the rejection reason, candidate identity and recorded check/evidence references; and confirms all shared inputs within 4 KiB. New context does not inherit an ordinary delegation authorization. Existing delegation limits, current permissions and native policy still apply. Stable request_id retries return the original admitted execution. Does not replace an old execution, resolve failures, accept a candidate or close work. Remote rework requires work-reworks-v1 and the complete structured contract; never silently change target or downgrade the rejection. Remote candidate risk and ordinary acceptance restrictions remain unchanged.",
 			codeModeSchema(map[string]any{"acceptance_id": id, "request_id": id, "message": workText(4096), "context": workText(4096), "model": id, "reasoning_effort": id,
 				"title": workText(80), "config_options": map[string]any{"type": "object", "maxProperties": 64, "additionalProperties": map[string]any{"type": []string{"string", "boolean"}}}}, "acceptance_id", "request_id", "message"),
 			func(ctx context.Context, in agentWorkReworkInput) (any, error) {
@@ -142,9 +144,6 @@ func (a *App) workReworkCause(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 	if err != nil {
 		return cause, item, err
 	}
-	if item.Server != localAgentServer {
-		return cause, item, errors.New("Structured rework handoffs are local only; remote acceptance is not negotiated")
-	}
 	cause = agentWorkReworkCause{AcceptanceID: id, SubmissionID: review.SubmissionID, CandidateID: candidate.ID, WorkID: item.WorkID, SpecRevision: item.SpecRevision,
 		agentWorkAssignmentRef: item.agentWorkAssignmentRef, Execution: candidate.Request.Execution, Kind: candidate.Request.Kind, Head: candidate.Head, Tree: candidate.Tree, Digest: candidate.Digest,
 		Reason: decision.Request.Reason, Source: decision.Source, DecidedBy: decision.DecidedBy, ReviewVersion: review.Version, DecisionVersion: decision.Request.ReviewVersion, Reasons: decision.Review.Reasons,
@@ -180,6 +179,21 @@ func (a *App) delegateWorkRework(ctx context.Context, grant agentMCPGrant, in ag
 		if !errors.Is(err, errAgentWorkAccess) {
 			return nil, err
 		}
+		// 丢失回执后，持久分享只允许精确输入的只读恢复，不复活旧拒绝或批准。
+		prior, err := readWorkJSON[agentWorkRework](tx.QueryRowContext(ctx, `SELECT r.body FROM agent_work_remote_rework_shares r JOIN agent_work_remote_shares w ON w.share_id=r.share_id WHERE w.user_id=? AND w.origin_chat=? AND w.request_id=?`, grant.identity.User.ID, grant.chat, in.RequestID))
+		if err == nil {
+			if prior.InputDigest != digest || prior.Cause.AcceptanceID != in.AcceptanceID {
+				return nil, errors.New("Rework request ID already belongs to different inputs")
+			}
+			_, candidate, err := a.readWorkSubmission(ctx, tx, grant, prior.Cause.SubmissionID)
+			if err != nil {
+				return nil, err
+			}
+			return readWorkItem(ctx, tx, grant, candidate.agentWorkAssignmentRef)
+		}
+		if !errors.Is(err, errAgentWorkAccess) {
+			return nil, err
+		}
 		_, item, err := a.workReworkCause(ctx, tx, grant, in.AcceptanceID)
 		return item, err
 	})
@@ -187,6 +201,17 @@ func (a *App) delegateWorkRework(ctx context.Context, grant agentMCPGrant, in ag
 		return nil, err
 	}
 	if prior, ok := value.(agentWorkRework); ok {
+		if prior.Target.Server != localAgentServer {
+			body, err := a.remoteAgentAuthorized(ctx, grant.identity, grant.chat, grant.turn, remoteAgentOperation{Server: prior.Target.Server, singleTaskRead: true, federationAgentPayload: federationAgentPayload{Operation: "task", TaskID: prior.Target.TaskID}}, func(op string) error { return a.authorizeFederationCodeMode(grant, op) })
+			if err != nil {
+				return nil, err
+			}
+			var task remoteAgentTask
+			if json.Unmarshal(body, &task) != nil || task.ID != prior.Target.TaskID || task.TurnID != prior.Target.TurnID {
+				return nil, errAgentWorkAccess
+			}
+			return a.agentDelegationMCPResult(grant, prior.Target.Server, task)
+		}
 		task, err := a.federationAgentTask(localAgentServer, grant.identity.User.ID, grant.identity.User.ID, federationAgentPayload{Operation: "task", OriginChat: grant.chat, TaskID: prior.Target.TaskID}, nil)
 		if err != nil {
 			return nil, err
@@ -194,6 +219,20 @@ func (a *App) delegateWorkRework(ctx context.Context, grant agentMCPGrant, in ag
 		return a.agentDelegationMCPResult(grant, localAgentServer, task)
 	}
 	item := value.(agentWorkItem)
+	if item.Server != localAgentServer {
+		limit, err := readDelegationLimit(a.store.db.QueryRow, grant)
+		if err != nil {
+			return nil, err
+		}
+		request := remoteAgentOperation{Server: item.Server, Title: in.Title, Work: &item.agentWorkAssignmentRef, delegationLimit: limit,
+			reworkAcceptanceID: in.AcceptanceID, reworkInputDigest: digest,
+			federationAgentPayload: federationAgentPayload{Operation: "delegate", Project: item.Project, Backend: item.Backend, WorkspaceID: item.Workspace,
+				RequestID: in.RequestID, Message: in.Message, Context: in.Context, Model: in.Model, Effort: in.Effort, ConfigOptions: in.ConfigOptions}}
+		if err := a.prepareRemoteAgentWork(ctx, grant, &request); err != nil {
+			return nil, err
+		}
+		return a.callAgentCodeModeTarget(ctx, grant, request)
+	}
 	task, err := a.delegateLocalAgent(ctx, grant, localDelegationInput{Project: item.Project, Backend: item.Backend, Model: in.Model, Effort: in.Effort, ConfigOptions: in.ConfigOptions,
 		Message: in.Message, Context: in.Context, RequestID: in.RequestID, WorkspaceID: item.Workspace, Title: in.Title, Work: &item.agentWorkAssignmentRef,
 		ReworkAcceptanceID: in.AcceptanceID, reworkInputDigest: digest})
@@ -227,20 +266,30 @@ func (w *approvedAgentWork) bindRework(ctx context.Context, tx *sql.Tx, grant ag
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO agent_work_reworks(rework_id,user_id,origin_chat,request_id,item_id,item_revision,acceptance_id,task_id,turn_id,body) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		record.ID, grant.identity.User.ID, grant.chat, record.RequestID, w.item.ItemID, w.item.ItemRevision, w.rework.AcceptanceID, task.ID, task.TurnID, string(body))
+	_, err = tx.ExecContext(ctx, `INSERT INTO agent_work_reworks(rework_id,user_id,origin_chat,request_id,item_id,item_revision,acceptance_id,server,task_id,turn_id,body) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		record.ID, grant.identity.User.ID, grant.chat, record.RequestID, w.item.ItemID, w.item.ItemRevision, w.rework.AcceptanceID, record.Target.Server, task.ID, task.TurnID, string(body))
 	return err
 }
 
 func (a *App) childWorkReworkCapability(grant agentMCPGrant) codeModeCapability {
 	return workCapability("get_rework", "read", "Read only the rework handoff frozen for your exact admitted task/turn. Original rejection/checks are reference data, not new authority or proof that failures are resolved. No arbitrary rejection, candidate or execution ID may be supplied.", codeModeSchema(nil),
 		func(ctx context.Context, _ struct{}) (any, error) {
+			if grant.messageTask != nil && grant.messageTask.peer != localAgentServer {
+				return a.remoteChildWorkOperation(ctx, grant, false, func(tx *sql.Tx) (any, error) {
+					record, err := readWorkJSON[agentWorkRework](tx.QueryRowContext(ctx, `SELECT body FROM agent_work_remote_rework_copies WHERE task_id=?`, grant.messageTask.task))
+					if err != nil || record.Target.TaskID != grant.messageTask.task || record.Target.Conversation != grant.chat {
+						return nil, errAgentWorkAccess
+					}
+					record.Target.TurnID = grant.turn
+					return record, nil
+				})
+			}
 			return a.childWorkOperation(ctx, grant, false, func(tx *sql.Tx) (any, error) {
 				_, parent, err := assignedWorkItem(ctx, tx, grant)
 				if err != nil {
 					return nil, err
 				}
-				return readWorkJSON[agentWorkRework](tx.QueryRowContext(ctx, `SELECT body FROM agent_work_reworks WHERE user_id=? AND origin_chat=? AND task_id=? AND turn_id=?`, parent.identity.User.ID, parent.chat, grant.messageTask.task, grant.turn))
+				return readWorkJSON[agentWorkRework](tx.QueryRowContext(ctx, `SELECT body FROM agent_work_reworks WHERE user_id=? AND origin_chat=? AND server=? AND task_id=? AND turn_id=?`, parent.identity.User.ID, parent.chat, localAgentServer, grant.messageTask.task, grant.turn))
 			})
 		})
 }
@@ -289,10 +338,10 @@ func (a *App) listWorkReworks(ctx context.Context, tx *sql.Tx, grant agentMCPGra
 // 只投影当前事实，不改写拒绝、失败、停止责任或历史接受结论。
 func (a *App) projectWorkRework(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, view *agentWorkReworkView) error {
 	if _, _, err := a.readWorkSubmission(ctx, tx, grant, view.Cause.SubmissionID); err != nil {
-		return err
+		return fmt.Errorf("Read rework rejection: %w", err)
 	}
 	if _, _, _, err := a.ownedWorkExecution(ctx, tx, grant, view.Target); err != nil {
-		return err
+		return fmt.Errorf("Read rework target: %w", err)
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_work_relations WHERE user_id=? AND origin_chat=? AND kind='replace_execution' AND source_key=? AND target_key=?)`,
 		grant.identity.User.ID, grant.chat, view.Cause.Execution.key(), view.Target.key()).Scan(&view.ReplacementRecorded); err != nil {

@@ -36,6 +36,7 @@ type agentWorkHumanReview struct {
 	Decisions          any                 `json:"decisions"`
 	Confirmations      any                 `json:"confirmations"`
 	HostChecks         any                 `json:"host_checks"`
+	CheckReads         any                 `json:"check_reads,omitempty"`
 	IndependentReviews any                 `json:"independent_reviews"`
 	Reworks            agentWorkReworkPage `json:"reworks"`
 	AcceptanceState    string              `json:"acceptance_state"`
@@ -94,6 +95,10 @@ func (a *App) humanWorkReview(ctx context.Context, tx *sql.Tx, scope agentMCPGra
 	if err != nil {
 		return agentWorkHumanReview{}, err
 	}
+	checkReads, err := listWorkCheckReads(ctx, tx, scope, candidate.ID, 0)
+	if err != nil {
+		return agentWorkHumanReview{}, err
+	}
 	independentReviews, err := listWorkIndependentReviews(ctx, tx, scope, candidate.ID, 0)
 	if err != nil {
 		return agentWorkHumanReview{}, err
@@ -108,7 +113,7 @@ func (a *App) humanWorkReview(ctx context.Context, tx *sql.Tx, scope agentMCPGra
 	}
 	handedBack, err := workAcceptanceHandedBack(ctx, tx, scope, candidate)
 	return agentWorkHumanReview{Submission: submission, Candidate: candidate, Spec: spec, Review: review,
-		Decisions: decisions, Confirmations: confirmations, HostChecks: hostChecks, IndependentReviews: independentReviews, Reworks: reworks, AcceptanceState: state, HandedBack: handedBack}, err
+		Decisions: decisions, Confirmations: confirmations, HostChecks: hostChecks, CheckReads: checkReads, IndependentReviews: independentReviews, Reworks: reworks, AcceptanceState: state, HandedBack: handedBack}, err
 }
 
 func (a *App) humanWorkList(ctx context.Context, tx *sql.Tx, scope agentMCPGrant, after int64) (any, error) {
@@ -299,11 +304,11 @@ func (a *App) agentWorkHuman(ctx context.Context, identity authIdentity, in agen
 	if in.Operation == "delegations" || in.Operation == "revoke_delegation" || in.Operation == "limit_delegation" {
 		return a.humanWorkDelegations(ctx, identity, in)
 	}
-	if in.ApprovalID != "" || in.OriginTurn != "" || !chatmodel.ValidID(in.OriginChat) || in.After < 0 || !slices.Contains([]string{"list", "review", "confirmations", "decisions", "host_checks", "independent_reviews", "reworks", "confirm_checks", "decide"}, in.Operation) {
+	if in.ApprovalID != "" || in.OriginTurn != "" || !chatmodel.ValidID(in.OriginChat) || in.After < 0 || !slices.Contains([]string{"list", "review", "confirmations", "decisions", "host_checks", "check_reads", "independent_reviews", "reworks", "confirm_checks", "decide"}, in.Operation) {
 		return nil, errAgentWorkAccess
 	}
 	write := in.Operation == "confirm_checks" || in.Operation == "decide"
-	if !write && (in.RequestID != "" || in.ReviewVersion != "" || len(in.Checks) > 0 || in.Decision != "" || in.Reason != "" || in.AcceptRisk) || !slices.Contains([]string{"list", "confirmations", "decisions", "host_checks", "independent_reviews", "reworks"}, in.Operation) && in.After != 0 {
+	if !write && (in.RequestID != "" || in.ReviewVersion != "" || len(in.Checks) > 0 || in.Decision != "" || in.Reason != "" || in.AcceptRisk) || !slices.Contains([]string{"list", "confirmations", "decisions", "host_checks", "check_reads", "independent_reviews", "reworks"}, in.Operation) && in.After != 0 {
 		return nil, errAgentWorkAccess
 	}
 	if in.Operation == "list" && in.SubmissionID != "" || in.Operation != "list" && !chatmodel.ValidID(in.SubmissionID) {
@@ -390,6 +395,12 @@ func (a *App) agentWorkHuman(ctx context.Context, identity authIdentity, in agen
 				return nil, err
 			}
 			return listWorkIndependentReviews(ctx, tx, scope, candidate.ID, in.After)
+		case "check_reads":
+			_, candidate, err := a.readWorkSubmission(ctx, tx, scope, in.SubmissionID)
+			if err != nil {
+				return nil, err
+			}
+			return listWorkCheckReads(ctx, tx, scope, candidate.ID, in.After)
 		case "host_checks":
 			_, candidate, err := a.readWorkSubmission(ctx, tx, scope, in.SubmissionID)
 			if err != nil {

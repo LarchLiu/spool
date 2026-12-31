@@ -91,6 +91,32 @@ func (d *agentWorkCheckDelivery) delivered(ctx context.Context, a *App, grant ag
 		if checked[read.ID] {
 			continue
 		}
+		if read.Remote != nil {
+			raw, _ := json.Marshal(read.Request)
+			scoped, err := a.preflightWorkRemoteRecords(ctx, grant, raw, "work.read_check")
+			if err != nil {
+				return nil, err
+			}
+			next, err := a.readWorkCheck(scoped, grant, read.Request)
+			if err != nil {
+				return nil, err
+			}
+			if next.target.remoteGeneration != read.target.remoteGeneration || workCheckProviderDigest(next, true) != workCheckProviderDigest(read, true) || next.ToolName != read.ToolName {
+				return nil, errWorkCheckUnavailable
+			}
+			access := scoped.Value(workRemoteAccessKey{}).(*workRemoteAccess)
+			if prior, ok := ctx.Value(workRemoteAccessKey{}).(*workRemoteAccess); ok {
+				for key, proof := range prior.Proofs {
+					if generation, found := access.Generations[key]; found && generation != prior.Generations[key] {
+						return nil, errWorkCheckUnavailable
+					}
+					access.Proofs[key], access.Generations[key] = proof, prior.Generations[key]
+				}
+			}
+			ctx = context.WithValue(ctx, workRemoteAccessKey{}, access)
+			checked[read.ID] = true
+			continue
+		}
 		target, chat, err := a.workCheckSnapshot(ctx, grant, read.Request.CandidateID, read.Request.ToolRef)
 		if err != nil {
 			return nil, err
@@ -120,7 +146,7 @@ func (d *agentWorkCheckDelivery) delivered(ctx context.Context, a *App, grant ag
 				return nil, err
 			}
 			if found {
-				if stored.Fingerprint != read.Fingerprint || stored.SourceSession != read.SourceSession || stored.SourceChat != read.SourceChat {
+				if workCheckProviderDigest(stored, false) != workCheckProviderDigest(read, false) {
 					return nil, errWorkCheckUnavailable
 				}
 				read = stored

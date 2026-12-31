@@ -344,6 +344,9 @@ func (a *App) reviewWorkExecutions(ctx context.Context, tx *sql.Tx, grant agentM
 		if err := rows.Scan(&fact.Server, &fact.TaskID, &fact.TurnID, &fact.ItemID, &fact.Status, &fact.QueryIssue, &fact.StopState, &state); err != nil {
 			return err
 		}
+		if access, ok := ctx.Value(workRemoteAccessKey{}).(*workRemoteAccess); ok && access.ExecutionIssues[(agentWorkExecutionRef{Server: fact.Server, TaskID: fact.TaskID, TurnID: fact.TurnID}).key()] {
+			fact.QueryIssue = "remote_execution_query_unavailable"
+		}
 		journal := fact.Status
 		conflict := false
 		if fact.TaskID == "" {

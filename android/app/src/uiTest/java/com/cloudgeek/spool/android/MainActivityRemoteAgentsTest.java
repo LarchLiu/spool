@@ -34,7 +34,7 @@ public class MainActivityRemoteAgentsTest {
         JSONObject workCandidate = json("candidate_id", "candidate", "digest", "exact-digest", "file_count", 2,
                 "request", json("kind", "files", "paths", new JSONArray().put("reports/a.txt").put("reports/b.txt")));
         JSONArray workChecks;
-        JSONObject workHostPage, workReviewPage, workGrants, workReworkPage;
+        JSONObject workHostPage, workReadPage, workReviewPage, workGrants, workReworkPage;
         String workVerification = "";
         final List<JSONObject> workRequests = new ArrayList<>();
         String remoteMessage = "";
@@ -76,7 +76,11 @@ public class MainActivityRemoteAgentsTest {
                                 "review", json("review_version", workPassed ? "confirmed-version" : "initial-version", "current", true, "human_eligible", workPassed, "ordinary_eligible", workPassed && workOrdinary,
                                         "verification", workVerification.isEmpty() ? workPassed && workOrdinary ? "human_confirmed" : "unverified" : workVerification, "required_checks", workChecks != null ? workChecks : new JSONArray().put(json("check_id", "smoke", "description", "Verify artifact", "status", workPassed ? "passed" : "missing", "sources", new JSONArray().put("human_confirmed")))),
                                 "confirmations", json("items", workPassed && workVerification.isEmpty() ? new JSONArray().put(json("confirmation_id", "confirmed", "source", "human_confirmed", "confirmed_by", "real-user", "request", json("checks", new JSONArray().put(json("check_id", "smoke", "status", "passed", "basis", "Checked this exact candidate"))))) : new JSONArray()),
-                                "host_checks", workHostPage, "independent_reviews", workReviewPage, "reworks", workReworkPage, "decisions", json("items", new JSONArray())));
+                                "host_checks", workHostPage, "check_reads", workReadPage, "independent_reviews", workReviewPage, "reworks", workReworkPage, "decisions", json("items", new JSONArray())));
+                        case "check_reads":
+                            assertEquals(4, input.getInt("after")); assertFalse(input.has("request_id")); assertEquals("submitted", input.getString("submission_id"));
+                            JSONObject read = new JSONObject(workReadPage.getJSONArray("items").getJSONObject(0).toString()); read.put("check_read_id", "second-read");
+                            return envelope(200, json("items", new JSONArray().put(read)));
                         case "independent_reviews":
                             assertEquals(7, input.getInt("after")); assertFalse(input.has("request_id")); assertEquals("submitted", input.getString("submission_id"));
                             return envelope(200,json("items",new JSONArray().put(json("review_id","two","request",json("check_id","content"),"state","finished","status","passed","source","independent_review","reviewer","codex","basis","Second review basis"))));
@@ -320,7 +324,13 @@ public class MainActivityRemoteAgentsTest {
             if (remote) candidateRequest.put("execution", json("server", "remote-server"));
             fixture.workCandidate = json("candidate_id", "candidate", "head", "a".repeat(40), "file_count", 0,
                     "request", candidateRequest, immutable ? "tree" : "digest", "b".repeat(64));
-            if (remote) fixture.workCandidate.put("remote", json("share_id", "remote-share", "share_revision", 1, "snapshot_digest", "c".repeat(64)));
+            if (remote) {
+                fixture.workCandidate.put("remote", json("share_id", "remote-share", "share_revision", 1, "snapshot_digest", "c".repeat(64)));
+                fixture.workReadPage = json("items", new JSONArray().put(json("check_read_id", "first-read", "tool_id", "remote-check", "source", "agent_observed", "verification", "unverified", "reported_status", "completed", "reported_exit_code", 0, "fingerprint", "d".repeat(64), "read_by", "actual-reader", "read_agent", "codex", "read_turn", "parent-turn", "execution", json("server", "remote-server", "task_id", "remote-task", "turn_id", "remote-turn"), "source_agent", "codex", "source_chat", "remote-chat", "source_session", "native-session", "source_turn", "native-turn", "remote", fixture.workCandidate.getJSONObject("remote"))), "next", 4);
+                fixture.workReworkPage = json("items", new JSONArray().put(json("rework_id", "remote-rework", "state", "pending_acceptance", "resolved", false, "replacement_recorded", true,
+                        "target", json("server", "remote-server", "task_id", "new-task", "turn_id", "new-turn"), "cause", json("acceptance_id", "rejection", "candidate_id", "old-candidate",
+                                "execution", json("server", "remote-server", "task_id", "old-task", "turn_id", "old-turn"), "reason", "Correct original rejection", "source", "human_confirmed", "decided_by", "real-user", "required_checks", new JSONArray()))));
+            }
             prepare(h, fixture);
             View entry = button(h.get("root"), "Work acceptance"); assertNotNull(entry); entry.performClick(); drain(h);
             NativeWorkAcceptance work = ReflectionHelpers.getField(h.get("remoteAgents"), "workDialog");
@@ -335,6 +345,10 @@ public class MainActivityRemoteAgentsTest {
                 assertTrue(body.contains("Work share: remote-share · 1"));
                 assertTrue(body.contains("Snapshot digest: " + "c".repeat(64)));
                 assertTrue(body.contains("Remote identity is not a host-verified check. Explicit risk acceptance is required."));
+                for (String line : List.of("Native check read receipts", "Observed by actual-reader · codex · parent-turn", "Server: remote-server · remote-task · remote-turn", "codex · remote-chat · native-session · native-turn", "Native output reads do not verify this candidate or satisfy required checks.", "remote-check · completed · agent_observed · Unverified · first-read")) assertTrue(line, body.contains(line));
+                button(dialog.body, "Load more · Native check read receipts").performClick(); drain(h);
+                assertTrue(allText(dialog.body).contains("remote-check · completed · agent_observed · Unverified · second-read"));
+                for (String line : List.of("Rework remains unresolved · remote-rework", "Rejected execution: remote-server · old-task · old-turn", "Replacement execution · Server: remote-server", "Replacement execution: new-task · new-turn")) assertTrue(line, body.contains(line));
             }
             assertEquals(!immutable, body.contains("File count: 0"));
             assertTrue(body.contains("Pending acceptance"));

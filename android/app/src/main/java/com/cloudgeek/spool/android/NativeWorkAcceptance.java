@@ -219,12 +219,29 @@ final class NativeWorkAcceptance {
         text(dialog.body, ui.t("Output digest") + ": " + command.optString("output_digest") + " · " + command.optInt("output_bytes"));
         text(dialog.body, ui.t("Check stop confirmed") + ": " + ui.t(command.optBoolean("cleanup_confirmed") ? "On" : "Off"));
     }
+    private void checkReadReceipt(JSONObject item) {
+        text(dialog.body, item.optString("tool_id") + " · " + item.optString("reported_status") + " · " + item.optString("source") + " · " + ui.t("Unverified") + " · " + item.optString("check_read_id"));
+        text(dialog.body, ui.t("Observed by {name}", "name", item.optString("read_by")) + " · " + item.optString("read_agent") + " · " + item.optString("read_turn"));
+        JSONObject execution = item.optJSONObject("execution"), remote = item.optJSONObject("remote");
+        if (execution != null) text(dialog.body, ui.t("Server") + ": " + execution.optString("server") + " · " + execution.optString("task_id") + " · " + execution.optString("turn_id"));
+        List<String> source = new ArrayList<>();
+        for (String field : new String[]{"source_agent", "source_chat", "source_session", "source_turn"}) if (!item.optString(field).isEmpty()) source.add(item.optString(field));
+        text(dialog.body, String.join(" · ", source));
+        if (remote != null) {
+            text(dialog.body, ui.t("Work share") + ": " + remote.optString("share_id") + " · " + remote.optInt("share_revision"));
+            text(dialog.body, ui.t("Snapshot digest") + ": " + remote.optString("snapshot_digest"));
+        }
+        if (!item.isNull("reported_exit_code")) text(dialog.body, ui.t("Exit code") + ": " + item.optInt("reported_exit_code"));
+        text(dialog.body, ui.t("Digest") + ": " + item.optString("fingerprint"));
+    }
     private void reworkReceipt(JSONObject item) {
         text(dialog.body, ui.t(item.optBoolean("resolved") ? "Rework accepted" : "Rework remains unresolved") + " · " + item.optString("rework_id"));
         if (item.optBoolean("resolved") && item.optString("state").equals("accepted_unverified")) text(dialog.body, ui.t("Candidate accepted with unverified risk"));
         JSONObject cause = item.optJSONObject("cause"), target = item.optJSONObject("target");
         if (cause != null) {
             text(dialog.body, ui.t("Rejected candidate") + ": " + cause.optString("candidate_id") + " · " + cause.optString("acceptance_id"));
+            JSONObject execution = cause.optJSONObject("execution");
+            if (execution != null) text(dialog.body, ui.t("Rejected execution") + ": " + execution.optString("server") + " · " + execution.optString("task_id") + " · " + execution.optString("turn_id"));
             text(dialog.body, cause.optString("reason"));
             text(dialog.body, cause.optString("source") + " · " + cause.optString("decided_by"));
             if (!cause.optString("head").isEmpty()) text(dialog.body, "HEAD: " + cause.optString("head"));
@@ -236,7 +253,10 @@ final class NativeWorkAcceptance {
                 text(dialog.body, check.optString("check_id") + " · " + check.optString("status") + " · " + check.optString("source") + " · " + check.optString("evidence_id"));
             }
         }
-        if (target != null) text(dialog.body, ui.t("Replacement execution") + ": " + target.optString("task_id") + " · " + target.optString("turn_id"));
+        if (target != null) {
+            text(dialog.body, ui.t("Replacement execution") + ": " + target.optString("task_id") + " · " + target.optString("turn_id"));
+            if (!target.optString("server").isEmpty()) text(dialog.body, ui.t("Replacement execution") + " · " + ui.t("Server") + ": " + target.optString("server"));
+        }
         text(dialog.body, ui.t("Explicit replacement recorded") + ": " + ui.t(item.optBoolean("replacement_recorded") ? "On" : "Off"));
     }
     private void history(String id, String kind, JSONObject page) {
@@ -245,7 +265,9 @@ final class NativeWorkAcceptance {
         if (items != null) for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i); if (item == null) continue;
             JSONObject request = item.optJSONObject("request");
-            if (kind.equals("host_checks")) {
+            if (kind.equals("check_reads")) {
+                checkReadReceipt(item);
+            } else if (kind.equals("host_checks")) {
                 JSONObject test = item.optJSONObject("test"), command = item.optJSONObject("command");
                 text(dialog.body, (request == null ? "" : request.optString("check_id")) + " · " + item.optString("status") + " · " + ui.t(evidenceLabel(item.optString("source"))) + (test == null && command == null ? " · " + item.optString("checked_by") : ""));
                 if (command != null) commandReceipt(item, command);
@@ -280,7 +302,7 @@ final class NativeWorkAcceptance {
         long next = page.optLong("next");
         if (next > 0) {
             final Button[] more = new Button[1];
-            more[0] = button(ui.t("Load more") + " · " + ui.t(kind.equals("reworks") ? "Rework handoffs" : kind.equals("host_checks") ? "Host check evidence" : kind.equals("independent_reviews") ? "Independent review evidence" : kind.equals("confirmations") ? "Verification basis" : "Decision basis"), () -> request(json("operation", kind, "submission_id", id, "after", next), result -> {
+            more[0] = button(ui.t("Load more") + " · " + ui.t(kind.equals("reworks") ? "Rework handoffs" : kind.equals("check_reads") ? "Native check read receipts" : kind.equals("host_checks") ? "Host check evidence" : kind.equals("independent_reviews") ? "Independent review evidence" : kind.equals("confirmations") ? "Verification basis" : "Decision basis"), () -> request(json("operation", kind, "submission_id", id, "after", next), result -> {
                 dialog.body.removeView(more[0]); buttons.remove(more[0]); history(id, kind, result);
             }));
         }
@@ -371,6 +393,12 @@ final class NativeWorkAcceptance {
             watch(basis,enable);for(EditText view:bases)watch(view,enable);risk.setOnCheckedChangeListener((view,checked)->enable.run());
             for(Spinner status:statuses)status.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long item){enable.run();}public void onNothingSelected(android.widget.AdapterView<?> parent){enable.run();}});
             eligibility=enable; enable.run();button("Refresh",()->review(id));
+            JSONObject reads = value.optJSONObject("check_reads");
+            if (reads != null && reads.optJSONArray("items") != null && reads.optJSONArray("items").length() > 0) {
+                text(dialog.body, ui.t("Native check read receipts"));
+                text(dialog.body, ui.t("Native output reads do not verify this candidate or satisfy required checks."));
+            }
+            history(id, "check_reads", reads);
             JSONObject hostChecks=value.optJSONObject("host_checks");
             if(hostChecks!=null && hostChecks.optJSONArray("items")!=null && hostChecks.optJSONArray("items").length()>0)text(dialog.body,ui.t("Host check evidence"));
             history(id, "host_checks", hostChecks);

@@ -40,9 +40,15 @@ function evidenceLabel(source?: string): MessageKey {
   if (source === "independent_review") return "Independent review";
   return source === "host_verified" ? "Host verified" : source === "human_confirmed" ? "Human confirmed" : source === "verified" ? "Verified evidence" : "Unverified";
 }
+type CheckRead = {
+  check_read_id: string; source: string; verification: string; read_by: string; read_turn: string; read_agent: string;
+  execution: { server: string; task_id?: string; turn_id: string }; source_chat: string; source_session?: string; source_turn?: string; source_agent: string;
+  tool_id: string; reported_status: string; reported_exit_code?: number; fingerprint: string;
+  remote?: { share_id: string; share_revision: number; snapshot_digest: string };
+};
 type Rework = {
-  rework_id: string; target: { task_id: string; turn_id: string }; state: string; resolved: boolean; replacement_recorded: boolean;
-  cause: { acceptance_id: string; candidate_id: string; reason: string; source: string; decided_by: string; head?: string; tree?: string; digest?: string;
+  rework_id: string; target: { server?: string; task_id: string; turn_id: string }; state: string; resolved: boolean; replacement_recorded: boolean;
+  cause: { acceptance_id: string; candidate_id: string; execution?: { server: string; task_id: string; turn_id: string }; reason: string; source: string; decided_by: string; head?: string; tree?: string; digest?: string;
     required_checks: { check_id: string; status: string; source?: string; evidence_id?: string }[] };
 };
 type Page<T> = { items: T[]; next?: number };
@@ -66,6 +72,7 @@ type Review = {
   decisions: Page<Decision>;
   confirmations?: Page<Confirmation>;
   host_checks?: Page<HostCheck>;
+  check_reads?: Page<CheckRead>;
   independent_reviews?: Page<IndependentReview>;
   reworks?: Page<Rework>;
   acceptance_state?: string;
@@ -149,9 +156,9 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
     retry.current = undefined;
     if (alive.current) { setDrafts({}); await review(value.submission.submission_id); }
   }
-  async function history(kind: "confirmations" | "decisions" | "host_checks" | "independent_reviews" | "reworks") {
+  async function history(kind: "confirmations" | "decisions" | "host_checks" | "check_reads" | "independent_reviews" | "reworks") {
     if (!value) return;
-    const page = await remote.work<Page<Confirmation | Decision | HostCheck | IndependentReview | Rework>>({ operation: kind, submission_id: value.submission.submission_id, after: value[kind]?.next });
+    const page = await remote.work<Page<Confirmation | Decision | HostCheck | CheckRead | IndependentReview | Rework>>({ operation: kind, submission_id: value.submission.submission_id, after: value[kind]?.next });
     if (alive.current) setValue(old => old ? { ...old, [kind]: { items: [...(old[kind]?.items ?? []), ...page.items], next: page.next } } : old);
   }
   const checks = value?.review.required_checks ?? [];
@@ -236,6 +243,17 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
           <button type="button" disabled={busy || !validReason || !value.review.human_eligible || !value.review.ordinary_eligible && !risk} onClick={() => void run(() => mutate({ operation: "decide", decision: value.review.ordinary_eligible ? "accept" : "accept_unverified", reason, ...(!value.review.ordinary_eligible ? { accept_unverified_risk: true } : {}) }))}>{t("Accept candidate")}</button>
           <button type="button" disabled={busy} onClick={() => void run(() => review(value.submission.submission_id))}>{t("Refresh")}</button>
         </div>
+        {!!value.check_reads?.items.length && <><h4>{t("Native check read receipts")}</h4><p>{t("Native output reads do not verify this candidate or satisfy required checks.")}</p></>}
+        {value.check_reads?.items.map(read => <section key={read.check_read_id}>
+          <p>{read.tool_id} · {read.reported_status} · {read.source} · {t("Unverified")} · {read.check_read_id}</p>
+          <p>{t("Observed by {name}", { name: read.read_by })} · {read.read_agent} · {read.read_turn}</p>
+          <p>{t("Server")}: {read.execution.server} · {read.execution.task_id} · {read.execution.turn_id}</p>
+          <p>{[read.source_agent, read.source_chat, read.source_session, read.source_turn].filter(Boolean).join(" · ")}</p>
+          {read.remote && <><p>{t("Work share")}: {read.remote.share_id} · {read.remote.share_revision}</p><p>{t("Snapshot digest")}: {read.remote.snapshot_digest}</p></>}
+          {read.reported_exit_code != null && <p>{t("Exit code")}: {read.reported_exit_code}</p>}
+          <p>{t("Digest")}: {read.fingerprint}</p>
+        </section>)}
+        {!!value.check_reads?.next && <button type="button" disabled={busy} onClick={() => void run(() => history("check_reads"))}>{t("Load more")} · {t("Native check read receipts")}</button>}
         {!!value.host_checks?.items.length && <h4>{t("Host check evidence")}</h4>}
         {value.host_checks?.items.map(check => <div key={check.host_check_id}>
           <p>{check.request.check_id} · {check.status} · {t(evidenceLabel(check.source))}{!check.test && !check.command && ` · ${check.checked_by}`}</p>
@@ -275,12 +293,14 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
           <p role="status">{t(entry.resolved ? "Rework accepted" : "Rework remains unresolved")} · {entry.rework_id}</p>
           {entry.resolved && entry.state === "accepted_unverified" && <p>{t("Candidate accepted with unverified risk")}</p>}
           <p>{t("Rejected candidate")}: {entry.cause.candidate_id} · {entry.cause.acceptance_id}</p>
+          {entry.cause.execution && <p>{t("Rejected execution")}: {entry.cause.execution.server} · {entry.cause.execution.task_id} · {entry.cause.execution.turn_id}</p>}
           <p>{entry.cause.reason}</p><p>{entry.cause.source} · {entry.cause.decided_by}</p>
           {entry.cause.head && <p>HEAD: {entry.cause.head}</p>}
           {entry.cause.tree && <p>{t("Git tree")}: {entry.cause.tree}</p>}
           {entry.cause.digest && <p>{t("Digest")}: {entry.cause.digest}</p>}
           {entry.cause.required_checks.map(check => <p key={check.check_id}>{check.check_id} · {check.status} · {check.source} · {check.evidence_id}</p>)}
           <p>{t("Replacement execution")}: {entry.target.task_id} · {entry.target.turn_id}</p>
+          {entry.target.server && <p>{t("Replacement execution")} · {t("Server")}: {entry.target.server}</p>}
           <p>{t("Explicit replacement recorded")}: {t(entry.replacement_recorded ? "On" : "Off")}</p>
         </section>)}
         {!!value.reworks?.next && <button type="button" disabled={busy} onClick={() => void run(() => history("reworks"))}>{t("Load more")} · {t("Rework handoffs")}</button>}

@@ -49,8 +49,15 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
         submission: { submission_id: "submitted" }, candidate, spec: { goal: "Review artifact", acceptance: "Match the exact candidate" },
         review: { review_version: passed ? "confirmed-version" : "initial-version", current: true, human_eligible: passed, ordinary_eligible: passed && ordinary, verification: passed && ordinary ? "human_confirmed" : "unverified", reasons: [], required_checks: [{ check_id: "smoke", description: "Verify artifact", sources: ["human_confirmed"], status: passed ? "passed" : "missing", confirmed_by: passed ? "real-user" : "" }] },
         confirmations: { items: passed ? [{ confirmation_id: "confirmed", source: "human_confirmed", confirmed_by: "real-user", request: { checks: [{ check_id: "smoke", status: "passed", basis: "Checked this exact candidate" }] } }] : [] },
+        ...(remote ? { check_reads: { items: [{ check_read_id: "first-read", tool_id: "remote-check", source: "agent_observed", verification: "unverified", reported_status: "completed", reported_exit_code: 0, fingerprint: "d".repeat(64), read_by: "actual-reader", read_agent: "codex", read_turn: "parent-turn", execution: { server: "remote-server", task_id: "remote-task", turn_id: "remote-turn" }, source_agent: "codex", source_chat: "remote-chat", source_session: "native-session", source_turn: "native-turn", remote: candidate.remote }], next: 4 } } : {}),
+        ...(remote ? { reworks: { items: [{ rework_id: "remote-rework", state: decided ? "accepted_unverified" : "pending_acceptance", resolved: decided, replacement_recorded: true,
+          target: { server: "remote-server", task_id: "new-task", turn_id: "new-turn" }, cause: { acceptance_id: "rejection", candidate_id: "old-candidate", execution: { server: "remote-server", task_id: "old-task", turn_id: "old-turn" }, reason: "Correct original rejection", source: "human_confirmed", decided_by: "real-user", required_checks: [] } }] } } : {}),
         decisions: { items: decided ? [{ acceptance_id: "accepted", source: "human_confirmed", decided_by: "real-user", current: true, request: { decision: ordinary ? "accept" : "accept_unverified", reason: "Exact candidate reviewed" } }] : [] },
       };
+      else if (input.operation === "check_reads") {
+        assert.equal(input.after, 4);assert.equal(input.submission_id, "submitted");assert.ok(!("request_id" in input));
+        output = { items: [{ check_read_id: "second-read", tool_id: "remote-check", source: "agent_observed", verification: "unverified", reported_status: "completed", fingerprint: "e".repeat(64), read_by: "actual-reader", read_agent: "codex", read_turn: "parent-turn", execution: { server: "remote-server", task_id: "remote-task", turn_id: "remote-turn" }, source_agent: "codex", source_chat: "remote-chat" }] };
+      }
       else if (input.operation === "confirm_checks") {
         assert.equal(input.submission_id, "submitted");assert.equal(input.review_version, "initial-version");assert.deepEqual(input.checks, [{ check_id: "smoke", status: "passed", basis: "Checked this exact candidate" }]);
         assert.ok(!("source" in input));assert.ok(!("accept_unverified_risk" in input));
@@ -68,7 +75,13 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     for (const line of [`Candidate: candidate · ${immutable ? "Git commit" : "Git worktree"}`, `HEAD: ${candidate.head}`,
       immutable ? `Git tree: ${candidate.tree}` : `Digest: ${candidate.digest}`]) await dialog.getByText(line, { exact: true }).waitFor();
     if (remote) for (const line of ["Server: remote-server", "Work share: remote-share · 1", `Snapshot digest: ${candidate.remote.snapshot_digest}`,
-      "Remote identity is not a host-verified check. Explicit risk acceptance is required."]) await dialog.getByText(line, { exact: true }).waitFor();
+      "Remote identity is not a host-verified check. Explicit risk acceptance is required."]) await dialog.getByText(line, { exact: true }).first().waitFor();
+    if (remote) {
+      for (const line of ["Native check read receipts", "Native output reads do not verify this candidate or satisfy required checks.", "remote-check · completed · agent_observed · Unverified · first-read", "Observed by actual-reader · codex · parent-turn", "Server: remote-server · remote-task · remote-turn", "codex · remote-chat · native-session · native-turn", "Exit code: 0"]) await dialog.getByText(line, { exact: true }).waitFor();
+      await dialog.getByRole("button", { name: "Load more · Native check read receipts", exact: true }).click();
+      await dialog.getByText("remote-check · completed · agent_observed · Unverified · second-read", { exact: true }).waitFor();
+    }
+    if (remote) for (const line of ["Rework remains unresolved · remote-rework", "Rejected execution: remote-server · old-task · old-turn", "Replacement execution · Server: remote-server", "Replacement execution: new-task · new-turn"]) await dialog.getByText(line, { exact: true }).waitFor();
     assert.equal(await dialog.getByText("File count: 0", { exact: true }).count(), immutable ? 0 : 1);
     assert.ok(await dialog.locator(".remote-calls-body").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await dialog.getByText("The turn ended without completing acceptance. You can take over here; no execution was restarted.", { exact: true }).waitFor();
@@ -97,6 +110,7 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     await decision.fill("Exact candidate reviewed");
     const bounds = await dialog.boundingBox();assert.ok(bounds.x >= -1 && bounds.x + bounds.width <= 391, "dialog fits a mobile viewport");
     await dialog.getByRole("button", { name: "Accept candidate" }).click();await dialog.getByText(/^(accept|accept_unverified) · human_confirmed · real-user/).waitFor();
+    if (remote) await dialog.getByText("Rework accepted · remote-rework", { exact: true }).waitFor();
     const decisionID = requests.find(input => input.operation === "decide").request_id;
     for (const id of [confirmations[0].request_id, decisionID]) assert.match(id, /^[a-zA-Z0-9_][a-zA-Z0-9_-]{7,127}$/);
     assert.notEqual(decisionID, confirmations[0].request_id);

@@ -80,6 +80,7 @@ type approvedRemoteWork struct {
 	fingerprint  string
 	generation   string
 	recoveryOnly bool
+	rework       *agentWorkRework
 }
 
 type remoteWorkSupport struct {
@@ -215,6 +216,13 @@ func remoteWorkFingerprint(in remoteAgentOperation) string {
 	in.remoteWork = nil
 	// 分享快照另存；调用指纹只绑定用户明确的目标、文本和精确工作项引用。
 	body, _ := json.Marshal(in)
+	if in.reworkAcceptanceID != "" {
+		// 内部返修依据不能与普通委派共享 request_id 身份。
+		body, _ = json.Marshal(struct {
+			Input  json.RawMessage
+			Rework string
+		}{body, in.reworkInputDigest})
+	}
 	return federationDelegationFingerprint(federationAgentPayload{Message: string(body)})
 }
 
@@ -249,6 +257,14 @@ func (a *App) prepareRemoteAgentWork(ctx context.Context, grant agentMCPGrant, i
 			return errors.New("The approved remote work target configuration changed; do not reuse this sharing approval")
 		}
 		in.remoteWork = &approvedRemoteWork{share: share, incomplete: incomplete, originTurn: originTurn, fingerprint: fingerprint, generation: generation, recoveryOnly: originTurn != grant.turn}
+		if in.reworkAcceptanceID != "" {
+			record, err := readWorkJSON[agentWorkRework](a.store.db.QueryRowContext(ctx, `SELECT body FROM agent_work_remote_rework_shares WHERE share_id=?`, share.ID))
+			if err != nil || record.Cause.AcceptanceID != in.reworkAcceptanceID || record.InputDigest != in.reworkInputDigest {
+				return errAgentWorkAccess
+			}
+			// 已有分享批准只能恢复真实旧任务，不能凭持久记录重新准入。
+			in.remoteWork.rework, in.remoteWork.recoveryOnly = &record, true
+		}
 		return a.applyRemoteWork(ctx, grant, in, peer, false)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -296,6 +312,10 @@ func (a *App) prepareRemoteAgentWork(ctx context.Context, grant agentMCPGrant, i
 		}
 		share.Dependencies = append(share.Dependencies, report)
 	}
+	rework, err := a.prepareRemoteWorkRework(ctx, tx, grant, in)
+	if err != nil {
+		return err
+	}
 	if err := tx.Rollback(); err != nil {
 		return err
 	}
@@ -304,7 +324,7 @@ func (a *App) prepareRemoteAgentWork(ctx context.Context, grant agentMCPGrant, i
 		return err
 	}
 	share.Source.Server = self.ID
-	in.remoteWork = &approvedRemoteWork{share: share, originTurn: grant.turn, fingerprint: fingerprint}
+	in.remoteWork = &approvedRemoteWork{share: share, originTurn: grant.turn, fingerprint: fingerprint, rework: rework}
 	return a.applyRemoteWork(ctx, grant, in, peer, true)
 }
 
@@ -336,8 +356,11 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 		}
 		return nil
 	}
-	if err := a.checkRemoteWorkSelection(ctx, grant, work.share.Item); err != nil {
-		return err
+	// 恢复只读取精确已有任务；目标端仍检查当前聊天读取权，不要求新建权限。
+	if !work.recoveryOnly {
+		if err := a.checkRemoteWorkSelection(ctx, grant, work.share.Item); err != nil {
+			return err
+		}
 	}
 	supported, err := a.probeRemoteWork(ctx, grant.identity, peer, authorize)
 	if err != nil {
@@ -360,9 +383,25 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 	} else if !work.incomplete && !supported {
 		return errors.New("The target no longer supports the approved structured share or its required checks; do not downgrade an existing request")
 	}
+	if work.rework != nil {
+		if !supported || work.incomplete {
+			return errors.New("Remote rework requires the complete structured work contract; do not downgrade the rejection")
+		}
+		reworks, err := a.probeRemoteWorkCapability(ctx, grant.identity, peer, federationWorkReworks, authorize)
+		if err != nil {
+			return err
+		}
+		if !reworks {
+			return errors.New("The target does not support work-reworks-v1; no rework was sent")
+		}
+	}
 	work.generation = peer.generation
 	encoded, _ := json.Marshal(work.share)
 	extra := len(encoded) + len(agentWorkPrompt)
+	if work.rework != nil {
+		body, _ := json.Marshal(work.rework)
+		extra += len(body) + len(agentWorkReworkPrompt) + remoteReworkExecutionInputBytes(in.federationAgentPayload)
+	}
 	fallback := ""
 	if work.incomplete {
 		fallback, err = remoteWorkFallback(work.share)
@@ -383,12 +422,23 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 			title = "Share original excerpts with an older Agent (context incomplete)"
 		}
 		detail := fmt.Sprintf("Server: %q (%s)\nProject: %s\nAgent: %s\nWorkspace: %q\nShare: %s revision %d\nContext incomplete: %t\n\nExact shared reference data:\n%s", peer.Name, peer.ID, in.Project, in.Backend, in.WorkspaceID, work.share.ID, work.share.Revision, work.incomplete, encoded)
+		if work.rework != nil {
+			title = "Delegate a new remote rework execution"
+			detail += remoteReworkApprovalDetail(work, in)
+		}
 		answer, err := a.requestScopedApproval(ctx, grant.chat, grant.turn, grant.identity.User.ID, chatmodel.ApprovalRequest{Kind: "permission", Title: title, Detail: detail})
 		if err != nil {
 			return err
 		}
 		if !answer.Allow {
 			return errors.New("The user declined sharing the work context")
+		}
+		if work.rework != nil {
+			raw, _ := json.Marshal(map[string]string{"acceptance_id": work.rework.Cause.AcceptanceID})
+			ctx, err = a.preflightWorkRemoteRecords(ctx, grant, raw, "work.delegate_rework")
+			if err != nil {
+				return err
+			}
 		}
 		tx, err := a.store.db.BeginTx(ctx, nil)
 		if err != nil {
@@ -406,6 +456,18 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 		}
 		if err := (&approvedAgentWork{item: work.share.Item}).checkCurrent(ctx, tx); err != nil {
 			return err
+		}
+		if current, err := federationPeer(tx, peer.ID); err != nil || current.generation != work.generation {
+			return errFederationDenied
+		}
+		if err := a.checkRemoteReworkCurrent(ctx, tx, grant, work); err != nil {
+			return err
+		}
+		if work.rework != nil {
+			body, _ := json.Marshal(work.rework)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO agent_work_remote_rework_shares(share_id,body,user_id,origin_chat) VALUES(?,?,?,?)`, work.share.ID, string(body), grant.identity.User.ID, grant.chat); err != nil {
+				return err
+			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO agent_work_remote_shares(user_id,origin_chat,server,request_id,origin_turn,fingerprint,share_id,body,context_incomplete,peer_generation) VALUES(?,?,?,?,?,?,?,?,?,?)`, grant.identity.User.ID, grant.chat, in.Server, in.RequestID, grant.turn, work.fingerprint, work.share.ID, string(encoded), work.incomplete, work.generation)
 		if err != nil {
@@ -474,6 +536,9 @@ func (a *App) bindRemoteAgentWork(identity authIdentity, server, origin, request
 	if err := recordWorkAdmission(ctx, tx, grant, agentWorkExecutionRef{Server: server, TaskID: task.ID, TurnID: task.TurnID, Conversation: task.Conversation}); err != nil {
 		return err
 	}
+	if err := bindRemoteRework(ctx, tx, grant, work, task); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `UPDATE agent_work_remote_shares SET task_id=?,turn_id=? WHERE user_id=? AND server=? AND request_id=?`, task.ID, task.TurnID, identity.User.ID, server, request)
 	if err != nil {
 		return err
@@ -492,6 +557,9 @@ func remoteWorkChecksSupported(checks []agentWorkCheckRequirement) bool {
 }
 
 func validateRemoteWorkShare(request federationAgentPayload, peer FederationPeer) error {
+	if err := validateRemoteWorkRework(request); err != nil {
+		return err
+	}
 	share := request.WorkShare
 	if share == nil {
 		return nil
@@ -513,7 +581,12 @@ func validateRemoteWorkShare(request federationAgentPayload, peer FederationPeer
 		return err
 	}
 	body, _ := json.Marshal(share)
-	if len(request.Message)+len(request.Context)+len(body)+len(agentWorkPrompt) > 4096 || !validWorkText(4096, share.Spec.Goal, share.Spec.Scope, share.Spec.Acceptance, share.Spec.Constraints, share.Spec.Input, share.Item.Deliverable) {
+	extra := len(body) + len(agentWorkPrompt)
+	if request.WorkRework != nil {
+		rework, _ := json.Marshal(request.WorkRework)
+		extra += len(rework) + len(agentWorkReworkPrompt) + remoteReworkExecutionInputBytes(request)
+	}
+	if len(request.Message)+len(request.Context)+extra > 4096 || !validWorkText(4096, share.Spec.Goal, share.Spec.Scope, share.Spec.Acceptance, share.Spec.Constraints, share.Spec.Input, share.Item.Deliverable) {
 		return errors.New("Complete shared work exceeds the 4 KiB delegation budget")
 	}
 	seen := map[string]bool{}
@@ -542,7 +615,7 @@ func saveRemoteWorkCopy(ctx context.Context, tx *sql.Tx, peer, subject, user str
 	if previous != string(body) {
 		return errors.New("Remote work retry cannot change the shared snapshot")
 	}
-	return nil
+	return saveRemoteReworkCopy(ctx, tx, request, task)
 }
 
 func bindRemoteWorkCopy(ctx context.Context, tx *sql.Tx, task remoteAgentTask, turn string) error {
@@ -768,6 +841,7 @@ func (a *App) remoteChildWorkCapabilities(grant agentMCPGrant) []codeModeCapabil
 			return nil, errAgentWorkAccess
 		})
 	}))
+	caps = append(caps, a.childWorkReworkCapability(grant))
 	return caps
 }
 

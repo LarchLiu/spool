@@ -192,7 +192,10 @@ func (a *App) callAgentCodeModeTarget(ctx context.Context, grant agentMCPGrant, 
 				return err
 			}
 			if operation == "delegate" {
-				return checkDelegationLimit(a.store.db.QueryRow, grant, input.delegationLimit)
+				if err := checkDelegationLimit(a.store.db.QueryRow, grant, input.delegationLimit); err != nil {
+					return err
+				}
+				return a.authorizeRemoteReworkAdmission(ctx, grant, input)
 			}
 			return nil
 		})

@@ -41,9 +41,10 @@ type workRemoteCandidateReceipt struct {
 }
 type workRemoteAccessKey struct{}
 type workRemoteAccess struct {
-	Grant       agentMCPGrant
-	Proofs      map[string]workRemoteCandidateReceipt
-	Generations map[string]string
+	Grant           agentMCPGrant
+	Proofs          map[string]workRemoteCandidateReceipt
+	Generations     map[string]string
+	ExecutionIssues map[string]bool
 }
 
 func remoteCandidateScope(share remoteWorkShare, project Project, boundaries string) workRemoteCandidateReceipt {
@@ -263,19 +264,32 @@ func (a *App) requestWorkRemoteCandidate(ctx context.Context, grant agentMCPGran
 func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGrant, raw json.RawMessage, operation string) (context.Context, error) {
 	var input struct {
 		CandidateID  string                `json:"candidate_id"`
+		AcceptanceID string                `json:"acceptance_id"`
+		RequestID    string                `json:"request_id"`
 		SubmissionID string                `json:"submission_id"`
 		ItemID       string                `json:"item_id"`
 		ItemRevision int                   `json:"item_revision"`
-		After        int64                 `json:"after"`
+		After        int64                 `json:"-"`
 		Execution    agentWorkExecutionRef `json:"execution"`
 	}
 	if json.Unmarshal(raw, &input) != nil {
 		return ctx, errAgentWorkAccess
 	}
+	if operation != "work.check_tools" {
+		var cursor struct {
+			After json.RawMessage `json:"after"`
+		}
+		if json.Unmarshal(raw, &cursor) != nil || len(cursor.After) != 0 && json.Unmarshal(cursor.After, &input.After) != nil {
+			return ctx, errAgentWorkAccess
+		}
+	}
 	query := `SELECT c.sequence,c.body FROM agent_work_candidates c WHERE c.user_id=? AND c.origin_chat=? AND c.candidate_id=?`
 	args := []any{grant.identity.User.ID, grant.chat, input.CandidateID}
 	pending, list := operation == "pending", operation == "list"
 	switch {
+	case input.AcceptanceID != "":
+		query = `SELECT c.sequence,c.body FROM agent_work_candidates c JOIN agent_work_submissions s ON s.candidate_id=c.candidate_id JOIN agent_work_acceptances d ON d.submission_id=s.submission_id WHERE c.user_id=? AND c.origin_chat=? AND d.acceptance_id=?`
+		args[2] = input.AcceptanceID
 	case input.SubmissionID != "":
 		query = `SELECT s.sequence,c.body FROM agent_work_candidates c JOIN agent_work_submissions s ON s.candidate_id=c.candidate_id WHERE c.user_id=? AND c.origin_chat=? AND s.submission_id=?`
 		args[2] = input.SubmissionID
@@ -288,7 +302,7 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 	case pending:
 		// 与实际收尾相同的本回合工作集合，逐页完整处理；旧无关工作不能唤醒本回合。
 		query = `SELECT s.sequence,c.body FROM agent_work_candidates c JOIN agent_work_submissions s ON s.candidate_id=c.candidate_id
-		 WHERE s.user_id=? AND s.origin_chat=? AND json_extract(c.body,'$.remote') IS NOT NULL
+		 WHERE s.user_id=? AND s.origin_chat=?
 		 AND NOT EXISTS(SELECT 1 FROM agent_work_submissions n WHERE n.user_id=s.user_id AND n.origin_chat=s.origin_chat AND n.item_id=s.item_id AND n.sequence>s.sequence)
 		 AND (json_extract(s.body,'$.submitted_turn')=? OR EXISTS(
 		 SELECT 1 FROM agent_work_parent_executions p JOIN agent_work_items i ON i.item_id=p.item_id AND i.revision=p.item_revision
@@ -302,7 +316,8 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 		query = `SELECT s.sequence,c.body FROM agent_work_candidates c JOIN agent_work_submissions s ON s.candidate_id=c.candidate_id WHERE s.user_id=? AND s.origin_chat=? AND s.sequence>? ORDER BY s.sequence LIMIT 33`
 		args[2] = input.After
 	}
-	access := &workRemoteAccess{Grant: grant, Proofs: map[string]workRemoteCandidateReceipt{}, Generations: map[string]string{}}
+	access := &workRemoteAccess{Grant: grant, Proofs: map[string]workRemoteCandidateReceipt{}, Generations: map[string]string{}, ExecutionIssues: map[string]bool{}}
+	refreshed := map[string]bool{}
 	for {
 		rows, err := a.store.db.QueryContext(ctx, query, args...)
 		if err != nil {
@@ -310,6 +325,7 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 		}
 		refs := map[string]agentWorkExecutionRef{}
 		origins := map[string]*workRemoteCandidateOrigin{}
+		items := map[agentWorkAssignmentRef]bool{}
 		var after int64
 		count := 0
 		for rows.Next() {
@@ -324,6 +340,7 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 				return ctx, errAgentWorkAccess
 			}
 			count++
+			items[candidate.agentWorkAssignmentRef] = true
 			ref := candidate.Request.Execution
 			if ref.Server != localAgentServer && candidate.Remote != nil {
 				refs[ref.key()], origins[ref.key()] = ref, candidate.Remote
@@ -333,6 +350,11 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 		rows.Close()
 		if err != nil {
 			return ctx, err
+		}
+		if slices.Contains([]string{"work.delegate_rework", "work.reworks", "reworks", "review", "pending", "work.review_candidate", "work.decide_candidate", "work.acceptances", "decisions", "confirm_checks", "decide"}, operation) {
+			if err := a.preflightWorkReworkRefs(ctx, grant, operation, items, input.After, input.RequestID, refs, origins); err != nil {
+				return ctx, err
+			}
 		}
 		ref := input.Execution
 		ref.normalize()
@@ -353,7 +375,9 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 			}
 			var receipt workRemoteCandidateReceipt
 			if err == nil {
-				receipt, err = a.requestWorkRemoteCandidate(ctx, grant, workRemoteCandidateRequest{Operation: "scope", Input: agentWorkCandidateInput{Execution: ref}})
+				// 元数据协议只携带精确 task/turn；持久投影的 conversation_id 不扩展读取范围。
+				exact := agentWorkExecutionRef{Server: ref.Server, TaskID: ref.TaskID, TurnID: ref.TurnID}
+				receipt, err = a.requestWorkRemoteCandidate(ctx, grant, workRemoteCandidateRequest{Operation: "scope", Input: agentWorkCandidateInput{Execution: exact}})
 			}
 			if origin := origins[key]; err == nil && origin != nil && (receipt.Origin.ShareID != origin.ShareID || receipt.Origin.ShareRevision != origin.ShareRevision) {
 				err = errAgentWorkAccess
@@ -367,7 +391,12 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 				}
 				return ctx, err
 			}
-			access.Proofs[key], access.Generations[key] = receipt, peer.generation
+			access.Proofs[key], access.Generations[key], refreshed[key] = receipt, peer.generation, true
+		}
+		if slices.Contains([]string{"work.delegate_rework", "work.reworks", "reworks", "review", "pending", "work.review_candidate", "work.decide_candidate", "work.acceptances", "decisions", "confirm_checks", "decide"}, operation) {
+			if err := a.preflightWorkReviewExecutions(ctx, grant, items, access, refreshed); err != nil {
+				return ctx, err
+			}
 		}
 		if !pending || count < 32 {
 			return context.WithValue(ctx, workRemoteAccessKey{}, access), nil
@@ -466,7 +495,7 @@ func workRemoteProof(ctx context.Context, grant agentMCPGrant, ref agentWorkExec
 	return proof, nil
 }
 func (a *App) guardRemoteWorkCapabilities(grant agentMCPGrant, caps []codeModeCapability) []codeModeCapability {
-	guarded := []string{"work.capture_candidate", "work.candidates", "work.record_evidence", "work.evidence", "work.submit_candidate", "work.submissions", "work.review_candidate", "work.decide_candidate", "work.acceptances", "work.host_checks", "work.check_reads", "work.independent_reviews", "work.reworks"}
+	guarded := []string{"work.capture_candidate", "work.candidates", "work.record_evidence", "work.evidence", "work.submit_candidate", "work.submissions", "work.review_candidate", "work.decide_candidate", "work.acceptances", "work.host_checks", "work.check_reads", "work.check_tools", "work.read_check", "work.independent_reviews", "work.reworks", "work.delegate_rework"}
 	for i := range caps {
 		if !slices.Contains(guarded, caps[i].ID) {
 			continue
