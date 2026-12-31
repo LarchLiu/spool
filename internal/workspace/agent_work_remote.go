@@ -14,6 +14,7 @@ import (
 )
 
 const federationWorkCapability = "work-sharing-v1"
+const federationWorkRequiredChecks = "work-required-checks-v1"
 const federationWorkReports = "work-reports-v1"
 const federationWorkSourceCheck = "work-source-check-v1"
 
@@ -88,12 +89,16 @@ type remoteWorkSupport struct {
 }
 
 func (a *App) probeRemoteWork(ctx context.Context, identity authIdentity, peer FederationPeer, authorize func() error) (bool, error) {
+	return a.probeRemoteWorkCapability(ctx, identity, peer, federationWorkCapability, authorize)
+}
+
+func (a *App) probeRemoteWorkCapability(ctx context.Context, identity authIdentity, peer FederationPeer, capability string, authorize func() error) (bool, error) {
 	ticket, err := a.store.federationIssue(identity, peer.ID)
 	if err != nil {
 		return false, err
 	}
 	// 探测仅使用旧端已认识的 operation 字段；未知操作的签名拒绝才允许降级。
-	probe := federationAgentPayload{Operation: federationWorkCapability}
+	probe := federationAgentPayload{Operation: capability}
 	answer, err := a.federationSendAuthorized(ctx, peer, federationMessage{Action: federationAgentAction, Value: ticket, Agent: &probe}, authorize)
 	if err != nil {
 		return false, err
@@ -338,10 +343,18 @@ func (a *App) applyRemoteWork(ctx context.Context, grant agentMCPGrant, in *remo
 	if err != nil {
 		return err
 	}
+	// required_checks 扩展必须单独协商；旧 v1 的严格 decoder 不认识该字段。
+	// 不删除合同来伪装支持：缺少扩展时沿用完整原文的 context-incomplete 分享。
+	if supported && len(work.share.Spec.RequiredChecks) != 0 {
+		supported, err = a.probeRemoteWorkCapability(ctx, grant.identity, peer, federationWorkRequiredChecks, authorize)
+		if err != nil {
+			return err
+		}
+	}
 	if fresh {
 		work.incomplete = !supported
 	} else if !work.incomplete && !supported {
-		return errors.New("The target no longer supports the approved structured share; do not downgrade an existing request")
+		return errors.New("The target no longer supports the approved structured share or its required checks; do not downgrade an existing request")
 	}
 	work.generation = peer.generation
 	encoded, _ := json.Marshal(work.share)
@@ -472,6 +485,9 @@ func validateRemoteWorkShare(request federationAgentPayload, peer FederationPeer
 		!chatmodel.ValidID(share.Item.ItemID) || share.Item.ItemRevision < 1 || share.Item.WorkID != share.Spec.WorkID || share.Item.SpecRevision != share.Spec.Revision ||
 		share.Item.Project != request.Project || share.Item.Backend != request.Backend || share.Item.Workspace != request.WorkspaceID || len(share.Dependencies) != len(share.Item.Dependencies) || len(share.Dependencies) > 4 {
 		return errFederationDenied
+	}
+	if err := validateWorkChecks(share.Spec.RequiredChecks); err != nil {
+		return err
 	}
 	if _, err := remoteWorkFallback(*share); err != nil {
 		return err

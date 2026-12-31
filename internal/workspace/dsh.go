@@ -609,7 +609,7 @@ func (s *Store) projectDSHHistory(chat chatmodel.Session, native agent.DSHHistor
 	if native.Title != "" {
 		chat.Title = native.Title
 	}
-	return chat, nil
+	return s.projectNativePrompts(context.Background(), chat)
 }
 
 // Only bindings, choices, status and attribution are persisted. DSH owns all bodies.

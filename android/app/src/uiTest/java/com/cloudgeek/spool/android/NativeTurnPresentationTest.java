@@ -87,6 +87,21 @@ public class NativeTurnPresentationTest {
         assertFalse(groups.get(1).compound);
     }
 
+    @Test public void pendingAcceptanceIsAHostActivityNotAnAnswerOrUserInput() throws Exception {
+        JSONObject system = new JSONObject().put("role", "system").put("kind", "work_acceptance").put("text", "Host handoff");
+        for (String phase : new String[] {"final_answer", ""}) {
+            JSONArray parts = new JSONArray().put(part("user", "Original assignment"))
+                    .put(part("assistant", "Parent finished").put("phase", phase)).put(system);
+            NativeTurnPresentation value = NativeTurnPresentation.turn(parts, turn("one", 0, parts.length()));
+            assertEquals("Original assignment", value.input); assertEquals("Parent finished", value.answer); assertEquals(1, value.process.size());
+            NativeUi ui = new NativeUi(org.robolectric.RuntimeEnvironment.getApplication(), false, true);
+            List<NativeActivityModel.Activity> activities = NativeActivityModel.fromParts(ui, value.process, "codex");
+            assertEquals(1, activities.size()); assertEquals("other", activities.get(0).kind);
+            assertEquals(ui.t("Pending acceptance"), activities.get(0).label);
+            assertEquals(ui.t("The turn ended without completing acceptance. You can take over here; no execution was restarted."), activities.get(0).detail);
+        }
+    }
+
     @Test public void unchangedTurnsReuseTheirPresentationWithoutReadingTheirParts() throws Exception {
         class CountedParts extends JSONArray {
             int reads;

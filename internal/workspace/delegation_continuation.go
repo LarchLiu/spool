@@ -104,7 +104,7 @@ func projectContinuationInputs(turn *chatmodel.Turn, prompts []nativePrompt, mat
 
 func (s *Store) projectNativePrompts(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
 	prompts, err := nativePrompts(ctx, s.db, chat.ID)
-	if err != nil || len(prompts) == 0 {
+	if err != nil {
 		return chat, err
 	}
 	matched := map[string]bool{}
@@ -114,7 +114,7 @@ func (s *Store) projectNativePrompts(ctx context.Context, chat chatmodel.Session
 	if len(matched) > 0 {
 		indexChatTranscript(&chat, false)
 	}
-	return chat, nil
+	return s.projectWorkAcceptanceHandoffs(ctx, chat)
 }
 
 // 复制系统续接来源收据，避免分叉后的原生历史把系统输入退化成用户消息。

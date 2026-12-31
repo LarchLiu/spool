@@ -76,7 +76,11 @@ final class NativeActivityModel {
                 continue;
             }
             String kind = part.optString("kind"), text = part.optString("text");
-            if (part.optString("role").equals("system") && kind.equals("continuation")) {
+            if (part.optString("role").equals("system") && kind.equals("work_acceptance")) {
+                Activity item = new Activity(); item.use = part; item.kind = "other";
+                item.label = ui.t("Pending acceptance"); item.detail = ui.t("The turn ended without completing acceptance. You can take over here; no execution was restarted.");
+                item.stats = ""; activities.add(item);
+            } else if (part.optString("role").equals("system") && kind.equals("continuation")) {
                 Activity item = new Activity(); item.use = part; item.kind = "other";
                 item.label = ui.t("System: delegated tasks finished; continuing the assignment");
                 item.detail = ""; item.stats = ""; item.noDetails = true; activities.add(item);

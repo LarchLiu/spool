@@ -849,6 +849,7 @@ export function useRemoteAgents({
   };
   return {
     contextKey: JSON.stringify([account, originChat, scope]),
+    work: <T,>(fields: Record<string, unknown>) => api<T>("/work/acceptance", { ...fields, origin_chat: originChat }, lifetime.current.signal),
     servers,
     target,
     clearTarget: () => { setTarget(undefined); setConfigSelection(undefined); setResumeConfig(undefined); },

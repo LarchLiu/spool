@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func remoteWorkCall(t *testing.T, app *App, config *agent.MCPServer, op string, 
 	return out
 }
 
-func remoteWorkSetup(t *testing.T, runner agent.AgentRunner) (federationCodeModeFixture, agentWorkSpec, agentWorkItem) {
+func remoteWorkSetup(t *testing.T, runner agent.AgentRunner, checks ...agentWorkCheckRequirement) (federationCodeModeFixture, agentWorkSpec, agentWorkItem) {
 	t.Helper()
 	m := newFederationCodeModeFixture(t, remoteFixtureForTest(t, runner))
 	m.direct = true
@@ -35,9 +36,13 @@ func remoteWorkSetup(t *testing.T, runner agent.AgentRunner) (federationCodeMode
 		t.Fatal(err)
 	}
 	var spec agentWorkSpec
-	if err := json.Unmarshal(remoteWorkCall(t, m.a, m.config, "save_spec", map[string]any{
+	input := map[string]any{
 		"goal": "Review the status", "scope": "Read the source", "acceptance": "Describe the result", "constraints": "Do not modify files", "input_excerpt": "Review the remote project",
-	}).data(t), &spec); err != nil {
+	}
+	if len(checks) != 0 {
+		input["required_checks"] = checks
+	}
+	if err := json.Unmarshal(remoteWorkCall(t, m.a, m.config, "save_spec", input).data(t), &spec); err != nil {
 		t.Fatal(err)
 	}
 	var item agentWorkItem
@@ -90,7 +95,7 @@ func TestRemoteStructuredWorkSnapshotReportsAndRevocation(t *testing.T) {
 		Source  remoteWorkSource
 		ShareID string `json:"share_id"`
 	}
-	if err := json.Unmarshal(remoteWorkCall(t, m.b, req.MCP, "get_spec", map[string]any{}).data(t), &frozen); err != nil || frozen.Spec != spec || frozen.Source.Project != spec.Project || frozen.ShareID == "" {
+	if err := json.Unmarshal(remoteWorkCall(t, m.b, req.MCP, "get_spec", map[string]any{}).data(t), &frozen); err != nil || !reflect.DeepEqual(frozen.Spec, spec) || frozen.Source.Project != spec.Project || frozen.ShareID == "" {
 		t.Fatalf("frozen work: %+v %v", frozen, err)
 	}
 	if out := remoteWorkCall(t, m.b, req.MCP, "get_dependency", map[string]any{"report_id": chatmodel.NewID()}); !out.Result.IsError {
@@ -203,6 +208,173 @@ func TestRemoteStructuredWorkStrictLegacyFallback(t *testing.T) {
 	}
 }
 
+func TestRemoteStructuredWorkRequiredChecksNegotiation(t *testing.T) {
+	t.Parallel()
+	check := agentWorkCheckRequirement{ID: "tests", Description: "Read the exact native test output", Sources: []string{"agent_observed"}}
+	for _, scenario := range []string{"supported", "legacy_v1", "legacy_v1_without_checks", "explicit_unsupported", "invalid_response"} {
+		t.Run(scenario, func(t *testing.T) {
+			runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1)}
+			checks := []agentWorkCheckRequirement{check}
+			if scenario == "legacy_v1_without_checks" {
+				checks = nil
+			}
+			m, spec, item := remoteWorkSetup(t, runner, checks...)
+			dial := m.a.federationDial
+			key, err := m.b.store.federationKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			probes := 0
+			structured := false
+			m.a.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
+				var request federationMessage
+				if err := json.Unmarshal(body, &request); err != nil {
+					return nil, err
+				}
+				if request.Agent != nil && request.Agent.Operation == federationWorkRequiredChecks {
+					probes++
+					// An extension probe must not itself send any new fields to the old decoder.
+					if !reflect.DeepEqual(*request.Agent, federationAgentPayload{Operation: federationWorkRequiredChecks}) {
+						t.Errorf("extension probe contains new fields: %+v", request.Agent)
+					}
+					if scenario != "supported" {
+						answer := federationAgentPayload{Operation: request.Agent.Operation, Error: federationUnknownOperation}
+						if scenario == "explicit_unsupported" {
+							answer.Error = ""
+							answer.Result = json.RawMessage(`{"version":1,"read":true,"report":false}`)
+						} else if scenario == "invalid_response" {
+							answer.Error = ""
+							answer.Result = json.RawMessage(`true`)
+						}
+						return (federationMessage{Version: request.Version, From: request.To, To: request.From, Action: request.Action, Nonce: request.Nonce, SentAt: time.Now().UnixMilli(), Active: true, Response: true, Agent: &answer}).encode(key)
+					}
+				}
+				if request.Agent != nil && request.Agent.WorkShare != nil {
+					structured = true
+					if scenario != "supported" && scenario != "legacy_v1_without_checks" {
+						t.Error("old work-sharing-v1 target received unknown required_checks via work_share")
+					}
+					if !reflect.DeepEqual(request.Agent.WorkShare.Spec.RequiredChecks, checks) {
+						t.Error("structured wire dropped the check contract")
+					}
+					if scenario == "legacy_v1_without_checks" {
+						var legacySpec struct {
+							WorkID      string `json:"work_id"`
+							Revision    int    `json:"revision"`
+							Project     string `json:"project_id"`
+							Goal        string `json:"goal"`
+							Scope       string `json:"scope"`
+							Acceptance  string `json:"acceptance"`
+							Constraints string `json:"constraints"`
+							InputTurn   string `json:"input_turn_id"`
+							Input       string `json:"input_excerpt"`
+						}
+						body, _ := json.Marshal(request.Agent.WorkShare.Spec)
+						decoder := json.NewDecoder(strings.NewReader(string(body)))
+						decoder.DisallowUnknownFields()
+						if err := decoder.Decode(&legacySpec); err != nil {
+							t.Errorf("strict v1 decoder rejected default spec: %v", err)
+						}
+					}
+				}
+				return dial(ctx, peer, body)
+			}
+			var decide func(chatmodel.ApprovalRequest) bool
+			if scenario != "invalid_response" {
+				decide = func(approval chatmodel.ApprovalRequest) bool {
+					if len(checks) != 0 && !strings.Contains(approval.Detail, check.Description) {
+						t.Fatal("sharing approval lost the required check contract")
+					}
+					return true
+				}
+			}
+			out := m.execute(t, "delegate", remoteWorkArgs(m, item), decide)
+			if scenario == "invalid_response" {
+				if !out.Result.IsError || structured {
+					t.Fatal("invalid capability response silently downgraded")
+				}
+				select {
+				case <-runner.started:
+					t.Fatal("invalid capability response started a worker")
+				default:
+				}
+				return
+			}
+			var task struct {
+				remoteAgentMCPTask
+				ContextIncomplete bool `json:"context_incomplete"`
+			}
+			if err := json.Unmarshal(out.data(t), &task); err != nil {
+				t.Fatal(err)
+			}
+			wantFallback := scenario == "legacy_v1" || scenario == "explicit_unsupported"
+			if structured == wantFallback || task.ContextIncomplete != wantFallback || (len(checks) == 0 && probes != 0) || (len(checks) != 0 && probes != 1) {
+				t.Fatalf("negotiation misrepresented support: structured=%t probes=%d task=%+v", structured, probes, task)
+			}
+			var request agent.AgentRequest
+			select {
+			case request = <-runner.started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("negotiated worker did not start")
+			}
+			if wantFallback {
+				contract, _ := json.Marshal(checks)
+				quotedContract, _ := json.Marshal(`"required_checks":` + string(contract))
+				if !strings.Contains(request.Prompt, strings.Trim(string(quotedContract), `"`)) || !strings.Contains(request.Prompt, "Context incomplete") || strings.Contains(request.Prompt, "work.get_spec") {
+					t.Fatalf("legacy fallback lost the contract or claimed support: %s", request.Prompt)
+				}
+				if !remoteWorkCall(t, m.b, request.MCP, "submit_report", agentWorkReportContent{Status: "progress", Completed: "Claim"}).Result.IsError {
+					t.Fatal("fallback claimed direct structured reporting support")
+				}
+			} else {
+				var frozen struct{ Spec agentWorkSpec }
+				if err := json.Unmarshal(remoteWorkCall(t, m.b, request.MCP, "get_spec", map[string]any{}).data(t), &frozen); err != nil || !reflect.DeepEqual(frozen.Spec, spec) {
+					t.Fatalf("structured target lost the exact check contract: %+v (%v)", frozen, err)
+				}
+			}
+		})
+	}
+}
+
+func TestRemoteStructuredWorkRequiredChecksSupportLossRejectsRetry(t *testing.T) {
+	t.Parallel()
+	m, _, item := remoteWorkSetup(t, &fakeRunner{}, agentWorkCheckRequirement{ID: "tests", Description: "Inspect the result", Sources: []string{"agent_observed"}})
+	args := remoteWorkArgs(m, item)
+	dial := m.a.federationDial
+	m.a.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
+		var request federationMessage
+		if json.Unmarshal(body, &request) == nil && request.Agent != nil && request.Agent.WorkShare != nil {
+			return nil, errors.New("delegation receipt unavailable")
+		}
+		return dial(ctx, peer, body)
+	}
+	if !m.execute(t, "delegate", args, allowFederationCodeMode).Result.IsError {
+		t.Fatal("expected unresolved approved sharing")
+	}
+	key, err := m.b.store.federationKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.a.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
+		var request federationMessage
+		if err := json.Unmarshal(body, &request); err != nil {
+			return nil, err
+		}
+		if request.Agent != nil && request.Agent.Operation == federationWorkRequiredChecks {
+			return (federationMessage{Version: request.Version, From: request.To, To: request.From, Action: request.Action, Nonce: request.Nonce, SentAt: time.Now().UnixMilli(), Active: true, Response: true, Agent: &federationAgentPayload{Operation: request.Agent.Operation, Error: federationUnknownOperation}}).encode(key)
+		}
+		return dial(ctx, peer, body)
+	}
+	out := m.execute(t, "delegate", args, nil)
+	if !out.Result.IsError || !strings.Contains(out.Result.Content[0].Text, "required checks") {
+		t.Fatalf("approved contract was silently downgraded: %+v", out)
+	}
+	var count int
+	if err := m.b.store.db.QueryRow(`SELECT COUNT(*) FROM federation_agent_tasks`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("rejected retry reached target: %d (%v)", count, err)
+	}
+}
+
 func TestRemoteStructuredWorkFirstReadBeforeSourceReceipt(t *testing.T) {
 	t.Parallel()
 	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1), advance: make(chan struct{}, 1)}
@@ -226,7 +398,7 @@ func TestRemoteStructuredWorkFirstReadBeforeSourceReceipt(t *testing.T) {
 			t.Fatal("first-read worker did not start")
 		}
 		var frozen struct{ Spec agentWorkSpec }
-		if err := json.Unmarshal(remoteWorkCall(t, m.b, req.MCP, "get_spec", map[string]any{}).data(t), &frozen); err != nil || frozen.Spec != spec {
+		if err := json.Unmarshal(remoteWorkCall(t, m.b, req.MCP, "get_spec", map[string]any{}).data(t), &frozen); err != nil || !reflect.DeepEqual(frozen.Spec, spec) {
 			t.Fatalf("first read before receipt failed: %+v %v", frozen, err)
 		}
 		remoteWorkCall(t, m.b, req.MCP, "submit_report", agentWorkReportContent{Status: "progress", Completed: "Read before source receipt"}).data(t)

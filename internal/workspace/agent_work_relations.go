@@ -286,7 +286,7 @@ func (a *App) parentWorkRelationCapabilities(grant agentMCPGrant, chat chatmodel
 			func(ctx context.Context, in agentWorkAssignmentRef) (any, error) {
 				return a.bindParentWork(ctx, grant, chat, in)
 			}),
-		workCapability("replace_execution", "write", "Explicitly replace an old execution with a later actually admitted execution of the same work item under its current revision. Resolves only old failed/blocked report conclusions, not old execution state or stop obligations. Does not delegate, cancel or grant authority.",
+		workCapability("replace_execution", "write", "Explicitly replace an old execution with a later actually admitted execution of the same work item under its current revision. Explicitly resolves old failed/blocked report conclusions and terminal execution failures for acceptance review, without rewriting execution state or clearing stop obligations. Does not delegate, cancel or grant authority.",
 			codeModeSchema(map[string]any{"source": workExecutionSchema(), "target": workExecutionSchema(), "reason": workText(1024)}, "source", "target", "reason"),
 			func(ctx context.Context, in agentWorkReplaceInput) (any, error) {
 				for _, ref := range []agentWorkExecutionRef{in.Source, in.Target} {

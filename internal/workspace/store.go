@@ -247,7 +247,7 @@ func execInTransaction(db *sql.DB, fn func(*sql.Tx) error) error {
 func initializeStoreSchema(db *sql.DB) error {
 	// 将建表 DDL 合并到单事务执行，避免每条语句各自触发 WAL 锁与磁盘同步。
 	if err := execInTransaction(db, func(tx *sql.Tx) error {
-		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + agentWorkRemoteSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
+		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + agentWorkRemoteSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkAcceptanceSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
 		return err
 	}); err != nil {
 		return err
@@ -825,7 +825,7 @@ func (s *Store) FinishTurn(id, turnID string, result agent.AgentResult, runErr e
 	return s.finishTurn(id, turnID, result, runErr, status, "")
 }
 
-func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr error, status chatmodel.SessionStatus, stoppedBy string) error {
+func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr error, status chatmodel.SessionStatus, stoppedBy string) (finishErr error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.getSession(id)
@@ -839,6 +839,18 @@ func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr e
 	if t.Status != chatmodel.StatusRunning {
 		return nil
 	}
+	defer func() {
+		if finishErr == nil {
+			// 连接器可将传入终态降为中断；保存实际完成回合的状态，不借调用者的预期证明成功。
+			finished, ok := s.runtimeTurn(id)
+			if !ok || finished.ID != turnID {
+				return
+			}
+			status = finished.Status
+			_, finishErr = s.db.Exec(`INSERT OR IGNORE INTO agent_work_parent_terminals(origin_chat,turn_id,status)
+				SELECT DISTINCT origin_chat,turn_id,? FROM agent_work_parent_executions WHERE origin_chat=? AND turn_id=?`, status, id, turnID)
+		}
+	}()
 	if v.Backend == chatmodel.BackendDSH {
 		return s.finishDSHTurnLocked(v, t, result, runErr, status, stoppedBy)
 	}
@@ -1254,7 +1266,7 @@ func populateTurnContent(turn *chatmodel.Turn) {
 			prompt.WriteString(part.Text)
 		case part.Role == "assistant" && part.Kind == "text":
 			reply.WriteString(part.Text)
-		case part.Kind == "tool_use" || part.Kind == "tool_result" || part.Kind == "context":
+		case part.Kind == "tool_use" || part.Kind == "tool_result" || part.Kind == "context" || part.Role == "system" && part.Kind == "work_acceptance":
 			text := part.Text
 			if part.Name != "" && text != "" {
 				text = activityPreview(part.Name, text)

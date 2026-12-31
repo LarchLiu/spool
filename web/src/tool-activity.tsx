@@ -314,6 +314,10 @@ export function activitiesFromParts(
       else out.push({ kind: "user", label: "", detail: "", use: part, input: [part] });
       continue;
     }
+    if (part.role === "system" && part.kind === "work_acceptance") {
+      out.push({ use: part, kind: "other", label: t("Pending acceptance"), detail: t("The turn ended without completing acceptance. You can take over here; no execution was restarted.") });
+      continue;
+    }
     if (part.role === "system" && part.kind === "continuation") {
       out.push({ use: part, kind: "other", label: t("System: delegated tasks finished; continuing the assignment"), detail: "", noDetails: true });
       continue;

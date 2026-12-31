@@ -66,6 +66,7 @@ import { DesktopWindowChrome } from "./desktop-window-chrome";
 import { LoginStory } from "./login-story";
 import { ComposerSendButton } from "./composer-send-button";
 import { RemoteCalls, RemoteTargetChip, RemoteTargetMenu, useRemoteAgents } from "./remote-agents";
+import { WorkAcceptanceControl } from "./work-acceptance";
 import { DeliveryStatus, deliveryReceipt, type LocalDelivery } from "./message-delivery";
 import { QueuedMessages } from "./queued-messages";
 import { CommandNotice, CommandResults } from "./command-notice";
@@ -4617,6 +4618,7 @@ function App() {
             {chatLibrary.error && <div className="error" role="alert">{chatLibrary.error}</div>}
             <RemoteTargetChip remote={remote} t={t} />
             <RemoteCalls remote={remote} t={t} onError={fail} onContext={useRemoteContext} onOpenChat={openChat} />
+            {chatID && composerWritable && !user?.source_server_id && <WorkAcceptanceControl key={remote.contextKey} remote={remote} t={t} />}
             {!!files.length && (
               <div className="composer-attachments">
                 <AttachmentCards

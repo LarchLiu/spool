@@ -470,6 +470,10 @@ func (s *Store) reconcileAntigravityTransient(ctx context.Context, chat chatmode
 			projectContinuationInputs(&chat.Turns[i], prompts, matched)
 		}
 	}
+	chat, err = s.projectWorkAcceptanceHandoffs(ctx, chat)
+	if err != nil {
+		return chat, false, err
+	}
 	indexChatTranscript(&chat, false)
 	if pending && !nativeView && chat.NativeHistory != nil && chat.NativeHistory.Status == "complete" {
 		chat.NativeHistory.Status = "pending"

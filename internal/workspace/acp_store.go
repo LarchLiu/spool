@@ -412,7 +412,10 @@ func (s *Store) withACPTransient(ctx context.Context, chat chatmodel.Session) (c
 		chat.Turns = append(chat.Turns, turn)
 	}
 	chat.Transcript.Captured = len(chat.Transcript.Parts)
-	return chat, s.attachTurnActions(ctx, &chat)
+	if err := s.attachTurnActions(ctx, &chat); err != nil {
+		return chat, err
+	}
+	return s.projectNativePrompts(ctx, chat)
 }
 
 func acpMetadataState(state *chatmodel.AgentState, backend chatmodel.Backend) *chatmodel.AgentState {

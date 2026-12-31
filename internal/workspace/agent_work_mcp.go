@@ -54,10 +54,14 @@ func (a *App) parentWorkCapabilities(grant agentMCPGrant, chat chatmodel.Session
 		return caps
 	}
 	caps = append(caps, a.parentWorkRelationCapabilities(grant, chat)...)
+	caps = append(caps, a.parentWorkCandidateCapabilities(grant)...)
+	caps = append(caps, a.parentWorkEvidenceCapabilities(grant)...)
+	caps = append(caps, a.parentWorkCheckCapabilities(grant)...)
+	caps = append(caps, a.parentWorkAcceptanceCapabilities(grant)...)
 	return append(caps,
-		workCapability("save_spec", "write", "Explicitly create a durable work goal (not needed for simple tasks), or save a new revision using work_id and its current revision. The first revision requires a verbatim excerpt from the current user's request. Does not delegate or grant permission.",
+		workCapability("save_spec", "write", "Explicitly create a durable work goal (not needed for simple tasks), or save a new revision using work_id and its current revision. The first revision requires a verbatim excerpt from the current user's request. Optional required_checks pins stable check IDs, descriptions and permitted evidence sources; omission on revision preserves the prior contract. Empty or missing checks cannot qualify acceptance, and Worker claims do not satisfy them. Does not delegate or grant permission.",
 			codeModeSchema(map[string]any{"work_id": id, "revision": revision, "goal": workText(4096), "scope": workText(4096),
-				"acceptance": workText(4096), "constraints": workText(4096), "input_excerpt": workText(2048)}, "goal", "scope", "acceptance"),
+				"acceptance": workText(4096), "required_checks": workChecksSchema(), "constraints": workText(4096), "input_excerpt": workText(2048)}, "goal", "scope", "acceptance"),
 			func(ctx context.Context, in agentWorkSpec) (any, error) {
 				return a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) { return a.saveWorkSpec(ctx, tx, grant, chat, in) })
 			}),

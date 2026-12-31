@@ -436,14 +436,32 @@ func TestRemoteAgentPermissionDefaultsAndOverrides(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := federationAgentPayload{Project: f.project, Backend: tc.backend, Message: "Use project permissions", RequestID: chatmodel.NewID()}
+			completedTask := func(admitted remoteAgentTask) remoteAgentTask {
+				t.Helper()
+				if !chatmodel.ValidID(admitted.ID) || !chatmodel.ValidID(admitted.TurnID) {
+					t.Fatalf("delegation has no exact admitted execution: %+v", admitted)
+				}
+				// 委派的 wait_seconds 只限制响应等待；先等待 owned 回合退出，再读取同一执行的真实终态。
+				f.b.turns.Wait()
+				var completed remoteAgentTask
+				if err := json.Unmarshal(f.call(t, "task", federationAgentPayload{TaskID: admitted.ID}), &completed); err != nil || completed.ID != admitted.ID || completed.TurnID != admitted.TurnID || completed.Conversation != admitted.Conversation || completed.Status != "completed" {
+					t.Fatalf("delegation did not complete its admitted execution: %+v -> %+v (%v)", admitted, completed, err)
+				}
+				return completed
+			}
 			submit := func(request federationAgentPayload) remoteAgentTask {
 				t.Helper()
-				var task remoteAgentTask
-				if err := json.Unmarshal(f.call(t, "delegate", request), &task); err != nil || task.Status != "completed" {
-					t.Fatalf("delegation: %+v %v", task, err)
+				request.Operation = "delegate"
+				// 明确不依赖两秒内完成；即使返回 running，权限与终态断言仍在完成屏障后检查。
+				body, err := f.a.remoteAgent(t.Context(), f.identity, f.origin, "parent-turn", remoteAgentOperation{federationAgentPayload: request, Server: f.peer})
+				if err != nil {
+					t.Fatal("delegate", err)
 				}
-				f.b.turns.Wait()
-				return task
+				var task remoteAgentTask
+				if err := json.Unmarshal(body, &task); err != nil {
+					t.Fatalf("delegation: %s (%v)", body, err)
+				}
+				return completedTask(task)
 			}
 			first := submit(request)
 			defaultMode := chatmodel.DefaultPermissionMode(tc.backend)
@@ -462,13 +480,13 @@ func TestRemoteAgentPermissionDefaultsAndOverrides(t *testing.T) {
 			m := newFederationCodeModeFixture(t, f)
 			body := m.execute(t, "delegate", map[string]any{
 				"server": f.peer, "project": f.project, "agent": tc.backend, "message": "Continue with project permissions",
-				"request_id": chatmodel.NewID(), "conversation_id": first.Conversation, "wait_seconds": 2,
+				"request_id": chatmodel.NewID(), "conversation_id": first.Conversation,
 			}, allowFederationCodeMode).data(t)
 			var continued remoteAgentTask
-			if err := json.Unmarshal(body, &continued); err != nil || continued.Status != "completed" || continued.Conversation != first.Conversation {
+			if err := json.Unmarshal(body, &continued); err != nil || continued.Conversation != first.Conversation {
 				t.Fatalf("MCP continuation: %s (%v)", body, err)
 			}
-			f.b.turns.Wait()
+			completedTask(continued)
 			runner.mu.Lock()
 			var modes []string
 			for _, sent := range runner.requests {

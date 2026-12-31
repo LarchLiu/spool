@@ -3995,6 +3995,9 @@ public final class MainActivity extends Activity {
             public void request(JSONObject input, java.util.function.Consumer<Object> done, java.util.function.Consumer<Exception> failed) {
                 api("/federation/agents", input, done::accept, failed);
             }
+            public void work(JSONObject input, java.util.function.Consumer<Object> done, java.util.function.Consumer<Exception> failed) {
+                api("/work/acceptance", input, done::accept, failed);
+            }
             public void parent(java.util.function.Consumer<String> done, java.util.function.Consumer<Exception> failed) {
                 ensureRemoteParent(done, failed);
             }

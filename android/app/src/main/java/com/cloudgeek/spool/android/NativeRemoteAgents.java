@@ -3,6 +3,7 @@ package com.cloudgeek.spool.android;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -32,6 +33,9 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 put(input, "origin_chat", chat);
                 request(input, done, failed);
             } catch (Exception error) { failed.accept(error); }
+        }
+        default void work(JSONObject input, Consumer<Object> done, Consumer<Exception> failed) {
+            failed.accept(new IllegalStateException("Work acceptance is unavailable"));
         }
         void parent(Consumer<String> done, Consumer<Exception> failed);
         void changed();
@@ -87,6 +91,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     NativeModelSelection selection = new NativeModelSelection("codex", "", "");
     private final NativeModelSelection.Memory modelSelectionMemory = new NativeModelSelection.Memory();
     private NativeDialog dialog;
+    private NativeWorkAcceptance workDialog;
     private NativeDocumentPresentation documentPresentation;
     private LiveCall displayedCall;
     private LinearLayout taskRounds, taskResult, taskApproval, taskAttentionActions, taskActions;
@@ -109,6 +114,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         if (!this.scope.equals(scope) || !this.chat.equals(chat)) {
             reset(); this.scope = scope; this.chat = chat;
         }
+        if (this.active && !active) closeDialog();
         if ((this.enabled && !enabled) || (this.writable && !writable)) {
             ++epoch; polling = busy = serversLoading = projectsLoading = false;
             closeDialog(); calls.clear(); pollingTasks.clear(); retry = null; clearConfig();
@@ -791,10 +797,11 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private void renderControls() {
         if (controls == null) return;
         NativeUi ui = controlsPresentation.ui;
-        String key = targeted() + "|" + targetServer + "|" + targetProject + "|" + conversation + "|" + busy + "|" + posting + "|" + running + "|" + writable + "|" + callsState();
+        boolean workAvailable = active && enabled && writable && !chat.isEmpty();
+        String key = targeted() + "|" + targetServer + "|" + targetProject + "|" + conversation + "|" + busy + "|" + posting + "|" + running + "|" + writable + "|" + workAvailable + "|" + callsState();
         if (controlsKey.equals(key)) return;
         controlsKey = key; controls.removeAllViews();
-        controls.setVisibility(!targeted() && calls.isEmpty() ? View.GONE : View.VISIBLE);
+        controls.setVisibility(!targeted() && calls.isEmpty() && !workAvailable ? View.GONE : View.VISIBLE);
         controls.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), 0); controlsPresentation.padding(controls, 8, 0);
         if (targeted()) {
             control("@" + targetServer.optString("name") + "/" + targetProject.optString("name"), "Remove remote target", () -> {
@@ -806,6 +813,12 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             }
         }
         if (!calls.isEmpty()) controls.addView(NativeDomainPresentation.find(ui).button(callsSummary(), false, this::showCalls));
+        if (workAvailable) {
+            Button work = NativeDomainPresentation.find(ui).button(ui.t("Work acceptance"), false, () -> {
+                closeDialog(); workDialog = new NativeWorkAcceptance(ui, host, chat); workDialog.show();
+            });
+            ui.setButtonIcon(work, "clipboard_list", 14, false); controls.addView(work);
+        }
     }
 
     private void control(String title, String removeLabel, Runnable clear) {
@@ -1403,6 +1416,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         host.changed();
     }
     private void closeDialog() {
+        if (workDialog != null) { workDialog.close(); workDialog = null; }
         if (documentPresentation != null) { documentPresentation.close(); documentPresentation = null; }
         if (dialog != null) dialog.dismiss();
         dialog = null; displayedCall = null; displayingHistory = false;
@@ -1463,7 +1477,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         for (int i = 0; i + 1 < pairs.length; i += 2) put(value, (String) pairs[i], pairs[i + 1]);
         return value;
     }
-    private static void put(JSONObject value, String key, Object data) {
+    static void put(JSONObject value, String key, Object data) {
         try { value.put(key, data); } catch (org.json.JSONException error) { throw new IllegalArgumentException(error); }
     }
 }

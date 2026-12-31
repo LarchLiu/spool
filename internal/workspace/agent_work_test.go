@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func TestLocalStructuredWorkPinsContextAndReports(t *testing.T) {
 		t.Fatalf("Worker MCP: %d %s", status, body)
 	}
 	var frozen agentWorkSpec
-	if err := json.Unmarshal(response.data(t), &frozen); err != nil || frozen != spec {
+	if err := json.Unmarshal(response.data(t), &frozen); err != nil || !reflect.DeepEqual(frozen, spec) {
 		t.Fatalf("Worker did not receive its frozen revision: %+v (%v)", frozen, err)
 	}
 	deny(call(req.MCP, "get_spec", map[string]any{"work_id": spec.WorkID}))

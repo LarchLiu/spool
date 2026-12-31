@@ -23,7 +23,7 @@ export function turnPresentation(parts: TranscriptPart[], running: boolean, live
   const isText = (part: TranscriptPart) => isAnswerText(part) && !!part.text.trim();
   const isActivity = (part: TranscriptPart) =>
     part.role !== "user" &&
-    ["tool_use", "tool_result", "thinking", "continuation"].includes(part.kind);
+    ["tool_use", "tool_result", "thinking", "continuation", "work_acceptance"].includes(part.kind);
   let lastUser = -1;
   parts.forEach((part, index) => { if (part.role === "user" || part.role === "system" && part.kind === "continuation") lastUser = index; });
   let final = parts.filter((part, index) => index > lastUser && isAnswerText(part) && part.phase === "final_answer");
@@ -40,7 +40,8 @@ export function turnPresentation(parts: TranscriptPart[], running: boolean, live
     // 工具之前的进度和显式 commentary 不能成为可执行答案。
     let lastActivity = lastUser;
     parts.forEach((part, index) => {
-      if (isActivity(part) && part.tool?.kind !== "task") lastActivity = Math.max(lastActivity, index);
+      // 宿主在结束后追加的交回事项不截断提供方未标 phase 的最终答复。
+      if (isActivity(part) && part.kind !== "work_acceptance" && part.tool?.kind !== "task") lastActivity = Math.max(lastActivity, index);
     });
     final = parts.filter(
       (part, index) => index > lastActivity && isAnswerText(part) && !part.phase &&

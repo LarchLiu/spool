@@ -113,7 +113,9 @@ func TestACPNativeCommandsDiscoveryValidationAndExecution(t *testing.T) {
 				t.Fatalf("rejected commands started fixture process: stat err=%v", err)
 			}
 
-			// 2. Prepare 捕获 available_commands_update 并落库。
+			// 2. Prepare 的有界等待不保证通知已提交；订阅后等待真实目录 revision，不能用固定延时推断就绪。
+			changes := s.changes.subscribe()
+			defer changes.close()
 			prep := request("POST", "/api/chats/"+chat.ID+"/agent", `{}`)
 			if prep.Code != http.StatusOK {
 				t.Fatalf("prepare failed: %d %s", prep.Code, prep.Body.String())
@@ -122,8 +124,28 @@ func TestACPNativeCommandsDiscoveryValidationAndExecution(t *testing.T) {
 			if err := json.Unmarshal(prep.Body.Bytes(), &state); err != nil {
 				t.Fatal(err)
 			}
+			if !state.Capabilities.Commands {
+				t.Fatalf("expected commands capability after prepare, got %+v", state)
+			}
+			commandsDeadline := time.NewTimer(10 * time.Second)
+			defer commandsDeadline.Stop()
+			for {
+				current, ok := s.getSession(chat.ID)
+				if ok && current.AgentState != nil && current.AgentState.CommandsRevision != "" {
+					state = *current.AgentState
+					break
+				}
+				select {
+				case <-changes.wake:
+					changes.take()
+				case <-commandsDeadline.C:
+					t.Fatalf("timed out waiting for persisted commands revision, prepared=%+v current=%+v", state, current.AgentState)
+				case <-t.Context().Done():
+					t.Fatal(t.Context().Err())
+				}
+			}
 			if !state.Capabilities.Commands || state.CommandsRevision == "" {
-				t.Fatalf("expected commands capability and revision after prepare, got %+v", state)
+				t.Fatalf("expected persisted commands capability and revision, got %+v", state)
 			}
 
 			// 3. /api/permissions 合并原生命令 + Library Skill，并过滤保留命令 wiki。

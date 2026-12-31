@@ -37,6 +37,24 @@ test("system continuation keeps earlier answers in process and never renders a u
   assert.equal(activitiesFromParts([system], "codex", t)[0].noDetails, true);
 });
 
+test("待验收交回显示为宿主事项，不冒充模型答复或新用户输入", () => {
+  const system = { role: "system", kind: "work_acceptance", text: "Host handoff", id: "handoff" };
+  for (const phase of ["final_answer", undefined]) {
+    const parts = [message("Parent finished", phase), system];
+    const value = turnPresentation(parts, false);
+    assert.equal(value.answer, "Parent finished");
+    assert.deepEqual(value.process, [system]);
+  }
+  const value = turnPresentation([message("Parent finished"), system], false);
+  const activities = activitiesFromParts(value.process, "codex", t);
+  assert.equal(activities.length, 1);
+  assert.equal(activities[0].label, "Pending acceptance");
+  assert.match(activities[0].detail, /turn ended without completing acceptance/);
+  const html = renderToStaticMarkup(createElement(ToolActivityList, { parts: value.process, backend: "codex", t, live: true }));
+  assert.match(html, /Pending acceptance/);
+  assert.doesNotMatch(html, /user-row|user-message/);
+});
+
 test("新答复只执行当前模型答复中的组件，历史正文保持源码", () => {
   const source = '```intelligent-ui\nexport default () => <Text>local</Text>;\n```\n';
   const old = { ...message(source, undefined, "old"), text_origin: "model" };

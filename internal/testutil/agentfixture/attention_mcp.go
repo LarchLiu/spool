@@ -80,7 +80,10 @@ func (m *attentionFixtureMCP) configureCodex(value map[string]any) {
 func (m *attentionFixtureMCP) prompt(prompt string) (string, bool) {
 	var operation string
 	var args any
+	workOperation, workCode, workHandled := workAcceptanceFixtureCode(prompt)
 	switch {
+	case workHandled:
+		operation = workOperation
 	case strings.Contains(prompt, "fixture-attention-worker"):
 		operation = "attention.ask"
 		args = map[string]any{"request_id": "fixture-attention-question", "question": "Which existing result should I keep?", "recipient": "user_required", "wait": true}
@@ -103,7 +106,11 @@ func (m *attentionFixtureMCP) prompt(prompt string) (string, bool) {
 		return "", false
 	}
 	arguments, _ := json.Marshal(args)
-	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "execute", "arguments": map[string]any{"code": fmt.Sprintf("return await api.call(%q, %s);", operation, arguments)}}})
+	code := fmt.Sprintf("return await api.call(%q, %s);", operation, arguments)
+	if workHandled {
+		code = workCode
+	}
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "execute", "arguments": map[string]any{"code": code}}})
 	request, err := http.NewRequest(http.MethodPost, m.url, bytes.NewReader(body))
 	if err != nil {
 		return "Attention MCP request unavailable: " + err.Error(), true
@@ -128,7 +135,11 @@ func (m *attentionFixtureMCP) prompt(prompt string) (string, bool) {
 		return "Attention MCP call failed: " + string(data), true
 	}
 	entry, _ := json.Marshal(map[string]any{"operation": operation, "pid": os.Getpid(), "result": result.Result.Structured.Result})
-	file, err := os.OpenFile("fixture-attention-events.jsonl", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	filename := "fixture-attention-events.jsonl"
+	if workHandled {
+		filename = "fixture-work-events.jsonl"
+	}
+	file, err := os.OpenFile(filename, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return "Attention fixture recording failed", true
 	}

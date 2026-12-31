@@ -392,13 +392,18 @@ func (a *App) executeCodeMode(ctx context.Context, grant agentMCPGrant, raw json
 	defer stop()
 	delivery := &agentDelegationDelivery{}
 	attentionDelivery := &agentAttentionDelivery{}
+	checkDelivery := &agentWorkCheckDelivery{}
 	ctx = context.WithValue(ctx, agentDelegationDeliveryKey{}, delivery)
 	ctx = context.WithValue(ctx, agentAttentionDeliveryKey{}, attentionDelivery)
+	ctx = context.WithValue(ctx, agentWorkCheckDeliveryKey{}, checkDelivery)
 	result, err := codemode.Execute(ctx, input.Code, func(ctx context.Context, id string, args json.RawMessage) (any, error) {
 		return a.callCodeModeCapability(ctx, grant, id, args)
 	})
 	if err == nil && ctx.Err() == nil {
-		result, err = attentionDelivery.delivered(ctx, a, grant, result)
+		result, err = checkDelivery.delivered(ctx, a, grant, result)
+		if err == nil {
+			result, err = attentionDelivery.delivered(ctx, a, grant, result)
+		}
 		if err == nil {
 			delivery.delivered(result)
 		}
@@ -443,6 +448,8 @@ func (a *App) callCodeModeCapability(ctx context.Context, grant agentMCPGrant, i
 			if err == nil {
 				delivery, _ := ctx.Value(agentAttentionDeliveryKey{}).(*agentAttentionDelivery)
 				delivery.observe(id, value)
+				checkDelivery, _ := ctx.Value(agentWorkCheckDeliveryKey{}).(*agentWorkCheckDelivery)
+				checkDelivery.observe(id, value)
 			}
 			return value, err
 		}

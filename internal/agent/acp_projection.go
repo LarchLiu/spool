@@ -98,6 +98,7 @@ func projectACPTool(call acp.ToolCall, id, model string, protected []string) ([]
 				if item.Content != nil && item.Content.Type == "text" {
 					output = append(output, clean(item.Content.Text))
 				} else {
+					native.OutputIncomplete = true
 					output = append(output, "[Unsupported ACP tool content]")
 				}
 			case "diff":
@@ -110,8 +111,10 @@ func projectACPTool(call acp.ToolCall, id, model string, protected []string) ([]
 			case "session":
 				output = append(output, "Session: "+clean(item.SessionID))
 			case "terminal":
+				native.OutputIncomplete = true
 				output = append(output, "[ACP terminal output is unavailable]")
 			default:
+				native.OutputIncomplete = true
 				output = append(output, "[Unsupported ACP tool content]")
 			}
 		}

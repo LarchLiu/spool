@@ -19,10 +19,10 @@ type Part struct {
 	// Pending marks a steering message its model has yet to take in. It is
 	// shown after the turn's output for now, and may still be withdrawn.
 	Pending          bool              `json:"pending,omitempty"`
-	Role       string `json:"role"`
-	Kind       string `json:"kind"`
-	TextOrigin string `json:"text_origin,omitempty"`
-	Name       string `json:"name,omitempty"`
+	Role             string            `json:"role"`
+	Kind             string            `json:"kind"`
+	TextOrigin       string            `json:"text_origin,omitempty"`
+	Name             string            `json:"name,omitempty"`
 	Text             string            `json:"text"`
 	Cut              int               `json:"cut,omitempty"`
 	Model            string            `json:"model,omitempty"`
@@ -63,6 +63,8 @@ type ToolNative struct {
 	Status     string
 	ExitCode   *int
 	DurationMs int64
+	// 协议包含未能投影的输出；占位文案不能作为完整检查输出的读取依据。
+	OutputIncomplete bool
 	// Operations are the provider's own reading of one shell command.
 	Operations []ToolOperation
 	Files      []ToolFile

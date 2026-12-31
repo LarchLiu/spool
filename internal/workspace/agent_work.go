@@ -77,15 +77,16 @@ var (
 )
 
 type agentWorkSpec struct {
-	WorkID      string `json:"work_id"`
-	Revision    int    `json:"revision"`
-	Project     string `json:"project_id"`
-	Goal        string `json:"goal"`
-	Scope       string `json:"scope"`
-	Acceptance  string `json:"acceptance"`
-	Constraints string `json:"constraints,omitempty"`
-	InputTurn   string `json:"input_turn_id"`
-	Input       string `json:"input_excerpt"`
+	WorkID         string                      `json:"work_id"`
+	Revision       int                         `json:"revision"`
+	Project        string                      `json:"project_id"`
+	Goal           string                      `json:"goal"`
+	Scope          string                      `json:"scope"`
+	Acceptance     string                      `json:"acceptance"`
+	RequiredChecks []agentWorkCheckRequirement `json:"required_checks,omitempty"`
+	Constraints    string                      `json:"constraints,omitempty"`
+	InputTurn      string                      `json:"input_turn_id"`
+	Input          string                      `json:"input_excerpt"`
 }
 
 type agentWorkAssignmentRef struct {
@@ -201,6 +202,12 @@ func (a *App) saveWorkSpec(ctx context.Context, tx *sql.Tx, grant agentMCPGrant,
 		if in.Input == "" {
 			in.Input, in.InputTurn = prior.Input, prior.InputTurn
 		}
+		if in.RequiredChecks == nil {
+			in.RequiredChecks = prior.RequiredChecks
+		}
+	}
+	if err := validateWorkChecks(in.RequiredChecks); err != nil {
+		return in, err
 	}
 	if in.InputTurn == "" {
 		turn, ok := a.store.runtimeTurn(chat.ID)
@@ -209,8 +216,8 @@ func (a *App) saveWorkSpec(ctx context.Context, tx *sql.Tx, grant agentMCPGrant,
 		}
 		in.InputTurn = turn.ID
 	}
-	if !validWorkText(4096, in.Goal, in.Scope, in.Acceptance, in.Constraints, in.Input) {
-		return in, errors.New("Work description including the original excerpt must fit in 4 KiB")
+	if !validWorkText(4096, in.Goal, in.Scope, in.Acceptance, in.Constraints, in.Input, workChecksText(in.RequiredChecks)) {
+		return in, errors.New("Work description including required checks and the original excerpt must fit in 4 KiB")
 	}
 	in.Revision++
 	in.Project = chat.ProjectID

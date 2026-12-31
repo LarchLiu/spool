@@ -409,6 +409,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.federationAgentResponse(w, r, id)
 	case path == "/api/federation/attention" && r.Method == http.MethodPost:
 		a.agentAttentionResponse(w, r, id)
+	case path == "/api/work/acceptance" && r.Method == http.MethodPost:
+		a.agentWorkHumanResponse(w, r, id)
 	case path == "/api/desktop" && r.Method == http.MethodGet:
 		apiJSON(w, http.StatusOK, map[string]bool{"available": a.remoteDesktopViewAvailable(id, r.URL.Query().Get("token"))})
 	case path == "/api/desktop/connect" && r.Method == http.MethodPost:

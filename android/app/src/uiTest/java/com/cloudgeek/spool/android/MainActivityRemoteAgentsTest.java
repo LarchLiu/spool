@@ -30,6 +30,9 @@ public class MainActivityRemoteAgentsTest {
     private static final class Fixture {
         boolean trusted = true, failDelegate, projectWritable = true, bothAgents, historyOnly, revokeLocal, callsUnavailable, dynamic, acp, configUnavailable, changedGeneration, codexDisabled, leakACPInDynamic, acpUnavailableDefaultOnly;
         JSONObject task, localTask, localReceipt, remoteReceipt, taskResponse;
+        boolean workPassed, workOrdinary, workFail = true;
+        JSONArray workChecks;
+        final List<JSONObject> workRequests = new ArrayList<>();
         String remoteMessage = "";
         int delegatedTurns;
         final List<JSONObject> requests = new ArrayList<>();
@@ -49,6 +52,35 @@ public class MainActivityRemoteAgentsTest {
                         json("path", ".", "entries", new JSONArray().put(json("name", "child-report.md", "path", "child-report.md", "kind", "file"))));
                 if (call.get(1).endsWith("/messages")) return envelope(202, chat("chat-one"));
                 if (call.get(1).startsWith("/api/permissions")) return envelope(200, json("modes", new JSONArray().put(json("id", "ask", "available", true))));
+                if (call.get(1).equals("/api/work/acceptance")) {
+                    JSONObject input = new JSONObject(call.get(2)); workRequests.add(input);
+                    assertEquals("chat-one", input.getString("origin_chat"));
+                    switch (input.getString("operation")) {
+                        case "list": return envelope(200, json("items", new JSONArray().put(json("submission_id", "submitted", "item_id", "item", "item_revision", 1, "request", json("candidate_id", "candidate")))));
+                        case "review": return envelope(200, json("acceptance_state", "pending_acceptance", "handed_back", true, "spec", json("goal", "Review artifact", "acceptance", "Match exact candidate"), "candidate", json("candidate_id", "candidate", "digest", "exact-digest"),
+                                "review", json("review_version", workPassed ? "confirmed-version" : "initial-version", "current", true, "human_eligible", workPassed, "ordinary_eligible", workPassed && workOrdinary,
+                                        "verification", workPassed && workOrdinary ? "human_confirmed" : "unverified", "required_checks", workChecks != null ? workChecks : new JSONArray().put(json("check_id", "smoke", "description", "Verify artifact", "status", workPassed ? "passed" : "missing", "sources", new JSONArray().put("human_confirmed")))),
+                                "confirmations", json("items", workPassed ? new JSONArray().put(json("confirmation_id", "confirmed", "source", "human_confirmed", "confirmed_by", "real-user", "request", json("checks", new JSONArray().put(json("check_id", "smoke", "status", "passed", "basis", "Checked this exact candidate"))))) : new JSONArray()),
+                                "decisions", json("items", new JSONArray())));
+                        case "confirm_checks":
+                            assertEquals("submitted", input.getString("submission_id")); assertEquals("initial-version", input.getString("review_version"));
+                            assertFalse(input.has("source")); assertFalse(input.has("accept_unverified_risk"));
+                            if (workChecks != null) {
+                                JSONArray confirmed = input.getJSONArray("checks");
+                                for (int i = 0; i < confirmed.length(); i++) for (int j = 0; j < workChecks.length(); j++)
+                                    if (workChecks.getJSONObject(j).getString("check_id").equals(confirmed.getJSONObject(i).getString("check_id"))) workChecks.getJSONObject(j).put("status", confirmed.getJSONObject(i).getString("status"));
+                                return envelope(200, json("confirmation_id", "confirmed"));
+                            }
+                            assertEquals("passed", input.getJSONArray("checks").getJSONObject(0).getString("status"));
+                            if (workFail) { workFail = false; return envelope(409, json("error", "Temporary failure")); }
+                            workPassed = true; return envelope(200, json("confirmation_id", "confirmed"));
+                        case "decide":
+                            assertEquals("confirmed-version", input.getString("review_version")); assertEquals(workOrdinary ? "accept" : "accept_unverified", input.getString("decision"));
+                            assertEquals(!workOrdinary, input.has("accept_unverified_risk")); if (!workOrdinary) assertTrue(input.getBoolean("accept_unverified_risk"));
+                            return envelope(200, json("acceptance_id", "accepted"));
+                        default: throw new AssertionError(input);
+                    }
+                }
                 if (!call.get(1).equals("/api/federation/agents")) return envelope(200, new JSONArray());
                 JSONObject input = new JSONObject(call.get(2)); requests.add(input);
                 boolean local = input.optString("server").equals("local");
@@ -236,6 +268,83 @@ public class MainActivityRemoteAgentsTest {
         return null;
     }
     private NativeDialog dialog(MainActivityGoalTest.Harness h) { return ReflectionHelpers.getField(h.get("remoteAgents"), "dialog"); }
+
+    @Test public void workAcceptanceWithoutDelegationsKeepsHumanGatesAndRetries() throws Exception {
+        for (boolean ordinary : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture(); fixture.workOrdinary = ordinary; prepare(h, fixture);
+            View entry = button(h.get("root"), "Work acceptance"); assertNotNull(entry); entry.performClick(); drain(h);
+            NativeWorkAcceptance work = ReflectionHelpers.getField(h.get("remoteAgents"), "workDialog");
+            NativeDialog dialog = ReflectionHelpers.getField(work, "dialog");
+            button(dialog.body, "item · 1 · candidate").performClick(); drain(h);
+            assertTrue(allText(dialog.body).contains("Pending acceptance"));
+            assertTrue(allText(dialog.body).contains("The turn ended without completing acceptance. You can take over here; no execution was restarted."));
+            assertFalse(button(dialog.body, "Accept candidate").isEnabled());
+            ((android.widget.Spinner) description(dialog.body, "Check result")).setSelection(1);
+            android.widget.EditText verification = (android.widget.EditText) description(dialog.body, "Verification basis");
+            for (String boundary : new String[] {"a".repeat(256), "界".repeat(85) + "a", "😀".repeat(64), "e\u0301".repeat(85) + "a"}) {
+                verification.setText(boundary); idle(); assertTrue(button(dialog.body, "Record check confirmation").isEnabled()); assertTrue(allText(dialog.body).contains("0 UTF-8 bytes remaining"));
+                verification.setText(boundary + "a"); idle(); assertEquals(boundary + "a", verification.getText().toString()); assertFalse(button(dialog.body, "Record check confirmation").isEnabled());
+                assertEquals("Enter up to 256 UTF-8 bytes.", verification.getError().toString());
+            }
+            verification.setText("Checked this exact candidate"); idle();
+            button(dialog.body, "Record check confirmation").performClick(); drain(h);
+            assertTrue(allText(dialog.body).contains("Temporary failure")); assertFalse(button(dialog.body, "Accept candidate").isEnabled());
+            button(dialog.body, "Record check confirmation").performClick(); drain(h);
+            List<JSONObject> confirmations = fixture.workRequests.stream().filter(input -> input.optString("operation").equals("confirm_checks")).toList();
+            assertEquals(2, confirmations.size()); assertEquals(confirmations.get(0).getString("request_id"), confirmations.get(1).getString("request_id"));
+            assertTrue(allText(dialog.body).contains("smoke · passed: Checked this exact candidate"));
+            ((android.widget.EditText) description(dialog.body, "Decision basis")).setText("Exact candidate reviewed"); idle();
+            if (!ordinary) {
+                assertFalse(button(dialog.body, "Accept candidate").isEnabled());
+                ((android.widget.CheckBox) button(dialog.body, "I accept the unverified candidate risk. Required checks and known failures cannot be skipped.")).setChecked(true);
+            }
+            android.widget.EditText decision = (android.widget.EditText) description(dialog.body, "Decision basis");
+            for (String boundary : new String[] {"a".repeat(512), "界".repeat(170) + "ab", "😀".repeat(128), "e\u0301".repeat(170) + "ab"}) {
+                decision.setText(boundary); idle(); assertTrue(button(dialog.body, "Accept candidate").isEnabled()); assertTrue(button(dialog.body, "Request rework").isEnabled());
+                decision.setText(boundary + "a"); idle(); assertEquals(boundary + "a", decision.getText().toString()); assertFalse(button(dialog.body, "Accept candidate").isEnabled()); assertFalse(button(dialog.body, "Request rework").isEnabled());
+                assertEquals("Enter up to 512 UTF-8 bytes.", decision.getError().toString());
+            }
+            decision.setText("Exact candidate reviewed"); idle();
+            assertTrue(button(dialog.body, "Accept candidate").isEnabled()); button(dialog.body, "Accept candidate").performClick(); drain(h);
+            assertEquals(1, fixture.workRequests.stream().filter(input -> input.optString("operation").equals("decide")).count());
+            ((NativeRemoteAgents) h.get("remoteAgents")).suspend(); assertFalse(dialog.isShowing());
+        }
+    }
+
+    @Test public void workAcceptanceReportsFailuresAndSubmitsOnlyCompleteStartedChecks() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture();
+            fixture.workChecks = new JSONArray();
+            for (String id : new String[] {"smoke", "automated", "partial", "untouched"}) fixture.workChecks.put(json("check_id", id, "description", id,
+                    "sources", new JSONArray().put(id.equals("automated") ? "host_verified" : "human_confirmed"), "status", id.equals("smoke") || id.equals("automated") ? "passed" : "missing"));
+            prepare(h, fixture); button(h.get("root"), "Work acceptance").performClick(); drain(h);
+            NativeWorkAcceptance work = ReflectionHelpers.getField(h.get("remoteAgents"), "workDialog");
+            NativeDialog dialog = ReflectionHelpers.getField(work, "dialog");
+            button(dialog.body, "item · 1 · candidate").performClick(); drain(h);
+            List<android.widget.Spinner> statuses = views(dialog.body, android.widget.Spinner.class);
+            List<android.widget.EditText> bases = views(dialog.body, android.widget.EditText.class);
+            View record = button(dialog.body, "Record check confirmation"); assertFalse(record.isEnabled());
+            assertEquals(4, statuses.size()); assertEquals(2, statuses.get(1).getAdapter().getCount()); assertEquals("Failed", statuses.get(1).getAdapter().getItem(1));
+            for (int i = 0; i < 2; i++) { statuses.get(i).setSelection(i == 0 ? 2 : 1); bases.get(i).setText("Failure against exact candidate"); } idle();
+            assertTrue(record.isEnabled());
+            bases.get(2).setText("Started basis"); idle(); assertFalse(record.isEnabled());
+            bases.get(2).setText(""); statuses.get(2).setSelection(1); idle(); assertFalse(record.isEnabled());
+            bases.get(2).setText("   "); idle(); assertFalse(record.isEnabled());
+            statuses.get(2).setSelection(0); bases.get(2).setText(""); idle(); assertTrue(record.isEnabled());
+            record.performClick(); drain(h);
+            List<JSONObject> confirmations = fixture.workRequests.stream().filter(input -> input.optString("operation").equals("confirm_checks")).toList(); assertEquals(1, confirmations.size());
+            JSONArray confirmed = confirmations.get(0).getJSONArray("checks"); assertEquals(2, confirmed.length());
+            for (int i = 0; i < 2; i++) { assertEquals(i == 0 ? "smoke" : "automated", confirmed.getJSONObject(i).getString("check_id")); assertEquals("failed", confirmed.getJSONObject(i).getString("status")); assertEquals("Failure against exact candidate", confirmed.getJSONObject(i).getString("basis")); }
+            assertTrue(allText(dialog.body).contains("smoke · smoke · failed")); assertTrue(allText(dialog.body).contains("automated · automated · failed"));
+            assertTrue(allText(dialog.body).contains("partial · partial · missing")); assertTrue(allText(dialog.body).contains("untouched · untouched · missing"));
+        }
+    }
+    private <T extends View> List<T> views(View view, Class<T> type) {
+        List<T> result = new ArrayList<>();
+        if (type.isInstance(view)) result.add(type.cast(view));
+        if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) result.addAll(views(group.getChildAt(i), type));
+        return result;
+    }
 
     @Test public void dynamicDSHUsesRemoteCatalogAndOmitsDefaults() throws Exception {
         for (boolean choose : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {

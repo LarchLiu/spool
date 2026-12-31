@@ -564,6 +564,7 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 	}
 	var resumeAttention *agentAttention
 	var resumeAttentions []agentAttention
+	var resumeAcceptance bool
 	for round := 0; ; round++ {
 		clearResume := func() {}
 		if resumeAttention != nil {
@@ -585,6 +586,11 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 		}
 		result, err := a.runner.Run(ctx, request, forward)
 		clearResume()
+		if err == nil && resumeAcceptance && result.SessionID != "" && result.SessionID != request.NativeSessionID {
+			err = errors.New("Acceptance continuation changed the native session")
+			result.SessionID = ""
+		}
+		resumeAcceptance = false
 		if err == nil && resumeAttention != nil && result.SessionID != "" && result.SessionID != request.NativeSessionID {
 			err = errors.New("Attention continuation changed the native session")
 			result.SessionID = ""
@@ -636,20 +642,44 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 		if err == nil && request.MCP != nil {
 			attention, err = a.awaitWorkerAttention(ctx, request.ChatID, request.TurnID)
 		}
-		if err != nil || attention == nil && (state == nil || len(state.snapshot()) == 0) {
+		if err != nil {
 			return combined, err
+		}
+		var acceptance *agentWorkPendingBatch
+		if attention == nil && (state == nil || len(state.snapshot()) == 0) {
+			pending, err := a.pendingWorkAcceptanceForRequest(ctx, request, combined)
+			if err != nil {
+				return combined, err
+			}
+			if len(pending.Items) == 0 {
+				return combined, nil
+			}
+			if !pending.Remind {
+				part := chatmodel.Part{ID: chatmodel.NewID(), Role: "system", Kind: "work_acceptance", Text: workAcceptanceHandbackText}
+				if emit != nil {
+					if err := emit(agent.AgentEvent{Type: "activity", Text: part.Text, Part: &part}); err != nil {
+						return combined, err
+					}
+				}
+				combined.Activities = append(combined.Activities, part.Text)
+				combined.Parts = append(combined.Parts, part)
+				return combined, nil
+			}
+			acceptance = &pending
 		}
 		if emit != nil {
 			text := "Waiting for delegated tasks to finish"
 			if attention != nil {
 				text = "Waiting for Agent question answer"
+			} else if acceptance != nil {
+				text = "Work is pending acceptance"
 			}
 			if err := emit(agent.AgentEvent{Type: "activity", Text: text}); err != nil {
 				return combined, err
 			}
 		}
 		var items []agentDelegationResult
-		if attention == nil {
+		if attention == nil && acceptance == nil {
 			items, err = a.awaitAgentDelegations(ctx, state)
 			if err != nil {
 				return combined, err
@@ -658,7 +688,12 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 				return combined, nil
 			}
 		}
-		if attention != nil {
+		if acceptance != nil {
+			request.Prompt, err = workAcceptanceContinuationPrompt(*acceptance)
+			if err != nil {
+				return combined, err
+			}
+		} else if attention != nil {
 			canResume, resumeErr := a.prepareAttentionResume(ctx, &request, combined, *attention)
 			if resumeErr != nil {
 				return combined, resumeErr
@@ -700,6 +735,7 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 		if attention != nil {
 			resumeAttention = attention
 		}
+		resumeAcceptance = acceptance != nil
 		if state != nil {
 			for _, item := range items {
 				resumeAttentions = append(resumeAttentions, item.Attentions...)
