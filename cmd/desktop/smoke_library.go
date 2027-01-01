@@ -22,6 +22,15 @@ const smokeLibraryEditorScript = `
 		!!smokeLibraryEditor()?.querySelector('.settings-back:not(:disabled)');
 `
 
+// 保存后的原生快照可能早于 React 解除控件禁用；在同次评估中检查并点击，
+// 避免系统 WebView 静默忽略继承了 fieldset 禁用状态的删除按钮。
+const smokeLibraryDeleteScript = `
+	const button = smokeLibraryEditor()?.querySelector('form > button[type="button"]');
+	if (!smokeLibraryReady() || !button || button.matches(':disabled')) return false;
+	button.click();
+	return true;
+`
+
 // 通过真实设置页面和原生桥验证 Library，不启动 MCP 或模型推理。
 func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, report string) error {
 	page := view.Page()
@@ -137,7 +146,7 @@ func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, re
 				return err
 			}
 		}
-		if _, err := eval(`smokeLibraryEditor().querySelector('form > button[type="button"]').click();`); err != nil {
+		if err := wait(smokeLibraryDeleteScript); err != nil {
 			return err
 		}
 		if err := wait(fmt.Sprintf(`return !(await mygo.call('DesktopSettings.Snapshot')).library.some(item => item.kind === %q) && smokeSettingsReady('Library');`, kind)); err != nil {
@@ -245,7 +254,6 @@ func (p *panel) probeMCPSettingsForms(ctx context.Context, view *mygo.WebView, r
 		{"单项替换环境变量", `smokeSetInput(smokeMCPRow('TOKEN').querySelector('input[type="password"]'), 'fixture-env-updated'); await smokeMCPSubmit();`, saved, stdioConfig("fixture-env-updated", true)},
 		{"明确设置空环境变量", `const row = smokeMCPRow('TOKEN'); [...row.querySelectorAll('button')].find(button => button.textContent.trim() === '空值').click(); await smokeMCPSubmit();`, saved, stdioConfig("", true)},
 		{"删除单个环境变量", `smokeMCPSection().querySelector('button[aria-label="移除凭据 KEEP"]').click(); await smokeMCPSubmit();`, saved, stdioConfig("", false)},
-		{"清理表单条目", `smokeMCPSection().querySelector('form > button[type="button"]').click();`, `return !(await mygo.call('DesktopSettings.Snapshot')).library.length && smokeSettingsReady('Library');`, nil},
 	}
 	for _, step := range steps {
 		if _, err := page.EvalContext(ctx, expression(step.script)); err != nil {
@@ -268,6 +276,16 @@ func (p *panel) probeMCPSettingsForms(ctx context.Context, view *mygo.WebView, r
 				return err
 			}
 		}
+	}
+	if err := waitChatScript(ctx, page, expression(smokeLibraryDeleteScript)); err != nil {
+		return fmt.Errorf("清理表单条目，等待删除控件: %w", err)
+	}
+	if err := waitChatChecks(ctx, page, expression(`
+		const snapshot = await mygo.call('DesktopSettings.Snapshot');
+		const checks = {empty: !snapshot.library.length, idle: smokeSettingsReady('Library')};
+		return {ready: Object.values(checks).every(Boolean), checks, remaining: snapshot.library.length};
+	`)); err != nil {
+		return fmt.Errorf("清理表单条目，等待删除结果: %w", err)
 	}
 	return nil
 }

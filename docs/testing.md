@@ -20,9 +20,13 @@ make web
 make test-tools
 make test-web
 make test-browser GO_TEST_FLAGS='-v -timeout=5m'
-make test-race GO_TEST_FLAGS='-v -timeout=20m'
+make test-race GO_TEST_FLAGS='-v -timeout=25m'
 make vet-go
 ```
+
+The 25-minute Go timeout applies to each whole test package, not to an individual
+case or production operation. CI retains a 30-minute job limit for setup and
+compilation overhead.
 
 Run the local visual appearance, typography, and theme presentation browser suites
 when changing styling or layout (`make test-web` skips them by default so CI

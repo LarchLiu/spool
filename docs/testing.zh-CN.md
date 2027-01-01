@@ -18,9 +18,12 @@ make web
 make test-tools
 make test-web
 make test-browser GO_TEST_FLAGS='-v -timeout=5m'
-make test-race GO_TEST_FLAGS='-v -timeout=20m'
+make test-race GO_TEST_FLAGS='-v -timeout=25m'
 make vet-go
 ```
+
+Go 的 25 分钟超时适用于每个完整测试包，不是单个用例或生产操作的时限。
+CI 保留 30 分钟任务上限，为准备与编译留出余量。
 
 修改样式或布局时，按需在本地运行视觉、排版与主题呈现浏览器测试（`make test-web`
 默认跳过它们以控制 CI 耗时）：

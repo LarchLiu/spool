@@ -198,7 +198,8 @@ test("Desktop 远端委派设置复用服务器连接弹窗，并隔离关闭和
     await page.evaluate(() => window.nativeShow(true));
     await page.waitForFunction(count => window.nativeCalls.filter(call => call.method === "DesktopServers.DelegationPreferences").length === count + 1, beforeHeldRead);
     await page.evaluate(() => { window.nativeHoldRead = null; window.nativeSelect("second"); });
-    await page.getByRole("heading", { name: "second · Settings", exact: true }).waitFor();
+    // 版本会异步追加到标题；等待最终状态，不依赖短暂的无版本中间态。
+    await page.getByRole("heading", { name: "second · Settings vfixture", exact: true }).waitFor();
     await showDelegation();
     await page.getByText("Owner second", { exact: true }).waitFor();
     await page.evaluate(() => window.nativeReleaseRead());

@@ -67,3 +67,36 @@ test("native Skill import and edit reject changed executable markers", async () 
     assert.equal(await check(name, true, false), false);
   }
 });
+
+test("native Library cleanup waits for an idle editor and an effectively enabled delete button", () => {
+  const script = smoke.match(/const smokeLibraryDeleteScript = `([^`]+)`/)?.[1];
+  assert.ok(script, "load the actual native Library delete action");
+  const state = { ready: true, editor: true, button: true, disabled: false };
+  let clicks = 0;
+  const button = {
+    disabled: false,
+    matches(selector) {
+      assert.equal(selector, ":disabled");
+      return state.disabled;
+    },
+    click() { clicks++; },
+  };
+  const editor = {
+    querySelector(selector) {
+      assert.equal(selector, 'form > button[type="button"]');
+      return state.button ? button : null;
+    },
+  };
+  const attempt = () => vm.runInNewContext(`(() => {${script}})()`, {
+    smokeLibraryReady: () => state.ready,
+    smokeLibraryEditor: () => state.editor ? editor : null,
+  });
+  for (const unavailable of [{ ready: false }, { editor: false }, { button: false }, { disabled: true }]) {
+    Object.assign(state, { ready: true, editor: true, button: true, disabled: false }, unavailable);
+    assert.equal(attempt(), false);
+    assert.equal(clicks, 0);
+  }
+  state.disabled = false;
+  assert.equal(attempt(), true);
+  assert.equal(clicks, 1);
+});

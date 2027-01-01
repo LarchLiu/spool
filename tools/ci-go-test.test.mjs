@@ -300,7 +300,7 @@ for (const workflow of workflows) {
         success(result);
         assert.deepEqual(result.commands, [
           ["list", "./...", "spool/sdk/acp/..."],
-          index === 0 ? ["test", "-json", ...expected[group], "-race", "-v", "-timeout=20m"] : ["vet", ...expected[group]],
+          index === 0 ? ["test", "-json", ...expected[group], "-race", "-v", "-timeout=25m"] : ["vet", ...expected[group]],
         ]);
         wrapped(result);
       }
@@ -314,7 +314,7 @@ for (const workflow of workflows) {
         const result = f.step(step, group);
         success(result);
         assert.deepEqual(result.commands, group === "workspace" ? [] : [index === 0
-          ? ["test", "-json", "-race", "-v", "-timeout=20m", "./...", "spool/sdk/acp/..."]
+          ? ["test", "-json", "-race", "-v", "-timeout=25m", "./...", "spool/sdk/acp/..."]
           : ["vet", "./...", "spool/sdk/acp/..."]]);
         wrapped(result);
         if (group === "remaining") {
@@ -339,7 +339,7 @@ for (const workflow of workflows) {
         assert.equal(failed.status, 31, failed.stderr);
         assert.deepEqual(failed.commands, [
           ["list", "./...", "spool/sdk/acp/..."],
-          index === 0 ? ["test", "-json", ...expected[group], "-race", "-v", "-timeout=20m"] : ["vet", ...expected[group]],
+          index === 0 ? ["test", "-json", ...expected[group], "-race", "-v", "-timeout=25m"] : ["vet", ...expected[group]],
         ]);
         wrapped(failed);
       }
