@@ -122,12 +122,9 @@ func (m federationCodeModeFixture) executeDecision(t *testing.T, id string, args
 		t.Fatal(err)
 	}
 	code := fmt.Sprintf(`return await api.call(%q, %s);`, id, arguments)
-	timeout := 8 * time.Second
-	if !m.direct {
-		// 传输功能测试包含 guest 初始化、TLS 往返和审批；全包并发时留出余量，
-		// 不以解释器速度作为功能断言，也不改变生产执行预算。
-		timeout = 30 * time.Second
-	}
+	// 直接调用 dispatcher 仍会执行真实审批、远端往返和候选检查；与包含 guest
+	// 的传输测试一样，为全包并发留出余量，不改变生产执行预算。
+	timeout := 30 * time.Second
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	result := make(chan *httptest.ResponseRecorder, 1)
 	done := make(chan struct{})

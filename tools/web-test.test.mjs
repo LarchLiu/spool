@@ -54,7 +54,7 @@ function runnerFixture(t) {
   writeFileSync(join(root, "test/filter.test.mjs"), `
 import assert from "node:assert/strict";
 import test from "node:test";
-test("selected pass", () => {});
+test("selected pass", () => console.log("selected test ran"));
 test("unselected failure", () => assert.fail("unselected test ran"));
 `);
   return (args) => spawnSync(process.execPath, [
@@ -68,7 +68,7 @@ test("Web runner forwards explicit Bun patterns and test-name filters", (t) => {
     const result = run([target, "--test-name-pattern", "^selected pass$"]);
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout + result.stderr, /selected pass/);
+    assert.match(result.stdout + result.stderr, /selected test ran/);
   }
 });
 

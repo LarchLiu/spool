@@ -430,11 +430,15 @@ test("native Relay presentation diagnoses each condition and rejects hidden zero
   }
 });
 
-test("native notification settings select the translated notification toggle, not the first startup switch", () => {
+test("native notification settings select the translated notification toggle, not the first startup switch", async () => {
   for (const label of ["Enable notifications", "启用通知", "通知を有効にする"]) {
-    const state = { checked: "true", idle: true, missing: false };
+    const state = { checked: "true", idle: true, missing: false, persisted: true };
     const selector = '[role="switch"][aria-label=' + JSON.stringify(label) + ']';
     const runtime = {
+      mygo: { async call(method) {
+        assert.equal(method, "DesktopSettings.Snapshot");
+        return { notifications_enabled: state.persisted };
+      } },
       smokeSettingsReady(section, actual) {
         assert.equal(section, "Appearance");
         assert.equal(actual, selector);
@@ -446,17 +450,25 @@ test("native notification settings select the translated notification toggle, no
         return state.missing ? null : { getAttribute: () => state.checked };
       } },
     };
+    runtime.window = runtime;
     const script = actualScript(notificationSmoke, "smokeNotificationSettingsScript").replace("%q", JSON.stringify(label));
-    const check = () => vm.runInNewContext(`(() => {${script}})()`, runtime);
-    assert.equal(check().ready, true);
+    const check = () => vm.runInNewContext(`(async () => {${script}})()`, runtime);
+    assert.equal((await check()).ready, true);
+    state.persisted = false;
+    const unsaved = await check();
+    assert.equal(unsaved.checks.enabled, true);
+    assert.equal(unsaved.checks.persisted, false);
+    assert.equal(unsaved.ready, false);
+    state.persisted = true;
+    assert.equal((await check()).ready, true);
     state.checked = "false";
-    assert.equal(check().checks.enabled, false);
+    assert.equal((await check()).checks.enabled, false);
     state.checked = "true";
     state.idle = false;
-    assert.equal(check().ready, false);
+    assert.equal((await check()).ready, false);
     state.idle = true;
     state.missing = true;
-    assert.equal(check().ready, false);
+    assert.equal((await check()).ready, false);
   }
 });
 
