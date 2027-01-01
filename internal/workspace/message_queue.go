@@ -193,6 +193,33 @@ func (a *App) queuedCommand(chatID, id string) (string, bool) {
 func (a *App) takeQueued(chatID, id string) *queuedMessage {
 	a.queueMu.Lock()
 	defer a.queueMu.Unlock()
+	return a.takeQueuedLocked(chatID, id)
+}
+
+func (a *App) takeQueuedForStart(chatID string) *queuedMessage {
+	a.queueMu.Lock()
+	defer a.queueMu.Unlock()
+	entry := a.takeQueuedLocked(chatID, "")
+	if entry != nil {
+		if a.drainingQueues == nil {
+			a.drainingQueues = map[string]int{}
+		}
+		a.drainingQueues[chatID]++
+	}
+	return entry
+}
+
+func (a *App) finishQueuedStart(chatID string) {
+	a.queueMu.Lock()
+	defer a.queueMu.Unlock()
+	if a.drainingQueues[chatID] <= 1 {
+		delete(a.drainingQueues, chatID)
+	} else {
+		a.drainingQueues[chatID]--
+	}
+}
+
+func (a *App) takeQueuedLocked(chatID, id string) *queuedMessage {
 	for i, entry := range a.queues[chatID] {
 		if id == "" && entry.sendError == "" || id != "" && entry.id == id {
 			a.removeQueuedLocked(chatID, i)
@@ -409,25 +436,31 @@ func queuedMessageNeedsEdit(err error) bool {
 // the queue for editing, but do not retry them on every completed turn.
 func (a *App) startQueued(chatID string) error {
 	for {
-		entry := a.takeQueued(chatID, "")
+		entry := a.takeQueuedForStart(chatID)
 		if entry == nil {
 			return nil
 		}
-		chat, ok := a.store.Get(chatID)
-		if !ok {
-			return nil
-		}
-		err := a.startMessageWithQueue(chat, entry.input, entry.options, entry)
-		if err == nil {
-			return nil
-		}
-		needsEdit := queuedMessageNeedsEdit(err)
-		if needsEdit {
-			entry.sendError = err.Error()
-		}
-		a.restoreQueued(chatID, entry)
-		a.queueChanged(chatID)
-		if !needsEdit {
+		needsEdit := false
+		err := func() error {
+			// 在取得 turn control 或重新入队之前，取出的输入仍是执行责任。
+			defer a.finishQueuedStart(chatID)
+			chat, ok := a.store.Get(chatID)
+			if !ok {
+				return nil
+			}
+			err := a.startMessageWithQueue(chat, entry.input, entry.options, entry)
+			if err == nil {
+				return nil
+			}
+			needsEdit = queuedMessageNeedsEdit(err)
+			if needsEdit {
+				entry.sendError = err.Error()
+			}
+			a.restoreQueued(chatID, entry)
+			a.queueChanged(chatID)
+			return err
+		}()
+		if err == nil || !needsEdit {
 			return err
 		}
 	}

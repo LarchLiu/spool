@@ -37,6 +37,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         default void work(JSONObject input, Consumer<Object> done, Consumer<Exception> failed) {
             failed.accept(new IllegalStateException("Work acceptance is unavailable"));
         }
+        default boolean workWritable() { return true; }
         void parent(Consumer<String> done, Consumer<Exception> failed);
         void changed();
         void error(Exception error);
@@ -117,10 +118,13 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         if (this.active && !active) closeDialog();
         if ((this.enabled && !enabled) || (this.writable && !writable)) {
             ++epoch; polling = busy = serversLoading = projectsLoading = false;
-            closeDialog(); calls.clear(); pollingTasks.clear(); retry = null; clearConfig();
+            if (this.enabled && !enabled) { closeDialog(); calls.clear(); } else closeCallDialog();
+            // 同账号/聊天的只读状态仍可查看已读取的精确调用，不继续轮询或写入。
+            pollingTasks.clear(); retry = null; clearConfig();
         }
         this.enabled = enabled; this.active = active; this.writable = writable;
         this.posting = posting; this.running = running;
+        if (workDialog != null) workDialog.permissionsChanged();
         // A temporarily missing list is not an answer about trust; keep the known servers.
         if (enabled && targets != null) {
             String key = targets.toString();
@@ -798,7 +802,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private void renderControls() {
         if (controls == null) return;
         NativeUi ui = controlsPresentation.ui;
-        boolean workAvailable = active && enabled && writable && !chat.isEmpty();
+        boolean workAvailable = active && enabled && !chat.isEmpty();
         String key = targeted() + "|" + targetServer + "|" + targetProject + "|" + conversation + "|" + busy + "|" + posting + "|" + running + "|" + writable + "|" + workAvailable + "|" + callsState();
         if (controlsKey.equals(key)) return;
         controlsKey = key; controls.removeAllViews();
@@ -816,7 +820,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         if (!calls.isEmpty()) controls.addView(NativeDomainPresentation.find(ui).button(callsSummary(), false, this::showCalls));
         if (workAvailable) {
             Button work = NativeDomainPresentation.find(ui).button(ui.t("Work acceptance"), false, () -> {
-                closeDialog(); workDialog = new NativeWorkAcceptance(ui, host, chat, this::workCallAction); workDialog.show();
+                closeDialog(); workDialog = new NativeWorkAcceptance(ui, host, chat, this::workCallAction, () -> active && enabled && writable && host.workWritable()); workDialog.show();
             });
             ui.setButtonIcon(work, "clipboard_list", 14, false); controls.addView(work);
         }
@@ -907,7 +911,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 }
             }
         }
-        boolean historyOnly = call.optBoolean("history_only");
+        boolean historyOnly = call.optBoolean("history_only") || !writable;
         boolean blocked = !isLocal(call) && (call.optBoolean("continuation_blocked")
                 || continuationBlocked(call.optString("server"), task.optString("conversation_id")));
         JSONObject resultState = copy(task);
@@ -923,6 +927,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             text(taskResult, task.optString("agent") + " · " + task.optString("model") + " · " + task.optString("reasoning_effort") + " · " + callStatus(call));
             text(taskResult, call.optString("message"));
             if (blocked) text(taskResult, ui.t("This work conversation cannot be continued."));
+            else if (!writable) text(taskResult, ui.t("Read-only"));
             else if (historyOnly) text(taskResult, ui.t("Historical remote call. Open the original server to refresh or continue."));
             String result = task.optString(task.optString("status").equals("completed") ? "text" : "progress");
             if (!result.isEmpty()) taskResult.addView(NativeMarkdown.view(documentPresentation.ui, result, false, host::open));
@@ -978,7 +983,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             taskAttentionActions.removeAllViews();
             if (!historyOnly && supportsAttention(call)) renderAttentionActions(taskAttentionActions, entry, attentions);
         }
-        if (task.optString("status").equals("completed") && !task.optString("text").isEmpty()) {
+        if (writable && task.optString("status").equals("completed") && !task.optString("text").isEmpty()) {
             taskActions.addView(NativeDomainPresentation.find(ui).button(ui.t("Use result as context"), false, () -> {
                 if (!writable || busy || posting || running || !current(entry)) return;
                 JSONObject context = json("remote_server", call.optString("server"), "remote_conversation", task.optString("conversation_id"),
@@ -1449,6 +1454,9 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     }
     private void closeDialog() {
         if (workDialog != null) { workDialog.close(); workDialog = null; }
+        closeCallDialog();
+    }
+    private void closeCallDialog() {
         if (documentPresentation != null) { documentPresentation.close(); documentPresentation = null; }
         if (dialog != null) dialog.dismiss();
         dialog = null; displayedCall = null; displayingHistory = false;

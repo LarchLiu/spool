@@ -3998,6 +3998,9 @@ public final class MainActivity extends Activity {
             public void work(JSONObject input, java.util.function.Consumer<Object> done, java.util.function.Consumer<Exception> failed) {
                 api("/work/acceptance", input, done::accept, failed);
             }
+            public boolean workWritable() {
+                return writable() && chat != null && Boolean.TRUE.equals(chat.opt("can_control"));
+            }
             public void parent(java.util.function.Consumer<String> done, java.util.function.Consumer<Exception> failed) {
                 ensureRemoteParent(done, failed);
             }

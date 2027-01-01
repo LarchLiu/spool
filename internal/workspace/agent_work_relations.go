@@ -66,6 +66,12 @@ func (a *App) saveParentWorkItem(ctx context.Context, grant agentMCPGrant, chat 
 				return nil, err
 			}
 		}
+		if err := a.checkWorkRecoveryPlanWrite(ctx, tx, grant); err != nil {
+			return nil, err
+		}
+		if err := a.checkWorkRecoveryWrite(ctx, tx, grant, in.WorkID, &in); err != nil {
+			return nil, err
+		}
 		return saveWorkItem(ctx, tx, grant, chat, in)
 	})
 }
@@ -345,6 +351,9 @@ func (a *App) bindParentWork(ctx context.Context, grant agentMCPGrant, chat chat
 			return nil, err
 		}
 		if err := (&approvedAgentWork{item: item}).checkCurrent(ctx, tx); err != nil {
+			return nil, err
+		}
+		if err := a.checkWorkRecoveryWrite(ctx, tx, grant, item.WorkID, &item); err != nil {
 			return nil, err
 		}
 		var matches bool

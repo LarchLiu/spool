@@ -179,6 +179,15 @@ func (a *App) callFederationCodeMode(ctx context.Context, grant agentMCPGrant, r
 	if request.Server == localAgentServer {
 		return a.callLocalAgentCodeMode(ctx, grant, request)
 	}
+	if request.Operation == "delegate" {
+		if err := a.authorizeFederationCodeMode(grant, request.Operation); err != nil {
+			return nil, err
+		}
+		ctx, err = a.prepareWorkRecoveryWriteContext(ctx, grant, request.Work, "", "")
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := a.prepareRemoteAgentWork(ctx, grant, &request); err != nil {
 		return nil, err
 	}

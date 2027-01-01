@@ -37,7 +37,9 @@ public class MainActivityRemoteAgentsTest {
         JSONObject workHostPage, workReadPage, workReviewPage, workGrants, workReworkPage;
         String workVerification = "";
         final List<JSONObject> overviewWorks = new ArrayList<>();
-        boolean failOverview;
+        boolean failOverview, failContinue;
+        Object recoveryFeature;
+        JSONObject recoveryDetails;
         final List<JSONObject> workRequests = new ArrayList<>();
         String remoteMessage = "";
         int delegatedTurns;
@@ -68,6 +70,7 @@ public class MainActivityRemoteAgentsTest {
                             JSONObject listed = json("items", new JSONArray().put(json("submission_id", "submitted", "item_id", "item", "item_revision", 1, "request", json("candidate_id", "candidate"))));
                             if (!overviewWorks.isEmpty() && !input.has("after")) listed.put("work_overview", true).put("next", 40);
                             if (input.has("after")) assertEquals(40, input.getInt("after"));
+                            if (!input.has("after") && recoveryFeature != null) listed.put("work_recovery", recoveryFeature);
                             return envelope(200, listed);
                         case "overview":
                             assertFalse(overviewWorks.isEmpty()); assertFalse(input.has("request_id"));
@@ -77,6 +80,32 @@ public class MainActivityRemoteAgentsTest {
                             JSONObject page = json("items", new JSONArray().put(overviewWorks.get(index)));
                             if (cursor < overviewWorks.size()) page.put("next", cursor + 1);
                             return envelope(200, page);
+                        case "details":
+                            assertEquals(Boolean.TRUE, recoveryFeature); assertEquals("recover-work", input.getString("work_id")); assertEquals(recoveryDetails.getJSONObject("overview").getInt("spec_revision"), input.getInt("spec_revision")); assertEquals(4, input.length());
+                            return envelope(200, recoveryDetails);
+                        case "check": case "continue": case "pause": case "end": case "save_answer":
+                            assertEquals("recover-work", input.getString("work_id")); assertEquals(3, input.getInt("spec_revision")); assertEquals(recoveryDetails.getString("recovery_version"), input.getString("recovery_version")); assertFalse(input.getString("request_id").isEmpty());
+                            String operation = input.getString("operation"), resultState = recoveryDetails.getJSONObject("lifecycle").getString("state");
+                            if (operation.equals("save_answer")) {
+                                resultState = "saved"; assertEquals(8, input.length()); assertFalse(input.has("reason")); JSONArray questions = recoveryDetails.getJSONArray("questions");
+                                for (int i = 0; i < questions.length(); i++) {
+                                    JSONObject question = questions.getJSONObject(i); if (!question.getString("attention_id").equals(input.getString("attention_id"))) continue;
+                                    boolean choice = question.has("options"); assertEquals(choice, input.has("answer_option")); assertEquals(!choice, input.has("answer_text"));
+                                    JSONObject saved = json("revision", 3, "text", choice ? question.getJSONArray("options").getString(input.getInt("answer_option") - 1) : input.getString("answer_text"));
+                                    if (choice) saved.put("option", input.getInt("answer_option")); question.put("saved_answer", saved);
+                                }
+                            } else if (operation.equals("check")) { resultState = "checked"; assertEquals(6, input.length()); recoveryDetails.put("can_continue", true); recoveryDetails.remove("read_only_reason"); }
+                            else if (operation.equals("continue")) {
+                                assertEquals(6, input.length()); if (failContinue) { failContinue = false; return envelope(503, json("error", "Recovery transport failure")); }
+                                recoveryDetails.put("lifecycle", json("state", "active", "version", recoveryDetails.getJSONObject("lifecycle").getInt("version") + 1, "turn_id", "new-legal-turn")); recoveryDetails.put("can_continue", false).put("read_only_reason", "admission_pending"); resultState = "admitted";
+                            } else {
+                                assertEquals(7, input.length()); assertEquals("A real user decision", input.getString("reason")); resultState = operation.equals("pause") ? "paused" : "ended";
+                                recoveryDetails.put("lifecycle", json("state", resultState, "version", recoveryDetails.getJSONObject("lifecycle").getInt("version") + 1)).put("can_continue", false);
+                                if (operation.equals("end")) recoveryDetails.put("can_pause", false).put("can_end", false).put("can_save_answer", false).put("read_only_reason", "work_ended");
+                            }
+                            recoveryDetails.put("recovery_version", recoveryDetails.getString("recovery_version") + "-next");
+                            JSONObject recovered = json("state", resultState, "details", recoveryDetails); if (operation.equals("continue")) recovered.put("recovery_id", "admission").put("turn_id", "new-legal-turn");
+                            return envelope(200, recovered);
                         case "delegations": return envelope(200, workGrants);
                         case "revoke_delegation":
                             assertEquals("original", input.getString("approval_id")); assertEquals(3, input.length());
@@ -458,6 +487,91 @@ public class MainActivityRemoteAgentsTest {
                 button(workDialog.body, labels[4]).performClick(); drain(h);
                 assertTrue(allText(dialog(h).body).contains("Exact execution evidence")); assertFalse(allText(dialog(h).body).contains("Other execution evidence"));
                 assertFalse(workDialog.isShowing());
+            }
+        }
+    }
+
+    private static JSONObject recoveryDetails() {
+        return json("overview", json("work_id", "recover-work", "spec_revision", 3, "goal", "Interrupted work", "primary_stage", "cleanup_unconfirmed", "facts_version", "facts", "complete", true, "counters", json("done", 1, "unassigned", 1, "cleanup_unconfirmed", 1), "required_actions", new JSONArray(), "items", new JSONArray()),
+                "spec", json("goal", "Interrupted work", "scope", "Only the current target", "acceptance", "Exact candidate checks", "constraints", "Keep task-specific review constraints", "required_checks", new JSONArray().put(json("check_id", "quality", "description", "Check exact candidate", "sources", new JSONArray().put("human_confirmed")))),
+                "lifecycle", json("state", "active", "version", 1), "recovery_version", "recovery-one", "complete", true, "can_continue", false, "can_pause", true, "can_end", true, "can_save_answer", true, "can_check", true, "read_only_reason", "execution_unverified",
+                "remaining", new JSONArray().put(json("item_id", "remaining", "item_revision", 2, "deliverable", "Remaining artifact", "server", "local", "project_id", "target", "agent", "codex", "workspace_id", "isolated")),
+                "retained", new JSONArray().put(json("item_id", "accepted-item", "submission_id", "submitted", "candidate_id", "candidate", "state", "accepted", "verification", "human_confirmed")),
+                "blockers", new JSONArray().put(json("kind", "cleanup_unconfirmed", "owner", "user", "item_id", "remaining", "server", "local", "task_id", "original-task", "turn_id", "exact-turn")).put(json("kind", "unknown", "server", "missing-host", "task_id", "unrelated-task", "turn_id", "other-turn")),
+                "questions", new JSONArray().put(json("attention_id", "question", "item_id", "remaining", "item_revision", 2, "question", "Clarify the target", "state", "awaiting_parent")).put(json("attention_id", "choice", "item_id", "remaining", "item_revision", 2, "question", "Choose an input", "options", new JSONArray().put("Keep original").put("Use updated"), "state", "awaiting_parent")));
+    }
+    private Fixture recoveryFixture() throws Exception {
+        Fixture fixture = new Fixture(); fixture.recoveryFeature = true; fixture.recoveryDetails = recoveryDetails(); fixture.overviewWorks.add(fixture.recoveryDetails.getJSONObject("overview")); return fixture;
+    }
+    private NativeDialog openWork(MainActivityGoalTest.Harness h, String entry) {
+        button(h.get("root"), entry).performClick(); drain(h); NativeWorkAcceptance work = ReflectionHelpers.getField(h.get("remoteAgents"), "workDialog"); return ReflectionHelpers.getField(work, "dialog");
+    }
+    @Test public void recoveryRequiresBooleanNegotiationAndNeverSendsNewOperationsToOldServers() throws Exception {
+        for (Object feature : new Object[] {null, false, "true", 1}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = recoveryFixture(); fixture.recoveryFeature = feature; prepare(h, fixture); NativeDialog work = openWork(h, "Work acceptance");
+            assertTrue(allText(work.body).contains("Interrupted work")); assertNull(button(work.body, "Work details")); assertEquals(List.of("list", "overview"), fixture.workRequests.stream().map(input -> input.optString("operation")).toList());
+        }
+    }
+    @Test public void workRecoveryChecksAndSavesWithoutStartingAndOnlyExplicitContinueCreatesANewTurn() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = recoveryFixture(); fixture.failContinue = true; prepare(h, fixture); NativeDialog work = openWork(h, "Work acceptance"); button(work.body, "Work details").performClick(); drain(h);
+            for (String line : List.of("Primary stage: Stop unconfirmed", "Candidate accepted · Human confirmed", "Remaining artifact", "workspace_id=isolated", "Keep task-specific review constraints", "missing-host")) assertTrue(line, allText(work.body).contains(line));
+            assertFalse(button(work.body, "Continue work").isEnabled()); assertTrue(button(work.body, "Check execution status").isEnabled()); assertTrue(button(work.body, "Your answer") == null);
+            assertFalse(button(work.body, "Pause work manually").isEnabled()); assertNull(button(work.body, "Open execution details"));
+            button(work.body, "Review candidate").performClick(); drain(h); assertTrue(allText(work.body).contains("Review artifact")); button(work.body, "Back").performClick(); idle();
+            android.widget.EditText answer = (android.widget.EditText) description(work.body, "Your answer");
+            answer.setText("😀".repeat(256)); idle(); assertTrue(button(work.body, "Save answer only").isEnabled()); answer.setText("😀".repeat(256) + "a"); idle(); assertFalse(button(work.body, "Save answer only").isEnabled());
+            answer.setText("New explicitly authorized context"); idle(); button(work.body, "Save answer only").performClick(); drain(h);
+            assertTrue(allText(work.body).contains("Saved answer · revision 3: New explicitly authorized context")); assertTrue(allText(work.body).contains("Original question state: awaiting_parent"));
+            assertEquals(0, fixture.workRequests.stream().filter(input -> List.of("continue", "check", "pause", "end").contains(input.optString("operation"))).count()); assertEquals(0, fixture.delegatedTurns);
+            android.widget.Spinner choice = views(work.body, android.widget.Spinner.class).get(0); choice.setSelection(2); idle();
+            List<android.widget.Button> saves = views(work.body, android.widget.Button.class).stream().filter(view -> view.getText().toString().equals("Save answer only")).toList(); saves.get(1).performClick(); drain(h);
+            assertTrue(allText(work.body).contains("Saved answer · revision 3: Use updated · 2")); button(work.body, "Check execution status").performClick(); drain(h); assertTrue(button(work.body, "Continue work").isEnabled());
+            button(work.body, "Continue work").performClick(); idle(); assertEquals(0, fixture.workRequests.stream().filter(input -> input.optString("operation").equals("continue")).count());
+            button(work.body, "Confirm").performClick(); drain(h); assertTrue(allText(work.body).contains("Recovery transport failure")); button(work.body, "Confirm").performClick(); drain(h);
+            assertTrue(allText(work.body).contains("Server operation state: Admitted — not completed · admission · new-legal-turn"));
+            List<JSONObject> continuing = fixture.workRequests.stream().filter(input -> input.optString("operation").equals("continue")).toList(); assertEquals(2, continuing.size()); assertEquals(continuing.get(0).getString("request_id"), continuing.get(1).getString("request_id"));
+            button(work.body, "Check execution status").performClick(); drain(h); button(work.body, "Continue work").performClick(); button(work.body, "Confirm").performClick(); drain(h);
+            assertNotEquals(continuing.get(0).getString("request_id"), fixture.workRequests.stream().filter(input -> input.optString("operation").equals("continue")).toList().get(2).getString("request_id"));
+            android.widget.EditText reason = (android.widget.EditText) description(work.body, "Reason for manual pause or end"); reason.setText("界".repeat(170) + "ab"); idle(); assertTrue(button(work.body, "End work manually").isEnabled()); reason.setText("界".repeat(171)); idle(); assertFalse(button(work.body, "End work manually").isEnabled());
+            for (String action : List.of("Pause work manually", "End work manually")) {
+                ((android.widget.EditText) description(work.body, "Reason for manual pause or end")).setText("A real user decision"); idle(); button(work.body, action).performClick(); button(work.body, "Confirm").performClick(); drain(h);
+            }
+            button(work.body, "Refresh").performClick(); drain(h); assertTrue(allText(work.body).contains("Work was manually ended. This does not confirm acceptance or execution stop.")); assertTrue(allText(work.body).contains("Primary stage: Stop unconfirmed")); assertFalse(button(work.body, "Continue work").isEnabled());
+            h.set("chat", Fixture.chat("chat-one").put("can_control", false)); h.call("updateComposer"); assertTrue(work.isShowing()); assertFalse(button(work.body, "Check execution status").isEnabled()); assertTrue(allText(work.body).contains("Read-only access. Details and exact execution references remain available."));
+            assertEquals(0, fixture.delegatedTurns); assertTrue(fixture.requests.stream().noneMatch(input -> List.of("delegate", "attention", "cancel").contains(input.optString("operation"))));
+            ((NativeRemoteAgents) h.get("remoteAgents")).bind("different-server", "chat-one", true, true, true, false, false, targets()); assertFalse(work.isShowing());
+        }
+    }
+    @Test public void workDetailsRefreshResolvesLatestRevisionAcrossOverviewPages() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = recoveryFixture(); prepare(h, fixture); NativeDialog work = openWork(h, "Work acceptance"); button(work.body, "Work details").performClick(); drain(h);
+            fixture.recoveryDetails.getJSONObject("overview").put("spec_revision", 4);
+            fixture.recoveryDetails.getJSONObject("spec").put("scope", "Revised current scope");
+            fixture.recoveryDetails.put("recovery_version", "revised-facts");
+            JSONObject unrelated = new JSONObject(fixture.overviewWorks.get(0).toString()).put("work_id", "unrelated-work");
+            fixture.overviewWorks.add(0, unrelated);
+            button(work.body, "Refresh").performClick(); drain(h);
+            assertTrue(allText(work.body).contains("Revised current scope")); assertTrue(allText(work.body).contains("revised-facts"));
+            assertEquals(List.of(3, 4), fixture.workRequests.stream().filter(input -> input.optString("operation").equals("details")).map(input -> input.optInt("spec_revision")).toList());
+            assertTrue(fixture.workRequests.stream().anyMatch(input -> input.optString("operation").equals("overview") && input.optInt("after") == 2));
+            assertTrue(fixture.workRequests.stream().allMatch(input -> List.of("list", "overview", "details").contains(input.optString("operation"))));
+            assertEquals(0, fixture.delegatedTurns);
+        }
+    }
+    @Test public void partialUnknownAndDeniedRecoveryRemainReadOnlyInThreeLanguagesAndExactCallsStayAvailable() throws Exception {
+        for (String[] labels : new String[][] {{"en", "Work acceptance", "Work details", "Continue work", "Save answer only", "Check execution status", "Refresh", "Open execution details"}, {"zh-CN", "工作验收", "工作详情", "继续工作", "仅保存补答", "核查执行状态", "刷新", "打开执行详情"}, {"ja", "作業の検収", "作業の詳細", "作業を続行", "回答の保存のみ", "実行状態を確認", "更新", "実行の詳細を開く"}}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                Fixture fixture = recoveryFixture(); JSONObject task = json("task_id", "original-task", "turn_id", "exact-turn", "conversation_id", "child", "project_id", "target", "agent", "codex", "status", "completed", "text", "Original exact execution");
+                fixture.extraCalls.put(json("server", "local", "task", task)).put(json("server", "local", "history_only", true, "task", new JSONObject(task.toString()).put("turn_id", "other-turn").put("text", "Unrelated execution")));
+                h.set("language", labels[0]); h.call("render"); prepare(h, fixture); tick(); drain(h); NativeDialog work = openWork(h, labels[1]); button(work.body, labels[2]).performClick(); drain(h);
+                for (JSONObject patch : List.of(json("complete", false), json("lifecycle", json("state", "unknown", "version", 1)), json("can_continue", false, "can_check", "true", "can_save_answer", JSONObject.NULL, "can_pause", false, "can_end", false, "read_only_reason", "permission_denied"), json("lifecycle", json("state", "ended", "version", 4), "can_continue", false, "can_check", false, "can_save_answer", false, "can_pause", false, "can_end", false, "read_only_reason", "work_ended"))) {
+                    fixture.recoveryDetails = recoveryDetails(); patch.keys().forEachRemaining(key -> NativeRemoteAgents.put(fixture.recoveryDetails, key, patch.opt(key))); button(work.body, labels[6]).performClick(); drain(h);
+                    assertFalse(button(work.body, labels[3]).isEnabled()); assertFalse(button(work.body, labels[4]).isEnabled()); assertFalse(button(work.body, labels[5]).isEnabled()); assertNotNull(button(work.body, labels[7])); assertFalse(allText(work.body).contains("work.details"));
+                }
+                button(work.body, labels[7]).performClick(); drain(h); assertTrue(allText(dialog(h).body).contains("Original exact execution")); assertFalse(allText(dialog(h).body).contains("Unrelated execution")); assertFalse(work.isShowing());
+                assertTrue(fixture.workRequests.stream().allMatch(input -> List.of("list", "overview", "details").contains(input.optString("operation"))));
+                dialog(h).dismiss(); work = openWork(h, labels[1]); button(work.body, labels[2]).performClick(); drain(h); h.set("chatID", "another-parent"); h.set("chat", Fixture.chat("another-parent")); h.call("updateComposer"); assertFalse(work.isShowing());
             }
         }
     }

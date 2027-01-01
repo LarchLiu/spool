@@ -784,6 +784,9 @@ func (s *Store) finishACPTurnLocked(chat chatmodel.Session, turnID string, resul
 	if _, err = tx.Exec(`UPDATE sessions SET status=?,updated_at=?,native_session_path=CASE WHEN native_session_id=? THEN native_session_path ELSE '' END,native_session_id=?,model=?,reasoning_effort=? WHERE id=?`, status, turn.FinishedAt, root, root, turn.Model, turn.ReasoningEffort, chat.ID); err != nil {
 		return err
 	}
+	if err = finishWorkRecoveryTurnTx(tx, chat.ID, turn.ID, turn.Status); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}

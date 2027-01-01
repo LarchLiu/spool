@@ -10,7 +10,7 @@ import { byteLength } from "./intelligent-ui/protocol";
 
 const partialCheckHint = "Choose a result and enter a verification basis for each check you started. Unfilled checks are not submitted.";
 
-function BasisInput({ title, value, budget, disabled, t, onChange }: { title: "Verification basis" | "Decision basis"; value: string; budget: number; disabled: boolean; t: Translator; onChange(value: string): void }) {
+function BasisInput({ title, value, budget, disabled, t, onChange }: { title: "Verification basis" | "Decision basis" | "work.reason" | "Your answer"; value: string; budget: number; disabled: boolean; t: Translator; onChange(value: string): void }) {
   const hint = useId();
   const remaining = budget - byteLength(value);
   return <>
@@ -58,9 +58,28 @@ type Rework = {
     required_checks: { check_id: string; status: string; source?: string; evidence_id?: string }[] };
 };
 type Page<T> = { items: T[]; next?: number };
-type WorkAction = { kind: string; owner: string; item_id?: string; submission_id?: string; server?: string; task_id?: string; turn_id?: string; attention_id?: string };
+type WorkAction = { kind: string; owner?: string; item_id?: string; submission_id?: string; server?: string; task_id?: string; turn_id?: string; attention_id?: string };
+type WorkLifecycle = { state: string; version: number; turn_id?: string };
+type WorkQuestion = { attention_id: string; item_id: string; item_revision: number; server?: string; task_id?: string; turn_id?: string; question: string; options?: string[]; state: string; saved_answer?: { revision: number; text: string; option?: number } };
+type WorkDetails = {
+  overview: WorkOverview; spec: { goal: string; scope: string; acceptance: string; constraints?: string; required_checks?: Check[] };
+  lifecycle: WorkLifecycle; recovery_version: string; complete: boolean; can_continue: boolean; can_pause: boolean; can_end: boolean;
+  can_save_answer: boolean; can_check: boolean; read_only_reason?: string;
+  remaining: { item_id: string; item_revision: number; deliverable: string; server: string; project_id: string; agent: string; workspace_id?: string }[];
+  retained: { item_id: string; submission_id: string; candidate_id: string; state: string; verification: string }[];
+  blockers: WorkAction[]; questions: WorkQuestion[];
+};
+type RecoveryOperation = "continue" | "pause" | "end";
+type WorkMutation = { recovery_id?: string; turn_id?: string; state: string; details: WorkDetails };
+function lifecycleLabel(lifecycle: WorkLifecycle | undefined, t: Translator) {
+  const state = lifecycle?.state;
+  return state === "active" || state === "paused" || state === "ended" ? t(`work.lifecycle.${state}`) : `${t("work.stage.unknown")}${state ? ` · ${state}` : ""}`;
+}
+function validLifecycle(lifecycle: WorkLifecycle | undefined) {
+  return !!lifecycle && ["active", "paused", "ended"].includes(lifecycle.state) && Number.isSafeInteger(lifecycle.version) && lifecycle.version >= 0;
+}
 type WorkOverview = {
-  work_id: string; spec_revision: number; goal: string; primary_stage: string; facts_version: string; complete: boolean;
+  work_id: string; spec_revision: number; goal: string; primary_stage: string; facts_version: string; complete: boolean; lifecycle?: WorkLifecycle;
   counters: Record<string, number>; required_actions: WorkAction[];
   items: { item_id: string; item_revision: number; deliverable: string; required: boolean; stage: string; submission_id?: string; candidate_id?: string }[];
 };
@@ -68,6 +87,9 @@ type WorkOverview = {
 const stages = ["cleanup_unconfirmed", "delivery_failed", "awaiting_approval", "awaiting_answer", "parent_reviewing", "awaiting_review", "rework_required", "failed", "blocked", "unreachable", "stopped", "working", "queued", "waiting", "unassigned", "done", "no_work", "unknown"] as const;
 function stageLabel(stage: string, t: Translator) {
   return stages.includes(stage as typeof stages[number]) ? t(`work.stage.${stage}` as MessageKey) : `${t("work.stage.unknown")} · ${stage}`;
+}
+function conclusionLabel(state: string, t: Translator) {
+  return state === "accepted" ? t("Candidate accepted") : state === "accepted_unverified" ? t("Candidate accepted with unverified risk") : state === "pending_acceptance" ? t("Pending acceptance") : stageLabel(state, t);
 }
 function actionLabel(kind: string, t: Translator) {
   return kind === "replan" || kind === "take_over" ? t(`work.action.${kind}` as MessageKey) : stageLabel(kind, t);
@@ -79,12 +101,14 @@ function mergeBy<T>(old: T[], incoming: T[], key: (value: T) => string): T[] {
   return [...new Map([...old, ...incoming].map(value => [key(value), value])).values()];
 }
 type CallNavigation = { onError: (error: unknown) => void; onContext: (value: string) => void; onOpenChat: (chat: Chat) => void };
-function WorkSummary({ work, busy, t, review, openCall }: { work: WorkOverview; busy: boolean; t: Translator; review(id: string): void; openCall?: (action: WorkAction) => (() => void) | undefined }) {
+function WorkSummary({ work, busy, t, review, details, openCall }: { work: WorkOverview; busy: boolean; t: Translator; review(id: string): void; details?: () => void; openCall?: (action: WorkAction) => (() => void) | undefined }) {
   return <article className="remote-agent-task" aria-label={work.goal}>
     <h4>{work.goal}</h4>
     <p>{t("work.reference")}: {work.work_id} · {work.spec_revision}</p>
     <p>{t("work.factsVersion")}: {work.facts_version}</p>
     <p>{t("work.primaryStage")}: {stageLabel(work.primary_stage, t)}</p>
+    {work.lifecycle && <p>{t("work.lifecycle")}: {lifecycleLabel(work.lifecycle, t)} · {work.lifecycle.version}{work.lifecycle.turn_id && ` · ${work.lifecycle.turn_id}`}</p>}
+    {details && <button type="button" disabled={busy} onClick={details}>{t("work.details")}</button>}
     {work.complete !== true && <p className="error" role="note">{t("work.incomplete")}</p>}
     <h5>{t("work.counters")}</h5>
     <p>{t("work.overlappingCounters")}</p>
@@ -95,7 +119,7 @@ function WorkSummary({ work, busy, t, review, openCall }: { work: WorkOverview; 
     <ul>{work.required_actions.map((action, index) => {
       const navigate = openCall?.(action);
       return <li key={index}>
-        <p>{actionLabel(action.kind, t)} · {t("work.owner")}: {ownerLabel(action.owner, t)}</p>
+        <p>{actionLabel(action.kind, t)} · {t("work.owner")}: {ownerLabel(action.owner ?? "", t)}</p>
         <p>{t("work.reference")}: {Object.entries(action).filter(([key]) => key !== "kind" && key !== "owner").map(([key, value]) => `${key}=${value}`).join(" · ") || work.work_id}</p>
         {action.submission_id ? <button type="button" disabled={busy} onClick={() => review(action.submission_id!)}>{t("work.reviewAction")}</button> : navigate ? <button type="button" disabled={busy} onClick={navigate}>{t("work.openCall")}</button> : null}
       </li>;
@@ -154,16 +178,79 @@ function CandidateIdentity({ candidate, t }: { candidate: Review["candidate"]; t
   </>;
 }
 
-export function WorkAcceptanceControl({ remote, t, ...navigation }: { remote: RemoteAgents; t: Translator } & Partial<CallNavigation>) {
+function recoveryReason(reason: string | undefined, t: Translator) {
+  return reason && ["permission_denied", "read_only", "work_ended", "facts_incomplete", "execution_unverified", "admission_pending", "nothing_remaining"].includes(reason)
+    ? t(`work.reason.${reason}` as MessageKey) : t("work.notEligible") + (reason ? ` · ${reason}` : "");
+}
+function WorkDetailsView({ details, busy, readOnly, t, reason, setReason, answers, setAnswers, confirmation, setConfirmation, result, back, refresh, recover, review, openCall }: {
+  details: WorkDetails; busy: boolean; readOnly: boolean; t: Translator; reason: string; setReason(value: string): void;
+  answers: Record<string, { text: string; option: string }>; setAnswers(value: Record<string, { text: string; option: string }>): void;
+  confirmation?: RecoveryOperation; setConfirmation(value: RecoveryOperation | undefined): void; result?: WorkMutation;
+  back(): void; refresh(): void; recover(operation: RecoveryOperation | "check" | "save_answer", fields?: Record<string, unknown>): void;
+  review(id: string): void; openCall(action: WorkAction): (() => void) | undefined;
+}) {
+  const eligible = !readOnly && details.complete === true && validLifecycle(details.lifecycle) && !!details.recovery_version;
+  const disabledReason = readOnly ? t("work.reason.read_only") : details.complete !== true ? t("work.reason.facts_incomplete") : !validLifecycle(details.lifecycle) ? t("work.reason.execution_unverified") : recoveryReason(details.read_only_reason, t);
+  const allowed = (operation: RecoveryOperation | "check") => eligible && details[`can_${operation}`] === true;
+  const validReason = !!reason.trim() && byteLength(reason) <= 512;
+  return <section aria-label={t("work.details")} className="remote-agent-task">
+    <div className="remote-agent-heading"><button type="button" disabled={busy} onClick={back}>{t("Back")}</button><h3>{t("work.details")}</h3><button type="button" disabled={busy} onClick={refresh}>{t("Refresh")}</button></div>
+    <p>{t("work.detailsReadOnly")}</p>
+    <WorkSummary work={details.overview} busy={busy} t={t} review={review} openCall={openCall} />
+    <p role="status">{t("work.lifecycle")}: {lifecycleLabel(details.lifecycle, t)} · {details.lifecycle?.version}{details.lifecycle?.turn_id && ` · ${details.lifecycle.turn_id}`}</p>
+    <p>{t("work.recoveryVersion")}: {details.recovery_version}</p>
+    <p>{t("work.lifecycleHint")}</p>
+    {(!eligible || details.read_only_reason || !allowed("continue") || !allowed("pause") || !allowed("end") || !allowed("check") || details.can_save_answer !== true) && <p role="note">{disabledReason}</p>}
+    {result && <p role="status">{t("work.response")}: {["active", "saved", "checked", "admitted", "running", "interrupted", "paused", "ended"].includes(result.state) ? t(`work.response.${result.state}` as MessageKey) : `${t("work.stage.unknown")} · ${result.state}`}{result.recovery_id && ` · ${result.recovery_id}`}{result.turn_id && ` · ${result.turn_id}`}</p>}
+    <h4>{t("work.contract")}</h4>
+    <p className="remote-call-input">{t("Goal")}: {details.spec.goal}</p><p className="remote-call-input">{t("work.scope")}: {details.spec.scope}</p>
+    <p className="remote-call-input">{t("Acceptance criteria")}: {details.spec.acceptance}</p>
+    {details.spec.constraints && <p className="remote-call-input">{t("work.constraints")}: {details.spec.constraints}</p>}
+    <h5>{t("work.requiredChecks")}</h5>
+    <ul>{details.spec.required_checks?.map(check => <li key={check.check_id}><p>{check.description} · {check.check_id}</p><p>{check.sources.map(source => t(evidenceLabel(source))).join(" · ")}</p>{check.review_paths?.map(path => <p key={path}>{path}</p>)}{check.test && <p className="remote-call-input">{t("Isolated JavaScript tests")} · {JSON.stringify(check.test)}</p>}{check.command && <p className="remote-call-input">{t("Isolated project command")} · {JSON.stringify(check.command)}</p>}</li>)}</ul>
+    <h4>{t("work.remaining")}</h4>
+    <ul>{details.remaining?.map(item => <li key={item.item_id}><p>{item.deliverable}</p><p>{t("work.reference")}: item_id={item.item_id} · item_revision={item.item_revision} · server={item.server} · project_id={item.project_id} · agent={item.agent}{item.workspace_id && ` · workspace_id=${item.workspace_id}`}</p></li>)}</ul>
+    <h4>{t("work.retained")}</h4><p>{t("work.retainedHint")}</p>
+    <ul>{details.retained?.map((item, index) => <li key={index}><p>{conclusionLabel(item.state, t)} · {t(evidenceLabel(item.verification))}</p><p>{t("work.reference")}: item_id={item.item_id} · submission_id={item.submission_id} · candidate_id={item.candidate_id}</p>{item.submission_id && <button type="button" disabled={busy} onClick={() => review(item.submission_id)}>{t("work.reviewAction")}</button>}</li>)}</ul>
+    <h4>{t("work.blockers")}</h4><p>{t("work.checkHint")}</p>
+    <ul>{details.blockers?.map((blocker, index) => {
+      const navigate = openCall(blocker);
+      return <li key={index}><p>{actionLabel(blocker.kind, t)}{blocker.owner && ` · ${t("work.owner")}: ${ownerLabel(blocker.owner, t)}`}</p><p>{t("work.reference")}: {Object.entries(blocker).filter(([key]) => key !== "kind" && key !== "owner").map(([key, value]) => `${key}=${value}`).join(" · ")}</p>{navigate && <button type="button" disabled={busy} onClick={navigate}>{t("work.openCall")}</button>}</li>;
+    })}</ul>
+    <button type="button" disabled={busy || !allowed("check")} title={!allowed("check") ? disabledReason : undefined} onClick={() => recover("check")}>{t("work.check")}</button>
+    <h4>{t("work.questions")}</h4><p>{t("work.saveAnswerHint")}</p>
+    {details.questions?.map(question => {
+      const draft = answers[question.attention_id] ?? { text: "", option: "" };
+      const options = question.options ?? [];
+      const valid = options.length ? Number(draft.option) >= 1 && Number(draft.option) <= options.length && !draft.text : !!draft.text.trim() && byteLength(draft.text) <= 1024 && !draft.option;
+      const save = eligible && details.can_save_answer === true;
+      const navigate = openCall({ kind: "awaiting_answer", ...question });
+      return <fieldset key={question.attention_id} disabled={busy}>
+        <legend>{question.question}</legend><p>{t("work.questionState")}: {question.state}</p>
+        <p>{t("work.reference")}: attention_id={question.attention_id} · item_id={question.item_id} · item_revision={question.item_revision}{question.server && ` · server=${question.server}`}{question.task_id && ` · task_id=${question.task_id}`}{question.turn_id && ` · turn_id=${question.turn_id}`}</p>
+        {question.saved_answer && <p>{t("work.savedAnswer", { revision: question.saved_answer.revision })}: {question.saved_answer.text}{question.saved_answer.option != null && ` · ${question.saved_answer.option}`}</p>}
+        {options.length ? <label>{t("Your answer")}<select disabled={busy || !save} value={draft.option} onChange={event => setAnswers({ ...answers, [question.attention_id]: { text: "", option: event.target.value } })}><option value="">—</option>{options.map((option, index) => <option key={index} value={index + 1}>{option}</option>)}</select></label> : <BasisInput title="Your answer" budget={1024} value={draft.text} disabled={busy || !save} t={t} onChange={text => setAnswers({ ...answers, [question.attention_id]: { text, option: "" } })} />}
+        <button type="button" disabled={busy || !save || !valid} title={!save ? disabledReason : undefined} onClick={() => recover("save_answer", { attention_id: question.attention_id, ...(options.length ? { answer_option: Number(draft.option) } : { answer_text: draft.text }) })}>{t("work.saveAnswer")}</button>
+        {navigate && <button type="button" disabled={busy} onClick={navigate}>{t("work.openCall")}</button>}
+      </fieldset>;
+    })}
+    <p role="note">{t("work.continueWarning")}</p><p>{t("work.manualStateHint")}</p>
+    <BasisInput title="work.reason" budget={512} value={reason} disabled={busy || !eligible} t={t} onChange={setReason} />
+    <div className="remote-agent-actions">{(["continue", "pause", "end"] as const).map(operation => <button type="button" key={operation} disabled={busy || !allowed(operation) || operation !== "continue" && !validReason} title={!allowed(operation) ? disabledReason : undefined} onClick={() => setConfirmation(operation)}>{t(`work.${operation}`)}</button>)}</div>
+    {confirmation && <fieldset disabled={busy}><legend>{t(`work.${confirmation}`)}</legend><p>{t(confirmation === "continue" ? "work.continueWarning" : "work.manualStateHint")}</p>{confirmation !== "continue" && <p>{reason}</p>}<button type="button" disabled={busy || !allowed(confirmation) || confirmation !== "continue" && !validReason} onClick={() => recover(confirmation, confirmation === "continue" ? {} : { reason })}>{t("Confirm")}</button><button type="button" disabled={busy} onClick={() => setConfirmation(undefined)}>{t("Cancel")}</button></fieldset>}
+  </section>;
+}
+
+export function WorkAcceptanceControl({ remote, t, readOnly = false, ...navigation }: { remote: RemoteAgents; t: Translator; readOnly?: boolean } & Partial<CallNavigation>) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return <div className="remote-calls-control">
     <button type="button" ref={trigger} aria-haspopup="dialog" onClick={() => setOpen(true)}><ClipboardList size={14} aria-hidden="true" />{t("Work acceptance")}</button>
-    {open && <WorkAcceptanceDialog key={remote.contextKey} remote={remote} t={t} navigation={navigation} close={() => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
+    {open && <WorkAcceptanceDialog key={remote.contextKey} remote={remote} t={t} readOnly={readOnly} navigation={navigation} close={() => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
   </div>;
 }
 
-function WorkAcceptanceDialog({ remote, t, navigation, close }: { remote: RemoteAgents; t: Translator; navigation: Partial<CallNavigation>; close: () => void }) {
+function WorkAcceptanceDialog({ remote, t, readOnly, navigation, close }: { remote: RemoteAgents; t: Translator; readOnly: boolean; navigation: Partial<CallNavigation>; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const alive = useRef(false);
   const [items, setItems] = useState<Submission[]>();
@@ -172,6 +259,11 @@ function WorkAcceptanceDialog({ remote, t, navigation, close }: { remote: Remote
   const [works, setWorks] = useState<WorkOverview[]>();
   const [overviewNext, setOverviewNext] = useState(0);
   const [call, setCall] = useState<RemoteCall>();
+  const [canRecover, setCanRecover] = useState(false);
+  const [details, setDetails] = useState<WorkDetails>();
+  const [confirmation, setConfirmation] = useState<RecoveryOperation>();
+  const [answers, setAnswers] = useState<Record<string, { text: string; option: string }>>({});
+  const [recoveryStatus, setRecoveryStatus] = useState<WorkMutation>();
   const [value, setValue] = useState<Review>();
   const [canViewGrants, setCanViewGrants] = useState(false);
   const [grants, setGrants] = useState<Authorizations>();
@@ -195,21 +287,57 @@ function WorkAcceptanceDialog({ remote, t, navigation, close }: { remote: Remote
     }
   }
   async function list(after = 0) {
-    const page = await remote.work<Page<Submission> & { work_delegations?: boolean; work_overview?: boolean }>({ operation: "list", ...(after ? { after } : {}) });
+    const page = await remote.work<Page<Submission> & { work_delegations?: boolean; work_overview?: boolean; work_recovery?: boolean }>({ operation: "list", ...(after ? { after } : {}) });
     if (!alive.current) return;
     if (!after) {
       setCanViewGrants(page.work_delegations === true);
       setCanViewOverview(page.work_overview === true);
+      setCanRecover(page.work_recovery === true);
       setWorks(undefined); setOverviewNext(0);
     }
     setItems(old => mergeBy(after ? old ?? [] : [], page.items, item => item.submission_id)); setNext(page.next ?? 0);
     if (!after && page.work_overview === true) await overview();
   }
   function authorizations(fields: Record<string, unknown> = { operation: "delegations" }) {
+    if (readOnly && fields.operation !== "delegations") return;
     void run(async () => {
       const page = await remote.work<Authorizations>(fields);
       if (alive.current) setGrants(page);
     });
+  }
+  function openCall(action: WorkAction) {
+    if (!navigation.onContext || !navigation.onOpenChat || !navigation.onError || !action.server || !action.task_id || !action.turn_id) return;
+    const entry = remote.calls.find(entry => entry.server === action.server && entry.task.task_id === action.task_id && entry.task.turn_id === action.turn_id);
+    return entry ? () => setCall(entry) : undefined;
+  }
+  async function readDetails(work: Pick<WorkOverview, "work_id" | "spec_revision">) {
+    if (!canRecover) return;
+    const data = await remote.work<WorkDetails>({ operation: "details", work_id: work.work_id, spec_revision: work.spec_revision });
+    if (alive.current) { setDetails(data); setConfirmation(undefined); setAnswers({}); setReason(""); setRecoveryStatus(undefined); }
+  }
+  async function refreshDetails(workID: string) {
+    if (!canRecover) return;
+    let after = 0;
+    for (;;) {
+      const page = await remote.work<Page<WorkOverview>>({ operation: "overview", ...(after ? { after } : {}) });
+      if (!alive.current) return;
+      const current = page.items.find(work => work.work_id === workID);
+      if (current) { await readDetails(current); return; }
+      if (!page.next || page.next <= after) throw new Error(t("work.unavailable"));
+      after = page.next;
+    }
+  }
+  // 重试保留同一请求；刷新只读取服务器事实，不自动恢复或重发操作。
+  async function recover(operation: RecoveryOperation | "save_answer" | "check", fields: Record<string, unknown> = {}) {
+    if (!details || !canRecover || readOnly || details.complete !== true || !validLifecycle(details.lifecycle) || !details.recovery_version) return;
+    const allowed = operation === "save_answer" ? details.can_save_answer : operation === "check" ? details.can_check : details[`can_${operation}`];
+    if (allowed !== true) return;
+    const request = { operation, work_id: details.overview.work_id, spec_revision: details.overview.spec_revision, recovery_version: details.recovery_version, ...fields };
+    const key = JSON.stringify(request);
+    if (retry.current?.key !== key) retry.current = { key, id: newRequestID() };
+    const result = await remote.work<WorkMutation>({ ...request, request_id: retry.current.id });
+    retry.current = undefined;
+    if (alive.current) { setDetails(result.details); setRecoveryStatus(result); setConfirmation(undefined); setAnswers({}); setReason(""); }
   }
   async function review(id: string) {
     const data = await remote.work<Review>({ operation: "review", submission_id: id });
@@ -220,7 +348,7 @@ function WorkAcceptanceDialog({ remote, t, navigation, close }: { remote: Remote
     return () => { alive.current = false; dialog.current?.close(); };
   }, []);
   async function mutate(fields: Record<string, unknown>) {
-    if (!value) return;
+    if (!value || readOnly) return;
     const request = { submission_id: value.submission.submission_id, review_version: value.review.review_version, ...fields };
     const key = JSON.stringify(request);
     if (retry.current?.key !== key) retry.current = { key, id: newRequestID() };
@@ -256,8 +384,8 @@ function WorkAcceptanceDialog({ remote, t, navigation, close }: { remote: Remote
           <p>{t("These limits apply to all new local and remote delegations until the turn ends. They cannot be relaxed during this turn. Running tasks are not stopped.")}</p>
           {grants.mode && <p role="status">{t(grants.mode === "paused" ? "New delegations paused" : "Each delegation requires confirmation")}</p>}
           <div className="remote-agent-actions">
-            {!grants.mode && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "limit_delegation", origin_turn: grants.origin_turn, decision: "confirm_each" })}>{t("Confirm each delegation")}</button>}
-            {grants.mode !== "paused" && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "limit_delegation", origin_turn: grants.origin_turn, decision: "paused" })}>{t("Pause new delegations")}</button>}
+            {!grants.mode && <button type="button" disabled={busy || readOnly} onClick={() => authorizations({ operation: "limit_delegation", origin_turn: grants.origin_turn, decision: "confirm_each" })}>{t("Confirm each delegation")}</button>}
+            {grants.mode !== "paused" && <button type="button" disabled={busy || readOnly} onClick={() => authorizations({ operation: "limit_delegation", origin_turn: grants.origin_turn, decision: "paused" })}>{t("Pause new delegations")}</button>}
           </div>
         </>}
         {!grants.items.length && <p>{t("No temporary work authorizations")}</p>}
@@ -271,19 +399,17 @@ function WorkAcceptanceDialog({ remote, t, navigation, close }: { remote: Remote
           <p>{t("Approved inputs")}: {[entry.input_digest, ...(entry.dependency_report_ids ?? [])].join(" · ")}</p>
           {entry.configuration_digest && <p>{t("Configuration digest")}: {entry.configuration_digest}</p>}
           {entry.server && entry.server !== "local" && <p>{t("Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation.")}</p>}
-          {!entry.revoked_at && entry.origin_turn === grants.origin_turn && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "revoke_delegation", approval_id: entry.approval_id })}>{t("Revoke work authorization")}</button>}
+          {!entry.revoked_at && entry.origin_turn === grants.origin_turn && <button type="button" disabled={busy || readOnly} onClick={() => authorizations({ operation: "revoke_delegation", approval_id: entry.approval_id })}>{t("Revoke work authorization")}</button>}
         </section>)}
         {!!grants.next && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "delegations", after: grants.next })}>{t("Load more")}</button>}
-      </article> : !value ? <div className="remote-calls-list">
+      </article> : details && !value ? <WorkDetailsView details={details} busy={busy} readOnly={readOnly} t={t} reason={reason} setReason={setReason} answers={answers} setAnswers={setAnswers} confirmation={confirmation} setConfirmation={setConfirmation} result={recoveryStatus}
+        back={() => { setDetails(undefined); setConfirmation(undefined); setAnswers({}); setReason(""); setRecoveryStatus(undefined); void run(() => list()); }} refresh={() => void run(() => refreshDetails(details.overview.work_id))}
+        recover={(operation, fields) => void run(() => recover(operation, fields))} review={id => void run(() => review(id))} openCall={openCall} /> : !value ? <div className="remote-calls-list">
         {canViewOverview && <section aria-label={t("work.overview")}>
           <div className="remote-agent-heading"><h3>{t("work.overview")}</h3><button type="button" disabled={busy} onClick={() => void run(() => overview())}>{t("Refresh")}</button></div>
           {!works && <p role="status">{t(busy ? "Loading…" : "work.unavailable")}</p>}
           {works?.length === 0 && <p>{t("work.noWorks")}</p>}
-          {works?.map(work => <WorkSummary key={work.work_id} work={work} busy={busy} t={t} review={id => void run(() => review(id))} openCall={action => {
-            if (!navigation.onContext || !navigation.onOpenChat || !navigation.onError || !action.server || !action.task_id || !action.turn_id) return;
-            const entry = remote.calls.find(entry => entry.server === action.server && entry.task.task_id === action.task_id && entry.task.turn_id === action.turn_id);
-            return entry ? () => setCall(entry) : undefined;
-          }} />)}
+          {works?.map(work => <WorkSummary key={work.work_id} work={work} busy={busy} t={t} review={id => void run(() => review(id))} details={canRecover ? () => void run(() => readDetails(work)) : undefined} openCall={openCall} />)}
           {!!overviewNext && <button type="button" disabled={busy} onClick={() => void run(() => overview(overviewNext))}>{t("Load more")} · {t("work.overview")}</button>}
         </section>}
         {canViewOverview && <h3>{t("work.candidates")}</h3>}
@@ -302,7 +428,7 @@ function WorkAcceptanceDialog({ remote, t, navigation, close }: { remote: Remote
         {value.review.reasons.length > 0 && <ul>{value.review.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
         <p>{t("Confirm checks against this exact candidate. Confirmation does not run tools.")}</p>
         {!checks.length && <p>{t("Required check contract is missing")}</p>}
-        {checks.map(check => <fieldset key={check.check_id} disabled={busy || !value.review.current}>
+        {checks.map(check => <fieldset key={check.check_id} disabled={busy || readOnly || !value.review.current}>
           <legend>{check.description} · {check.check_id}</legend><p>{check.status} {check.confirmed_by}</p>
           {check.verifier === "git_tree_integrity" && <p>{t("Git tree integrity (not tests)")}</p>}
           {check.test && <>
@@ -318,15 +444,15 @@ function WorkAcceptanceDialog({ remote, t, navigation, close }: { remote: Remote
           </>}
           {check.source && <p>{t(evidenceLabel(check.source))} · {check.evidence_id}</p>}
           <label>{t("Check result")}<select value={drafts[check.check_id]?.status ?? ""} onChange={event => setDrafts(old => ({ ...old, [check.check_id]: { basis: old[check.check_id]?.basis ?? "", status: event.target.value } }))}><option value="">—</option>{check.sources.includes("human_confirmed") && <option value="passed">{t("Passed")}</option>}<option value="failed">{t("Failed")}</option></select></label>
-          <BasisInput title="Verification basis" budget={256} value={drafts[check.check_id]?.basis ?? ""} disabled={busy || !value.review.current} t={t} onChange={basis => setDrafts(old => ({ ...old, [check.check_id]: { status: old[check.check_id]?.status ?? "", basis } }))} />
+          <BasisInput title="Verification basis" budget={256} value={drafts[check.check_id]?.basis ?? ""} disabled={busy || readOnly || !value.review.current} t={t} onChange={basis => setDrafts(old => ({ ...old, [check.check_id]: { status: old[check.check_id]?.status ?? "", basis } }))} />
         </fieldset>)}
         {checks.length > 0 && <p>{t(partialCheckHint)}</p>}
-        <button type="button" disabled={busy || !value.review.current || !validChecks} onClick={() => void run(() => mutate({ operation: "confirm_checks", checks: started.map(check => ({ check_id: check.check_id, ...drafts[check.check_id] })) }))}>{t("Record check confirmation")}</button>
-        <BasisInput title="Decision basis" budget={512} value={reason} disabled={busy} t={t} onChange={setReason} />
-        {!value.review.ordinary_eligible && <label><input type="checkbox" checked={risk} disabled={busy} onChange={event => setRisk(event.target.checked)} />{t("I accept the unverified candidate risk. Required checks and known failures cannot be skipped.")}</label>}
+        <button type="button" disabled={busy || readOnly || !value.review.current || !validChecks} onClick={() => void run(() => mutate({ operation: "confirm_checks", checks: started.map(check => ({ check_id: check.check_id, ...drafts[check.check_id] })) }))}>{t("Record check confirmation")}</button>
+        <BasisInput title="Decision basis" budget={512} value={reason} disabled={busy || readOnly} t={t} onChange={setReason} />
+        {!value.review.ordinary_eligible && <label><input type="checkbox" checked={risk} disabled={busy || readOnly} onChange={event => setRisk(event.target.checked)} />{t("I accept the unverified candidate risk. Required checks and known failures cannot be skipped.")}</label>}
         <div className="remote-agent-actions">
-          <button type="button" disabled={busy || !value.review.current || !validReason} onClick={() => void run(() => mutate({ operation: "decide", decision: "reject", reason }))}>{t("Request rework")}</button>
-          <button type="button" disabled={busy || !validReason || !value.review.human_eligible || !value.review.ordinary_eligible && !risk} onClick={() => void run(() => mutate({ operation: "decide", decision: value.review.ordinary_eligible ? "accept" : "accept_unverified", reason, ...(!value.review.ordinary_eligible ? { accept_unverified_risk: true } : {}) }))}>{t("Accept candidate")}</button>
+          <button type="button" disabled={busy || readOnly || !value.review.current || !validReason} onClick={() => void run(() => mutate({ operation: "decide", decision: "reject", reason }))}>{t("Request rework")}</button>
+          <button type="button" disabled={busy || readOnly || !validReason || !value.review.human_eligible || !value.review.ordinary_eligible && !risk} onClick={() => void run(() => mutate({ operation: "decide", decision: value.review.ordinary_eligible ? "accept" : "accept_unverified", reason, ...(!value.review.ordinary_eligible ? { accept_unverified_risk: true } : {}) }))}>{t("Accept candidate")}</button>
           <button type="button" disabled={busy} onClick={() => void run(() => review(value.submission.submission_id))}>{t("Refresh")}</button>
         </div>
         {!!value.check_reads?.items.length && <><h4>{t("Native check read receipts")}</h4><p>{t("Native output reads do not verify this candidate or satisfy required checks.")}</p></>}
@@ -398,6 +524,6 @@ function WorkAcceptanceDialog({ remote, t, navigation, close }: { remote: Remote
         {!!value.decisions.next && <button type="button" disabled={busy} onClick={() => void run(() => history("decisions"))}>{t("Load more")} · {t("Decision basis")}</button>}
       </article>}
     </div>
-    {call && navigation.onError && navigation.onContext && navigation.onOpenChat && <RemoteCallsDialog remote={remote} t={t} groups={groupRemoteCalls(remote.calls)} initialCall={call} onError={navigation.onError} onContext={navigation.onContext} onOpenChat={navigation.onOpenChat} onClose={composer => { setCall(undefined); if (composer) close(); }} />}
+    {call && navigation.onError && navigation.onContext && navigation.onOpenChat && <RemoteCallsDialog remote={remote} t={t} readOnly={readOnly} groups={groupRemoteCalls(remote.calls)} initialCall={call} onError={navigation.onError} onContext={navigation.onContext} onOpenChat={navigation.onOpenChat} onClose={composer => { setCall(undefined); if (composer) close(); }} />}
   </dialog>, document.body);
 }

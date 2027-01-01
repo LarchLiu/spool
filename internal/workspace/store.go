@@ -247,7 +247,7 @@ func execInTransaction(db *sql.DB, fn func(*sql.Tx) error) error {
 func initializeStoreSchema(db *sql.DB) error {
 	// 将建表 DDL 合并到单事务执行，避免每条语句各自触发 WAL 锁与磁盘同步。
 	if err := execInTransaction(db, func(tx *sql.Tx) error {
-		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + workDelegationSchema + agentWorkRemoteSchema + agentWorkRemoteReworkSchema + agentWorkRemoteCandidateSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkHostCheckSchema + agentWorkIndependentReviewSchema + agentWorkAcceptanceSchema + agentWorkReworkSchema + agentWorkCommandSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentWorkProgressSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
+		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + workDelegationSchema + agentWorkRemoteSchema + agentWorkRemoteReworkSchema + agentWorkRemoteCandidateSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkHostCheckSchema + agentWorkIndependentReviewSchema + agentWorkAcceptanceSchema + agentWorkReworkSchema + agentWorkCommandSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentWorkProgressSchema + workRecoverySchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
 		return err
 	}); err != nil {
 		return err
@@ -556,7 +556,14 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	var offset int64
 	var sourcePath, anchor string
 	for attempt := 0; ; attempt++ {
-		history, ok := s.getContext(ctx, id)
+		var history chatmodel.Session
+		var ok bool
+		if message.freshNativeSession {
+			// 恢复摘要只来自调用者获准的持久事实，不读取旧原生正文。
+			history, ok = s.getSession(id)
+		} else {
+			history, ok = s.getContext(ctx, id)
+		}
 		if !ok {
 			return chatmodel.Turn{}, os.ErrNotExist
 		}
@@ -566,7 +573,9 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 			}
 		}
 		// 冷会话的解压和边界定位可能耗时，在持有写锁之前完成。
-		if history.Backend != chatmodel.BackendDSH {
+		if message.freshNativeSession {
+			offset = 0
+		} else if history.Backend != chatmodel.BackendDSH {
 			offset, sourcePath, anchor = s.captureTranscriptBoundary(ctx, history)
 		} else {
 			offset = -1
@@ -599,6 +608,9 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return chatmodel.Turn{}, err
+	}
+	if message.freshNativeSession {
+		v.NativeSessionID, v.NativeSessionPath = "", ""
 	}
 	if backend == "" {
 		backend = v.Backend
@@ -700,7 +712,22 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 		return chatmodel.Turn{}, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE sessions SET title=?,status=?,updated_at=?,model=?,reasoning_effort=?,permission_mode=?,backend=? WHERE id=? AND status<>?`, v.Title, chatmodel.StatusRunning, t.StartedAt, choice.Model, choice.ReasoningEffort, permission, backend, id, chatmodel.StatusRunning)
+	// 原生来源切换与新回合、恢复范围绑定同事务提交；回调失败保留原来源。
+	// 必须在 UPDATE 之前匹配恢复桥的原来源，不能先覆盖配置再让回调误认匹配。
+	sourceCondition := ""
+	args := []any{v.Title, chatmodel.StatusRunning, t.StartedAt, choice.Model, choice.ReasoningEffort, permission, backend,
+		message.freshNativeSession, message.freshNativeSession, id, chatmodel.StatusRunning}
+	if message.freshNativeSession {
+		if message.freshNativeSource == nil {
+			return chatmodel.Turn{}, errTurnChanged
+		}
+		source := message.freshNativeSource
+		sourceCondition = ` AND project_id=? AND backend=? AND model=? AND reasoning_effort=? AND permission_mode=? AND native_session_id=? AND native_session_path=?`
+		args = append(args, source.ProjectID, source.Backend, source.Model, source.ReasoningEffort, source.PermissionMode, source.NativeSessionID, source.NativeSessionPath)
+	}
+	res, err := tx.Exec(`UPDATE sessions SET title=?,status=?,updated_at=?,model=?,reasoning_effort=?,permission_mode=?,backend=?,
+		native_session_id=CASE WHEN ? THEN '' ELSE native_session_id END,
+		native_session_path=CASE WHEN ? THEN '' ELSE native_session_path END WHERE id=? AND status<>?`+sourceCondition, args...)
 	if err != nil {
 		return chatmodel.Turn{}, err
 	}
@@ -953,6 +980,9 @@ func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr e
 			return err
 		}
 		t.Actions = append(t.Actions, action)
+	}
+	if err = finishWorkRecoveryTurnTx(tx, id, turnID, t.Status); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -1315,6 +1345,10 @@ func (s *Store) SetInterrupted() error {
 		return err
 	}
 	if _, err = tx.Exec(`UPDATE acp_chat_state SET body=json_set(body,'$.connected',json('false'),'$.status','disconnected')`); err != nil {
+		return err
+	}
+	// 只结算已准入的新回合收据，不重放请求，也不改人工生命周期和绑定。
+	if _, err = tx.Exec(`UPDATE agent_work_recovery_requests SET state='interrupted',body=json_set(body,'$.state','interrupted') WHERE state='running' AND turn_id<>''`); err != nil {
 		return err
 	}
 	// 只有拿到运行租约才能结算旧审核；另一个进程只打开数据库不能中断当前执行。

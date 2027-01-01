@@ -29,6 +29,10 @@ type messageInput struct {
 	// supplied by a client or reused by queued composer messages.
 	checkTurnCommit func(*sql.Tx, chatmodel.Turn) error
 	commitTurn      func(func() error) error
+	// 仅合法人工恢复桥使用：新建原生会话，不继承旧输入或原生上下文。
+	freshNativeSession bool
+	// 恢复桥读取的原来源元数据，只用于同事务条件准入，不包含原生正文。
+	freshNativeSource *chatmodel.Session
 	// Remote tasks return native goal get/clear output through their task result.
 	// Local composer messages use the separate native goal control endpoint.
 	allowGoalControl bool

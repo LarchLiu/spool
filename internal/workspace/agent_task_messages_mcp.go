@@ -158,6 +158,11 @@ func (a *App) parentAgentTaskMessageOperation(ctx context.Context, scope agentTa
 	if _, err := a.store.checkAgentTaskMessageTarget(ctx, tx, scope, "", "", send); err != nil {
 		return nil, err
 	}
+	if send && grant != nil {
+		if err := a.checkWorkRecoveryTaskMessage(ctx, tx, *grant, scope.peer, scope.task); err != nil {
+			return nil, err
+		}
+	}
 	var policyAction chatmodel.TurnAction
 	if send && grant != nil && len(policyApproved) != 0 && policyApproved[0] {
 		// 消息写入和策略审计共用事务，撤销授权或设置后不能提交。
@@ -363,11 +368,31 @@ func (a *App) callParentAgentMessage(ctx context.Context, grant agentMCPGrant, o
 	if err := in.validate(send); err != nil {
 		return nil, err
 	}
+	if send {
+		if grant.token == "" || grant.messageTask != nil {
+			return nil, errAgentTaskMessageAccess
+		}
+		if err := a.authorizeFederationCodeMode(grant, op); err != nil {
+			return nil, err
+		}
+		var err error
+		ctx, err = a.prepareWorkRecoveryWriteContext(ctx, grant, nil, server, task)
+		if err != nil {
+			return nil, err
+		}
+	}
 	authorize := func(operation string) error {
 		if grant.token == "" || grant.messageTask != nil {
 			return errAgentTaskMessageAccess
 		}
-		return a.authorizeFederationCodeMode(grant, operation)
+		if err := a.authorizeFederationCodeMode(grant, operation); err != nil {
+			return err
+		}
+		if send {
+			// 远端每次实际发送前也重验持久范围，不把一次审批当作旧任务授权。
+			return a.preflightWorkRecoveryTaskMessage(ctx, grant, server, task)
+		}
+		return nil
 	}
 	if err := authorize(op); err != nil {
 		return nil, err

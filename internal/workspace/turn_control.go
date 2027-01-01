@@ -26,6 +26,16 @@ func (a *App) registerTurn(parent context.Context, chatID, turnID string) (conte
 	if a.activeTurns == nil {
 		a.activeTurns = make(map[string]*turnControl)
 	}
+	if previous := a.activeTurns[chatID]; previous != nil {
+		// activeTurns 只指向最新回合，不能因此遗失仍在回收的旧执行。
+		if a.retiringTurns == nil {
+			a.retiringTurns = make(map[string]map[*turnControl]struct{})
+		}
+		if a.retiringTurns[chatID] == nil {
+			a.retiringTurns[chatID] = make(map[*turnControl]struct{})
+		}
+		a.retiringTurns[chatID][previous] = struct{}{}
+	}
 	a.activeTurns[chatID] = control
 	a.runningTurns++
 	return ctx, control
@@ -35,6 +45,10 @@ func (a *App) releaseTurn(chatID string, control *turnControl) {
 	a.turnMu.Lock()
 	if a.activeTurns[chatID] == control {
 		delete(a.activeTurns, chatID)
+	}
+	delete(a.retiringTurns[chatID], control)
+	if len(a.retiringTurns[chatID]) == 0 {
+		delete(a.retiringTurns, chatID)
 	}
 	control.cancel()
 	close(control.done)

@@ -262,6 +262,9 @@ func (a *App) confirmRemoteWorkDelegation(ctx context.Context, grant agentMCPGra
 }
 
 func (a *App) checkRemoteWorkDelegationTx(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, in remoteAgentOperation) error {
+	if err := a.checkWorkRecoveryDelegation(ctx, tx, grant, workRecoveryLocalDelegationInput(in), in.Server); err != nil {
+		return err
+	}
 	if in.remoteWork == nil || in.remoteWork.delegation == nil {
 		return nil
 	}
@@ -334,6 +337,9 @@ func (a *App) invalidateRemoteWorkDelegation(grant agentMCPGrant, work *approved
 }
 
 func (a *App) authorizeRemoteWorkDelegation(ctx context.Context, grant agentMCPGrant, in remoteAgentOperation) error {
+	if err := a.preflightWorkRecoveryDelegation(ctx, grant, workRecoveryLocalDelegationInput(in), in.Server); err != nil {
+		return err
+	}
 	if in.remoteWork == nil || in.remoteWork.delegation == nil {
 		return nil
 	}

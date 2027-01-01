@@ -145,6 +145,12 @@ func (a *App) saveRemoteWorkItem(ctx context.Context, grant agentMCPGrant, chat 
 				return nil, err
 			}
 		}
+		if err := a.checkWorkRecoveryPlanWrite(ctx, tx, grant); err != nil {
+			return nil, err
+		}
+		if err := a.checkWorkRecoveryWrite(ctx, tx, grant, in.WorkID, &in); err != nil {
+			return nil, err
+		}
 		return saveWorkItem(ctx, tx, grant, chat, in)
 	})
 }
@@ -233,6 +239,11 @@ func remoteWorkFingerprint(in remoteAgentOperation) string {
 }
 
 func (a *App) prepareRemoteAgentWork(ctx context.Context, grant agentMCPGrant, in *remoteAgentOperation) error {
+	if in.Operation == "delegate" {
+		if err := a.preflightWorkRecoveryDelegation(ctx, grant, workRecoveryLocalDelegationInput(*in), in.Server); err != nil {
+			return err
+		}
+	}
 	if in.Work == nil {
 		return nil
 	}

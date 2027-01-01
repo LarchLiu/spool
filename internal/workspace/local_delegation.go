@@ -178,6 +178,11 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	if err != nil {
 		return empty, err
 	}
+	recoveryInput := in
+	recoveryInput.WorkspaceID = workspace.ID
+	if err := a.preflightWorkRecoveryDelegation(ctx, grant, recoveryInput, localAgentServer); err != nil {
+		return empty, err
+	}
 	approvedWork, workDetail, err := a.prepareAgentWork(ctx, grant, in, workspace)
 	if err != nil {
 		return empty, err
@@ -331,6 +336,9 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 			return err
 		}
 		if err := a.checkLocalDelegationApproval(ctx, tx, grant, in); err != nil {
+			return err
+		}
+		if err := a.checkWorkRecoveryDelegation(ctx, tx, grant, recoveryInput, localAgentServer); err != nil {
 			return err
 		}
 		running := task

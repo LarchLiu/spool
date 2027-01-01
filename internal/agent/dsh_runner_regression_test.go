@@ -84,6 +84,45 @@ func TestDSHRunnerNativeAbortIsStopped(t *testing.T) {
 	}
 }
 
+func TestDSHFreshSessionDoesNotReuseIdleNativeContext(t *testing.T) {
+	f := newDSHFixture(t)
+	f.promptMode = "context"
+	r := f.runner(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	q := AgentRequest{ChatID: chatmodel.NewID(), TurnID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, WorkingDirectory: f.cwd}
+	old, err := r.Prepare(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := r.Prepare(ctx, q)
+	if err != nil || ordinary.NativeSessionID != old.NativeSessionID {
+		t.Fatal("普通聊天的空 ID 没有继续原会话", ordinary, err)
+	}
+	if err := r.StopAndWait(ctx, q.ChatID); err != nil {
+		t.Fatal(err)
+	}
+	q.FreshSession, q.Prompt = true, "hello"
+	result, err := r.Run(ctx, q, nil)
+	if err != nil || result.SessionID == "" || result.SessionID == old.NativeSessionID || result.Text != "hello back" {
+		t.Fatal("合法恢复没有创建新原生会话", result, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	creates, prompts := 0, 0
+	for _, method := range f.requests {
+		if method == "session/create" {
+			creates++
+		}
+		if method == "session/prompt" {
+			prompts++
+		}
+	}
+	if creates != 2 || prompts != 1 || len(f.records[old.NativeSessionID]) != 0 || len(f.records[result.SessionID]) == 0 {
+		t.Fatal("输入被重放到旧会话或重复提交", creates, prompts)
+	}
+}
+
 func TestDSHStreamProjectionIncrementalAndBounded(t *testing.T) {
 	p := dshStreamProjection{attemptID: "attempt", blocks: map[int64]*dshStreamBlock{}}
 	const count = 10000

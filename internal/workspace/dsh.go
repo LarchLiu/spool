@@ -665,6 +665,9 @@ func (s *Store) finishDSHTurnLocked(chat chatmodel.Session, turn chatmodel.Turn,
 			return err
 		}
 	}
+	if err = finishWorkRecoveryTurnTx(tx, chat.ID, turn.ID, turn.Status); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}

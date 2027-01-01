@@ -67,7 +67,15 @@ func (a *App) parentWorkCapabilities(grant agentMCPGrant, chat chatmodel.Session
 			codeModeSchema(map[string]any{"work_id": id, "revision": revision, "goal": workText(4096), "scope": workText(4096),
 				"acceptance": workText(4096), "required_checks": workChecksSchema(), "constraints": workText(4096), "input_excerpt": workText(2048)}, "goal", "scope", "acceptance"),
 			func(ctx context.Context, in agentWorkSpec) (any, error) {
-				return a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) { return a.saveWorkSpec(ctx, tx, grant, chat, in) })
+				return a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
+					if err := a.checkWorkRecoveryPlanWrite(ctx, tx, grant); err != nil {
+						return nil, err
+					}
+					if err := a.checkWorkRecoveryWrite(ctx, tx, grant, in.WorkID, nil); err != nil {
+						return nil, err
+					}
+					return a.saveWorkSpec(ctx, tx, grant, chat, in)
+				})
 			}),
 		workCapability("save_item", "write", "Create a work item under the current description, or revise it using its current item_id and item_revision. Pins an Agent, server, project and workspace under current target authority; server and project default to this local project. Only explicitly listed report IDs from other items in the same work are shared; they are Agent claims. Saving does not delegate, share data or grant permission.",
 			codeModeSchema(map[string]any{"work_id": id, "spec_revision": revision, "item_id": id, "item_revision": revision,

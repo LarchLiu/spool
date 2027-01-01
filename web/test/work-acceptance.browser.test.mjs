@@ -12,10 +12,10 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     build.onResolve({ filter: /^work-fixture$/ }, () => ({ path: "fixture", namespace: "fixture" }));
     build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ loader: "tsx", resolveDir: new URL("..", import.meta.url).pathname, contents: `
       import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
-      import {WorkAcceptanceControl} from './src/work-acceptance.tsx';import {useRemoteAgents} from './src/remote-agents.tsx';import {translator} from './src/i18n.ts';
-      function Fixture(){const [parent,setParent]=useState('parent');window.changeParent=setParent;
-        const remote=useRemoteAgents({account:'account',originChat:parent,scope:'project',enabled:true,draft:'',focused:false,disabled:false,onDraft(){},onError(){}});
-        return <WorkAcceptanceControl key={remote.contextKey} remote={remote} t={translator(new URLSearchParams(location.search).get('locale')||'en')} onError={error=>window.navigationError=String(error)} onContext={value=>window.usedContext=value} onOpenChat={chat=>window.openedChat=chat.id}/>;
+      import {WorkAcceptanceControl} from './src/work-acceptance.tsx';import {RemoteCalls,useRemoteAgents} from './src/remote-agents.tsx';import {translator} from './src/i18n.ts';
+      function Fixture(){const [parent,setParent]=useState('parent'),[scope,setScope]=useState('project'),[readOnly,setReadOnly]=useState(false);window.changeParent=setParent;window.changeServer=setScope;window.setReadOnly=setReadOnly;
+        const remote=useRemoteAgents({account:'account',originChat:parent,scope,enabled:true,draft:'',focused:false,disabled:readOnly,onDraft(){},onError(){}});
+        return <><RemoteCalls remote={remote} readOnly={readOnly} t={translator(new URLSearchParams(location.search).get('locale')||'en')} onError={error=>window.navigationError=String(error)} onContext={value=>window.usedContext=value} onOpenChat={chat=>window.openedChat=chat.id}/><WorkAcceptanceControl key={remote.contextKey} remote={remote} readOnly={readOnly} t={translator(new URLSearchParams(location.search).get('locale')||'en')} onError={error=>window.navigationError=String(error)} onContext={value=>window.usedContext=value} onOpenChat={chat=>window.openedChat=chat.id}/></>;
       }createRoot(document.getElementById('root')).render(<Fixture/>);
     ` }));
   } }] });
@@ -181,9 +181,136 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
         const details = page.getByRole("dialog").filter({ hasText: "Exact execution evidence" }); await details.getByText("Exact execution evidence", { exact: true }).waitFor();
         assert.equal(await details.getByText("Other execution evidence", { exact: true }).count(), 0);
         await page.keyboard.press("Escape");
-        await details.waitFor({ state: "detached" });
+        await page.getByText("Exact execution evidence", { exact: true }).waitFor({ state: "detached" });
         assert.equal(await page.getByRole("dialog", { name: acceptance, exact: true }).isVisible(), true);
         assert.equal(await overview.isVisible(), true);
+      } finally { await page.close(); }
+    }
+  });
+  // 复用同一浏览器和服务；所有恢复只走冻结 HTTP 契约，不调用真实模型。
+  const recoveryDetails = () => ({
+    overview: { work_id: "recover-work", spec_revision: 3, goal: "Interrupted work", primary_stage: "cleanup_unconfirmed", facts_version: "facts", complete: true, counters: { done: 1, unassigned: 1, cleanup_unconfirmed: 1 }, required_actions: [], items: [] },
+    spec: { goal: "Interrupted work", scope: "Only the current target", acceptance: "Exact candidate checks", constraints: "Keep task-specific review constraints", required_checks: [{ check_id: "quality", description: "Check exact candidate", sources: ["human_confirmed"] }] },
+    lifecycle: { state: "active", version: 1 }, recovery_version: "recovery-one", complete: true, can_continue: false, can_pause: true, can_end: true, can_check: true, can_save_answer: true, read_only_reason: "execution_unverified",
+    remaining: [{ item_id: "remaining", item_revision: 2, deliverable: "Remaining artifact", server: "local", project_id: "target", agent: "codex", workspace_id: "isolated" }],
+    retained: [{ item_id: "accepted-item", submission_id: "submitted", candidate_id: "candidate", state: "accepted", verification: "human_confirmed" }],
+    blockers: [{ kind: "cleanup_unconfirmed", owner: "user", item_id: "remaining", server: "local", task_id: "original-task", turn_id: "exact-turn" }, { kind: "unknown", owner: "user", server: "missing-host", task_id: "unrelated-task", turn_id: "other-turn" }],
+    questions: [{ attention_id: "question", item_id: "remaining", item_revision: 2, server: "local", task_id: "original-task", turn_id: "exact-turn", question: "Clarify the target", state: "awaiting_parent" }, { attention_id: "choice", item_id: "remaining", item_revision: 2, question: "Choose an input", options: ["Keep original", "Use updated"], state: "awaiting_parent" }],
+  });
+  await context.test("recovery negotiation requires a real Boolean true on the first list page", async check => {
+    for (const feature of [undefined, false, "true", 1]) {
+      const page = await browser.newPage({ locale: "en-US" }); page.setDefaultTimeout(5000);
+      try {
+        const requests = []; await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
+        await page.route("**/api/work/acceptance", route => {
+          const input = route.request().postDataJSON(); requests.push(input);
+          assert.ok(["list", "overview"].includes(input.operation));
+          return route.fulfill({ json: input.operation === "list" ? { items: [], work_overview: true, ...(feature === undefined ? {} : { work_recovery: feature }) } : { items: [recoveryDetails().overview] } });
+        });
+        await page.goto(server.url.href); await page.getByRole("button", { name: "Work acceptance", exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: "Work acceptance" }); await dialog.getByRole("heading", { name: "Interrupted work" }).waitFor();
+        assert.equal(await dialog.getByRole("button", { name: "Work details", exact: true }).count(), 0);
+        assert.deepEqual(requests.map(input => input.operation), ["list", "overview"]);
+      } finally { await page.close(); }
+    }
+  });
+  await context.test("details refresh resolves the current revision across overview pages without replaying mutations", async check => {
+    const page = await browser.newPage({ locale: "en-US" }); check.after(() => page.close()); page.setDefaultTimeout(5000);
+    const requests = [], details = recoveryDetails(); let revised = false;
+    await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
+    await page.route("**/api/work/acceptance", route => {
+      const input = route.request().postDataJSON(); requests.push(input); assert.equal(input.origin_chat, "parent"); assert.ok(!("request_id" in input));
+      if (input.operation === "list") return route.fulfill({ json: { items: [], work_overview: true, work_recovery: true } });
+      if (input.operation === "overview") return route.fulfill({ json: revised && !input.after ? { items: [{ ...details.overview, work_id: "unrelated-work" }], next: 40 } : { items: [details.overview] } });
+      assert.equal(input.operation, "details"); assert.equal(input.spec_revision, details.overview.spec_revision); return route.fulfill({ json: details });
+    });
+    await page.goto(server.url.href); await page.getByRole("button", { name: "Work acceptance", exact: true }).click(); await page.getByRole("button", { name: "Work details", exact: true }).click();
+    const view = page.getByRole("region", { name: "Work details" }); await view.getByText("Remaining artifact", { exact: true }).waitFor();
+    revised = true; details.overview.spec_revision = 4; details.spec.scope = "Revised current scope"; details.recovery_version = "revised-facts";
+    await view.getByRole("button", { name: "Refresh", exact: true }).click(); await view.getByText("Work scope: Revised current scope", { exact: true }).waitFor();
+    assert.deepEqual(requests.filter(input => input.operation === "details").map(input => input.spec_revision), [3, 4]);
+    assert.ok(requests.some(input => input.operation === "overview" && input.after === 40)); assert.ok(requests.every(input => ["list", "overview", "details"].includes(input.operation)));
+  });
+  await context.test("details, check, saved answers and explicitly confirmed recovery preserve server facts and request retries", async check => {
+    const page = await browser.newPage({ locale: "en-US", viewport: { width: 390, height: 844 } }); check.after(() => page.close()); page.setDefaultTimeout(5000);
+    const requests = [], federation = [], errors = []; page.on("pageerror", error => errors.push(error.message)); let details = recoveryDetails(), fail = true;
+    const original = { task_id: "original-task", turn_id: "exact-turn", conversation_id: "child", project_id: "target", project_name: "Project", agent: "codex", status: "completed", text: "Original exact execution" };
+    await page.route("**/api/federation/agents", route => { const input = route.request().postDataJSON(); federation.push(input); assert.ok(["servers", "calls", "task"].includes(input.operation)); return route.fulfill({ json: input.operation === "calls" ? [{ server: "local", task: original }, { server: "local", history_only: true, task: { ...original, turn_id: "other-turn", text: "Unrelated execution" } }] : input.operation === "task" ? original : [] }); });
+    await page.route("**/api/work/acceptance", async route => {
+      const input = route.request().postDataJSON(); requests.push(input); assert.equal(input.origin_chat, "parent");
+      if (input.operation === "list") return route.fulfill({ json: { items: [], work_overview: true, work_recovery: true } });
+      if (input.operation === "overview") return route.fulfill({ json: { items: [details.overview] } });
+      if (input.operation === "details") { assert.deepEqual(input, { operation: "details", work_id: "recover-work", spec_revision: 3, origin_chat: "parent" }); return route.fulfill({ json: details }); }
+      if (input.operation === "review") return route.fulfill({ json: { submission: { submission_id: "submitted" }, candidate: { candidate_id: "candidate" }, spec: { goal: "Exact retained submission", acceptance: "Exact candidate" }, review: { review_version: "version", current: true, verification: "human_confirmed", required_checks: [], reasons: [] }, decisions: { items: [] } } });
+      assert.equal(input.work_id, "recover-work"); assert.equal(input.spec_revision, 3); assert.equal(input.recovery_version, details.recovery_version); assert.ok(input.request_id);
+      if (input.operation === "save_answer") {
+        assert.ok(!("reason" in input)); const question = details.questions.find(question => question.attention_id === input.attention_id);
+        assert.equal("answer_text" in input, input.attention_id === "question"); assert.equal("answer_option" in input, input.attention_id === "choice");
+        question.saved_answer = { revision: 3, text: input.answer_text ?? question.options[input.answer_option - 1], ...(input.answer_option ? { option: input.answer_option } : {}) };
+      } else if (input.operation === "check") { assert.ok(!("reason" in input)); details.can_continue = true; delete details.read_only_reason; }
+      else if (input.operation === "continue") {
+        assert.ok(!("reason" in input)); if (fail) { fail = false; return route.fulfill({ status: 503, json: { error: "Recovery transport failure" } }); }
+        details.lifecycle = { state: "active", version: details.lifecycle.version + 1, turn_id: "new-legal-turn" }; details.can_continue = false; details.read_only_reason = "admission_pending";
+      } else if (input.operation === "pause" || input.operation === "end") {
+        assert.equal(input.reason, "A real user decision"); details.lifecycle = { state: input.operation === "pause" ? "paused" : "ended", version: details.lifecycle.version + 1 }; details.can_continue = false;
+        if (input.operation === "end") { details.can_pause = details.can_end = details.can_save_answer = false; details.read_only_reason = "work_ended"; }
+      } else throw new Error("Unexpected recovery operation " + input.operation);
+      details.recovery_version += "-next";
+      return route.fulfill({ json: { state: input.operation === "continue" ? "admitted" : input.operation === "save_answer" ? "saved" : input.operation === "check" ? "checked" : details.lifecycle.state, ...(input.operation === "continue" ? { recovery_id: "admission", turn_id: "new-legal-turn" } : {}), details } });
+    });
+    await page.goto(server.url.href); await page.getByRole("button", { name: "Work acceptance", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Work acceptance" }); await dialog.getByRole("button", { name: "Work details", exact: true }).click();
+    const view = dialog.getByRole("region", { name: "Work details" }); await view.getByText("Remaining artifact", { exact: true }).waitFor();
+    assert.ok((await view.innerText()).includes("workspace_id=isolated")); assert.ok((await view.innerText()).includes("Keep task-specific review constraints"));
+    await view.getByText("Candidate accepted · Human confirmed", { exact: true }).waitFor(); await view.getByText("Primary stage: Stop unconfirmed", { exact: true }).waitFor();
+    assert.equal(await view.getByRole("button", { name: "Continue work", exact: true }).isDisabled(), true);
+    await view.getByRole("button", { name: "Review candidate", exact: true }).click(); await dialog.getByRole("heading", { name: "Exact retained submission", exact: true }).waitFor(); await dialog.getByRole("button", { name: "Back", exact: true }).click();
+    await view.getByRole("button", { name: "Open execution details", exact: true }).first().click();
+    const callDialog = page.getByRole("dialog").last(); await callDialog.getByText("Original exact execution", { exact: true }).waitFor(); assert.equal(await callDialog.getByText("Unrelated execution", { exact: true }).count(), 0); await callDialog.getByRole("button", { name: "Close", exact: true }).click();
+    const question = view.getByRole("group", { name: "Clarify the target", exact: true }), answer = question.getByLabel("Your answer"), save = question.getByRole("button", { name: "Save answer only" });
+    await answer.fill("😀".repeat(256)); assert.equal(await save.isEnabled(), true); await answer.fill("😀".repeat(256) + "a"); assert.equal(await save.isDisabled(), true);
+    await answer.fill("New explicitly authorized context"); await save.click(); await question.getByText("Saved answer · revision 3: New explicitly authorized context", { exact: true }).waitFor();
+    await question.getByText("Original question state: awaiting_parent", { exact: true }).waitFor();
+    assert.equal(requests.filter(input => ["continue", "pause", "end", "check"].includes(input.operation)).length, 0, "saving never starts or delivers to an execution");
+    const choice = view.getByRole("group", { name: "Choose an input", exact: true }); await choice.getByLabel("Your answer").selectOption("2"); await choice.getByRole("button", { name: "Save answer only" }).click(); await choice.getByText("Saved answer · revision 3: Use updated · 2", { exact: true }).waitFor();
+    await view.getByRole("button", { name: "Check execution status", exact: true }).click(); await view.getByText("Server operation state: Status checked only — no execution started", { exact: true }).waitFor(); assert.equal(await view.getByRole("button", { name: "Continue work", exact: true }).isEnabled(), true);
+    await view.getByRole("button", { name: "Continue work", exact: true }).click(); assert.equal(requests.filter(input => input.operation === "continue").length, 0);
+    await view.getByRole("button", { name: "Confirm", exact: true }).click(); await dialog.getByRole("alert").getByText("Recovery transport failure", { exact: true }).waitFor();
+    await view.getByRole("button", { name: "Confirm", exact: true }).click(); await view.getByText("Server operation state: Admitted — not completed · admission · new-legal-turn", { exact: true }).waitFor();
+    const continuing = requests.filter(input => input.operation === "continue"); assert.equal(continuing.length, 2); assert.equal(continuing[0].request_id, continuing[1].request_id);
+    await view.getByRole("button", { name: "Check execution status", exact: true }).click(); await view.getByRole("button", { name: "Continue work", exact: true }).click(); await view.getByRole("button", { name: "Confirm", exact: true }).click();
+    await view.getByRole("button", { name: "Confirm", exact: true }).waitFor({ state: "detached" }); assert.notEqual(requests.filter(input => input.operation === "continue")[2].request_id, continuing[0].request_id);
+    assert.equal(await view.getByRole("button", { name: "Pause work manually", exact: true }).isDisabled(), true);
+    const reason = view.getByLabel("Reason for manual pause or end"); await reason.fill("界".repeat(170) + "ab"); assert.equal(await view.getByRole("button", { name: "End work manually", exact: true }).isEnabled(), true); await reason.fill("界".repeat(171)); assert.equal(await view.getByRole("button", { name: "End work manually", exact: true }).isDisabled(), true);
+    for (const title of ["Pause work manually", "End work manually"]) { await reason.fill("A real user decision"); await view.getByRole("button", { name: title, exact: true }).click(); await view.getByRole("button", { name: "Confirm", exact: true }).click(); await view.getByRole("button", { name: "Confirm", exact: true }).waitFor({ state: "detached" }); }
+    await view.getByRole("button", { name: "Refresh", exact: true }).click(); await view.getByText("Work was manually ended. This does not confirm acceptance or execution stop.", { exact: true }).waitFor(); await view.getByText("Primary stage: Stop unconfirmed", { exact: true }).waitFor();
+    assert.equal(await view.getByRole("button", { name: "Continue work", exact: true }).isDisabled(), true); assert.equal(await view.getByRole("button", { name: "Open execution details", exact: true }).count(), 2);
+    await page.evaluate(() => window.setReadOnly(true)); assert.equal(await view.getByRole("button", { name: "Check execution status", exact: true }).isDisabled(), true); await view.getByText("Read-only access. Details and exact execution references remain available.", { exact: true }).waitFor();
+    await view.getByRole("button", { name: "Open execution details", exact: true }).first().click();
+    const readOnlyCall = page.getByRole("dialog").last(); await readOnlyCall.getByText("Original exact execution", { exact: true }).waitFor();
+    for (const name of ["Stop response", "Continue conversation", "Use result as context", "Submit answer", "Return to worker"]) assert.equal(await readOnlyCall.getByRole("button", { name, exact: true }).count(), 0);
+    assert.equal(await page.evaluate(() => window.usedContext), undefined);
+    await readOnlyCall.getByRole("button", { name: "Close", exact: true }).click();
+    assert.ok(await dialog.locator(".remote-calls-body").evaluate(element => element.scrollWidth <= element.clientWidth + 1)); assert.ok(federation.every(input => ["servers", "calls", "task"].includes(input.operation))); assert.deepEqual(errors, []);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click(); await page.getByRole("button", { name: /^Agent calls/ }).click();
+    const generalCalls = page.getByRole("dialog").last(); await generalCalls.locator(".remote-calls-list > button").first().click(); await generalCalls.getByText("Original exact execution", { exact: true }).waitFor();
+    for (const name of ["Stop response", "Continue conversation", "Use result as context", "Submit answer", "Return to worker"]) assert.equal(await generalCalls.getByRole("button", { name, exact: true }).count(), 0);
+    await page.evaluate(() => window.changeServer("another-server")); await generalCalls.waitFor({ state: "detached" }); await dialog.waitFor({ state: "detached" });
+  });
+  await context.test("partial, unknown and server-denied recovery stay read-only in all three languages", async check => {
+    for (const [locale, acceptance, title, continuing, saving, checking] of [["en", "Work acceptance", "Work details", "Continue work", "Save answer only", "Check execution status"], ["zh-CN", "工作验收", "工作详情", "继续工作", "仅保存补答", "核查执行状态"], ["ja", "作業の検収", "作業の詳細", "作業を続行", "回答の保存のみ", "実行状態を確認"]]) {
+      const page = await browser.newPage({ locale: locale === "en" ? "en-US" : locale === "ja" ? "ja-JP" : locale }); page.setDefaultTimeout(5000);
+      try {
+        let details = recoveryDetails(); const requests = []; await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
+        await page.route("**/api/work/acceptance", route => { const input = route.request().postDataJSON(); requests.push(input); assert.ok(["list", "overview", "details"].includes(input.operation)); return route.fulfill({ json: input.operation === "list" ? { items: [], work_overview: true, work_recovery: true } : input.operation === "overview" ? { items: [details.overview] } : details }); });
+        await page.goto(server.url.href + "?locale=" + locale); await page.getByRole("button", { name: acceptance, exact: true }).click(); await page.getByRole("button", { name: title, exact: true }).click();
+        const view = page.getByRole("region", { name: title });
+        for (const [index, patch] of [{ complete: false }, { lifecycle: { state: "unknown", version: 1 } }, { can_continue: false, can_check: "true", can_save_answer: undefined, can_pause: false, can_end: false, read_only_reason: "permission_denied" }, { lifecycle: { state: "ended", version: 4 }, can_continue: false, can_check: false, can_save_answer: false, can_pause: false, can_end: false, read_only_reason: "work_ended" }].entries()) {
+          details = { ...recoveryDetails(), recovery_version: "patch-" + index, ...patch }; await view.getByRole("button", { name: ({ en: "Refresh", "zh-CN": "刷新", ja: "更新" })[locale], exact: true }).click(); await view.getByText(new RegExp("patch-" + index + "$"), { exact: true }).waitFor();
+          assert.equal(await view.getByRole("button", { name: continuing, exact: true }).isDisabled(), true); assert.equal(await view.getByRole("button", { name: checking, exact: true }).isDisabled(), true); assert.ok((await view.getByRole("button", { name: saving, exact: true }).all()).length > 0); for (const button of await view.getByRole("button", { name: saving, exact: true }).all()) assert.equal(await button.isDisabled(), true);
+          assert.ok((await view.innerText()).includes("missing-host"));
+        }
+        assert.ok(!/work\.(?:details|continue|reason\.)/.test(await view.innerText()), "recovery UI has translated text"); await page.evaluate(() => window.changeParent("another-parent")); await view.waitFor({ state: "detached" });
       } finally { await page.close(); }
     }
   });

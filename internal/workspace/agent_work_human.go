@@ -26,6 +26,12 @@ type agentWorkHumanRequest struct {
 	Reason        string                     `json:"reason,omitempty"`
 	AcceptRisk    bool                       `json:"accept_unverified_risk,omitempty"`
 	After         int64                      `json:"after,omitempty"`
+	WorkID        string                     `json:"work_id,omitempty"`
+	SpecRevision  int                        `json:"spec_revision,omitempty"`
+	RecoveryVersion string                   `json:"recovery_version,omitempty"`
+	AttentionID   string                     `json:"attention_id,omitempty"`
+	AnswerText    string                     `json:"answer_text,omitempty"`
+	AnswerOption  int                        `json:"answer_option,omitempty"`
 }
 
 type agentWorkHumanReview struct {
@@ -127,7 +133,8 @@ func (a *App) humanWorkList(ctx context.Context, tx *sql.Tx, scope agentMCPGrant
 		Next        int64                 `json:"next,omitempty"`
 		Delegations bool                  `json:"work_delegations,omitempty"`
 		Overview    bool                  `json:"work_overview,omitempty"`
-	}{Items: []agentWorkSubmission{}, Delegations: after == 0, Overview: after == 0}
+		Recovery    bool                  `json:"work_recovery,omitempty"`
+	}{Items: []agentWorkSubmission{}, Delegations: after == 0, Overview: after == 0, Recovery: after == 0}
 	type entry struct {
 		sequence   int64
 		submission agentWorkSubmission
@@ -302,6 +309,12 @@ func (a *App) recordHumanWorkChecks(ctx context.Context, tx *sql.Tx, scope agent
 }
 
 func (a *App) agentWorkHuman(ctx context.Context, identity authIdentity, in agentWorkHumanRequest) (any, error) {
+	if slices.Contains([]string{"details", "continue", "pause", "end", "check", "save_answer"}, in.Operation) {
+		return a.humanWorkRecovery(ctx, identity, in)
+	}
+	if in.WorkID != "" || in.SpecRevision != 0 || in.RecoveryVersion != "" || in.AttentionID != "" || in.AnswerText != "" || in.AnswerOption != 0 {
+		return nil, errAgentWorkAccess
+	}
 	if in.Operation == "overview" {
 		return a.humanWorkOverview(ctx, identity, in)
 	}

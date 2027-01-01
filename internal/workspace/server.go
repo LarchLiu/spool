@@ -46,6 +46,7 @@ type App struct {
 	metadataMu        sync.Mutex
 	queueMu           sync.Mutex
 	queues            map[string][]*queuedMessage
+	drainingQueues    map[string]int                        // 由 queueMu 保护，直到排队输入的准入完成
 	commandResults    map[string][]chatmodel.CommandResult  // guarded by queueMu
 	commandOperations map[string]chatmodel.CommandOperation // guarded by queueMu
 	closing           bool
@@ -54,10 +55,12 @@ type App struct {
 	turns             sync.WaitGroup
 	streams           sync.WaitGroup
 	activeTurns       map[string]*turnControl
-	directMessages    directMessageHub
-	attentionChanges  changeHub
-	liveMu            sync.Mutex
-	live              map[string]chatmodel.Turn
+	// 普通 stop 后可开始后续回合，但被替代的控制须保留到真实退出。
+	retiringTurns    map[string]map[*turnControl]struct{}
+	directMessages   directMessageHub
+	attentionChanges changeHub
+	liveMu           sync.Mutex
+	live             map[string]chatmodel.Turn
 	// 仅宿主在原生响应退出后的 Attention 等待期间登记；不持久化或恢复。
 	workWaiting map[string]string // chat -> turn，受 liveMu 保护。
 	// liveBase keeps the hydrated provider transcript that existed before the
@@ -1662,7 +1665,7 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 		}
 		parent = context.WithValue(parent, dshWikiQuestionKey{}, input.dshWiki)
 	}
-	if chat.Backend.IsACP() {
+	if chat.Backend.IsACP() && !input.freshNativeSession {
 		if input.agentIdentity != nil {
 			if err := a.checkACPSource(parent, *input.agentIdentity, chat.ID); err != nil {
 				return err
@@ -1675,7 +1678,7 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
 	_, remoteDelegation := parent.Value(federationDelegationGuardKey{}).(federationDelegationGuard)
-	if a.nativeCommandRunning(chat.ID) || (chat.OriginKind == localAgentOrigin || remoteDelegation) && a.activeTurns[chat.ID] != nil {
+	if a.nativeCommandRunning(chat.ID) || (chat.OriginKind == localAgentOrigin || remoteDelegation || input.freshNativeSession) && a.activeTurns[chat.ID] != nil {
 		return fmt.Errorf("this chat already has a running turn")
 	}
 	if a.closing {
@@ -1683,6 +1686,11 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	}
 	if a.updating {
 		return ErrUpdateInProgress
+	}
+	if input.freshNativeSession {
+		if err := a.prepareWorkRecoveryNativeTurn(parent, chat); err != nil {
+			return err
+		}
 	}
 	directory, err := a.store.sessionDirectory(chat)
 	if err != nil {
@@ -1713,6 +1721,13 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 		if turn.Parts[i].Role == "user" {
 			turn.Parts[i].ClientMessageID = input.ClientMessageID
 		}
+	}
+	if input.freshNativeSession {
+		// 事务成功后才切换实时窗口；旧原生正文不会成为新会话的上下文。
+		chat.NativeSessionID, chat.NativeSessionPath = "", ""
+		chat.Transcript, chat.Turns, chat.History, chat.NativeHistory = chatmodel.Transcript{}, nil, nil, nil
+		// HTTP 请求结束不取消已准入的新用户回合，与普通 composer 生命周期一致。
+		parent = context.WithValue(context.WithoutCancel(parent), workRecoveryUserTurnKey{}, true)
 	}
 	turn = a.seedLiveTurn(chat, turn)
 	if input.agentStarted != nil {
@@ -2087,6 +2102,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		return finish(agent.AgentResult{}, err)
 	}
 	request := agent.AgentRequest{ChatID: id, TurnID: turn.ID, Backend: chat.Backend, Binary: binary, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort}
+	request.FreshSession, _ = ctx.Value(workRecoveryUserTurnKey{}).(bool)
 	if guard, ok := ctx.Value(federationDelegationGuardKey{}).(federationDelegationGuard); ok {
 		// Code Mode delegates ordinary prompts. Direct remote chats can also use
 		// native commands and keep the provider process as in a normal chat.
@@ -2476,6 +2492,11 @@ func (a *App) Close() error {
 	a.closing = true
 	for _, control := range a.activeTurns {
 		control.cancel()
+	}
+	for _, retiring := range a.retiringTurns {
+		for control := range retiring {
+			control.cancel()
+		}
 	}
 	a.turnMu.Unlock()
 	a.disconnectRemoteDesktopUser("")

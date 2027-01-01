@@ -1210,6 +1210,7 @@ export function RemoteTargetChip({
 type RemoteCallsProps = {
   remote: RemoteAgents;
   t: Translator;
+  readOnly?: boolean;
   onError: (error: unknown) => void;
   onContext: (value: string) => void;
   onOpenChat: (chat: Chat) => void;
@@ -1281,11 +1282,13 @@ function RemoteAttentionCard({
   t,
   busy,
   onAction,
+  readOnly = false,
 }: {
   call: RemoteCall;
   attention: RemoteAttention;
   t: Translator;
   busy: boolean;
+  readOnly?: boolean;
   onAction: (response: AttentionResponse) => Promise<boolean>;
 }) {
   const [text, setText] = useState("");
@@ -1304,14 +1307,15 @@ function RemoteAttentionCard({
     attention.task_id === call.task.task_id &&
     attention.turn_id === call.task.turn_id;
   const canAnswer =
-    !call.history_only && identityMatches && attention.state === "awaiting_answer";
+    !readOnly && !call.history_only && identityMatches && attention.state === "awaiting_answer";
   const canReturn =
-    !call.history_only &&
+    !readOnly && !call.history_only &&
     identityMatches &&
     (attention.state === "awaiting_answer" ||
       (attention.state === "awaiting_worker" &&
         Number.isSafeInteger(attention.answer?.revision)));
   const submit = async (response: AttentionResponse) => {
+    if (readOnly) return;
     if (await onAction(response)) {
       setText("");
       setOption(undefined);
@@ -1370,7 +1374,7 @@ function RemoteAttentionCard({
           </label>
         </>
       )}
-      {!identityMatches && <p>{t("Attention is read-only")}</p>}
+      {(readOnly || !identityMatches) && <p>{t("Attention is read-only")}</p>}
       {(canAnswer || canReturn) && (
         <div className="remote-agent-actions">
           {canAnswer && (
@@ -1495,6 +1499,7 @@ export function RemoteCallsDialog({
   remote,
   groups,
   initialCall,
+  readOnly = false,
   t,
   onError,
   onContext,
@@ -1503,6 +1508,7 @@ export function RemoteCallsDialog({
 }: RemoteCallsProps & {
   groups: RemoteCallGroup[];
   initialCall?: RemoteCall;
+  readOnly?: boolean;
   onClose: (composer?: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -1604,7 +1610,8 @@ export function RemoteCallsDialog({
     setLoading(false);
     setError("");
   };
-  const action = async (run: () => Promise<unknown>) => {
+  const action = async (run: () => Promise<unknown>, write = true) => {
+    if (write && readOnly) return undefined;
     setBusy(true);
     setError("");
     try {
@@ -1816,6 +1823,7 @@ export function RemoteCallsDialog({
                   attention={attention}
                   t={t}
                   busy={busy}
+                  readOnly={readOnly}
                   onAction={(response) =>
                     action(() => remote.answerAttention(call, attention, response)).then(
                       (result) => result === true,
@@ -1824,7 +1832,7 @@ export function RemoteCallsDialog({
                 />
               ))}
               <RemoteWorkReport call={call} t={t} />
-              {!call.history_only && !call.execution_issue && call.task.pending_approval && (
+              {!readOnly && !call.history_only && !call.execution_issue && call.task.pending_approval && (
                 <RemoteCallApproval
                   key={
                     callKey(call) +
@@ -1840,12 +1848,12 @@ export function RemoteCallsDialog({
                 />
               )}
               <div className="remote-agent-actions">
-                {!call.history_only && call.execution_issue && (
+                {!readOnly && !call.history_only && call.execution_issue && (
                   <button type="button" disabled={busy} onClick={() => void action(() => remote.checkTask(call))}>
                     {t("Check execution status")}
                   </button>
                 )}
-                {!call.history_only &&
+                {!readOnly && !call.history_only &&
                   (running(call.task) ? (
                     <button
                       type="button"
@@ -1884,7 +1892,7 @@ export function RemoteCallsDialog({
                           return;
                         onClose();
                         onOpenChat(chat);
-                      })
+                      }, false)
                     }
                   >
                     {t("Open child chat")}
@@ -1896,10 +1904,11 @@ export function RemoteCallsDialog({
                     {historyLabel}
                   </button>
                 )}
-                {call.task.status === "completed" && call.task.text && (
+                {!readOnly && call.task.status === "completed" && call.task.text && (
                   <button
                     type="button"
                     onClick={() => {
+                      if (readOnly) return;
                       const text = call.task.text!.slice(0, 16000);
                       onContext(
                         JSON.stringify({

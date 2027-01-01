@@ -34,6 +34,8 @@ type AgentRequest struct {
 	WritableDirectories            []string
 	NativeSessionID                string
 	NativeSessionPath              string
+	// FreshSession 仅由合法恢复桥设置，不回落宿主缓存的旧原生会话。
+	FreshSession bool `json:"-"`
 	// ForkThroughTurn is an inclusive native turn identity (agy: a verified AIR
 	// message ID). Empty forks all history.
 	ForkThroughTurn string

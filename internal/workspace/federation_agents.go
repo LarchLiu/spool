@@ -117,6 +117,8 @@ type remoteAgentTask struct {
 	AttentionActive   bool                       `json:"attention_active,omitempty"`
 	// 只读宿主事实：原生响应已经退出，正在等待精确问题/条件；旧客户端可忽略。
 	ExecutionWaiting bool `json:"execution_waiting,omitempty"`
+	// 正事实才可供人工恢复准入使用；旧端缺失不能据终态猜测进程已退出。
+	ExecutionQuiescent bool `json:"execution_quiescent,omitempty"`
 }
 
 type remoteAgentCall struct {
@@ -1070,8 +1072,42 @@ func (a *App) remoteConversationAllowed(peer, subject, user, origin, chat string
 	return err == nil && found && a.store.CanAccessChat(user, chat)
 }
 
-func (a *App) federationAgentTask(peer, subject, user string, request federationAgentPayload, authorizeWrite func() error) (remoteAgentTask, error) {
-	var task remoteAgentTask
+// 动态静止事实仅用于本次读取；终态及取消请求本身都不证明进程已退出。
+func (a *App) workExecutionQuiescent(task remoteAgentTask) bool {
+	if !delegationTaskTerminal(task.Status) || task.Status == "interrupted" {
+		return false
+	}
+	var project string
+	if err := a.store.db.QueryRow(`SELECT project_id FROM sessions WHERE id=?`, task.Conversation).Scan(&project); err != nil {
+		return false
+	}
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	controlledChats := map[string]bool{}
+	for chat := range a.activeTurns {
+		controlledChats[chat] = true
+	}
+	for chat, retiring := range a.retiringTurns {
+		if len(retiring) > 0 {
+			controlledChats[chat] = true
+		}
+	}
+	for chat := range a.workRecoveryQueuedChats() {
+		controlledChats[chat] = true
+	}
+	for chat := range controlledChats {
+		if chat == task.Conversation {
+			return false
+		}
+		var activeProject string
+		if err := a.store.db.QueryRow(`SELECT project_id FROM sessions WHERE id=?`, chat).Scan(&activeProject); err != nil || activeProject == project {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) federationAgentTask(peer, subject, user string, request federationAgentPayload, authorizeWrite func() error) (task remoteAgentTask, resultErr error) {
 	var body, parentTurn string
 	err := a.store.db.QueryRow(`SELECT body,origin_turn FROM federation_agent_tasks WHERE id=? AND peer_id=? AND subject=? AND origin_chat=?`, request.TaskID, peer, subject, request.OriginChat).Scan(&body, &parentTurn)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1090,6 +1126,8 @@ func (a *App) federationAgentTask(peer, subject, user string, request federation
 	if !allowed {
 		return remoteAgentTask{}, errRemoteTaskAccess
 	}
+	// 所有成功返回（含已经持久化的终态）都重新核实实际退出，绝不复用旧正文中的运行时标志。
+	defer func() { task.ExecutionQuiescent = resultErr == nil && a.workExecutionQuiescent(task) }()
 	if task.Status != "running" {
 		return task, nil
 	}

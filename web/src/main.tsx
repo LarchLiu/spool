@@ -1930,7 +1930,13 @@ function App() {
     account: user?.id || "",
     originChat: chatID,
     scope: JSON.stringify([serverSelection, desktopSelection, project, draftVersion]),
-    enabled: composerWritable && !!user && !user.source_server_id,
+    enabled:
+      (composerWritable ||
+        (!!chatID &&
+          selectedChat?.id === chatID &&
+          selectedChat.can_control === true)) &&
+      !!user &&
+      !user.source_server_id,
     draft,
     focused: commandFocused,
     disabled: !composerWritable || posting,
@@ -4617,8 +4623,8 @@ function App() {
             )}
             {chatLibrary.error && <div className="error" role="alert">{chatLibrary.error}</div>}
             <RemoteTargetChip remote={remote} t={t} />
-            <RemoteCalls remote={remote} t={t} onError={fail} onContext={useRemoteContext} onOpenChat={openChat} />
-            {chatID && composerWritable && !user?.source_server_id && <WorkAcceptanceControl key={remote.contextKey} remote={remote} t={t} onError={fail} onContext={useRemoteContext} onOpenChat={openChat} />}
+            <RemoteCalls remote={remote} t={t} readOnly={!composerWritable || chat?.can_control !== true} onError={fail} onContext={useRemoteContext} onOpenChat={openChat} />
+            {chatID && chat?.id === chatID && user && !user.source_server_id && <WorkAcceptanceControl key={remote.contextKey} remote={remote} t={t} readOnly={!composerWritable || chat.can_control !== true} onError={fail} onContext={useRemoteContext} onOpenChat={openChat} />}
             {!!files.length && (
               <div className="composer-attachments">
                 <AttachmentCards

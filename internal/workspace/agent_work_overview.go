@@ -46,6 +46,7 @@ type agentWorkOverview struct {
 	PrimaryStage    string                    `json:"primary_stage"`
 	FactsVersion    string                    `json:"facts_version"`
 	Complete        bool                      `json:"complete"`
+	Lifecycle       *agentWorkLifecycle       `json:"lifecycle,omitempty"`
 	Counters        map[string]int            `json:"counters"`
 	RequiredActions []agentWorkRequiredAction `json:"required_actions"`
 	Items           []agentWorkOverviewItem   `json:"items"`
@@ -441,6 +442,14 @@ func (a *App) projectWorkOverview(ctx context.Context, tx *sql.Tx, scope agentMC
 	if err := writeWorkReviewFact(h, "spec", spec); err != nil {
 		return o, err
 	}
+	life, err := readWorkLifecycle(ctx, tx, scope, spec.WorkID)
+	if err != nil {
+		return o, err
+	}
+	o.Lifecycle = &life
+	if err := writeWorkReviewFact(h, "lifecycle", life); err != nil {
+		return o, err
+	}
 	accepted, noWork := 0, 0
 	for _, item := range items {
 		if err := writeWorkReviewFact(h, "item", item); err != nil {
@@ -761,7 +770,8 @@ func (a *App) projectWorkOverviewExecutions(ctx context.Context, tx *sql.Tx, sco
 		if ref.Server == localAgentServer {
 			o.runtimeChats[ref.Conversation] = true
 		}
-		fact := []any{ref, item, revision, status, queryIssue, stopState, taskState, approval, parentTurn, orphanVerifiedAt}
+		// 核查时间用于审计；相同执行的再次读取不改变资格事实或事实版本。
+		fact := []any{ref, item, revision, status, queryIssue, stopState, taskState, approval, parentTurn, orphanVerifiedAt > 0}
 		if err := writeWorkReviewFact(h, "execution", fact); err != nil {
 			return err
 		}

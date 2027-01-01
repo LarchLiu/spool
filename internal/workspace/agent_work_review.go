@@ -284,6 +284,14 @@ func (a *App) reviewWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 	if err := reviewWorkRequiredChecks(ctx, tx, grant, candidate, spec, h, &r); err != nil {
 		return r, err
 	}
+	var inputIssue string
+	inputErr := tx.QueryRowContext(ctx, `SELECT reason FROM agent_work_recovery_inputs WHERE user_id=? AND origin_chat=? AND candidate_id=?`,grant.identity.User.ID,grant.chat,candidate.ID).Scan(&inputIssue)
+	if inputErr != nil && !errors.Is(inputErr,sql.ErrNoRows) { return r,inputErr }
+	if inputIssue != "" {
+		r.Current = false
+		r.reason(inputIssue)
+		if err := writeWorkReviewFact(h,"current_candidate_inputs",inputIssue); err != nil { return r,err }
+	}
 	identityVerified := candidate.IdentityVerified || candidate.Remote != nil && r.remoteIdentityVerified
 	if !candidate.Immutable || !identityVerified {
 		r.reason("candidate_write_coordination_unverified")

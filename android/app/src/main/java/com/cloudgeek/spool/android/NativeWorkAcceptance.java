@@ -20,7 +20,7 @@ import java.util.function.Function;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** 仅供真实人工确认候选；不启动 Agent，也不调用原生工具。 */
+/** 工作事实和人工验收入口；只有明确确认继续才请求新的合法用户回合。 */
 final class NativeWorkAcceptance {
     private final NativeUi ui;
     private final NativeRemoteAgents.Host host;
@@ -31,17 +31,23 @@ final class NativeWorkAcceptance {
     private TextView error;
     private Button more;
     private final List<Button> buttons = new ArrayList<>();
+    private final List<Button> writeButtons = new ArrayList<>();
     private Runnable eligibility = () -> {};
     private final Function<JSONObject, Runnable> callAction;
     private final Map<String, JSONObject> submissions = new LinkedHashMap<>();
     private Map<String, JSONObject> works;
-    private boolean canViewOverview, canViewGrants, loadingOverview;
+    private boolean canViewOverview, canViewGrants, canRecover, loadingOverview;
     private long listNext, overviewNext;
     private TextView overviewStatus;
+    private final java.util.function.BooleanSupplier writable;
+    private JSONObject detailsValue, mutationResult;
+    private String pendingOperation = "", reasonDraft = "";
+    private final Map<String, JSONObject> answerDrafts = new LinkedHashMap<>();
 
-    NativeWorkAcceptance(NativeUi ui, NativeRemoteAgents.Host host, String origin, Function<JSONObject, Runnable> callAction) {
-        this.ui = ui; this.host = host; this.origin = origin; this.callAction = callAction;
+    NativeWorkAcceptance(NativeUi ui, NativeRemoteAgents.Host host, String origin, Function<JSONObject, Runnable> callAction, java.util.function.BooleanSupplier writable) {
+        this.ui = ui; this.host = host; this.origin = origin; this.callAction = callAction; this.writable = writable;
     }
+    void permissionsChanged() { if (active) { eligibility.run(); for (Button view : writeButtons) view.setEnabled(!busy && writable.getAsBoolean()); } }
     void show() {
         dialog = new NativeDialog(ui, ui.t("Work acceptance"), ui.t("Close"));
         dialog.setOnDismissListener(ignored -> active = false);
@@ -57,8 +63,12 @@ final class NativeWorkAcceptance {
         Button view = NativeDomainPresentation.find(ui).button(ui.t(title), false, () -> { if (active && !busy) action.run(); });
         buttons.add(view); dialog.body.addView(view); return view;
     }
+    private Button writeButton(String title, Runnable action) {
+        Button view = button(title, () -> { if (writable.getAsBoolean()) action.run(); });
+        writeButtons.add(view); view.setEnabled(!busy && writable.getAsBoolean()); return view;
+    }
     private void reset() {
-        eligibility = () -> {}; more = null; overviewStatus = null; buttons.clear(); dialog.body.removeAllViews();
+        eligibility = () -> {}; more = null; overviewStatus = null; buttons.clear(); writeButtons.clear(); dialog.body.removeAllViews();
         error = NativeDomainPresentation.find(ui).error("");
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         error.setVisibility(View.GONE); dialog.body.addView(error);
@@ -67,15 +77,15 @@ final class NativeWorkAcceptance {
         if (!active || busy) return;
         NativeRemoteAgents.put(input, "origin_chat", origin); busy = true;
         if (error != null) error.setVisibility(View.GONE);
-        for (Button view : buttons) view.setEnabled(false);
+        for (Button view : buttons) view.setEnabled(false); permissionsChanged();
         host.work(input, value -> {
             if (!active) return;
             busy = false;
-            for (Button view : buttons) view.setEnabled(true); eligibility.run();
+            for (Button view : buttons) view.setEnabled(true); permissionsChanged();
             done.accept(value instanceof JSONObject ? (JSONObject) value : new JSONObject());
         }, failure -> {
             if (!active) return;
-            busy = false; for (Button view : buttons) view.setEnabled(true); eligibility.run();
+            busy = false; for (Button view : buttons) view.setEnabled(true); permissionsChanged();
             loadingOverview = false;
             if (overviewStatus != null) overviewStatus.setText(ui.t("work.unavailable"));
             // 首次加载失败时，对话框中还只有加载提示。
@@ -95,6 +105,7 @@ final class NativeWorkAcceptance {
                 submissions.clear(); works = null; overviewNext = 0;
                 canViewGrants = Boolean.TRUE.equals(page.opt("work_delegations"));
                 canViewOverview = Boolean.TRUE.equals(page.opt("work_overview"));
+                canRecover = Boolean.TRUE.equals(page.opt("work_recovery"));
                 loadingOverview = canViewOverview;
             }
             merge(submissions, page.optJSONArray("items"), "submission_id"); listNext = page.optLong("next");
@@ -180,6 +191,9 @@ final class NativeWorkAcceptance {
         text(dialog.body, ui.t("work.reference") + ": " + work.optString("work_id") + " · " + work.optInt("spec_revision"));
         text(dialog.body, ui.t("work.factsVersion") + ": " + work.optString("facts_version"));
         text(dialog.body, ui.t("work.primaryStage") + ": " + stageLabel(work.optString("primary_stage")));
+        JSONObject lifecycle = work.optJSONObject("lifecycle");
+        if (lifecycle != null) text(dialog.body, ui.t("work.lifecycle") + ": " + lifecycleLabel(lifecycle) + " · " + lifecycle.optLong("version") + (lifecycle.optString("turn_id").isEmpty() ? "" : " · " + lifecycle.optString("turn_id")));
+        if (canRecover && detailsValue == null) button("work.details", () -> details(work));
         if (!Boolean.TRUE.equals(work.opt("complete"))) text(dialog.body, ui.t("work.incomplete"));
         text(dialog.body, ui.t("work.counters")); text(dialog.body, ui.t("work.overlappingCounters"));
         JSONObject counters = work.optJSONObject("counters");
@@ -219,7 +233,163 @@ final class NativeWorkAcceptance {
             if (!item.optString("submission_id").isEmpty()) button("work.reviewAction", () -> review(item.optString("submission_id")));
         }
     }
+    private String lifecycleLabel(JSONObject lifecycle) {
+        if (lifecycle == null) return ui.t("work.stage.unknown");
+        return switch (lifecycle.optString("state")) {
+            case "active" -> ui.t("work.lifecycle.active");
+            case "paused" -> ui.t("work.lifecycle.paused");
+            case "ended" -> ui.t("work.lifecycle.ended");
+            default -> ui.t("work.stage.unknown") + " · " + lifecycle.optString("state");
+        };
+    }
+    private boolean recoveryEligible() {
+        if (!canRecover || !writable.getAsBoolean() || detailsValue == null || !Boolean.TRUE.equals(detailsValue.opt("complete")) || detailsValue.optString("recovery_version").isEmpty()) return false;
+        JSONObject lifecycle = detailsValue.optJSONObject("lifecycle");
+        if (lifecycle == null || !List.of("active", "paused", "ended").contains(lifecycle.optString("state")) || !(lifecycle.opt("version") instanceof Number)) return false;
+        double version = ((Number) lifecycle.opt("version")).doubleValue();
+        return Double.isFinite(version) && version >= 0 && version <= 9007199254740991d && Math.floor(version) == version;
+    }
+    private boolean recoveryAllowed(String operation) { return recoveryEligible() && Boolean.TRUE.equals(detailsValue.opt("can_" + operation)); }
+    private String recoveryReason() {
+        if (!writable.getAsBoolean()) return ui.t("work.reason.read_only");
+        if (detailsValue == null || !Boolean.TRUE.equals(detailsValue.opt("complete"))) return ui.t("work.reason.facts_incomplete");
+        String reason = detailsValue.optString("read_only_reason");
+        return switch (reason) {
+            case "permission_denied" -> ui.t("work.reason.permission_denied");
+            case "read_only" -> ui.t("work.reason.read_only");
+            case "work_ended" -> ui.t("work.reason.work_ended");
+            case "facts_incomplete" -> ui.t("work.reason.facts_incomplete");
+            case "execution_unverified" -> ui.t("work.reason.execution_unverified");
+            case "admission_pending" -> ui.t("work.reason.admission_pending");
+            case "nothing_remaining" -> ui.t("work.reason.nothing_remaining");
+            default -> ui.t("work.notEligible") + (reason.isEmpty() ? "" : " · " + reason);
+        };
+    }
+    private void details(JSONObject work) {
+        if (!canRecover) return;
+        request(json("operation", "details", "work_id", work.optString("work_id"), "spec_revision", work.optInt("spec_revision")), value -> {
+            detailsValue = value; mutationResult = null; pendingOperation = reasonDraft = ""; answerDrafts.clear(); renderDetails();
+        });
+    }
+    private void refreshDetails(String workID, long after) {
+        if (!canRecover) return;
+        JSONObject input = json("operation", "overview"); if (after > 0) NativeRemoteAgents.put(input, "after", after);
+        request(input, page -> {
+            JSONArray items = page.optJSONArray("items");
+            for (int i = 0; items != null && i < items.length(); i++) {
+                JSONObject work = items.optJSONObject(i);
+                if (work != null && workID.equals(work.optString("work_id"))) { details(work); return; }
+            }
+            long next = page.optLong("next");
+            if (next > after) refreshDetails(workID, next);
+            else { error.setText(ui.t("work.unavailable")); error.setVisibility(View.VISIBLE); }
+        });
+    }
+    // 核查和补答只保存/读取事实；只有用户明确确认 continue 才请求新回合。
+    private void recover(String operation, JSONObject fields) {
+        if (!recoveryAllowed(operation)) return;
+        if (List.of("pause", "end").contains(operation) && (fields.optString("reason").trim().isEmpty() || bytes(fields.optString("reason")) > 512)) return;
+        JSONObject overview = detailsValue.optJSONObject("overview"); if (overview == null) return;
+        JSONObject input = json("operation", operation, "work_id", overview.optString("work_id"), "spec_revision", overview.optInt("spec_revision"), "recovery_version", detailsValue.optString("recovery_version"));
+        fields.keys().forEachRemaining(key -> NativeRemoteAgents.put(input, key, fields.opt(key)));
+        String key = input.toString(); if (!key.equals(retryKey)) { retryKey = key; requestID = UUID.randomUUID().toString(); }
+        NativeRemoteAgents.put(input, "request_id", requestID);
+        request(input, value -> {
+            retryKey = requestID = ""; pendingOperation = reasonDraft = ""; answerDrafts.clear(); mutationResult = value;
+            JSONObject updated = value.optJSONObject("details"); if (updated != null) detailsValue = updated;
+            renderDetails();
+        });
+    }
+    private void executionReference(JSONObject reference) {
+        text(dialog.body, ui.t("work.reference") + ": " + references(reference, "item_id", "item_revision", "submission_id", "candidate_id", "server", "project_id", "agent", "workspace_id", "task_id", "turn_id", "attention_id"));
+        Runnable open = callAction.apply(reference); if (open != null) button("work.openCall", open);
+    }
+    private String operationState(String state) {
+        return switch (state) {
+            case "active" -> ui.t("work.response.active");
+            case "saved" -> ui.t("work.response.saved");
+            case "checked" -> ui.t("work.response.checked");
+            case "admitted" -> ui.t("work.response.admitted");
+            case "running" -> ui.t("work.response.running");
+            case "interrupted" -> ui.t("work.response.interrupted");
+            case "paused" -> ui.t("work.response.paused");
+            case "ended" -> ui.t("work.response.ended");
+            default -> ui.t("work.stage.unknown") + " · " + state;
+        };
+    }
+    private void renderDetails() {
+        reset();
+        button("Back", () -> { detailsValue = mutationResult = null; pendingOperation = reasonDraft = ""; answerDrafts.clear(); list(0); });
+        text(dialog.body, ui.t("work.details")); text(dialog.body, ui.t("work.detailsReadOnly"));
+        JSONObject overview = detailsValue.optJSONObject("overview"), lifecycle = detailsValue.optJSONObject("lifecycle"), spec = detailsValue.optJSONObject("spec");
+        if (overview == null || spec == null) { text(dialog.body, ui.t("work.reason.facts_incomplete")); return; }
+        button("Refresh", () -> refreshDetails(overview.optString("work_id"), 0)); workSummary(overview);
+        text(dialog.body, ui.t("work.lifecycle") + ": " + lifecycleLabel(lifecycle) + " · " + (lifecycle == null ? "" : lifecycle.optLong("version")) + (lifecycle == null || lifecycle.optString("turn_id").isEmpty() ? "" : " · " + lifecycle.optString("turn_id")));
+        text(dialog.body, ui.t("work.recoveryVersion") + ": " + detailsValue.optString("recovery_version")); text(dialog.body, ui.t("work.lifecycleHint"));
+        TextView restriction = text(dialog.body, recoveryReason());
+        if (mutationResult != null) text(dialog.body, ui.t("work.response") + ": " + operationState(mutationResult.optString("state")) + (mutationResult.optString("recovery_id").isEmpty() ? "" : " · " + mutationResult.optString("recovery_id")) + (mutationResult.optString("turn_id").isEmpty() ? "" : " · " + mutationResult.optString("turn_id")));
+        text(dialog.body, ui.t("work.contract")); text(dialog.body, ui.t("Goal") + ": " + spec.optString("goal")); text(dialog.body, ui.t("work.scope") + ": " + spec.optString("scope")); text(dialog.body, ui.t("Acceptance criteria") + ": " + spec.optString("acceptance"));
+        if (!spec.optString("constraints").isEmpty()) text(dialog.body, ui.t("work.constraints") + ": " + spec.optString("constraints"));
+        text(dialog.body, ui.t("work.requiredChecks"));
+        JSONArray checks = spec.optJSONArray("required_checks");
+        for (int i = 0; checks != null && i < checks.length(); i++) {
+            JSONObject check = checks.optJSONObject(i); if (check == null) continue;
+            text(dialog.body, check.optString("description") + " · " + check.optString("check_id"));
+            JSONArray sources = check.optJSONArray("sources"); for (int j = 0; sources != null && j < sources.length(); j++) text(dialog.body, ui.t(evidenceLabel(sources.optString(j))));
+            if (check.optJSONObject("test") != null) testContract(check.optJSONObject("test"));
+            if (check.optJSONObject("command") != null) text(dialog.body, ui.t("Isolated project command") + " · " + check.optJSONObject("command"));
+            JSONArray paths = check.optJSONArray("review_paths"); for (int j = 0; paths != null && j < paths.length(); j++) text(dialog.body, paths.optString(j));
+        }
+        text(dialog.body, ui.t("work.remaining")); JSONArray remaining = detailsValue.optJSONArray("remaining");
+        for (int i = 0; remaining != null && i < remaining.length(); i++) { JSONObject item = remaining.optJSONObject(i); if (item == null) continue; text(dialog.body, item.optString("deliverable")); executionReference(item); }
+        text(dialog.body, ui.t("work.retained")); text(dialog.body, ui.t("work.retainedHint")); JSONArray retained = detailsValue.optJSONArray("retained");
+        for (int i = 0; retained != null && i < retained.length(); i++) {
+            JSONObject item = retained.optJSONObject(i); if (item == null) continue;
+            String state = item.optString("state");
+            text(dialog.body, (state.equals("accepted") ? ui.t("Candidate accepted") : state.equals("accepted_unverified") ? ui.t("Candidate accepted with unverified risk") : state.equals("pending_acceptance") ? ui.t("Pending acceptance") : stageLabel(state)) + " · " + ui.t(evidenceLabel(item.optString("verification")))); executionReference(item);
+            if (!item.optString("submission_id").isEmpty()) button("work.reviewAction", () -> review(item.optString("submission_id")));
+        }
+        text(dialog.body, ui.t("work.blockers")); text(dialog.body, ui.t("work.checkHint")); JSONArray blockers = detailsValue.optJSONArray("blockers");
+        for (int i = 0; blockers != null && i < blockers.length(); i++) {
+            JSONObject blocker = blockers.optJSONObject(i); if (blocker == null) continue;
+            text(dialog.body, stageLabel(blocker.optString("kind")) + (blocker.optString("owner").isEmpty() ? "" : " · " + ui.t("work.owner") + ": " + ownerLabel(blocker.optString("owner")))); executionReference(blocker);
+        }
+        List<Runnable> gates = new ArrayList<>();
+        Button check = button("work.check", () -> recover("check", new JSONObject())); gates.add(() -> check.setEnabled(!busy && recoveryAllowed("check")));
+        text(dialog.body, ui.t("work.questions")); text(dialog.body, ui.t("work.saveAnswerHint")); JSONArray questions = detailsValue.optJSONArray("questions");
+        for (int i = 0; questions != null && i < questions.length(); i++) {
+            JSONObject question = questions.optJSONObject(i); if (question == null) continue;
+            text(dialog.body, question.optString("question")); text(dialog.body, ui.t("work.questionState") + ": " + question.optString("state")); executionReference(question);
+            JSONObject saved = question.optJSONObject("saved_answer"); if (saved != null) text(dialog.body, ui.t("work.savedAnswer", "revision", saved.optInt("revision")) + ": " + saved.optString("text") + (saved.has("option") ? " · " + saved.optInt("option") : ""));
+            String attention = question.optString("attention_id"); JSONObject draft = answerDrafts.computeIfAbsent(attention, ignored -> new JSONObject()); JSONArray options = question.optJSONArray("options");
+            boolean choice = options != null && options.length() > 0; final Spinner select; final EditText answer;
+            if (choice) {
+                answer = null; select = new Spinner(ui.context); select.setContentDescription(ui.t("Your answer")); List<String> labels = new ArrayList<>(); labels.add("—"); for (int j = 0; j < options.length(); j++) labels.add(options.optString(j));
+                select.setAdapter(new ArrayAdapter<>(ui.context, android.R.layout.simple_spinner_dropdown_item, labels)); select.setSelection(draft.optInt("answer_option")); dialog.body.addView(select);
+                select.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() { public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) { draft.remove("answer_text"); if (position > 0) NativeRemoteAgents.put(draft, "answer_option", position); else draft.remove("answer_option"); eligibility.run(); } public void onNothingSelected(android.widget.AdapterView<?> parent) {} });
+            } else {
+                select = null; answer = input("Your answer", 1024); answer.setText(draft.optString("answer_text")); watch(answer, () -> { draft.remove("answer_option"); if (answer.getText().length() > 0) NativeRemoteAgents.put(draft, "answer_text", answer.getText().toString()); else draft.remove("answer_text"); eligibility.run(); });
+            }
+            Button save = button("work.saveAnswer", () -> { JSONObject fields = json("attention_id", attention); if (choice) NativeRemoteAgents.put(fields, "answer_option", select.getSelectedItemPosition()); else NativeRemoteAgents.put(fields, "answer_text", answer.getText().toString()); recover("save_answer", fields); });
+            gates.add(() -> { boolean allowed = !busy && recoveryAllowed("save_answer"); if (select != null) select.setEnabled(allowed); if (answer != null) answer.setEnabled(allowed); save.setEnabled(allowed && (choice ? select.getSelectedItemPosition() > 0 : validBasis(answer, 1024))); });
+        }
+        text(dialog.body, ui.t("work.continueWarning")); text(dialog.body, ui.t("work.manualStateHint")); EditText reason = input("work.reason", 512); reason.setText(reasonDraft); watch(reason, () -> { reasonDraft = reason.getText().toString(); eligibility.run(); });
+        for (String operation : List.of("continue", "pause", "end")) {
+            String label = operation.equals("continue") ? "work.continue" : operation.equals("pause") ? "work.pause" : "work.end";
+            Button action = button(label, () -> { pendingOperation = operation; renderDetails(); });
+            gates.add(() -> action.setEnabled(!busy && recoveryAllowed(operation) && (operation.equals("continue") || validBasis(reason, 512))));
+        }
+        if (!pendingOperation.isEmpty()) {
+            String operation = pendingOperation; text(dialog.body, ui.t(operation.equals("continue") ? "work.continueWarning" : "work.manualStateHint"));
+            if (!operation.equals("continue")) text(dialog.body, reasonDraft);
+            Button confirm = button("Confirm", () -> recover(operation, operation.equals("continue") ? new JSONObject() : json("reason", reason.getText().toString())));
+            gates.add(() -> confirm.setEnabled(!busy && recoveryAllowed(operation) && (operation.equals("continue") || validBasis(reason, 512))));
+            button("Cancel", () -> { pendingOperation = ""; renderDetails(); });
+        }
+        eligibility = () -> { restriction.setText(recoveryReason()); restriction.setVisibility(!recoveryEligible() || !detailsValue.optString("read_only_reason").isEmpty() || !recoveryAllowed("continue") || !recoveryAllowed("pause") || !recoveryAllowed("end") || !recoveryAllowed("check") || !recoveryAllowed("save_answer") ? View.VISIBLE : View.GONE); reason.setEnabled(!busy && recoveryEligible()); for (Runnable gate : gates) gate.run(); }; eligibility.run();
+    }
     private void authorizations(JSONObject input) {
+        if (!writable.getAsBoolean() && !input.optString("operation").equals("delegations")) return;
         request(input, page -> {
             reset();
             button("Back", () -> list(0));
@@ -231,8 +401,8 @@ final class NativeWorkAcceptance {
                 text(dialog.body, ui.t("Parent turn") + ": " + turn);
                 text(dialog.body, ui.t("These limits apply to all new local and remote delegations until the turn ends. They cannot be relaxed during this turn. Running tasks are not stopped."));
                 if (!mode.isEmpty()) text(dialog.body, ui.t(mode.equals("paused") ? "New delegations paused" : "Each delegation requires confirmation"));
-                if (mode.isEmpty()) button("Confirm each delegation", () -> authorizations(json("operation", "limit_delegation", "origin_turn", turn, "decision", "confirm_each")));
-                if (!mode.equals("paused")) button("Pause new delegations", () -> authorizations(json("operation", "limit_delegation", "origin_turn", turn, "decision", "paused")));
+                if (mode.isEmpty()) writeButton("Confirm each delegation", () -> authorizations(json("operation", "limit_delegation", "origin_turn", turn, "decision", "confirm_each")));
+                if (!mode.equals("paused")) writeButton("Pause new delegations", () -> authorizations(json("operation", "limit_delegation", "origin_turn", turn, "decision", "paused")));
             }
             JSONArray entries = page.optJSONArray("items");
             if (entries == null || entries.length() == 0) text(dialog.body, ui.t("No temporary work authorizations"));
@@ -254,7 +424,7 @@ final class NativeWorkAcceptance {
                 text(dialog.body, ui.t("Approved inputs") + ": " + refs);
                 if (!entry.optString("configuration_digest").isEmpty()) text(dialog.body, ui.t("Configuration digest") + ": " + entry.optString("configuration_digest"));
                 if (!server.isEmpty() && !server.equals("local")) text(dialog.body, ui.t("Remote authorization applies only on the source host. Target permissions and configuration are rechecked before each delegation."));
-                if (!revoked && !turn.isEmpty() && turn.equals(entry.optString("origin_turn"))) button("Revoke work authorization", () -> authorizations(json("operation", "revoke_delegation", "approval_id", entry.optString("approval_id"))));
+                if (!revoked && !turn.isEmpty() && turn.equals(entry.optString("origin_turn"))) writeButton("Revoke work authorization", () -> authorizations(json("operation", "revoke_delegation", "approval_id", entry.optString("approval_id"))));
             }
             long next = page.optLong("next");
             if (next > 0) button("Load more", () -> authorizations(json("operation", "delegations", "after", next)));
@@ -299,6 +469,7 @@ final class NativeWorkAcceptance {
         });
     }
     private void mutate(JSONObject input, String id) {
+        if (!writable.getAsBoolean()) return;
         String key = input.toString(); if (!key.equals(retryKey)) { retryKey=key; requestID=UUID.randomUUID().toString(); }
         NativeRemoteAgents.put(input,"request_id",requestID);
         request(input, result -> { retryKey=requestID=""; review(id); });
@@ -468,7 +639,7 @@ final class NativeWorkAcceptance {
     }
     private void review(String id) {
         request(json("operation","review","submission_id",id), value -> {
-            reset(); button("Back", () -> list(0));
+            reset(); button("Back", () -> { if (detailsValue != null) renderDetails(); else list(0); });
             JSONObject spec=value.optJSONObject("spec"), candidate=value.optJSONObject("candidate"), review=value.optJSONObject("review");
             if(spec==null || candidate==null || review==null) return;
             text(dialog.body,spec.optString("goal")); text(dialog.body,spec.optString("acceptance"));
@@ -520,9 +691,9 @@ final class NativeWorkAcceptance {
                 if(!ordinary)NativeRemoteAgents.put(decision,"accept_unverified_risk",true);mutate(decision,id);
             });
             Runnable enable=()->{
-                record.setEnabled(!busy && review.optBoolean("current") && validChecks(statuses,bases));
-                reject.setEnabled(!busy && review.optBoolean("current") && validBasis(basis,512));
-                accept.setEnabled(!busy && review.optBoolean("human_eligible") && validBasis(basis,512) && (review.optBoolean("ordinary_eligible") || risk.isChecked()));
+                record.setEnabled(!busy && writable.getAsBoolean() && review.optBoolean("current") && validChecks(statuses,bases));
+                reject.setEnabled(!busy && writable.getAsBoolean() && review.optBoolean("current") && validBasis(basis,512));
+                accept.setEnabled(!busy && writable.getAsBoolean() && review.optBoolean("human_eligible") && validBasis(basis,512) && (review.optBoolean("ordinary_eligible") || risk.isChecked()));
             };
             watch(basis,enable);for(EditText view:bases)watch(view,enable);risk.setOnCheckedChangeListener((view,checked)->enable.run());
             for(Spinner status:statuses)status.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long item){enable.run();}public void onNothingSelected(android.widget.AdapterView<?> parent){enable.run();}});

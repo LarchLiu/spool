@@ -561,7 +561,7 @@ func (r *DSHRunner) activateSession(ctx context.Context, q AgentRequest, chat *d
 		return nil, empty, err
 	}
 	id := q.NativeSessionID
-	if id == "" {
+	if id == "" && !q.FreshSession {
 		r.mu.Lock()
 		id = chat.session
 		r.mu.Unlock()
