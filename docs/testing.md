@@ -36,8 +36,11 @@ CI runs `web-test`, `browser-test`, `go-check` (split into `workspace` and
 `remaining` race groups), `go-vet`, and platform builds concurrently after
 lightweight `prepare`, including the separate ACP SDK module. Browser integration uses the
 fresh `frontend/` output from `make web`. Platform packaging and native smoke
-checks still require the corresponding platform environment. Browser and font
-versions can differ across machines; keep the browser locale explicit in tests.
+checks still require the corresponding platform environment. See the
+[Superagent environment smoke guide (Chinese)](superagent-smoke.zh-CN.md) for
+Desktop archive, installed PWA, physical Android, and real-agent trial boundaries.
+Browser and font versions can differ across machines; keep the browser locale
+explicit in tests.
 
 `make test` runs tooling, Web tests, ordinary Go tests and vet. With `CHROME_BIN`
 set it also runs browser integration. Race detection requires `make test-race`.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -30,8 +30,14 @@ const origin = new URL(input.origin).origin;
 assert.equal(new URL(origin).hostname, "127.0.0.1");
 assert.equal(new URL(origin).protocol, "http:");
 assert.equal(chatIDs.length, 2);
+const artifactTask = process.env.SPOOL_PWA_ARTIFACT_TASK || "p5-business-pwa";
+assert.match(
+  artifactTask,
+  /^[a-z0-9][a-z0-9-]{0,63}$/,
+  "artifact task must be a bounded directory name, not a path",
+);
 const artifacts = fileURLToPath(
-  new URL("../../build/artifacts/p5-business-pwa/", import.meta.url),
+  new URL(`../../build/artifacts/${artifactTask}/`, import.meta.url),
 );
 assert.equal(
   relative(artifacts, input.artifacts),
@@ -48,12 +54,26 @@ const artifactPath = (name) =>
         ? "background-"
         : "") + name,
   );
-await mkdir(artifacts, { recursive: true });
+let artifactDirectory = fileURLToPath(new URL("../../", import.meta.url));
+for (const part of ["build", "artifacts", artifactTask]) {
+  artifactDirectory = join(artifactDirectory, part);
+  try {
+    await mkdir(artifactDirectory);
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+  const info = await lstat(artifactDirectory);
+  assert.ok(
+    info.isDirectory() && !info.isSymbolicLink(),
+    "artifact directory components must be real directories, not symlinks",
+  );
+}
 for (const name of [
   "installed.png",
   "cold-start.png",
   "offline.png",
   "restored.png",
+  "work-acceptance.png",
   "failure.png",
   "report.json",
 ]) {
@@ -918,6 +938,15 @@ const verifyPersonalization = async (phase) => {
   };
   await closeAppearance(dialog);
 };
+const verifyBusinessTraffic = () => {
+  assert.equal(report.loginSubmissions, 1, "business flow must retain its login");
+  assert.equal(report.modelRequests, 0);
+  assert.ok(
+    report.receivedWebSocketFrames > 0,
+    "observe real business WebSocket traffic without retaining frame contents",
+  );
+  assert.deepEqual(report.pageErrors, []);
+};
 const run = async () => {
   context = await launchChrome();
   cdp = await context.browser().newBrowserCDPSession();
@@ -984,12 +1013,54 @@ const run = async () => {
     await screenshot("installed.png");
   }
 
+  // 在安装态窗口中通过正式入口核查 B4/B5/C1 协商，不授予后台执行权。
+  const [acceptance] = await Promise.all([
+    app.waitForResponse(
+      (response) =>
+        new URL(response.url()).origin === origin &&
+        new URL(response.url()).pathname.endsWith("/work/acceptance") &&
+        response.request().method() === "POST" &&
+        response.request().postDataJSON()?.operation === "list",
+    ),
+    app.getByRole("button", { name: "Work acceptance", exact: true }).click(),
+  ]);
+  assert.equal(acceptance.ok(), true);
+  const capabilities = await acceptance.json();
+  for (const key of ["work_overview", "work_recovery", "work_auto_recovery"])
+    assert.equal(capabilities[key], true, `production work capability: ${key}`);
+  const workDialog = app.getByRole("dialog", {
+    name: "Work acceptance",
+    exact: true,
+  });
+  await workDialog
+    .getByText("No submitted candidates", { exact: true })
+    .waitFor();
+  const overview = workDialog.getByRole("region", {
+    name: "Work overview",
+    exact: true,
+  });
+  await overview
+    .getByText("No work overview available", { exact: true })
+    .waitFor();
+  assert.equal(await workDialog.getByRole("alert").count(), 0);
+  await screenshot("work-acceptance.png");
+  await workDialog.getByRole("button", { name: "Close", exact: true }).click();
+  await workDialog.waitFor({ state: "hidden" });
+  report.workAcceptance = {
+    overview: true,
+    recovery: true,
+    autoRecovery: true,
+    authorizationGranted: false,
+    screenshot: "work-acceptance.png",
+  };
+
   // 两条指定路由均经正式业务 App 解析，不使用预览路由。
   await app.goto(route(1));
   report.secondRoute = await ready(app, 1);
   if (backgroundMode) {
     await backgroundAndRename();
     assert.equal(report.background.verified, true, report.background.reason);
+    verifyBusinessTraffic();
     return;
   }
   // 普通业务生命周期和 P5 联合验收不隐式执行真实隐藏探测。
@@ -1056,12 +1127,7 @@ const run = async () => {
     1,
     "network recovery must not require signing in again",
   );
-  assert.equal(report.modelRequests, 0);
-  assert.ok(
-    report.receivedWebSocketFrames > 0,
-    "observe real business WebSocket traffic without retaining frame contents",
-  );
-  assert.deepEqual(report.pageErrors, []);
+  verifyBusinessTraffic();
   await screenshot("restored.png");
   report.businessFlowVerified = true;
 };
@@ -1121,7 +1187,7 @@ try {
     (backgroundMode
       ? report.background?.verified === true
       : report.businessFlowVerified === true &&
-        report.screenshots?.length === 4);
+        report.screenshots?.length === 5);
   try {
     await writeFile(
       artifactPath("report.json"),

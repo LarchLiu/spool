@@ -25,9 +25,11 @@ const smokeNotificationSettingsScript = `
 	const label = %q;
 	const selector = '[role="switch"][aria-label=' + JSON.stringify(label) + ']';
 	const toggle = document.querySelector('[data-page="Appearance"] ' + selector);
+	const snapshot = await window.mygo.call('DesktopSettings.Snapshot');
 	const checks = {
 		idle: smokeSettingsReady('Appearance', selector),
 		enabled: toggle?.getAttribute('aria-checked') === 'true',
+		persisted: snapshot.notifications_enabled === true,
 	};
 	return {ready: Object.values(checks).every(Boolean), checks, label, checked: toggle?.getAttribute('aria-checked')};
 `
@@ -102,7 +104,25 @@ func (p *panel) probeDesktopNotifications(ctx context.Context, report string) er
 		return err
 	}
 	settings := p.settingsView.Page()
-	if err := smokeSettingsCommand(ctx, settings, settingsCommand{Kind: "save-notifications", Enabled: true}); err != nil {
+	if err := smokeSettingsCommand(ctx, settings, settingsCommand{Kind: "navigate", Section: "Appearance"}); err != nil {
+		return err
+	}
+	if err := waitChatScript(ctx, settings, fmt.Sprintf(`
+		const selector = '[role="switch"][aria-label=' + JSON.stringify(%q) + ']';
+		const toggle = document.querySelector('[data-page="Appearance"] ' + selector);
+		return smokeSettingsReady('Appearance', selector) && toggle?.getAttribute('aria-checked') === 'false';
+	`, p.tr("Enable notifications"))); err != nil {
+		return err
+	}
+	// 通过真实设置控件和命令队列提交；直接原生写入会绕过快照接收，
+	// 而被遮挡的设置页按设计暂停轮询。
+	if _, err := settings.EvalContext(ctx, fmt.Sprintf(`
+		const selector = '[role="switch"][aria-label=' + JSON.stringify(%q) + ']';
+		const toggle = document.querySelector('[data-page="Appearance"] ' + selector);
+		if (!toggle || toggle.matches(':disabled') || toggle.getAttribute('aria-checked') !== 'false')
+			throw new Error('notification toggle is not ready to enable');
+		toggle.click();
+	`, p.tr("Enable notifications"))); err != nil {
 		return err
 	}
 	select {
@@ -112,6 +132,11 @@ func (p *panel) probeDesktopNotifications(ctx context.Context, report string) er
 		}
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	// 测试通知早于偏好设置的提交和应用；等待 React 接收已保存的快照，
+	// 再测量 cookie 读取次数和空闲行为。
+	if err := waitChatChecks(ctx, settings, fmt.Sprintf(smokeNotificationSettingsScript, p.tr("Enable notifications"))); err != nil {
+		return err
 	}
 	// Exercise the actual panel path with a deliberately slow cookie store.
 	// Native dispatch must continue while the read is still pending.

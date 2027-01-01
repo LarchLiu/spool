@@ -32,7 +32,9 @@ make test-web-visual
 CI 在轻量 `prepare` 后并行执行 `web-test`、`browser-test`、`go-check`（`workspace`
 与 `remaining` 两组 race）、`go-vet` 与各平台构建，覆盖独立 ACP SDK 模块。
 浏览器集成检查使用 `make web` 刚生成的 `frontend/`。平台打包和原生冒烟检查
-仍需对应平台环境。不同机器的浏览器与字体版本可能不同；测试应明确指定浏览器语言。
+仍需对应平台环境。[Superagent 实际环境烟测](superagent-smoke.zh-CN.md) 提供
+Desktop 归档、安装态 PWA、真实 Android 与真实 Agent 试用流程及隔离边界。
+不同机器的浏览器与字体版本可能不同；测试应明确指定浏览器语言。
 
 `make test` 运行工具、Web、普通 Go 测试及 vet，设置 `CHROME_BIN` 后还会运行
 浏览器集成检查。Race 检测需另跑 `make test-race`；未设置 `CHROME_BIN` 时，

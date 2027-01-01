@@ -122,7 +122,13 @@ func (m federationCodeModeFixture) executeDecision(t *testing.T, id string, args
 		t.Fatal(err)
 	}
 	code := fmt.Sprintf(`return await api.call(%q, %s);`, id, arguments)
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	timeout := 8 * time.Second
+	if !m.direct {
+		// 传输功能测试包含 guest 初始化、TLS 往返和审批；全包并发时留出余量，
+		// 不以解释器速度作为功能断言，也不改变生产执行预算。
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	result := make(chan *httptest.ResponseRecorder, 1)
 	done := make(chan struct{})
 	go func() {
@@ -172,7 +178,7 @@ func (m federationCodeModeFixture) executeDecision(t *testing.T, id string, args
 			}
 			answered[pending.ID] = true
 		case <-ctx.Done():
-			t.Fatalf("Code Mode operation %s timed out: %v", id, ctx.Err())
+			t.Fatalf("Code Mode operation %s timed out (direct=%v, timeout=%v, approvals=%d): %v", id, m.direct, timeout, len(answered), ctx.Err())
 		}
 	}
 }

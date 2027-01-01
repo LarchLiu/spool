@@ -6,18 +6,90 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	chatmodel "spool/internal/model"
 )
+
+func pwaBusinessArtifacts(root, task string) (string, error) {
+	if !regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`).MatchString(task) {
+		return "", fmt.Errorf("SPOOL_PWA_ARTIFACT_TASK must be a bounded artifact directory name, not a path")
+	}
+	directory, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	for _, part := range []string{"build", "artifacts", task} {
+		directory = filepath.Join(directory, part)
+		info, err := os.Lstat(directory)
+		if os.IsNotExist(err) {
+			if err := os.Mkdir(directory, 0700); err != nil && !os.IsExist(err) {
+				return "", err
+			}
+			info, err = os.Lstat(directory)
+		}
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("artifact directory components must be real directories, not symlinks: %s", directory)
+		}
+	}
+	return directory, nil
+}
+
+func TestPWABusinessArtifactDirectories(t *testing.T) {
+	t.Run("fresh output", func(t *testing.T) {
+		root := t.TempDir()
+		directory, err := pwaBusinessArtifacts(root, "superagent-pwa")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info, err := os.Stat(directory); err != nil || !info.IsDir() {
+			t.Fatalf("artifact directory was not created: %v", err)
+		}
+	})
+	for _, task := range []string{"", "../escape", "/absolute", strings.Repeat("a", 65)} {
+		t.Run("invalid "+task, func(t *testing.T) {
+			root := t.TempDir()
+			if _, err := pwaBusinessArtifacts(root, task); err == nil {
+				t.Fatal("invalid artifact task accepted")
+			}
+			if _, err := os.Stat(filepath.Join(root, "build")); !os.IsNotExist(err) {
+				t.Fatal("invalid task created output directories")
+			}
+		})
+	}
+	parts := []string{"build", "artifacts", "superagent-pwa"}
+	for i, part := range parts {
+		t.Run("symlink "+part, func(t *testing.T) {
+			root, outside := t.TempDir(), t.TempDir()
+			parent := filepath.Join(append([]string{root}, parts[:i]...)...)
+			if err := os.MkdirAll(parent, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(parent, part)); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			if _, err := pwaBusinessArtifacts(root, "superagent-pwa"); err == nil || !strings.Contains(err.Error(), "not symlinks") {
+				t.Fatalf("symlinked artifact directory accepted: %v", err)
+			}
+			if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+				t.Fatalf("artifact validation wrote outside the output tree: %v", err)
+			}
+		})
+	}
+}
 
 // 与预览/组件测试分开：提供内嵌生产前端及正式登录、导航、实时连接和 Service Worker。
 // 安装授权仅适用于本轮新 profile 与随机 origin。
@@ -58,8 +130,12 @@ func runPWABusinessBrowser(t *testing.T, personalization, background bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifacts := filepath.Join(root, "build", "artifacts", "p5-business-pwa")
-	if err := os.MkdirAll(artifacts, 0700); err != nil {
+	artifactTask := os.Getenv("SPOOL_PWA_ARTIFACT_TASK")
+	if artifactTask == "" {
+		artifactTask = "p5-business-pwa"
+	}
+	artifacts, err := pwaBusinessArtifacts(root, artifactTask)
+	if err != nil {
 		t.Fatal(err)
 	}
 	lockPath := filepath.Join(artifacts, ".lock")
