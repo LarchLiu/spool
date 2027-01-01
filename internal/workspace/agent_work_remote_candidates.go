@@ -213,6 +213,17 @@ func (a *App) receiveRemoteWorkCandidate(ctx context.Context, peer, subject, use
 	return after, tx.Commit()
 }
 
+// 准备自动恢复时尚未创建 MCP token，仍须按原授权核验每次远端观察。
+func (a *App) workRemoteOperation(ctx context.Context, grant agentMCPGrant, call func(*sql.Tx, agentMCPGrant) (any, error)) (any, error) {
+	if grant.token != "" {
+		return a.parentWorkOperation(ctx, grant, false, func(tx *sql.Tx) (any, error) { return call(tx, grant) })
+	}
+	if grant.mandate != nil {
+		return a.withWorkMandateOperation(ctx, *grant.mandate, call)
+	}
+	return a.humanWorkOperation(ctx, grant.identity, grant.chat, call)
+}
+
 func (a *App) authorizeWorkRemote(ctx context.Context, grant agentMCPGrant, peer FederationPeer) error {
 	if grant.token != "" {
 		if err := a.authorizeFederationCodeMode(grant, "task"); err != nil {
@@ -260,6 +271,40 @@ func (a *App) requestWorkRemoteCandidate(ctx context.Context, grant agentMCPGran
 	return receipt, authorize()
 }
 
+// 新执行与最近一次提交可能属于不同 Worker。仅为恢复范围内的写入补齐旧提交的证明，
+// 与目标执行分别核验；事务内仍按最新提交决定是否允许写入。
+func (a *App) recoveryReviewCandidate(ctx context.Context, grant agentMCPGrant, items map[agentWorkAssignmentRef]bool, execution agentWorkExecutionRef) (agentWorkCandidate, error) {
+	var candidate agentWorkCandidate
+	tx, err := a.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return candidate, err
+	}
+	defer tx.Rollback()
+	record, recovering, err := readWorkRecoveryForTurn(ctx, tx, grant)
+	if err != nil || !recovering {
+		return candidate, err
+	}
+	if execution.TurnID != "" {
+		item, _, _, err := a.ownedWorkExecution(ctx, tx, grant, execution)
+		if err != nil {
+			return candidate, err
+		}
+		items[item.agentWorkAssignmentRef] = true
+	}
+	for _, item := range record.Remaining {
+		if item.Server == localAgentServer || !items[item.agentWorkAssignmentRef] {
+			continue
+		}
+		id, err := recoveryAcceptanceSubmission(ctx, tx, grant, item.agentWorkAssignmentRef)
+		if err != nil || id == "" {
+			return candidate, err
+		}
+		return readWorkJSON[agentWorkCandidate](tx.QueryRowContext(ctx, `SELECT c.body FROM agent_work_candidates c JOIN agent_work_submissions s USING(user_id,origin_chat,candidate_id)
+			WHERE s.user_id=? AND s.origin_chat=? AND s.submission_id=?`, grant.identity.User.ID, grant.chat, id))
+	}
+	return candidate, nil
+}
+
 // 每次工具/人工入口只核查明确引用的源端记录，不在事务内联网，不恢复旧授权。
 func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGrant, raw json.RawMessage, operation string) (context.Context, error) {
 	var input struct {
@@ -272,6 +317,8 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 		ItemRevision int                   `json:"item_revision"`
 		After        int64                 `json:"-"`
 		Execution    agentWorkExecutionRef `json:"execution"`
+		Target       agentWorkExecutionRef `json:"target"`
+		ToRevision   int                   `json:"to_item_revision"`
 	}
 	if json.Unmarshal(raw, &input) != nil {
 		return ctx, errAgentWorkAccess
@@ -287,6 +334,7 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 	query := `SELECT c.sequence,c.body FROM agent_work_candidates c WHERE c.user_id=? AND c.origin_chat=? AND c.candidate_id=?`
 	args := []any{grant.identity.User.ID, grant.chat, input.CandidateID}
 	pending, list := operation == "pending", operation == "list"
+	review := slices.Contains([]string{"work.delegate_rework", "work.reworks", "reworks", "review", "pending", "work.review_candidate", "work.decide_candidate", "work.acceptances", "decisions", "confirm_checks", "decide"}, operation)
 	switch {
 	case input.HostCheckID != "" && operation == "work.stop_check":
 		query = `SELECT c.sequence,c.body FROM agent_work_candidates c JOIN agent_work_host_checks h ON h.candidate_id=c.candidate_id WHERE c.user_id=? AND c.origin_chat=? AND h.user_id=c.user_id AND h.origin_chat=c.origin_chat AND h.host_check_id=?`
@@ -300,7 +348,7 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 	case input.ItemID != "" && operation == "work.submissions":
 		query = `SELECT s.sequence,c.body FROM agent_work_candidates c JOIN agent_work_submissions s ON s.candidate_id=c.candidate_id WHERE s.user_id=? AND s.origin_chat=? AND s.item_id=? AND s.item_revision=? AND s.sequence>? ORDER BY s.sequence LIMIT 3`
 		args = []any{grant.identity.User.ID, grant.chat, input.ItemID, input.ItemRevision, input.After}
-	case input.ItemID != "":
+	case input.ItemID != "" && operation != "work.carry_forward" && operation != "work.parent_summary":
 		query = `SELECT c.sequence,c.body FROM agent_work_candidates c WHERE c.user_id=? AND c.origin_chat=? AND c.item_id=? AND c.item_revision=? AND c.sequence>? ORDER BY c.sequence LIMIT 3`
 		args = []any{grant.identity.User.ID, grant.chat, input.ItemID, input.ItemRevision, input.After}
 	case pending:
@@ -355,7 +403,29 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 		if err != nil {
 			return ctx, err
 		}
-		if slices.Contains([]string{"work.delegate_rework", "work.reworks", "reworks", "review", "pending", "work.review_candidate", "work.decide_candidate", "work.acceptances", "decisions", "confirm_checks", "decide"}, operation) {
+		if grant.token != "" && slices.Contains(recoveryMutationCapabilities, operation) {
+			execution := input.Execution
+			switch operation {
+			case "work.parent_summary":
+				if err := json.Unmarshal(raw, &execution); err != nil {
+					return ctx, err
+				}
+			case "work.replace_execution":
+				execution = input.Target
+			case "work.carry_forward":
+				items[agentWorkAssignmentRef{ItemID: input.ItemID, ItemRevision: input.ToRevision}] = true
+			}
+			candidate, err := a.recoveryReviewCandidate(ctx, grant, items, execution)
+			if err != nil {
+				return ctx, err
+			}
+			if candidate.Remote != nil {
+				ref := candidate.Request.Execution
+				refs[ref.key()], origins[ref.key()] = ref, candidate.Remote
+				review = true
+			}
+		}
+		if review {
 			if err := a.preflightWorkReworkRefs(ctx, grant, operation, items, input.After, input.RequestID, refs, origins); err != nil {
 				return ctx, err
 			}
@@ -397,7 +467,7 @@ func (a *App) preflightWorkRemoteRecords(ctx context.Context, grant agentMCPGran
 			}
 			access.Proofs[key], access.Generations[key], refreshed[key] = receipt, peer.generation, true
 		}
-		if slices.Contains([]string{"work.delegate_rework", "work.reworks", "reworks", "review", "pending", "work.review_candidate", "work.decide_candidate", "work.acceptances", "decisions", "confirm_checks", "decide"}, operation) {
+		if review {
 			if err := a.preflightWorkReviewExecutions(ctx, grant, items, access, refreshed); err != nil {
 				return ctx, err
 			}
@@ -422,7 +492,7 @@ func (a *App) revalidateWorkRemoteReports(ctx context.Context, grant agentMCPGra
 	if json.Unmarshal(body, &task) != nil || task.ID != ref.TaskID || task.TurnID != ref.TurnID || !delegationTaskPending(task.Status) && !delegationTaskTerminal(task.Status) {
 		return errAgentWorkAccess
 	}
-	if err := a.refreshRemoteWorkReports(ctx, grant.identity, peer, grant.chat, task, func() error { return a.authorizeWorkRemote(ctx, grant, peer) }); err != nil {
+	if err := a.refreshRemoteWorkReports(ctx, grant, peer, task, func() error { return a.authorizeWorkRemote(ctx, grant, peer) }); err != nil {
 		return err
 	}
 	if err := a.authorizeWorkRemote(ctx, grant, peer); err != nil {
@@ -437,7 +507,7 @@ func (a *App) revalidateWorkRemoteReports(ctx context.Context, grant agentMCPGra
 // 终态相互冲突时保留原终态并持久标记未知，不能被旧 completed 掩盖。
 func (a *App) recordWorkRemoteTaskObservation(ctx context.Context, grant agentMCPGrant, peer FederationPeer, task remoteAgentTask) error {
 	manualOrphan := false
-	if grant.token == "" {
+	if grant.token == "" && grant.mandate == nil {
 		var parentTurn string
 		if err := a.store.db.QueryRowContext(ctx, `SELECT origin_turn FROM agent_delegation_executions WHERE user_id=? AND origin_chat=? AND peer_id=? AND task_id=? AND turn_id=?`, grant.identity.User.ID, grant.chat, peer.ID, task.ID, task.TurnID).Scan(&parentTurn); err != nil {
 			return err
@@ -471,13 +541,7 @@ func (a *App) recordWorkRemoteTaskObservation(ctx context.Context, grant agentMC
 		}
 		return false, err
 	}
-	var value any
-	var err error
-	if grant.token == "" {
-		value, err = a.humanWorkOperation(ctx, grant.identity, grant.chat, record)
-	} else {
-		value, err = a.parentWorkOperation(ctx, grant, false, func(tx *sql.Tx) (any, error) { return record(tx, grant) })
-	}
+	value, err := a.workRemoteOperation(ctx, grant, record)
 	if err != nil {
 		return err
 	}
@@ -498,10 +562,16 @@ func workRemoteProof(ctx context.Context, grant agentMCPGrant, ref agentWorkExec
 	}
 	return proof, nil
 }
+
+var recoveryMutationCapabilities = []string{
+	"work.parent_summary", "work.replace_execution", "work.carry_forward", "work.capture_candidate", "work.submit_candidate",
+	"work.record_evidence", "work.verify_check", "work.review_check", "work.read_check", "work.decide_candidate",
+}
+
 func (a *App) guardRemoteWorkCapabilities(grant agentMCPGrant, caps []codeModeCapability) []codeModeCapability {
-	guarded := []string{"work.capture_candidate", "work.candidates", "work.record_evidence", "work.evidence", "work.submit_candidate", "work.submissions", "work.review_candidate", "work.decide_candidate", "work.acceptances", "work.host_checks", "work.verify_check", "work.review_check", "work.stop_check", "work.check_reads", "work.check_tools", "work.read_check", "work.independent_reviews", "work.reworks", "work.delegate_rework"}
+	guarded := []string{"work.candidates", "work.evidence", "work.submissions", "work.review_candidate", "work.acceptances", "work.host_checks", "work.stop_check", "work.check_reads", "work.check_tools", "work.independent_reviews", "work.reworks", "work.delegate_rework"}
 	for i := range caps {
-		if !slices.Contains(guarded, caps[i].ID) {
+		if !slices.Contains(guarded, caps[i].ID) && !slices.Contains(recoveryMutationCapabilities, caps[i].ID) {
 			continue
 		}
 		original := caps[i]
@@ -536,7 +606,7 @@ func (a *App) captureRemoteWorkCandidate(ctx context.Context, grant agentMCPGran
 		if found {
 			return prior, nil
 		}
-		return target, nil
+		return target, a.checkRecoveryItemMutation(ctx, tx, grant, target.Item.agentWorkAssignmentRef)
 	})
 	if err != nil {
 		return nil, err
@@ -569,6 +639,9 @@ func (a *App) captureRemoteWorkCandidate(ctx context.Context, grant agentMCPGran
 		}
 		if prior, found, err := readWorkCandidateRequest(ctx, tx, grant, in); err != nil || found {
 			return prior, err
+		}
+		if err := a.checkRecoveryItemMutation(ctx, tx, grant, current.Item.agentWorkAssignmentRef); err != nil {
+			return nil, err
 		}
 		var count int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_work_candidates WHERE user_id=? AND origin_chat=? AND item_id=? AND item_revision=?`, grant.identity.User.ID, grant.chat, candidate.ItemID, candidate.ItemRevision).Scan(&count); err != nil {

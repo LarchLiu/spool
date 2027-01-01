@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ClipboardList, X } from "lucide-react";
-import { newRequestID } from "./api";
+import { APIError, newRequestID } from "./api";
 import type { MessageKey, Translator } from "./i18n";
 import { RemoteCallsDialog, type RemoteAgents, type RemoteCall } from "./remote-agents";
 import { groupRemoteCalls } from "./remote-agent-groups";
@@ -415,7 +415,16 @@ function WorkAcceptanceDialog({ remote, t, readOnly, navigation, close }: { remo
     if (retry.current?.key !== key) retry.current = { key, id: newRequestID() };
     const input = operation === "check" && pendingCheck.current?.workID === details.overview.work_id ? pendingCheck.current.request : { ...request, request_id: retry.current.id };
     if (operation === "check") pendingCheck.current = { workID: details.overview.work_id, request: input };
-    const result = await remote.work<WorkMutation>(input);
+    let result: WorkMutation;
+    try {
+      result = await remote.work<WorkMutation>(input);
+    } catch (error) {
+      if (operation === "check" && error instanceof APIError && error.code === "stale_work_check") {
+        pendingCheck.current = undefined;
+        retry.current = undefined;
+      }
+      throw error;
+    }
     if (operation === "check" && result.state === "checked") pendingCheck.current = undefined;
     retry.current = undefined;
     if (alive.current) { setDetails(result.details); setRecoveryStatus(result); setConfirmation(undefined); setAnswers({}); setReason(""); }

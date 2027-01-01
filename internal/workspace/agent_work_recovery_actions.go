@@ -177,6 +177,16 @@ func writeWorkRecoveryRecord(ctx context.Context, tx *sql.Tx, scope agentMCPGran
 	return err
 }
 
+// 仅在尚未取得核查收据时允许客户端丢弃旧请求；已受理的核查必须按原 ID 重试。
+var errStaleWorkCheck = fmt.Errorf("%w", errWorkRecoveryChanged)
+
+func workRecoveryAdmissionError(in agentWorkHumanRequest, err error) error {
+	if in.Operation == "check" && errors.Is(err, errWorkRecoveryChanged) {
+		return errStaleWorkCheck
+	}
+	return err
+}
+
 func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in agentWorkHumanRequest) (any, error) {
 	if !validWorkRecoveryRequest(in) {
 		return nil, errAgentWorkAccess
@@ -224,7 +234,7 @@ func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in a
 	}
 	ctx, spec, err := a.prepareWorkRecovery(ctx, identity, in)
 	if err != nil {
-		return nil, err
+		return nil, workRecoveryAdmissionError(in, err)
 	}
 	live := a.workOverviewLiveSnapshot(in.OriginChat)
 	type reserved struct {
@@ -375,7 +385,7 @@ func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in a
 		return reserved{record: record, created: true, stopTurn: stopTurn}, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, workRecoveryAdmissionError(in, err)
 	}
 	reservation := value.(reserved)
 	record := reservation.record
@@ -471,8 +481,7 @@ func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in a
 		if err := writeWorkRecoveryRecord(ctx, tx, scope, current, false); err != nil {
 			return err
 		}
-		// 只沿用显式收紧约束；旧 paused 不复活批准，明确继续后仍要求逐次确认。
-		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO agent_work_delegation_limits(user_id,origin_chat,origin_turn,mode,created_at) SELECT ?,?,?,'confirm_each',? WHERE EXISTS(SELECT 1 FROM agent_work_delegation_limits l WHERE l.user_id=? AND l.origin_chat=? AND l.mode IN ('confirm_each','paused') AND (l.origin_turn=? OR EXISTS(SELECT 1 FROM agent_work_parent_executions p JOIN agent_work_items i ON i.item_id=p.item_id AND i.revision=p.item_revision WHERE p.user_id=l.user_id AND p.origin_chat=l.origin_chat AND p.turn_id=l.origin_turn AND i.work_id=?) OR EXISTS(SELECT 1 FROM agent_delegation_executions j JOIN agent_work_assignments a ON a.user_id=j.user_id AND a.origin_chat=j.origin_chat AND a.server=j.peer_id AND a.task_id=j.task_id AND a.turn_id=j.turn_id JOIN agent_work_items i ON i.item_id=a.item_id AND i.revision=a.item_revision WHERE j.user_id=l.user_id AND j.origin_chat=l.origin_chat AND j.origin_turn=l.origin_turn AND i.work_id=?)))`, identity.User.ID, in.OriginChat, turn.ID, workRecoveryNow(), identity.User.ID, in.OriginChat, spec.InputTurn, spec.WorkID, spec.WorkID)
+		err = inheritWorkDelegationLimits(ctx, tx, scope, spec, turn.ID)
 		record = current
 		return err
 	})
@@ -481,6 +490,23 @@ func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in a
 		return nil, err
 	}
 	return a.workRecoveryResponse(ctx, identity, in, record)
+}
+
+// 两种恢复准入都只沿用显式收紧约束。旧 paused 在继续后仍要求逐次确认。
+func inheritWorkDelegationLimits(ctx context.Context, tx *sql.Tx, scope agentMCPGrant, spec agentWorkSpec, turn string) error {
+	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO agent_work_delegation_limits(user_id,origin_chat,origin_turn,mode,created_at)
+		SELECT ?1,?2,?3,'confirm_each',?4 WHERE EXISTS(
+		 SELECT 1 FROM agent_work_delegation_limits l WHERE l.user_id=?1 AND l.origin_chat=?2 AND l.mode IN ('confirm_each','paused') AND (
+		 l.origin_turn=?5 OR EXISTS(SELECT 1 FROM agent_work_recovery_requests r
+		 WHERE r.user_id=l.user_id AND r.origin_chat=l.origin_chat AND r.turn_id=l.origin_turn AND r.work_id=?6)
+		 OR EXISTS(SELECT 1 FROM agent_work_parent_executions p JOIN agent_work_items i ON i.item_id=p.item_id AND i.revision=p.item_revision
+		 WHERE p.user_id=l.user_id AND p.origin_chat=l.origin_chat AND p.turn_id=l.origin_turn AND i.work_id=?6)
+		 OR EXISTS(SELECT 1 FROM agent_delegation_executions j JOIN agent_work_assignments a
+		 ON a.user_id=j.user_id AND a.origin_chat=j.origin_chat AND a.server=j.peer_id AND a.task_id=j.task_id AND a.turn_id=j.turn_id
+		 JOIN agent_work_items i ON i.item_id=a.item_id AND i.revision=a.item_revision
+		 WHERE j.user_id=l.user_id AND j.origin_chat=l.origin_chat AND j.origin_turn=l.origin_turn AND i.work_id=?6)))`,
+		scope.identity.User.ID, scope.chat, turn, workRecoveryNow(), spec.InputTurn, spec.WorkID)
+	return err
 }
 
 // 人工暂停只取消精确绑定的恢复回合，不按聊天/项目泛化停止其他工作。

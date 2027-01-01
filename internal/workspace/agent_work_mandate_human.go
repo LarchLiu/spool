@@ -148,19 +148,18 @@ func (a *App) humanWorkMandate(ctx context.Context, identity authIdentity, in ag
 		// 更晚的本工作精确执行可作为前驱，不能取同聊天的任意最新回合。
 		var parent string
 		e = tx.QueryRowContext(ctx, `SELECT a.turn_id FROM turn_actors a WHERE a.session_id=? AND a.user_id=? AND (
-		 a.turn_id=? OR EXISTS(SELECT 1 FROM agent_work_parent_executions p JOIN agent_work_items i ON i.item_id=p.item_id AND i.revision=p.item_revision
+		 a.turn_id=? OR EXISTS(SELECT 1 FROM agent_work_recovery_requests r
+		 WHERE r.user_id=a.user_id AND r.origin_chat=a.session_id AND r.turn_id=a.turn_id AND r.work_id=?)
+		 OR EXISTS(SELECT 1 FROM agent_work_parent_executions p JOIN agent_work_items i ON i.item_id=p.item_id AND i.revision=p.item_revision
 		 WHERE p.user_id=a.user_id AND p.origin_chat=a.session_id AND p.turn_id=a.turn_id AND i.work_id=?)
 		 OR EXISTS(SELECT 1 FROM agent_work_assignments w JOIN agent_work_items i ON i.item_id=w.item_id AND i.revision=w.item_revision
 		 JOIN agent_delegation_executions e ON e.user_id=w.user_id AND e.origin_chat=w.origin_chat AND e.peer_id=w.server AND e.task_id=w.task_id AND e.turn_id=w.turn_id
 		 WHERE w.user_id=a.user_id AND w.origin_chat=a.session_id AND e.origin_turn=a.turn_id AND i.work_id=?))
-		 ORDER BY a.started_at DESC,a.rowid DESC LIMIT 1`, in.OriginChat, identity.User.ID, spec.InputTurn, spec.WorkID, spec.WorkID).Scan(&parent)
+		 ORDER BY a.started_at DESC,a.rowid DESC LIMIT 1`, in.OriginChat, identity.User.ID, spec.InputTurn, spec.WorkID, spec.WorkID, spec.WorkID).Scan(&parent)
 		if e == nil {
 			m.SourceTurn = parent
 		} else if !errors.Is(e, sql.ErrNoRows) {
 			return nil, e
-		}
-		if d.Lifecycle.TurnID != "" {
-			m.SourceTurn = d.Lifecycle.TurnID
 		}
 		if e = writeWorkMandate(ctx, tx, m); e != nil {
 			return nil, e

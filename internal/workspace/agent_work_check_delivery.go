@@ -151,6 +151,9 @@ func (d *agentWorkCheckDelivery) delivered(ctx context.Context, a *App, grant ag
 				}
 				read = stored
 			} else {
+				if err := a.checkRecoveryItemMutation(ctx, tx, grant, read.target.Candidate.agentWorkAssignmentRef); err != nil {
+					return nil, err
+				}
 				var count int
 				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_work_check_reads WHERE candidate_id=?`, read.Request.CandidateID).Scan(&count); err != nil {
 					return nil, err

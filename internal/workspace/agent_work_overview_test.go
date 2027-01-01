@@ -126,6 +126,45 @@ func TestWorkOverviewReplacedSubmissionIsNotAwaitingReview(t *testing.T) {
 	}
 }
 
+func TestWorkOverviewReplacedQuestionAfterAcceptance(t *testing.T) {
+	f := newWorkDelegationFixture(t)
+	_, first := f.authorize(t)
+	worker := f.worker(t)
+	var question agentAttention
+	ask := agentAttentionAsk{RequestID: chatmodel.NewID(), Question: "Which input?", Recipient: attentionUser}
+	if err := json.Unmarshal(codeModeResultData(t, testCodeModeCapability(t.Context(), f.m.a, worker.MCP, "attention.ask", mustJSON(t, ask))), &question); err != nil {
+		t.Fatal(err)
+	}
+	target := agentAttentionTarget{ID: question.ID, TaskID: question.TaskID, TurnID: question.TurnID}
+	if _, err := f.m.a.respondAgentAttention(t.Context(), f.m.identity, f.m.origin, nil, agentAttentionRespond{Server: "local", agentAttentionTarget: target, Return: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.runner.advance <- struct{}{}
+	f.m.execute(t, "task", map[string]any{"server": "local", "task_id": first.ID, "wait_seconds": 3}, nil).data(t)
+	requireOverviewAction(t, workOverviewForTest(t, f.workHumanFixture), "blocked", f.item.ItemID)
+	var second remoteAgentMCPTask
+	if err := json.Unmarshal(f.m.execute(t, "delegate", f.args(), nil).data(t), &second); err != nil {
+		t.Fatal(err)
+	}
+	worker = f.worker(t)
+	sessionFileGit(t, worker.WorkingDirectory, "init", "-b", "overview-replacement")
+	writeSessionFile(t, worker.WorkingDirectory, "artifact.txt", "new candidate")
+	sessionFileGit(t, worker.WorkingDirectory, "add", ".")
+	sessionFileGit(t, worker.WorkingDirectory, "commit", "-m", "new candidate")
+	f.runner.advance <- struct{}{}
+	f.m.execute(t, "task", map[string]any{"server": "local", "task_id": second.ID, "wait_seconds": 3}, nil).data(t)
+	old := agentWorkExecutionRef{Server: "local", TaskID: first.ID, TurnID: first.TurnID}
+	ref := agentWorkExecutionRef{Server: "local", TaskID: second.ID, TurnID: second.TurnID}
+	callWorkTest(t, f.m, f.m.config, "replace_execution", agentWorkReplaceInput{Source: old, Target: ref, Reason: "Review the later execution instead"}).data(t)
+	f.candidate = captureCandidateForTest(t, f.m, agentWorkCandidateInput{Execution: ref, RequestID: chatmodel.NewID(), Kind: "git_commit", Commit: sessionFileGit(t, worker.WorkingDirectory, "rev-parse", "HEAD")})
+	f.submission = submitCandidateForTest(t, f.m, f.candidate, readyCandidateReport(t, f.m, f.candidate), chatmodel.NewID())
+	recoveryAcceptanceForTest(t, f.workHumanFixture, false)
+	d := recoveryDetailsForTest(t, f.workHumanFixture, f.item.WorkID, 1)
+	if d.Overview.PrimaryStage != "done" || len(d.Overview.RequiredActions) != 0 || len(d.Questions) != 0 || len(d.Retained) != 1 {
+		t.Fatal("replaced question still blocks accepted work", d.Overview, d.Questions)
+	}
+}
+
 func TestWorkOverviewHistoricalReworkDoesNotHideNewRejection(t *testing.T) {
 	t.Parallel()
 	f, rejection := rejectedReworkFixture(t)

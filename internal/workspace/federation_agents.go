@@ -1971,7 +1971,12 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 			if !operation.singleTaskRead {
 				// 报告可用性与已核实的执行状态相互独立。
 				// 显式调用 work.reports 读取时仍返回刷新错误。
-				_ = a.refreshRemoteWorkReports(ctx, identity, peer, originChat, task, authorizeReceipt)
+				grant := agentMCPGrant{identity: identity, chat: originChat, turn: originTurn}
+				if source, ok := ctx.Value(workMandateSourceKey{}).(workMandateSource); ok {
+					grant.mandate = &source.authority
+					grant.turn = source.turn
+				}
+				_ = a.refreshRemoteWorkReports(ctx, grant, peer, task, authorizeReceipt)
 			}
 			if err := authorizeReceipt(); err != nil {
 				return failed(err)

@@ -227,33 +227,42 @@ func (a *App) checkActiveWorkMandates(ctx context.Context) {
 			return nil, a.store.checkWorkMandateAuthorityTx(checkCtx, tx, authority)
 		})
 		cancel()
-		if err != nil {
-			a.invalidateActiveWorkMandate(authority)
+		if err != nil && a.invalidateActiveWorkMandate(authority) {
 			a.cancelWorkMandate(authority.MandateID)
 		}
 	}
 }
 
 // 监测失效先保留明确的预算/失权事实，再请求停止；停止请求不结算实际退出时间。
-func (a *App) invalidateActiveWorkMandate(authority workMandateAuthority) {
+func (a *App) invalidateActiveWorkMandate(authority workMandateAuthority) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	a.store.mu.Lock()
 	defer a.store.mu.Unlock()
 	tx, err := a.store.db.BeginTx(ctx, nil)
 	if err != nil {
-		return
+		return true
 	}
 	defer tx.Rollback()
 	m, err := readWorkJSON[agentWorkMandate](tx.QueryRowContext(ctx, `SELECT body FROM agent_work_mandates WHERE mandate_id=?`, authority.MandateID))
 	if err != nil || m.Version != authority.Version || m.State != "active" {
-		return
+		return true
+	}
+	// FinishTurn 先记录逻辑终态，真实退出及控制释放稍后发生。旧快照不能使下一次尝试失权。
+	var state string
+	err = tx.QueryRowContext(ctx, `SELECT state FROM agent_work_mandate_attempts WHERE attempt_id=? AND mandate_id=? AND mandate_version=?`,
+		authority.AttemptID, m.ID, m.Version).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) || state == "finished" || state == "interrupted" {
+		return false
+	}
+	if err != nil {
+		return true
 	}
 	switch m.summary().State {
 	case "expired", "exhausted":
 		if m.TurnID != "" {
 			if err = a.store.recordWorkMandateTurnEndTx(ctx, tx, m.OriginChat, m.TurnID, "running", "budget_stop"); err != nil {
-				return
+				return true
 			}
 		}
 		m.State, m.Reason = m.summary().State, "budget_exhausted"
@@ -263,6 +272,7 @@ func (a *App) invalidateActiveWorkMandate(authority workMandateAuthority) {
 	if writeWorkMandate(ctx, tx, m) == nil {
 		_ = tx.Commit()
 	}
+	return true
 }
 
 // 崩溃后的已准入/未知预留不能重放，也不把未结算时间恢复成免费额度。
@@ -508,6 +518,9 @@ func (a *App) processWorkMandateEvent(ctx context.Context, event agentWorkMandat
 		if e = writeWorkRecoveryRecord(ctx, tx, scope, current, false); e != nil {
 			return e
 		}
+		if e = inheritWorkDelegationLimits(ctx, tx, scope, spec, turn.ID); e != nil {
+			return e
+		}
 		fresh, e := readWorkMandate(ctx, tx, scope, m.ID)
 		if e != nil {
 			return e
@@ -684,7 +697,15 @@ func (a *App) recordWorkMandateParentExit(ctx context.Context, chat, turn string
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_, err := a.store.db.ExecContext(ctx, `INSERT OR IGNORE INTO agent_work_mandate_parent_exits(origin_chat,turn_id,host_id,exited_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM agent_work_specs WHERE origin_chat=? AND json_extract(body,'$.input_turn_id')=?) OR EXISTS(SELECT 1 FROM agent_work_parent_executions WHERE origin_chat=? AND turn_id=?) OR EXISTS(SELECT 1 FROM agent_work_recovery_requests WHERE origin_chat=? AND turn_id=?) OR EXISTS(SELECT 1 FROM agent_work_mandates WHERE origin_chat=? AND (json_extract(body,'$.source_turn')=? OR json_extract(body,'$.turn_id')=?))`, chat, turn, a.workMandates.hostID, workRecoveryNow(), chat, turn, chat, turn, chat, turn, chat, turn, turn)
+	_, err := a.store.db.ExecContext(ctx, `INSERT OR IGNORE INTO agent_work_mandate_parent_exits(origin_chat,turn_id,host_id,exited_at)
+		SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM agent_work_specs WHERE origin_chat=?1 AND json_extract(body,'$.input_turn_id')=?2)
+		OR EXISTS(SELECT 1 FROM agent_work_parent_executions WHERE origin_chat=?1 AND turn_id=?2)
+		OR EXISTS(SELECT 1 FROM agent_delegation_executions e JOIN agent_work_assignments w
+		 ON w.user_id=e.user_id AND w.origin_chat=e.origin_chat AND w.server=e.peer_id AND w.task_id=e.task_id AND w.turn_id=e.turn_id
+		 WHERE e.origin_chat=?1 AND e.origin_turn=?2)
+		OR EXISTS(SELECT 1 FROM agent_work_recovery_requests WHERE origin_chat=?1 AND turn_id=?2)
+		OR EXISTS(SELECT 1 FROM agent_work_mandates WHERE origin_chat=?1 AND (json_extract(body,'$.source_turn')=?2 OR json_extract(body,'$.turn_id')=?2))`,
+		chat, turn, a.workMandates.hostID, workRecoveryNow())
 	if err == nil {
 		a.wakeWorkMandates()
 	}

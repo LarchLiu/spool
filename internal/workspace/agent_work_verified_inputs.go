@@ -286,7 +286,7 @@ func (a *App) requestWorkVerifiedInput(ctx context.Context, grant agentMCPGrant,
 	if err != nil || snapshot.Digest != candidate.Remote.SnapshotDigest {
 		return out, errWorkCandidateUnavailable
 	}
-	finish := func(tx *sql.Tx) (any, error) {
+	finish := func(tx *sql.Tx, grant agentMCPGrant) (any, error) {
 		current, err := a.readWorkEvidenceCandidate(ctx, tx, grant, candidate.ID, true)
 		if err != nil {
 			return nil, err
@@ -297,11 +297,7 @@ func (a *App) requestWorkVerifiedInput(ctx context.Context, grant agentMCPGrant,
 		}
 		return nil, nil
 	}
-	if grant.token != "" {
-		_, err = a.parentWorkOperation(ctx, grant, false, finish)
-	} else {
-		_, err = a.humanWorkOperation(ctx, grant.identity, grant.chat, func(tx *sql.Tx, _ agentMCPGrant) (any, error) { return finish(tx) })
-	}
+	_, err = a.workRemoteOperation(ctx, grant, finish)
 	return out, err
 }
 
@@ -339,6 +335,9 @@ func (a *App) prepareWorkVerifiedInputs(ctx context.Context, grant agentMCPGrant
 		}
 		candidate, err = a.readWorkEvidenceCandidate(ctx, tx, grant, in.CandidateID, true)
 		if err != nil {
+			return nil, err
+		}
+		if err := a.checkRecoveryItemMutation(ctx, tx, grant, candidate.agentWorkAssignmentRef); err != nil {
 			return nil, err
 		}
 		spec, err := readWorkSpec(ctx, tx, grant, candidate.WorkID, candidate.SpecRevision)

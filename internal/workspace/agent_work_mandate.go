@@ -49,6 +49,38 @@ CREATE TABLE IF NOT EXISTS agent_work_mandate_notifications(
  UNIQUE(mandate_id,mandate_version,attempt_id)
 );`
 
+// 旧库没有级联外键。安装触发器时一并清理已经删除的聊天，保留独立的 Worker 停止凭据。
+func installWorkMandateCleanup(tx *sql.Tx) error {
+	var installed bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='delete_session_work_mandates')`).Scan(&installed); err != nil || installed {
+		return err
+	}
+	_, err := tx.Exec(`
+	CREATE INDEX IF NOT EXISTS agent_work_mandates_origin ON agent_work_mandates(origin_chat);
+	CREATE INDEX IF NOT EXISTS agent_work_mandate_requests_origin ON agent_work_mandate_requests(origin_chat);
+	CREATE INDEX IF NOT EXISTS agent_work_mandate_federation_origin ON agent_work_mandate_federation_sources(origin_chat);
+	CREATE INDEX IF NOT EXISTS agent_work_mandate_attempts_mandate ON agent_work_mandate_attempts(mandate_id);
+	CREATE TRIGGER IF NOT EXISTS delete_work_mandate_history AFTER DELETE ON agent_work_mandates BEGIN
+	 DELETE FROM agent_work_mandate_attempts WHERE mandate_id=OLD.mandate_id;
+	 DELETE FROM agent_work_mandate_events WHERE mandate_id=OLD.mandate_id;
+	 DELETE FROM agent_work_mandate_notifications WHERE mandate_id=OLD.mandate_id;
+	 DELETE FROM agent_work_mandate_cleanup WHERE mandate_id=OLD.mandate_id;
+	END;
+	CREATE TRIGGER delete_session_work_mandates AFTER DELETE ON sessions BEGIN
+	 DELETE FROM federation_sources WHERE ref IN (SELECT ref FROM agent_work_mandate_federation_sources WHERE origin_chat=OLD.id);
+	 DELETE FROM agent_work_mandate_requests WHERE origin_chat=OLD.id;
+	 DELETE FROM agent_work_mandate_parent_exits WHERE origin_chat=OLD.id;
+	 DELETE FROM agent_work_mandate_interruptions WHERE origin_chat=OLD.id;
+	 DELETE FROM agent_work_mandates WHERE origin_chat=OLD.id;
+	END;
+	DELETE FROM federation_sources WHERE ref IN (SELECT ref FROM agent_work_mandate_federation_sources WHERE origin_chat NOT IN (SELECT id FROM sessions));
+	DELETE FROM agent_work_mandate_requests WHERE origin_chat NOT IN (SELECT id FROM sessions);
+	DELETE FROM agent_work_mandate_parent_exits WHERE origin_chat NOT IN (SELECT id FROM sessions);
+	DELETE FROM agent_work_mandate_interruptions WHERE origin_chat NOT IN (SELECT id FROM sessions);
+	DELETE FROM agent_work_mandates WHERE origin_chat NOT IN (SELECT id FROM sessions);`)
+	return err
+}
+
 var errWorkMandateChanged = errors.New("Work authorization changed; read its current state before retrying")
 
 // 只由宿主构造，grant/actor/事务与一次尝试共同核验；请求体不能授予此身份。

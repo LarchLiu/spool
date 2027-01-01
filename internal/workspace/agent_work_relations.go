@@ -215,7 +215,7 @@ func (a *App) parentSummaryCapability(grant agentMCPGrant) codeModeCapability {
 			return a.parentWorkOperation(ctx, grant, true, func(tx *sql.Tx) (any, error) {
 				ref := agentWorkExecutionRef{Server: in.Server, TaskID: in.TaskID, TurnID: in.TurnID, ItemID: in.ItemID}
 				ref.normalize()
-				if err := a.checkParentWorkTarget(ctx, tx, grant, ref); err != nil {
+				if err := a.checkParentSummaryWrite(ctx, tx, grant, ref); err != nil {
 					return nil, err
 				}
 				if ref.TaskID == "" {
@@ -230,6 +230,22 @@ func (a *App) parentSummaryCapability(grant agentMCPGrant) codeModeCapability {
 				return insertAttributedWorkReport(ctx, tx, agentTaskMessageScope{user: grant.identity.User.ID, parent: grant.chat, peer: ref.Server, task: ref.TaskID}, ref.TurnID, in.agentWorkReportContent, "parent_summary")
 			})
 		})
+}
+
+func (a *App) checkParentSummaryWrite(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, ref agentWorkExecutionRef) error {
+	record, recovering, err := readWorkRecoveryForTurn(ctx, tx, grant)
+	if err != nil {
+		return err
+	}
+	if !recovering {
+		// 普通委派允许在没有结构化工作项的情况下转述 Worker 进度。
+		return a.checkParentWorkTarget(ctx, tx, grant, ref)
+	}
+	item, _, _, err := a.ownedWorkExecution(ctx, tx, grant, ref)
+	if err != nil {
+		return err
+	}
+	return a.checkRecoveryRemainingItem(ctx, tx, grant, record, item.WorkID, &item)
 }
 
 func insertParentWorkReport(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, ref agentWorkExecutionRef, content agentWorkReportContent) (agentWorkReport, error) {
@@ -475,7 +491,7 @@ func (a *App) replaceWorkExecution(ctx context.Context, tx *sql.Tx, grant agentM
 	if err := rows.Close(); err != nil {
 		return relation, err
 	}
-	return insertWorkRelation(ctx, tx, grant, relation, in.Source.key(), in.Target.key())
+	return a.insertWorkRelation(ctx, tx, grant, relation, in.Source.key(), in.Target.key())
 }
 
 func (a *App) carryWorkRevision(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, in agentWorkCarryInput) (agentWorkRelation, error) {
@@ -523,10 +539,10 @@ func (a *App) carryWorkRevision(ctx context.Context, tx *sql.Tx, grant agentMCPG
 		FromSpec: old.SpecRevision, ToSpec: item.SpecRevision, ReportID: in.ReportID, Reason: in.Reason, StopObligation: "preserved"}
 	source := in.ItemID + "/" + strconv.Itoa(in.FromRevision) + "/" + in.ReportID
 	target := in.ItemID + "/" + strconv.Itoa(in.ToRevision)
-	return insertWorkRelation(ctx, tx, grant, relation, source, target)
+	return a.insertWorkRelation(ctx, tx, grant, relation, source, target)
 }
 
-func insertWorkRelation(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, relation agentWorkRelation, source, target string) (agentWorkRelation, error) {
+func (a *App) insertWorkRelation(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, relation agentWorkRelation, source, target string) (agentWorkRelation, error) {
 	prior, err := readWorkJSON[agentWorkRelation](tx.QueryRowContext(ctx, `SELECT body FROM agent_work_relations WHERE user_id=? AND origin_chat=? AND kind=? AND source_key=? AND target_key=?`,
 		grant.identity.User.ID, grant.chat, relation.Kind, source, target))
 	if err == nil {
@@ -536,6 +552,10 @@ func insertWorkRelation(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, re
 		return prior, nil
 	}
 	if !errors.Is(err, errAgentWorkAccess) {
+		return relation, err
+	}
+	ref := agentWorkAssignmentRef{ItemID: relation.ItemID, ItemRevision: relation.ToRevision}
+	if err := a.checkRecoveryItemMutation(ctx, tx, grant, ref); err != nil {
 		return relation, err
 	}
 	relation.ID, relation.CreatedAt = chatmodel.NewID(), time.Now().UnixMilli()

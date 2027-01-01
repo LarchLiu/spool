@@ -301,6 +301,46 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     for (const name of ["Stop response", "Continue conversation", "Use result as context", "Submit answer", "Return to worker"]) assert.equal(await generalCalls.getByRole("button", { name, exact: true }).count(), 0);
     await page.evaluate(() => window.changeServer("another-server")); await generalCalls.waitFor({ state: "detached" }); await dialog.waitFor({ state: "detached" });
   });
+  await context.test("stale checks retry with fresh facts while uncertain delivery keeps the request", async check => {
+    const page = await browser.newPage({ locale: "en-US" });
+    check.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    const details = recoveryDetails(), checks = [];
+    await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
+    await page.route("**/api/work/acceptance", route => {
+      const input = route.request().postDataJSON();
+      if (input.operation === "list") return route.fulfill({ json: { items: [], work_overview: true, work_recovery: true } });
+      if (input.operation === "overview") return route.fulfill({ json: { items: [details.overview] } });
+      if (input.operation === "details") return route.fulfill({ json: details });
+      assert.equal(input.operation, "check");
+      checks.push(input);
+      if (checks.length === 1) {
+        details.recovery_version = "updated-by-another-device";
+        return route.fulfill({ status: 409, json: { code: "stale_work_check", error: "Refresh work details" } });
+      }
+      if (checks.length === 2) {
+        details.recovery_version = "possibly-admitted";
+        return route.fulfill({ status: 503, json: { error: "Request timed out" } });
+      }
+      return route.fulfill({ json: { state: "checked", details } });
+    });
+    await page.goto(server.url.href);
+    await page.getByRole("button", { name: "Work acceptance", exact: true }).click();
+    await page.getByRole("button", { name: "Work details", exact: true }).click();
+    const view = page.getByRole("region", { name: "Work details" });
+    const button = view.getByRole("button", { name: "Check execution status", exact: true });
+    for (const [message, version] of [["Refresh work details", "updated-by-another-device"], ["Request timed out", "possibly-admitted"]]) {
+      await button.click();
+      await page.getByText(message, { exact: true }).waitFor();
+      await view.getByRole("button", { name: "Refresh", exact: true }).click();
+      await view.getByText("Recovery version: " + version, { exact: true }).waitFor();
+    }
+    await button.click();
+    await view.getByText(/Status checked only/).waitFor();
+    assert.equal(checks[1].recovery_version, "updated-by-another-device");
+    assert.notEqual(checks[0].request_id, checks[1].request_id);
+    assert.deepEqual(checks[1], checks[2]);
+  });
   await context.test("incomplete facts allow only server-authorized protective actions and exact-question saves", async check => {
     const page = await browser.newPage({ locale: "en-US" }); check.after(() => page.close()); page.setDefaultTimeout(5000);
     const requests = [], details = { ...recoveryDetails(), complete: false, can_continue: true, read_only_reason: "facts_incomplete" }; let checks = 0;

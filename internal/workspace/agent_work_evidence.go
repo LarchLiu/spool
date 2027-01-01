@@ -191,6 +191,9 @@ func (a *App) recordWorkEvidence(ctx context.Context, tx *sql.Tx, grant agentMCP
 	if stored, found, err := readWorkEvidenceRequest(ctx, tx, grant, in); err != nil || found {
 		return stored, err
 	}
+	if err := a.checkRecoveryItemMutation(ctx, tx, grant, candidate.agentWorkAssignmentRef); err != nil {
+		return evidence, err
+	}
 	report, err := readCandidateWorkReport(ctx, tx, grant, candidate, in.ReportID)
 	if err != nil {
 		return evidence, err

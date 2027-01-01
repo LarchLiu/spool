@@ -149,6 +149,9 @@ func (a *App) workContentReviewTarget(ctx context.Context, tx *sql.Tx, grant age
 	if err != nil {
 		return out, err
 	}
+	if err := a.checkRecoveryItemMutation(ctx, tx, grant, candidate.agentWorkAssignmentRef); err != nil {
+		return out, err
+	}
 	target, err := a.checkWorkCandidateTarget(ctx, tx, grant, candidate.Request.Execution)
 	if err != nil {
 		return out, err

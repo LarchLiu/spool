@@ -1011,7 +1011,8 @@ func (a *App) receiveRemoteWorkReports(ctx context.Context, peer, subject, user 
 }
 
 // 源宿主每次合法 task 读取后才拉取/保存报告；UI 投影本身从不唤醒或联网。
-func (a *App) refreshRemoteWorkReports(ctx context.Context, identity authIdentity, peer FederationPeer, origin string, task remoteAgentTask, authorize func() error) error {
+func (a *App) refreshRemoteWorkReports(ctx context.Context, grant agentMCPGrant, peer FederationPeer, task remoteAgentTask, authorize func() error) error {
+	identity, origin := grant.identity, grant.chat
 	if task.TurnID == "" {
 		return nil
 	}
@@ -1067,7 +1068,7 @@ func (a *App) refreshRemoteWorkReports(ctx context.Context, identity authIdentit
 				return err
 			}
 			defer tx.Rollback()
-			if err := a.importRemoteWorkReports(ctx, tx, identity, peer, origin, task, share, reports); err != nil {
+			if err := a.importRemoteWorkReports(ctx, tx, grant, peer, task, share, reports); err != nil {
 				return err
 			}
 			return tx.Commit()
@@ -1087,8 +1088,8 @@ func (a *App) refreshRemoteWorkReports(ctx context.Context, identity authIdentit
 	return errors.New("Remote work report pagination exceeded the execution limit")
 }
 
-func (a *App) importRemoteWorkReports(ctx context.Context, tx *sql.Tx, identity authIdentity, peer FederationPeer, origin string, task remoteAgentTask, share remoteWorkShare, reports []agentWorkReport) error {
-	grant := agentMCPGrant{identity: identity, chat: origin}
+func (a *App) importRemoteWorkReports(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, peer FederationPeer, task remoteAgentTask, share remoteWorkShare, reports []agentWorkReport) error {
+	identity, origin := grant.identity, grant.chat
 	if err := a.checkRemoteWorkSourceTx(ctx, tx, grant, peer.ID); err != nil {
 		return err
 	}
@@ -1162,7 +1163,7 @@ func (a *App) refreshDelegatedWorkReports(ctx context.Context, grant agentMCPGra
 	if err != nil {
 		return err
 	}
-	return a.refreshRemoteWorkReports(ctx, grant.identity, peer, grant.chat, task, func() error {
+	return a.refreshRemoteWorkReports(ctx, grant, peer, task, func() error {
 		if err := a.authorizeFederationCodeMode(grant, "task"); err != nil {
 			return err
 		}

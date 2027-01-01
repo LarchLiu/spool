@@ -248,7 +248,10 @@ func initializeStoreSchema(db *sql.DB) error {
 	// 将建表 DDL 合并到单事务执行，避免每条语句各自触发 WAL 锁与磁盘同步。
 	if err := execInTransaction(db, func(tx *sql.Tx) error {
 		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + workDelegationSchema + agentWorkRemoteSchema + agentWorkRemoteReworkSchema + agentWorkRemoteCandidateSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkHostCheckSchema + agentWorkIndependentReviewSchema + agentWorkAcceptanceSchema + agentWorkReworkSchema + agentWorkCommandSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentWorkProgressSchema + workRecoverySchema + workMandateSchema + workMandateSourceSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
-		return err
+		if err != nil {
+			return err
+		}
+		return installWorkMandateCleanup(tx)
 	}); err != nil {
 		return err
 	}

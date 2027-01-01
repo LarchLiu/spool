@@ -95,6 +95,10 @@ final class NativeWorkAcceptance {
                 reset();
                 button("Retry", () -> list(0));
             }
+            if (input == pendingCheckRequest && failure instanceof MainActivity.ApiFailure api && "stale_work_check".equals(api.code)) {
+                pendingCheckRequest = null;
+                retryKey = requestID = "";
+            }
             String message = failure.getMessage();
             error.setText(message == null || message.isEmpty() ? ui.t("Request failed") : message);
             error.setVisibility(View.VISIBLE);

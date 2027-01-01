@@ -27,6 +27,45 @@ func newWorkMandateHTTPFixture(t *testing.T) (workHumanFixture, agentWorkItem) {
 	return f.workHumanFixture, f.item
 }
 
+func TestWorkMandateCascadeAndLegacyOrphans(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(map[bool]string{false: "delete", true: "upgrade"}[legacy], func(t *testing.T) {
+			f, item := newWorkMandateHTTPFixture(t)
+			runner := recoveryRunnerForTest(t, f)
+			d := recoveryDetailsForTest(t, f, item.WorkID, 1)
+			m := workMandateHTTPResultForTest(t, f, workMandateAuthorizeInputForTest(f, d)).Mandate
+			finishWorkMandatePredecessorForTest(t, f, true)
+			if err := f.m.a.processWorkMandateEvent(t.Context(), workMandateEventForTest(t, f, m.ID)); err != nil {
+				t.Fatal(err)
+			}
+			waitRecoveryRun(t, runner)
+			runner.release <- struct{}{}
+			f.m.a.turns.Wait()
+			if legacy {
+				if _, err := f.m.a.store.db.Exec(`DROP TRIGGER delete_session_work_mandates; DROP TRIGGER delete_work_mandate_history`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			chat, _ := f.m.a.store.getSession(f.m.origin)
+			if err := f.m.a.store.removeDeletedSession(chat); err != nil {
+				t.Fatal(err)
+			}
+			if legacy {
+				if old := readWorkMandateForTest(t, f, m.ID); old.Scope.Spec.Input == "" {
+					t.Fatal("missing legacy input excerpt")
+				}
+				f = reopenRecoveryFixtureForTest(t, f, runner)
+			}
+			for _, table := range []string{"agent_work_mandates", "agent_work_mandate_requests", "agent_work_mandate_interruptions", "agent_work_mandate_parent_exits", "agent_work_mandate_events", "agent_work_mandate_attempts", "agent_work_mandate_turn_sources"} {
+				var count int
+				if err := f.m.a.store.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&count); err != nil || count != 0 {
+					t.Fatal("deleted chat retained recovery data", table, count, err)
+				}
+			}
+		})
+	}
+}
+
 func workMandateSummaryForTest(t *testing.T, d agentWorkRecoveryDetails) workMandateHTTPSummary {
 	t.Helper()
 	var fields map[string]json.RawMessage

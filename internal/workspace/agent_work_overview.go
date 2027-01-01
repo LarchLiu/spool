@@ -55,6 +55,7 @@ type agentWorkOverview struct {
 	// 自身实施项已有稳定候选边界时，不再把同一父回合当作该项仍在实施。
 	boundedParents  map[string]bool
 	acceptedItems   map[string]bool
+	replaced        map[string]bool
 	executionStatus map[string]string
 	runtimeChats    map[string]bool
 }
@@ -271,7 +272,7 @@ func (a *App) readWorkOverviewRemoteTask(ctx context.Context, scope agentMCPGran
 	if json.Unmarshal(body, &task) != nil || task.ID != ref.TaskID || task.TurnID != ref.TurnID || !delegationTaskPending(task.Status) && !delegationTaskTerminal(task.Status) {
 		return task, errAgentWorkAccess
 	}
-	if err := a.refreshRemoteWorkReports(ctx, scope.identity, peer, scope.chat, task, authorize); err != nil {
+	if err := a.refreshRemoteWorkReports(ctx, scope, peer, task, authorize); err != nil {
 		return task, err
 	}
 	if err := authorize(); err != nil {
@@ -403,6 +404,7 @@ func (a *App) projectWorkOverview(ctx context.Context, tx *sql.Tx, scope agentMC
 	}
 	resolved := map[string]bool{}
 	replaced := map[string]bool{}
+	o.replaced = replaced
 	rows, err = tx.QueryContext(ctx, `SELECT body FROM agent_work_relations WHERE user_id=? AND origin_chat=? AND work_id=? ORDER BY sequence LIMIT 1025`, scope.identity.User.ID, scope.chat, spec.WorkID)
 	if err != nil {
 		return o, err
@@ -630,7 +632,7 @@ func (a *App) projectWorkOverview(ctx context.Context, tx *sql.Tx, scope agentMC
 		if err := a.projectWorkOverviewReports(ctx, tx, scope, item, resolved, replaced, h, &o, stages); err != nil {
 			return o, err
 		}
-		if err := a.projectWorkOverviewAttentions(ctx, tx, scope, item, h, &o, stages); err != nil {
+		if err := a.projectWorkOverviewAttentions(ctx, tx, scope, item, h, &o); err != nil {
 			return o, err
 		}
 	}
@@ -976,7 +978,7 @@ func (a *App) projectWorkOverviewReports(ctx context.Context, tx *sql.Tx, scope 
 	return nil
 }
 
-func (a *App) projectWorkOverviewAttentions(ctx context.Context, tx *sql.Tx, scope agentMCPGrant, item agentWorkItem, h hash.Hash, o *agentWorkOverview, stages map[string]int) error {
+func (a *App) projectWorkOverviewAttentions(ctx context.Context, tx *sql.Tx, scope agentMCPGrant, item agentWorkItem, h hash.Hash, o *agentWorkOverview) error {
 	rows, err := tx.QueryContext(ctx, `SELECT q.body FROM agent_attentions q JOIN agent_work_assignments a ON a.user_id=q.user_id AND a.origin_chat=q.origin_chat AND a.server=q.server AND a.task_id=q.task_id AND a.turn_id=q.turn_id
 	 WHERE q.user_id=? AND q.origin_chat=? AND a.item_id=? AND a.item_revision=? ORDER BY q.id LIMIT 1025`, scope.identity.User.ID, scope.chat, item.ItemID, item.ItemRevision)
 	if err != nil {
@@ -993,6 +995,10 @@ func (a *App) projectWorkOverviewAttentions(ctx context.Context, tx *sql.Tx, sco
 		}
 		if err != nil {
 			return err
+		}
+		ref := agentWorkExecutionRef{Server: question.Server, TaskID: question.TaskID, TurnID: question.TurnID}
+		if o.replaced[ref.key()] {
+			continue
 		}
 		if err := writeWorkReviewFact(h, "attention", question); err != nil {
 			return err

@@ -113,7 +113,12 @@ public class MainActivityRemoteAgentsTest {
                             } else if (operation.equals("check")) {
                                 assertEquals(6, input.length());
                                 if (pendingCheck != null) { assertEquals(pendingCheck.length(), input.length()); for (java.util.Iterator<String> keys = pendingCheck.keys(); keys.hasNext();) { String key = keys.next(); assertEquals(pendingCheck.get(key), input.get(key)); } }
-                                resultState = checkStates.isEmpty() ? "checked" : checkStates.remove(0); pendingCheck = resultState.equals("checked") ? null : input;
+                                resultState = checkStates.isEmpty() ? "checked" : checkStates.remove(0);
+                                if (resultState.equals("stale")) {
+                                    recoveryDetails.put("recovery_version", "updated-by-another-device");
+                                    return envelope(409, json("error", "Refresh work details", "code", "stale_work_check"));
+                                }
+                                pendingCheck = resultState.equals("checked") ? null : input;
                                 recoveryDetails.put("can_continue", true); recoveryDetails.remove("read_only_reason");
                             }
                             else if (operation.equals("continue")) {
@@ -582,6 +587,24 @@ public class MainActivityRemoteAgentsTest {
             assertTrue(fixture.workRequests.stream().anyMatch(input -> input.optString("operation").equals("overview") && input.optInt("after") == 2));
             assertTrue(fixture.workRequests.stream().allMatch(input -> List.of("list", "overview", "details").contains(input.optString("operation"))));
             assertEquals(0, fixture.delegatedTurns);
+        }
+    }
+    @Test public void staleCheckCanRetryWithRefreshedFacts() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = recoveryFixture();
+            fixture.checkStates.add("stale");
+            prepare(h, fixture);
+            NativeDialog work = openWork(h, "Work acceptance");
+            button(work.body, "Work details").performClick(); drain(h);
+            button(work.body, "Check execution status").performClick(); drain(h);
+            assertTrue(allText(work.body).contains("Refresh work details"));
+            button(work.body, "Refresh").performClick(); drain(h);
+            button(work.body, "Check execution status").performClick(); drain(h);
+            List<JSONObject> checks = fixture.workRequests.stream().filter(input -> input.optString("operation").equals("check")).toList();
+            assertEquals(2, checks.size());
+            assertEquals("updated-by-another-device", checks.get(1).getString("recovery_version"));
+            assertNotEquals(checks.get(0).getString("request_id"), checks.get(1).getString("request_id"));
+            assertTrue(allText(work.body).contains("Status checked only"));
         }
     }
     @Test public void incompleteFactsAllowOnlyServerAuthorizedProtectiveActionsAndExactQuestionSaves() throws Exception {

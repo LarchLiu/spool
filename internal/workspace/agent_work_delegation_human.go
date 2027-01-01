@@ -59,7 +59,7 @@ func (a *App) workDelegationPage(ctx context.Context, tx *sql.Tx, scope agentMCP
 	}
 	page.AutoDelegate = preferences.AutoDelegate
 	err = tx.QueryRowContext(ctx, `SELECT t.turn_id FROM sessions s JOIN turn_actors t ON t.session_id=s.id
-		WHERE s.id=? AND s.status='running' AND t.user_id=? AND t.actor_kind='user'
+		WHERE s.id=? AND s.status='running' AND t.user_id=? AND t.actor_kind IN ('user','work_recovery')
 		AND t.turn_id=(SELECT turn_id FROM turn_actors WHERE session_id=s.id ORDER BY started_at DESC,turn_id DESC LIMIT 1)`, scope.chat, user).Scan(&scope.turn)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return page, err
@@ -173,7 +173,14 @@ func (a *App) humanWorkDelegations(ctx context.Context, identity authIdentity, i
 				return nil, errAgentWorkAccess
 			}
 			scope.turn = in.OriginTurn
-			if err := a.checkDelegationParentTx(ctx, tx, scope); err != nil {
+			record, _, err := readWorkRecoveryForTurn(ctx, tx, scope)
+			if err != nil {
+				return nil, err
+			}
+			// 登录身份已由 humanWorkOperation 核验，自动回合还须匹配精确的来源和尝试。
+			parent := scope
+			parent.mandate = record.Mandate
+			if err := a.checkDelegationParentTx(ctx, tx, parent); err != nil {
 				return nil, err
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO agent_work_delegation_limits VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, identity.User.ID, scope.chat, scope.turn, in.Decision, time.Now().UnixMilli()); err != nil {

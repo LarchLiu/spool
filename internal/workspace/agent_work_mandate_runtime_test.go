@@ -171,11 +171,125 @@ func TestWorkMandateEventUsesLaterItemDelegationParent(t *testing.T) {
 				if !interruptedFirst {
 					finishWorkMandatePredecessorForTest(t, f.workHumanFixture, true)
 				}
-				if event := workMandateEventForTest(t, f.workHumanFixture, m.ID); event.SourceTurn != f.m.turn || event.State != "pending" || event.Cause != "backend_interrupted" {
+				event := workMandateEventForTest(t, f.workHumanFixture, m.ID)
+				if event.SourceTurn != f.m.turn || event.State != "pending" || event.Cause != "backend_interrupted" {
 					t.Fatal("later item delegation parent interruption lost recovery event", event)
+				}
+				runner := recoveryRunnerForTest(t, f.workHumanFixture)
+				if err := f.m.a.processWorkMandateEvent(t.Context(), event); err != nil {
+					t.Fatal(err)
+				}
+				waitRecoveryRun(t, runner)
+				runner.release <- struct{}{}
+				f.m.a.turns.Wait()
+				if done := readWorkMandateForTest(t, f.workHumanFixture, m.ID); done.AttemptsUsed != 1 || done.TurnID != "" || done.SpentActiveSeconds < 1 {
+					t.Fatal("delegation parent did not lead to one settled attempt", done)
 				}
 			})
 		}
+	}
+}
+
+func TestWorkMandateLatestParentAfterManualRecovery(t *testing.T) {
+	f, item := newWorkMandateHTTPFixture(t)
+	finishRecoveryParentForTest(t, f)
+	runner := recoveryRunnerForTest(t, f)
+	d := recoveryDetailsForTest(t, f, item.WorkID, 1)
+	humanWorkResult[agentWorkRecoveryResponse](t, f, recoveryInputForTest(f, d, "continue"))
+	run := waitRecoveryRun(t, runner)
+	remoteWorkCall(t, f.m.a, run.request.MCP, "bind_parent", item.agentWorkAssignmentRef).data(t)
+	runner.release <- struct{}{}
+	f.m.a.turns.Wait()
+	f.m = newFederationCodeModeFixture(t, f.m.remoteFixture)
+	remoteWorkCall(t, f.m.a, f.m.config, "bind_parent", item.agentWorkAssignmentRef).data(t)
+	d = recoveryDetailsForTest(t, f, item.WorkID, 1)
+	m := workMandateHTTPResultForTest(t, f, workMandateAuthorizeInputForTest(f, d)).Mandate
+	finishWorkMandatePredecessorForTest(t, f, true)
+	if event := workMandateEventForTest(t, f, m.ID); event.SourceTurn != f.m.turn {
+		t.Fatal("old recovery superseded the newer parent", event)
+	}
+}
+
+func TestWorkMandateMonitorBetweenFinishAndSettlement(t *testing.T) {
+	f, item := newWorkMandateHTTPFixture(t)
+	runner := recoveryRunnerForTest(t, f)
+	in := workMandateAuthorizeInputForTest(f, recoveryDetailsForTest(t, f, item.WorkID, 1))
+	in["max_attempts"] = 2
+	m := workMandateHTTPResultForTest(t, f, in).Mandate
+	finishWorkMandatePredecessorForTest(t, f, true)
+	if err := f.m.a.processWorkMandateEvent(t.Context(), workMandateEventForTest(t, f, m.ID)); err != nil {
+		t.Fatal(err)
+	}
+	run := waitRecoveryRun(t, runner)
+	if err := f.m.a.store.FinishTurn(f.m.origin, run.request.TurnID, agent.AgentResult{}, errors.New("interrupted"), chatmodel.StatusFailed); err != nil {
+		t.Fatal(err)
+	}
+	f.m.a.checkActiveWorkMandates(t.Context())
+	if current := readWorkMandateForTest(t, f, m.ID); current.State != "active" || run.ctx.Err() != nil {
+		t.Fatal("terminal attempt invalidated the remaining authorization", current.State, current.Reason)
+	}
+}
+
+func TestWorkMandateSignedRemotePredecessor(t *testing.T) {
+	for _, state := range []string{"pending", "acceptance_invalidated"} {
+		t.Run(state, func(t *testing.T) { runSignedRemoteRecovery(t, state) })
+	}
+}
+
+func runSignedRemoteRecovery(t *testing.T, state string) {
+	m, input, _, _ := remoteCandidateFixture(t)
+	testAgent(t, m.a.store)
+	m.b.turns.Wait()
+	candidate := captureCandidateForTest(t, m, input)
+	var reports struct{ Items []agentWorkReport }
+	if err := json.Unmarshal(remoteWorkCall(t, m.a, m.config, "reports", input.Execution).data(t), &reports); err != nil || len(reports.Items) != 1 {
+		t.Fatal("missing signed report", err)
+	}
+	submission := submitCandidateForTest(t, m, candidate, reports.Items[0], chatmodel.NewID())
+	token, identity, err := m.a.store.login(m.identity.User.Username, "test-password-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.identity = identity
+	f := workHumanFixture{m: m, token: token, candidate: candidate, submission: submission}
+	if state == "acceptance_invalidated" {
+		recoveryAcceptanceForTest(t, f, true)
+		remoteWorkCall(t, m.a, m.config, "parent_summary", map[string]any{"server": m.peer, "task_id": input.Execution.TaskID, "turn_id": input.Execution.TurnID, "status": "failed", "reason": "Late failed result"}).data(t)
+	}
+	runner := recoveryRunnerForTest(t, f)
+	d := recoveryDetailsForTest(t, f, candidate.WorkID, 1)
+	auth := workMandateHTTPResultForTest(t, f, workMandateAuthorizeInputForTest(f, d)).Mandate
+	finishWorkMandatePredecessorForTest(t, f, true)
+	if err := m.a.processWorkMandateEvent(t.Context(), workMandateEventForTest(t, f, auth.ID)); err != nil {
+		t.Fatal("completed remote worker blocked recovery", err, readWorkMandateForTest(t, f, auth.ID).Reason)
+	}
+	run := waitRecoveryRun(t, runner)
+	remoteWorkCall(t, m.a, run.request.MCP, "reports", input.Execution).data(t)
+	m.config, m.turn = run.request.MCP, run.request.TurnID
+	var task remoteAgentMCPTask
+	if err := json.Unmarshal(m.execute(t, "delegate", remoteWorkArgs(m, d.Remaining[0]), allowFederationCodeMode).data(t), &task); err != nil {
+		t.Fatal(err)
+	}
+	worker := m.b.runner.(*agentTaskMessageTestRunner)
+	select {
+	case <-worker.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("replacement worker did not start")
+	}
+	worker.advance <- struct{}{}
+	m.b.turns.Wait()
+	ref := agentWorkExecutionRef{Server: m.peer, TaskID: task.ID, TurnID: task.TurnID}
+	remoteWorkCall(t, m.a, m.config, "replace_execution", agentWorkReplaceInput{Source: input.Execution, Target: ref, Reason: "Use the new result"}).data(t)
+	input.Execution, input.RequestID = ref, chatmodel.NewID()
+	fresh := captureCandidateForTest(t, m, input)
+	f.candidate = fresh
+	f.submission = submitCandidateForTest(t, m, fresh, readyCandidateReport(t, m, fresh), chatmodel.NewID())
+	recoveryAcceptanceForTest(t, f, true)
+	retry := f.submission.Request
+	remoteWorkCall(t, m.a, m.config, "submit_candidate", retry).data(t)
+	retry.RequestID = chatmodel.NewID()
+	if !remoteWorkCall(t, m.a, m.config, "submit_candidate", retry).Result.IsError {
+		t.Fatal("resubmitted a result accepted during the recovery turn")
 	}
 }
 

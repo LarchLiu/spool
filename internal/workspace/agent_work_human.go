@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"spool/internal/i18n"
 	chatmodel "spool/internal/model"
 )
 
@@ -456,6 +457,10 @@ func (a *App) agentWorkHumanResponse(w http.ResponseWriter, r *http.Request, ide
 	}
 	value, err := a.agentWorkHuman(r.Context(), identity, in)
 	if err != nil {
+		if errors.Is(err, errStaleWorkCheck) {
+			apiJSON(w, http.StatusConflict, map[string]string{"code": "stale_work_check", "error": i18n.Translate(w.Header().Get("Content-Language"), err.Error())})
+			return
+		}
 		apiError(w, http.StatusConflict, err.Error())
 		return
 	}

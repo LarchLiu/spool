@@ -83,6 +83,73 @@ func recoveryAcceptanceForTest(t *testing.T, f workHumanFixture, risk bool) agen
 	return humanWorkResult[agentWorkAcceptance](t, f, f.decision(f.review(t).Review, decision))
 }
 
+func TestWorkRecoveryRetainedSubmissionAndReceipt(t *testing.T) {
+	for _, mode := range []string{"manual", "automatic", "other_work"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newWorkHumanFixture(t, true)
+			recoveryAcceptanceForTest(t, f, false)
+			work := f.candidate.WorkID
+			if mode == "other_work" {
+				var spec agentWorkSpec
+				if err := json.Unmarshal(callWorkTest(t, f.m, f.m.config, "save_spec", map[string]any{"goal": "Separate work", "scope": "Same chat", "acceptance": "Review", "input_excerpt": "Review the remote project"}).data(t), &spec); err != nil {
+					t.Fatal(err)
+				}
+				work = spec.WorkID
+			}
+			second := addOverviewItem(t, f.m, work, 1, true, "Unfinished item")
+			finishRecoveryParentForTest(t, f)
+			runner := recoveryRunnerForTest(t, f)
+			if mode == "automatic" {
+				f.m = newFederationCodeModeFixture(t, f.m.remoteFixture)
+				remoteWorkCall(t, f.m.a, f.m.config, "bind_parent", second.agentWorkAssignmentRef).data(t)
+				d := recoveryDetailsForTest(t, f, work, 1)
+				m := workMandateHTTPResultForTest(t, f, workMandateAuthorizeInputForTest(f, d)).Mandate
+				finishWorkMandatePredecessorForTest(t, f, true)
+				if err := f.m.a.processWorkMandateEvent(t.Context(), workMandateEventForTest(t, f, m.ID)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				d := recoveryDetailsForTest(t, f, work, 1)
+				humanWorkResult[agentWorkRecoveryResponse](t, f, recoveryInputForTest(f, d, "continue"))
+			}
+			run := waitRecoveryRun(t, runner)
+			remoteWorkCall(t, f.m.a, run.request.MCP, "bind_parent", second.agentWorkAssignmentRef).data(t)
+			in := f.submission.Request
+			var prior agentWorkSubmission
+			if err := json.Unmarshal(remoteWorkCall(t, f.m.a, run.request.MCP, "submit_candidate", in).data(t), &prior); err != nil || prior.ID != f.submission.ID {
+				t.Fatal("lost idempotent receipt", err)
+			}
+			in.RequestID = chatmodel.NewID()
+			if !remoteWorkCall(t, f.m.a, run.request.MCP, "submit_candidate", in).Result.IsError {
+				t.Fatal("resubmitted a candidate outside the remaining work")
+			}
+			if d := recoveryDetailsForTest(t, f, f.candidate.WorkID, 1); len(d.Retained) != 1 || d.Retained[0].SubmissionID != f.submission.ID {
+				t.Fatal("changed retained acceptance", d.Retained)
+			}
+		})
+	}
+}
+
+func TestWorkRecoveryStaleCheckBeforeReceipt(t *testing.T) {
+	f, item := newWorkMandateHTTPFixture(t)
+	d := recoveryDetailsForTest(t, f, item.WorkID, 1)
+	check := recoveryInputForTest(f, d, "check")
+	pause := recoveryInputForTest(f, d, "pause")
+	pause.Reason = "Changed from a second device"
+	humanWorkResult[agentWorkRecoveryResponse](t, f, pause)
+	response := f.request(check, true)
+	var failure struct{ Code string }
+	if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &failure) != nil || failure.Code != "stale_work_check" {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	d = recoveryDetailsForTest(t, f, item.WorkID, 1)
+	current := recoveryInputForTest(f, d, "check")
+	result := humanWorkResult[agentWorkRecoveryResponse](t, f, current)
+	if again := humanWorkResult[agentWorkRecoveryResponse](t, f, current); again.RecoveryID != result.RecoveryID || result.State != "checked" {
+		t.Fatal("lost admitted check", again)
+	}
+}
+
 func TestWorkRecoveryDetailsPersistPartialFactsAndLifecycle(t *testing.T) {
 	for _, risk := range []bool{false, true} {
 		t.Run(map[bool]string{false: "接受沿用", true: "风险沿用"}[risk], func(t *testing.T) {

@@ -222,7 +222,10 @@ func (a *App) captureWorkCandidate(ctx context.Context, grant agentMCPGrant, in 
 			return nil, err
 		}
 		prior, found, err = readWorkCandidateRequest(ctx, tx, grant, in)
-		return target, err
+		if err != nil || found {
+			return target, err
+		}
+		return target, a.checkRecoveryItemMutation(ctx, tx, grant, target.Item.agentWorkAssignmentRef)
 	})
 	if err != nil {
 		return nil, err
@@ -256,6 +259,9 @@ func (a *App) captureWorkCandidate(ctx context.Context, grant agentMCPGrant, in 
 		}
 		if stored, found, err := readWorkCandidateRequest(ctx, tx, grant, in); err != nil || found {
 			return stored, err
+		}
+		if err := a.checkRecoveryItemMutation(ctx, tx, grant, current.Item.agentWorkAssignmentRef); err != nil {
+			return nil, err
 		}
 		var count int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_work_candidates WHERE user_id=? AND origin_chat=? AND item_id=? AND item_revision=?`,

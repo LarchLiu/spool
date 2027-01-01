@@ -179,6 +179,23 @@ func (a *App) checkWorkRecoveryWrite(ctx context.Context, tx *sql.Tx, grant agen
 	if err != nil || !recovery {
 		return err
 	}
+	return a.checkRecoveryRemainingItem(ctx, tx, grant, record, workID, item)
+}
+
+// 仅约束恢复回合的新写入。历史收据、普通回合和人工复核沿用各自的权限规则。
+func (a *App) checkRecoveryItemMutation(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, ref agentWorkAssignmentRef) error {
+	record, recovering, err := readWorkRecoveryForTurn(ctx, tx, grant)
+	if err != nil || !recovering {
+		return err
+	}
+	item, err := readWorkItem(ctx, tx, grant, ref)
+	if err != nil {
+		return err
+	}
+	return a.checkRecoveryRemainingItem(ctx, tx, grant, record, item.WorkID, &item)
+}
+
+func (a *App) checkRecoveryRemainingItem(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, record agentWorkRecoveryRecord, workID string, item *agentWorkItem) error {
 	life, err := readWorkLifecycle(ctx, tx, grant, record.WorkID)
 	if err != nil {
 		return err
@@ -193,28 +210,50 @@ func (a *App) checkWorkRecoveryWrite(ctx context.Context, tx *sql.Tx, grant agen
 	if spec.Revision != record.SpecRevision {
 		return errWorkRecoveryChanged
 	}
-	if item != nil {
-		latest, err := readWorkItem(ctx, tx, grant, agentWorkAssignmentRef{ItemID: item.ItemID})
-		if err != nil {
-			return err
-		}
-		if !latest.Required || latest.ItemRevision != item.ItemRevision || latest.SpecRevision != record.SpecRevision {
-			return errWorkRecoveryChanged
-		}
-		_, accepted, err := a.workProgressAcceptanceForItem(ctx, tx, grant, latest.agentWorkAssignmentRef)
-		if err != nil {
-			return err
-		}
-		if accepted {
-			return errors.New("This work item is already accepted; do not start another execution")
-		}
+	if item == nil {
+		return nil
 	}
-	if item != nil && !slices.ContainsFunc(record.Remaining, func(original agentWorkItem) bool {
+	if !slices.ContainsFunc(record.Remaining, func(original agentWorkItem) bool {
 		return original.agentWorkAssignmentRef == item.agentWorkAssignmentRef && original.WorkID == item.WorkID && original.SpecRevision == item.SpecRevision && original.Server == item.Server && original.Project == item.Project && original.Workspace == item.Workspace && original.Backend == item.Backend && original.Required == item.Required && original.Deliverable == item.Deliverable && slices.Equal(original.Dependencies, item.Dependencies)
 	}) {
 		return errWorkRecoveryChanged
 	}
+	latest, err := readWorkItem(ctx, tx, grant, agentWorkAssignmentRef{ItemID: item.ItemID})
+	if err != nil {
+		return err
+	}
+	if !latest.Required || latest.ItemRevision != item.ItemRevision || latest.SpecRevision != record.SpecRevision {
+		return errWorkRecoveryChanged
+	}
+	submission, err := recoveryAcceptanceSubmission(ctx, tx, grant, latest.agentWorkAssignmentRef)
+	if err != nil || submission == "" {
+		return err
+	}
+	review, err := a.reviewWorkCandidate(ctx, tx, grant, submission)
+	if err != nil {
+		return err
+	}
+	state, err := workAcceptanceState(ctx, tx, grant, review)
+	if err != nil {
+		return err
+	}
+	if state == "accepted" || state == "accepted_unverified" {
+		return errors.New("This work item is already accepted; do not start another execution")
+	}
 	return nil
+}
+
+// 仅最新提交有过接受决定时才需复核该决定是否仍然有效。
+func recoveryAcceptanceSubmission(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, ref agentWorkAssignmentRef) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT submission_id FROM agent_work_acceptances WHERE submission_id=(
+		SELECT submission_id FROM agent_work_submissions WHERE user_id=? AND origin_chat=? AND item_id=? AND item_revision=? ORDER BY sequence DESC LIMIT 1)
+		AND json_extract(body,'$.request.decision') IN ('accept','accept_unverified') LIMIT 1`,
+		grant.identity.User.ID, grant.chat, ref.ItemID, ref.ItemRevision).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }
 
 func recoveryRequestMatches(a, b agentWorkHumanRequest) bool {
@@ -420,7 +459,7 @@ func (a *App) workRecoveryDetailsTx(ctx context.Context, tx *sql.Tx, scope agent
 	if err := a.workRecoveryExecutionBlockers(ctx, tx, scope, spec, live, &d); err != nil {
 		return d, err
 	}
-	questions, complete, err := workRecoveryQuestions(ctx, tx, scope, spec)
+	questions, complete, err := workRecoveryQuestions(ctx, tx, scope, spec, d.Overview.replaced)
 	if err != nil {
 		return d, err
 	}
@@ -521,10 +560,11 @@ func boundWorkRecoveryDetails(d *agentWorkRecoveryDetails) {
 	}
 }
 
-func workRecoveryQuestions(ctx context.Context, tx *sql.Tx, scope agentMCPGrant, spec agentWorkSpec) ([]agentWorkRecoveryQuestion, bool, error) {
+func workRecoveryQuestions(ctx context.Context, tx *sql.Tx, scope agentMCPGrant, spec agentWorkSpec, replaced map[string]bool) ([]agentWorkRecoveryQuestion, bool, error) {
 	// 已处理的历史问题不占恢复预算；未答的过期问题和人工补答仍按精确工作项保留。
 	// 流式读取而非按历史总条数截断，预算只约束实际需要交给新回合的上下文。
-	rows, err := tx.QueryContext(ctx, `SELECT q.body,i.item_id,i.revision,COALESCE(s.body,'') FROM agent_attentions q JOIN agent_work_assignments a ON a.user_id=q.user_id AND a.origin_chat=q.origin_chat AND a.server=q.server AND a.task_id=q.task_id AND a.turn_id=q.turn_id JOIN agent_work_items i ON i.item_id=a.item_id AND i.revision=a.item_revision LEFT JOIN agent_work_saved_answers s ON s.user_id=q.user_id AND s.origin_chat=q.origin_chat AND s.work_id=i.work_id AND s.attention_id=q.id AND s.item_id=i.item_id AND s.item_revision=i.revision WHERE q.user_id=? AND q.origin_chat=? AND i.work_id=? AND i.spec_revision=? AND NOT EXISTS(SELECT 1 FROM agent_work_items n WHERE n.item_id=i.item_id AND n.revision>i.revision) AND (s.attention_id IS NOT NULL OR (COALESCE(json_extract(q.body,'$.state'),'')<>'processed' AND (COALESCE(json_extract(q.body,'$.state'),'')<>'expired' OR COALESCE(json_extract(q.body,'$.answer.processed_at'),0)<=0))) ORDER BY q.rowid`, scope.identity.User.ID, scope.chat, spec.WorkID, spec.Revision)
+	rows, err := tx.QueryContext(ctx, `SELECT q.body,i.item_id,i.revision,COALESCE(s.body,'') FROM agent_attentions q JOIN agent_work_assignments a ON a.user_id=q.user_id AND a.origin_chat=q.origin_chat AND a.server=q.server AND a.task_id=q.task_id AND a.turn_id=q.turn_id JOIN agent_work_items i ON i.item_id=a.item_id AND i.revision=a.item_revision LEFT JOIN agent_work_saved_answers s ON s.user_id=q.user_id AND s.origin_chat=q.origin_chat AND s.work_id=i.work_id AND s.attention_id=q.id AND s.item_id=i.item_id AND s.item_revision=i.revision WHERE q.user_id=? AND q.origin_chat=? AND i.work_id=? AND i.spec_revision=? AND NOT EXISTS(SELECT 1 FROM agent_work_items n WHERE n.item_id=i.item_id AND n.revision>i.revision)
+	 AND (s.attention_id IS NOT NULL OR (COALESCE(json_extract(q.body,'$.state'),'')<>'processed' AND (COALESCE(json_extract(q.body,'$.state'),'')<>'expired' OR COALESCE(json_extract(q.body,'$.answer.processed_at'),0)<=0))) ORDER BY q.rowid`, scope.identity.User.ID, scope.chat, spec.WorkID, spec.Revision)
 	if err != nil {
 		return nil, false, err
 	}
@@ -542,6 +582,10 @@ func workRecoveryQuestions(ctx context.Context, tx *sql.Tx, scope agentMCPGrant,
 		}
 		if err := json.Unmarshal(body, &question); err != nil {
 			return out, false, err
+		}
+		ref := agentWorkExecutionRef{Server: question.Server, TaskID: question.TaskID, TurnID: question.TurnID}
+		if replaced[ref.key()] {
+			continue
 		}
 		value := agentWorkRecoveryQuestion{AttentionID: question.ID, agentWorkAssignmentRef: item, Server: question.Server, TaskID: question.TaskID, TurnID: question.TurnID, Question: question.Question, Options: question.Options, State: question.State}
 		if saved != "" {

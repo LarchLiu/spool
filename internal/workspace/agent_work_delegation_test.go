@@ -82,6 +82,84 @@ func (f workDelegationFixture) worker(t *testing.T) agent.AgentRequest {
 	}
 }
 
+func TestWorkParentSummaryForOrdinaryDelegation(t *testing.T) {
+	f := newWorkDelegationFixture(t)
+	args := f.args()
+	delete(args, "work")
+	var task remoteAgentMCPTask
+	if err := json.Unmarshal(f.m.execute(t, "delegate", args, allowFederationCodeMode).data(t), &task); err != nil {
+		t.Fatal(err)
+	}
+	f.worker(t)
+	ref := agentWorkExecutionRef{Server: localAgentServer, TaskID: task.ID, TurnID: task.TurnID}
+	parentCandidateReport(t, f.m, ref, agentWorkReportContent{Status: "progress", Completed: "Observed ordinary worker"})
+}
+
+func TestWorkMandateDelegationManagement(t *testing.T) {
+	for _, limit := range []string{"", "confirm_each", "paused"} {
+		t.Run("prior_limit="+limit, func(t *testing.T) {
+			f, item := newWorkMandateHTTPFixture(t)
+			runner := recoveryRunnerForTest(t, f)
+			if limit != "" {
+				humanWorkResult[workDelegationPage](t, f, agentWorkHumanRequest{Operation: "limit_delegation", OriginChat: f.m.origin, OriginTurn: f.m.turn, Decision: limit})
+			}
+			d := recoveryDetailsForTest(t, f, item.WorkID, 1)
+			m := workMandateHTTPResultForTest(t, f, workMandateAuthorizeInputForTest(f, d)).Mandate
+			finishWorkMandatePredecessorForTest(t, f, true)
+			if err := f.m.a.processWorkMandateEvent(t.Context(), workMandateEventForTest(t, f, m.ID)); err != nil {
+				t.Fatal(err)
+			}
+			run := waitRecoveryRun(t, runner)
+			f.m.config, f.m.turn, f.m.direct = run.request.MCP, run.request.TurnID, true
+			args := map[string]any{"server": "local", "project": item.Project, "agent": "codex", "message": "Inspect this item", "request_id": chatmodel.NewID(), "work": item.agentWorkAssignmentRef}
+			page := humanWorkResult[workDelegationPage](t, f, agentWorkHumanRequest{Operation: "delegations", OriginChat: f.m.origin})
+			if page.Turn != f.m.turn {
+				t.Fatal("missing recovery turn", page)
+			}
+			if limit != "" {
+				if page.Mode != "confirm_each" {
+					t.Fatal("lost prior limit", page)
+				}
+				asked := false
+				result := f.m.executeDecision(t, "federation.delegate", args, func(req chatmodel.ApprovalRequest) chatmodel.ApprovalResponse {
+					asked = true
+					for _, choice := range req.Decisions {
+						if choice.ID == allowWorkTurn {
+							t.Error("offered reusable approval")
+						}
+					}
+					return chatmodel.ApprovalResponse{Decision: "deny"}
+				})
+				if !asked || !result.Result.IsError {
+					t.Fatal("did not require individual approval")
+				}
+				return
+			}
+			f.m.executeDecision(t, "federation.delegate", args, func(chatmodel.ApprovalRequest) chatmodel.ApprovalResponse {
+				return chatmodel.ApprovalResponse{Decision: allowWorkTurn}
+			}).data(t)
+			waitRecoveryRun(t, runner)
+			page = humanWorkResult[workDelegationPage](t, f, agentWorkHumanRequest{Operation: "delegations", OriginChat: f.m.origin})
+			if len(page.Items) != 1 || !page.Items[0].Active || page.Items[0].Turn != page.Turn {
+				t.Fatal("live approval shown expired", page)
+			}
+			page = humanWorkResult[workDelegationPage](t, f, agentWorkHumanRequest{Operation: "revoke_delegation", OriginChat: f.m.origin, ApprovalID: page.Items[0].ID})
+			if page.Items[0].Active || page.Items[0].Revoked == 0 {
+				t.Fatal("approval still live after revocation")
+			}
+			args["request_id"] = chatmodel.NewID()
+			if !f.m.execute(t, "delegate", args, func(chatmodel.ApprovalRequest) bool { return false }).Result.IsError {
+				t.Fatal("reused revoked approval")
+			}
+			page = humanWorkResult[workDelegationPage](t, f, agentWorkHumanRequest{Operation: "limit_delegation", OriginChat: f.m.origin, OriginTurn: f.m.turn, Decision: "paused"})
+			if page.Mode != "paused" {
+				t.Fatal("could not pause new delegations", page)
+			}
+			workMandateHTTPResultForTest(t, f, workMandateRevokeInputForTest(f, item.WorkID, m))
+		})
+	}
+}
+
 func TestWorkDelegationExplicitGrantReworkAndAudit(t *testing.T) {
 	t.Parallel()
 	f := newWorkDelegationFixture(t)

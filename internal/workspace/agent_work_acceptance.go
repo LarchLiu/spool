@@ -154,6 +154,9 @@ func (a *App) submitWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 	if !errors.Is(err, errAgentWorkAccess) {
 		return stored, err
 	}
+	if err := a.checkRecoveryItemMutation(ctx, tx, grant, candidate.agentWorkAssignmentRef); err != nil {
+		return stored, err
+	}
 	report, err := readCandidateWorkReport(ctx, tx, grant, candidate, in.ReportID)
 	if err != nil {
 		return stored, err
@@ -386,6 +389,9 @@ func (a *App) decideWorkCandidateAs(ctx context.Context, tx *sql.Tx, grant agent
 		return stored, nil
 	}
 	if !errors.Is(err, errAgentWorkAccess) {
+		return stored, err
+	}
+	if err := a.checkRecoveryItemMutation(ctx, tx, grant, candidate.agentWorkAssignmentRef); err != nil {
 		return stored, err
 	}
 	if _, err := a.readWorkEvidenceCandidate(ctx, tx, grant, candidate.ID, true); err != nil {
