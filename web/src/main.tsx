@@ -4618,7 +4618,7 @@ function App() {
             {chatLibrary.error && <div className="error" role="alert">{chatLibrary.error}</div>}
             <RemoteTargetChip remote={remote} t={t} />
             <RemoteCalls remote={remote} t={t} onError={fail} onContext={useRemoteContext} onOpenChat={openChat} />
-            {chatID && composerWritable && !user?.source_server_id && <WorkAcceptanceControl key={remote.contextKey} remote={remote} t={t} />}
+            {chatID && composerWritable && !user?.source_server_id && <WorkAcceptanceControl key={remote.contextKey} remote={remote} t={t} onError={fail} onContext={useRemoteContext} onOpenChat={openChat} />}
             {!!files.length && (
               <div className="composer-attachments">
                 <AttachmentCards

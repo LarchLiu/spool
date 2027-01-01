@@ -55,6 +55,26 @@ test("待验收交回显示为宿主事项，不冒充模型答复或新用户�
   assert.doesNotMatch(html, /user-row|user-message/);
 });
 
+test("work progress notices remain visible without replacing the model answer", () => {
+  for (const text of [
+    "Work has made no substantive progress across two completed rework or review round trips. Change the plan, explain the basis for continuing, or ask the user to decide. The work remains unfinished.",
+    "Work still has no substantive progress after the replanning reminder. This turn is handing the unfinished work back to the user. No healthy Worker was stopped and no work or Thread was automatically closed.",
+  ]) {
+    const system = { role: "system", kind: "work_progress", text, id: "progress" };
+    for (const phase of ["final_answer", undefined]) {
+      const value = turnPresentation([message("Parent finished", phase), system], false);
+      assert.equal(value.answer, "Parent finished");
+      assert.deepEqual(value.process, [system]);
+      const activities = activitiesFromParts(value.process, "codex", t);
+      assert.equal(activities.length, 1);
+      assert.equal(activities[0].detail, text);
+      const html = renderToStaticMarkup(createElement(ToolActivityList, { parts: value.process, backend: "codex", t, live: true }));
+      assert.match(html, /work.overview/);
+      assert.doesNotMatch(html, /user-row|user-message/);
+    }
+  }
+});
+
 test("新答复只执行当前模型答复中的组件，历史正文保持源码", () => {
   const source = '```intelligent-ui\nexport default () => <Text>local</Text>;\n```\n';
   const old = { ...message(source, undefined, "old"), text_origin: "model" };

@@ -36,6 +36,8 @@ public class MainActivityRemoteAgentsTest {
         JSONArray workChecks;
         JSONObject workHostPage, workReadPage, workReviewPage, workGrants, workReworkPage;
         String workVerification = "";
+        final List<JSONObject> overviewWorks = new ArrayList<>();
+        boolean failOverview;
         final List<JSONObject> workRequests = new ArrayList<>();
         String remoteMessage = "";
         int delegatedTurns;
@@ -63,7 +65,18 @@ public class MainActivityRemoteAgentsTest {
                         case "list":
                             if (failWorkList) { failWorkList = false; return envelope(503, json("error", "List unavailable")); }
                             if (workGrants != null) return envelope(200, json("work_delegations", true, "items", new JSONArray()));
-                            return envelope(200, json("items", new JSONArray().put(json("submission_id", "submitted", "item_id", "item", "item_revision", 1, "request", json("candidate_id", "candidate")))));
+                            JSONObject listed = json("items", new JSONArray().put(json("submission_id", "submitted", "item_id", "item", "item_revision", 1, "request", json("candidate_id", "candidate"))));
+                            if (!overviewWorks.isEmpty() && !input.has("after")) listed.put("work_overview", true).put("next", 40);
+                            if (input.has("after")) assertEquals(40, input.getInt("after"));
+                            return envelope(200, listed);
+                        case "overview":
+                            assertFalse(overviewWorks.isEmpty()); assertFalse(input.has("request_id"));
+                            assertEquals(input.has("after") ? 3 : 2, input.length());
+                            if (failOverview && !input.has("after")) { failOverview = false; return envelope(503, json("error", "Facts unavailable")); }
+                            int cursor = input.optInt("after"), index = Math.max(0, cursor - 1);
+                            JSONObject page = json("items", new JSONArray().put(overviewWorks.get(index)));
+                            if (cursor < overviewWorks.size()) page.put("next", cursor + 1);
+                            return envelope(200, page);
                         case "delegations": return envelope(200, workGrants);
                         case "revoke_delegation":
                             assertEquals("original", input.getString("approval_id")); assertEquals(3, input.length());
@@ -383,6 +396,69 @@ public class MainActivityRemoteAgentsTest {
             assertTrue(button(dialog.body, "Accept candidate").isEnabled()); button(dialog.body, "Accept candidate").performClick(); drain(h);
             assertEquals(1, fixture.workRequests.stream().filter(input -> input.optString("operation").equals("decide")).count());
             ((NativeRemoteAgents) h.get("remoteAgents")).suspend(); assertFalse(dialog.isShowing());
+        }
+    }
+
+    @Test public void workOverviewUsesServerStagesKeepsAllActionsAndDeduplicatesPages() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture();
+            String[] stages = {"cleanup_unconfirmed", "delivery_failed", "awaiting_approval", "awaiting_answer", "parent_reviewing", "awaiting_review", "rework_required", "failed", "blocked", "unreachable", "stopped", "working", "queued", "waiting", "unassigned", "done", "no_work", "unknown"};
+            String[] labels = {"Stop unconfirmed", "Delivery failed", "Awaiting approval", "Awaiting answer", "Parent agent reviewing", "Awaiting acceptance review", "Rework required", "Failed", "Blocked", "Execution status unverified", "Stopped", "Working", "Queued", "Waiting for a confirmed condition", "Unassigned", "Done", "No work confirmed", "Unknown"};
+            JSONArray actions = new JSONArray().put(json("kind", "awaiting_approval", "owner", "user", "item_id", "approval-item", "server", "missing-server", "task_id", "approval-task", "turn_id", "approval-turn", "attention_id", "precise-attention"))
+                    .put(json("kind", "awaiting_review", "owner", "parent_agent", "item_id", "review-item", "submission_id", "submitted"))
+                    .put(json("kind", "failed", "owner", "worker", "item_id", "failed-item"))
+                    .put(json("kind", "replan", "owner", "parent_agent")).put(json("kind", "take_over", "owner", "user"));
+            for (int i = 0; i < stages.length; i++) fixture.overviewWorks.add(json("work_id", "work-" + i, "spec_revision", 3, "goal", i == 0 ? "Parallel work" : "Work " + i, "primary_stage", stages[i], "facts_version", "facts-one", "complete", i != 15,
+                    "counters", i == 0 ? json("total_items", 3, "required_items", 3, "awaiting_approval", 1, "failed", 1, "unverified", 1, "required_actions", 5) : json("total_items", 1, "required_items", 1, "unverified", i == 15 ? 1 : 0),
+                    "required_actions", i == 0 ? actions : new JSONArray(),
+                    "items", i == 0 ? new JSONArray().put(json("item_id", "review-item", "item_revision", 2, "deliverable", "Current candidate", "required", true, "stage", "awaiting_review", "submission_id", "submitted", "candidate_id", "candidate"))
+                            .put(json("item_id", "optional-item", "item_revision", 1, "deliverable", "Optional appendix", "required", false, "stage", "working")) : new JSONArray().put(json("item_id", "item-" + i, "item_revision", 1, "deliverable", "Server item", "required", true, "stage", "working"))));
+            prepare(h, fixture); button(h.get("root"), "Work acceptance").performClick(); drain(h);
+            NativeWorkAcceptance work = ReflectionHelpers.getField(h.get("remoteAgents"), "workDialog");
+            NativeDialog dialog = ReflectionHelpers.getField(work, "dialog");
+            String body = allText(dialog.body);
+            for (String line : List.of("Work overview", "Primary stage: Stop unconfirmed", "Facts version: facts-one", "Awaiting approval: 1", "Failed: 1", "Unverified: 1", "Awaiting approval · Responsible party: User", "Awaiting acceptance review · Responsible party: Parent agent", "Failed · Responsible party: Worker", "Replan required · Responsible party: Parent agent", "User takeover required · Responsible party: User", "attention_id=precise-attention", "Unverified candidates remain marked, including those accepted with an explicit risk exception.")) assertTrue(line, body.contains(line));
+            assertNull(button(dialog.body, "Open execution details"));
+            button(dialog.body, "Review candidate").performClick(); drain(h); assertTrue(allText(dialog.body).contains("Review artifact"));
+            button(dialog.body, "Back").performClick(); drain(h);
+            long overviewRequests = fixture.workRequests.stream().filter(input -> input.optString("operation").equals("overview")).count();
+            button(dialog.body, "Load more").performClick(); drain(h);
+            assertEquals(overviewRequests, fixture.workRequests.stream().filter(input -> input.optString("operation").equals("overview")).count());
+            assertEquals(1, views(dialog.body, TextView.class).stream().filter(view -> view.getText().toString().equals("item · 1 · candidate")).count());
+            for (int cursor = 1; cursor <= stages.length; cursor++) {
+                button(dialog.body, "Load more · Work overview").performClick(); drain(h);
+                assertTrue(allText(dialog.body).contains("Primary stage: " + labels[Math.max(0, cursor - 1)]));
+                assertEquals(1, views(dialog.body, TextView.class).stream().filter(view -> view.getText().toString().equals("Parallel work")).count());
+            }
+            assertNull(button(dialog.body, "Load more · Work overview"));
+            assertTrue(allText(dialog.body).contains("Primary stage: Done"));
+            assertTrue(allText(dialog.body).contains("Incomplete work overview. Some facts could not be read; completion is not verified."));
+            fixture.failOverview = true; button(dialog.body, "Refresh").performClick(); drain(h);
+            assertTrue(allText(dialog.body).contains("Facts unavailable")); assertTrue(allText(dialog.body).contains("Work overview unavailable. Refresh to retry; completion is not verified."));
+            assertFalse(allText(dialog.body).contains("Primary stage: Done"));
+            button(dialog.body, "Refresh").performClick(); drain(h);
+            assertEquals(1, views(dialog.body, TextView.class).stream().filter(view -> view.getText().toString().equals("Parallel work")).count());
+            assertTrue(fixture.workRequests.stream().allMatch(input -> List.of("list", "overview", "review").contains(input.optString("operation"))));
+        }
+    }
+
+    @Test public void workOverviewLocalizesAndOpensOnlyTheReferencedExecution() throws Exception {
+        for (String[] labels : new String[][] {{"en", "Work acceptance", "Work overview", "Awaiting answer", "Open execution details"}, {"zh-CN", "工作验收", "工作总览", "待答复", "打开执行详情"}, {"ja", "作業の検収", "作業の概要", "回答待ち", "実行の詳細を開く"}}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                Fixture fixture = new Fixture();
+                fixture.overviewWorks.add(json("work_id", "linked-work", "spec_revision", 1, "goal", "Linked work", "primary_stage", "awaiting_answer", "facts_version", "facts", "complete", true, "counters", json("awaiting_answer", 1), "items", new JSONArray(),
+                        "required_actions", new JSONArray().put(json("kind", "awaiting_answer", "owner", "worker", "server", "local", "task_id", "linked-task", "turn_id", "exact-turn", "attention_id", "question"))));
+                JSONObject task = json("task_id", "linked-task", "turn_id", "exact-turn", "conversation_id", "child", "agent", "codex", "status", "completed", "text", "Exact execution evidence");
+                fixture.extraCalls.put(json("server", "local", "task", task)).put(json("server", "local", "history_only", true, "task", new JSONObject(task.toString()).put("turn_id", "other-turn").put("text", "Other execution evidence")));
+                h.set("language", labels[0]); h.call("render"); prepare(h, fixture); tick(); drain(h);
+                button(h.get("root"), labels[1]).performClick(); drain(h);
+                NativeWorkAcceptance work = ReflectionHelpers.getField(h.get("remoteAgents"), "workDialog");
+                NativeDialog workDialog = ReflectionHelpers.getField(work, "dialog");
+                assertTrue(allText(workDialog.body).contains(labels[2])); assertTrue(allText(workDialog.body).contains(labels[3]));
+                button(workDialog.body, labels[4]).performClick(); drain(h);
+                assertTrue(allText(dialog(h).body).contains("Exact execution evidence")); assertFalse(allText(dialog(h).body).contains("Other execution evidence"));
+                assertFalse(workDialog.isShowing());
+            }
         }
     }
 

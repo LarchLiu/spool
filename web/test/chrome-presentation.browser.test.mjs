@@ -575,7 +575,7 @@ test(
     assert.equal(await dialog.getByRole("button", {name: "Language", exact: true}).count(), 1);
     assert.equal(await dialog.locator('[data-personalization-field="text_size"]').count(), 1);
     const appearanceTab = dialog.getByRole("tab", {name: "Appearance and language", exact: true});
-    const delegationTab = dialog.getByRole("tab", {name: "Delegation automation", exact: true});
+    const delegationTab = dialog.getByRole("tab", {name: "Delegation and approvals", exact: true});
     const appearancePanel = dialog.getByRole("tabpanel", {name: "Appearance and language", exact: true});
     assert.equal(await appearanceTab.getAttribute("aria-selected"), "true");
     assert.equal(await dialog.getByRole("switch").count(), 0);
@@ -588,7 +588,7 @@ test(
     assert.equal(await delegationTab.getAttribute("aria-selected"), "true");
     assert.equal(await delegationTab.evaluate(node => node === document.activeElement), true);
     assert.equal(await appearancePanel.count(), 0);
-    const server = dialog.getByRole("tabpanel", {name: "Delegation automation", exact: true});
+    const server = dialog.getByRole("tabpanel", {name: "Delegation and approvals", exact: true});
     assert.match(await server.textContent(), /Synthetic server · Person/);
     const toggle = server.getByRole("switch").first();
     await toggle.waitFor();

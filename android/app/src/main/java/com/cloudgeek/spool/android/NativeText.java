@@ -350,7 +350,7 @@ final class NativeText {
             case "DeepSeek Harness response failed": return "DeepSeek Harness 回复失败";
             case "Default": return "默认";
             case "Delegate to a remote agent": return "委托给远端 Agent";
-            case "Delegation automation": return "委派自动化";
+            case "Delegation and approvals": return "委派与审批";
             case "Delegation rounds": return "委派轮次";
             case "Delete": return "删除";
             case "Delete chat": return "删除对话";
@@ -783,6 +783,7 @@ final class NativeText {
             case "Open in Browser": return "在浏览器中打开";
             case "Open sidebar": return "打开侧边栏";
             case "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": return "请用同一账号登录此服务器，打开桌面端或 Web 端的 Spool 主工作区。在这部手机上打开「开发者选项 → 无线调试 → 使用二维码配对设备」，然后扫描主工作区里的二维码。";
+            case "Optional": return "可选";
             case "Or pick one you like": return "也可以选一个喜欢的";
             case "Other answer": return "其他回答";
             case "Other windows changed these colors. Your draft is kept. Reload or confirm overwrite.": return "其他窗口已更改这些配色，草稿已保留。请重新加载或确认覆盖。";
@@ -838,13 +839,13 @@ final class NativeText {
             case "Prefer the paired server on your LAN; use its relay when away. Both paths verify the same server identity.": return "优先通过局域网连接已配对的服务器，外出时使用中继，两种方式都验证同一服务器身份。";
             case "Prepare DeepSeek Harness before using native Skills": return "使用原生 Skill 前，请先准备 DeepSeek Harness";
             case "Prepare a project first.": return "先准备一个项目。";
-            case "Prepare agent": return "准备 Agent";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "Prepare agent": return "准备 Agent";
             case "Prepare creates or resumes an agent session.": return "准备会创建或恢复 Agent 会话。";
             case "Prepare this chat's Agent before using native commands.": return "请先准备此聊天的 Agent，再使用原生命令。";
             case "Preparing Agent…": return "正在准备 Agent…";
@@ -1044,13 +1045,13 @@ final class NativeText {
             case "Secondary text": return "次要文字";
             case "Select MCPs for this chat": return "选择此对话使用的 MCP";
             case "Select model": return "选择模型";
-            case "Select online people": return "选择在线成员";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "Select online people": return "选择在线成员";
             case "Select this chat's current agent to run session commands": return "请选择此会话当前的 Agent 来执行会话命令";
             case "Select this chat's current agent to view or clear its goal": return "请切回此聊天当前的 Agent，再查看或清除目标";
             case "Selected": return "已选择";
@@ -1250,13 +1251,13 @@ final class NativeText {
             case "Thumbs": return "Thumbs";
             case "Title": return "标题";
             case "To": return "到";
-            case "Too many active groups. Try again after unused groups close.": return "当前群聊数量已达上限，请等待闲置群聊关闭后再试。";
             default: return null;
         }
     }
 
     private static String chinese6(String key) {
         switch (key) {
+            case "Too many active groups. Try again after unused groups close.": return "当前群聊数量已达上限，请等待闲置群聊关闭后再试。";
             case "Too many devices are pairing. Try again shortly.": return "正在配对的设备过多，请稍后重试。";
             case "Tool approval": return "工具授权";
             case "Tool input": return "工具输入";
@@ -1347,8 +1348,10 @@ final class NativeText {
             case "Work acceptance": return "工作验收";
             case "Work authorizations": return "工作授权";
             case "Work context incomplete. Independent verification is unavailable.": return "工作上下文不完整，无法独立核查。";
+            case "Work has made no substantive progress across two completed rework or review round trips. Change the plan, explain the basis for continuing, or ask the user to decide. The work remains unfinished.": return "连续两次已结束的返修或审核往返均无实质进展。请调整计划、说明继续推进的依据，或请用户决定。工作仍未完成。";
             case "Work in progress": return "工作进行中";
             case "Work share": return "工作分享";
+            case "Work still has no substantive progress after the replanning reminder. This turn is handing the unfinished work back to the user. No healthy Worker was stopped and no work or Thread was automatically closed.": return "重新规划提醒后仍无实质进展。本回合正将未完成的工作交回用户。未停止任何健康 Worker，也未自动关闭任何工作或 Thread。";
             case "Worked for {minutes}m {seconds}s": return "已工作 {minutes} 分 {seconds} 秒";
             case "Worked for {seconds}s": return "已工作 {seconds} 秒";
             case "Worker report (not verified)": return "Worker 报告（未经核实）";
@@ -1454,15 +1457,15 @@ final class NativeText {
             case "meetings.noNotesAgents": return "没有可用于生成会议纪要和待办的 Agent。";
             case "meetings.noSpeakers": return "暂未标注说话人。";
             case "meetings.noTasks": return "暂无待办建议。";
-            case "meetings.noTranscript": return "暂无转录。";
-            case "meetings.notes": return "纪要";
-            case "meetings.notesConfirm": return "为生成纪要和建议待办，会议标题、正文、时间戳和说话人标签将发送给所选 Agent 及其模型提供方，必要时分批发送。没有可用的对话稿时，会改用符合长度限制的原始转录，其中可能包含手工标注的说话人姓名。正文也可能含有可识别身份的信息。不会发送录音或对话稿显示名称。";
             default: return null;
         }
     }
 
     private static String chinese7(String key) {
         switch (key) {
+            case "meetings.noTranscript": return "暂无转录。";
+            case "meetings.notes": return "纪要";
+            case "meetings.notesConfirm": return "为生成纪要和建议待办，会议标题、正文、时间戳和说话人标签将发送给所选 Agent 及其模型提供方，必要时分批发送。没有可用的对话稿时，会改用符合长度限制的原始转录，其中可能包含手工标注的说话人姓名。正文也可能含有可识别身份的信息。不会发送录音或对话稿显示名称。";
             case "meetings.notesFailed": return "未能生成会议纪要和待办。";
             case "meetings.notesGeneratedBy": return "由 {agent} 生成";
             case "meetings.notesInputDialogue": return "输入来源：对话稿";
@@ -1514,6 +1517,51 @@ final class NativeText {
             case "meetings.updateFailed": return "无法更新会议。";
             case "meetings.uploaded": return "已上传";
             case "stopped": return "已停止";
+            case "work.action.replan": return "需要重新规划";
+            case "work.action.take_over": return "需要用户接手";
+            case "work.candidates": return "已提交候选";
+            case "work.counter.required_actions": return "必需动作";
+            case "work.counter.required_items": return "必需工作项";
+            case "work.counter.total_items": return "工作项总数";
+            case "work.counter.unverified": return "未核验";
+            case "work.counters": return "计数";
+            case "work.factsVersion": return "事实版本";
+            case "work.incomplete": return "工作总览不完整。部分事实无法读取，尚不能核实工作已完成。";
+            case "work.items": return "当前工作项";
+            case "work.noActions": return "服务器未报告必需动作";
+            case "work.noWorks": return "暂无工作总览";
+            case "work.openCall": return "打开执行详情";
+            case "work.overlappingCounters": return "计数可能重叠。主要阶段不会隐藏其他必需动作。";
+            case "work.overview": return "工作总览";
+            case "work.owner": return "责任方";
+            case "work.owner.parent_agent": return "主 Agent";
+            case "work.owner.user": return "用户";
+            case "work.owner.worker": return "Worker";
+            case "work.primaryStage": return "主要阶段";
+            case "work.reference": return "精确引用";
+            case "work.required": return "必需";
+            case "work.requiredActions": return "全部必需动作";
+            case "work.reviewAction": return "审核候选";
+            case "work.stage.awaiting_answer": return "待答复";
+            case "work.stage.awaiting_approval": return "待审批";
+            case "work.stage.awaiting_review": return "待验收审核";
+            case "work.stage.blocked": return "阻塞";
+            case "work.stage.cleanup_unconfirmed": return "停止未确认";
+            case "work.stage.delivery_failed": return "投递失败";
+            case "work.stage.done": return "已完成";
+            case "work.stage.failed": return "失败";
+            case "work.stage.no_work": return "已确认无需工作";
+            case "work.stage.parent_reviewing": return "主 Agent 审核中";
+            case "work.stage.queued": return "排队中";
+            case "work.stage.rework_required": return "需要返修";
+            case "work.stage.stopped": return "已停止";
+            case "work.stage.unassigned": return "未派工";
+            case "work.stage.unknown": return "未知";
+            case "work.stage.unreachable": return "执行状态未核实";
+            case "work.stage.waiting": return "等待已确认的条件";
+            case "work.stage.working": return "实施中";
+            case "work.unavailable": return "工作总览暂不可用。请刷新重试，尚不能核实工作已完成。";
+            case "work.unverifiedRisk": return "未核验候选始终保留标记，包括通过明确风险例外接受的候选。";
             case "{count} MCPs selected": return "已选择 {count} 个 MCP";
             case "{count} UTF-8 bytes remaining": return "剩余 {count} 个 UTF-8 字节";
             case "{count} changed documents": return "{count} 篇文档有变更";
@@ -1882,7 +1930,7 @@ final class NativeText {
             case "DeepSeek Harness response failed": return "DeepSeek Harness の応答に失敗しました";
             case "Default": return "既定";
             case "Delegate to a remote agent": return "リモートエージェントに委任";
-            case "Delegation automation": return "委任の自動化";
+            case "Delegation and approvals": return "委任と承認";
             case "Delegation rounds": return "委任ラウンド";
             case "Delete": return "削除";
             case "Delete chat": return "チャットを削除";
@@ -2315,6 +2363,7 @@ final class NativeText {
             case "Open in Browser": return "ブラウザーで開く";
             case "Open sidebar": return "サイドバーを開く";
             case "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": return "同じアカウントでこのサーバーにログインし、デスクトップ版または Web 版の Spool のメインワークスペースを開いてください。このスマートフォンで「開発者向けオプション → ワイヤレス デバッグ → QR コードによるデバイスのペア設定」を開き、ワークスペースのコードをスキャンしてください。";
+            case "Optional": return "任意";
             case "Or pick one you like": return "好きなアバターを選ぶ";
             case "Other answer": return "その他の回答";
             case "Other windows changed these colors. Your draft is kept. Reload or confirm overwrite.": return "別のウィンドウで配色が変更されました。下書きは保持されています。再読み込みするか、上書きを確認してください。";
@@ -2370,13 +2419,13 @@ final class NativeText {
             case "Prefer the paired server on your LAN; use its relay when away. Both paths verify the same server identity.": return "Prefer the paired server on your LAN; use its relay when away. Both paths verify the same server identity.";
             case "Prepare DeepSeek Harness before using native Skills": return "ネイティブスキルを使う前に DeepSeek Harness を準備してください";
             case "Prepare a project first.": return "まずプロジェクトを準備しましょう。";
-            case "Prepare agent": return "Agent を準備";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "Prepare agent": return "Agent を準備";
             case "Prepare creates or resumes an agent session.": return "準備すると Agent セッションを作成または再開します。";
             case "Prepare this chat's Agent before using native commands.": return "ネイティブコマンドを使う前に、このチャットの Agent を準備してください。";
             case "Preparing Agent…": return "Agent を準備中…";
@@ -2576,13 +2625,13 @@ final class NativeText {
             case "Secondary text": return "補助テキスト";
             case "Select MCPs for this chat": return "この会話で使用する MCP を選択";
             case "Select model": return "モデルを選択";
-            case "Select online people": return "オンラインのメンバーを選択";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "Select online people": return "オンラインのメンバーを選択";
             case "Select this chat's current agent to run session commands": return "会話コマンドを実行するには、この会話の現在のエージェントを選択してください";
             case "Select this chat's current agent to view or clear its goal": return "目標の表示・解除には、このチャットの現在のエージェントを選択してください";
             case "Selected": return "選択中";
@@ -2782,13 +2831,13 @@ final class NativeText {
             case "Thumbs": return "Thumbs";
             case "Title": return "タイトル";
             case "To": return "比較先";
-            case "Too many active groups. Try again after unused groups close.": return "グループ数が上限に達しました。使われていないグループが閉じてからお試しください。";
             default: return null;
         }
     }
 
     private static String japanese6(String key) {
         switch (key) {
+            case "Too many active groups. Try again after unused groups close.": return "グループ数が上限に達しました。使われていないグループが閉じてからお試しください。";
             case "Too many devices are pairing. Try again shortly.": return "ペア設定中のデバイスが多すぎます。しばらくしてから、もう一度お試しください。";
             case "Tool approval": return "ツールの承認";
             case "Tool input": return "ツールの入力";
@@ -2879,8 +2928,10 @@ final class NativeText {
             case "Work acceptance": return "作業の検収";
             case "Work authorizations": return "作業の許可";
             case "Work context incomplete. Independent verification is unavailable.": return "作業コンテキストが不完全なため、独立した検証はできません。";
+            case "Work has made no substantive progress across two completed rework or review round trips. Change the plan, explain the basis for continuing, or ask the user to decide. The work remains unfinished.": return "完了した修正または審査の往復が2回続いても実質的な進展がありません。計画を変更するか、続行する根拠を説明するか、ユーザーに判断を求めてください。作業はまだ未完了です。";
             case "Work in progress": return "作業中";
             case "Work share": return "作業の共有";
+            case "Work still has no substantive progress after the replanning reminder. This turn is handing the unfinished work back to the user. No healthy Worker was stopped and no work or Thread was automatically closed.": return "再計画の通知後も実質的な進展がありません。このターンでは未完了の作業をユーザーに引き継ぎます。正常な Worker は停止しておらず、作業や Thread も自動的に閉じていません。";
             case "Worked for {minutes}m {seconds}s": return "実行時間 {minutes} 分 {seconds} 秒";
             case "Worked for {seconds}s": return "実行時間 {seconds} 秒";
             case "Worker report (not verified)": return "ワーカーの報告（未検証）";
@@ -2986,15 +3037,15 @@ final class NativeText {
             case "meetings.noNotesAgents": return "議事録とタスク候補を作成できるエージェントがありません。";
             case "meetings.noSpeakers": return "話者はまだ識別されていません。";
             case "meetings.noTasks": return "タスク候補はまだありません。";
-            case "meetings.noTranscript": return "文字起こしはまだありません。";
-            case "meetings.notes": return "議事録";
-            case "meetings.notesConfirm": return "議事録とタスク案の作成では、選択したエージェントとそのモデルの提供元に会議のタイトル、本文、タイムスタンプ、話者ラベルが送られます。必要に応じて分割して送信します。使用できる対話稿がない場合は、上限内であれば元の文字起こしを使います。手動で設定した話者名が含まれる場合があります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られません。";
             default: return null;
         }
     }
 
     private static String japanese7(String key) {
         switch (key) {
+            case "meetings.noTranscript": return "文字起こしはまだありません。";
+            case "meetings.notes": return "議事録";
+            case "meetings.notesConfirm": return "議事録とタスク案の作成では、選択したエージェントとそのモデルの提供元に会議のタイトル、本文、タイムスタンプ、話者ラベルが送られます。必要に応じて分割して送信します。使用できる対話稿がない場合は、上限内であれば元の文字起こしを使います。手動で設定した話者名が含まれる場合があります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られません。";
             case "meetings.notesFailed": return "議事録とタスクを作成できませんでした。";
             case "meetings.notesGeneratedBy": return "{agent} が作成";
             case "meetings.notesInputDialogue": return "入力元：対話稿";
@@ -3046,6 +3097,51 @@ final class NativeText {
             case "meetings.updateFailed": return "会議を更新できませんでした。";
             case "meetings.uploaded": return "アップロード済み";
             case "stopped": return "stopped";
+            case "work.action.replan": return "再計画が必要";
+            case "work.action.take_over": return "ユーザーの引き継ぎが必要";
+            case "work.candidates": return "提出済み候補";
+            case "work.counter.required_actions": return "必要な対応";
+            case "work.counter.required_items": return "必須項目";
+            case "work.counter.total_items": return "項目の総数";
+            case "work.counter.unverified": return "未検証";
+            case "work.counters": return "件数";
+            case "work.factsVersion": return "事実のバージョン";
+            case "work.incomplete": return "作業の概要が不完全です。一部の事実を読み取れず、作業の完了は確認できていません。";
+            case "work.items": return "現在の作業項目";
+            case "work.noActions": return "必要な対応は報告されていません";
+            case "work.noWorks": return "作業の概要はありません";
+            case "work.openCall": return "実行の詳細を開く";
+            case "work.overlappingCounters": return "件数は重複する場合があります。主要段階によって他の必要な対応が隠されることはありません。";
+            case "work.overview": return "作業の概要";
+            case "work.owner": return "責任者";
+            case "work.owner.parent_agent": return "親エージェント";
+            case "work.owner.user": return "ユーザー";
+            case "work.owner.worker": return "Worker";
+            case "work.primaryStage": return "主要段階";
+            case "work.reference": return "正確な参照";
+            case "work.required": return "必須";
+            case "work.requiredActions": return "すべての必要な対応";
+            case "work.reviewAction": return "候補を審査";
+            case "work.stage.awaiting_answer": return "回答待ち";
+            case "work.stage.awaiting_approval": return "承認待ち";
+            case "work.stage.awaiting_review": return "検収審査待ち";
+            case "work.stage.blocked": return "ブロック中";
+            case "work.stage.cleanup_unconfirmed": return "停止未確認";
+            case "work.stage.delivery_failed": return "配信失敗";
+            case "work.stage.done": return "完了";
+            case "work.stage.failed": return "失敗";
+            case "work.stage.no_work": return "作業不要と確認済み";
+            case "work.stage.parent_reviewing": return "親エージェントが審査中";
+            case "work.stage.queued": return "待機列に登録済み";
+            case "work.stage.rework_required": return "修正が必要";
+            case "work.stage.stopped": return "停止済み";
+            case "work.stage.unassigned": return "未割り当て";
+            case "work.stage.unknown": return "不明";
+            case "work.stage.unreachable": return "実行状態は未確認";
+            case "work.stage.waiting": return "確認済みの条件を待機中";
+            case "work.stage.working": return "作業中";
+            case "work.unavailable": return "作業の概要を取得できません。更新して再試行してください。作業の完了は確認できていません。";
+            case "work.unverifiedRisk": return "明示的なリスク例外で受け入れた候補も含め、未検証の候補は常に表示されます。";
             case "{count} MCPs selected": return "{count} 個の MCP を選択済み";
             case "{count} UTF-8 bytes remaining": return "UTF-8 で残り {count} バイト";
             case "{count} changed documents": return "{count} 件のドキュメントに変更";
@@ -3212,6 +3308,51 @@ final class NativeText {
             case "meetings.unknownSpeaker": return "Unassigned speaker";
             case "meetings.updateFailed": return "Could not update the meeting.";
             case "meetings.uploaded": return "Uploaded";
+            case "work.action.replan": return "Replan required";
+            case "work.action.take_over": return "User takeover required";
+            case "work.candidates": return "Submitted candidates";
+            case "work.counter.required_actions": return "Required actions";
+            case "work.counter.required_items": return "Required items";
+            case "work.counter.total_items": return "Total items";
+            case "work.counter.unverified": return "Unverified";
+            case "work.counters": return "Counters";
+            case "work.factsVersion": return "Facts version";
+            case "work.incomplete": return "Incomplete work overview. Some facts could not be read; completion is not verified.";
+            case "work.items": return "Current work items";
+            case "work.noActions": return "No required actions reported";
+            case "work.noWorks": return "No work overview available";
+            case "work.openCall": return "Open execution details";
+            case "work.overlappingCounters": return "Counters may overlap. The primary stage does not hide other required actions.";
+            case "work.overview": return "Work overview";
+            case "work.owner": return "Responsible party";
+            case "work.owner.parent_agent": return "Parent agent";
+            case "work.owner.user": return "User";
+            case "work.owner.worker": return "Worker";
+            case "work.primaryStage": return "Primary stage";
+            case "work.reference": return "Reference";
+            case "work.required": return "Required";
+            case "work.requiredActions": return "All required actions";
+            case "work.reviewAction": return "Review candidate";
+            case "work.stage.awaiting_answer": return "Awaiting answer";
+            case "work.stage.awaiting_approval": return "Awaiting approval";
+            case "work.stage.awaiting_review": return "Awaiting acceptance review";
+            case "work.stage.blocked": return "Blocked";
+            case "work.stage.cleanup_unconfirmed": return "Stop unconfirmed";
+            case "work.stage.delivery_failed": return "Delivery failed";
+            case "work.stage.done": return "Done";
+            case "work.stage.failed": return "Failed";
+            case "work.stage.no_work": return "No work confirmed";
+            case "work.stage.parent_reviewing": return "Parent agent reviewing";
+            case "work.stage.queued": return "Queued";
+            case "work.stage.rework_required": return "Rework required";
+            case "work.stage.stopped": return "Stopped";
+            case "work.stage.unassigned": return "Unassigned";
+            case "work.stage.unknown": return "Unknown";
+            case "work.stage.unreachable": return "Execution status unverified";
+            case "work.stage.waiting": return "Waiting for a confirmed condition";
+            case "work.stage.working": return "Working";
+            case "work.unavailable": return "Work overview unavailable. Refresh to retry; completion is not verified.";
+            case "work.unverifiedRisk": return "Unverified candidates remain marked, including those accepted with an explicit risk exception.";
             default: return null;
         }
     }

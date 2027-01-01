@@ -114,7 +114,11 @@ func (s *Store) projectNativePrompts(ctx context.Context, chat chatmodel.Session
 	if len(matched) > 0 {
 		indexChatTranscript(&chat, false)
 	}
-	return s.projectWorkAcceptanceHandoffs(ctx, chat)
+	chat, err = s.projectWorkAcceptanceHandoffs(ctx, chat)
+	if err != nil {
+		return chat, err
+	}
+	return s.projectWorkProgressHandoffs(ctx, chat)
 }
 
 // 复制系统续接来源收据，避免分叉后的原生历史把系统输入退化成用户消息。

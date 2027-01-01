@@ -37,7 +37,7 @@ final class NativeTurnPresentation {
             if (part == null) continue;
             if (part.optString("role").equals("user") || part.optString("role").equals("system") && part.optString("kind").equals("continuation")) lastUser = i;
             // 宿主结束后追加的交回事项不能截断未标 phase 的模型答复。
-            if (activity(part) && !part.optString("kind").equals("work_acceptance") && !task(part)) lastActivity = i;
+            if (activity(part) && !part.optString("kind").equals("work_acceptance") && !part.optString("kind").equals("work_progress") && !task(part)) lastActivity = i;
         }
         List<JSONObject> finals = new ArrayList<>();
         Set<String> messages = new java.util.HashSet<>();
@@ -113,7 +113,7 @@ final class NativeTurnPresentation {
     }
     private static boolean activity(JSONObject part) {
         String kind = part.optString("kind");
-        return !part.optString("role").equals("user") && (kind.equals("thinking") || kind.equals("tool_use") || kind.equals("tool_result") || kind.equals("continuation") || kind.equals("work_acceptance"));
+        return !part.optString("role").equals("user") && (kind.equals("thinking") || kind.equals("tool_use") || kind.equals("tool_result") || kind.equals("continuation") || kind.equals("work_acceptance") || kind.equals("work_progress"));
     }
     private static boolean task(JSONObject part) {
         JSONObject tool = part.optJSONObject("tool");

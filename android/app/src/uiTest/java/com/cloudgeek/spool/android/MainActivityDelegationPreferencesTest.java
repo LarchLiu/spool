@@ -70,7 +70,7 @@ public class MainActivityDelegationPreferencesTest {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
             capability(h, false); h.call("openSettings");
             assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
-            assertFalse(text(h.<NativeSettings>get("settingsDialog").content).contains("Delegation automation"));
+            assertFalse(text(h.<NativeSettings>get("settingsDialog").content).contains("Delegation and approvals"));
             assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
             h.call("closeSettings"); capability(h, true); h.set("user", null); h.call("openSettings");
             assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
@@ -91,6 +91,15 @@ public class MainActivityDelegationPreferencesTest {
             List<String> call = MainActivityGoalTest.ShadowClient.calls.get(0);
             assertEquals("GET", call.get(0)); assertEquals("", call.get(2));
             assertEquals("test-csrf", call.get(3));
+            for (String[] title : new String[][] {{"en", "Delegation and approvals"}, {"zh-CN", "委派与审批"}, {"ja", "委任と承認"}}) {
+                ReflectionHelpers.callInstanceMethod(h.activity, "updatePreferences",
+                        ReflectionHelpers.ClassParameter.from(String.class, "light"), ReflectionHelpers.ClassParameter.from(String.class, title[0]));
+                assertEquals(title[1], h.<NativeTabs>get("serverSettingsTabs").button("delegation").getText().toString());
+                assertEquals(3, content(h).switches.size());
+                for (NativeSwitch toggle : content(h).switches.values()) assertFalse(toggle.isChecked());
+                assertTrue(content(h).local.isChecked()); assertFalse(content(h).remote.isChecked());
+                assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            }
             h.call("closeSettings"); h.call("openSettings"); h.io.run();
             assertEquals("Reopening settings reads the server again for cross-device changes", 2, MainActivityGoalTest.ShadowClient.calls.size());
         }
@@ -187,7 +196,7 @@ public class MainActivityDelegationPreferencesTest {
             h.call("openAppearance");
             NativeSettings appearance = h.get("appearanceDialog");
             assertNotNull(appearance.content.appearance);
-            assertFalse(text(appearance.content).contains("Delegation automation"));
+            assertFalse(text(appearance.content).contains("Delegation and approvals"));
             assertNull(h.get("delegationSettingsHost"));
             assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
             h.call("closeAppearance");
@@ -195,7 +204,7 @@ public class MainActivityDelegationPreferencesTest {
             install(h, values(true, false));
             NativeSettings server = h.get("settingsDialog");
             assertTrue(server.isShowing()); assertNull(server.content.appearance);
-            assertTrue(text(server.content).contains("Delegation automation"));
+            assertTrue(text(server.content).contains("Delegation and approvals"));
             assertTrue(content(h).isShown());
             assertEquals(3, content(h).switches.size());
             ReflectionHelpers.callInstanceMethod(h.activity, "updatePreferences",
@@ -211,7 +220,7 @@ public class MainActivityDelegationPreferencesTest {
             h.call("addServer");
             assertEquals("Add server", h.<NativeSettings>get("settingsDialog").content.title.getText().toString());
             assertEquals(View.GONE, h.<View>get("delegationSettingsHost").getVisibility());
-            assertFalse(text(h.<NativeSettings>get("settingsDialog").content).contains("Delegation automation"));
+            assertFalse(text(h.<NativeSettings>get("settingsDialog").content).contains("Delegation and approvals"));
             assertTrue(h.io.jobs.isEmpty()); assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
             h.call("closeSettings");
         }

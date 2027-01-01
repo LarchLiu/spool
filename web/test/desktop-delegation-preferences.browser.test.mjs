@@ -104,6 +104,14 @@ test("本机 Agents 页面使用原生绑定，仅保存已显示账号的单个
       await page.getByRole("button", { name: "重试", exact: true }).click();
     }
     await toggle.waitFor();
+    for (const [locale, title] of [["zh-CN", "委派与审批"], ["en", "Delegation and approvals"], ["ja", "委任と承認"]]) {
+      await page.evaluate(locale => window.setFixtureLocale(locale), locale);
+      await page.getByRole("heading", { name: title, exact: true }).waitFor();
+      assert.deepEqual(await page.locator(".delegation-preferences [role='switch']").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-checked"))), ["false", "false", "false"]);
+      assert.equal(await page.locator("input[name='delegation-scope']").first().isChecked(), true);
+    }
+    await page.evaluate(() => window.setFixtureLocale("zh-CN"));
+    await toggle.waitFor();
     // 校验 .desktop-settings-shell 中的单选框、fieldset 与卡片内边距样式。
     const layout = await page.evaluate(() => {
       const radio = document.querySelector('input[name="delegation-scope"]');

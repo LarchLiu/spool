@@ -290,6 +290,11 @@ for (const key of [
  'Only identical local assignments and rework with the same inputs, workspace, agent and permissions. No messaging, native permissions or background access.',
  'Answer',
 ]) textKeys.add(key);
+// 固定的宿主进展提示来自服务器，不从原生源码字面量提取。
+for (const key of [
+ 'Work has made no substantive progress across two completed rework or review round trips. Change the plan, explain the basis for continuing, or ask the user to decide. The work remains unfinished.',
+ 'Work still has no substantive progress after the replanning reminder. This turn is handing the unfinished work back to the user. No healthy Worker was stopped and no work or Thread was automatically closed.',
+]) textKeys.add(key);
 // Wiki API errors also arrive dynamically from the server.
 for (const key of [
  'Project plugin is unavailable',

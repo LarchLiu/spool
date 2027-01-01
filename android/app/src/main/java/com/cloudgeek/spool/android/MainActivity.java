@@ -1416,7 +1416,7 @@ public final class MainActivity extends Activity {
                     serverSettingsTabsHost.removeAllViews();
                     serverSettingsTabs = new NativeTabs(delegationSettingsUi, delegationSettingsUi.t("Settings"), NativeTabs.Size.REGULAR);
                     serverSettingsTabs.addTab("connection", delegationSettingsUi.t("Connection"), () -> selectServerSettingsTab("connection"));
-                    serverSettingsTabs.addTab("delegation", delegationSettingsUi.t("Delegation automation"), () -> selectServerSettingsTab("delegation"));
+                    serverSettingsTabs.addTab("delegation", delegationSettingsUi.t("Delegation and approvals"), () -> selectServerSettingsTab("delegation"));
                     serverSettingsTabsHost.addView(serverSettingsTabs, new LinearLayout.LayoutParams(-1, -2));
                     gap(serverSettingsTabsHost, 16);
                 }

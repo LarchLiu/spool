@@ -1491,9 +1491,10 @@ function RemoteCallsControl(props: RemoteCallsProps) {
   );
 }
 
-function RemoteCallsDialog({
+export function RemoteCallsDialog({
   remote,
   groups,
+  initialCall,
   t,
   onError,
   onContext,
@@ -1501,12 +1502,13 @@ function RemoteCallsDialog({
   onClose,
 }: RemoteCallsProps & {
   groups: RemoteCallGroup[];
+  initialCall?: RemoteCall;
   onClose: (composer?: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleID = useId();
-  const [selectedGroup, setSelectedGroup] = useState<string>();
-  const [selected, setSelected] = useState<string>();
+  const [selectedGroup, setSelectedGroup] = useState<string | undefined>(() => initialCall ? groups.find(group => group.calls.some(call => callKey(call) === callKey(initialCall)))?.key : undefined);
+  const [selected, setSelected] = useState<string | undefined>(() => initialCall ? callKey(initialCall) : undefined);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState<HistoryPage>();
   const [loading, setLoading] = useState(false);
@@ -1628,6 +1630,7 @@ function RemoteCallsDialog({
       }}
       onCancel={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         onClose();
       }}
       onClick={(event) => {

@@ -102,6 +102,22 @@ public class NativeTurnPresentationTest {
         }
     }
 
+    @Test public void workProgressNoticeStaysVisibleAndKeepsTheModelAnswer() throws Exception {
+        String text = "Work still has no substantive progress after the replanning reminder. This turn is handing the unfinished work back to the user. No healthy Worker was stopped and no work or Thread was automatically closed.";
+        JSONObject system = new JSONObject().put("role", "system").put("kind", "work_progress").put("text", text);
+        for (String phase : new String[] {"final_answer", ""}) {
+            JSONArray parts = new JSONArray().put(part("user", "Original assignment"))
+                    .put(part("assistant", "Parent finished").put("phase", phase)).put(system);
+            NativeTurnPresentation value = NativeTurnPresentation.turn(parts, turn("one", 0, parts.length()));
+            assertEquals("Parent finished", value.answer);
+            NativeUi ui = new NativeUi(org.robolectric.RuntimeEnvironment.getApplication(), false, true);
+            List<NativeActivityModel.Activity> activities = NativeActivityModel.fromParts(ui, value.process, "codex");
+            assertEquals(1, activities.size());
+            assertEquals(ui.t("work.overview"), activities.get(0).label);
+            assertEquals(ui.t(text), activities.get(0).detail);
+        }
+    }
+
     @Test public void unchangedTurnsReuseTheirPresentationWithoutReadingTheirParts() throws Exception {
         class CountedParts extends JSONArray {
             int reads;

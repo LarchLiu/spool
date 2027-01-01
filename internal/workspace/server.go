@@ -58,6 +58,8 @@ type App struct {
 	attentionChanges  changeHub
 	liveMu            sync.Mutex
 	live              map[string]chatmodel.Turn
+	// 仅宿主在原生响应退出后的 Attention 等待期间登记；不持久化或恢复。
+	workWaiting map[string]string // chat -> turn，受 liveMu 保护。
 	// liveBase keeps the hydrated provider transcript that existed before the
 	// current turn. SQLite intentionally omits transcript bodies, so a running
 	// resumed chat needs this base while its provider is streaming new parts.

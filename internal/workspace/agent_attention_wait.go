@@ -165,7 +165,22 @@ func (a *App) awaitWorkerAttention(ctx context.Context, child, turn string) (*ag
 	return a.awaitLocalWorkerAttention(ctx, grant, attentionIdleWindow)
 }
 
+// 只在原等待循环核实了明确等待条件后登记；查询条件本身不等于实际等待。
+func (a *App) setWorkExecutionWaiting(chat, turn string, waiting bool) {
+	a.liveMu.Lock()
+	defer a.liveMu.Unlock()
+	if waiting {
+		if a.workWaiting == nil {
+			a.workWaiting = map[string]string{}
+		}
+		a.workWaiting[chat] = turn
+	} else if a.workWaiting[chat] == turn {
+		delete(a.workWaiting, chat)
+	}
+}
+
 func (a *App) awaitLocalWorkerAttention(ctx context.Context, grant agentMCPGrant, window time.Duration) (*agentAttention, error) {
+	defer a.setWorkExecutionWaiting(grant.chat, grant.turn, false)
 	sub := a.store.changes.subscribe()
 	defer sub.close()
 	deadline := time.NewTimer(window)
@@ -233,6 +248,7 @@ func (a *App) awaitLocalWorkerAttention(ctx context.Context, grant agentMCPGrant
 		if !waiting {
 			return nil, nil
 		}
+		a.setWorkExecutionWaiting(grant.chat, grant.turn, true)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()

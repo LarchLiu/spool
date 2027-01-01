@@ -816,7 +816,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         if (!calls.isEmpty()) controls.addView(NativeDomainPresentation.find(ui).button(callsSummary(), false, this::showCalls));
         if (workAvailable) {
             Button work = NativeDomainPresentation.find(ui).button(ui.t("Work acceptance"), false, () -> {
-                closeDialog(); workDialog = new NativeWorkAcceptance(ui, host, chat); workDialog.show();
+                closeDialog(); workDialog = new NativeWorkAcceptance(ui, host, chat, this::workCallAction); workDialog.show();
             });
             ui.setButtonIcon(work, "clipboard_list", 14, false); controls.addView(work);
         }
@@ -836,6 +836,16 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         row.addView(remove, new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32))); controls.addView(row);
     }
 
+    private Runnable workCallAction(JSONObject action) {
+        String server = action.optString("server"), taskID = action.optString("task_id"), turn = action.optString("turn_id");
+        if (server.isEmpty() || taskID.isEmpty() || turn.isEmpty()) return null;
+        for (LiveCall entry : calls.values()) {
+            JSONObject task = task(entry.value);
+            if (server.equals(entry.value.optString("server")) && taskID.equals(task.optString("task_id")) && turn.equals(task.optString("turn_id")))
+                return () -> showTask(entry);
+        }
+        return null;
+    }
     private void showCalls() {
         if (calls.isEmpty()) return;
         closeDialog(); dialog = new NativeDialog(ui, ui.t("Agent calls"), ui.t("Close"));

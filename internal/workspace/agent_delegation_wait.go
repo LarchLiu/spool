@@ -586,6 +586,7 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 	var resumeAttention *agentAttention
 	var resumeAttentions []agentAttention
 	var resumeAcceptance bool
+	var resumeProgress bool
 	for round := 0; ; round++ {
 		clearResume := func() {}
 		if resumeAttention != nil {
@@ -612,6 +613,11 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 			result.SessionID = ""
 		}
 		resumeAcceptance = false
+		if err == nil && resumeProgress && result.SessionID != "" && result.SessionID != request.NativeSessionID {
+			err = errors.New("Work progress continuation changed the native session")
+			result.SessionID = ""
+		}
+		resumeProgress = false
 		if err == nil && resumeAttention != nil && result.SessionID != "" && result.SessionID != request.NativeSessionID {
 			err = errors.New("Attention continuation changed the native session")
 			result.SessionID = ""
@@ -667,7 +673,33 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 			return combined, err
 		}
 		var acceptance *agentWorkPendingBatch
+		var progress *agentWorkProgressBatch
 		if attention == nil && (state == nil || len(state.snapshot()) == 0) {
+			batch, err := a.workProgressForRequest(ctx, request, combined)
+			if err != nil {
+				return combined, err
+			}
+			if batch.State != "" {
+				text := workProgressReplanText
+				if batch.State == "take_over" {
+					text = workProgressTakeOverText
+				}
+				part := chatmodel.Part{ID: chatmodel.NewID(), Role: "system", Kind: "work_progress", Text: text}
+				if emit != nil {
+					if err := emit(agent.AgentEvent{Type: "activity", Text: text, Part: &part}); err != nil {
+						return combined, err
+					}
+				}
+				combined.Activities = append(combined.Activities, text)
+				combined.Parts = append(combined.Parts, part)
+				if batch.State == "take_over" {
+					return combined, nil
+				}
+				progress = &batch
+			}
+		}
+		// 无进展与待验收提醒互斥；无进展提醒不清除提交或验收义务。
+		if attention == nil && progress == nil && (state == nil || len(state.snapshot()) == 0) {
 			pending, err := a.pendingWorkAcceptanceForRequest(ctx, request, combined)
 			if err != nil {
 				return combined, err
@@ -688,7 +720,7 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 			}
 			acceptance = &pending
 		}
-		if emit != nil {
+		if emit != nil && progress == nil {
 			text := "Waiting for delegated tasks to finish"
 			if attention != nil {
 				text = "Waiting for Agent question answer"
@@ -700,7 +732,7 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 			}
 		}
 		var items []agentDelegationResult
-		if attention == nil && acceptance == nil {
+		if attention == nil && acceptance == nil && progress == nil {
 			items, err = a.awaitAgentDelegations(ctx, state)
 			if err != nil {
 				return combined, err
@@ -709,7 +741,12 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 				return combined, nil
 			}
 		}
-		if acceptance != nil {
+		if progress != nil {
+			request.Prompt, err = workProgressContinuationPrompt(*progress)
+			if err != nil {
+				return combined, err
+			}
+		} else if acceptance != nil {
 			request.Prompt, err = workAcceptanceContinuationPrompt(*acceptance)
 			if err != nil {
 				return combined, err
@@ -757,6 +794,7 @@ func (a *App) runAgentWithDelegations(ctx context.Context, request agent.AgentRe
 			resumeAttention = attention
 		}
 		resumeAcceptance = acceptance != nil
+		resumeProgress = progress != nil
 		if state != nil {
 			for _, item := range items {
 				resumeAttentions = append(resumeAttentions, item.Attentions...)

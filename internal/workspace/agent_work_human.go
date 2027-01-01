@@ -126,7 +126,8 @@ func (a *App) humanWorkList(ctx context.Context, tx *sql.Tx, scope agentMCPGrant
 		Items       []agentWorkSubmission `json:"items"`
 		Next        int64                 `json:"next,omitempty"`
 		Delegations bool                  `json:"work_delegations,omitempty"`
-	}{Items: []agentWorkSubmission{}, Delegations: after == 0}
+		Overview    bool                  `json:"work_overview,omitempty"`
+	}{Items: []agentWorkSubmission{}, Delegations: after == 0, Overview: after == 0}
 	type entry struct {
 		sequence   int64
 		submission agentWorkSubmission
@@ -301,6 +302,9 @@ func (a *App) recordHumanWorkChecks(ctx context.Context, tx *sql.Tx, scope agent
 }
 
 func (a *App) agentWorkHuman(ctx context.Context, identity authIdentity, in agentWorkHumanRequest) (any, error) {
+	if in.Operation == "overview" {
+		return a.humanWorkOverview(ctx, identity, in)
+	}
 	if in.Operation == "delegations" || in.Operation == "revoke_delegation" || in.Operation == "limit_delegation" {
 		return a.humanWorkDelegations(ctx, identity, in)
 	}

@@ -118,14 +118,14 @@ test("Desktop 远端保留原生设置，Web/PWA 的外观和当前账户委派�
     const dialog = page.getByRole("dialog", { name: "设置", exact: true });
     await dialog.waitFor();
     const appearance = dialog.getByRole("tabpanel", { name: "外观与语言", exact: true });
-    const delegationTab = dialog.getByRole("tab", { name: "委派自动化", exact: true });
+    const delegationTab = dialog.getByRole("tab", { name: "委派与审批", exact: true });
     assert.equal(await appearance.getByText("主题", { exact: true }).count(), 1);
     assert.equal(await appearance.locator(".delegation-preferences:visible").count(), 0);
     assert.deepEqual(requests, [], "外观标签不提前获取委派偏好");
     // 模拟其他客户端在首次进入委派标签前修改了服务器偏好。
     preferences = { ...preferences, auto_send: true };
     await delegationTab.click();
-    const delegation = dialog.getByRole("tabpanel", { name: "委派自动化", exact: true });
+    const delegation = dialog.getByRole("tabpanel", { name: "委派与审批", exact: true });
     await delegationTab.focus();
     await page.keyboard.press("Tab");
     assert.equal(await delegation.evaluate(node => node === document.activeElement), true);

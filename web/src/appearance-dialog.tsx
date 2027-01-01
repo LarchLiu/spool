@@ -185,7 +185,7 @@ export function AppearanceDialog({
             },
             {
               value: "delegation",
-              label: t("Delegation automation"),
+              label: t("Delegation and approvals"),
               id: `${tabID}-delegation-tab`,
               controls: `${tabID}-delegation-panel`,
             },

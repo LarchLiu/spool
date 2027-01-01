@@ -42,7 +42,7 @@ export function DelegationPreferencesSection({
       aria-labelledby="delegation-preferences-title"
       aria-busy={busy}
     >
-      <h3 id="delegation-preferences-title">{t("Delegation automation")}</h3>
+      <h3 id="delegation-preferences-title">{t("Delegation and approvals")}</h3>
       <p>
         {t(
           "Saved for your current account on this server and shared across your devices. Automation does not expand the account's or agents' permissions.",

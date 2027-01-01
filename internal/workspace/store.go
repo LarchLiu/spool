@@ -247,7 +247,7 @@ func execInTransaction(db *sql.DB, fn func(*sql.Tx) error) error {
 func initializeStoreSchema(db *sql.DB) error {
 	// 将建表 DDL 合并到单事务执行，避免每条语句各自触发 WAL 锁与磁盘同步。
 	if err := execInTransaction(db, func(tx *sql.Tx) error {
-		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + workDelegationSchema + agentWorkRemoteSchema + agentWorkRemoteReworkSchema + agentWorkRemoteCandidateSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkHostCheckSchema + agentWorkIndependentReviewSchema + agentWorkAcceptanceSchema + agentWorkReworkSchema + agentWorkCommandSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
+		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + workDelegationSchema + agentWorkRemoteSchema + agentWorkRemoteReworkSchema + agentWorkRemoteCandidateSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkHostCheckSchema + agentWorkIndependentReviewSchema + agentWorkAcceptanceSchema + agentWorkReworkSchema + agentWorkCommandSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentWorkProgressSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
 		return err
 	}); err != nil {
 		return err
@@ -1269,7 +1269,7 @@ func populateTurnContent(turn *chatmodel.Turn) {
 			prompt.WriteString(part.Text)
 		case part.Role == "assistant" && part.Kind == "text":
 			reply.WriteString(part.Text)
-		case part.Kind == "tool_use" || part.Kind == "tool_result" || part.Kind == "context" || part.Role == "system" && part.Kind == "work_acceptance":
+		case part.Kind == "tool_use" || part.Kind == "tool_result" || part.Kind == "context" || part.Role == "system" && (part.Kind == "work_acceptance" || part.Kind == "work_progress"):
 			text := part.Text
 			if part.Name != "" && text != "" {
 				text = activityPreview(part.Name, text)

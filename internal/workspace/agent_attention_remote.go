@@ -469,10 +469,16 @@ func (a *App) awaitRemoteWorkerAttention(ctx context.Context, grant agentMCPGran
 }
 
 func (a *App) awaitRemoteWorkerAttentionWithin(ctx context.Context, grant agentMCPGrant, window time.Duration) (*agentAttention, error) {
+	defer a.setWorkExecutionWaiting(grant.chat, grant.turn, false)
 	deadline := time.Now().Add(window)
+	confirmed := false
 	for {
 		expired := !time.Now().Before(deadline)
 		wait := min(20, max(0, int(time.Until(deadline)/time.Second)))
+		// 首次只核查明确等待条件，不能把远端查询延迟或不确定的旧声明当作让出事实。
+		if !confirmed {
+			wait = 0
+		}
 		body, err := a.childRemoteAttention(ctx, grant, remoteAttentionRequest{Operation: "next", Release: expired}, wait)
 		if err != nil {
 			return nil, err
@@ -495,9 +501,11 @@ func (a *App) awaitRemoteWorkerAttentionWithin(ctx context.Context, grant agentM
 			a.updateRemoteAttentionWait(grant, func(wait *remoteAttentionWait) { *wait = remoteAttentionWait{} })
 			return nil, nil
 		}
-		if wait == 0 && !waitDelegationPoll(ctx, time.Until(deadline)) {
+		a.setWorkExecutionWaiting(grant.chat, grant.turn, true)
+		if wait == 0 && confirmed && !waitDelegationPoll(ctx, time.Until(deadline)) {
 			return nil, ctx.Err()
 		}
+		confirmed = true
 	}
 }
 

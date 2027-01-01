@@ -29,6 +29,7 @@ test.after(() => {
 });
 const { DelegationPreferencesSection, DelegationPreferencesSettings } =
   await server.ssrLoadModule("/src/delegation-preferences.tsx");
+const { translator } = await server.ssrLoadModule("/src/i18n.ts");
 const defaults = () => ({ ...defaultDelegationPreferences });
 const deferred = () => {
   let resolve, reject;
@@ -65,6 +66,12 @@ test("shared Desktop/Web/PWA settings render server-scoped controls and an expli
   const html = renderToStaticMarkup(tree);
   assert.equal(elements(tree, (el) => el.props.role === "switch").length, 3);
   assert.equal((html.match(/aria-checked="false"/g) || []).length, 3);
+  assert.match(html, /<h3[^>]*>Delegation and approvals<\/h3>/);
+  for (const [locale, title] of [["en", "Delegation and approvals"], ["zh-CN", "委派与审批"], ["ja", "委任と承認"]]) {
+    const localized = renderToStaticMarkup(DelegationPreferencesSection({ state: { supported: true, loading: false, saving: false, preferences: defaults(), error: "" }, t: translator(locale), onChange() {}, onRetry() {} }));
+    assert.ok(localized.includes(`>${title}</h3>`), `${locale} renders the actual settings heading`);
+    assert.equal((localized.match(/aria-checked="false"/g) || []).length, 3);
+  }
   assert.match(html, /does not grant additional permissions/);
   assert.match(
     html,

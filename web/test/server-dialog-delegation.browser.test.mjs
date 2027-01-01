@@ -85,7 +85,7 @@ test("Desktop 远端委派设置复用服务器连接弹窗，并隔离关闭和
     await page.evaluate(() => window.nativeShow(true));
     if (scenario === "localized-errors") {
       const alert = page.getByRole("alert"), retry = page.getByRole("button", { name: "重试", exact: true });
-      await page.getByRole("tab", { name: "委派自动化", exact: true }).click();
+      await page.getByRole("tab", { name: "委派与审批", exact: true }).click();
       await alert.waitFor();
       assert.equal(await alert.textContent(), "读取服务器信息失败");
       await page.evaluate(() => { window.nativeFailRead = "The server returned an invalid response"; });
@@ -107,7 +107,7 @@ test("Desktop 远端委派设置复用服务器连接弹窗，并隔离关闭和
       if (scenario === "old" || scenario === "signed-out") await page.waitForFunction(() => window.nativeCalls.some(call => call.method === "DesktopServers.DelegationPreferences") && !document.querySelector(".delegation-preferences"));
       else assert.deepEqual(await page.evaluate(() => window.nativeCalls.filter(call => call.method.includes("DelegationPreferences"))), []);
       assert.equal(await page.getByRole("switch", { name: "Automatically confirm delegated tasks", exact: true }).count(), 0);
-      assert.equal(await page.getByRole("tab", { name: "Delegation automation", exact: true }).count(), 0);
+      assert.equal(await page.getByRole("tab", { name: "Delegation and approvals", exact: true }).count(), 0);
       assert.equal(await page.getByRole("switch", { name: "Connect to this server", exact: true }).count(), 1);
       assert.equal(await page.getByRole("alert").count(), 0);
       assert.deepEqual(http, []);
@@ -116,7 +116,7 @@ test("Desktop 远端委派设置复用服务器连接弹窗，并隔离关闭和
     }
     const toggle = page.getByRole("switch", { name: "Automatically confirm delegated tasks", exact: true });
     const connectionTab = page.getByRole("tab", { name: "Connection", exact: true });
-    const delegationTab = page.getByRole("tab", { name: "Delegation automation", exact: true });
+    const delegationTab = page.getByRole("tab", { name: "Delegation and approvals", exact: true });
     const showDelegation = () => delegationTab.click();
     await connectionTab.waitFor();
     assert.equal(await connectionTab.getAttribute("aria-selected"), "true");
@@ -127,7 +127,7 @@ test("Desktop 远端委派设置复用服务器连接弹窗，并隔离关闭和
     await toggle.waitFor();
     await page.getByText("Owner first", { exact: true }).waitFor();
     assert.equal(await delegationTab.getAttribute("aria-selected"), "true");
-    assert.equal(await page.getByRole("tabpanel", { name: "Delegation automation", exact: true }).count(), 1);
+    assert.equal(await page.getByRole("tabpanel", { name: "Delegation and approvals", exact: true }).count(), 1);
     assert.equal(await page.getByRole("switch", { name: "Connect to this server", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Delete server", exact: true }).count(), 0);
     assert.equal(await page.getByRole("dialog").count(), 0);

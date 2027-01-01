@@ -22,7 +22,7 @@ import {
 import { FileDiff } from "@pierre/diffs/react";
 import { useCodeThemeOptions } from "./appearance";
 import type { Backend, TaskStep, TranscriptPart } from "./types";
-import type { Translator } from "./i18n";
+import type { MessageKey, Translator } from "./i18n";
 import { MarkdownMessage, MarkdownPreview } from "./markdown-message.js";
 import { patchText, toolResultDiffs } from "./tool-diff.js";
 import { turnPresentation } from "./turn-presentation.js";
@@ -312,6 +312,10 @@ export function activitiesFromParts(
       const inputTime = last?.input?.find(input => input.timestamp)?.timestamp;
       if (parts[index - 1]?.role === "user" && last?.kind === "user" && (!inputID || !partID || inputID === partID) && (!inputUser || !part.user_id || inputUser === part.user_id) && (!inputTime || !part.timestamp || inputTime === part.timestamp)) last.input!.push(part);
       else out.push({ kind: "user", label: "", detail: "", use: part, input: [part] });
+      continue;
+    }
+    if (part.role === "system" && part.kind === "work_progress") {
+      out.push({ use: part, kind: "other", label: t("work.overview"), detail: t(part.text as MessageKey) });
       continue;
     }
     if (part.role === "system" && part.kind === "work_acceptance") {

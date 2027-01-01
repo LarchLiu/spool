@@ -15,7 +15,7 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
       import {WorkAcceptanceControl} from './src/work-acceptance.tsx';import {useRemoteAgents} from './src/remote-agents.tsx';import {translator} from './src/i18n.ts';
       function Fixture(){const [parent,setParent]=useState('parent');window.changeParent=setParent;
         const remote=useRemoteAgents({account:'account',originChat:parent,scope:'project',enabled:true,draft:'',focused:false,disabled:false,onDraft(){},onError(){}});
-        return <WorkAcceptanceControl key={remote.contextKey} remote={remote} t={translator('en')}/>;
+        return <WorkAcceptanceControl key={remote.contextKey} remote={remote} t={translator(new URLSearchParams(location.search).get('locale')||'en')} onError={error=>window.navigationError=String(error)} onContext={value=>window.usedContext=value} onOpenChat={chat=>window.openedChat=chat.id}/>;
       }createRoot(document.getElementById('root')).render(<Fixture/>);
     ` }));
   } }] });
@@ -115,6 +115,77 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     for (const id of [confirmations[0].request_id, decisionID]) assert.match(id, /^[a-zA-Z0-9_][a-zA-Z0-9_-]{7,127}$/);
     assert.notEqual(decisionID, confirmations[0].request_id);
     await page.evaluate(() => window.changeParent("another-parent"));await dialog.waitFor({ state: "detached" });assert.deepEqual(errors, []);
+  });
+  await context.test("server overview preserves all stages, concurrent actions, risk and incomplete facts without duplicate pages", async check => {
+    const page = await browser.newPage({ locale: "en-US", viewport: { width: 390, height: 844 } }); check.after(() => page.close()); page.setDefaultTimeout(5000);
+    const stages = ["cleanup_unconfirmed", "delivery_failed", "awaiting_approval", "awaiting_answer", "parent_reviewing", "awaiting_review", "rework_required", "failed", "blocked", "unreachable", "stopped", "working", "queued", "waiting", "unassigned", "done", "no_work", "unknown"];
+    const labels = ["Stop unconfirmed", "Delivery failed", "Awaiting approval", "Awaiting answer", "Parent agent reviewing", "Awaiting acceptance review", "Rework required", "Failed", "Blocked", "Execution status unverified", "Stopped", "Working", "Queued", "Waiting for a confirmed condition", "Unassigned", "Done", "No work confirmed", "Unknown"];
+    const calls = []; let failRefresh = false;
+    const parallel = { work_id: "work-0", spec_revision: 3, goal: "Parallel work", primary_stage: stages[0], facts_version: "facts-one", complete: true,
+      counters: { total_items: 3, required_items: 3, awaiting_approval: 1, failed: 1, unverified: 1, required_actions: 5 },
+      required_actions: [{ kind: "awaiting_approval", owner: "user", item_id: "approval-item", server: "missing-server", task_id: "approval-task", turn_id: "approval-turn", attention_id: "precise-attention" },
+        { kind: "awaiting_review", owner: "parent_agent", item_id: "review-item", submission_id: "submitted" }, { kind: "failed", owner: "worker", item_id: "failed-item" }, { kind: "replan", owner: "parent_agent" }, { kind: "take_over", owner: "user" }],
+      items: [{ item_id: "review-item", item_revision: 2, deliverable: "Current candidate", required: true, stage: "awaiting_review", submission_id: "submitted", candidate_id: "candidate" }, { item_id: "optional-item", item_revision: 1, deliverable: "Optional appendix", required: false, stage: "working" }] };
+    await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
+    await page.route("**/api/work/acceptance", route => {
+      const input = route.request().postDataJSON(); calls.push(input); assert.equal(input.origin_chat, "parent"); assert.ok(!("request_id" in input));
+      if (input.operation === "list") return route.fulfill({ json: input.after ? { items: [{ submission_id: "submitted", item_id: "item", item_revision: 1, request: { candidate_id: "candidate" } }] } : { work_overview: true, items: [{ submission_id: "submitted", item_id: "item", item_revision: 1, request: { candidate_id: "candidate" } }], next: 40 } });
+      if (input.operation === "review") return route.fulfill({ json: { submission: { submission_id: "submitted" }, candidate: { candidate_id: "candidate" }, spec: { goal: "Candidate evidence", acceptance: "Exact candidate" }, review: { review_version: "version", current: true, verification: "unverified", required_checks: [], reasons: [] }, decisions: { items: [] } } });
+      assert.equal(input.operation, "overview"); assert.deepEqual(Object.keys(input).sort(), input.after ? ["after", "operation", "origin_chat"] : ["operation", "origin_chat"]);
+      if (failRefresh && !input.after) { failRefresh = false; return route.fulfill({ status: 503, json: { error: "Facts unavailable" } }); }
+      const cursor = input.after ?? 0, index = Math.max(0, cursor - 1);
+      const work = index === 0 ? parallel : { ...parallel, work_id: "work-" + index, goal: "Work " + index, primary_stage: stages[index], complete: index !== 15, required_actions: [], counters: { total_items: 1, required_items: 1, unverified: index === 15 ? 1 : 0 }, items: [{ item_id: "item-" + index, item_revision: 1, deliverable: "Server item", required: true, stage: "working" }] };
+      return route.fulfill({ json: { items: [work], ...(cursor < stages.length ? { next: cursor + 1 } : {}) } });
+    });
+    await page.goto(server.url.href); await page.getByRole("button", { name: "Work acceptance", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Work acceptance" }), overview = dialog.getByRole("region", { name: "Work overview" });
+    const first = overview.getByRole("article", { name: "Parallel work" });
+    await first.getByText("Primary stage: Stop unconfirmed", { exact: true }).waitFor();
+    for (const line of ["Facts version: facts-one", "Awaiting approval: 1", "Failed: 1", "Unverified: 1", "Awaiting approval · Responsible party: User", "Awaiting acceptance review · Responsible party: Parent agent", "Failed · Responsible party: Worker", "Replan required · Responsible party: Parent agent", "User takeover required · Responsible party: User", "Unverified candidates remain marked, including those accepted with an explicit risk exception."]) await first.getByText(line, { exact: true }).waitFor();
+    assert.ok((await first.innerText()).includes("attention_id=precise-attention")); assert.equal(await first.getByRole("button", { name: "Open execution details" }).count(), 0);
+    await first.getByRole("button", { name: "Review candidate" }).first().click(); await dialog.getByRole("heading", { name: "Candidate evidence" }).waitFor();
+    await dialog.getByRole("button", { name: "Back", exact: true }).click();
+    await dialog.getByRole("button", { name: "Load more", exact: true }).click();
+    assert.equal(await dialog.getByRole("button", { name: "item · 1 · candidate", exact: true }).count(), 1);
+    assert.equal(calls.filter(input => input.operation === "overview").length, 1, "candidate pagination does not re-fetch overview");
+    for (let cursor = 1; cursor <= stages.length; cursor++) {
+      await overview.getByRole("button", { name: "Load more · Work overview", exact: true }).click();
+      await overview.getByText("Primary stage: " + labels[Math.max(0, cursor - 1)], { exact: true }).waitFor();
+      assert.equal(await first.count(), 1, "repeated work page is not rendered twice");
+    }
+    assert.equal(await overview.getByRole("article").count(), 18);
+    const incomplete = overview.getByRole("article", { name: "Work 15", exact: true });
+    await incomplete.getByText("Primary stage: Done", { exact: true }).waitFor();
+    await incomplete.getByText("Incomplete work overview. Some facts could not be read; completion is not verified.", { exact: true }).waitFor();
+    assert.ok(await dialog.locator(".remote-calls-body").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    failRefresh = true; await overview.getByRole("button", { name: "Refresh" }).click(); await dialog.getByRole("alert").getByText("Facts unavailable").waitFor();
+    await overview.getByText("Work overview unavailable. Refresh to retry; completion is not verified.").waitFor(); assert.equal(await overview.getByRole("article").count(), 0);
+    await overview.getByRole("button", { name: "Refresh" }).click(); await first.waitFor(); assert.equal(await overview.getByRole("article").count(), 1);
+    assert.ok(calls.every(input => ["list", "overview", "review"].includes(input.operation)), "references never fabricate delegation or completion writes");
+  });
+  await context.test("overview localizes three languages and opens only the referenced execution", async check => {
+    for (const [locale, acceptance, overviewTitle, stage, owner, open] of [["en", "Work acceptance", "Work overview", "Awaiting answer", "Worker", "Open execution details"], ["zh-CN", "工作验收", "工作总览", "待答复", "Worker", "打开执行详情"], ["ja", "作業の検収", "作業の概要", "回答待ち", "Worker", "実行の詳細を開く"]]) {
+      const page = await browser.newPage({ locale: locale === "en" ? "en-US" : locale === "ja" ? "ja-JP" : locale }); page.setDefaultTimeout(5000);
+      try {
+        const task = { task_id: "linked-task", turn_id: "exact-turn", conversation_id: "child", project_id: "target", project_name: "Project", agent: "codex", status: "completed", text: "Exact execution evidence" };
+        await page.route("**/api/federation/agents", route => { const input = route.request().postDataJSON(); assert.ok(["servers", "calls"].includes(input.operation)); return route.fulfill({ json: input.operation === "calls" ? [{ server: "local", task }, { server: "local", history_only: true, task: { ...task, turn_id: "other-turn", text: "Other execution evidence" } }] : [] }); });
+        await page.route("**/api/work/acceptance", route => {
+          const input = route.request().postDataJSON(); assert.equal(input.origin_chat, "parent");
+          if (input.operation === "list") return route.fulfill({ json: { items: [], work_overview: true } });
+          assert.equal(input.operation, "overview");
+          return route.fulfill({ json: { items: [{ work_id: "linked-work", spec_revision: 1, goal: "Linked work", primary_stage: "awaiting_answer", facts_version: "facts", complete: true, counters: { awaiting_answer: 1 }, required_actions: [{ kind: "awaiting_answer", owner: "worker", server: "local", task_id: "linked-task", turn_id: "exact-turn", attention_id: "question" }], items: [] }] } });
+        });
+        await page.goto(server.url.href + "?locale=" + locale); await page.getByRole("button", { name: acceptance, exact: true }).click();
+        const overview = page.getByRole("region", { name: overviewTitle }); await overview.getByText(new RegExp(stage)).first().waitFor();
+        assert.ok((await overview.innerText()).includes(owner)); await overview.getByRole("button", { name: open, exact: true }).click();
+        const details = page.getByRole("dialog").filter({ hasText: "Exact execution evidence" }); await details.getByText("Exact execution evidence", { exact: true }).waitFor();
+        assert.equal(await details.getByText("Other execution evidence", { exact: true }).count(), 0);
+        await page.keyboard.press("Escape");
+        await details.waitFor({ state: "detached" });
+        assert.equal(await page.getByRole("dialog", { name: acceptance, exact: true }).isVisible(), true);
+        assert.equal(await overview.isVisible(), true);
+      } finally { await page.close(); }
+    }
   });
   await context.test("host evidence is distinct from human confirmation and remains paged read-only", async check => {
     const page = await browser.newPage({ locale: "en-US", viewport: { width: 390, height: 844 } });check.after(() => page.close());page.setDefaultTimeout(5000);

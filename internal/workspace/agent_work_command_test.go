@@ -74,7 +74,7 @@ case "$1" in
   printf 'started' > "$root/started"
   while [ -f "$root/hold" ]; do sleep 0.05; done
   if [ -f "$root/overflow" ]; then dd if=/dev/zero bs=1024 count=1025 2>/dev/null; fi
-  printf 'private command output'
+  if [ -f "$root/repeat-output" ]; then printf 'private command output\nprivate command output\n'; else printf 'private command output'; fi
   [ ! -f "$root/fail" ] || exit 1;;
  container)
   case "$2" in
@@ -124,6 +124,36 @@ func cleanupCommandFixture(t *testing.T, m federationCodeModeFixture) {
 		}
 	})
 }
+func TestWorkCommandRepeatedLogsDoNotManufactureProgress(t *testing.T) {
+	root := workCommandDockerFixture(t)
+	m, candidate, _ := workGitCheckFixture(t, &fakeRunner{}, "sha1", workCommandRequirement())
+	cleanupCommandFixture(t, m)
+	first := commandReceipt(t, m, agentWorkHostCheckInput{candidate.ID, chatmodel.NewID(), "build"}, allowFederationCodeMode)
+	if first.Status != "passed" || first.Command.ProgressDigest == "" {
+		t.Fatalf("missing command progress receipt: %+v", first)
+	}
+	workProgressForTest(t, m, "native-parent")
+	baseline := workProgressStateForTest(t, m, candidate.ItemID)
+	if err := os.WriteFile(filepath.Join(root, "repeat-output"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n <= 2; n++ {
+		receipt := commandReceipt(t, m, agentWorkHostCheckInput{candidate.ID, chatmodel.NewID(), "build"}, allowFederationCodeMode)
+		if receipt.Status != "passed" || receipt.Command.OutputDigest == first.Command.OutputDigest || receipt.Command.OutputBytes <= first.Command.OutputBytes || receipt.Command.ProgressDigest != first.Command.ProgressDigest {
+			t.Fatalf("normalization rewrote exact output identity or retained duplicate lines: %+v", receipt)
+		}
+		batch := workProgressForTest(t, m, "native-parent")
+		want := ""
+		if n == 2 {
+			want = "replan"
+		}
+		state := workProgressStateForTest(t, m, candidate.ItemID)
+		if batch.State != want || state.Fingerprint != baseline.Fingerprint || state.UnchangedRoundTrips != n {
+			t.Fatalf("repeated command output manufactured progress at %d: %+v %+v", n, batch, state)
+		}
+	}
+}
+
 func TestWorkCommandExactSnapshotAndAcceptance(t *testing.T) {
 	root := workCommandDockerFixture(t)
 	m, candidate, directory := workGitCheckFixture(t, &fakeRunner{}, "sha1", workCommandRequirement())

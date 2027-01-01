@@ -592,7 +592,7 @@ export function ServerDialog() {
                     },
                     {
                       value: "delegation",
-                      label: t("Delegation automation"),
+                      label: t("Delegation and approvals"),
                       id: "server-settings-tab-delegation",
                       controls: "server-settings-panel-delegation",
                     },

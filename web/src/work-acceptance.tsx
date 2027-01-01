@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 import { ClipboardList, X } from "lucide-react";
 import { newRequestID } from "./api";
 import type { MessageKey, Translator } from "./i18n";
-import type { RemoteAgents } from "./remote-agents";
+import { RemoteCallsDialog, type RemoteAgents, type RemoteCall } from "./remote-agents";
+import { groupRemoteCalls } from "./remote-agent-groups";
+import type { Chat } from "./types";
 import { byteLength } from "./intelligent-ui/protocol";
 
 const partialCheckHint = "Choose a result and enter a verification basis for each check you started. Unfilled checks are not submitted.";
@@ -56,6 +58,56 @@ type Rework = {
     required_checks: { check_id: string; status: string; source?: string; evidence_id?: string }[] };
 };
 type Page<T> = { items: T[]; next?: number };
+type WorkAction = { kind: string; owner: string; item_id?: string; submission_id?: string; server?: string; task_id?: string; turn_id?: string; attention_id?: string };
+type WorkOverview = {
+  work_id: string; spec_revision: number; goal: string; primary_stage: string; facts_version: string; complete: boolean;
+  counters: Record<string, number>; required_actions: WorkAction[];
+  items: { item_id: string; item_revision: number; deliverable: string; required: boolean; stage: string; submission_id?: string; candidate_id?: string }[];
+};
+// 仅作呈现：优先级、完成资格和可重叠计数均由服务器计算。
+const stages = ["cleanup_unconfirmed", "delivery_failed", "awaiting_approval", "awaiting_answer", "parent_reviewing", "awaiting_review", "rework_required", "failed", "blocked", "unreachable", "stopped", "working", "queued", "waiting", "unassigned", "done", "no_work", "unknown"] as const;
+function stageLabel(stage: string, t: Translator) {
+  return stages.includes(stage as typeof stages[number]) ? t(`work.stage.${stage}` as MessageKey) : `${t("work.stage.unknown")} · ${stage}`;
+}
+function actionLabel(kind: string, t: Translator) {
+  return kind === "replan" || kind === "take_over" ? t(`work.action.${kind}` as MessageKey) : stageLabel(kind, t);
+}
+function ownerLabel(owner: string, t: Translator) {
+  return ["user", "parent_agent", "worker"].includes(owner) ? t(`work.owner.${owner}` as MessageKey) : `${t("work.stage.unknown")} · ${owner}`;
+}
+function mergeBy<T>(old: T[], incoming: T[], key: (value: T) => string): T[] {
+  return [...new Map([...old, ...incoming].map(value => [key(value), value])).values()];
+}
+type CallNavigation = { onError: (error: unknown) => void; onContext: (value: string) => void; onOpenChat: (chat: Chat) => void };
+function WorkSummary({ work, busy, t, review, openCall }: { work: WorkOverview; busy: boolean; t: Translator; review(id: string): void; openCall?: (action: WorkAction) => (() => void) | undefined }) {
+  return <article className="remote-agent-task" aria-label={work.goal}>
+    <h4>{work.goal}</h4>
+    <p>{t("work.reference")}: {work.work_id} · {work.spec_revision}</p>
+    <p>{t("work.factsVersion")}: {work.facts_version}</p>
+    <p>{t("work.primaryStage")}: {stageLabel(work.primary_stage, t)}</p>
+    {work.complete !== true && <p className="error" role="note">{t("work.incomplete")}</p>}
+    <h5>{t("work.counters")}</h5>
+    <p>{t("work.overlappingCounters")}</p>
+    <ul>{Object.entries(work.counters).map(([name, count]) => <li key={name}>{stages.includes(name as typeof stages[number]) ? stageLabel(name, t) : ["total_items", "required_items", "unverified", "required_actions"].includes(name) ? t(`work.counter.${name}` as MessageKey) : name}: {count}</li>)}</ul>
+    {!!work.counters.unverified && <p>{t("work.unverifiedRisk")}</p>}
+    <h5>{t("work.requiredActions")}</h5>
+    {!work.required_actions.length && <p>{t("work.noActions")}</p>}
+    <ul>{work.required_actions.map((action, index) => {
+      const navigate = openCall?.(action);
+      return <li key={index}>
+        <p>{actionLabel(action.kind, t)} · {t("work.owner")}: {ownerLabel(action.owner, t)}</p>
+        <p>{t("work.reference")}: {Object.entries(action).filter(([key]) => key !== "kind" && key !== "owner").map(([key, value]) => `${key}=${value}`).join(" · ") || work.work_id}</p>
+        {action.submission_id ? <button type="button" disabled={busy} onClick={() => review(action.submission_id!)}>{t("work.reviewAction")}</button> : navigate ? <button type="button" disabled={busy} onClick={navigate}>{t("work.openCall")}</button> : null}
+      </li>;
+    })}</ul>
+    <h5>{t("work.items")}</h5>
+    <ul>{work.items.map(item => <li key={item.item_id}>
+      <p>{item.deliverable} · {t(item.required ? "work.required" : "Optional")} · {stageLabel(item.stage, t)}</p>
+      <p>{t("work.reference")}: item_id={item.item_id} · item_revision={item.item_revision}{item.submission_id && ` · submission_id=${item.submission_id}`}{item.candidate_id && ` · candidate_id=${item.candidate_id}`}</p>
+      {item.submission_id && <button type="button" disabled={busy} onClick={() => review(item.submission_id!)}>{t("work.reviewAction")}</button>}
+    </li>)}</ul>
+  </article>;
+}
 type Authorization = {
   approval_id: string; origin_turn: string; work_id: string; spec_revision: number; item_id: string; item_revision: number;
   project_name: string; project_id: string; server?: string; server_name?: string; configuration_digest?: string; workspace_id?: string; agent: string; model?: string; reasoning_effort?: string;
@@ -102,20 +154,24 @@ function CandidateIdentity({ candidate, t }: { candidate: Review["candidate"]; t
   </>;
 }
 
-export function WorkAcceptanceControl({ remote, t }: { remote: RemoteAgents; t: Translator }) {
+export function WorkAcceptanceControl({ remote, t, ...navigation }: { remote: RemoteAgents; t: Translator } & Partial<CallNavigation>) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return <div className="remote-calls-control">
     <button type="button" ref={trigger} aria-haspopup="dialog" onClick={() => setOpen(true)}><ClipboardList size={14} aria-hidden="true" />{t("Work acceptance")}</button>
-    {open && <WorkAcceptanceDialog key={remote.contextKey} remote={remote} t={t} close={() => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
+    {open && <WorkAcceptanceDialog key={remote.contextKey} remote={remote} t={t} navigation={navigation} close={() => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
   </div>;
 }
 
-function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: Translator; close: () => void }) {
+function WorkAcceptanceDialog({ remote, t, navigation, close }: { remote: RemoteAgents; t: Translator; navigation: Partial<CallNavigation>; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const alive = useRef(false);
   const [items, setItems] = useState<Submission[]>();
   const [next, setNext] = useState(0);
+  const [canViewOverview, setCanViewOverview] = useState(false);
+  const [works, setWorks] = useState<WorkOverview[]>();
+  const [overviewNext, setOverviewNext] = useState(0);
+  const [call, setCall] = useState<RemoteCall>();
   const [value, setValue] = useState<Review>();
   const [canViewGrants, setCanViewGrants] = useState(false);
   const [grants, setGrants] = useState<Authorizations>();
@@ -130,12 +186,24 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
     try { await action(); } catch (error) { if (alive.current) setError(error instanceof Error ? error.message : String(error)); }
     finally { if (alive.current) setBusy(false); }
   }
-  async function list(after = 0) {
-    const page = await remote.work<Page<Submission> & { work_delegations?: boolean }>({ operation: "list", ...(after ? { after } : {}) });
+  async function overview(after = 0) {
+    if (!after && alive.current) { setWorks(undefined); setOverviewNext(0); }
+    const page = await remote.work<Page<WorkOverview>>({ operation: "overview", ...(after ? { after } : {}) });
     if (alive.current) {
-      if (!after) setCanViewGrants(page.work_delegations === true);
-      setItems(after ? old => [...(old ?? []), ...page.items] : page.items); setNext(page.next ?? 0);
+      setWorks(old => mergeBy(after ? old ?? [] : [], page.items, work => work.work_id));
+      setOverviewNext(page.next ?? 0);
     }
+  }
+  async function list(after = 0) {
+    const page = await remote.work<Page<Submission> & { work_delegations?: boolean; work_overview?: boolean }>({ operation: "list", ...(after ? { after } : {}) });
+    if (!alive.current) return;
+    if (!after) {
+      setCanViewGrants(page.work_delegations === true);
+      setCanViewOverview(page.work_overview === true);
+      setWorks(undefined); setOverviewNext(0);
+    }
+    setItems(old => mergeBy(after ? old ?? [] : [], page.items, item => item.submission_id)); setNext(page.next ?? 0);
+    if (!after && page.work_overview === true) await overview();
   }
   function authorizations(fields: Record<string, unknown> = { operation: "delegations" }) {
     void run(async () => {
@@ -207,6 +275,18 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
         </section>)}
         {!!grants.next && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "delegations", after: grants.next })}>{t("Load more")}</button>}
       </article> : !value ? <div className="remote-calls-list">
+        {canViewOverview && <section aria-label={t("work.overview")}>
+          <div className="remote-agent-heading"><h3>{t("work.overview")}</h3><button type="button" disabled={busy} onClick={() => void run(() => overview())}>{t("Refresh")}</button></div>
+          {!works && <p role="status">{t(busy ? "Loading…" : "work.unavailable")}</p>}
+          {works?.length === 0 && <p>{t("work.noWorks")}</p>}
+          {works?.map(work => <WorkSummary key={work.work_id} work={work} busy={busy} t={t} review={id => void run(() => review(id))} openCall={action => {
+            if (!navigation.onContext || !navigation.onOpenChat || !navigation.onError || !action.server || !action.task_id || !action.turn_id) return;
+            const entry = remote.calls.find(entry => entry.server === action.server && entry.task.task_id === action.task_id && entry.task.turn_id === action.turn_id);
+            return entry ? () => setCall(entry) : undefined;
+          }} />)}
+          {!!overviewNext && <button type="button" disabled={busy} onClick={() => void run(() => overview(overviewNext))}>{t("Load more")} · {t("work.overview")}</button>}
+        </section>}
+        {canViewOverview && <h3>{t("work.candidates")}</h3>}
         {canViewGrants && <button type="button" disabled={busy} onClick={() => authorizations()}>{t("Work authorizations")}</button>}
         {!items && (error ? <button type="button" disabled={busy} onClick={() => void run(() => list())}>{t("Retry")}</button> : <p role="status">{t("Loading…")}</p>)}
         {items?.length === 0 && !busy && <p>{t("No submitted candidates")}</p>}
@@ -318,5 +398,6 @@ function WorkAcceptanceDialog({ remote, t, close }: { remote: RemoteAgents; t: T
         {!!value.decisions.next && <button type="button" disabled={busy} onClick={() => void run(() => history("decisions"))}>{t("Load more")} · {t("Decision basis")}</button>}
       </article>}
     </div>
+    {call && navigation.onError && navigation.onContext && navigation.onOpenChat && <RemoteCallsDialog remote={remote} t={t} groups={groupRemoteCalls(remote.calls)} initialCall={call} onError={navigation.onError} onContext={navigation.onContext} onOpenChat={navigation.onOpenChat} onClose={composer => { setCall(undefined); if (composer) close(); }} />}
   </dialog>, document.body);
 }

@@ -64,6 +64,7 @@ type workCommandReceipt struct {
 	workCommandSnapshot
 	ExitCode         *int   `json:"exit_code,omitempty"`
 	OutputDigest     string `json:"output_digest,omitempty"`
+	ProgressDigest   string `json:"progress_output_digest,omitempty"`
 	OutputBytes      int    `json:"output_bytes"`
 	OutputComplete   bool   `json:"output_complete"`
 	CleanupConfirmed bool   `json:"cleanup_confirmed"`
@@ -515,6 +516,7 @@ func (a *App) runWorkCommand(ctx context.Context, grant agentMCPGrant, run *work
 	<-watchDone
 	check.Command.OutputBytes = output.Len()
 	check.Command.OutputDigest = fmt.Sprintf("%x", sha256.Sum256(output.Bytes()))
+	check.Command.ProgressDigest = workTestDigest(workProgressEvidenceOutput(string(output.Bytes())))
 	cliExit := -1
 	var exit *exec.ExitError
 	if runErr == nil {

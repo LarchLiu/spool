@@ -115,6 +115,8 @@ type remoteAgentTask struct {
 	ParentReview      bool                       `json:"parent_review,omitempty"`
 	AttentionBridge   bool                       `json:"attention_bridge,omitempty"`
 	AttentionActive   bool                       `json:"attention_active,omitempty"`
+	// 只读宿主事实：原生响应已经退出，正在等待精确问题/条件；旧客户端可忽略。
+	ExecutionWaiting bool `json:"execution_waiting,omitempty"`
 }
 
 type remoteAgentCall struct {
@@ -1116,6 +1118,7 @@ func (a *App) federationAgentTask(peer, subject, user string, request federation
 	}
 	a.liveMu.Lock()
 	turn, running := a.live[chat.ID]
+	task.ExecutionWaiting = running && turn.ID == task.TurnID && a.workWaiting[chat.ID] == task.TurnID
 	turn = a.projectApprovalLocked(chat.ID, user, turn)
 	if running && turn.ID == task.TurnID && turn.PendingApproval != nil && request.OriginTurn != "" {
 		pending := a.approvals[turn.PendingApproval.ID]

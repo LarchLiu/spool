@@ -13,7 +13,10 @@ import android.widget.TextView;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -29,9 +32,15 @@ final class NativeWorkAcceptance {
     private Button more;
     private final List<Button> buttons = new ArrayList<>();
     private Runnable eligibility = () -> {};
+    private final Function<JSONObject, Runnable> callAction;
+    private final Map<String, JSONObject> submissions = new LinkedHashMap<>();
+    private Map<String, JSONObject> works;
+    private boolean canViewOverview, canViewGrants, loadingOverview;
+    private long listNext, overviewNext;
+    private TextView overviewStatus;
 
-    NativeWorkAcceptance(NativeUi ui, NativeRemoteAgents.Host host, String origin) {
-        this.ui = ui; this.host = host; this.origin = origin;
+    NativeWorkAcceptance(NativeUi ui, NativeRemoteAgents.Host host, String origin, Function<JSONObject, Runnable> callAction) {
+        this.ui = ui; this.host = host; this.origin = origin; this.callAction = callAction;
     }
     void show() {
         dialog = new NativeDialog(ui, ui.t("Work acceptance"), ui.t("Close"));
@@ -49,7 +58,7 @@ final class NativeWorkAcceptance {
         buttons.add(view); dialog.body.addView(view); return view;
     }
     private void reset() {
-        eligibility = () -> {}; more = null; buttons.clear(); dialog.body.removeAllViews();
+        eligibility = () -> {}; more = null; overviewStatus = null; buttons.clear(); dialog.body.removeAllViews();
         error = NativeDomainPresentation.find(ui).error("");
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         error.setVisibility(View.GONE); dialog.body.addView(error);
@@ -67,6 +76,8 @@ final class NativeWorkAcceptance {
         }, failure -> {
             if (!active) return;
             busy = false; for (Button view : buttons) view.setEnabled(true); eligibility.run();
+            loadingOverview = false;
+            if (overviewStatus != null) overviewStatus.setText(ui.t("work.unavailable"));
             // 首次加载失败时，对话框中还只有加载提示。
             if (error == null) {
                 reset();
@@ -81,19 +92,132 @@ final class NativeWorkAcceptance {
         JSONObject input = json("operation", "list"); if (after > 0) NativeRemoteAgents.put(input, "after", after);
         request(input, page -> {
             if (after == 0) {
-                reset();
-                if (page.optBoolean("work_delegations")) button("Work authorizations", () -> authorizations(json("operation", "delegations")));
-            } else if (more != null) { dialog.body.removeView(more); buttons.remove(more); more = null; }
-            JSONArray values = page.optJSONArray("items"); if (values == null) values = new JSONArray();
-            if (values.length() == 0 && after == 0) text(dialog.body, ui.t("No submitted candidates"));
-            for (int i=0;i<values.length();i++) {
-                JSONObject submission = values.optJSONObject(i); if (submission == null) continue;
-                Button view = NativeDomainPresentation.find(ui).button(submission.optString("item_id") + " · " + submission.optInt("item_revision") + " · " + (submission.optJSONObject("request") == null ? "" : submission.optJSONObject("request").optString("candidate_id")), false,
-                        () -> review(submission.optString("submission_id")));
-                buttons.add(view); dialog.body.addView(view);
+                submissions.clear(); works = null; overviewNext = 0;
+                canViewGrants = Boolean.TRUE.equals(page.opt("work_delegations"));
+                canViewOverview = Boolean.TRUE.equals(page.opt("work_overview"));
+                loadingOverview = canViewOverview;
             }
-            long next = page.optLong("next"); if (next > 0) more = button("Load more", () -> list(next));
+            merge(submissions, page.optJSONArray("items"), "submission_id"); listNext = page.optLong("next");
+            renderList();
+            if (after == 0 && canViewOverview) overview(0);
         });
+    }
+    private void merge(Map<String, JSONObject> target, JSONArray values, String key) {
+        for (int i = 0; values != null && i < values.length(); i++) {
+            JSONObject value = values.optJSONObject(i);
+            if (value != null) target.put(value.optString(key), value);
+        }
+    }
+    private void renderList() {
+        reset();
+        if (canViewOverview) {
+            text(dialog.body, ui.t("work.overview")); button("Refresh", () -> overview(0));
+            if (works == null) overviewStatus = text(dialog.body, ui.t(loadingOverview ? "Loading…" : "work.unavailable"));
+            else {
+                if (works.isEmpty()) text(dialog.body, ui.t("work.noWorks"));
+                for (JSONObject work : works.values()) workSummary(work);
+            }
+            if (overviewNext > 0) button(ui.t("Load more") + " · " + ui.t("work.overview"), () -> overview(overviewNext));
+            text(dialog.body, ui.t("work.candidates"));
+        }
+        if (canViewGrants) button("Work authorizations", () -> authorizations(json("operation", "delegations")));
+        if (submissions.isEmpty()) text(dialog.body, ui.t("No submitted candidates"));
+        for (JSONObject submission : submissions.values()) {
+            button(submission.optString("item_id") + " · " + submission.optInt("item_revision") + " · " + (submission.optJSONObject("request") == null ? "" : submission.optJSONObject("request").optString("candidate_id")), () -> review(submission.optString("submission_id")));
+        }
+        if (listNext > 0) more = button("Load more", () -> list(listNext));
+    }
+    private void overview(long after) {
+        if (!canViewOverview) return;
+        if (after == 0) { works = null; overviewNext = 0; loadingOverview = true; renderList(); }
+        JSONObject input = json("operation", "overview"); if (after > 0) NativeRemoteAgents.put(input, "after", after);
+        request(input, page -> {
+            if (works == null) works = new LinkedHashMap<>();
+            merge(works, page.optJSONArray("items"), "work_id"); overviewNext = page.optLong("next"); loadingOverview = false;
+            renderList();
+        });
+    }
+    // 这里只映射标签；优先级、完整性与全部事实均由服务器计算。
+    private String stageLabel(String stage) {
+        String key = switch (stage) {
+            case "cleanup_unconfirmed" -> "work.stage.cleanup_unconfirmed";
+            case "delivery_failed" -> "work.stage.delivery_failed";
+            case "awaiting_approval" -> "work.stage.awaiting_approval";
+            case "awaiting_answer" -> "work.stage.awaiting_answer";
+            case "parent_reviewing" -> "work.stage.parent_reviewing";
+            case "awaiting_review" -> "work.stage.awaiting_review";
+            case "rework_required" -> "work.stage.rework_required";
+            case "failed" -> "work.stage.failed";
+            case "blocked" -> "work.stage.blocked";
+            case "unreachable" -> "work.stage.unreachable";
+            case "stopped" -> "work.stage.stopped";
+            case "working" -> "work.stage.working";
+            case "queued" -> "work.stage.queued";
+            case "waiting" -> "work.stage.waiting";
+            case "unassigned" -> "work.stage.unassigned";
+            case "done" -> "work.stage.done";
+            case "no_work" -> "work.stage.no_work";
+            case "unknown" -> "work.stage.unknown";
+            default -> "";
+        };
+        return key.isEmpty() ? ui.t("work.stage.unknown") + " · " + stage : ui.t(key);
+    }
+    private String ownerLabel(String owner) {
+        return switch (owner) {
+            case "user" -> ui.t("work.owner.user");
+            case "parent_agent" -> ui.t("work.owner.parent_agent");
+            case "worker" -> ui.t("work.owner.worker");
+            default -> ui.t("work.stage.unknown") + " · " + owner;
+        };
+    }
+    private String references(JSONObject value, String... fields) {
+        List<String> refs = new ArrayList<>();
+        for (String field : fields) if (value.has(field) && !value.isNull(field)) refs.add(field + "=" + value.optString(field));
+        return String.join(" · ", refs);
+    }
+    private void workSummary(JSONObject work) {
+        text(dialog.body, work.optString("goal"));
+        text(dialog.body, ui.t("work.reference") + ": " + work.optString("work_id") + " · " + work.optInt("spec_revision"));
+        text(dialog.body, ui.t("work.factsVersion") + ": " + work.optString("facts_version"));
+        text(dialog.body, ui.t("work.primaryStage") + ": " + stageLabel(work.optString("primary_stage")));
+        if (!Boolean.TRUE.equals(work.opt("complete"))) text(dialog.body, ui.t("work.incomplete"));
+        text(dialog.body, ui.t("work.counters")); text(dialog.body, ui.t("work.overlappingCounters"));
+        JSONObject counters = work.optJSONObject("counters");
+        if (counters != null) {
+            java.util.Iterator<String> names = counters.keys();
+            while (names.hasNext()) {
+                String name = names.next();
+                String label = switch (name) {
+                    case "total_items" -> ui.t("work.counter.total_items");
+                    case "required_items" -> ui.t("work.counter.required_items");
+                    case "unverified" -> ui.t("work.counter.unverified");
+                    case "required_actions" -> ui.t("work.counter.required_actions");
+                    default -> stageLabel(name);
+                };
+                text(dialog.body, label + ": " + counters.optInt(name));
+            }
+            if (counters.optInt("unverified") > 0) text(dialog.body, ui.t("work.unverifiedRisk"));
+        }
+        text(dialog.body, ui.t("work.requiredActions"));
+        JSONArray actions = work.optJSONArray("required_actions");
+        if (actions != null && actions.length() == 0) text(dialog.body, ui.t("work.noActions"));
+        for (int i = 0; actions != null && i < actions.length(); i++) {
+            JSONObject action = actions.optJSONObject(i); if (action == null) continue;
+            String kind = action.optString("kind");
+            text(dialog.body, (kind.equals("replan") ? ui.t("work.action.replan") : kind.equals("take_over") ? ui.t("work.action.take_over") : stageLabel(kind)) + " · " + ui.t("work.owner") + ": " + ownerLabel(action.optString("owner")));
+            String refs = references(action, "item_id", "submission_id", "server", "task_id", "turn_id", "attention_id");
+            text(dialog.body, ui.t("work.reference") + ": " + (refs.isEmpty() ? work.optString("work_id") : refs));
+            if (!action.optString("submission_id").isEmpty()) button("work.reviewAction", () -> review(action.optString("submission_id")));
+            else { Runnable open = callAction.apply(action); if (open != null) button("work.openCall", open); }
+        }
+        text(dialog.body, ui.t("work.items"));
+        JSONArray items = work.optJSONArray("items");
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i); if (item == null) continue;
+            text(dialog.body, item.optString("deliverable") + " · " + ui.t(item.optBoolean("required") ? "work.required" : "Optional") + " · " + stageLabel(item.optString("stage")));
+            text(dialog.body, ui.t("work.reference") + ": " + references(item, "item_id", "item_revision", "submission_id", "candidate_id"));
+            if (!item.optString("submission_id").isEmpty()) button("work.reviewAction", () -> review(item.optString("submission_id")));
+        }
     }
     private void authorizations(JSONObject input) {
         request(input, page -> {
