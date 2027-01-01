@@ -186,7 +186,7 @@ func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in a
 	if in.Operation == "details" {
 		return a.readWorkRecoveryDetails(ctx, identity, in)
 	}
-	// 原请求只返回原收据，即使 native 会话、回合或工作事实后来变化也不重新启动。
+	// 原执行请求只返回原收据，不重新启动；未完成的只读核查允许沿用原请求继续。
 	prior, err := a.humanWorkOperation(ctx, identity, in.OriginChat, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {
 		record, err := readWorkJSON[agentWorkRecoveryRecord](tx.QueryRowContext(ctx, `SELECT body FROM agent_work_recovery_requests WHERE user_id=? AND origin_chat=? AND request_id=?`, identity.User.ID, in.OriginChat, in.RequestID))
 		if errors.Is(err, errAgentWorkAccess) {
@@ -205,6 +205,9 @@ func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in a
 	}
 	if prior != nil {
 		record := prior.(agentWorkRecoveryRecord)
+		if in.Operation == "check" {
+			return a.resumeWorkRecoveryCheck(ctx, identity, in, record)
+		}
 		if in.Operation == "pause" || in.Operation == "end" {
 			value, err := a.humanWorkOperation(ctx, identity, in.OriginChat, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {
 				return readWorkLifecycle(ctx, tx, scope, record.WorkID)
@@ -318,7 +321,7 @@ func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in a
 			if !details.CanCheck {
 				return nil, errAgentWorkAccess
 			}
-			record.State = "checked"
+			record.State = "checking"
 			// 没有 actor 的旧预留只在用户明确核查时作废；代次比较阻止迟到旧桥随后准入。
 			rows, err := tx.QueryContext(ctx, `SELECT body FROM agent_work_recovery_requests WHERE user_id=? AND origin_chat=? AND work_id=? AND state='reserved' AND turn_id='' LIMIT 33`, identity.User.ID, in.OriginChat, spec.WorkID)
 			if err != nil {
@@ -383,10 +386,8 @@ func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in a
 		if reservation.created && reservation.stopTurn != "" {
 			a.stopWorkRecoveryTurn(ctx, identity, in.OriginChat, record, reservation.stopTurn)
 		}
-		if reservation.created && in.Operation == "check" {
-			if err := a.checkWorkRecoveryExecutions(ctx, identity, in, spec); err != nil {
-				return nil, err
-			}
+		if in.Operation == "check" {
+			return a.resumeWorkRecoveryCheck(ctx, identity, in, record)
 		}
 		return a.workRecoveryResponse(ctx, identity, in, record)
 	}
@@ -611,9 +612,49 @@ func (a *App) workRecoveryResponse(ctx context.Context, identity authIdentity, i
 	return agentWorkRecoveryResponse{RecoveryID: record.ID, TurnID: record.TurnID, State: state, Details: details}, nil
 }
 
-func (a *App) checkWorkRecoveryExecutions(ctx context.Context, identity authIdentity, in agentWorkHumanRequest, spec agentWorkSpec) error {
+// 核查不产生新执行；中断或部分失联后可重读原精确工作，只有全部观察落库才提交 checked。
+func (a *App) resumeWorkRecoveryCheck(ctx context.Context, identity authIdentity, in agentWorkHumanRequest, record agentWorkRecoveryRecord) (agentWorkRecoveryResponse, error) {
+	if record.State == "checked" && record.CheckComplete {
+		return a.workRecoveryResponse(ctx, identity, in, record)
+	}
+	complete, checkErr := a.checkWorkRecoveryExecutions(ctx, identity, in, record.WorkID)
+	state := "partial"
+	if checkErr == nil && complete {
+		state = "checked"
+	}
+	// 原请求可能已经超时；只落核查收据，不在后台追加观察或恢复任何执行。
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, err := a.humanWorkOperation(persistCtx, identity, in.OriginChat, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {
+		current, err := readWorkJSON[agentWorkRecoveryRecord](tx.QueryRowContext(persistCtx, `SELECT body FROM agent_work_recovery_requests WHERE recovery_id=? AND user_id=? AND origin_chat=?`, record.ID, identity.User.ID, in.OriginChat))
+		if err != nil {
+			return nil, err
+		}
+		if current.Request.Operation != "check" || !recoveryRequestMatches(current.Request, in) {
+			return nil, errWorkRecoveryChanged
+		}
+		// 并发的部分核查不能覆盖已持久化的完整核查；旧版 checked 没有完成证明，仍须复验。
+		if !current.CheckComplete {
+			current.State = state
+			current.CheckComplete = state == "checked"
+			if err := writeWorkRecoveryRecord(persistCtx, tx, scope, current, false); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	})
+	if checkErr != nil {
+		return agentWorkRecoveryResponse{}, checkErr
+	}
+	if err != nil {
+		return agentWorkRecoveryResponse{}, err
+	}
+	return a.workRecoveryResponse(ctx, identity, in, record)
+}
+
+func (a *App) checkWorkRecoveryExecutions(ctx context.Context, identity authIdentity, in agentWorkHumanRequest, work string) (bool, error) {
 	value, err := a.humanWorkOperation(ctx, identity, in.OriginChat, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT a.server,a.task_id,a.turn_id FROM agent_work_assignments a JOIN agent_work_items i ON i.item_id=a.item_id AND i.revision=a.item_revision WHERE a.user_id=? AND a.origin_chat=? AND i.work_id=? ORDER BY a.server,a.task_id,a.turn_id LIMIT 257`, identity.User.ID, in.OriginChat, spec.WorkID)
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT a.server,a.task_id,a.turn_id FROM agent_work_assignments a JOIN agent_work_items i ON i.item_id=a.item_id AND i.revision=a.item_revision WHERE a.user_id=? AND a.origin_chat=? AND i.work_id=? ORDER BY a.server,a.task_id,a.turn_id LIMIT 257`, identity.User.ID, in.OriginChat, work)
 		if err != nil {
 			return nil, err
 		}
@@ -629,26 +670,28 @@ func (a *App) checkWorkRecoveryExecutions(ctx context.Context, identity authIden
 		return refs, rows.Err()
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	refs := value.([]agentWorkExecutionRef)
 	if len(refs) > 256 {
-		return errors.New("Work execution check exceeds its bounded budget")
+		return false, errors.New("Work execution check exceeds its bounded budget")
 	}
+	complete := true
 	for _, ref := range refs {
 		body, err := a.remoteAgentAuthorized(ctx, identity, in.OriginChat, "", remoteAgentOperation{Server: ref.Server, singleTaskRead: true, federationAgentPayload: federationAgentPayload{Operation: "task", TaskID: ref.TaskID}}, nil)
 		var task remoteAgentTask
 		if err != nil || json.Unmarshal(body, &task) != nil || task.ID != ref.TaskID || task.TurnID != ref.TurnID {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return false, ctx.Err()
 			}
+			complete = false
 			continue
 		}
 		if err := a.recordManualDelegationObservation(ctx, identity.User.ID, in.OriginChat, ref.Server, task); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return complete, nil
 }
 
 // 明确可执行的本机范围由实际控制与精确 task/turn 共同核查，stopped 文案不足以证明退出。

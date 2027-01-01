@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -130,6 +131,54 @@ func TestWorkMandateEventManualAndUnknownCausesNeverBecomeStartupAuthority(t *te
 	}
 }
 
+func TestWorkMandateEventUsesLaterItemDelegationParent(t *testing.T) {
+	for _, bindFirst := range []bool{false, true} {
+		for _, interruptedFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("bind_first=%t/interrupted_first=%t", bindFirst, interruptedFirst), func(t *testing.T) {
+				f := newWorkDelegationFixture(t)
+				inputTurn := f.m.turn
+				if bindFirst {
+					callWorkTest(t, f.m, f.m.config, "bind_parent", f.item.agentWorkAssignmentRef).data(t)
+				}
+				finishRecoveryParentForTest(t, f.workHumanFixture)
+				f.m = newFederationCodeModeFixture(t, f.m.remoteFixture)
+				f.m.direct = true
+				var task remoteAgentMCPTask
+				if err := json.Unmarshal(f.m.execute(t, "delegate", f.args(), allowFederationCodeMode).data(t), &task); err != nil {
+					t.Fatal(err)
+				}
+				f.worker(t)
+				f.runner.advance <- struct{}{}
+				f.m.execute(t, "task", map[string]any{"server": "local", "task_id": task.ID, "wait_seconds": 3}, nil).data(t)
+				f.m.a.turns.Wait()
+				if interruptedFirst {
+					finishWorkMandatePredecessorForTest(t, f.workHumanFixture, true)
+					// 授权前已有更新的无关回合，也不能替代本工作的委派父回合。
+					other, err := f.m.a.store.beginTurnBy(f.m.origin, "Unrelated manual input", chatmodel.BackendCodex, "", nil, f.m.identity.User.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = f.m.a.store.FinishTurn(f.m.origin, other.ID, agent.AgentResult{}, nil, chatmodel.StatusCompleted); err != nil {
+						t.Fatal(err)
+					}
+				}
+				d := recoveryDetailsForTest(t, f.workHumanFixture, f.item.WorkID, 1)
+				response := workMandateHTTPResultForTest(t, f.workHumanFixture, workMandateAuthorizeInputForTest(f.workHumanFixture, d))
+				m := readWorkMandateForTest(t, f.workHumanFixture, response.Mandate.ID)
+				if m.SourceTurn != f.m.turn || m.SourceTurn == inputTurn {
+					t.Fatal("item delegation did not retain the later exact parent", m.SourceTurn, inputTurn, f.m.turn)
+				}
+				if !interruptedFirst {
+					finishWorkMandatePredecessorForTest(t, f.workHumanFixture, true)
+				}
+				if event := workMandateEventForTest(t, f.workHumanFixture, m.ID); event.SourceTurn != f.m.turn || event.State != "pending" || event.Cause != "backend_interrupted" {
+					t.Fatal("later item delegation parent interruption lost recovery event", event)
+				}
+			})
+		}
+	}
+}
+
 func TestWorkMandateEventDoesNotBorrowUnrelatedLatestTurn(t *testing.T) {
 	f, item := newWorkMandateHTTPFixture(t)
 	runner := recoveryRunnerForTest(t, f)
@@ -234,8 +283,52 @@ func TestWorkMandateRuntimeProductionEventAdmitsOneBoundedTurnAndCurrentMCP(t *t
 	}
 }
 
+func workMandateAuthorityRoundTripForTest(f workHumanFixture, change string) error {
+	db, user := f.m.a.store.db, f.m.identity.User.ID
+	switch change {
+	case "user-roundtrip":
+		if _, err := db.Exec(`UPDATE users SET disabled=1 WHERE id=?`, user); err != nil {
+			return err
+		}
+		_, err := db.Exec(`UPDATE users SET disabled=0 WHERE id=?`, user)
+		return err
+	case "membership-roundtrip":
+		if _, err := db.Exec(`DELETE FROM project_members WHERE project_id=? AND user_id=?`, f.m.project, user); err != nil {
+			return err
+		}
+		_, err := db.Exec(`INSERT INTO project_members VALUES(?,?)`, f.m.project, user)
+		return err
+	case "permission-roundtrip":
+		var mode string
+		err := db.QueryRow(`SELECT mode FROM project_permission_preferences WHERE project_id=? AND backend='codex'`, f.m.project).Scan(&mode)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, e := db.Exec(`INSERT INTO project_permission_preferences(project_id,backend,mode) VALUES(?,'codex','plan') ON CONFLICT(project_id,backend) DO UPDATE SET mode=excluded.mode`, f.m.project); e != nil {
+			return e
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			_, err = db.Exec(`DELETE FROM project_permission_preferences WHERE project_id=? AND backend='codex'`, f.m.project)
+		} else {
+			_, err = db.Exec(`UPDATE project_permission_preferences SET mode=? WHERE project_id=? AND backend='codex'`, mode, f.m.project)
+		}
+		return err
+	case "agent-roundtrip":
+		var body string
+		if err := db.QueryRow(`SELECT body FROM agents WHERE backend='codex'`).Scan(&body); err != nil {
+			return err
+		}
+		if _, err := db.Exec(`UPDATE agents SET body=json_set(body,'$.enabled',json('false')) WHERE backend='codex'`); err != nil {
+			return err
+		}
+		_, err := db.Exec(`UPDATE agents SET body=? WHERE backend='codex'`, body)
+		return err
+	}
+	return errors.New("Unknown authority round trip")
+}
+
 func TestWorkMandateRuntimeUnknownExitScopeAndBudgetFailClosed(t *testing.T) {
-	for _, change := range []string{"exit_unproven", "foreign_host_unclosed", "model", "config", "shared_queue", "shared_queue_during_cleanup", "expired", "attempts", "active-time", "unsettled"} {
+	for _, change := range []string{"exit_unproven", "foreign_host_unclosed", "model", "config", "shared_queue", "shared_queue_during_cleanup", "expired", "attempts", "active-time", "unsettled", "user-roundtrip", "membership-roundtrip", "permission-roundtrip", "agent-roundtrip"} {
 		t.Run(change, func(t *testing.T) {
 			f, item := newWorkMandateHTTPFixture(t)
 			runner := recoveryRunnerForTest(t, f)
@@ -245,6 +338,9 @@ func TestWorkMandateRuntimeUnknownExitScopeAndBudgetFailClosed(t *testing.T) {
 			event := workMandateEventForTest(t, f, m.ID)
 			frozen := readWorkMandateForTest(t, f, m.ID)
 			switch change {
+			case "user-roundtrip", "membership-roundtrip", "permission-roundtrip", "agent-roundtrip":
+				// 在最终准入前的原生清理窗口撤销并恢复，当前值相同仍须拒绝。
+				runner.cleanup = func() error { return workMandateAuthorityRoundTripForTest(f, change) }
 			case "foreign_host_unclosed":
 				if _, err := f.m.a.store.db.Exec(`UPDATE agent_work_mandate_parent_exits SET host_id=?,host_closed=0 WHERE origin_chat=? AND turn_id=?`, chatmodel.NewID(), f.m.origin, f.m.turn); err != nil {
 					t.Fatal(err)
@@ -322,7 +418,7 @@ func TestWorkMandateRuntimeUnknownExitScopeAndBudgetFailClosed(t *testing.T) {
 }
 
 func TestWorkMandateRuntimeActiveAuthorityMonitorStopsOnlyOwnedTurn(t *testing.T) {
-	for _, change := range []string{"membership", "expired", "active-time"} {
+	for _, change := range []string{"membership", "expired", "active-time", "user-roundtrip", "membership-roundtrip", "permission-roundtrip", "agent-roundtrip"} {
 		t.Run(change, func(t *testing.T) {
 			f, item := newWorkMandateHTTPFixture(t)
 			runner := recoveryRunnerForTest(t, f)
@@ -353,6 +449,8 @@ func TestWorkMandateRuntimeActiveAuthorityMonitorStopsOnlyOwnedTurn(t *testing.T
 			}
 			current := readWorkMandateForTest(t, f, m.ID)
 			switch change {
+			case "user-roundtrip", "membership-roundtrip", "permission-roundtrip", "agent-roundtrip":
+				err = workMandateAuthorityRoundTripForTest(f, change)
 			case "membership":
 				_, err = f.m.a.store.db.Exec(`DELETE FROM project_members WHERE project_id=? AND user_id=?`, f.m.project, f.m.identity.User.ID)
 			case "expired":

@@ -80,15 +80,21 @@ func (s *Store) recordDelegationObservation(ctx context.Context, user, origin, s
 func updateDelegationExecution(ctx context.Context, db collaborationExecer, user, origin, server string, task remoteAgentTask, manualOrphan bool) error {
 	terminal := delegationTaskTerminal(task.Status) && task.Status != "interrupted"
 	now := time.Now().UnixMilli()
-	_, err := db.ExecContext(ctx, `UPDATE agent_delegation_executions SET
+	// 后台执行的终态标签早于 retiring/native 清理；普通观察不能冒充精确退出证明。
+	// 以持久准入收据识别后台归属，人工查询或迟到状态也不能降低停止门禁。
+	_, err := db.ExecContext(ctx, `WITH observation(stop_confirmed) AS (
+		SELECT ? AND (? OR NOT EXISTS(SELECT 1 FROM agent_work_mandate_delegation_cleanup
+		WHERE user_id=? AND origin_chat=? AND peer_id=? AND task_id=? AND turn_id=?)))
+		UPDATE agent_delegation_executions SET
 		last_status=CASE WHEN last_status IN ('completed','failed','stopped') OR (last_status='interrupted' AND NOT ?) THEN last_status ELSE ? END,
 		verified_at=?, query_issue='',
 		orphan_verified_at=CASE WHEN ? THEN ? ELSE orphan_verified_at END,
-		stop_state=CASE WHEN ? AND stop_attempt<>'' THEN 'confirmed' ELSE stop_state END,
-		stop_reason=CASE WHEN ? AND stop_attempt<>'' THEN '' ELSE stop_reason END,
-		stop_at=CASE WHEN ? AND stop_state IN ('requested','unconfirmed') THEN ? ELSE stop_at END
+		stop_state=CASE WHEN (SELECT stop_confirmed FROM observation) AND stop_attempt<>'' THEN 'confirmed' ELSE stop_state END,
+		stop_reason=CASE WHEN (SELECT stop_confirmed FROM observation) AND stop_attempt<>'' THEN '' ELSE stop_reason END,
+		stop_at=CASE WHEN (SELECT stop_confirmed FROM observation) AND stop_state IN ('requested','unconfirmed') THEN ? ELSE stop_at END
 		WHERE user_id=? AND origin_chat=? AND peer_id=? AND task_id=? AND turn_id=?`,
-		terminal, task.Status, now, manualOrphan, now, terminal, terminal, terminal, now, user, origin, server, task.ID, task.TurnID)
+		terminal, task.ExecutionQuiescent, user, origin, server, task.ID, task.TurnID,
+		terminal, task.Status, now, manualOrphan, now, now, user, origin, server, task.ID, task.TurnID)
 	return err
 }
 

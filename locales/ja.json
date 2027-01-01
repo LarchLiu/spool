@@ -217,6 +217,8 @@
   "work.recoveryVersion": "復旧バージョン",
   "work.response": "サーバーの操作状態",
   "work.response.saved": "回答の保存のみ・実行は開始していません",
+  "work.response.checking": "状態を確認中・完了するには再試行してください。実行は未開始",
+  "work.response.partial": "状態の確認が未完了・完了するには再試行してください。実行は未開始",
   "work.response.checked": "状態の確認のみ・実行は開始していません",
   "work.response.active": "有効",
   "work.response.reserved": "予約済み・実行は未開始、受け入れ状態を確認してください",

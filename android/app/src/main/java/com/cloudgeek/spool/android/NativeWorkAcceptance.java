@@ -40,7 +40,7 @@ final class NativeWorkAcceptance {
     private long listNext, overviewNext;
     private TextView overviewStatus;
     private final java.util.function.BooleanSupplier writable;
-    private JSONObject detailsValue, mutationResult, autoMutationResult;
+    private JSONObject detailsValue, mutationResult, autoMutationResult, pendingCheckRequest;
     private String autoOperation = "", autoRetryKey = "", autoRequestID = "";
     private final String[] autoBudget = {"1", "1800", "86400"};
     private String pendingOperation = "", reasonDraft = "";
@@ -246,13 +246,16 @@ final class NativeWorkAcceptance {
         };
     }
     private boolean recoveryEligible() {
-        if (!canRecover || !writable.getAsBoolean() || detailsValue == null || !Boolean.TRUE.equals(detailsValue.opt("complete")) || detailsValue.optString("recovery_version").isEmpty()) return false;
+        if (!canRecover || !writable.getAsBoolean() || detailsValue == null || detailsValue.optString("recovery_version").isEmpty()) return false;
         JSONObject lifecycle = detailsValue.optJSONObject("lifecycle");
         if (lifecycle == null || !List.of("active", "paused", "ended").contains(lifecycle.optString("state")) || !(lifecycle.opt("version") instanceof Number)) return false;
         double version = ((Number) lifecycle.opt("version")).doubleValue();
         return Double.isFinite(version) && version >= 0 && version <= 9007199254740991d && Math.floor(version) == version;
     }
-    private boolean recoveryAllowed(String operation) { return recoveryEligible() && Boolean.TRUE.equals(detailsValue.opt("can_" + operation)); }
+    private boolean recoveryAllowed(String operation) {
+        // 只有启动新回合要求完整事实；保护性操作和精确问题补答遵循服务器资格。
+        return recoveryEligible() && (!operation.equals("continue") || Boolean.TRUE.equals(detailsValue.opt("complete"))) && Boolean.TRUE.equals(detailsValue.opt("can_" + operation));
+    }
     private String recoveryReason() {
         if (!writable.getAsBoolean()) return ui.t("work.reason.read_only");
         if (detailsValue == null || !Boolean.TRUE.equals(detailsValue.opt("complete"))) return ui.t("work.reason.facts_incomplete");
@@ -295,11 +298,14 @@ final class NativeWorkAcceptance {
         if (!recoveryAllowed(operation)) return;
         if (List.of("pause", "end").contains(operation) && (fields.optString("reason").trim().isEmpty() || bytes(fields.optString("reason")) > 512)) return;
         JSONObject overview = detailsValue.optJSONObject("overview"); if (overview == null) return;
-        JSONObject input = json("operation", operation, "work_id", overview.optString("work_id"), "spec_revision", overview.optInt("spec_revision"), "recovery_version", detailsValue.optString("recovery_version"));
-        fields.keys().forEachRemaining(key -> NativeRemoteAgents.put(input, key, fields.opt(key)));
-        String key = input.toString(); if (!key.equals(retryKey)) { retryKey = key; requestID = UUID.randomUUID().toString(); }
-        NativeRemoteAgents.put(input, "request_id", requestID);
+        JSONObject draft = json("operation", operation, "work_id", overview.optString("work_id"), "spec_revision", overview.optInt("spec_revision"), "recovery_version", detailsValue.optString("recovery_version"));
+        fields.keys().forEachRemaining(key -> NativeRemoteAgents.put(draft, key, fields.opt(key)));
+        String key = draft.toString(); if (!key.equals(retryKey)) { retryKey = key; requestID = UUID.randomUUID().toString(); }
+        NativeRemoteAgents.put(draft, "request_id", requestID);
+        JSONObject input = operation.equals("check") && pendingCheckRequest != null && pendingCheckRequest.optString("work_id").equals(overview.optString("work_id")) ? pendingCheckRequest : draft;
+        if (operation.equals("check")) pendingCheckRequest = input;
         request(input, value -> {
+            if (operation.equals("check") && value.optString("state").equals("checked")) pendingCheckRequest = null;
             retryKey = requestID = ""; pendingOperation = reasonDraft = ""; answerDrafts.clear(); mutationResult = value;
             JSONObject updated = value.optJSONObject("details"); if (updated != null) detailsValue = updated;
             renderDetails();
@@ -418,6 +424,8 @@ final class NativeWorkAcceptance {
         return switch (state) {
             case "active" -> ui.t("work.response.active");
             case "saved" -> ui.t("work.response.saved");
+            case "checking" -> ui.t("work.response.checking");
+            case "partial" -> ui.t("work.response.partial");
             case "checked" -> ui.t("work.response.checked");
             case "reserved" -> ui.t("work.response.reserved");
             case "admitted" -> ui.t("work.response.admitted");

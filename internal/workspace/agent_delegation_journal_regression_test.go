@@ -209,6 +209,70 @@ func TestAgentDelegationJournalStaleCleanupDoesNotReopenSettledExecution(t *test
 	}
 }
 
+func TestAgentDelegationJournalMandateStopRequiresExactExitProof(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"completed", "failed", "stopped"} {
+		t.Run(status, func(t *testing.T) {
+			app, ref, owner, task := newDelegationJournalRegressionFixture(t)
+			owner.grant.mandate = &workMandateAuthority{MandateID: chatmodel.NewID()}
+			if _, err := app.store.db.Exec(`INSERT INTO agent_work_mandate_delegation_cleanup VALUES(?,?,?,?,?,?,?,?)`, owner.grant.identity.User.ID, owner.grant.chat, owner.grant.turn, ref.Server, task.ID, task.TurnID, "generation", "receipt"); err != nil {
+				t.Fatal(err)
+			}
+			attempt := chatmodel.NewID()
+			if err := app.store.recordDelegationStop(ref, owner, attempt, "requested", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := app.store.recordDelegationStop(ref, owner, attempt, "unconfirmed", "timeout"); err != nil {
+				t.Fatal(err)
+			}
+			assertStop := func(want string) {
+				t.Helper()
+				var state, reason string
+				if err := app.store.db.QueryRow(`SELECT stop_state,stop_reason FROM agent_delegation_executions`).Scan(&state, &reason); err != nil {
+					t.Fatal(err)
+				}
+				settled, err := app.store.delegationExecutionSettled(t.Context(), ref, owner)
+				if state != want || settled != (want == "confirmed") || err != nil || want == "unconfirmed" && reason != "timeout" || want == "confirmed" && reason != "" {
+					t.Fatalf("stop lost exact exit requirement: %s %s settled=%t err=%v", state, reason, settled, err)
+				}
+			}
+			task.Status = status
+			// 普通自动或人工终态观察发生在 retiring/native 清理期间，不是退出证明。
+			for _, manual := range []bool{false, true} {
+				if err := app.store.recordDelegationObservation(t.Context(), owner.grant.identity.User.ID, owner.grant.chat, ref.Server, task, manual); err != nil {
+					t.Fatal(err)
+				}
+				assertStop("unconfirmed")
+			}
+			proof := task
+			proof.ExecutionQuiescent = true
+			proof.TurnID = chatmodel.NewID()
+			if err := app.store.recordDelegationObservation(t.Context(), owner.grant.identity.User.ID, owner.grant.chat, ref.Server, proof); err != nil {
+				t.Fatal(err)
+			}
+			assertStop("unconfirmed")
+			proof.TurnID, proof.Status = task.TurnID, "interrupted"
+			if err := app.store.recordDelegationObservation(t.Context(), owner.grant.identity.User.ID, owner.grant.chat, ref.Server, proof); err != nil {
+				t.Fatal(err)
+			}
+			assertStop("unconfirmed")
+			proof.Status = task.Status
+			if err := app.store.recordDelegationObservation(t.Context(), owner.grant.identity.User.ID, owner.grant.chat, ref.Server, proof); err != nil {
+				t.Fatal(err)
+			}
+			assertStop("confirmed")
+			task.Status = "running"
+			if err := app.store.recordDelegationObservation(t.Context(), owner.grant.identity.User.ID, owner.grant.chat, ref.Server, task); err != nil {
+				t.Fatal(err)
+			}
+			if err := app.store.recordDelegationStop(ref, owner, attempt, "unconfirmed", "late_failure"); err != nil {
+				t.Fatal(err)
+			}
+			assertStop("confirmed")
+		})
+	}
+}
+
 func TestAgentDelegationJournalSchemaMigrationPreservesOldExecution(t *testing.T) {
 	t.Parallel()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "journal.sqlite"))
@@ -238,5 +302,18 @@ func TestAgentDelegationJournalSchemaMigrationPreservesOldExecution(t *testing.T
 	}
 	if turn != "turn" || status != "running" || stop != "requested" || orphanVerifiedAt != 0 {
 		t.Fatalf("migration changed execution facts or verified an orphan: %s %s %s %d", turn, status, stop, orphanVerifiedAt)
+	}
+	// 旧普通委派没有后台清理收据，升级不能要求旧服务器新增退出字段。
+	if _, err := db.Exec(workMandateSourceSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE agent_delegation_executions SET stop_attempt='old-attempt'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateDelegationExecution(t.Context(), db, "user", "origin", "server", remoteAgentTask{ID: "task", TurnID: "turn", Status: "completed"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT stop_state FROM agent_delegation_executions`).Scan(&stop); err != nil || stop != "confirmed" {
+		t.Fatal("migration broke legacy exact terminal stop confirmation", stop, err)
 	}
 }

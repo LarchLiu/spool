@@ -301,7 +301,41 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     for (const name of ["Stop response", "Continue conversation", "Use result as context", "Submit answer", "Return to worker"]) assert.equal(await generalCalls.getByRole("button", { name, exact: true }).count(), 0);
     await page.evaluate(() => window.changeServer("another-server")); await generalCalls.waitFor({ state: "detached" }); await dialog.waitFor({ state: "detached" });
   });
-  await context.test("partial, unknown and server-denied recovery stay read-only in all three languages", async check => {
+  await context.test("incomplete facts allow only server-authorized protective actions and exact-question saves", async check => {
+    const page = await browser.newPage({ locale: "en-US" }); check.after(() => page.close()); page.setDefaultTimeout(5000);
+    const requests = [], details = { ...recoveryDetails(), complete: false, can_continue: true, read_only_reason: "facts_incomplete" }; let checks = 0;
+    await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
+    await page.route("**/api/work/acceptance", route => {
+      const input = route.request().postDataJSON(); requests.push(input);
+      if (input.operation === "list") return route.fulfill({ json: { items: [], work_overview: true, work_recovery: true } });
+      if (input.operation === "overview") return route.fulfill({ json: { items: [details.overview] } });
+      if (input.operation === "details") return route.fulfill({ json: details });
+      assert.ok(["check", "save_answer", "pause", "end"].includes(input.operation));
+      if (input.operation === "check") checks++;
+      assert.deepEqual({ ...input, request_id: "stable" }, { operation: input.operation, origin_chat: "parent", work_id: "recover-work", spec_revision: 3, recovery_version: input.operation === "check" && checks <= 3 ? "recovery-one" : details.recovery_version, request_id: "stable", ...(input.operation === "save_answer" ? { attention_id: "question", answer_text: "Clarify this exact question" } : ["pause", "end"].includes(input.operation) ? { reason: "A real user decision" } : {}) });
+      details.recovery_version += "-next";
+      return route.fulfill({ json: { state: input.operation === "check" ? checks === 1 ? "partial" : checks === 2 ? "checking" : "checked" : ({ save_answer: "saved", pause: "paused", end: "ended" })[input.operation], details } });
+    });
+    await page.goto(server.url.href); await page.getByRole("button", { name: "Work acceptance", exact: true }).click(); await page.getByRole("button", { name: "Work details", exact: true }).click();
+    const view = page.getByRole("region", { name: "Work details" });
+    assert.equal(await view.getByRole("button", { name: "Continue work", exact: true }).isDisabled(), true);
+    for (const state of ["Status check incomplete — retry to finish; no execution started", "Status check in progress — retry to finish; no execution started", "Status checked only — no execution started"]) {
+      await view.getByRole("button", { name: "Check execution status", exact: true }).click(); await view.getByText("Server operation state: " + state, { exact: true }).waitFor();
+      assert.equal(await view.getByRole("button", { name: "Continue work", exact: true }).isDisabled(), true);
+      if (checks < 3) { await view.getByRole("button", { name: "Refresh", exact: true }).click(); await view.getByText("Recovery version: " + details.recovery_version, { exact: true }).waitFor(); }
+    }
+    const checking = requests.filter(input => input.operation === "check"); assert.deepEqual(checking[1], checking[0]); assert.deepEqual(checking[2], checking[0]);
+    await view.getByRole("button", { name: "Check execution status", exact: true }).click(); await view.getByText("Recovery version: recovery-one-next-next-next-next", { exact: true }).waitFor();
+    assert.notEqual(requests.filter(input => input.operation === "check")[3].request_id, checking[0].request_id);
+    const question = view.getByRole("group", { name: "Clarify the target", exact: true }); await question.getByLabel("Your answer").fill("Clarify this exact question"); await question.getByRole("button", { name: "Save answer only", exact: true }).click(); await view.getByText("Server operation state: Answer saved only — no execution started", { exact: true }).waitFor();
+    for (const title of ["Pause work manually", "End work manually"]) {
+      await view.getByLabel("Reason for manual pause or end").fill("A real user decision"); await view.getByRole("button", { name: title, exact: true }).click();
+      assert.equal(requests.filter(input => ["pause", "end"].includes(input.operation)).length, title === "Pause work manually" ? 0 : 1);
+      await view.getByRole("button", { name: "Confirm", exact: true }).click(); await view.getByRole("button", { name: "Confirm", exact: true }).waitFor({ state: "detached" });
+    }
+    assert.deepEqual(requests.filter(input => !["list", "overview", "details"].includes(input.operation)).map(input => input.operation), ["check", "check", "check", "check", "save_answer", "pause", "end"]);
+  });
+  await context.test("incomplete server-denied and unknown recovery stay read-only in all three languages", async check => {
     for (const [locale, acceptance, title, continuing, saving, checking] of [["en", "Work acceptance", "Work details", "Continue work", "Save answer only", "Check execution status"], ["zh-CN", "工作验收", "工作详情", "继续工作", "仅保存补答", "核查执行状态"], ["ja", "作業の検収", "作業の詳細", "作業を続行", "回答の保存のみ", "実行状態を確認"]]) {
       const page = await browser.newPage({ locale: locale === "en" ? "en-US" : locale === "ja" ? "ja-JP" : locale }); page.setDefaultTimeout(5000);
       try {
@@ -309,7 +343,7 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
         await page.route("**/api/work/acceptance", route => { const input = route.request().postDataJSON(); requests.push(input); assert.ok(["list", "overview", "details"].includes(input.operation)); return route.fulfill({ json: input.operation === "list" ? { items: [], work_overview: true, work_recovery: true } : input.operation === "overview" ? { items: [details.overview] } : details }); });
         await page.goto(server.url.href + "?locale=" + locale); await page.getByRole("button", { name: acceptance, exact: true }).click(); await page.getByRole("button", { name: title, exact: true }).click();
         const view = page.getByRole("region", { name: title });
-        for (const [index, patch] of [{ complete: false }, { lifecycle: { state: "unknown", version: 1 } }, { can_continue: false, can_check: "true", can_save_answer: undefined, can_pause: false, can_end: false, read_only_reason: "permission_denied" }, { lifecycle: { state: "ended", version: 4 }, can_continue: false, can_check: false, can_save_answer: false, can_pause: false, can_end: false, read_only_reason: "work_ended" }].entries()) {
+        for (const [index, patch] of [{ complete: false, can_continue: true, can_check: false, can_save_answer: false, can_pause: false, can_end: false }, { lifecycle: { state: "unknown", version: 1 } }, { can_continue: false, can_check: "true", can_save_answer: undefined, can_pause: false, can_end: false, read_only_reason: "permission_denied" }, { lifecycle: { state: "ended", version: 4 }, can_continue: false, can_check: false, can_save_answer: false, can_pause: false, can_end: false, read_only_reason: "work_ended" }].entries()) {
           details = { ...recoveryDetails(), recovery_version: "patch-" + index, ...patch }; await view.getByRole("button", { name: ({ en: "Refresh", "zh-CN": "刷新", ja: "更新" })[locale], exact: true }).click(); await view.getByText(new RegExp("patch-" + index + "$"), { exact: true }).waitFor();
           assert.equal(await view.getByRole("button", { name: continuing, exact: true }).isDisabled(), true); assert.equal(await view.getByRole("button", { name: checking, exact: true }).isDisabled(), true); assert.ok((await view.getByRole("button", { name: saving, exact: true }).all()).length > 0); for (const button of await view.getByRole("button", { name: saving, exact: true }).all()) assert.equal(await button.isDisabled(), true);
           assert.ok((await view.innerText()).includes("missing-host"));

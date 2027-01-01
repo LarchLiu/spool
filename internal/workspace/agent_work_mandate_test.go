@@ -3,6 +3,7 @@ package workspace
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"reflect"
@@ -144,6 +145,77 @@ func TestWorkMandateScopeTracksOnlyCurrentRequiredRemotePeers(t *testing.T) {
 	if reflect.DeepEqual(before, readScope()) {
 		t.Fatal("current required peer generation was omitted from finite authority")
 	}
+}
+
+func TestWorkMandateScopeTracksOnlyRelevantRevocationEpochs(t *testing.T) {
+	f, item := newWorkMandateHTTPFixture(t)
+	target, excluded := testProject(t, f.m.a.store, f.m.identity.User), testProject(t, f.m.a.store, f.m.identity.User)
+	required := item
+	required.ItemID, required.Project, required.Backend = chatmodel.NewID(), target.ID, chatmodel.BackendAntigravity
+	optional := item
+	optional.ItemID, optional.Project, optional.Backend, optional.Required = chatmodel.NewID(), excluded.ID, chatmodel.BackendDSH, false
+	workMandateTxForTest(t, f, func(tx *sql.Tx) error {
+		for _, saved := range []agentWorkItem{required, optional} {
+			if _, err := tx.Exec(`INSERT INTO agent_work_items VALUES(?,?,?,?,?)`, saved.ItemID, saved.ItemRevision, saved.WorkID, saved.SpecRevision, string(mustJSON(t, saved))); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	readScope := func() workMandateScope {
+		var scope workMandateScope
+		workMandateTxForTest(t, f, func(tx *sql.Tx) error {
+			grant := agentMCPGrant{identity: f.m.identity, chat: f.m.origin}
+			spec, err := readWorkSpec(t.Context(), tx, grant, item.WorkID, item.SpecRevision)
+			if err == nil {
+				scope, err = workMandateScopeTx(t.Context(), tx, grant, spec)
+			}
+			return err
+		})
+		return scope
+	}
+	before := readScope()
+	for _, key := range []string{"project:" + excluded.ID, "permission:" + excluded.ID + ":" + string(optional.Backend), "agent:" + string(optional.Backend)} {
+		if _, err := f.m.a.store.db.Exec(`INSERT INTO agent_work_delegation_epochs VALUES(?,1) ON CONFLICT(scope) DO UPDATE SET revision=revision+1`, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !reflect.DeepEqual(before, readScope()) {
+		t.Fatal("optional target or executor revoked an unrelated finite authority")
+	}
+	for _, key := range []string{"project:" + target.ID, "permission:" + target.ID + ":" + string(required.Backend), "agent:" + string(required.Backend)} {
+		before = readScope()
+		if _, err := f.m.a.store.db.Exec(`INSERT INTO agent_work_delegation_epochs VALUES(?,1) ON CONFLICT(scope) DO UPDATE SET revision=revision+1`, key); err != nil {
+			t.Fatal(err)
+		}
+		if current := readScope(); current.AuthorityRevision != before.AuthorityRevision+1 || workTestDigest(current) == workTestDigest(before) {
+			t.Fatal("required target revocation generation omitted from finite authority", key)
+		}
+	}
+}
+
+func TestWorkMandateLegacyScopeCannotAcquireRevocationProofOnReopen(t *testing.T) {
+	f, item := newWorkMandateHTTPFixture(t)
+	if _, err := f.m.a.store.db.Exec(`DELETE FROM agent_work_delegation_epochs`); err != nil {
+		t.Fatal(err)
+	}
+	f, _, m, authority := authorizeWorkMandateSourceFixture(t, f, item)
+	var legacyScope string
+	if err := f.m.a.store.db.QueryRow(`SELECT json_remove(?,'$.authority_revision')`, string(mustJSON(t, m.Scope))).Scan(&legacyScope); err != nil {
+		t.Fatal(err)
+	}
+	m.ScopeDigest = workTestDigest(json.RawMessage(legacyScope))
+	if _, err := f.m.a.store.db.Exec(`UPDATE agent_work_mandates SET body=json_remove(json_set(body,'$.scope_digest',?),'$.scope.authority_revision') WHERE mandate_id=?`, m.ScopeDigest, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	f = reopenRecoveryFixtureForTest(t, f, nil)
+	if reopened := readWorkMandateForTest(t, f, m.ID); !reflect.DeepEqual(reopened, m) || reopened.Scope.AuthorityRevision != 0 {
+		t.Fatal("migration changed legacy authorization identity, budget or scope", reopened)
+	}
+	if _, err := f.m.a.withWorkMandateOperation(t.Context(), authority, func(*sql.Tx, agentMCPGrant) (any, error) { return nil, nil }); !errors.Is(err, errWorkMandateChanged) {
+		t.Fatal("legacy scope acquired absent revocation proof on reopen", err)
+	}
+	workMandateHTTPResultForTest(t, f, workMandateRevokeInputForTest(f, item.WorkID, m.summary()))
 }
 
 func TestWorkMandateDefaultOffPreferencesAndTemporaryGrantDoNotAuthorize(t *testing.T) {

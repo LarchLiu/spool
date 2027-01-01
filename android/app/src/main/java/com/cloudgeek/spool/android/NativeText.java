@@ -1604,8 +1604,10 @@ final class NativeText {
             case "work.response.active": return "活动中";
             case "work.response.admitted": return "已准入，尚未完成";
             case "work.response.checked": return "状态已核查，未启动执行";
+            case "work.response.checking": return "状态核查中，请重试以完成；未启动执行";
             case "work.response.ended": return "人工结束";
             case "work.response.interrupted": return "已中断，仍需核查执行";
+            case "work.response.partial": return "状态核查未完成，请重试以完成；未启动执行";
             case "work.response.paused": return "人工暂停";
             case "work.response.reserved": return "已预留，未启动执行；请核查准入";
             case "work.response.running": return "运行中，尚未完成";
@@ -3259,8 +3261,10 @@ final class NativeText {
             case "work.response.active": return "有効";
             case "work.response.admitted": return "受け入れ済み・未完了";
             case "work.response.checked": return "状態の確認のみ・実行は開始していません";
+            case "work.response.checking": return "状態を確認中・完了するには再試行してください。実行は未開始";
             case "work.response.ended": return "手動で終了";
             case "work.response.interrupted": return "中断・実行の確認が必要";
+            case "work.response.partial": return "状態の確認が未完了・完了するには再試行してください。実行は未開始";
             case "work.response.paused": return "手動で一時停止";
             case "work.response.reserved": return "予約済み・実行は未開始、受け入れ状態を確認してください";
             case "work.response.running": return "実行中・未完了";
@@ -3551,8 +3555,10 @@ final class NativeText {
             case "work.response.active": return "Active";
             case "work.response.admitted": return "Admitted — not completed";
             case "work.response.checked": return "Status checked only — no execution started";
+            case "work.response.checking": return "Status check in progress — retry to finish; no execution started";
             case "work.response.ended": return "Manually ended";
             case "work.response.interrupted": return "Interrupted — execution needs checking";
+            case "work.response.partial": return "Status check incomplete — retry to finish; no execution started";
             case "work.response.paused": return "Manually paused";
             case "work.response.reserved": return "Reserved — no execution started; check admission";
             case "work.response.running": return "Running — not completed";

@@ -94,6 +94,13 @@ type WorkDetails = {
   blockers: WorkAction[]; questions: WorkQuestion[];
 };
 type RecoveryOperation = "continue" | "pause" | "end";
+function recoveryEligible(details: WorkDetails, readOnly: boolean, supported: boolean) {
+  return supported && !readOnly && validLifecycle(details.lifecycle) && !!details.recovery_version;
+}
+function recoveryAllowed(details: WorkDetails, operation: RecoveryOperation | "check" | "save_answer", readOnly: boolean, supported: boolean) {
+  // 只有启动新回合要求完整事实；保护性操作和精确问题补答遵循服务器资格。
+  return recoveryEligible(details, readOnly, supported) && (operation !== "continue" || details.complete === true) && details[`can_${operation}`] === true;
+}
 type WorkMutation = { recovery_id?: string; turn_id?: string; state: string; details: WorkDetails };
 function lifecycleLabel(lifecycle: WorkLifecycle | undefined, t: Translator) {
   const state = lifecycle?.state;
@@ -242,9 +249,9 @@ function WorkDetailsView({ details, busy, readOnly, manualSupported, autoSupport
   back(): void; refresh(): void; recover(operation: RecoveryOperation | "check" | "save_answer", fields?: Record<string, unknown>): void;
   review(id: string): void; openCall(action: WorkAction): (() => void) | undefined;
 }) {
-  const eligible = manualSupported && !readOnly && details.complete === true && validLifecycle(details.lifecycle) && !!details.recovery_version;
+  const eligible = recoveryEligible(details, readOnly, manualSupported);
   const disabledReason = readOnly ? t("work.reason.read_only") : details.complete !== true ? t("work.reason.facts_incomplete") : !validLifecycle(details.lifecycle) ? t("work.reason.execution_unverified") : recoveryReason(details.read_only_reason, t);
-  const allowed = (operation: RecoveryOperation | "check") => eligible && details[`can_${operation}`] === true;
+  const allowed = (operation: RecoveryOperation | "check" | "save_answer") => recoveryAllowed(details, operation, readOnly, manualSupported);
   const validReason = !!reason.trim() && byteLength(reason) <= 512;
   return <section aria-label={t("work.details")} className="remote-agent-task">
     <div className="remote-agent-heading"><button type="button" disabled={busy} onClick={back}>{t("Back")}</button><h3>{t("work.details")}</h3><button type="button" disabled={busy} onClick={refresh}>{t("Refresh")}</button></div>
@@ -254,7 +261,7 @@ function WorkDetailsView({ details, busy, readOnly, manualSupported, autoSupport
     <p>{t("work.recoveryVersion")}: {details.recovery_version}</p>
     <p>{t("work.lifecycleHint")}</p>
     {(!eligible || details.read_only_reason || !allowed("continue") || !allowed("pause") || !allowed("end") || !allowed("check") || details.can_save_answer !== true) && <p role="note">{disabledReason}</p>}
-    {result && <p role="status">{t("work.response")}: {["active", "saved", "checked", "reserved", "admitted", "running", "interrupted", "paused", "ended"].includes(result.state) ? t(`work.response.${result.state}` as MessageKey) : `${t("work.stage.unknown")} · ${result.state}`}{result.recovery_id && ` · ${result.recovery_id}`}{result.turn_id && ` · ${result.turn_id}`}</p>}
+    {result && <p role="status">{t("work.response")}: {["active", "saved", "checking", "partial", "checked", "reserved", "admitted", "running", "interrupted", "paused", "ended"].includes(result.state) ? t(`work.response.${result.state}` as MessageKey) : `${t("work.stage.unknown")} · ${result.state}`}{result.recovery_id && ` · ${result.recovery_id}`}{result.turn_id && ` · ${result.turn_id}`}</p>}
     {autoSupported && <WorkAutoRecoveryView key={`${details.overview.work_id}:${details.auto_recovery?.mandate?.mandate_id ?? ""}:${details.auto_recovery?.mandate?.version ?? ""}:${autoResult ? "receipt" : ""}`} details={details} busy={busy} readOnly={readOnly} t={t} result={autoResult} mutate={autoRecover} />}
     <h4>{t("work.contract")}</h4>
     <p className="remote-call-input">{t("Goal")}: {details.spec.goal}</p><p className="remote-call-input">{t("work.scope")}: {details.spec.scope}</p>
@@ -277,7 +284,7 @@ function WorkDetailsView({ details, busy, readOnly, manualSupported, autoSupport
       const draft = answers[question.attention_id] ?? { text: "", option: "" };
       const options = question.options ?? [];
       const valid = options.length ? Number(draft.option) >= 1 && Number(draft.option) <= options.length && !draft.text : !!draft.text.trim() && byteLength(draft.text) <= 1024 && !draft.option;
-      const save = eligible && details.can_save_answer === true;
+      const save = allowed("save_answer");
       const navigate = openCall({ kind: "awaiting_answer", ...question });
       return <fieldset key={question.attention_id} disabled={busy}>
         <legend>{question.question}</legend><p>{t("work.questionState")}: {question.state}</p>
@@ -330,6 +337,7 @@ function WorkAcceptanceDialog({ remote, t, readOnly, navigation, close }: { remo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const retry = useRef<{ key: string; id: string } | undefined>(undefined);
+  const pendingCheck = useRef<{ workID: string; request: Record<string, unknown> } | undefined>(undefined);
   async function run(action: () => Promise<void>) {
     setBusy(true); setError("");
     try { await action(); } catch (error) { if (alive.current) setError(error instanceof Error ? error.message : String(error)); }
@@ -401,13 +409,14 @@ function WorkAcceptanceDialog({ remote, t, readOnly, navigation, close }: { remo
   }
   // 重试保留同一请求；刷新只读取服务器事实，不自动恢复或重发操作。
   async function recover(operation: RecoveryOperation | "save_answer" | "check", fields: Record<string, unknown> = {}) {
-    if (!details || !canRecover || readOnly || details.complete !== true || !validLifecycle(details.lifecycle) || !details.recovery_version) return;
-    const allowed = operation === "save_answer" ? details.can_save_answer : operation === "check" ? details.can_check : details[`can_${operation}`];
-    if (allowed !== true) return;
+    if (!details || !recoveryAllowed(details, operation, readOnly, canRecover)) return;
     const request = { operation, work_id: details.overview.work_id, spec_revision: details.overview.spec_revision, recovery_version: details.recovery_version, ...fields };
     const key = JSON.stringify(request);
     if (retry.current?.key !== key) retry.current = { key, id: newRequestID() };
-    const result = await remote.work<WorkMutation>({ ...request, request_id: retry.current.id });
+    const input = operation === "check" && pendingCheck.current?.workID === details.overview.work_id ? pendingCheck.current.request : { ...request, request_id: retry.current.id };
+    if (operation === "check") pendingCheck.current = { workID: details.overview.work_id, request: input };
+    const result = await remote.work<WorkMutation>(input);
+    if (operation === "check" && result.state === "checked") pendingCheck.current = undefined;
     retry.current = undefined;
     if (alive.current) { setDetails(result.details); setRecoveryStatus(result); setConfirmation(undefined); setAnswers({}); setReason(""); }
   }

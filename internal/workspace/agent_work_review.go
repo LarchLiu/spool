@@ -84,7 +84,7 @@ func workReviewBodies(ctx context.Context, tx *sql.Tx, h hash.Hash, key, query s
 }
 
 // 跨执行/修订的历史没有总量上限。按表内序号翻页，限制排序和解码占用；
-// 分页边界不写入摘要，保持已有 review_version 的逐条编码和顺序。
+// 分页边界不写入摘要；h 为 nil 时由 visit 选择与候选关联的事实写入。
 func walkWorkReviewHistory(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, h hash.Hash, key, query, scope string, visit func([]byte) error) error {
 	const pageSize = 256
 	var after int64
@@ -99,8 +99,10 @@ func walkWorkReviewHistory(ctx context.Context, tx *sql.Tx, grant agentMCPGrant,
 			if err = rows.Scan(&after, &body); err != nil {
 				break
 			}
-			if err = writeWorkReviewFact(h, key, json.RawMessage(body)); err != nil {
-				break
+			if h != nil {
+				if err = writeWorkReviewFact(h, key, json.RawMessage(body)); err != nil {
+					break
+				}
 			}
 			if err = visit(body); err != nil {
 				break
@@ -172,10 +174,17 @@ func (a *App) reviewWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 	}
 
 	candidateKey := candidate.Request.Execution.key()
-	err = walkWorkReviewHistory(ctx, tx, grant, h, "relation", `SELECT sequence,body FROM agent_work_relations
+	// 同工作中其他工作项的替代/修订不改变本候选；本工作项的关系仍完整入指纹。
+	err = walkWorkReviewHistory(ctx, tx, grant, nil, "relation", `SELECT sequence,body FROM agent_work_relations
 		WHERE user_id=? AND origin_chat=? AND work_id=? AND sequence>? ORDER BY sequence LIMIT ?`, candidate.WorkID, func(body []byte) error {
 		var relation agentWorkRelation
 		if err := json.Unmarshal(body, &relation); err != nil {
+			return err
+		}
+		if relation.ItemID != candidate.ItemID {
+			return nil
+		}
+		if err := writeWorkReviewFact(h, "relation", json.RawMessage(body)); err != nil {
 			return err
 		}
 		if relation.Kind == "replace_execution" && relation.Source != nil && relation.Source.key() == candidateKey {
@@ -285,12 +294,16 @@ func (a *App) reviewWorkCandidate(ctx context.Context, tx *sql.Tx, grant agentMC
 		return r, err
 	}
 	var inputIssue string
-	inputErr := tx.QueryRowContext(ctx, `SELECT reason FROM agent_work_recovery_inputs WHERE user_id=? AND origin_chat=? AND candidate_id=?`,grant.identity.User.ID,grant.chat,candidate.ID).Scan(&inputIssue)
-	if inputErr != nil && !errors.Is(inputErr,sql.ErrNoRows) { return r,inputErr }
+	inputErr := tx.QueryRowContext(ctx, `SELECT reason FROM agent_work_recovery_inputs WHERE user_id=? AND origin_chat=? AND candidate_id=?`, grant.identity.User.ID, grant.chat, candidate.ID).Scan(&inputIssue)
+	if inputErr != nil && !errors.Is(inputErr, sql.ErrNoRows) {
+		return r, inputErr
+	}
 	if inputIssue != "" {
 		r.Current = false
 		r.reason(inputIssue)
-		if err := writeWorkReviewFact(h,"current_candidate_inputs",inputIssue); err != nil { return r,err }
+		if err := writeWorkReviewFact(h, "current_candidate_inputs", inputIssue); err != nil {
+			return r, err
+		}
 	}
 	identityVerified := candidate.IdentityVerified || candidate.Remote != nil && r.remoteIdentityVerified
 	if !candidate.Immutable || !identityVerified {
@@ -329,14 +342,14 @@ func (a *App) reviewWorkExecutions(ctx context.Context, tx *sql.Tx, grant agentM
 	type executionFact struct{ Server, TaskID, TurnID, ItemID, Status, QueryIssue, StopState string }
 	// 旧版本在首次查询前可能只有任务表写入了终态。逐条核对所有本机执行，不借会话进度或其他轮次证明成功。
 	rows, err := tx.QueryContext(ctx, `SELECT * FROM (
-		SELECT j.peer_id,j.task_id,j.turn_id,a.item_id,j.last_status,j.query_issue,j.stop_state,COALESCE(t.state,'') FROM agent_delegation_executions j
+		SELECT j.peer_id,j.task_id,j.turn_id,a.item_id,j.last_status,j.query_issue,j.stop_state,COALESCE(t.state,''),j.origin_turn,j.orphan_verified_at FROM agent_delegation_executions j
 		JOIN agent_work_assignments a ON a.user_id=j.user_id AND a.origin_chat=j.origin_chat AND a.server=j.peer_id AND a.task_id=j.task_id AND a.turn_id=j.turn_id
 		JOIN agent_work_items i ON i.item_id=a.item_id AND i.revision=a.item_revision
 		LEFT JOIN federation_agent_tasks t ON j.peer_id='local' AND t.peer_id=j.peer_id AND t.subject=j.user_id AND t.origin_chat=j.origin_chat
 		 AND t.id=j.task_id AND t.chat_id=a.conversation_id AND json_extract(t.body,'$.task_id')=j.task_id
 		 AND json_extract(t.body,'$.turn_id')=j.turn_id AND json_extract(t.body,'$.status')=t.state
 		WHERE j.user_id=? AND j.origin_chat=? AND i.work_id=?
-		UNION ALL SELECT 'local','',p.turn_id,p.item_id,COALESCE(t.status,''),'','','' FROM agent_work_parent_executions p
+		UNION ALL SELECT 'local','',p.turn_id,p.item_id,COALESCE(t.status,''),'','','',p.turn_id,0 FROM agent_work_parent_executions p
 		JOIN agent_work_items i ON i.item_id=p.item_id AND i.revision=p.item_revision
 		LEFT JOIN agent_work_parent_terminals t ON t.origin_chat=p.origin_chat AND t.turn_id=p.turn_id
 		WHERE p.user_id=? AND p.origin_chat=? AND i.work_id=?
@@ -346,18 +359,27 @@ func (a *App) reviewWorkExecutions(ctx context.Context, tx *sql.Tx, grant agentM
 	}
 	defer rows.Close()
 	parent, live := a.store.runtimeTurn(grant.chat)
+	active := ""
+	if live && parent.Status == chatmodel.StatusRunning {
+		active = parent.ID
+	}
 	selected := candidate.Request.Execution
 	var selectedTask struct{ ID, Turn, State, Status string }
 	for rows.Next() {
 		var fact executionFact
-		var state string
-		if err := rows.Scan(&fact.Server, &fact.TaskID, &fact.TurnID, &fact.ItemID, &fact.Status, &fact.QueryIssue, &fact.StopState, &state); err != nil {
+		var state, originTurn string
+		var orphanVerifiedAt int64
+		if err := rows.Scan(&fact.Server, &fact.TaskID, &fact.TurnID, &fact.ItemID, &fact.Status, &fact.QueryIssue, &fact.StopState, &state, &originTurn, &orphanVerifiedAt); err != nil {
 			return err
 		}
 		if access, ok := ctx.Value(workRemoteAccessKey{}).(*workRemoteAccess); ok && access.ExecutionIssues[(agentWorkExecutionRef{Server: fact.Server, TaskID: fact.TaskID, TurnID: fact.TurnID}).key()] {
 			fact.QueryIssue = "remote_execution_query_unavailable"
 		}
 		journal := fact.Status
+		// 旧父回合留下的待完成 Worker 未经核实，仍是整个工作的执行责任。
+		if fact.TaskID != "" && originTurn != active && orphanVerifiedAt == 0 && (delegationTaskPending(journal) || journal == "interrupted") {
+			fact.QueryIssue = "original_parent_turn_inactive"
+		}
 		conflict := false
 		if fact.TaskID == "" {
 			if fact.Status == "completed" || fact.Status == "" && live && parent.ID == fact.TurnID && parent.Status == chatmodel.StatusRunning {
@@ -372,13 +394,30 @@ func (a *App) reviewWorkExecutions(ctx context.Context, tx *sql.Tx, grant agentM
 				fact.Status = "unknown"
 			}
 		}
-		if err := writeWorkReviewFact(h, "execution", fact); err != nil {
-			return err
-		}
-		// 两个终态冲突时都属于审阅事实，不能让不同的账本结论共享同一版本。
-		if conflict {
-			if err := writeWorkReviewFact(h, "conflicting_journal_status", journal); err != nil {
+		if fact.ItemID == candidate.ItemID {
+			if err := writeWorkReviewFact(h, "execution", fact); err != nil {
 				return err
+			}
+			// 两个终态冲突时都属于本工作项事实，不能共享同一版本。
+			if conflict {
+				if err := writeWorkReviewFact(h, "conflicting_journal_status", journal); err != nil {
+					return err
+				}
+			}
+		} else {
+			// 其他工作项的正常准入/进展不撤销接受；只纳入真实的工作级阻塞边界。
+			stop := fact.StopState
+			if stop == "confirmed" {
+				stop = ""
+			}
+			if stop != "" || fact.QueryIssue != "" {
+				blocker := struct {
+					Execution             agentWorkExecutionRef
+					QueryIssue, StopState string
+				}{agentWorkExecutionRef{Server: fact.Server, TaskID: fact.TaskID, TurnID: fact.TurnID, ItemID: fact.ItemID}, fact.QueryIssue, stop}
+				if err := writeWorkReviewFact(h, "work_execution_blocker", blocker); err != nil {
+					return err
+				}
 			}
 		}
 		// 失去运行时归属的父执行与缺少精确任务记录的 Worker 都必须显式处置。

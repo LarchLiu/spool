@@ -217,6 +217,8 @@
   "work.recoveryVersion": "恢复版本",
   "work.response": "服务器操作状态",
   "work.response.saved": "补答已保存，未启动执行",
+  "work.response.checking": "状态核查中，请重试以完成；未启动执行",
+  "work.response.partial": "状态核查未完成，请重试以完成；未启动执行",
   "work.response.checked": "状态已核查，未启动执行",
   "work.response.active": "活动中",
   "work.response.reserved": "已预留，未启动执行；请核查准入",

@@ -24,6 +24,132 @@ func delegateReviewWork(t *testing.T, m federationCodeModeFixture, ref agentWork
 	return task
 }
 
+func requireReviewAcceptance(t *testing.T, f workHumanFixture, accepted agentWorkAcceptance, current bool) agentWorkReview {
+	t.Helper()
+	view := f.review(t)
+	state := "pending_acceptance"
+	if current {
+		state = "accepted"
+	}
+	if view.AcceptanceState != state || !view.Review.Current || (view.Review.Version == accepted.Review.Version) != current {
+		t.Fatalf("acceptance state/version: %+v", view)
+	}
+	var page struct {
+		Items []struct {
+			agentWorkAcceptance
+			Current bool
+		}
+	}
+	if err := json.Unmarshal(remoteWorkCall(t, f.m.a, f.m.config, "acceptances", map[string]any{"submission_id": f.submission.ID}).data(t), &page); err != nil || len(page.Items) != 1 || page.Items[0].ID != accepted.ID || page.Items[0].Current != current {
+		t.Fatalf("durable acceptance history: %+v (%v)", page, err)
+	}
+	return view.Review
+}
+
+func TestWorkAcceptanceRetainsIndependentItemProgress(t *testing.T) {
+	t.Parallel()
+	f := newWorkHumanFixture(t, true)
+	humanWorkResult[agentWorkHumanChecks](t, f, f.confirmation(f.review(t).Review.Version, "passed"))
+	accepted := humanWorkResult[agentWorkAcceptance](t, f, f.decision(f.review(t).Review, "accept"))
+	m := f.m
+	other := addOverviewItem(t, m, f.candidate.WorkID, f.candidate.SpecRevision, true, "Independent artifact")
+	var parent agentWorkExecutionRef
+	if err := json.Unmarshal(remoteWorkCall(t, m.a, m.config, "bind_parent", other.agentWorkAssignmentRef).data(t), &parent); err != nil {
+		t.Fatal(err)
+	}
+	parent.Conversation = ""
+	requireReviewAcceptance(t, f, accepted, true)
+
+	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1), advance: make(chan struct{}, 1)}
+	m.a.runner = runner
+	var task remoteAgentMCPTask
+	if err := json.Unmarshal(m.execute(t, "delegate", map[string]any{"server": "local", "project": m.project, "agent": "codex", "message": "Check independent artifact", "request_id": chatmodel.NewID(), "work": other.agentWorkAssignmentRef}, allowFederationCodeMode).data(t), &task); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-runner.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("independent worker did not start")
+	}
+	requireReviewAcceptance(t, f, accepted, true)
+	second := f
+	second.candidate = captureCandidateForTest(t, m, agentWorkCandidateInput{Execution: agentWorkExecutionRef{Server: "local", TaskID: task.ID, TurnID: task.TurnID}, RequestID: chatmodel.NewID(), Kind: "git_commit", Commit: f.candidate.Head})
+	second.submission = submitCandidateForTest(t, m, second.candidate, readyCandidateReport(t, m, second.candidate), chatmodel.NewID())
+	humanWorkResult[agentWorkHumanChecks](t, second, second.confirmation(second.review(t).Review.Version, "passed"))
+	running := second.review(t).Review
+	if running.ExecutionStatus != "running" || running.OrdinaryEligible {
+		t.Fatalf("independent candidate ignored its own running execution: %+v", running)
+	}
+	requireReviewAcceptance(t, f, accepted, true)
+	runner.advance <- struct{}{}
+	if err := json.Unmarshal(m.execute(t, "task", map[string]any{"server": "local", "task_id": task.ID, "wait_seconds": 3}, nil).data(t), &task); err != nil || task.Status != "completed" {
+		t.Fatalf("independent worker completion: %+v (%v)", task, err)
+	}
+	completed := second.review(t).Review
+	if completed.Version == running.Version || !completed.OrdinaryEligible {
+		t.Fatalf("independent candidate lost its own completion: %+v", completed)
+	}
+	humanWorkResult[agentWorkAcceptance](t, second, second.decision(completed, "accept"))
+	requireReviewAcceptance(t, f, accepted, true)
+	remoteWorkCall(t, m.a, m.config, "replace_execution", agentWorkReplaceInput{Source: parent, Target: second.candidate.Request.Execution, Reason: "Worker replaces the bound parent attempt"}).data(t)
+	changed := second.review(t)
+	if changed.Review.Version == completed.Version || changed.AcceptanceState != "pending_acceptance" || !changed.Review.OrdinaryEligible {
+		t.Fatalf("same-item relation stopped invalidating its acceptance: %+v", changed)
+	}
+	requireReviewAcceptance(t, f, accepted, true)
+}
+
+func TestWorkAcceptanceInvalidatesOnOtherItemBlockers(t *testing.T) {
+	t.Parallel()
+	f := newWorkHumanFixture(t, true)
+	m := f.m
+	other := addOverviewItem(t, m, f.candidate.WorkID, f.candidate.SpecRevision, true, "Independent artifact")
+	task := delegateReviewWork(t, m, other.agentWorkAssignmentRef, m.project)
+	humanWorkResult[agentWorkHumanChecks](t, f, f.confirmation(f.review(t).Review.Version, "passed"))
+	accepted := humanWorkResult[agentWorkAcceptance](t, f, f.decision(f.review(t).Review, "accept"))
+	for _, tc := range []struct {
+		name, status, issue, stop, origin, reason string
+	}{
+		{"stop", "completed", "", "requested", m.turn, "stop_obligation_unconfirmed"},
+		{"query", "completed", "unreachable", "", m.turn, "work_execution_query_uncertain"},
+		{"orphan-running", "running", "", "", chatmodel.NewID(), "work_execution_query_uncertain"},
+		{"orphan-awaiting-approval", "awaiting_approval", "", "", chatmodel.NewID(), "work_execution_query_uncertain"},
+		{"orphan-interrupted", "interrupted", "", "", chatmodel.NewID(), "work_execution_query_uncertain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// 一次真实执行后复用账本做边界矩阵，不为每个状态另起 Worker。
+			if _, err := m.a.store.db.Exec(`UPDATE federation_agent_tasks SET state=?,body=json_set(body,'$.status',?) WHERE id=?`, tc.status, tc.status, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.a.store.db.Exec(`UPDATE agent_delegation_executions SET last_status=?,query_issue=?,stop_state=?,origin_turn=?,orphan_verified_at=0 WHERE task_id=?`, tc.status, tc.issue, tc.stop, tc.origin, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			r := requireReviewAcceptance(t, f, accepted, false)
+			if r.HumanEligible || r.OrdinaryEligible || !slices.Contains(r.Reasons, tc.reason) || r.Checks[0].EvidenceID != accepted.Review.Checks[0].EvidenceID {
+				t.Fatalf("work blocker lost safety or changed candidate checks: %+v", r)
+			}
+			for _, version := range []string{accepted.Review.Version, r.Version} {
+				if !remoteWorkCall(t, m.a, m.config, "decide_candidate", agentWorkDecisionInput{f.submission.ID, chatmodel.NewID(), version, "accept", "Cannot skip work blocker"}).Result.IsError {
+					t.Fatal("work blocker allowed a new acceptance")
+				}
+			}
+			if tc.origin != m.turn {
+				if _, err := m.a.store.db.Exec(`UPDATE agent_delegation_executions SET orphan_verified_at=1 WHERE task_id=?`, task.ID); err != nil {
+					t.Fatal(err)
+				}
+				requireReviewAcceptance(t, f, accepted, true)
+			}
+			if _, err := m.a.store.db.Exec(`UPDATE federation_agent_tasks SET state='completed',body=json_set(body,'$.status','completed') WHERE id=?`, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.a.store.db.Exec(`UPDATE agent_delegation_executions SET last_status='completed',query_issue='',stop_state='confirmed',origin_turn=?,orphan_verified_at=0 WHERE task_id=?`, m.turn, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			requireReviewAcceptance(t, f, accepted, true)
+		})
+	}
+}
+
 func TestWorkReviewRecapturePreservesArtifactFailures(t *testing.T) {
 	t.Parallel()
 	for _, immutable := range []bool{false, true} {

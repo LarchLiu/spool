@@ -217,6 +217,8 @@
   "work.recoveryVersion": "Recovery version",
   "work.response": "Server operation state",
   "work.response.saved": "Answer saved only — no execution started",
+  "work.response.checking": "Status check in progress — retry to finish; no execution started",
+  "work.response.partial": "Status check incomplete — retry to finish; no execution started",
   "work.response.checked": "Status checked only — no execution started",
   "work.response.active": "Active",
   "work.response.reserved": "Reserved — no execution started; check admission",

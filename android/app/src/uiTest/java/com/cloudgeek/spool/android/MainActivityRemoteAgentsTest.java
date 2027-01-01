@@ -40,7 +40,8 @@ public class MainActivityRemoteAgentsTest {
         boolean failOverview, failContinue;
         Object recoveryFeature, autoRecoveryFeature;
         boolean failAuthorizeAuto, failRevokeAuto, revokeWithoutDetails;
-        JSONObject recoveryDetails;
+        JSONObject recoveryDetails, pendingCheck;
+        final List<String> checkStates = new ArrayList<>();
         final List<JSONObject> workRequests = new ArrayList<>();
         String remoteMessage = "";
         int delegatedTurns;
@@ -99,7 +100,7 @@ public class MainActivityRemoteAgentsTest {
                             JSONObject revoked = json("state", "revoked", "mandate", revokedMandate); if (!revokeWithoutDetails) revoked.put("details", recoveryDetails);
                             return envelope(200, revoked);
                         case "check": case "continue": case "pause": case "end": case "save_answer":
-                            assertEquals("recover-work", input.getString("work_id")); assertEquals(3, input.getInt("spec_revision")); assertEquals(recoveryDetails.getString("recovery_version"), input.getString("recovery_version")); assertFalse(input.getString("request_id").isEmpty());
+                            assertEquals("recover-work", input.getString("work_id")); assertEquals(3, input.getInt("spec_revision")); assertEquals(input.optString("operation").equals("check") && pendingCheck != null ? pendingCheck.getString("recovery_version") : recoveryDetails.getString("recovery_version"), input.getString("recovery_version")); assertFalse(input.getString("request_id").isEmpty());
                             String operation = input.getString("operation"), resultState = recoveryDetails.getJSONObject("lifecycle").getString("state");
                             if (operation.equals("save_answer")) {
                                 resultState = "saved"; assertEquals(8, input.length()); assertFalse(input.has("reason")); JSONArray questions = recoveryDetails.getJSONArray("questions");
@@ -109,7 +110,12 @@ public class MainActivityRemoteAgentsTest {
                                     JSONObject saved = json("revision", 3, "text", choice ? question.getJSONArray("options").getString(input.getInt("answer_option") - 1) : input.getString("answer_text"));
                                     if (choice) saved.put("option", input.getInt("answer_option")); question.put("saved_answer", saved);
                                 }
-                            } else if (operation.equals("check")) { resultState = "checked"; assertEquals(6, input.length()); recoveryDetails.put("can_continue", true); recoveryDetails.remove("read_only_reason"); }
+                            } else if (operation.equals("check")) {
+                                assertEquals(6, input.length());
+                                if (pendingCheck != null) { assertEquals(pendingCheck.length(), input.length()); for (java.util.Iterator<String> keys = pendingCheck.keys(); keys.hasNext();) { String key = keys.next(); assertEquals(pendingCheck.get(key), input.get(key)); } }
+                                resultState = checkStates.isEmpty() ? "checked" : checkStates.remove(0); pendingCheck = resultState.equals("checked") ? null : input;
+                                recoveryDetails.put("can_continue", true); recoveryDetails.remove("read_only_reason");
+                            }
                             else if (operation.equals("continue")) {
                                 assertEquals(6, input.length()); if (failContinue) { failContinue = false; return envelope(503, json("error", "Recovery transport failure")); }
                                 boolean reserved = workRequests.stream().filter(request -> request.optString("operation").equals("continue")).count() == 3;
@@ -578,13 +584,35 @@ public class MainActivityRemoteAgentsTest {
             assertEquals(0, fixture.delegatedTurns);
         }
     }
-    @Test public void partialUnknownAndDeniedRecoveryRemainReadOnlyInThreeLanguagesAndExactCallsStayAvailable() throws Exception {
+    @Test public void incompleteFactsAllowOnlyServerAuthorizedProtectiveActionsAndExactQuestionSaves() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = recoveryFixture(); fixture.recoveryDetails.put("complete", false).put("can_continue", true).put("read_only_reason", "facts_incomplete"); fixture.checkStates.addAll(List.of("partial", "checking", "checked"));
+            prepare(h, fixture); NativeDialog work = openWork(h, "Work acceptance"); button(work.body, "Work details").performClick(); drain(h);
+            assertFalse(button(work.body, "Continue work").isEnabled()); assertTrue(button(work.body, "Check execution status").isEnabled());
+            for (String state : List.of("Status check incomplete — retry to finish; no execution started", "Status check in progress — retry to finish; no execution started", "Status checked only — no execution started")) {
+                button(work.body, "Check execution status").performClick(); drain(h); assertTrue(allText(work.body).contains("Server operation state: " + state)); assertFalse(button(work.body, "Continue work").isEnabled());
+                if (!fixture.checkStates.isEmpty()) { button(work.body, "Refresh").performClick(); drain(h); }
+            }
+            List<JSONObject> checks = fixture.workRequests.stream().filter(input -> input.optString("operation").equals("check")).toList(); assertEquals(checks.get(0).getString("request_id"), checks.get(1).getString("request_id")); assertEquals(checks.get(0).getString("request_id"), checks.get(2).getString("request_id"));
+            button(work.body, "Check execution status").performClick(); drain(h); assertNotEquals(checks.get(0).getString("request_id"), fixture.workRequests.stream().filter(input -> input.optString("operation").equals("check")).toList().get(3).getString("request_id"));
+            android.widget.EditText answer = (android.widget.EditText) description(work.body, "Your answer"); assertTrue(answer.isEnabled()); answer.setText("Clarify this exact question"); idle(); button(work.body, "Save answer only").performClick(); drain(h);
+            assertTrue(allText(work.body).contains("Saved answer · revision 3: Clarify this exact question"));
+            for (String action : List.of("Pause work manually", "End work manually")) {
+                android.widget.EditText reason = (android.widget.EditText) description(work.body, "Reason for manual pause or end"); assertTrue(reason.isEnabled()); reason.setText("A real user decision"); idle(); assertTrue(button(work.body, action).isEnabled()); button(work.body, action).performClick(); idle();
+                assertEquals(action.equals("Pause work manually") ? 0 : 1, fixture.workRequests.stream().filter(input -> List.of("pause", "end").contains(input.optString("operation"))).count());
+                button(work.body, "Confirm").performClick(); drain(h);
+            }
+            assertEquals(List.of("check", "check", "check", "check", "save_answer", "pause", "end"), fixture.workRequests.stream().filter(input -> !List.of("list", "overview", "details").contains(input.optString("operation"))).map(input -> input.optString("operation")).toList());
+            assertEquals(0, fixture.delegatedTurns);
+        }
+    }
+    @Test public void incompleteServerDeniedAndUnknownRecoveryRemainReadOnlyInThreeLanguagesAndExactCallsStayAvailable() throws Exception {
         for (String[] labels : new String[][] {{"en", "Work acceptance", "Work details", "Continue work", "Save answer only", "Check execution status", "Refresh", "Open execution details"}, {"zh-CN", "工作验收", "工作详情", "继续工作", "仅保存补答", "核查执行状态", "刷新", "打开执行详情"}, {"ja", "作業の検収", "作業の詳細", "作業を続行", "回答の保存のみ", "実行状態を確認", "更新", "実行の詳細を開く"}}) {
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
                 Fixture fixture = recoveryFixture(); JSONObject task = json("task_id", "original-task", "turn_id", "exact-turn", "conversation_id", "child", "project_id", "target", "agent", "codex", "status", "completed", "text", "Original exact execution");
                 fixture.extraCalls.put(json("server", "local", "task", task)).put(json("server", "local", "history_only", true, "task", new JSONObject(task.toString()).put("turn_id", "other-turn").put("text", "Unrelated execution")));
                 h.set("language", labels[0]); h.call("render"); prepare(h, fixture); tick(); drain(h); NativeDialog work = openWork(h, labels[1]); button(work.body, labels[2]).performClick(); drain(h);
-                for (JSONObject patch : List.of(json("complete", false), json("lifecycle", json("state", "unknown", "version", 1)), json("can_continue", false, "can_check", "true", "can_save_answer", JSONObject.NULL, "can_pause", false, "can_end", false, "read_only_reason", "permission_denied"), json("lifecycle", json("state", "ended", "version", 4), "can_continue", false, "can_check", false, "can_save_answer", false, "can_pause", false, "can_end", false, "read_only_reason", "work_ended"))) {
+                for (JSONObject patch : List.of(json("complete", false, "can_continue", true, "can_check", false, "can_save_answer", false, "can_pause", false, "can_end", false), json("lifecycle", json("state", "unknown", "version", 1)), json("can_continue", false, "can_check", "true", "can_save_answer", JSONObject.NULL, "can_pause", false, "can_end", false, "read_only_reason", "permission_denied"), json("lifecycle", json("state", "ended", "version", 4), "can_continue", false, "can_check", false, "can_save_answer", false, "can_pause", false, "can_end", false, "read_only_reason", "work_ended"))) {
                     fixture.recoveryDetails = recoveryDetails(); patch.keys().forEachRemaining(key -> NativeRemoteAgents.put(fixture.recoveryDetails, key, patch.opt(key))); button(work.body, labels[6]).performClick(); drain(h);
                     assertFalse(button(work.body, labels[3]).isEnabled()); assertFalse(button(work.body, labels[4]).isEnabled()); assertFalse(button(work.body, labels[5]).isEnabled()); assertNotNull(button(work.body, labels[7])); assertFalse(allText(work.body).contains("work.details"));
                 }

@@ -1018,6 +1018,15 @@ func TestWorkRecoveryRemoteRequiresPositiveQuiescentAndExactOwnership(t *testing
 			requireRecoveryBlocker(t, checked.Details, candidateInput.Execution.TaskID, candidateInput.Execution.TurnID)
 			requireHumanWorkDenied(t, f, recoveryInputForTest(f, checked.Details, "continue"))
 			m.a.federationDial = dial
+			if scenario == "失联" || scenario == "错回合" {
+				if checked.State != "partial" {
+					t.Fatal("未取得精确观察的核查被报告为完整", checked)
+				}
+				retried := humanWorkResult[agentWorkRecoveryResponse](t, f, checkInput)
+				if retried.State != "checked" || retried.RecoveryID != checked.RecoveryID || retried.TurnID != "" || !retried.Details.CanContinue {
+					t.Fatal("恢复读取后相同请求没有续完核查", retried)
+				}
+			}
 		})
 	}
 	if _, err := m.b.store.db.Exec(`DELETE FROM project_members WHERE project_id=?`, m.project); err != nil {

@@ -73,6 +73,8 @@ type workMandateScope struct {
 	Config     chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
 	Targets    []string                      `json:"targets"`
 	DSHSource  string                        `json:"dsh_source,omitempty"`
+	// 不省略零值：旧快照没有撤销代次证明，不能在升级后补授权限。
+	AuthorityRevision int64 `json:"authority_revision"`
 }
 
 type agentWorkMandate struct {
@@ -238,9 +240,18 @@ func workMandateScopeTx(ctx context.Context, tx *sql.Tx, scope agentMCPGrant, sp
 		return s, errWorkMandateChanged
 	}
 	ids := map[string]bool{s.Project: true}
+	epochs := map[string]bool{
+		"user:" + scope.identity.User.ID:            true,
+		"project:" + s.Project:                      true,
+		"permission:" + s.Project + ":" + s.Backend: true,
+		"agent:" + s.Backend:                        true,
+	}
 	for _, i := range s.Items {
 		if i.Server == localAgentServer {
 			ids[i.Project] = true
+			epochs["project:"+i.Project] = true
+			epochs["permission:"+i.Project+":"+string(i.Backend)] = true
+			epochs["agent:"+string(i.Backend)] = true
 		}
 	}
 	// 用有序 SQL 生成目标事实，避免 map 遍历改变摘要。
@@ -283,6 +294,19 @@ func workMandateScopeTx(ctx context.Context, tx *sql.Tx, scope agentMCPGrant, sp
 	}
 	if len(ids) != 0 {
 		return s, errWorkMandateChanged
+	}
+	// 复用准入的单调撤销代次；两次监测间移出再加入/禁用再启用也不能复活旧授权。
+	keys = keys[:0]
+	for key := range epochs {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	args = args[:0]
+	for _, key := range keys {
+		args = append(args, key)
+	}
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(revision),0) FROM agent_work_delegation_epochs WHERE scope IN (`+strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")+`)`, args...).Scan(&s.AuthorityRevision); err != nil {
+		return s, err
 	}
 	rows, err = tx.QueryContext(ctx, `SELECT id,generation FROM federation_peers WHERE EXISTS(SELECT 1 FROM agent_work_items i WHERE i.work_id=? AND i.spec_revision=? AND json_extract(i.body,'$.required')=1 AND NOT EXISTS(SELECT 1 FROM agent_work_items n WHERE n.item_id=i.item_id AND n.revision>i.revision) AND json_extract(i.body,'$.server')=federation_peers.id) ORDER BY id`, spec.WorkID, spec.Revision)
 	if err != nil {

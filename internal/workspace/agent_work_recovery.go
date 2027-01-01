@@ -106,18 +106,19 @@ type agentWorkRecoveryDetails struct {
 }
 
 type agentWorkRecoveryRecord struct {
-	ID           string                      `json:"recovery_id"`
-	WorkID       string                      `json:"work_id"`
-	SpecRevision int                         `json:"spec_revision"`
-	Version      int                         `json:"version"`
-	TurnID       string                      `json:"turn_id,omitempty"`
-	State        string                      `json:"state"`
-	FactsDigest  string                      `json:"facts_digest,omitempty"`
-	Request      agentWorkHumanRequest       `json:"request"`
-	Remaining    []agentWorkItem             `json:"remaining,omitempty"`
-	Retained     []agentWorkRecoveryRetained `json:"retained,omitempty"`
-	Questions    []agentWorkRecoveryQuestion `json:"questions,omitempty"`
-	Mandate      *workMandateAuthority       `json:"mandate,omitempty"`
+	ID            string                      `json:"recovery_id"`
+	WorkID        string                      `json:"work_id"`
+	SpecRevision  int                         `json:"spec_revision"`
+	Version       int                         `json:"version"`
+	TurnID        string                      `json:"turn_id,omitempty"`
+	State         string                      `json:"state"`
+	CheckComplete bool                        `json:"check_complete,omitempty"`
+	FactsDigest   string                      `json:"facts_digest,omitempty"`
+	Request       agentWorkHumanRequest       `json:"request"`
+	Remaining     []agentWorkItem             `json:"remaining,omitempty"`
+	Retained      []agentWorkRecoveryRetained `json:"retained,omitempty"`
+	Questions     []agentWorkRecoveryQuestion `json:"questions,omitempty"`
+	Mandate       *workMandateAuthority       `json:"mandate,omitempty"`
 }
 
 type agentWorkRecoveryResponse struct {
@@ -521,33 +522,43 @@ func boundWorkRecoveryDetails(d *agentWorkRecoveryDetails) {
 }
 
 func workRecoveryQuestions(ctx context.Context, tx *sql.Tx, scope agentMCPGrant, spec agentWorkSpec) ([]agentWorkRecoveryQuestion, bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT q.body,i.item_id,i.revision FROM agent_attentions q JOIN agent_work_assignments a ON a.user_id=q.user_id AND a.origin_chat=q.origin_chat AND a.server=q.server AND a.task_id=q.task_id AND a.turn_id=q.turn_id JOIN agent_work_items i ON i.item_id=a.item_id AND i.revision=a.item_revision WHERE q.user_id=? AND q.origin_chat=? AND i.work_id=? AND i.spec_revision=? AND NOT EXISTS(SELECT 1 FROM agent_work_items n WHERE n.item_id=i.item_id AND n.revision>i.revision) ORDER BY q.rowid LIMIT 33`, scope.identity.User.ID, scope.chat, spec.WorkID, spec.Revision)
+	// 已处理的历史问题不占恢复预算；未答的过期问题和人工补答仍按精确工作项保留。
+	// 流式读取而非按历史总条数截断，预算只约束实际需要交给新回合的上下文。
+	rows, err := tx.QueryContext(ctx, `SELECT q.body,i.item_id,i.revision,COALESCE(s.body,'') FROM agent_attentions q JOIN agent_work_assignments a ON a.user_id=q.user_id AND a.origin_chat=q.origin_chat AND a.server=q.server AND a.task_id=q.task_id AND a.turn_id=q.turn_id JOIN agent_work_items i ON i.item_id=a.item_id AND i.revision=a.item_revision LEFT JOIN agent_work_saved_answers s ON s.user_id=q.user_id AND s.origin_chat=q.origin_chat AND s.work_id=i.work_id AND s.attention_id=q.id AND s.item_id=i.item_id AND s.item_revision=i.revision WHERE q.user_id=? AND q.origin_chat=? AND i.work_id=? AND i.spec_revision=? AND NOT EXISTS(SELECT 1 FROM agent_work_items n WHERE n.item_id=i.item_id AND n.revision>i.revision) AND (s.attention_id IS NOT NULL OR (COALESCE(json_extract(q.body,'$.state'),'')<>'processed' AND (COALESCE(json_extract(q.body,'$.state'),'')<>'expired' OR COALESCE(json_extract(q.body,'$.answer.processed_at'),0)<=0))) ORDER BY q.rowid`, scope.identity.User.ID, scope.chat, spec.WorkID, spec.Revision)
 	if err != nil {
 		return nil, false, err
 	}
 	defer rows.Close()
 	out := []agentWorkRecoveryQuestion{}
 	complete := true
+	size := 2
 	for rows.Next() {
-		if len(out) == 32 {
-			complete = false
-			break
-		}
 		var body []byte
+		var saved string
 		var item agentWorkAssignmentRef
 		var question agentAttention
-		if err := rows.Scan(&body, &item.ItemID, &item.ItemRevision); err != nil {
+		if err := rows.Scan(&body, &item.ItemID, &item.ItemRevision, &saved); err != nil {
 			return out, false, err
 		}
 		if err := json.Unmarshal(body, &question); err != nil {
 			return out, false, err
 		}
 		value := agentWorkRecoveryQuestion{AttentionID: question.ID, agentWorkAssignmentRef: item, Server: question.Server, TaskID: question.TaskID, TurnID: question.TurnID, Question: question.Question, Options: question.Options, State: question.State}
-		answer, err := readWorkJSON[agentWorkSavedAnswer](tx.QueryRowContext(ctx, `SELECT body FROM agent_work_saved_answers WHERE user_id=? AND origin_chat=? AND work_id=? AND attention_id=? AND item_id=? AND item_revision=?`, scope.identity.User.ID, scope.chat, spec.WorkID, question.ID, item.ItemID, item.ItemRevision))
-		if err == nil {
+		if saved != "" {
+			var answer agentWorkSavedAnswer
+			if err := json.Unmarshal([]byte(saved), &answer); err != nil {
+				return out, false, err
+			}
 			value.SavedAnswer = &answer
-		} else if !errors.Is(err, errAgentWorkAccess) {
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
 			return out, false, err
+		}
+		size += len(encoded) + 1
+		if size > workRecoveryDetailLimit {
+			complete = false
+			break
 		}
 		out = append(out, value)
 	}
