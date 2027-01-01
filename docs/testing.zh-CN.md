@@ -32,8 +32,8 @@ CI 保留 30 分钟任务上限，为准备与编译留出余量。
 make test-web-visual
 ```
 
-CI 在轻量 `prepare` 后并行执行 `web-test`、`browser-test`、`go-check`（`workspace`
-与 `remaining` 两组 race）、`go-vet` 与各平台构建，覆盖独立 ACP SDK 模块。
+CI 在轻量 `prepare` 后并行执行 `web-test`、`browser-test`、`go-check`（四个
+`workspace` race 分片和 `remaining` 分组）、`go-vet` 与各平台构建，覆盖独立 ACP SDK 模块。
 浏览器集成检查使用 `make web` 刚生成的 `frontend/`。平台打包和原生冒烟检查
 仍需对应平台环境。[Superagent 实际环境烟测](superagent-smoke.zh-CN.md) 提供
 Desktop 归档、安装态 PWA、真实 Android 与真实 Agent 试用流程及隔离边界。
@@ -60,8 +60,18 @@ Web 检查会重新编译测试夹具，默认使用两个隔离的文件 worker
 ## 夹具与 CI 说明
 
 - `tools/ci-go-test.mjs` 按 `go list ./... spool/sdk/acp/...` 实时划分为
-  `workspace` 与 `remaining` 两组 race 检查；`go-vet` 独立并行并复用非 `-race`
-  缓存，避免紧跟 `-race` 后重新编译。
+  `workspace` 与 `remaining` 两组。`tools/ci-go-shard.mjs` 使用相同编译标志从真实
+  测试可执行文件发现顶层测试、示例和 fuzz 种子，将排序后的名称分配给四个互不
+  重叠的 `workspace` 分片，保留每个父用例的全部子用例。使用 `GO_TEST_SHARD=1/4`
+  至 `4/4` 复现单个分片，不与测试筛选标志或测试可执行文件参数组合。例如：
+
+  ```sh
+  CHROME_BIN= SPOOL_WEB_PANEL_BROWSER=0 GO_TEST_SHARD=1/4 \
+    sh tools/run.sh go-ci bun tools/ci-go-test.mjs test workspace -race -v -timeout=25m
+  ```
+
+  不支持分片的旧来源仅由第一个分片执行原 workspace 分组。`go-vet` 独立并行并
+  复用非 `-race` 缓存，避免紧跟 `-race` 后重新编译。
 - Voxl 夹具、`agentfixture.Main`（硬链接可执行模板，子进程仅省略默认 race 退出
   等待并保留调用者 `GORACE`）与 workspace `testStore(t)`（内存空库模板）复用进程级
   不可变夹具，数据库与运行态仍按测试隔离。

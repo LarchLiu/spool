@@ -151,7 +151,7 @@ jobs:
         run: sh tools/run.sh build-go-vet go vet ./... spool/sdk/acp/...
 
   go-check:
-    name: Verify Go (${{ matrix.group }})
+    name: Verify Go (${{ matrix.group }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -159,12 +159,16 @@ jobs:
       CHROME_BIN: ''
       SPOOL_WEB_PANEL_BROWSER: '0'
       GO_TEST_GROUP: ${{ matrix.group }}
+      GO_TEST_SHARD: ${{ matrix.shard }}
     strategy:
       fail-fast: true
       matrix:
         include:
-          - { group: workspace, cache-input: internal/workspace/main_test.go }
-          - { group: remaining, cache-input: internal/agent/main_test.go }
+          - { group: workspace, shard: '1/4', cache-input: internal/workspace/main_test.go }
+          - { group: workspace, shard: '2/4', cache-input: internal/workspace/main_test.go }
+          - { group: workspace, shard: '3/4', cache-input: internal/workspace/main_test.go }
+          - { group: workspace, shard: '4/4', cache-input: internal/workspace/main_test.go }
+          - { group: remaining, shard: '', cache-input: internal/agent/main_test.go }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -178,6 +182,7 @@ jobs:
             sdk/acp/go.mod
             sdk/acp/go.sum
             tools/ci-go-test.mjs
+            tools/ci-go-shard.mjs
             ${{ matrix.cache-input }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -191,6 +196,13 @@ jobs:
         # The timeout covers each whole package of backend tests.
         run: |
           set -euo pipefail
+          if [ -n "$GO_TEST_SHARD" ] && [ ! -f tools/ci-go-shard.mjs ]; then
+            if [ "$GO_TEST_SHARD" != 1/4 ]; then
+              printf '%s\n' 'Older source: the first workspace shard runs its Go tests.'
+              exit 0
+            fi
+            export GO_TEST_SHARD=
+          fi
           if [ -f tools/ci-go-test.mjs ]; then
             sh tools/run.sh build-go-test bun tools/ci-go-test.mjs test "$GO_TEST_GROUP" -race -v -timeout=25m
           elif [ "$GO_TEST_GROUP" = remaining ]; then

@@ -17,6 +17,21 @@ async function check(mode, group, args) {
     return 2;
   }
 
+  let shard;
+  let shardTestArgs;
+  if (process.env.GO_TEST_SHARD) {
+    if (mode !== "test" || group !== "workspace") {
+      console.error("Go test sharding is only supported for workspace tests");
+      return 2;
+    }
+    const sharding = await import("./ci-go-shard.mjs");
+    shardTestArgs = sharding.shardTestArgs;
+    try { shard = sharding.parseTestShard(process.env.GO_TEST_SHARD, args); } catch (error) {
+      console.error(error.message);
+      return 2;
+    }
+  }
+
   const listed = spawnSync("go", ["list", "./...", "spool/sdk/acp/..."], {
     encoding: "utf8", stdio: ["inherit", "pipe", "inherit"],
   });
@@ -30,6 +45,12 @@ async function check(mode, group, args) {
   if (packages.length === 0) {
     console.error(`No Go packages found for group: ${group}`);
     return 1;
+  }
+
+  if (shard) {
+    const result = await shardTestArgs(packages, args, shard);
+    if (result.status !== 0) return result.status;
+    args = result.args;
   }
 
   // go test 允许包名之后出现标志。保留 argv（包括看起来像 -args 的标志值），
