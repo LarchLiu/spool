@@ -66,6 +66,9 @@ func (a *App) workCheckCandidate(ctx context.Context, grant agentMCPGrant, id st
 func (a *App) receiveRemoteWorkCheck(ctx context.Context, peer, subject, user string, request federationAgentPayload, authorize func(*sql.Tx) error) (any, error) {
 	var in workRemoteCheckRequest
 	expected := federationAgentPayload{Operation: federationWorkCheckRead, OriginChat: request.OriginChat, TaskID: request.TaskID, Context: request.Context}
+	if request.WorkMandateSource != nil {
+		expected.OriginTurn, expected.WorkMandateSource = request.OriginTurn, request.WorkMandateSource
+	}
 	if workTestDigest(request) != workTestDigest(expected) || len(request.Context) > 8192 || decodeCodeModeArgs(json.RawMessage(request.Context), &in) != nil || !slices.Contains([]string{"tools", "read"}, in.Operation) || !chatmodel.ValidID(in.CandidateID) || !chatmodel.ValidID(in.Execution.TurnID) || !chatmodel.ValidID(in.Execution.TaskID) || in.Execution.TaskID != request.TaskID || in.Execution.Server == "" || in.Execution.Conversation != "" || in.Execution.ItemID != "" || !validWorkText(2048, in.ToolRef, in.After) {
 		return nil, errAgentWorkAccess
 	}
@@ -168,7 +171,7 @@ func (a *App) requestWorkRemoteCheck(ctx context.Context, grant agentMCPGrant, c
 	}
 	in := workRemoteCheckRequest{Operation: operation, Execution: candidate.Request.Execution, CandidateID: candidate.ID, ToolRef: input.ToolRef, ToolVersion: input.ToolVersion, After: after}
 	body, _ := json.Marshal(in)
-	ticket, err := a.store.federationIssue(grant.identity, peer.ID)
+	ticket, err := a.federationIssueForSource(workMandateContext(ctx, grant), grant.identity, peer.ID)
 	if err != nil {
 		return out, err
 	}

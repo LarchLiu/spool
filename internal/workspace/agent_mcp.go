@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type agentMCPRuntime struct {
 type agentMCPGrant struct {
 	token, key     string
 	identity       authIdentity
+	mandate        *workMandateAuthority
 	chat, turn     string
 	plan           bool // fixedReadOnly 与 nativePlanning 的有效并集
 	fixedReadOnly  bool
@@ -73,6 +75,12 @@ func (a *App) agentMCPGrant(ctx context.Context, identity authIdentity, chat, tu
 		}
 	}
 	grantContext := agentMCPGrant{identity: identity, chat: chat, turn: turn, ctx: ctx, plan: session.PermissionMode == "plan"}
+	if source, ok := ctx.Value(workMandateSourceKey{}).(workMandateSource); ok {
+		if source.turn != turn || source.authority.OriginChat != chat || source.authority.UserID != identity.User.ID {
+			return nil, nil, os.ErrPermission
+		}
+		grantContext.mandate = &source.authority
+	}
 	if _, err := a.codeModeSession(grantContext); err != nil {
 		return nil, func() {}, nil
 	}
@@ -95,7 +103,18 @@ func (a *App) agentMCPGrant(ctx context.Context, identity authIdentity, chat, tu
 	runtime := &a.agentMCP
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
-	grant, err := a.ensureAgentMCPGrantLocked(identity, chat)
+	var grant *agentMCPGrant
+	var err error
+	if grantContext.mandate != nil {
+		err = a.ensureAgentMCPServerLocked()
+		if err == nil {
+			token, hash := runtime.newTokenLocked()
+			grant = &agentMCPGrant{token: token, key: workMandateGrantKey(*grantContext.mandate, turn)}
+			runtime.grants[hash], runtime.chats[grant.key] = grant, grant
+		}
+	} else {
+		grant, err = a.ensureAgentMCPGrantLocked(identity, chat)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

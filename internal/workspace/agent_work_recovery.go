@@ -102,6 +102,7 @@ type agentWorkRecoveryDetails struct {
 	Retained        []agentWorkRecoveryRetained `json:"retained"`
 	Blockers        []agentWorkRequiredAction   `json:"blockers"`
 	Questions       []agentWorkRecoveryQuestion `json:"questions"`
+	AutoRecovery    *agentWorkAutoRecovery      `json:"auto_recovery,omitempty"`
 }
 
 type agentWorkRecoveryRecord struct {
@@ -116,6 +117,7 @@ type agentWorkRecoveryRecord struct {
 	Remaining    []agentWorkItem             `json:"remaining,omitempty"`
 	Retained     []agentWorkRecoveryRetained `json:"retained,omitempty"`
 	Questions    []agentWorkRecoveryQuestion `json:"questions,omitempty"`
+	Mandate      *workMandateAuthority       `json:"mandate,omitempty"`
 }
 
 type agentWorkRecoveryResponse struct {
@@ -158,6 +160,11 @@ func readWorkRecoveryForTurn(ctx context.Context, tx *sql.Tx, grant agentMCPGran
 
 // 新回合可以使用当前账号策略，但不能扩展其明确恢复的工作/修订/剩余项。
 func (a *App) checkWorkRecoveryWrite(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, workID string, item *agentWorkItem) error {
+	if grant.mandate != nil {
+		if err := a.store.checkWorkMandateAuthorityTx(ctx, tx, *grant.mandate); err != nil {
+			return err
+		}
+	}
 	if workID != "" {
 		life, err := readWorkLifecycle(ctx, tx, grant, workID)
 		if err != nil {
@@ -452,6 +459,13 @@ func (a *App) workRecoveryDetailsTx(ctx context.Context, tx *sql.Tx, scope agent
 		d.CanContinue = true
 	}
 	d.RecoveryVersion = workTestDigest([]any{d.Overview.FactsVersion, spec, life, d.Remaining, d.Retained, d.Questions, d.Blockers, d.Complete, controlled, chatProject, chatPermission, chatBackend, chatModel, chatEffort})
+	if err := a.workAutoRecoveryTx(ctx, tx, scope, &d); err != nil {
+		return d, err
+	}
+	if d.AutoRecovery != nil && d.AutoRecovery.Mandate != nil {
+		m := d.AutoRecovery.Mandate
+		d.RecoveryVersion = workTestDigest([]any{d.RecoveryVersion, m.ID, m.Version, m.State})
+	}
 	boundWorkRecoveryDetails(&d)
 	return d, nil
 }
@@ -466,7 +480,13 @@ func boundWorkRecoveryDetails(d *agentWorkRecoveryDetails) {
 		d.CanContinue = false
 		d.ReadOnlyReason = "facts_incomplete"
 		d.Overview.Complete = false
+		if d.AutoRecovery != nil {
+			d.AutoRecovery.CanAuthorize = false
+			d.AutoRecovery.Complete = false
+		}
 		switch {
+		case d.AutoRecovery != nil && len(d.AutoRecovery.Attempts) > 0:
+			d.AutoRecovery.Attempts = d.AutoRecovery.Attempts[:len(d.AutoRecovery.Attempts)-1]
 		case len(d.Questions) > 0:
 			d.Questions = d.Questions[:len(d.Questions)-1]
 		case len(d.Remaining) > 0:

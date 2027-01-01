@@ -25,7 +25,7 @@ func (a *App) negotiateParentReview(ctx context.Context, identity authIdentity, 
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	ticket, err := a.store.federationIssue(identity, peer.ID)
+	ticket, err := a.federationIssueForSource(ctx, identity, peer.ID)
 	if err != nil {
 		return false
 	}

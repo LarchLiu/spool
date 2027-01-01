@@ -162,6 +162,34 @@ public class NativePushTest {
                 .put("server", "server-b").put("route", b.getString("route")))).note();
         assertEquals("server-b", target.getString("server")); assertEquals("user-charlie", target.getString("peer"));
     }
+    @Test public void workRecoveryUsesNeutralInformationNotApprovalOrSuccessAndKeepsTheExactChatTarget() throws Exception {
+        JSONObject route = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        final String[] received = {""}; NativePush.listener = (server, value) -> received[0] = value.optString("kind");
+        long at = System.currentTimeMillis();
+        for (String language : new String[] {"en", "zh-CN", "ja"}) {
+            String title = NativeText.translate("Spool - Work auto-recovery updated: {name}", language, "name", "Existing work");
+            String body = NativeText.translate("Work auto-recovery has new information. Open Spool to review the work and continue manually if needed.", language);
+            assertTrue(title.startsWith(NativeText.translate("Spool - Work auto-recovery updated", language)));
+            assertTrue(title.contains("Existing work"));
+            JSONObject update = note("event-auto-" + language, "work_recovery", "user-alice").put("title", title).put("body", body).put("sent_at", ++at);
+            var encrypted = encrypt(route, update);
+            assertTrue(NativePush.receive(context, encrypted));
+            assertFalse("The same update is not replayed", NativePush.receive(context, encrypted));
+            assertEquals("work_recovery", received[0]);
+            android.app.Notification shown = manager.getActiveNotifications()[0].getNotification();
+            assertEquals(NativePush.RESULTS, shown.getChannelId());
+            assertEquals(R.drawable.web_icon_info, shown.getSmallIcon().getResId());
+            assertEquals(new WebPalette(false).muted, shown.color);
+            assertEquals(title, shown.extras.getString(android.app.Notification.EXTRA_TITLE));
+            assertEquals("Home · " + body, shown.extras.getString(android.app.Notification.EXTRA_TEXT));
+            JSONObject saved = NativePush.pending(context, "server-a").get(0);
+            assertEquals("chat-12345678", NativePush.target(context, pushIntent(saved)).note().getString("chat"));
+            NativePush.clear(context, "server-a", "chat-12345678", "");
+        }
+        assertFalse(NativePush.receive(context, encrypt(route, note("event-auto-foreign", "work_recovery", "user-bobbb").put("sent_at", ++at))));
+    }
+
     @Test public void deduplicatesAndSuppressesOnlyTheViewedServerAndConversation() throws Exception {
         JSONObject a = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example"), b = NativePush.route(context, "server-b", "user-alice", "Work", "https://work.example");
         NativePush.view(new NativePush.Viewed("server-a", "user-alice", "chat-12345678", ""));

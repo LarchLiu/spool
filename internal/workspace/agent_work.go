@@ -178,6 +178,9 @@ func readWorkJSON[T any](row *sql.Row) (T, error) {
 }
 
 func readWorkSpec(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, id string, revision int) (agentWorkSpec, error) {
+	if grant.mandate != nil && (id != grant.mandate.WorkID || revision != 0 && revision != grant.mandate.SpecRevision) {
+		return agentWorkSpec{}, errAgentWorkAccess
+	}
 	return readWorkJSON[agentWorkSpec](tx.QueryRowContext(ctx, `SELECT body FROM agent_work_specs
 		WHERE work_id=? AND user_id=? AND origin_chat=? AND (?=0 OR revision=?) ORDER BY revision DESC LIMIT 1`,
 		id, grant.identity.User.ID, grant.chat, revision, revision))
@@ -229,10 +232,14 @@ func (a *App) saveWorkSpec(ctx context.Context, tx *sql.Tx, grant agentMCPGrant,
 func readWorkItem(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, grant agentMCPGrant, ref agentWorkAssignmentRef) (agentWorkItem, error) {
-	return readWorkJSON[agentWorkItem](db.QueryRowContext(ctx, `SELECT i.body FROM agent_work_items i
+	item, err := readWorkJSON[agentWorkItem](db.QueryRowContext(ctx, `SELECT i.body FROM agent_work_items i
 		JOIN agent_work_specs w ON w.work_id=i.work_id AND w.revision=i.spec_revision
 		WHERE i.item_id=? AND (?=0 OR i.revision=?) AND w.user_id=? AND w.origin_chat=? ORDER BY i.revision DESC LIMIT 1`,
 		ref.ItemID, ref.ItemRevision, ref.ItemRevision, grant.identity.User.ID, grant.chat))
+	if err == nil && grant.mandate != nil && (item.WorkID != grant.mandate.WorkID || item.SpecRevision != grant.mandate.SpecRevision || !item.Required) {
+		return agentWorkItem{}, errAgentWorkAccess
+	}
+	return item, err
 }
 
 func saveWorkItem(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, chat chatmodel.Session, in agentWorkItem) (agentWorkItem, error) {

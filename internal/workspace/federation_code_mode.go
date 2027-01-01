@@ -142,6 +142,7 @@ func (a *App) authorizeFederationCodeMode(grant agentMCPGrant, operation string)
 }
 
 func (a *App) callFederationCodeMode(ctx context.Context, grant agentMCPGrant, request remoteAgentOperation) (body json.RawMessage, err error) {
+	ctx = workMandateContext(ctx, grant)
 	defer func() {
 		if err == nil && grant.ctx != nil {
 			if state, _ := grant.ctx.Value(agentDelegationWaitKey{}).(*agentDelegationWait); state != nil {

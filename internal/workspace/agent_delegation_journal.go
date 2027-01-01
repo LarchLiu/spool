@@ -96,10 +96,14 @@ func updateDelegationExecution(ctx context.Context, db collaborationExecer, user
 func (s *Store) requestDelegationStop(ref agentTaskPeerRef, owner agentDelegationOwnedTask, attempt string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	terminalGate := " AND last_status NOT IN ('completed','failed','stopped')"
+	if owner.grant.mandate != nil {
+		terminalGate = "" // A background execution's terminal label is not physical-exit proof.
+	}
 	result, err := s.db.ExecContext(ctx, `UPDATE agent_delegation_executions
 		SET stop_attempt=?,stop_state='requested',stop_reason='',stop_at=?
 		WHERE user_id=? AND origin_chat=? AND origin_turn=? AND peer_id=? AND task_id=? AND turn_id=?
-		AND stop_state<>'confirmed' AND last_status NOT IN ('completed','failed','stopped')`,
+		AND stop_state<>'confirmed'`+terminalGate,
 		attempt, time.Now().UnixMilli(), owner.grant.identity.User.ID, owner.grant.chat, owner.grant.turn, ref.Server, ref.TaskID, owner.turn)
 	if err != nil {
 		return false, err
@@ -128,16 +132,24 @@ func (s *Store) recordDelegationStop(ref agentTaskPeerRef, owner agentDelegation
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	terminalGate := " AND last_status NOT IN ('completed','failed','stopped')"
+	if owner.grant.mandate != nil {
+		terminalGate = ""
+	}
 	_, err := s.db.ExecContext(ctx, `UPDATE agent_delegation_executions SET stop_attempt=?,stop_state=?,stop_reason=?,stop_at=?
 		WHERE user_id=? AND origin_chat=? AND origin_turn=? AND peer_id=? AND task_id=? AND turn_id=?
-		AND stop_attempt=? AND stop_state<>'confirmed' AND last_status NOT IN ('completed','failed','stopped')`,
+		AND stop_attempt=? AND stop_state<>'confirmed'`+terminalGate,
 		attempt, state, reason, time.Now().UnixMilli(), owner.grant.identity.User.ID, owner.grant.chat, owner.grant.turn, ref.Server, ref.TaskID, owner.turn, attempt)
 	return err
 }
 
 func (s *Store) delegationExecutionSettled(ctx context.Context, ref agentTaskPeerRef, owner agentDelegationOwnedTask) (bool, error) {
 	var settled bool
-	err := s.db.QueryRowContext(ctx, `SELECT stop_state='confirmed' OR last_status IN ('completed','failed','stopped')
+	terminalGate := " OR last_status IN ('completed','failed','stopped')"
+	if owner.grant.mandate != nil {
+		terminalGate = ""
+	}
+	err := s.db.QueryRowContext(ctx, `SELECT stop_state='confirmed'`+terminalGate+`
 		FROM agent_delegation_executions WHERE user_id=? AND origin_chat=? AND origin_turn=? AND peer_id=? AND task_id=? AND turn_id=?`,
 		owner.grant.identity.User.ID, owner.grant.chat, owner.grant.turn, ref.Server, ref.TaskID, owner.turn).Scan(&settled)
 	return settled, err

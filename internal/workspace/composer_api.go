@@ -22,6 +22,7 @@ type agentTaskMessagesKey struct{}
 type messageInput struct {
 	userID            string
 	agentIdentity     *authIdentity
+	workMandate       *workMandateAuthority // private host-only source; never decoded from JSON
 	agentTaskMessages *agentTaskMessageScope
 	agentStarted      func(string)
 	agentFinished     func(agent.AgentResult, error)
@@ -443,6 +444,9 @@ func (a *App) requestValidatedScopedApproval(ctx context.Context, chatID, turnID
 
 // request.ID 只由宿主生成；允许准入事务关联同一条真实审批审计。
 func (a *App) awaitScopedApproval(ctx context.Context, chatID, turnID, actor string, request chatmodel.ApprovalRequest, validate func(chatmodel.ApprovalResponse) error) (chatmodel.ApprovalResponse, error) {
+	if err := a.checkWorkMandateApprovalSource(ctx, chatID, turnID); err != nil {
+		return chatmodel.ApprovalResponse{}, err
+	}
 	grant, _ := ctx.Value(codeModeApprovalGrantKey{}).(agentMCPGrant)
 	bodyLimit, _ := ctx.Value(approvalBodyLimitKey{}).(int64)
 	review := a.prepareParentReview(ctx, chatID, turnID, actor, &request)
@@ -500,6 +504,9 @@ func (a *App) awaitScopedApproval(ctx context.Context, chatID, turnID, actor str
 	for {
 		select {
 		case response := <-pending.decision:
+			if err := a.checkWorkMandateApprovalSource(ctx, chatID, turnID); err != nil {
+				return chatmodel.ApprovalResponse{}, err
+			}
 			return response, nil
 		case <-ctx.Done():
 			return chatmodel.ApprovalResponse{}, ctx.Err()
@@ -553,6 +560,19 @@ func (a *App) resolveChatApproval(chat chatmodel.Session, user string, input app
 		status, err := a.resolveACPBackgroundLocked(chat, user, input, pending)
 		a.liveMu.Unlock()
 		return status, err
+	}
+	if ok && pending.ctx != nil && hasWorkMandateApprovalSource(pending.ctx) {
+		// A remote child's source may need a signed check. Never hold the live
+		// lock across that exchange; recheck the exact pending object afterward.
+		a.liveMu.Unlock()
+		if err := a.checkWorkMandateApprovalSource(pending.ctx, chat.ID, input.TurnID); err != nil {
+			return 409, fmt.Errorf("This approval source is no longer authorized")
+		}
+		a.liveMu.Lock()
+		if a.approvals[input.ID] != pending {
+			a.liveMu.Unlock()
+			return 409, fmt.Errorf("This approval request is no longer pending")
+		}
 	}
 	current, running := a.live[chat.ID]
 	if !ok || pending.chatID != chat.ID || pending.turnID != input.TurnID || pending.decided || (pending.ctx != nil && pending.ctx.Err() != nil) || chat.Status != chatmodel.StatusRunning || !running || current.ID != input.TurnID || current.Status != chatmodel.StatusRunning {

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { translator } from "../src/i18n.ts";
 
 const source = readFileSync(
   new URL("../src/web-push.ts", import.meta.url),
@@ -366,6 +367,19 @@ test("service worker renders push data, keeps navigation same-origin, and tolera
   });
   assert.equal(worker.shown[2].title, "Spool");
   assert.ok(worker.shown[2].options.body);
+});
+
+test("work recovery push is informational in every language and opens the existing chat", async () => {
+  for (const locale of ["en", "zh-CN", "ja"]) {
+    const t = translator(locale), worker = serviceWorker();
+    const title = t("Spool - Work auto-recovery updated: {name}", { name: "Existing work" });
+    const body = t("Work auto-recovery has new information. Open Spool to review the work and continue manually if needed.");
+    await worker.dispatch("push", { data: { json: () => ({ kind: "work_recovery", title, body, url: "/?chat=chat-12345678" }) } });
+    assert.equal(worker.shown[0].title, title);
+    assert.equal(worker.shown[0].options.body, body);
+    await worker.dispatch("notificationclick", { notification: { close() {}, data: worker.shown[0].options.data } });
+    assert.deepEqual(worker.opened, ["https://spool.test/?chat=chat-12345678"]);
+  }
 });
 
 test("relay workers isolate cache lifecycle, offline responses and notification targets by server path", async () => {

@@ -14,24 +14,29 @@ import (
 )
 
 type agentWorkHumanRequest struct {
-	OriginChat    string                     `json:"origin_chat"`
-	Operation     string                     `json:"operation"`
-	ApprovalID    string                     `json:"approval_id,omitempty"`
-	OriginTurn    string                     `json:"origin_turn,omitempty"`
-	SubmissionID  string                     `json:"submission_id,omitempty"`
-	RequestID     string                     `json:"request_id,omitempty"`
-	ReviewVersion string                     `json:"review_version,omitempty"`
-	Checks        []agentWorkHumanCheckInput `json:"checks,omitempty"`
-	Decision      string                     `json:"decision,omitempty"`
-	Reason        string                     `json:"reason,omitempty"`
-	AcceptRisk    bool                       `json:"accept_unverified_risk,omitempty"`
-	After         int64                      `json:"after,omitempty"`
-	WorkID        string                     `json:"work_id,omitempty"`
-	SpecRevision  int                        `json:"spec_revision,omitempty"`
-	RecoveryVersion string                   `json:"recovery_version,omitempty"`
-	AttentionID   string                     `json:"attention_id,omitempty"`
-	AnswerText    string                     `json:"answer_text,omitempty"`
-	AnswerOption  int                        `json:"answer_option,omitempty"`
+	OriginChat       string                     `json:"origin_chat"`
+	Operation        string                     `json:"operation"`
+	ApprovalID       string                     `json:"approval_id,omitempty"`
+	OriginTurn       string                     `json:"origin_turn,omitempty"`
+	SubmissionID     string                     `json:"submission_id,omitempty"`
+	RequestID        string                     `json:"request_id,omitempty"`
+	ReviewVersion    string                     `json:"review_version,omitempty"`
+	Checks           []agentWorkHumanCheckInput `json:"checks,omitempty"`
+	Decision         string                     `json:"decision,omitempty"`
+	Reason           string                     `json:"reason,omitempty"`
+	AcceptRisk       bool                       `json:"accept_unverified_risk,omitempty"`
+	After            int64                      `json:"after,omitempty"`
+	WorkID           string                     `json:"work_id,omitempty"`
+	SpecRevision     int                        `json:"spec_revision,omitempty"`
+	RecoveryVersion  string                     `json:"recovery_version,omitempty"`
+	AttentionID      string                     `json:"attention_id,omitempty"`
+	AnswerText       string                     `json:"answer_text,omitempty"`
+	AnswerOption     int                        `json:"answer_option,omitempty"`
+	MandateID        string                     `json:"mandate_id,omitempty"`
+	MandateVersion   int                        `json:"mandate_version,omitempty"`
+	MaxAttempts      int                        `json:"max_attempts,omitempty"`
+	MaxActiveSeconds int64                      `json:"max_active_seconds,omitempty"`
+	ExpiresInSeconds int64                      `json:"expires_in_seconds,omitempty"`
 }
 
 type agentWorkHumanReview struct {
@@ -129,12 +134,13 @@ func (a *App) humanWorkList(ctx context.Context, tx *sql.Tx, scope agentMCPGrant
 	}
 	defer rows.Close()
 	page := struct {
-		Items       []agentWorkSubmission `json:"items"`
-		Next        int64                 `json:"next,omitempty"`
-		Delegations bool                  `json:"work_delegations,omitempty"`
-		Overview    bool                  `json:"work_overview,omitempty"`
-		Recovery    bool                  `json:"work_recovery,omitempty"`
-	}{Items: []agentWorkSubmission{}, Delegations: after == 0, Overview: after == 0, Recovery: after == 0}
+		Items        []agentWorkSubmission `json:"items"`
+		Next         int64                 `json:"next,omitempty"`
+		Delegations  bool                  `json:"work_delegations,omitempty"`
+		Overview     bool                  `json:"work_overview,omitempty"`
+		Recovery     bool                  `json:"work_recovery,omitempty"`
+		AutoRecovery bool                  `json:"work_auto_recovery,omitempty"`
+	}{Items: []agentWorkSubmission{}, Delegations: after == 0, Overview: after == 0, Recovery: after == 0, AutoRecovery: after == 0}
 	type entry struct {
 		sequence   int64
 		submission agentWorkSubmission
@@ -309,6 +315,12 @@ func (a *App) recordHumanWorkChecks(ctx context.Context, tx *sql.Tx, scope agent
 }
 
 func (a *App) agentWorkHuman(ctx context.Context, identity authIdentity, in agentWorkHumanRequest) (any, error) {
+	if in.Operation == "authorize_auto_recovery" || in.Operation == "revoke_auto_recovery" {
+		return a.humanWorkMandate(ctx, identity, in)
+	}
+	if hasWorkMandateFields(in) {
+		return nil, errAgentWorkAccess
+	}
 	if slices.Contains([]string{"details", "continue", "pause", "end", "check", "save_answer"}, in.Operation) {
 		return a.humanWorkRecovery(ctx, identity, in)
 	}

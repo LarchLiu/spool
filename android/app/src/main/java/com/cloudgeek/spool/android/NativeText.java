@@ -1347,6 +1347,7 @@ final class NativeText {
             case "Word preview": return "Word 预览";
             case "Work acceptance": return "工作验收";
             case "Work authorizations": return "工作授权";
+            case "Work auto-recovery": return "工作自动恢复";
             case "Work context incomplete. Independent verification is unavailable.": return "工作上下文不完整，无法独立核查。";
             case "Work has made no substantive progress across two completed rework or review round trips. Change the plan, explain the basis for continuing, or ask the user to decide. The work remains unfinished.": return "连续两次已结束的返修或审核往返均无实质进展。请调整计划、说明继续推进的依据，或请用户决定。工作仍未完成。";
             case "Work in progress": return "工作进行中";
@@ -1456,13 +1457,13 @@ final class NativeText {
             case "meetings.noNotes": return "暂无纪要。";
             case "meetings.noNotesAgents": return "没有可用于生成会议纪要和待办的 Agent。";
             case "meetings.noSpeakers": return "暂未标注说话人。";
-            case "meetings.noTasks": return "暂无待办建议。";
             default: return null;
         }
     }
 
     private static String chinese7(String key) {
         switch (key) {
+            case "meetings.noTasks": return "暂无待办建议。";
             case "meetings.noTranscript": return "暂无转录。";
             case "meetings.notes": return "纪要";
             case "meetings.notesConfirm": return "为生成纪要和建议待办，会议标题、正文、时间戳和说话人标签将发送给所选 Agent 及其模型提供方，必要时分批发送。没有可用的对话稿时，会改用符合长度限制的原始转录，其中可能包含手工标注的说话人姓名。正文也可能含有可识别身份的信息。不会发送录音或对话稿显示名称。";
@@ -1519,6 +1520,33 @@ final class NativeText {
             case "stopped": return "已停止";
             case "work.action.replan": return "需要重新规划";
             case "work.action.take_over": return "需要用户接手";
+            case "work.autoRecovery": return "工作授权自动恢复";
+            case "work.autoRecovery.actor": return "工作授权自动恢复";
+            case "work.autoRecovery.actorHint": return "此回合由宿主依照已有工作授权启动，并非真人刚发送了新消息。";
+            case "work.autoRecovery.approvalHint": return "此授权不批准原生工具、委派、检查或验收，也不继承旧回合的临时批准。";
+            case "work.autoRecovery.attempts": return "自动恢复尝试";
+            case "work.autoRecovery.attemptsUsed": return "已用自动回合 / 次数上限";
+            case "work.autoRecovery.authorize": return "授权自动恢复";
+            case "work.autoRecovery.budgetHint": return "预算限制自动新回合次数和累计活动执行时间，不是模型或工具调用、token 或美元费用保证。每次执行前均重核服务器当前资格。";
+            case "work.autoRecovery.detailsUnavailable": return "服务器仅返回授权收据，工作详情已不可用；尚不能确认执行停止或工作完成。";
+            case "work.autoRecovery.expiresAt": return "到期时间（服务器 Unix 毫秒）";
+            case "work.autoRecovery.expiresSeconds": return "授权有效时间（秒）";
+            case "work.autoRecovery.incomplete": return "自动恢复摘要不完整。缺失的尝试不代表已完成；服务器允许时仍可撤销精确授权。";
+            case "work.autoRecovery.mandate": return "工作授权";
+            case "work.autoRecovery.maxActiveSeconds": return "最多活动执行时间（秒）";
+            case "work.autoRecovery.maxAttempts": return "最多自动新回合次数";
+            case "work.autoRecovery.notAuthorized": return "尚未授权自动恢复";
+            case "work.autoRecovery.receipt": return "授权操作状态";
+            case "work.autoRecovery.revoke": return "撤销自动恢复";
+            case "work.autoRecovery.spentSeconds": return "已用活动秒数 / 时间上限";
+            case "work.autoRecovery.state.active": return "已授权，尚未完成";
+            case "work.autoRecovery.state.authorized": return "已记录授权，此操作未启动执行";
+            case "work.autoRecovery.state.exhausted": return "授权预算已耗尽，停止未确认";
+            case "work.autoRecovery.state.expired": return "授权已到期，停止未确认";
+            case "work.autoRecovery.state.needs_attention": return "需要人工处理";
+            case "work.autoRecovery.state.revoked": return "授权已撤销，停止未确认";
+            case "work.autoRecovery.stopHint": return "撤销、到期或预算到达只请求停止，不代表执行已经退出或工作已经完成。";
+            case "work.autoRecovery.warning": return "授权跨回合创建新回合，仅在符合条件的工作中断或宿主重启后恢复此已有工作。它不同于临时委派批准和人工继续，不会复活已暂停或结束的工作，也不会发现新工作。";
             case "work.blockers": return "恢复阻塞项";
             case "work.candidates": return "已提交候选";
             case "work.check": return "核查执行状态";
@@ -1579,6 +1607,7 @@ final class NativeText {
             case "work.response.ended": return "人工结束";
             case "work.response.interrupted": return "已中断，仍需核查执行";
             case "work.response.paused": return "人工暂停";
+            case "work.response.reserved": return "已预留，未启动执行；请核查准入";
             case "work.response.running": return "运行中，尚未完成";
             case "work.response.saved": return "补答已保存，未启动执行";
             case "work.retained": return "保留的结论";
@@ -2973,6 +3002,7 @@ final class NativeText {
             case "Word preview": return "Word プレビュー";
             case "Work acceptance": return "作業の検収";
             case "Work authorizations": return "作業の許可";
+            case "Work auto-recovery": return "作業の自動復旧";
             case "Work context incomplete. Independent verification is unavailable.": return "作業コンテキストが不完全なため、独立した検証はできません。";
             case "Work has made no substantive progress across two completed rework or review round trips. Change the plan, explain the basis for continuing, or ask the user to decide. The work remains unfinished.": return "完了した修正または審査の往復が2回続いても実質的な進展がありません。計画を変更するか、続行する根拠を説明するか、ユーザーに判断を求めてください。作業はまだ未完了です。";
             case "Work in progress": return "作業中";
@@ -3082,13 +3112,13 @@ final class NativeText {
             case "meetings.noNotes": return "議事録はまだありません。";
             case "meetings.noNotesAgents": return "議事録とタスク候補を作成できるエージェントがありません。";
             case "meetings.noSpeakers": return "話者はまだ識別されていません。";
-            case "meetings.noTasks": return "タスク候補はまだありません。";
             default: return null;
         }
     }
 
     private static String japanese7(String key) {
         switch (key) {
+            case "meetings.noTasks": return "タスク候補はまだありません。";
             case "meetings.noTranscript": return "文字起こしはまだありません。";
             case "meetings.notes": return "議事録";
             case "meetings.notesConfirm": return "議事録とタスク案の作成では、選択したエージェントとそのモデルの提供元に会議のタイトル、本文、タイムスタンプ、話者ラベルが送られます。必要に応じて分割して送信します。使用できる対話稿がない場合は、上限内であれば元の文字起こしを使います。手動で設定した話者名が含まれる場合があります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られません。";
@@ -3145,6 +3175,33 @@ final class NativeText {
             case "stopped": return "stopped";
             case "work.action.replan": return "再計画が必要";
             case "work.action.take_over": return "ユーザーの引き継ぎが必要";
+            case "work.autoRecovery": return "作業の許可に基づく自動復旧";
+            case "work.autoRecovery.actor": return "作業の許可に基づく自動復旧";
+            case "work.autoRecovery.actorHint": return "このターンは既存の作業許可に基づいてホストが開始しました。人が新しいメッセージを送ったものではありません。";
+            case "work.autoRecovery.approvalHint": return "この許可はネイティブツール、委任、チェック、検収を承認しません。以前のターンの一時承認は引き継ぎません。";
+            case "work.autoRecovery.attempts": return "自動復旧の試行";
+            case "work.autoRecovery.attemptsUsed": return "使用済み自動ターン / 上限";
+            case "work.autoRecovery.authorize": return "自動復旧を許可";
+            case "work.autoRecovery.budgetHint": return "上限は自動で開始するターン数と累積稼働時間です。モデル・ツール呼び出し、token、米ドル費用の保証ではありません。実行前にサーバーが現在の操作資格を再確認します。";
+            case "work.autoRecovery.detailsUnavailable": return "サーバーは許可の受領情報のみを返しました。作業の詳細は閲覧できず、実行停止や作業完了は確認されていません。";
+            case "work.autoRecovery.expiresAt": return "有効期限（サーバー Unix ミリ秒）";
+            case "work.autoRecovery.expiresSeconds": return "許可の有効期間（秒）";
+            case "work.autoRecovery.incomplete": return "自動復旧の概要が不完全です。試行の欠落は完了を意味しません。サーバーが許可する場合、正確な作業許可は取消できます。";
+            case "work.autoRecovery.mandate": return "作業許可";
+            case "work.autoRecovery.maxActiveSeconds": return "累積稼働時間の上限（秒）";
+            case "work.autoRecovery.maxAttempts": return "自動で開始するターン数の上限";
+            case "work.autoRecovery.notAuthorized": return "自動復旧は未許可";
+            case "work.autoRecovery.receipt": return "許可操作の状態";
+            case "work.autoRecovery.revoke": return "自動復旧の許可を取消";
+            case "work.autoRecovery.spentSeconds": return "使用済み稼働秒数 / 上限";
+            case "work.autoRecovery.state.active": return "許可済み・未完了";
+            case "work.autoRecovery.state.authorized": return "許可を記録済み・この操作では実行を開始しません";
+            case "work.autoRecovery.state.exhausted": return "許可予算を消費済み・停止未確認";
+            case "work.autoRecovery.state.expired": return "許可期限切れ・停止未確認";
+            case "work.autoRecovery.state.needs_attention": return "人の対応が必要";
+            case "work.autoRecovery.state.revoked": return "許可取消済み・停止未確認";
+            case "work.autoRecovery.stopHint": return "取消、期限切れ、予算上限への到達は停止を要求するだけです。実行の終了や作業の完了を確認するものではありません。";
+            case "work.autoRecovery.warning": return "対象の中断やホスト再起動後に、この既存の作業だけを復旧する新しいターンを、ターンをまたいで許可します。一時的な委任承認や手動の続行とは別です。一時停止・終了した作業の再有効化や新しい作業の発見は行いません。";
             case "work.blockers": return "復旧の阻害要因";
             case "work.candidates": return "提出済み候補";
             case "work.check": return "実行状態を確認";
@@ -3205,6 +3262,7 @@ final class NativeText {
             case "work.response.ended": return "手動で終了";
             case "work.response.interrupted": return "中断・実行の確認が必要";
             case "work.response.paused": return "手動で一時停止";
+            case "work.response.reserved": return "予約済み・実行は未開始、受け入れ状態を確認してください";
             case "work.response.running": return "実行中・未完了";
             case "work.response.saved": return "回答の保存のみ・実行は開始していません";
             case "work.retained": return "保持される結論";
@@ -3403,6 +3461,33 @@ final class NativeText {
             case "meetings.uploaded": return "Uploaded";
             case "work.action.replan": return "Replan required";
             case "work.action.take_over": return "User takeover required";
+            case "work.autoRecovery": return "Authorized automatic recovery";
+            case "work.autoRecovery.actor": return "Work-authorized automatic recovery";
+            case "work.autoRecovery.actorHint": return "This turn was started by the host under an existing work authorization, not by a new human message.";
+            case "work.autoRecovery.approvalHint": return "Native tool approvals, delegation, checks and acceptance are not approved by this authorization. Earlier temporary approvals are not inherited.";
+            case "work.autoRecovery.attempts": return "Automatic recovery attempts";
+            case "work.autoRecovery.attemptsUsed": return "Automatic turns used / limit";
+            case "work.autoRecovery.authorize": return "Authorize automatic recovery";
+            case "work.autoRecovery.budgetHint": return "The limits cover automatic new turns and cumulative active execution time, not model/tool calls, tokens or USD cost guarantees. Current server eligibility is rechecked before execution.";
+            case "work.autoRecovery.detailsUnavailable": return "The server returned only the authorization receipt. Work details are no longer available; execution stop and work completion are not confirmed.";
+            case "work.autoRecovery.expiresAt": return "Expires at (server Unix milliseconds)";
+            case "work.autoRecovery.expiresSeconds": return "Authorization validity (seconds)";
+            case "work.autoRecovery.incomplete": return "The automatic recovery summary is incomplete. Missing attempts do not confirm completion; exact authorization revocation remains available when the server permits it.";
+            case "work.autoRecovery.mandate": return "Work authorization";
+            case "work.autoRecovery.maxActiveSeconds": return "Maximum active execution time (seconds)";
+            case "work.autoRecovery.maxAttempts": return "Maximum automatic new turns";
+            case "work.autoRecovery.notAuthorized": return "No automatic recovery authorization";
+            case "work.autoRecovery.receipt": return "Authorization operation state";
+            case "work.autoRecovery.revoke": return "Revoke automatic recovery";
+            case "work.autoRecovery.spentSeconds": return "Active seconds spent / limit";
+            case "work.autoRecovery.state.active": return "Authorized — not completed";
+            case "work.autoRecovery.state.authorized": return "Authorization recorded — no execution started by this action";
+            case "work.autoRecovery.state.exhausted": return "Authorization budget exhausted — stop not confirmed";
+            case "work.autoRecovery.state.expired": return "Authorization expired — stop not confirmed";
+            case "work.autoRecovery.state.needs_attention": return "Human attention required";
+            case "work.autoRecovery.state.revoked": return "Authorization revoked — stop not confirmed";
+            case "work.autoRecovery.stopHint": return "Revocation, expiry or a reached budget requests a stop; it does not confirm that an execution has exited or that work is complete.";
+            case "work.autoRecovery.warning": return "Authorize new turns across turns only to resume this existing work after eligible interruptions or host restarts. This is separate from temporary delegation approval and manual Continue. It does not reactivate paused or ended work or discover new work.";
             case "work.blockers": return "Recovery blockers";
             case "work.candidates": return "Submitted candidates";
             case "work.check": return "Check execution status";
@@ -3440,6 +3525,12 @@ final class NativeText {
             case "work.owner.worker": return "Worker";
             case "work.pause": return "Pause work manually";
             case "work.primaryStage": return "Primary stage";
+            default: return null;
+        }
+    }
+
+    private static String english1(String key) {
+        switch (key) {
             case "work.questionState": return "Original question state";
             case "work.questions": return "Questions for explicit continuation";
             case "work.reason": return "Reason for manual pause or end";
@@ -3463,16 +3554,11 @@ final class NativeText {
             case "work.response.ended": return "Manually ended";
             case "work.response.interrupted": return "Interrupted — execution needs checking";
             case "work.response.paused": return "Manually paused";
+            case "work.response.reserved": return "Reserved — no execution started; check admission";
             case "work.response.running": return "Running — not completed";
             case "work.response.saved": return "Answer saved only — no execution started";
             case "work.retained": return "Retained conclusions";
             case "work.retainedHint": return "The server identifies retained candidate and verification facts. Review the exact submission; changed inputs require verification again.";
-            default: return null;
-        }
-    }
-
-    private static String english1(String key) {
-        switch (key) {
             case "work.reviewAction": return "Review candidate";
             case "work.saveAnswer": return "Save answer only";
             case "work.saveAnswerHint": return "Saving an answer only keeps it for a new, explicitly continued turn. It does not start a model, send to the old execution or mark the original question handled.";

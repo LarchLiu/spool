@@ -117,6 +117,18 @@ test("真实 Main 在阶段性答复后保留九格动画，终态才移除", {
     if (artifacts && width === 1100)
       await page.locator(".turn").screenshot({ path: join(artifacts, "completed-detail.png") });
     assert.deepEqual(state.errors, []);
+    // 自动工作来源只替换宿主生成的初始输入，不把后续人工输入伪装为自动来源。
+    const recovery = await openDemo(check, browser, origin, width);
+    recovery.state.chat = { ...recovery.state.chat, updated_at: 2, turns: [{ ...recovery.state.chat.turns[0], actor_kind: "work_recovery", mandate_id: "mandate", mandate_version: 1, mandate_attempt_id: "attempt" }] };
+    await recovery.page.evaluate(chat => window.showDemoSnapshot(chat), recovery.state.chat);
+    const source = recovery.page.getByRole("note", { name: "工作授权自动恢复", exact: true }); await source.waitFor();
+    assert.equal(await recovery.page.locator(".turn > .user-row").count(), 0); assert.equal(await recovery.page.getByText("检查这次修改，等所有测试结束后给出最终结果。", { exact: true }).count(), 0);
+    await source.getByText("此回合由宿主依照已有工作授权启动，并非真人刚发送了新消息。", { exact: true }).waitFor();
+    recovery.state.chat = { ...recovery.state.chat, updated_at: 3, transcript: { parts: [...recovery.state.chat.transcript.parts, { role: "user", kind: "text", user_id: "demo-user", text: "真人接管补充输入", timestamp: 4000 }] }, turns: [{ ...recovery.state.chat.turns[0], part_end: 4 }] };
+    await recovery.page.evaluate(chat => window.showDemoSnapshot(chat), recovery.state.chat); await recovery.page.getByText("真人接管补充输入", { exact: true }).waitFor();
+    assert.equal(await source.count(), 1); assert.equal(await recovery.page.locator(".turn > .user-row").count(), 0); assert.equal(await recovery.page.locator(".turn .user-row").count(), 1);
+    if (artifacts) await recovery.page.locator(".turn").screenshot({ path: join(artifacts, `recovery-source-${width}.png`) });
+    assert.deepEqual(recovery.state.errors, []);
     // 每个终态使用独立会话夹具，不将已经完成的同一回合伪装成重新运行。
     for (const status of ["stopped", "failed"]) {
       const terminal = await openDemo(check, browser, origin, width);

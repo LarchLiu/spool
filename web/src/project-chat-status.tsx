@@ -17,7 +17,7 @@ export function ProjectChatStatus({
   if (!collapsed) return null;
   const running = chats.some((chat) => chat.status === "running");
   const kinds = new Set(chats.map((chat) => notifications[chat.id]));
-  const pending = (["approval", "failed", "completed"] as const).filter(
+  const pending = (["approval", "failed", "work_recovery", "completed"] as const).filter(
     (kind) => kinds.has(kind),
   );
   if (!running && !pending.length) return null;

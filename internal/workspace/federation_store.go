@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/base64"
@@ -504,11 +505,14 @@ func (s *Store) federationIssue(id authIdentity, target string) (string, error) 
 }
 
 type federationSubject struct {
-	ID        string `json:"subject"`
-	Nickname  string `json:"nickname"`
-	Avatar    Avatar `json:"avatar"`
-	SourceRef string `json:"source_session"`
-	Remaining int64  `json:"session_remaining_millis"`
+	ID            string                `json:"subject"`
+	Nickname      string                `json:"nickname"`
+	Avatar        Avatar                `json:"avatar"`
+	SourceRef     string                `json:"source_session"`
+	Remaining     int64                 `json:"session_remaining_millis"`
+	SourceKind    string                `json:"source_kind,omitempty"`
+	SourceMandate *workMandateAuthority `json:"source_mandate,omitempty"`
+	SourceTurn    string                `json:"source_turn,omitempty"`
 }
 
 func (p federationSubject) valid() bool {
@@ -543,6 +547,16 @@ func (s *Store) federationVerify(peer FederationPeer, value string, consume bool
 		FROM federation_sources f JOIN auth_sessions a ON a.token_hash=f.session_hash JOIN users u ON u.id=a.user_id
 		LEFT JOIN user_avatars v ON v.user_id=u.id
 		WHERE f.peer_id=? AND f.revoked=0 AND a.expires_at>? AND u.disabled=0 AND `+condition, args...).Scan(&subject.ID, &subject.Nickname, &subject.Avatar.Style, &subject.Avatar.Seed, &subject.SourceRef, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		ref := value
+		if consume {
+			if e := tx.QueryRow(`SELECT source_ref FROM federation_tickets WHERE hash=? AND expires_at>?`, value, now).Scan(&ref); e != nil {
+				return federationSubject{}, errFederationDenied
+			}
+		}
+		subject, err = s.verifyWorkMandateFederationSourceTx(context.Background(), tx, current, ref)
+		expires = now + subject.Remaining
+	}
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !current.allows(subject.ID)) {
 		return federationSubject{}, errFederationDenied
 	}
@@ -559,6 +573,14 @@ func (s *Store) federationVerify(peer FederationPeer, value string, consume bool
 }
 
 func (s *Store) federationLogin(peer FederationPeer, person federationSubject, checked time.Time, clientKey ...ed25519.PublicKey) (string, time.Time, error) {
+	if person.SourceKind != "" || person.SourceMandate != nil {
+		return "", time.Time{}, errFederationDenied
+	}
+	return s.federationProvision(peer, person, checked, false, clientKey...)
+}
+
+// Mandate agent ingress provisions the normal destination account without creating a login.
+func (s *Store) federationProvision(peer FederationPeer, person federationSubject, checked time.Time, sourceOnly bool, clientKey ...ed25519.PublicKey) (string, time.Time, error) {
 	now := time.Now()
 	if !person.valid() {
 		return "", time.Time{}, errFederationDenied
@@ -635,6 +657,9 @@ func (s *Store) federationLogin(peer FederationPeer, person federationSubject, c
 	}
 	if err = bumpProfileRevision(tx); err != nil {
 		return "", time.Time{}, err
+	}
+	if sourceOnly {
+		return user, expires, s.notify(tx.Commit(), changeNavigation|changeProfiles)
 	}
 	token := randomToken()
 	hash := tokenHash(token)

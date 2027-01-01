@@ -115,7 +115,7 @@ final class NativeProjectRow extends LinearLayout {
             kinds.add(notifications.kind(chat.optString("id")));
         }
         List<String> pending = new ArrayList<>();
-        for (String kind : new String[] {"approval", "failed", "completed"}) if (kinds.contains(kind)) pending.add(kind);
+        for (String kind : new String[] {"approval", "failed", "work_recovery", "completed"}) if (kinds.contains(kind)) pending.add(kind);
         String next = running + ":" + pending;
         if (statusSignature.equals(next)) return;
         statusSignature = next; status.removeAllViews();
@@ -127,9 +127,9 @@ final class NativeProjectRow extends LinearLayout {
             description.append(", ").append(label);
         }
         for (String kind : pending) {
-            String icon = kind.equals("completed") ? "circle-check" : kind.equals("failed") ? "circle-x" : "shield-question";
-            String label = ui.t(kind.equals("completed") ? "Completed" : kind.equals("failed") ? "Failed" : "Approval required");
-            int color = kind.equals("completed") ? ui.notificationCompleted : kind.equals("failed") ? ui.notificationFailed : ui.notificationApproval;
+            String icon = kind.equals("work_recovery") ? "info" : kind.equals("completed") ? "circle-check" : kind.equals("failed") ? "circle-x" : "shield-question";
+            String label = ui.t(kind.equals("work_recovery") ? "Work auto-recovery" : kind.equals("completed") ? "Completed" : kind.equals("failed") ? "Failed" : "Approval required");
+            int color = kind.equals("work_recovery") ? ui.muted : kind.equals("completed") ? ui.notificationCompleted : kind.equals("failed") ? ui.notificationFailed : ui.notificationApproval;
             ImageView view = new ImageView(ui.context); view.setImageDrawable(NativeIcons.drawable(ui.context, icon, color, ui.dp(14)));
             view.setTag("session-notification:" + kind); view.setContentDescription(label); view.setTooltipText(label);
             LayoutParams at = new LayoutParams(ui.dp(16), ui.dp(16)); if (status.getChildCount() > 0) at.setMarginStart(ui.dp(4)); status.addView(view, at);

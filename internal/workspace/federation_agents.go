@@ -45,33 +45,36 @@ var (
 // Origin fields are supplied by the local server, never by an MCP caller.
 // They constrain a delegated agent to the remote conversations of its parent.
 type federationAgentPayload struct {
-	Operation       string                        `json:"operation"`
-	OriginChat      string                        `json:"origin_chat,omitempty"`
-	OriginTurn      string                        `json:"origin_turn,omitempty"`
-	Project         string                        `json:"project,omitempty"`
-	Backend         chatmodel.Backend             `json:"agent,omitempty"`
-	Model           string                        `json:"model,omitempty"`
-	Effort          string                        `json:"reasoning_effort,omitempty"`
-	Permission      string                        `json:"permission_mode,omitempty"`
-	ConfigOptions   chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
-	Message         string                        `json:"message,omitempty"`
-	Context         string                        `json:"context,omitempty"`
-	Conversation    string                        `json:"conversation_id,omitempty"`
-	WorkspaceID     string                        `json:"workspace_id,omitempty"`
-	TaskID          string                        `json:"task_id,omitempty"`
-	TurnID          string                        `json:"turn_id,omitempty"`
-	AttentionID     string                        `json:"attention_id,omitempty"`
-	AnswerRevision  int                           `json:"answer_revision,omitempty"`
-	Option          int                           `json:"option,omitempty"`
-	Text            string                        `json:"text,omitempty"`
-	Return          bool                          `json:"return,omitempty"`
-	RequestID       string                        `json:"request_id,omitempty"`
-	AttentionBridge bool                          `json:"attention_bridge,omitempty"`
-	Attention       *remoteAttentionRequest       `json:"attention,omitempty"`
-	Recipient       *agentTaskPeerRef             `json:"recipient,omitempty"`
-	Before          string                        `json:"before,omitempty"`
-	After           string                        `json:"after,omitempty"`
-	Limit           int                           `json:"limit,omitempty"`
+	Operation  string `json:"operation"`
+	OriginChat string `json:"origin_chat,omitempty"`
+	OriginTurn string `json:"origin_turn,omitempty"`
+	// Strictly negotiated host source and exact stop target; never accepted from MCP input.
+	WorkMandateSource *workMandateAuthority         `json:"work_mandate_source,omitempty"`
+	ExpectedTurnID    string                        `json:"expected_turn_id,omitempty"`
+	Project           string                        `json:"project,omitempty"`
+	Backend           chatmodel.Backend             `json:"agent,omitempty"`
+	Model             string                        `json:"model,omitempty"`
+	Effort            string                        `json:"reasoning_effort,omitempty"`
+	Permission        string                        `json:"permission_mode,omitempty"`
+	ConfigOptions     chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
+	Message           string                        `json:"message,omitempty"`
+	Context           string                        `json:"context,omitempty"`
+	Conversation      string                        `json:"conversation_id,omitempty"`
+	WorkspaceID       string                        `json:"workspace_id,omitempty"`
+	TaskID            string                        `json:"task_id,omitempty"`
+	TurnID            string                        `json:"turn_id,omitempty"`
+	AttentionID       string                        `json:"attention_id,omitempty"`
+	AnswerRevision    int                           `json:"answer_revision,omitempty"`
+	Option            int                           `json:"option,omitempty"`
+	Text              string                        `json:"text,omitempty"`
+	Return            bool                          `json:"return,omitempty"`
+	RequestID         string                        `json:"request_id,omitempty"`
+	AttentionBridge   bool                          `json:"attention_bridge,omitempty"`
+	Attention         *remoteAttentionRequest       `json:"attention,omitempty"`
+	Recipient         *agentTaskPeerRef             `json:"recipient,omitempty"`
+	Before            string                        `json:"before,omitempty"`
+	After             string                        `json:"after,omitempty"`
+	Limit             int                           `json:"limit,omitempty"`
 	// Seconds a task query may stay open on the target. Set by the calling
 	// server; one waiting exchange replaces a ticket redemption per poll.
 	Wait         int                    `json:"wait,omitempty"`
@@ -118,7 +121,9 @@ type remoteAgentTask struct {
 	// 只读宿主事实：原生响应已经退出，正在等待精确问题/条件；旧客户端可忽略。
 	ExecutionWaiting bool `json:"execution_waiting,omitempty"`
 	// 正事实才可供人工恢复准入使用；旧端缺失不能据终态猜测进程已退出。
-	ExecutionQuiescent bool `json:"execution_quiescent,omitempty"`
+	ExecutionQuiescent bool   `json:"execution_quiescent,omitempty"`
+	StopCause          string `json:"stop_cause,omitempty"`
+	CleanupRef         string `json:"cleanup_ref,omitempty"` // host-only exact stop receipt; omitted from model task views
 }
 
 type remoteAgentCall struct {
@@ -206,6 +211,9 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	if request.Result != nil || request.Error != "" || request.OriginChat != "" && !chatmodel.ValidID(request.OriginChat) || request.OriginTurn != "" && !chatmodel.ValidID(request.OriginTurn) || (request.Operation == "approve") != (request.Approval != nil) || (request.Operation == "review") != (request.Review != nil) || request.ParentReview && (request.OriginTurn == "" || !isParentReviewDelegation(request.Operation)) {
 		return fail(errFederationDenied)
 	}
+	if request.WorkMandateSource != nil && (!validWorkMandateAuthority(*request.WorkMandateSource) || request.WorkMandateSource.OriginChat != request.OriginChat || request.OriginTurn == "" && federationCodeModeWrite(operationForAgentAuthorization(request.Operation))) || request.ExpectedTurnID != "" && (!chatmodel.ValidID(request.ExpectedTurnID) || request.Operation != "cancel" && request.Operation != "task" && request.Operation != federationWorkMandateCleanup) {
+		return fail(errFederationDenied)
+	}
 	if request.Attention != nil && request.Operation != federationAttentionOperation || request.AttentionBridge && (!isParentReviewDelegation(request.Operation) && !isACPFederationDelegation(request.Operation) || request.OriginTurn == "") {
 		return fail(errFederationDenied)
 	}
@@ -223,6 +231,16 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	// 协作请求来自运行子任务的宿主。Value 是与该对端绑定的源会话引用，
 	// 不是登录票据；只允许访问本机记录的同组任务。
 	switch request.Operation {
+	case federationWorkMandateCleanup:
+		result, err := a.receiveWorkMandateCleanup(ctx, peer, ticket, request)
+		if err != nil {
+			return fail(err)
+		}
+		answer.Result, err = json.Marshal(result)
+		if err != nil {
+			return fail(err)
+		}
+		return answer
 	case federationWorkSourceCheck:
 		if err := a.checkRemoteSharedSource(ctx, peer, ticket, request); err != nil {
 			return fail(err)
@@ -250,7 +268,7 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	if err != nil || verified.Subject == nil {
 		return fail(errFederationDenied)
 	}
-	if request.Operation == federationAttentionCapability || request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability || request.Operation == federationDSHCapability || request.Operation == federationACPCapability || request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates || request.Operation == federationWorkReworks || request.Operation == federationWorkCheckReads || request.Operation == federationWorkVerifiedInputs || request.Operation == federationWorkChecksV2 || request.Operation == federationWorkDelegation {
+	if request.Operation == federationWorkMandateCapability || request.Operation == federationAttentionCapability || request.Operation == federationAgentWorkspaceCapability || request.Operation == federationParentReviewCapability || request.Operation == federationDSHCapability || request.Operation == federationACPCapability || request.Operation == federationWorkCapability || request.Operation == federationWorkRequiredChecks || request.Operation == federationWorkCandidates || request.Operation == federationWorkReworks || request.Operation == federationWorkCheckReads || request.Operation == federationWorkVerifiedInputs || request.Operation == federationWorkChecksV2 || request.Operation == federationWorkDelegation {
 		// 探测只返回协议支持情况，不创建联邦用户，也不读取项目。
 		current, err := federationPeer(a.store.db, peer.ID)
 		if err != nil || !current.Accept || current.generation != peer.generation {
@@ -265,7 +283,31 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		}
 		return answer
 	}
+	if verified.Subject.SourceKind == "work_mandate" {
+		if verified.Subject.SourceMandate == nil || request.WorkMandateSource == nil || *verified.Subject.SourceMandate != *request.WorkMandateSource || verified.Subject.SourceTurn != request.OriginTurn {
+			return fail(errFederationDenied)
+		}
+	} else if verified.Subject.SourceKind != "" || request.WorkMandateSource != nil {
+		return fail(errFederationDenied)
+	}
+	if request.WorkMandateSource != nil {
+		if verified.Subject.ID != request.WorkMandateSource.UserID {
+			return fail(errFederationDenied)
+		}
+		if request.Operation == "approve" || request.Operation == "review" || request.Operation == "attention" {
+			return fail(errFederationDenied)
+		}
+	}
 	identity, known := a.store.federationAgentIdentity(peer, *verified.Subject, checked)
+	if !known && request.WorkMandateSource != nil {
+		if _, _, err := a.store.federationProvision(peer, *verified.Subject, checked, true); err != nil {
+			return fail(err)
+		}
+		identity, known = a.store.federationAgentIdentity(peer, *verified.Subject, checked)
+		if !known {
+			return fail(errFederationDenied)
+		}
+	}
 	if !known {
 		// First access provisions the account, and a changed profile is
 		// synchronized, through the ordinary login. It also makes every refusal.
@@ -855,6 +897,9 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 			sourceRef: source.SourceRef, sourceCheckedAt: checked.UnixMilli(), sourceExpiresAt: checked.UnixMilli() + source.Remaining,
 			collaborationTurn: task.CollaborationTurn, attentionBridge: task.AttentionBridge,
 		}
+		if request.WorkMandateSource != nil {
+			input.agentTaskMessages.remoteMandate = &workMandateSource{*request.WorkMandateSource, request.OriginTurn}
+		}
 		if task.AttentionBridge {
 			input.agentTaskMessages.attentionTurn = request.OriginTurn
 		}
@@ -875,6 +920,26 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 				return err
 			}
 			return bindRemoteWorkCopy(ctx, tx, task, turn.ID)
+		}
+	}
+	if request.WorkMandateSource != nil {
+		cleanup := randomToken()
+		task.CleanupRef, taskForRun.CleanupRef = cleanup, cleanup
+		priorCommit := input.checkTurnCommit
+		input.checkTurnCommit = func(tx *sql.Tx, turn chatmodel.Turn) error {
+			if priorCommit != nil {
+				if err := priorCommit(tx, turn); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO agent_work_mandate_remote_cleanup VALUES(?,?,?,?,?,?,?,?)`, cleanup, peer.ID, peer.generation, source.ID, request.OriginChat, task.ID, turn.ID, chat.ID); err != nil {
+				return err
+			}
+			bound := task
+			bound.TurnID = turn.ID
+			body, _ := json.Marshal(bound)
+			_, err := tx.ExecContext(ctx, `UPDATE federation_agent_tasks SET body=? WHERE id=? AND peer_id=? AND subject=? AND origin_chat=?`, string(body), task.ID, peer.ID, source.ID, request.OriginChat)
+			return err
 		}
 	}
 	err = authorizeStart(ctx, true, true)
@@ -1074,6 +1139,12 @@ func (a *App) remoteConversationAllowed(peer, subject, user, origin, chat string
 
 // 动态静止事实仅用于本次读取；终态及取消请求本身都不证明进程已退出。
 func (a *App) workExecutionQuiescent(task remoteAgentTask) bool {
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	return a.workExecutionQuiescentLocked(task)
+}
+
+func (a *App) workExecutionQuiescentLocked(task remoteAgentTask) bool {
 	if !delegationTaskTerminal(task.Status) || task.Status == "interrupted" {
 		return false
 	}
@@ -1081,8 +1152,6 @@ func (a *App) workExecutionQuiescent(task remoteAgentTask) bool {
 	if err := a.store.db.QueryRow(`SELECT project_id FROM sessions WHERE id=?`, task.Conversation).Scan(&project); err != nil {
 		return false
 	}
-	a.turnMu.Lock()
-	defer a.turnMu.Unlock()
 	controlledChats := map[string]bool{}
 	for chat := range a.activeTurns {
 		controlledChats[chat] = true
@@ -1127,7 +1196,13 @@ func (a *App) federationAgentTask(peer, subject, user string, request federation
 		return remoteAgentTask{}, errRemoteTaskAccess
 	}
 	// 所有成功返回（含已经持久化的终态）都重新核实实际退出，绝不复用旧正文中的运行时标志。
-	defer func() { task.ExecutionQuiescent = resultErr == nil && a.workExecutionQuiescent(task) }()
+	defer func() {
+		task.ExecutionQuiescent = resultErr == nil && a.workExecutionQuiescent(task)
+		a.setWorkMandateTaskStopCause(&task)
+	}()
+	if request.ExpectedTurnID != "" && task.TurnID != request.ExpectedTurnID {
+		return task, errDelegationExecutionChanged
+	}
 	if task.Status != "running" {
 		return task, nil
 	}
@@ -1145,7 +1220,29 @@ func (a *App) federationAgentTask(peer, subject, user string, request federation
 			if !a.store.CanControlChat(user, chat.ID) {
 				return errors.New("Remote task is read-only")
 			}
-			if control := a.activeTurns[chat.ID]; control != nil && control.id == task.TurnID {
+			// Re-read the durable target while holding the cancellation lock. An old
+			// receipt must not stop a replacement control even in the same chat.
+			var exact remoteAgentTask
+			var currentBody string
+			if err := a.store.db.QueryRow(`SELECT body FROM federation_agent_tasks WHERE id=? AND peer_id=? AND subject=? AND origin_chat=?`, request.TaskID, peer, subject, request.OriginChat).Scan(&currentBody); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(currentBody), &exact); err != nil {
+				return err
+			}
+			if exact.ID != task.ID || exact.TurnID != task.TurnID || request.ExpectedTurnID != "" && exact.TurnID != request.ExpectedTurnID {
+				return errDelegationExecutionChanged
+			}
+			if control := a.activeTurns[chat.ID]; control != nil {
+				if control.id != exact.TurnID {
+					if request.ExpectedTurnID == "" && request.WorkMandateSource == nil {
+						return nil // Legacy callers project this orphan as interrupted below.
+					}
+					return errDelegationExecutionChanged
+				}
+				if err := a.store.recordWorkMandateTurnCause(chat.ID, exact.TurnID, "agent_stop"); err != nil {
+					return err
+				}
 				control.cancel()
 			}
 			return nil
@@ -1321,6 +1418,17 @@ func (a *App) authorizeRemoteAgentSource(ctx context.Context, identity authIdent
 	if identity.User.SourceServerID != "" {
 		return errors.New("Transitive remote agent delegation is not permitted")
 	}
+	if source, ok := ctx.Value(workMandateSourceKey{}).(workMandateSource); ok {
+		if source.authority.UserID != identity.User.ID || source.authority.OriginChat != originChat {
+			return os.ErrPermission
+		}
+		tx, err := a.store.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		return a.checkWorkMandateSourceTx(ctx, tx, source.authority, source.turn, source.turn == "")
+	}
 	// Recheck the original source login rather than trusting a captured User.
 	current, err := a.store.authenticateHash(identity.TokenHash)
 	if err != nil || current.User.ID != identity.User.ID || current.User.SourceServerID != "" {
@@ -1333,6 +1441,9 @@ func (a *App) authorizeRemoteAgentSource(ctx context.Context, identity authIdent
 }
 
 func validateRemoteAgentWorkspace(operation remoteAgentOperation) error {
+	if operation.WorkMandateSource != nil || operation.ExpectedTurnID != "" {
+		return errFederationDenied
+	}
 	if operation.WorkShare != nil || operation.WorkRework != nil {
 		return errors.New("Shared work snapshots and rework are supplied by the host, not client arguments")
 	}
@@ -1358,7 +1469,7 @@ func validateRemoteAgentWorkspace(operation remoteAgentOperation) error {
 }
 
 func (a *App) probeRemoteWorkspaceSelection(ctx context.Context, identity authIdentity, peer FederationPeer, authorize func() error) error {
-	ticket, err := a.store.federationIssue(identity, peer.ID)
+	ticket, err := a.federationIssueForSource(ctx, identity, peer.ID)
 	if err != nil {
 		return err
 	}
@@ -1696,7 +1807,7 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 				}
 			}
 		}
-		ticket, err := a.store.federationIssue(identity, peer.ID)
+		ticket, err := a.federationIssueForSource(ctx, identity, peer.ID)
 		if err != nil {
 			return failed(err)
 		}
@@ -1813,6 +1924,11 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 				return failed(errors.New("Invalid remote task response"))
 			}
 			if delegating {
+				if source, ok := ctx.Value(workMandateSourceKey{}).(workMandateSource); ok {
+					if err := a.recordWorkMandateDelegationCleanup(context.WithoutCancel(ctx), source, peer, task); err != nil {
+						return nil, err
+					}
+				}
 				if err := a.recordRemoteAgentDelegation(identity, peer, request, task, reservation, operation.Title); err != nil {
 					return nil, err
 				}

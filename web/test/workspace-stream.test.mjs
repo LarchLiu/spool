@@ -241,11 +241,11 @@ test("session status events are delivered independently of push and reject malfo
   socket.opened();
   socket.emit("ready", true);
   const note = { chat: "chat-12345678", user: "user-12345678", kind: "completed" };
-  for (const kind of ["completed", "failed", "approval"]) socket.emit("session_notification", { ...note, kind });
+  for (const kind of ["completed", "failed", "approval", "work_recovery"]) socket.emit("session_notification", { ...note, kind });
   for (const value of [null, {}, { ...note, kind: "test" }, { ...note, chat: "../api/me" }, { ...note, user: "short" }, { ...note, sent_at: -1 }, { ...note, sent_at: "123" }])
     socket.emit("session_notification", value);
   assert.deepEqual(f.received.filter(([kind]) => kind === "sessionNotification"),
-    ["completed", "failed", "approval"].map((kind) => ["sessionNotification", { ...note, kind }]));
+    ["completed", "failed", "approval", "work_recovery"].map((kind) => ["sessionNotification", { ...note, kind }]));
   socket.emit("session_notification", { ...note, sent_at: 123456789 });
   assert.deepEqual(f.received.at(-1), ["sessionNotification", { ...note, sent_at: 123456789 }]);
 });

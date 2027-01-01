@@ -118,6 +118,9 @@ func (state remoteWorkDelegationState) check(ctx context.Context, a *App, tx *sq
 
 func (a *App) receiveRemoteWorkDelegationScope(ctx context.Context, peer FederationPeer, identity authIdentity, in federationAgentPayload, authorize func(context.Context, federationQuery) error) (any, error) {
 	expected := federationAgentPayload{Operation: federationWorkDelegationScope, Project: in.Project, Backend: in.Backend, Model: in.Model, Effort: in.Effort, ConfigOptions: in.ConfigOptions, WorkspaceID: in.WorkspaceID}
+	if in.WorkMandateSource != nil {
+		expected.OriginChat, expected.OriginTurn, expected.WorkMandateSource = in.OriginChat, in.OriginTurn, in.WorkMandateSource
+	}
 	if workTestDigest(in) != workTestDigest(expected) {
 		return nil, errAgentWorkAccess
 	}
@@ -151,7 +154,7 @@ func (a *App) readRemoteWorkDelegationScope(ctx context.Context, grant agentMCPG
 	if err != nil || !supported {
 		return state, err
 	}
-	ticket, err := a.store.federationIssue(grant.identity, peer.ID)
+	ticket, err := a.federationIssueForSource(workMandateContext(ctx, grant), grant.identity, peer.ID)
 	if err != nil {
 		return state, err
 	}

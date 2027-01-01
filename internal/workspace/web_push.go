@@ -38,6 +38,8 @@ type pushJob struct {
 	chatID, turnID, approvalID, kind      string
 	approvalActor, messageFrom, messageTo string
 	recipients                            []string
+	workMandateID, workMandateUser        string
+	workMandateVersion                    int
 	queuedAt                              time.Time
 }
 
@@ -331,6 +333,9 @@ func (a *App) closePush() {
 }
 
 func (a *App) pushJobCurrent(job pushJob) bool {
+	if job.kind == "work_recovery" {
+		return a.workMandateNotificationCurrent(job)
+	}
 	if job.kind != "approval" {
 		return true
 	}
@@ -396,6 +401,9 @@ func (a *App) deliverPushJob(ctx context.Context, job pushJob) {
 }
 
 func (a *App) canReceivePush(user string, job pushJob) bool {
+	if job.kind == "work_recovery" && (user != job.workMandateUser || !a.workMandateNotificationCurrent(job)) {
+		return false
+	}
 	if job.kind == "direct_message" {
 		return user == job.messageTo && user != job.messageFrom
 	}
@@ -428,7 +436,7 @@ func (a *App) pushNotificationText(language string, job pushJob) (string, string
 	var sessionTitle string
 	if job.chatID != "" {
 		switch job.kind {
-		case "completed", "failed", "approval":
+		case "completed", "failed", "approval", "work_recovery":
 			// 本地通知和 Web Push 继续刷新原生会话标题。
 			if chat, ok := a.store.Get(job.chatID); ok {
 				sessionTitle = chat.Title
@@ -459,6 +467,8 @@ func (a *App) pushNotificationTextWithTitle(language string, job pushJob, sessio
 		title, message = "Spool - Task failed", "A task has failed. Open Spool to view it."
 	case "approval":
 		title, message = "Spool - Approval required", "A task needs your approval. Open Spool to respond."
+	case "work_recovery":
+		title, message = "Spool - Work auto-recovery updated", "Work auto-recovery has new information. Open Spool to review the work and continue manually if needed."
 	case "test":
 		title, message = "Spool - Test notification", "Push notifications are working on this device."
 	case "direct_message":
@@ -490,6 +500,8 @@ func (a *App) pushNotificationTextWithTitle(language string, job pushJob, sessio
 			title = "Spool - Task failed: {name}"
 		case "approval":
 			title = "Spool - Approval required: {name}"
+		case "work_recovery":
+			title = "Spool - Work auto-recovery updated: {name}"
 		}
 	}
 	return i18n.Translate(language, title, "name", titleName), i18n.Translate(language, message, "name", bodyName)

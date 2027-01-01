@@ -825,7 +825,7 @@ export function subscribeDesktopUpdates(
 
 export type DesktopNotificationTarget = { url: string; user: string };
 
-export type SessionNotificationKind = "completed" | "failed" | "approval";
+export type SessionNotificationKind = "completed" | "failed" | "approval" | "work_recovery";
 export type SessionNotification = {
   id?: string;
   sent_at?: number;
@@ -857,7 +857,8 @@ export function isSessionNotification(
     "kind" in value &&
     (value.kind === "completed" ||
       value.kind === "failed" ||
-      value.kind === "approval")
+      value.kind === "approval" ||
+      value.kind === "work_recovery")
   );
 }
 

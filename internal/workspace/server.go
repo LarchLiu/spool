@@ -31,30 +31,32 @@ import (
 )
 
 type App struct {
-	relayWebPrefix    string
-	relayWebOrigin    string
-	store             *Store
-	runner            agent.AgentRunner
-	settings          Settings
-	configMu          sync.RWMutex
-	webProxyMu        sync.Mutex
-	webProxyProbe     *webProxyProbe
-	streamHeartbeat   time.Duration
-	realtimePing      time.Duration
-	realtimeTimeout   time.Duration
-	turnMu            sync.Mutex
-	metadataMu        sync.Mutex
-	queueMu           sync.Mutex
-	queues            map[string][]*queuedMessage
-	drainingQueues    map[string]int                        // 由 queueMu 保护，直到排队输入的准入完成
-	commandResults    map[string][]chatmodel.CommandResult  // guarded by queueMu
-	commandOperations map[string]chatmodel.CommandOperation // guarded by queueMu
-	closing           bool
-	updating          bool
-	runningTurns      int
-	turns             sync.WaitGroup
-	streams           sync.WaitGroup
-	activeTurns       map[string]*turnControl
+	relayWebPrefix          string
+	relayWebOrigin          string
+	store                   *Store
+	runner                  agent.AgentRunner
+	settings                Settings
+	configMu                sync.RWMutex
+	webProxyMu              sync.Mutex
+	webProxyProbe           *webProxyProbe
+	streamHeartbeat         time.Duration
+	realtimePing            time.Duration
+	realtimeTimeout         time.Duration
+	turnMu                  sync.Mutex
+	metadataMu              sync.Mutex
+	queueMu                 sync.Mutex
+	queues                  map[string][]*queuedMessage
+	drainingQueues          map[string]int                        // guarded by queueMu until queued admission settles
+	commandResults          map[string][]chatmodel.CommandResult  // guarded by queueMu
+	commandOperations       map[string]chatmodel.CommandOperation // guarded by queueMu
+	closing                 bool
+	updating                bool
+	runningTurns            int
+	turns                   sync.WaitGroup
+	streams                 sync.WaitGroup
+	activeTurns             map[string]*turnControl
+	workMandates            *workMandateRuntime
+	workMandatePreparations map[*workMandatePreparation]struct{}
 	// 普通 stop 后可开始后续回合，但被替代的控制须保留到真实退出。
 	retiringTurns    map[string]map[*turnControl]struct{}
 	directMessages   directMessageHub
@@ -233,6 +235,7 @@ func NewApp(store *Store, runner agent.AgentRunner, _, _ string) *App {
 	}
 	app.federationDial = app.dialFederation
 	app.trustDial = app.dialFederationPath
+	app.initWorkMandateRuntime()
 	return app
 }
 
@@ -1482,6 +1485,13 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 			input.voice.persisted = false
 		}
 	}
+	if takeover, err := a.takeOverWorkMandateInput(r.Context(), source.ID, input); err != nil {
+		apiError(w, http.StatusConflict, err.Error())
+		return
+	} else if takeover && input.Delivery == "" {
+		// Human input starts a separate ordinary turn after exact owned cleanup.
+		input.Delivery = "queue"
+	}
 	// A busy chat keeps the message for later or passes it to the running
 	// turn. Switching agents and automation follow-ups still need an idle chat.
 	if input.Delivery != "" && chat.Backend == source.Backend && !chat.AutomationChat {
@@ -1687,6 +1697,12 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	if a.updating {
 		return ErrUpdateInProgress
 	}
+	if input.workMandate != nil {
+		p, _ := parent.Value(workMandatePreparationKey{}).(*workMandatePreparation)
+		if p == nil || p.app != a || p.authority != *input.workMandate || p.released || p.transferred || p.ctx.Err() != nil {
+			return os.ErrPermission
+		}
+	}
 	if input.freshNativeSession {
 		if err := a.prepareWorkRecoveryNativeTurn(parent, chat); err != nil {
 			return err
@@ -1727,20 +1743,46 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 		chat.NativeSessionID, chat.NativeSessionPath = "", ""
 		chat.Transcript, chat.Turns, chat.History, chat.NativeHistory = chatmodel.Transcript{}, nil, nil, nil
 		// HTTP 请求结束不取消已准入的新用户回合，与普通 composer 生命周期一致。
-		parent = context.WithValue(context.WithoutCancel(parent), workRecoveryUserTurnKey{}, true)
+		if input.workMandate == nil {
+			parent = context.WithValue(context.WithoutCancel(parent), workRecoveryUserTurnKey{}, true)
+		}
 	}
 	turn = a.seedLiveTurn(chat, turn)
 	if input.agentStarted != nil {
 		input.agentStarted(turn.ID)
 	}
+	if input.workMandate != nil {
+		if execution, ok := parent.Value(workMandateExecutionContextKey{}).(context.Context); ok {
+			preparation := parent.Value(workMandatePreparationKey{})
+			dshSource := parent.Value(workRecoveryDSHSourceKey{})
+			parent = context.WithValue(execution, workMandatePreparationKey{}, preparation)
+			if dshSource != nil {
+				parent = context.WithValue(parent, workRecoveryDSHSourceKey{}, dshSource)
+			}
+		}
+		parent = context.WithValue(parent, workMandateSourceKey{}, workMandateSource{*input.workMandate, turn.ID})
+	}
 	ctx, control := a.registerTurn(parent, chat.ID, turn.ID)
+	if input.workMandate != nil {
+		control.mandate = input.workMandate
+		preparation := parent.Value(workMandatePreparationKey{}).(*workMandatePreparation)
+		preparation.transferred = true
+		delete(a.workMandatePreparations, preparation)
+		if a.workMandates != nil {
+			delete(a.workMandates.preparing, preparation.authority.AttemptID)
+		}
+		// Preparation already owns this execution's running/WaitGroup slot.
+		a.runningTurns--
+	}
 	if input.agentIdentity != nil {
 		ctx = context.WithValue(ctx, agentIdentityKey{}, *input.agentIdentity)
 	}
 	if input.agentTaskMessages != nil {
 		ctx = context.WithValue(ctx, agentTaskMessagesKey{}, *input.agentTaskMessages)
 	}
-	a.turns.Add(1)
+	if input.workMandate == nil {
+		a.turns.Add(1)
+	}
 	go func() {
 		defer a.turns.Done()
 		defer releaseSource()
@@ -1749,14 +1791,25 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 			input.agentFinished(result, err)
 		}
 		releaseSource()
+		if input.workMandate != nil {
+			if settleErr := a.settleWorkMandateAttempt(context.Background(), *input.workMandate, turn.ID); settleErr != nil {
+				log.Printf("event=work_mandate_settlement_failed turn=%s error=%q", turn.ID, settleErr)
+			}
+		}
+		if exitErr := a.recordWorkMandateParentExit(context.Background(), chat.ID, turn.ID); exitErr != nil {
+			log.Printf("event=work_mandate_parent_exit_failed turn=%s error=%q", turn.ID, exitErr)
+		}
 		a.releaseTurn(chat.ID, control)
 		if finished != nil {
 			finished(err)
 		}
 		if err != nil {
 			log.Printf("chat %s: %v", chat.ID, err)
-			// A stopped or failed turn leaves its queue for the user to decide.
-			return
+			// An ordinary stop/failure still leaves its queue for the user. An
+			// explicit human takeover runs its separate message only after cleanup.
+			if input.workMandate == nil || !a.workMandateHumanTakeover(*input.workMandate, turn.ID) {
+				return
+			}
 		}
 		if err := a.startQueued(chat.ID); err != nil {
 			log.Printf("chat %s: queued message: %v", chat.ID, err)
@@ -1906,6 +1959,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				runErr = errors.New("Meeting notes generation failed. Check the configured Agent.")
 			}
 		}
+		runErr = errors.Join(runErr, a.workMandateExecutionStop(ctx, id, turn.ID))
 		settledQueue := false
 		a.liveMu.Lock()
 		if chat.Backend == chatmodel.BackendDSH {
@@ -2074,7 +2128,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		if requeued {
 			a.queueChanged(id)
 		}
-		if !errors.Is(err, errTurnChanged) && (pushStatus == chatmodel.StatusCompleted || pushStatus == chatmodel.StatusFailed) {
+		if !isWorkMandateRootTurn(ctx, id, turn.ID) && !errors.Is(err, errTurnChanged) && (pushStatus == chatmodel.StatusCompleted || pushStatus == chatmodel.StatusFailed) {
 			kind := "completed"
 			if pushStatus == chatmodel.StatusFailed {
 				kind = "failed"
@@ -2103,6 +2157,17 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 	}
 	request := agent.AgentRequest{ChatID: id, TurnID: turn.ID, Backend: chat.Backend, Binary: binary, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort}
 	request.FreshSession, _ = ctx.Value(workRecoveryUserTurnKey{}).(bool)
+	if source, ok := ctx.Value(workMandateSourceKey{}).(workMandateSource); ok {
+		request.FreshSession, request.ReapAfterTurn = true, true
+		request.BeforeTranscript = func(ctx context.Context) error {
+			tx, err := a.store.db.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			return a.checkWorkMandateSourceTx(ctx, tx, source.authority, turn.ID, false)
+		}
+	}
 	if guard, ok := ctx.Value(federationDelegationGuardKey{}).(federationDelegationGuard); ok {
 		// Code Mode delegates ordinary prompts. Direct remote chats can also use
 		// native commands and keep the provider process as in a normal chat.
@@ -2259,6 +2324,18 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		releaseMCP = release
 		defer releaseMCP()
 		request.MCP = mcp
+	} else if source, ok := ctx.Value(workMandateSourceKey{}).(workMandateSource); ok && a.allowsAgentCodeMode(chat) {
+		identity := authIdentity{User: User{ID: source.authority.UserID}}
+		mcp, release, err := a.agentMCPGrant(ctx, identity, id, turn.ID)
+		if err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+		releaseMCP, request.MCP = release, mcp
+		defer releaseMCP()
+		if mcp != nil {
+			request.RestrictHostWrites = func() { a.restrictAgentMCPWrites(mcp, turn.ID) }
+			request.SetHostPlanning = a.agentMCPPlanningCallback(mcp, turn.ID)
+		}
 	} else if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); ok && a.allowsAgentCodeMode(chat) {
 		mcp, release, err := a.agentMCPGrant(ctx, identity, id, turn.ID)
 		if err != nil {
@@ -2490,15 +2567,25 @@ func (a *App) Close() error {
 	}
 	a.turnMu.Lock()
 	a.closing = true
-	for _, control := range a.activeTurns {
+	for preparation := range a.workMandatePreparations {
+		preparation.cancel()
+	}
+	for chat, control := range a.activeTurns {
+		if err := a.store.recordWorkMandateTurnCause(chat, control.id, "host_shutdown"); err != nil {
+			log.Printf("event=work_mandate_cause_failed turn=%s error=%q", control.id, err)
+		}
 		control.cancel()
 	}
-	for _, retiring := range a.retiringTurns {
+	for chat, retiring := range a.retiringTurns {
 		for control := range retiring {
+			if err := a.store.recordWorkMandateTurnCause(chat, control.id, "host_shutdown"); err != nil {
+				log.Printf("event=work_mandate_cause_failed turn=%s error=%q", control.id, err)
+			}
 			control.cancel()
 		}
 	}
 	a.turnMu.Unlock()
+	a.closeWorkMandateRuntime()
 	a.disconnectRemoteDesktopUser("")
 	var err error
 	if closer, ok := a.runner.(interface{ Close() error }); ok {

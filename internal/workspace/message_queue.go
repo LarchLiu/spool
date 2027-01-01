@@ -487,6 +487,11 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 		a.turnMu.Unlock()
 		defer a.turns.Done()
 	}
+	if takeover, err := a.takeOverWorkMandateInput(ctx, chat.ID, entry.input); err != nil {
+		return err
+	} else if takeover {
+		return agent.ErrNoActiveTurn
+	}
 	steerer, ok := a.runner.(interface {
 		Steer(context.Context, agent.SteerRequest) error
 	})
@@ -952,11 +957,15 @@ func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, i
 	if err := a.validateAgentInput(chat, input, options, ctx); err != nil {
 		return true, err
 	}
+	takeover, err := a.takeOverWorkMandateInput(ctx, chat.ID, input)
+	if err != nil {
+		return true, err
+	}
 	command := runningMessageIsCommand(input.Message)
 	// 原生命令不能在运行中转向；与提供方当前无法接收转向的普通消息一样，
 	// 安全回退到队列首部，等待下一回合。
 	front := command && input.Delivery == "steer"
-	if !command && input.Delivery == "steer" && a.turnRunning(chat.ID) {
+	if !takeover && !command && input.Delivery == "steer" && a.turnRunning(chat.ID) {
 		err := a.steerTurn(ctx, chat, &queuedMessage{id: chatmodel.NewID(), input: inheritQueuedPermission(chat, input), options: options, createdAt: time.Now().UnixMilli()}, input.agentIdentity)
 		if err == nil {
 			return true, nil

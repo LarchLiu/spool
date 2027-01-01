@@ -20,11 +20,16 @@ final class NativeTurnPresentation {
     final long inputTimestamp;
     final JSONArray attachments, actions;
     final JSONObject approval;
-    final boolean running, answered, hasFinalAnswer, allModelAnswer;
+    final boolean running, answered, hasFinalAnswer, allModelAnswer, workRecovery;
+
+    static String recoverySource(NativeUi ui, JSONObject turn) {
+        return turn.optString("actor_kind").equals("work_recovery") ? ui.t("work.autoRecovery.actor") : "";
+    }
     final List<JSONObject> process, tasks, answerParts;
 
     private NativeTurnPresentation(JSONArray parts, int inputEnd, JSONObject turn) {
         this.turn = turn; this.parts = parts; this.inputEnd = inputEnd;
+        workRecovery = turn.optString("actor_kind").equals("work_recovery");
         input = NativeUserRow.text(parts, 0, inputEnd);
         inputTimestamp = NativeUserRow.timestamp(parts, 0, inputEnd, turn.optLong("started_at"));
         attachments = array(turn, "attachments"); actions = array(turn, "actions");

@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX, ShieldQuestion } from "lucide-react";
+import { CircleCheck, CircleX, Info, ShieldQuestion } from "lucide-react";
 import type { Translator } from "./i18n";
 import type { SessionNotificationKind } from "./runtime";
 
@@ -14,6 +14,7 @@ export function SessionNotificationIcon({
     completed: CircleCheck,
     failed: CircleX,
     approval: ShieldQuestion,
+    work_recovery: Info,
   }[kind];
   const label = t(
     (
@@ -21,6 +22,7 @@ export function SessionNotificationIcon({
         completed: "Completed",
         failed: "Failed",
         approval: "Approval required",
+        work_recovery: "Work auto-recovery",
       } as const
     )[kind],
   );
@@ -28,6 +30,7 @@ export function SessionNotificationIcon({
     <span
       className="session-notification-icon"
       data-status={kind}
+      style={kind === "work_recovery" ? { color: "var(--muted)" } : undefined}
       role="img"
       aria-label={label}
       title={label}

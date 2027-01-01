@@ -144,16 +144,17 @@ public class NativeSessionNotificationsTest {
                 NativeProjectRow row = sidebar.projectRows.get(0);
                 assertNotNull("Loading includes conversations beyond the first five", row.status.findViewWithTag("project-status:running"));
                 for (int i = 7; i < 12; i++) {
-                    states.receive(event("chat-" + (100 + i), i < 9 ? "completed" : i == 9 ? "failed" : "approval"), "alice", "");
+                    states.receive(event("chat-" + (100 + i), i < 9 ? "completed" : i == 9 ? "failed" : i == 10 ? "approval" : "work_recovery"), "alice", "");
                     sidebar.notifications(states);
                     assertSame("Unread updates keep project controls and their focus anchors", row, sidebar.projectRows.get(0));
                 }
-                assertEquals(4, row.status.getChildCount());
+                assertEquals(5, row.status.getChildCount());
                 assertEquals("project-status:running", row.status.getChildAt(0).getTag());
                 assertEquals("session-notification:approval", row.status.getChildAt(1).getTag());
                 assertEquals("session-notification:failed", row.status.getChildAt(2).getTag());
-                assertEquals("session-notification:completed", row.status.getChildAt(3).getTag());
-                for (String label : new String[] {"Working", "Approval required", "Failed", "Completed"})
+                assertEquals("session-notification:work_recovery", row.status.getChildAt(3).getTag());
+                assertEquals("session-notification:completed", row.status.getChildAt(4).getTag());
+                for (String label : new String[] {"Working", "Approval required", "Failed", "Work auto-recovery", "Completed"})
                     assertTrue(row.toggle.getContentDescription().toString().contains(ui.t(label)));
                 assertEquals("A quiet project excludes other projects' running and unread chats", View.GONE, sidebar.projectRows.get(1).status.getVisibility());
                 View spinner = row.status.getChildAt(0); sidebar.notifications(states);
@@ -196,7 +197,7 @@ public class NativeSessionNotificationsTest {
                 sidebar.findViewWithTag("more:project-one").performClick();
                 assertTrue(sidebar.chatRows.stream().anyMatch(link -> link.chatID.equals("chat-110") && link.notification != null));
                 sidebar.projectRows.get(0).toggle.performClick();
-                assertEquals(4, sidebar.projectRows.get(0).status.getChildCount());
+                assertEquals(5, sidebar.projectRows.get(0).status.getChildCount());
                 sidebar.deactivate();
             }
         }
@@ -236,6 +237,33 @@ public class NativeSessionNotificationsTest {
         }
     }
 
+    @Test public void workRecoveryIsInformationalInChatAndProjectBadgesInAllLanguages() throws Exception {
+        String[] languages = {"en", "zh-CN", "ja"}, labels = {"Work auto-recovery", "工作自动恢复", "作業の自動復旧"};
+        for (int i = 0; i < languages.length; i++) try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), i == 1, languages[i]);
+            NativeSessionNotifications states = new NativeSessionNotifications();
+            JSONObject update = event("chat-one", "work_recovery").put("id", "event-work-recovery").put("sent_at", 2000);
+            assertTrue(states.receive(update, "alice", ""));
+            assertFalse(states.receive(event("chat-one", "completed").put("sent_at", 1000), "alice", ""));
+            assertFalse(states.receive(event("chat-one", "approval").put("user", "bob"), "alice", ""));
+            assertEquals("work_recovery", states.kind("chat-one"));
+            JSONObject chat = chat("chat-one", "project-one", "idle");
+            NativeChatLink link = new NativeChatLink(ui, chat, false, false, "", id -> new JSONObject(), () -> {});
+            link.notification(states.kind("chat-one"));
+            assertEquals(labels[i], link.notification.getContentDescription());
+            assertTrue(link.open.getContentDescription().toString().contains(labels[i]));
+            NativeProjectRow project = new NativeProjectRow(ui, () -> {}, () -> {});
+            project.bind(new JSONObject().put("id", "project-one").put("name", "Project"), false, false);
+            project.status(new JSONArray().put(chat), states);
+            assertEquals(1, project.status.getChildCount());
+            assertEquals(labels[i], project.status.getChildAt(0).getContentDescription());
+            assertTrue(project.toggle.getContentDescription().toString().contains(labels[i]));
+            assertTrue(states.receive(update, "alice", "chat-one"));
+            project.status(new JSONArray().put(chat), states);
+            assertEquals(View.GONE, project.status.getVisibility());
+        }
+    }
+
     @Test public void latestEventsAreUnreadPerChatAndRejectAnotherAccountOrMalformedData() throws Exception {
         NativeSessionNotifications state = new NativeSessionNotifications();
         assertTrue(state.receive(event("chat-one", "completed"), "alice", ""));
@@ -268,7 +296,7 @@ public class NativeSessionNotificationsTest {
                         .put("title", "A long conversation title that leaves room for its status — " + id).put("backend", "codex").put("status", "idle"));
                 sidebar.bind(new JSONObject().put("id", "alice"), projects, chats, "project-one", "chat-two", "codex", false);
                 NativeChatLink original = sidebar.chatRows.get(0);
-                for (String kind : new String[] {"completed", "failed", "approval"}) {
+                for (String kind : new String[] {"completed", "failed", "approval", "work_recovery"}) {
                     states.receive(event("chat-one", kind), "alice", ""); sidebar.notifications(states);
                     assertSame("Status updates retain the existing long-press anchor", original, sidebar.chatRows.get(0));
                     sidebar.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
@@ -278,7 +306,7 @@ public class NativeSessionNotificationsTest {
                         copies++; assertNotNull(row.notification); assertEquals("session-notification:" + kind, row.notification.getTag());
                         assertSame(row.notification, row.open.getChildAt(row.open.getChildCount() - 1));
                         assertTrue(row.title.getRight() <= row.notification.getLeft()); assertTrue(row.notification.getRight() <= row.open.getWidth());
-                        assertTrue(row.notification.getWidth() > 0); assertTrue(row.open.getContentDescription().toString().contains(ui.t(kind.equals("completed") ? "Completed" : kind.equals("failed") ? "Failed" : "Approval required")));
+                        assertTrue(row.notification.getWidth() > 0); assertTrue(row.open.getContentDescription().toString().contains(ui.t(kind.equals("work_recovery") ? "Work auto-recovery" : kind.equals("completed") ? "Completed" : kind.equals("failed") ? "Failed" : "Approval required")));
                     }
                     assertEquals("Pinned, project and recent rows share one event state", 3, copies);
                 }

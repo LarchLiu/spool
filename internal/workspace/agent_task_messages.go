@@ -33,10 +33,12 @@ type agentTaskMessageScope struct {
 	task, peer, subject, parent, user string
 	collaborationTurn                 string // a host-authorized parent turn, or empty for parent-only messaging
 	structuredWork                    bool
-	attentionBridge                   bool   // 仅由专用协议探测后的宿主准入设置。
-	attentionTurn                     string // Attention 原父回合，独立于 sibling collaboration。
-	sourceTokenHash                   string // local delegation's original login
-	sourceRef, peerGeneration         string // remote delegation's redeemed login and trust configuration
+	attentionBridge                   bool               // 仅由专用协议探测后的宿主准入设置。
+	attentionTurn                     string             // Attention 原父回合，独立于 sibling collaboration。
+	sourceTokenHash                   string             // local delegation's original login
+	mandate                           *workMandateSource // private local parent authority, never a child credential
+	remoteMandate                     *workMandateSource // negotiated source identity, not a destination user login
+	sourceRef, peerGeneration         string             // remote delegation's redeemed login and trust configuration
 	sourceCheckedAt, sourceExpiresAt  int64
 }
 
@@ -133,6 +135,12 @@ func (s *Store) checkAgentTaskMessageTarget(ctx context.Context, tx *sql.Tx, sco
 func (s *Store) checkAgentTaskMessageChildSource(ctx context.Context, tx *sql.Tx, scope agentTaskMessageScope) error {
 	var active bool
 	if scope.peer == localAgentServer {
+		if scope.mandate != nil {
+			if scope.parent != scope.mandate.authority.OriginChat || scope.user != scope.mandate.authority.UserID {
+				return errAgentTaskMessageAccess
+			}
+			return s.checkWorkMandateSourceTx(ctx, tx, scope.mandate.authority, scope.mandate.turn, false)
+		}
 		var backend chatmodel.Backend
 		var nativeID string
 		err := tx.QueryRowContext(ctx, `SELECT s.backend,s.native_session_id

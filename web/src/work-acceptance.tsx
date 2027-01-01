@@ -61,10 +61,34 @@ type Page<T> = { items: T[]; next?: number };
 type WorkAction = { kind: string; owner?: string; item_id?: string; submission_id?: string; server?: string; task_id?: string; turn_id?: string; attention_id?: string };
 type WorkLifecycle = { state: string; version: number; turn_id?: string };
 type WorkQuestion = { attention_id: string; item_id: string; item_revision: number; server?: string; task_id?: string; turn_id?: string; question: string; options?: string[]; state: string; saved_answer?: { revision: number; text: string; option?: number } };
+type WorkMandate = { mandate_id: string; version: number; state: string; expires_at: number; max_attempts: number; attempts_used: number; max_active_seconds: number; spent_active_seconds: number; reason?: string; turn_id?: string };
+type AutoRecoveryLimits = { min_attempts: number; max_attempts: number; min_active_seconds: number; max_active_seconds: number; min_expires_seconds: number; max_expires_seconds: number };
+type AutoRecovery = { mandate?: WorkMandate; can_authorize: boolean; can_revoke: boolean; read_only_reason?: string; limits: AutoRecoveryLimits; attempts: { attempt_id: string; source_turn: string; state: string; turn_id?: string; reason?: string }[]; complete: boolean };
+type AutoRecoveryOperation = "authorize_auto_recovery" | "revoke_auto_recovery";
+type AutoRecoveryMutation = { state: string; mandate: WorkMandate; details?: WorkDetails };
+type AutoRecoveryBudget = { max_attempts: string; max_active_seconds: string; expires_in_seconds: string };
+const defaultAutoRecoveryBudget: AutoRecoveryBudget = { max_attempts: "1", max_active_seconds: "1800", expires_in_seconds: "86400" };
+function validAutoRecoveryBudget(budget: AutoRecoveryBudget, limits: AutoRecoveryLimits | undefined) {
+  if (!limits) return false;
+  return ([ [budget.max_attempts, limits.min_attempts, limits.max_attempts], [budget.max_active_seconds, limits.min_active_seconds, limits.max_active_seconds], [budget.expires_in_seconds, limits.min_expires_seconds, limits.max_expires_seconds] ] as const)
+    .every(([value, min, max]) => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number.isSafeInteger(min) && Number.isSafeInteger(max) && min > 0 && max >= min && Number(value) >= min && Number(value) <= max);
+}
+function canAuthorizeAutoRecovery(details: WorkDetails, readOnly: boolean) {
+  return !readOnly && details.complete === true && validLifecycle(details.lifecycle) && details.lifecycle.state === "active" && !!details.recovery_version && details.auto_recovery?.can_authorize === true;
+}
+function canRevokeAutoRecovery(auto: AutoRecovery | undefined) {
+  return auto?.can_revoke === true && !!auto.mandate?.mandate_id && Number.isSafeInteger(auto.mandate.version) && auto.mandate.version >= 0;
+}
+function autoRecoveryState(state: string, t: Translator) {
+  return ["authorized", "active", "revoked", "expired", "exhausted", "needs_attention"].includes(state) ? t(`work.autoRecovery.state.${state}` as MessageKey) : `${t("work.stage.unknown")} · ${state}`;
+}
+function AutoRecoveryReceipt({ result, t }: { result: AutoRecoveryMutation; t: Translator }) {
+  return <><p role="status">{t("work.autoRecovery.receipt")}: {autoRecoveryState(result.state, t)}</p><p>{t("work.autoRecovery.mandate")}: {result.mandate.mandate_id} · {result.mandate.version}{result.mandate.turn_id && ` · ${result.mandate.turn_id}`}</p></>;
+}
 type WorkDetails = {
   overview: WorkOverview; spec: { goal: string; scope: string; acceptance: string; constraints?: string; required_checks?: Check[] };
   lifecycle: WorkLifecycle; recovery_version: string; complete: boolean; can_continue: boolean; can_pause: boolean; can_end: boolean;
-  can_save_answer: boolean; can_check: boolean; read_only_reason?: string;
+  can_save_answer: boolean; can_check: boolean; read_only_reason?: string; auto_recovery?: AutoRecovery;
   remaining: { item_id: string; item_revision: number; deliverable: string; server: string; project_id: string; agent: string; workspace_id?: string }[];
   retained: { item_id: string; submission_id: string; candidate_id: string; state: string; verification: string }[];
   blockers: WorkAction[]; questions: WorkQuestion[];
@@ -182,14 +206,43 @@ function recoveryReason(reason: string | undefined, t: Translator) {
   return reason && ["permission_denied", "read_only", "work_ended", "facts_incomplete", "execution_unverified", "admission_pending", "nothing_remaining"].includes(reason)
     ? t(`work.reason.${reason}` as MessageKey) : t("work.notEligible") + (reason ? ` · ${reason}` : "");
 }
-function WorkDetailsView({ details, busy, readOnly, t, reason, setReason, answers, setAnswers, confirmation, setConfirmation, result, back, refresh, recover, review, openCall }: {
-  details: WorkDetails; busy: boolean; readOnly: boolean; t: Translator; reason: string; setReason(value: string): void;
+function WorkAutoRecoveryView({ details, busy, readOnly, t, result, mutate }: { details: WorkDetails; busy: boolean; readOnly: boolean; t: Translator; result?: AutoRecoveryMutation; mutate(operation: AutoRecoveryOperation, fields: Record<string, unknown>): void }) {
+  const [confirmation, setConfirmation] = useState<"authorize" | "revoke">();
+  const [budget, setBudget] = useState<AutoRecoveryBudget>(defaultAutoRecoveryBudget);
+  const auto = details.auto_recovery, mandate = auto?.mandate;
+  const authorize = canAuthorizeAutoRecovery(details, readOnly), revoke = canRevokeAutoRecovery(auto);
+  const validBudget = validAutoRecoveryBudget(budget, auto?.limits);
+  const controls = [ ["max_attempts", "work.autoRecovery.maxAttempts", auto?.limits?.min_attempts, auto?.limits?.max_attempts], ["max_active_seconds", "work.autoRecovery.maxActiveSeconds", auto?.limits?.min_active_seconds, auto?.limits?.max_active_seconds], ["expires_in_seconds", "work.autoRecovery.expiresSeconds", auto?.limits?.min_expires_seconds, auto?.limits?.max_expires_seconds] ] as const;
+  return <section aria-label={t("work.autoRecovery")}>
+    <h4>{t("work.autoRecovery")}</h4>
+    <p>{t("work.autoRecovery.warning")}</p><p>{t("work.autoRecovery.budgetHint")}</p><p>{t("work.autoRecovery.approvalHint")}</p><p role="note">{t("work.autoRecovery.stopHint")}</p>
+    {result && <AutoRecoveryReceipt result={result} t={t} />}
+    {mandate ? <>
+      <p>{t("work.autoRecovery.mandate")}: {mandate.mandate_id} · {mandate.version}{mandate.turn_id && ` · ${mandate.turn_id}`}</p>
+      <p role="status">{autoRecoveryState(mandate.state, t)}</p>
+      <p>{t("work.autoRecovery.attemptsUsed")}: {mandate.attempts_used} / {mandate.max_attempts}</p><p>{t("work.autoRecovery.spentSeconds")}: {mandate.spent_active_seconds} / {mandate.max_active_seconds}</p>
+      <p>{t("work.autoRecovery.expiresAt")}: {mandate.expires_at}</p>{mandate.reason && <p>{mandate.reason}</p>}
+    </> : <p>{t("work.autoRecovery.notAuthorized")}</p>}
+    {auto?.complete !== true && <p role="note">{t("work.autoRecovery.incomplete")}</p>}
+    {(!authorize || auto?.read_only_reason) && <p role="note">{recoveryReason(auto?.read_only_reason, t)}</p>}
+    <h5>{t("work.autoRecovery.attempts")}</h5><ul>{auto?.attempts?.map(attempt => <li key={attempt.attempt_id}><p>{attempt.state}{attempt.reason && ` · ${attempt.reason}`}</p><p>{t("work.reference")}: attempt_id={attempt.attempt_id} · source_turn={attempt.source_turn}{attempt.turn_id && ` · turn_id=${attempt.turn_id}`}</p></li>)}</ul>
+    <div className="remote-agent-actions"><button type="button" disabled={busy || !authorize} onClick={() => setConfirmation("authorize")}>{t("work.autoRecovery.authorize")}</button><button type="button" disabled={busy || !revoke} onClick={() => setConfirmation("revoke")}>{t("work.autoRecovery.revoke")}</button></div>
+    {confirmation && <fieldset disabled={busy}><legend>{t(confirmation === "authorize" ? "work.autoRecovery.authorize" : "work.autoRecovery.revoke")}</legend>
+      <p>{t(confirmation === "authorize" ? "work.autoRecovery.warning" : "work.autoRecovery.stopHint")}</p>
+      {confirmation === "authorize" ? <>{controls.map(([key, label, min, max]) => <p key={key}><label>{t(label)}<br /><input type="number" aria-label={t(label)} min={min} max={max} step={1} value={budget[key]} aria-invalid={!validBudget || undefined} onChange={event => setBudget(old => ({ ...old, [key]: event.target.value }))} /> <small>{min}–{max}</small></label></p>)}<p>{t("work.autoRecovery.budgetHint")}</p><p>{t("work.autoRecovery.approvalHint")}</p></> : mandate && <p>{t("work.autoRecovery.mandate")}: {mandate.mandate_id} · {mandate.version}</p>}
+      <button type="button" disabled={busy || (confirmation === "authorize" ? !authorize || !validBudget : !revoke)} onClick={() => mutate(confirmation === "authorize" ? "authorize_auto_recovery" : "revoke_auto_recovery", confirmation === "authorize" ? { max_attempts: Number(budget.max_attempts), max_active_seconds: Number(budget.max_active_seconds), expires_in_seconds: Number(budget.expires_in_seconds) } : { mandate_id: mandate!.mandate_id, mandate_version: mandate!.version })}>{t("Confirm")}</button>
+      <button type="button" disabled={busy} onClick={() => setConfirmation(undefined)}>{t("Cancel")}</button>
+    </fieldset>}
+  </section>;
+}
+function WorkDetailsView({ details, busy, readOnly, manualSupported, autoSupported, autoResult, autoRecover, t, reason, setReason, answers, setAnswers, confirmation, setConfirmation, result, back, refresh, recover, review, openCall }: {
+  details: WorkDetails; busy: boolean; readOnly: boolean; manualSupported: boolean; autoSupported: boolean; autoResult?: AutoRecoveryMutation; autoRecover(operation: AutoRecoveryOperation, fields: Record<string, unknown>): void; t: Translator; reason: string; setReason(value: string): void;
   answers: Record<string, { text: string; option: string }>; setAnswers(value: Record<string, { text: string; option: string }>): void;
   confirmation?: RecoveryOperation; setConfirmation(value: RecoveryOperation | undefined): void; result?: WorkMutation;
   back(): void; refresh(): void; recover(operation: RecoveryOperation | "check" | "save_answer", fields?: Record<string, unknown>): void;
   review(id: string): void; openCall(action: WorkAction): (() => void) | undefined;
 }) {
-  const eligible = !readOnly && details.complete === true && validLifecycle(details.lifecycle) && !!details.recovery_version;
+  const eligible = manualSupported && !readOnly && details.complete === true && validLifecycle(details.lifecycle) && !!details.recovery_version;
   const disabledReason = readOnly ? t("work.reason.read_only") : details.complete !== true ? t("work.reason.facts_incomplete") : !validLifecycle(details.lifecycle) ? t("work.reason.execution_unverified") : recoveryReason(details.read_only_reason, t);
   const allowed = (operation: RecoveryOperation | "check") => eligible && details[`can_${operation}`] === true;
   const validReason = !!reason.trim() && byteLength(reason) <= 512;
@@ -201,7 +254,8 @@ function WorkDetailsView({ details, busy, readOnly, t, reason, setReason, answer
     <p>{t("work.recoveryVersion")}: {details.recovery_version}</p>
     <p>{t("work.lifecycleHint")}</p>
     {(!eligible || details.read_only_reason || !allowed("continue") || !allowed("pause") || !allowed("end") || !allowed("check") || details.can_save_answer !== true) && <p role="note">{disabledReason}</p>}
-    {result && <p role="status">{t("work.response")}: {["active", "saved", "checked", "admitted", "running", "interrupted", "paused", "ended"].includes(result.state) ? t(`work.response.${result.state}` as MessageKey) : `${t("work.stage.unknown")} · ${result.state}`}{result.recovery_id && ` · ${result.recovery_id}`}{result.turn_id && ` · ${result.turn_id}`}</p>}
+    {result && <p role="status">{t("work.response")}: {["active", "saved", "checked", "reserved", "admitted", "running", "interrupted", "paused", "ended"].includes(result.state) ? t(`work.response.${result.state}` as MessageKey) : `${t("work.stage.unknown")} · ${result.state}`}{result.recovery_id && ` · ${result.recovery_id}`}{result.turn_id && ` · ${result.turn_id}`}</p>}
+    {autoSupported && <WorkAutoRecoveryView key={`${details.overview.work_id}:${details.auto_recovery?.mandate?.mandate_id ?? ""}:${details.auto_recovery?.mandate?.version ?? ""}:${autoResult ? "receipt" : ""}`} details={details} busy={busy} readOnly={readOnly} t={t} result={autoResult} mutate={autoRecover} />}
     <h4>{t("work.contract")}</h4>
     <p className="remote-call-input">{t("Goal")}: {details.spec.goal}</p><p className="remote-call-input">{t("work.scope")}: {details.spec.scope}</p>
     <p className="remote-call-input">{t("Acceptance criteria")}: {details.spec.acceptance}</p>
@@ -260,6 +314,9 @@ function WorkAcceptanceDialog({ remote, t, readOnly, navigation, close }: { remo
   const [overviewNext, setOverviewNext] = useState(0);
   const [call, setCall] = useState<RemoteCall>();
   const [canRecover, setCanRecover] = useState(false);
+  const [canAutoRecover, setCanAutoRecover] = useState(false);
+  const [autoRecoveryStatus, setAutoRecoveryStatus] = useState<AutoRecoveryMutation>();
+  const autoRetry = useRef<{ key: string; id: string } | undefined>(undefined);
   const [details, setDetails] = useState<WorkDetails>();
   const [confirmation, setConfirmation] = useState<RecoveryOperation>();
   const [answers, setAnswers] = useState<Record<string, { text: string; option: string }>>({});
@@ -287,12 +344,13 @@ function WorkAcceptanceDialog({ remote, t, readOnly, navigation, close }: { remo
     }
   }
   async function list(after = 0) {
-    const page = await remote.work<Page<Submission> & { work_delegations?: boolean; work_overview?: boolean; work_recovery?: boolean }>({ operation: "list", ...(after ? { after } : {}) });
+    const page = await remote.work<Page<Submission> & { work_delegations?: boolean; work_overview?: boolean; work_recovery?: boolean; work_auto_recovery?: boolean }>({ operation: "list", ...(after ? { after } : {}) });
     if (!alive.current) return;
     if (!after) {
       setCanViewGrants(page.work_delegations === true);
       setCanViewOverview(page.work_overview === true);
       setCanRecover(page.work_recovery === true);
+      setCanAutoRecover(page.work_auto_recovery === true);
       setWorks(undefined); setOverviewNext(0);
     }
     setItems(old => mergeBy(after ? old ?? [] : [], page.items, item => item.submission_id)); setNext(page.next ?? 0);
@@ -311,12 +369,12 @@ function WorkAcceptanceDialog({ remote, t, readOnly, navigation, close }: { remo
     return entry ? () => setCall(entry) : undefined;
   }
   async function readDetails(work: Pick<WorkOverview, "work_id" | "spec_revision">) {
-    if (!canRecover) return;
+    if (!canRecover && !canAutoRecover) return;
     const data = await remote.work<WorkDetails>({ operation: "details", work_id: work.work_id, spec_revision: work.spec_revision });
-    if (alive.current) { setDetails(data); setConfirmation(undefined); setAnswers({}); setReason(""); setRecoveryStatus(undefined); }
+    if (alive.current) { setDetails(data); setConfirmation(undefined); setAnswers({}); setReason(""); setRecoveryStatus(undefined); setAutoRecoveryStatus(undefined); }
   }
   async function refreshDetails(workID: string) {
-    if (!canRecover) return;
+    if (!canRecover && !canAutoRecover) return;
     let after = 0;
     for (;;) {
       const page = await remote.work<Page<WorkOverview>>({ operation: "overview", ...(after ? { after } : {}) });
@@ -325,6 +383,20 @@ function WorkAcceptanceDialog({ remote, t, readOnly, navigation, close }: { remo
       if (current) { await readDetails(current); return; }
       if (!page.next || page.next <= after) throw new Error(t("work.unavailable"));
       after = page.next;
+    }
+  }
+  async function autoRecover(operation: AutoRecoveryOperation, fields: Record<string, unknown>) {
+    if (!details || !canAutoRecover) return;
+    if (operation === "authorize_auto_recovery" && (!canAuthorizeAutoRecovery(details, readOnly) || !validAutoRecoveryBudget({ max_attempts: String(fields.max_attempts), max_active_seconds: String(fields.max_active_seconds), expires_in_seconds: String(fields.expires_in_seconds) }, details.auto_recovery?.limits))) return;
+    if (operation === "revoke_auto_recovery" && (!canRevokeAutoRecovery(details.auto_recovery) || fields.mandate_id !== details.auto_recovery?.mandate?.mandate_id || fields.mandate_version !== details.auto_recovery?.mandate?.version)) return;
+    const request = { operation, work_id: details.overview.work_id, ...(operation === "authorize_auto_recovery" ? { spec_revision: details.overview.spec_revision, recovery_version: details.recovery_version } : {}), ...fields };
+    const key = JSON.stringify(request);
+    if (autoRetry.current?.key !== key) autoRetry.current = { key, id: newRequestID() };
+    const result = await remote.work<AutoRecoveryMutation>({ ...request, request_id: autoRetry.current.id });
+    autoRetry.current = undefined;
+    if (alive.current) {
+      setDetails(result.details); setAutoRecoveryStatus(result); setRecoveryStatus(undefined); setConfirmation(undefined); setAnswers({}); setReason("");
+      if (!result.details) { setWorks(undefined); setItems(undefined); setValue(undefined); setGrants(undefined); }
     }
   }
   // 重试保留同一请求；刷新只读取服务器事实，不自动恢复或重发操作。
@@ -372,7 +444,7 @@ function WorkAcceptanceDialog({ remote, t, readOnly, navigation, close }: { remo
     <div className="dialog-heading"><h2>{t("Work acceptance")}</h2><button type="button" className="icon" aria-label={t("Close")} onClick={close}><X size={18} /></button></div>
     <div className="remote-calls-body">
       {error && <p className="error" role="alert">{error}</p>}
-      {grants ? <article className="remote-agent-task">
+      {autoRecoveryStatus && !autoRecoveryStatus.details ? <article className="remote-agent-task"><AutoRecoveryReceipt result={autoRecoveryStatus} t={t} /><p>{t("work.autoRecovery.detailsUnavailable")}</p><p>{t("work.autoRecovery.stopHint")}</p></article> : grants ? <article className="remote-agent-task">
         <div className="remote-agent-heading">
           <button type="button" disabled={busy} onClick={() => { setGrants(undefined); setError(""); }}>{t("Back")}</button>
           <h3>{t("Work authorizations")}</h3>
@@ -402,14 +474,14 @@ function WorkAcceptanceDialog({ remote, t, readOnly, navigation, close }: { remo
           {!entry.revoked_at && entry.origin_turn === grants.origin_turn && <button type="button" disabled={busy || readOnly} onClick={() => authorizations({ operation: "revoke_delegation", approval_id: entry.approval_id })}>{t("Revoke work authorization")}</button>}
         </section>)}
         {!!grants.next && <button type="button" disabled={busy} onClick={() => authorizations({ operation: "delegations", after: grants.next })}>{t("Load more")}</button>}
-      </article> : details && !value ? <WorkDetailsView details={details} busy={busy} readOnly={readOnly} t={t} reason={reason} setReason={setReason} answers={answers} setAnswers={setAnswers} confirmation={confirmation} setConfirmation={setConfirmation} result={recoveryStatus}
-        back={() => { setDetails(undefined); setConfirmation(undefined); setAnswers({}); setReason(""); setRecoveryStatus(undefined); void run(() => list()); }} refresh={() => void run(() => refreshDetails(details.overview.work_id))}
+      </article> : details && !value ? <WorkDetailsView details={details} busy={busy} readOnly={readOnly} manualSupported={canRecover} autoSupported={canAutoRecover} autoResult={autoRecoveryStatus} autoRecover={(operation, fields) => void run(() => autoRecover(operation, fields))} t={t} reason={reason} setReason={setReason} answers={answers} setAnswers={setAnswers} confirmation={confirmation} setConfirmation={setConfirmation} result={recoveryStatus}
+        back={() => { setDetails(undefined); setConfirmation(undefined); setAnswers({}); setReason(""); setRecoveryStatus(undefined); setAutoRecoveryStatus(undefined); void run(() => list()); }} refresh={() => void run(() => refreshDetails(details.overview.work_id))}
         recover={(operation, fields) => void run(() => recover(operation, fields))} review={id => void run(() => review(id))} openCall={openCall} /> : !value ? <div className="remote-calls-list">
         {canViewOverview && <section aria-label={t("work.overview")}>
           <div className="remote-agent-heading"><h3>{t("work.overview")}</h3><button type="button" disabled={busy} onClick={() => void run(() => overview())}>{t("Refresh")}</button></div>
           {!works && <p role="status">{t(busy ? "Loading…" : "work.unavailable")}</p>}
           {works?.length === 0 && <p>{t("work.noWorks")}</p>}
-          {works?.map(work => <WorkSummary key={work.work_id} work={work} busy={busy} t={t} review={id => void run(() => review(id))} details={canRecover ? () => void run(() => readDetails(work)) : undefined} openCall={openCall} />)}
+          {works?.map(work => <WorkSummary key={work.work_id} work={work} busy={busy} t={t} review={id => void run(() => review(id))} details={canRecover || canAutoRecover ? () => void run(() => readDetails(work)) : undefined} openCall={openCall} />)}
           {!!overviewNext && <button type="button" disabled={busy} onClick={() => void run(() => overview(overviewNext))}>{t("Load more")} · {t("work.overview")}</button>}
         </section>}
         {canViewOverview && <h3>{t("work.candidates")}</h3>}

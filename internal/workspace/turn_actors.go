@@ -78,18 +78,20 @@ func (s *Store) attributeTurns(chat *chatmodel.Session) error {
 }
 
 func (s *Store) attributeTurnsContext(ctx context.Context, chat *chatmodel.Session) error {
-	rows, err := s.db.Query(`SELECT turn_id,CASE WHEN actor_kind='bot' THEN 'spool-bot' ELSE COALESCE(user_id,'') END,native_session_id,native_turn_id,source_offset,source_path,source_anchor FROM turn_actors WHERE session_id=? ORDER BY started_at,turn_id`, chat.ID)
+	rows, err := s.db.Query(`SELECT a.turn_id,CASE WHEN a.actor_kind='bot' THEN 'spool-bot' ELSE COALESCE(a.user_id,'') END,a.native_session_id,a.native_turn_id,a.source_offset,a.source_path,a.source_anchor,CASE WHEN a.actor_kind='work_recovery' THEN a.actor_kind ELSE '' END,COALESCE(x.mandate_id,''),COALESCE(x.mandate_version,0),COALESCE(x.attempt_id,'') FROM turn_actors a LEFT JOIN agent_work_mandate_turn_sources x ON x.origin_chat=a.session_id AND x.turn_id=a.turn_id WHERE a.session_id=? ORDER BY a.started_at,a.turn_id`, chat.ID)
 	if err != nil {
 		return err
 	}
 	type actor struct {
 		id, user, session, native, path, anchor string
+		kind, mandate, attempt                  string
+		version                                 int
 		offset                                  int64
 	}
 	var actors []actor
 	for rows.Next() {
 		var v actor
-		if err = rows.Scan(&v.id, &v.user, &v.session, &v.native, &v.offset, &v.path, &v.anchor); err != nil {
+		if err = rows.Scan(&v.id, &v.user, &v.session, &v.native, &v.offset, &v.path, &v.anchor, &v.kind, &v.mandate, &v.version, &v.attempt); err != nil {
 			break
 		}
 		actors = append(actors, v)
@@ -203,6 +205,7 @@ func (s *Store) attributeTurnsContext(ctx context.Context, chat *chatmodel.Sessi
 		turn.UserID = chat.UserID
 		if ok {
 			turn.UserID = v.user
+			turn.ActorKind, turn.MandateID, turn.MandateVersion, turn.MandateAttemptID = v.kind, v.mandate, v.version, v.attempt
 			turn.Actions = append([]chatmodel.TurnAction(nil), byTurn[v.id]...)
 		}
 	}

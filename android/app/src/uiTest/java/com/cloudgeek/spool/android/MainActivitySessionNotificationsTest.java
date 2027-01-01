@@ -42,7 +42,7 @@ public class MainActivitySessionNotificationsTest {
             NativeSidebar initialSidebar = h.get("sidebar");
             initialSidebar.projectRows.get(0).toggle.performClick();
             NativeProjectRow collapsedProject = initialSidebar.projectRows.get(0);
-            for (String kind : new String[] {"completed", "failed", "approval"}) {
+            for (String kind : new String[] {"completed", "failed", "approval", "work_recovery"}) {
                 event("chat-one", kind, "alice"); event("chat-two", kind, "alice");
                 assertEquals(kind, states.kind("chat-one")); assertEquals(kind, states.kind("chat-two"));
                 NativeSidebar sidebar = h.get("sidebar");
@@ -51,15 +51,15 @@ public class MainActivitySessionNotificationsTest {
                 assertNotNull(collapsedProject.status.findViewWithTag("session-notification:" + kind));
                 assertFalse(sidebar.state.expanded.contains("project-one"));
             }
-            event("chat-two", "failed", "bob"); assertEquals("approval", states.kind("chat-two"));
+            event("chat-two", "failed", "bob"); assertEquals("work_recovery", states.kind("chat-two"));
             NativeSidebar sidebar = h.get("sidebar");
             sidebar.chatRows.stream().filter(row -> row.chatID.equals("chat-two")).findFirst().get().open.performClick();
             assertEquals("chat-two", h.<String>get("chatID")); assertEquals("", states.kind("chat-two"));
             drain(h);
             MainActivityWorkspaceEventsTest.ShadowStream stream = MainActivityWorkspaceEventsTest.ShadowStream.streams.get(h.<EventStream>get("workspaceStream"));
             assertTrue(stream.sent.stream().anyMatch(message -> message.optString("read_chat").equals("chat-two")
-                    && message.optString("read_event").equals("event-chat-two-approval")));
-            assertEquals("approval", states.kind("chat-one"));
+                    && message.optString("read_event").equals("event-chat-two-work_recovery")));
+            assertEquals("work_recovery", states.kind("chat-one"));
             h.call("openSidebar");
             h.<NativeSidebar>get("sidebar").chatRows.stream().filter(row -> row.chatID.equals("chat-one")).findFirst().get().open.performClick();
             h.call("openSidebar");

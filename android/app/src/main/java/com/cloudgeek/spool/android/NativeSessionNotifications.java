@@ -29,7 +29,7 @@ final class NativeSessionNotifications {
         return previous == null || !kind.equals(previous.kind);
     }
 
-    static boolean validKind(String kind) { return kind.equals("completed") || kind.equals("failed") || kind.equals("approval"); }
+    static boolean validKind(String kind) { return kind.equals("completed") || kind.equals("failed") || kind.equals("approval") || kind.equals("work_recovery"); }
     String kind(String chat) { Status status = statuses.get(chat); return status == null ? "" : status.kind; }
     String eventID(String chat) { Status status = statuses.get(chat); return status == null ? "" : status.id; }
     boolean dismiss(String chat) { return dismiss(chat, ""); }

@@ -259,7 +259,7 @@ func (h *notificationHub) publish(a *App, job pushJob) {
 	defer h.mu.Unlock()
 	event := DesktopNotificationEvent{app: a, job: job}
 	var retained *retainedSessionNotification
-	if job.chatID != "" && (job.kind == "completed" || job.kind == "failed" || job.kind == "approval") {
+	if job.chatID != "" && (job.kind == "completed" || job.kind == "failed" || job.kind == "approval" || job.kind == "work_recovery") {
 		event.id = job.eventID
 		if event.id == "" {
 			event.id = chatmodel.NewID()

@@ -130,8 +130,8 @@ final class NativeChatLink extends LinearLayout {
         String description = label + (originKey.isEmpty() ? "" : ", " + ui.t(originKey))
                 + (originStatusKey.isEmpty() ? "" : ", " + ui.t(originStatusKey))
                 + (spinner == null ? "" : ", " + ui.t("Working"));
-        String notificationLabel = notificationKind.isEmpty() ? "" : ui.t(notificationKind.equals("completed")
-                ? "Completed" : notificationKind.equals("failed") ? "Failed" : "Approval required");
+        String notificationLabel = notificationKind.isEmpty() ? "" : ui.t(notificationKind.equals("work_recovery")
+                ? "Work auto-recovery" : notificationKind.equals("completed") ? "Completed" : notificationKind.equals("failed") ? "Failed" : "Approval required");
         if (notification != null) notification.setContentDescription(notificationLabel);
         String detail = notificationLabel.isEmpty() ? idle ? updatedTitle : "" : notificationLabel;
         String full = description + (detail.isEmpty() ? "" : ", " + detail);
@@ -160,8 +160,9 @@ final class NativeChatLink extends LinearLayout {
 
     private void paintNotification() {
         if (notification == null || notificationKind.isEmpty()) return;
-        String icon = notificationKind.equals("completed") ? "circle-check" : notificationKind.equals("failed") ? "circle-x" : "shield-question";
-        int color = notificationKind.equals("completed") ? ui.chatColor("notificationCompleted", ui.notificationCompleted)
+        String icon = notificationKind.equals("work_recovery") ? "info" : notificationKind.equals("completed") ? "circle-check" : notificationKind.equals("failed") ? "circle-x" : "shield-question";
+        int color = notificationKind.equals("work_recovery") ? ui.chatColor("muted", ui.muted)
+                : notificationKind.equals("completed") ? ui.chatColor("notificationCompleted", ui.notificationCompleted)
                 : notificationKind.equals("failed") ? ui.chatColor("notificationFailed", ui.notificationFailed)
                 : ui.chatColor("notificationApproval", ui.notificationApproval);
         notification.setImageDrawable(NativeIcons.drawable(ui.context, icon, color, ui.dp(14)));

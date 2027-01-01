@@ -491,7 +491,8 @@ final class NativePush {
                     .putExtra("notice", tag).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent pending = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             String channel = message ? MESSAGES : kind.equals("approval") ? APPROVALS : RESULTS;
-            int icon = message ? R.drawable.web_icon_message : kind.equals("approval") ? R.drawable.web_icon_shield_question
+            int icon = message ? R.drawable.web_icon_message : kind.equals("work_recovery") ? R.drawable.web_icon_info
+                    : kind.equals("approval") ? R.drawable.web_icon_shield_question
                     : kind.equals("failed") ? R.drawable.web_icon_circle_x : R.drawable.web_icon_circle_check;
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channel).setSmallIcon(icon)
                     .setContentTitle(note.optString("title")).setContentText(route.optString("name") + " · " + note.optString("body"))
@@ -499,7 +500,7 @@ final class NativePush {
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setGroup("spool:" + server);
             if (!message) {
                 WebPalette colors = new WebPalette(false);
-                builder.setColor(kind.equals("approval") ? colors.notificationApproval : kind.equals("failed") ? colors.notificationFailed : colors.notificationCompleted);
+                builder.setColor(kind.equals("work_recovery") ? colors.muted : kind.equals("approval") ? colors.notificationApproval : kind.equals("failed") ? colors.notificationFailed : colors.notificationCompleted);
             }
             if (message) {
                 String name = note.optString("sender", "");

@@ -118,6 +118,10 @@ func (a *App) parentWorkOperation(ctx context.Context, grant agentMCPGrant, writ
 		if err := a.checkDelegationParentTx(ctx, tx, grant); err != nil {
 			return nil, err
 		}
+	} else if grant.mandate != nil {
+		if err := a.checkWorkMandateSourceTx(ctx, tx, *grant.mandate, grant.turn, false); err != nil {
+			return nil, err
+		}
 	} else if err := a.store.checkAgentTaskMessageChildSource(ctx, tx, agentTaskMessageScope{peer: localAgentServer,
 		parent: grant.chat, user: grant.identity.User.ID, sourceTokenHash: grant.identity.TokenHash}); err != nil {
 		return nil, err
@@ -347,6 +351,9 @@ func (a *App) preflightChildWorkDependency(ctx context.Context, grant agentMCPGr
 	}
 	identity := grant.identity
 	identity.TokenHash = grant.messageTask.sourceTokenHash
+	if grant.messageTask.mandate != nil {
+		ctx = context.WithValue(ctx, workMandateSourceKey{}, *grant.messageTask.mandate)
+	}
 	return a.preflightSharedWorkDependency(ctx, identity, grant.messageTask.parent, id)
 }
 
@@ -354,6 +361,10 @@ func assignedWorkItem(ctx context.Context, tx *sql.Tx, grant agentMCPGrant) (age
 	scope := grant.messageTask
 	parent := agentMCPGrant{identity: grant.identity, chat: scope.parent}
 	parent.identity.TokenHash = scope.sourceTokenHash
+	if scope.mandate != nil {
+		parent.mandate = &scope.mandate.authority
+		parent.turn = scope.mandate.turn
+	}
 	var ref agentWorkAssignmentRef
 	err := tx.QueryRowContext(ctx, `SELECT item_id,item_revision FROM agent_work_assignments
 		WHERE user_id=? AND origin_chat=? AND server=? AND task_id=? AND turn_id=? AND conversation_id=?`,

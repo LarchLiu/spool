@@ -25,6 +25,16 @@ public class NativeTurnPresentationTest {
         return new JSONObject().put("transcript", new JSONObject().put("parts", parts)).put("turns", turns);
     }
 
+    @Test public void automaticRecoveryActorIsExplicitAndDoesNotChangeTheModelAnswer() throws Exception {
+        for (String[] labels : new String[][] {{"en", "Work-authorized automatic recovery"}, {"zh-CN", "工作授权自动恢复"}, {"ja", "作業の許可に基づく自動復旧"}}) {
+            NativeUi ui = new NativeUi(org.robolectric.RuntimeEnvironment.getApplication(), false, labels[0]);
+            JSONArray parts = new JSONArray().put(part("user", "Host recovery prompt")).put(part("assistant", "Verified answer").put("phase", "final_answer"));
+            JSONObject turn = turn("recovery", 0, parts.length()).put("actor_kind", "work_recovery").put("user_id", "real-authorizer");
+            NativeTurnPresentation value = NativeTurnPresentation.turn(parts, turn); assertTrue(value.workRecovery); assertEquals("Verified answer", value.answer); assertEquals(labels[1], NativeTurnPresentation.recoverySource(ui, turn));
+            for (String kind : new String[] {"user", "bot", "work_recovery_unknown"}) { turn.put("actor_kind", kind); assertFalse(NativeTurnPresentation.turn(parts, turn).workRecovery); assertEquals("", NativeTurnPresentation.recoverySource(ui, turn)); }
+        }
+    }
+
     @Test public void partialAnswersKeepWorkingUntilTheTurnActuallyFinishes() throws Exception {
         NativeUi ui = new NativeUi(org.robolectric.RuntimeEnvironment.getApplication(), false, true);
         JSONObject turn = new JSONObject().put("status", "running").put("started_at", 1000);

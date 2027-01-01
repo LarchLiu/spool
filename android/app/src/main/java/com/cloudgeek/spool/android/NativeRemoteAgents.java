@@ -37,6 +37,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         default void work(JSONObject input, Consumer<Object> done, Consumer<Exception> failed) {
             failed.accept(new IllegalStateException("Work acceptance is unavailable"));
         }
+        /** General work writes; exact self-revocation uses server-projected can_revoke instead. */
         default boolean workWritable() { return true; }
         void parent(Consumer<String> done, Consumer<Exception> failed);
         void changed();

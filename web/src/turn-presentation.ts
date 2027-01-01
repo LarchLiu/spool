@@ -2,6 +2,11 @@ import type { TranscriptPart, Turn } from "./types";
 import type { Translator } from "./i18n";
 export { turnExchanges, exchangeFiles } from "./turn-exchanges.js";
 
+// A host-created recovery turn is not a new message from its real authorizer.
+export function workRecoverySource(turn: Turn & { actor_kind?: string }, t: Translator) {
+  return turn.actor_kind === "work_recovery" ? t("work.autoRecovery.actor") : undefined;
+}
+
 export function turnWorkLabel(turn: Turn, t: Translator, now: number, _answered = false) {
   const running = turn.status === "running";
   if (running && turn.compacting) return t("Compacting context…");

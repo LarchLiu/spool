@@ -45,6 +45,23 @@ public class MainActivityTranscriptTest {
     }
     private void show(MainActivityGoalTest.Harness h, JSONObject value) { h.set("chat",value); h.call("renderChat"); layout(h); }
 
+    @Test public void workRecoverySourceIsNotAHumanUserRowAndLaterHumanInputKeepsItsOwnIdentity() throws Exception {
+        for (boolean markwon : new boolean[] {false, true}) for (String locale : new String[] {"en", "zh-CN", "ja"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, markwon)) {
+            h.set("language", locale); h.call("render");
+            JSONObject value = chat(), turn = value.getJSONArray("turns").getJSONObject(0);
+            JSONArray parts = new JSONArray().put(new JSONObject("{role:'user',kind:'text',text:'Host recovery prompt'}"))
+                    .put(new JSONObject("{role:'assistant',kind:'text',phase:'final_answer',text:'Verified recovery result'}"));
+            turn.put("actor_kind", "work_recovery").put("user_id", "alice").put("status", "running").put("part_end", parts.length());
+            value.put("turns", new JSONArray().put(turn)).getJSONObject("transcript").put("parts", parts); show(h, value);
+            NativeMarkwonHistory history = h.get("markwonHistory"); if (history != null) { history.scrollToPosition(0); NativeMarkwonHistoryTest.await(history); }
+            View content = markwon ? history : h.get("historyContent"); String label = NativeText.translate("work.autoRecovery.actor", locale);
+            assertNotNull(text(content, label + "\n" + NativeText.translate("work.autoRecovery.actorHint", locale))); assertEquals(0, views(content, NativeUserRow.class).size()); assertMissingText(content, "Host recovery prompt"); assertNotNull(text(content, "Verified recovery result"));
+            parts.put(new JSONObject("{role:'user',kind:'text',user_id:'alice',text:'Human takeover input',timestamp:4000}")); turn.put("part_end", parts.length()); show(h, value); if (history != null) { history.scrollToPosition(0); NativeMarkwonHistoryTest.await(history); }
+            List<NativeUserRow> users = views(content, NativeUserRow.class); assertEquals(1, users.size()); assertNotNull(text(users.get(0), "Human takeover input")); assertMissingText(content, "Host recovery prompt");
+            assertNotNull(text(content, label + "\n" + NativeText.translate("work.autoRecovery.actorHint", locale)));
+        }
+    }
+
     @Test public void steeringInputsAndEarlierAnswersShareOneCollapsibleProcessWithTheirOwnFiles() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
             JSONObject value = chat();

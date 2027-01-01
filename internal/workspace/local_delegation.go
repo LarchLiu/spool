@@ -327,6 +327,9 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		userID: user, Message: prompt, PermissionMode: permission,
 		agentTaskMessages: &agentTaskMessageScope{task: task.ID, peer: localAgentServer, subject: user, parent: grant.chat, user: user, sourceTokenHash: grant.identity.TokenHash, collaborationTurn: task.CollaborationTurn},
 	}
+	if grant.mandate != nil {
+		input.agentTaskMessages.mandate = &workMandateSource{*grant.mandate, grant.turn}
+	}
 	if approvedWork != nil {
 		input.agentTaskMessages.structuredWork = true
 		input.agentTaskMessages.collaborationTurn = ""
@@ -353,6 +356,14 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 		bound, err := bindDelegationExecution(ctx, tx, agentTaskPeerRef{Server: localAgentServer, TaskID: task.ID}, grant, running)
 		if err != nil {
 			return err
+		}
+		if grant.mandate != nil {
+			if !bound {
+				return errAgentWorkAccess
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO agent_work_mandate_delegation_cleanup VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, user, grant.chat, grant.turn, localAgentServer, task.ID, turn.ID, "local", ""); err != nil {
+				return err
+			}
 		}
 		if approvedWork != nil {
 			if !bound {
@@ -445,6 +456,22 @@ func (a *App) checkLocalDelegationTx(ctx context.Context, tx *sql.Tx, grant agen
 }
 
 func (a *App) checkDelegationParentTx(ctx context.Context, tx *sql.Tx, grant agentMCPGrant) error {
+	if grant.mandate != nil {
+		if grant.chat != grant.mandate.OriginChat || grant.identity.User.ID != grant.mandate.UserID {
+			return os.ErrPermission
+		}
+		if err := a.checkWorkMandateSourceTx(ctx, tx, *grant.mandate, grant.turn, false); err != nil {
+			return err
+		}
+		var plan bool
+		if err := tx.QueryRowContext(ctx, `SELECT permission_mode='plan' FROM sessions WHERE id=?`, grant.chat).Scan(&plan); err != nil {
+			return err
+		}
+		if plan {
+			return errAgentMCPWriteRestricted
+		}
+		return nil
+	}
 	// This transaction owns the Store connection. Recheck persistent authority
 	// without calling helpers that acquire another connection or liveMu.
 	var backend chatmodel.Backend
@@ -796,6 +823,11 @@ func (a *App) localAgentOperation(ctx context.Context, identity authIdentity, pa
 		}
 		value, err = a.permissionCatalog(ctx, chatmodel.Session{ProjectID: request.Project, Backend: request.Backend})
 	case "task", "cancel":
+		if source, ok := ctx.Value(workMandateSourceKey{}).(workMandateSource); ok {
+			if err := a.store.db.QueryRowContext(ctx, `SELECT turn_id FROM agent_delegation_executions WHERE user_id=? AND origin_chat=? AND origin_turn=? AND peer_id=? AND task_id=? ORDER BY rowid DESC LIMIT 1`, user, parent, source.turn, localAgentServer, request.TaskID).Scan(&request.ExpectedTurnID); err != nil {
+				return nil, errAgentWorkAccess
+			}
+		}
 		value, err = a.awaitFederationAgentTask(ctx, localAgentServer, user, user, request, authorize)
 	case "conversations":
 		value, err = a.federationAgentConversations(localAgentServer, user, user, request)

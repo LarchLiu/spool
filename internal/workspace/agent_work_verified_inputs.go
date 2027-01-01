@@ -87,6 +87,9 @@ func (a *App) remoteWorkObjectTarget(ctx context.Context, tx *sql.Tx, peer, subj
 func (a *App) receiveRemoteWorkVerifiedInput(ctx context.Context, peer, subject, user string, request federationAgentPayload, authorize func(*sql.Tx) error) (any, error) {
 	var in workRemoteCheckRequest
 	expected := federationAgentPayload{Operation: federationWorkVerifiedInput, OriginChat: request.OriginChat, TaskID: request.TaskID, Context: request.Context}
+	if request.WorkMandateSource != nil {
+		expected.OriginTurn, expected.WorkMandateSource = request.OriginTurn, request.WorkMandateSource
+	}
 	if workTestDigest(request) != workTestDigest(expected) || len(request.Context) > 8192 || decodeCodeModeArgs(json.RawMessage(request.Context), &in) != nil || in.Operation != "objects" || !chatmodel.ValidID(in.CandidateID) || !chatmodel.ValidID(in.Execution.TaskID) || !chatmodel.ValidID(in.Execution.TurnID) || in.Execution.TaskID != request.TaskID || in.Execution.Server == "" || in.Execution.Conversation != "" || in.Execution.ItemID != "" || in.ToolRef != "" || in.ToolVersion != "" || in.After != "" {
 		return nil, errAgentWorkAccess
 	}
@@ -261,7 +264,7 @@ func (a *App) requestWorkVerifiedInput(ctx context.Context, grant agentMCPGrant,
 	if !ok {
 		return out, errors.New("Remote source-verifiable inputs are not supported; no objects were read")
 	}
-	ticket, err := a.store.federationIssue(grant.identity, peer.ID)
+	ticket, err := a.federationIssueForSource(workMandateContext(ctx, grant), grant.identity, peer.ID)
 	if err != nil {
 		return out, err
 	}

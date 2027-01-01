@@ -300,6 +300,16 @@ func (a *App) prepareWorkRecoveryNativeTurn(ctx context.Context, chat chatmodel.
 	if err := stopper.StopAndWait(ctx, chat.ID); err != nil {
 		return err
 	}
+	// 空闲连接退出时仍可能写入最后一批本机产物；不能沿用回收前的观察。
+	if snapshots, ok := ctx.Value(workRecoveryInputsKey{}).([]workCandidateSnapshot); ok {
+		for i := range snapshots {
+			if snapshots[i].Candidate.Request.Execution.Server == localAgentServer {
+				if err := snapshots[i].observe(ctx, a); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if chat.Backend == chatmodel.BackendDSH {
 		// 回收可能耗时；入 SQLite 事务前再次核查当前环境，回调只比较持久绑定。
 		source, _ := ctx.Value(workRecoveryDSHSourceKey{}).(string)

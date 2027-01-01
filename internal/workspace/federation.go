@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -214,6 +215,35 @@ func (a *App) federationSendAuthorized(ctx context.Context, peer FederationPeer,
 // only by a verified reply. A local/pre-dispatch error is not an unknown result.
 func (a *App) federationSendTracked(ctx context.Context, peer FederationPeer, m federationMessage, authorize func() error, uncertain *bool) (federationMessage, error) {
 	var answer federationMessage
+	if source, ok := ctx.Value(workMandateSourceKey{}).(workMandateSource); ok && m.Action == federationAgentAction && m.Agent != nil && m.Agent.Operation != federationWorkMandateCapability {
+		identity := authIdentity{User: User{ID: source.authority.UserID}}
+		if err := a.probeRemoteWorkMandateSource(ctx, identity, peer, authorize); err != nil {
+			return answer, err
+		}
+		if err := a.authorizeRemoteAgentSource(ctx, identity, source.authority.OriginChat); err != nil {
+			return answer, err
+		}
+		request := *m.Agent
+		request.OriginChat, request.OriginTurn, request.WorkMandateSource = source.authority.OriginChat, source.turn, &source.authority
+		if request.Operation == "task" || request.Operation == "cancel" {
+			condition := ""
+			args := []any{source.authority.UserID, source.authority.OriginChat, peer.ID, request.TaskID}
+			if request.Operation == "cancel" {
+				condition = " AND origin_turn=?"
+				args = append(args, source.turn)
+			}
+			if err := a.store.db.QueryRowContext(ctx, `SELECT turn_id FROM agent_delegation_executions WHERE user_id=? AND origin_chat=? AND peer_id=? AND task_id=?`+condition+` ORDER BY rowid DESC LIMIT 1`, args...).Scan(&request.ExpectedTurnID); err != nil {
+				proof, ok := ctx.Value(workMandatePreReceiptTaskKey{}).(workMandatePreReceiptTask)
+				if !errors.Is(err, sql.ErrNoRows) || request.Operation != "task" || !ok || proof.peer != peer.ID || proof.task != request.TaskID || !chatmodel.ValidID(proof.turn) {
+					return answer, errFederationDenied
+				}
+				// Only the host's already-validated share may probe its exact target
+				// before the delegation receipt. This never permits cancellation.
+				request.ExpectedTurnID = proof.turn
+			}
+		}
+		m.Agent = &request
+	}
 	local, err := a.store.federationKey()
 	if err != nil {
 		return answer, err

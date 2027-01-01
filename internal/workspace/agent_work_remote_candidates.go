@@ -54,7 +54,7 @@ func remoteCandidateScope(share remoteWorkShare, project Project, boundaries str
 // 当前短期票据和真实任务归属约束所有请求；不借用 Worker 或原父回合的 grant。
 func (a *App) receiveRemoteWorkCandidate(ctx context.Context, peer, subject, user string, request federationAgentPayload, authorize func(*sql.Tx) error) (any, error) {
 	var in workRemoteCandidateRequest
-	if request.WorkShare != nil || request.WorkspaceID != "" || request.Project != "" || request.OriginTurn != "" || len(request.Context) > 8192 || decodeCodeModeArgs(json.RawMessage(request.Context), &in) != nil || !slices.Contains([]string{"scope", "capture", "observe"}, in.Operation) {
+	if request.WorkShare != nil || request.WorkspaceID != "" || request.Project != "" || request.OriginTurn != "" && request.WorkMandateSource == nil || len(request.Context) > 8192 || decodeCodeModeArgs(json.RawMessage(request.Context), &in) != nil || !slices.Contains([]string{"scope", "capture", "observe"}, in.Operation) {
 		return nil, errAgentWorkAccess
 	}
 	in.Input.Execution.normalize()
@@ -237,7 +237,7 @@ func (a *App) requestWorkRemoteCandidate(ctx context.Context, grant agentMCPGran
 	if err := authorize(); err != nil {
 		return receipt, err
 	}
-	ticket, err := a.store.federationIssue(grant.identity, peer.ID)
+	ticket, err := a.federationIssueForSource(workMandateContext(ctx, grant), grant.identity, peer.ID)
 	if err != nil {
 		return receipt, err
 	}

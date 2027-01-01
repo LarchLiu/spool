@@ -38,7 +38,8 @@ public class MainActivityRemoteAgentsTest {
         String workVerification = "";
         final List<JSONObject> overviewWorks = new ArrayList<>();
         boolean failOverview, failContinue;
-        Object recoveryFeature;
+        Object recoveryFeature, autoRecoveryFeature;
+        boolean failAuthorizeAuto, failRevokeAuto, revokeWithoutDetails;
         JSONObject recoveryDetails;
         final List<JSONObject> workRequests = new ArrayList<>();
         String remoteMessage = "";
@@ -71,6 +72,7 @@ public class MainActivityRemoteAgentsTest {
                             if (!overviewWorks.isEmpty() && !input.has("after")) listed.put("work_overview", true).put("next", 40);
                             if (input.has("after")) assertEquals(40, input.getInt("after"));
                             if (!input.has("after") && recoveryFeature != null) listed.put("work_recovery", recoveryFeature);
+                            if (!input.has("after") && autoRecoveryFeature != null) listed.put("work_auto_recovery", autoRecoveryFeature);
                             return envelope(200, listed);
                         case "overview":
                             assertFalse(overviewWorks.isEmpty()); assertFalse(input.has("request_id"));
@@ -81,8 +83,21 @@ public class MainActivityRemoteAgentsTest {
                             if (cursor < overviewWorks.size()) page.put("next", cursor + 1);
                             return envelope(200, page);
                         case "details":
-                            assertEquals(Boolean.TRUE, recoveryFeature); assertEquals("recover-work", input.getString("work_id")); assertEquals(recoveryDetails.getJSONObject("overview").getInt("spec_revision"), input.getInt("spec_revision")); assertEquals(4, input.length());
+                            assertTrue(Boolean.TRUE.equals(recoveryFeature) || Boolean.TRUE.equals(autoRecoveryFeature)); assertEquals("recover-work", input.getString("work_id")); assertEquals(recoveryDetails.getJSONObject("overview").getInt("spec_revision"), input.getInt("spec_revision")); assertEquals(4, input.length());
                             return envelope(200, recoveryDetails);
+                        case "authorize_auto_recovery":
+                            assertEquals(Boolean.TRUE, autoRecoveryFeature); assertEquals(9, input.length()); assertEquals("recover-work", input.getString("work_id")); assertEquals(3, input.getInt("spec_revision")); assertEquals("recovery-one", input.getString("recovery_version"));
+                            assertEquals(1, input.getInt("max_attempts")); assertEquals(1800, input.getInt("max_active_seconds")); assertEquals(86400, input.getInt("expires_in_seconds")); assertFalse(input.getString("request_id").isEmpty());
+                            if (failAuthorizeAuto) { failAuthorizeAuto = false; return envelope(503, json("error", "Authorization transport failure")); }
+                            JSONObject auto = recoveryDetails.getJSONObject("auto_recovery"), mandate = json("mandate_id", "mandate-one", "version", 2, "state", "active", "expires_at", 86400000, "max_attempts", 1, "attempts_used", 0, "max_active_seconds", 1800, "spent_active_seconds", 0);
+                            auto.put("mandate", mandate).put("can_authorize", false).put("can_revoke", true);
+                            return envelope(200, json("state", "authorized", "mandate", mandate, "details", recoveryDetails));
+                        case "revoke_auto_recovery":
+                            assertEquals(Boolean.TRUE, autoRecoveryFeature); assertEquals(6, input.length()); assertEquals("recover-work", input.getString("work_id")); assertEquals("mandate-one", input.getString("mandate_id")); assertEquals(2, input.getInt("mandate_version")); assertFalse(input.getString("request_id").isEmpty()); assertFalse(input.has("recovery_version")); assertFalse(input.has("spec_revision"));
+                            if (failRevokeAuto) { failRevokeAuto = false; return envelope(503, json("error", "Revocation transport failure")); }
+                            JSONObject revokedMandate = new JSONObject(recoveryDetails.getJSONObject("auto_recovery").getJSONObject("mandate").toString()).put("state", "revoked").put("version", 3);
+                            JSONObject revoked = json("state", "revoked", "mandate", revokedMandate); if (!revokeWithoutDetails) revoked.put("details", recoveryDetails);
+                            return envelope(200, revoked);
                         case "check": case "continue": case "pause": case "end": case "save_answer":
                             assertEquals("recover-work", input.getString("work_id")); assertEquals(3, input.getInt("spec_revision")); assertEquals(recoveryDetails.getString("recovery_version"), input.getString("recovery_version")); assertFalse(input.getString("request_id").isEmpty());
                             String operation = input.getString("operation"), resultState = recoveryDetails.getJSONObject("lifecycle").getString("state");
@@ -97,14 +112,16 @@ public class MainActivityRemoteAgentsTest {
                             } else if (operation.equals("check")) { resultState = "checked"; assertEquals(6, input.length()); recoveryDetails.put("can_continue", true); recoveryDetails.remove("read_only_reason"); }
                             else if (operation.equals("continue")) {
                                 assertEquals(6, input.length()); if (failContinue) { failContinue = false; return envelope(503, json("error", "Recovery transport failure")); }
-                                recoveryDetails.put("lifecycle", json("state", "active", "version", recoveryDetails.getJSONObject("lifecycle").getInt("version") + 1, "turn_id", "new-legal-turn")); recoveryDetails.put("can_continue", false).put("read_only_reason", "admission_pending"); resultState = "admitted";
+                                boolean reserved = workRequests.stream().filter(request -> request.optString("operation").equals("continue")).count() == 3;
+                                JSONObject lifecycle = json("state", "active", "version", recoveryDetails.getJSONObject("lifecycle").getInt("version") + 1); if (!reserved) lifecycle.put("turn_id", "new-legal-turn");
+                                recoveryDetails.put("lifecycle", lifecycle); recoveryDetails.put("can_continue", false).put("read_only_reason", "admission_pending"); resultState = reserved ? "reserved" : "admitted";
                             } else {
                                 assertEquals(7, input.length()); assertEquals("A real user decision", input.getString("reason")); resultState = operation.equals("pause") ? "paused" : "ended";
                                 recoveryDetails.put("lifecycle", json("state", resultState, "version", recoveryDetails.getJSONObject("lifecycle").getInt("version") + 1)).put("can_continue", false);
                                 if (operation.equals("end")) recoveryDetails.put("can_pause", false).put("can_end", false).put("can_save_answer", false).put("read_only_reason", "work_ended");
                             }
                             recoveryDetails.put("recovery_version", recoveryDetails.getString("recovery_version") + "-next");
-                            JSONObject recovered = json("state", resultState, "details", recoveryDetails); if (operation.equals("continue")) recovered.put("recovery_id", "admission").put("turn_id", "new-legal-turn");
+                            JSONObject recovered = json("state", resultState, "details", recoveryDetails); if (operation.equals("continue")) { recovered.put("recovery_id", "admission"); if (!resultState.equals("reserved")) recovered.put("turn_id", "new-legal-turn"); }
                             return envelope(200, recovered);
                         case "delegations": return envelope(200, workGrants);
                         case "revoke_delegation":
@@ -533,6 +550,8 @@ public class MainActivityRemoteAgentsTest {
             List<JSONObject> continuing = fixture.workRequests.stream().filter(input -> input.optString("operation").equals("continue")).toList(); assertEquals(2, continuing.size()); assertEquals(continuing.get(0).getString("request_id"), continuing.get(1).getString("request_id"));
             button(work.body, "Check execution status").performClick(); drain(h); button(work.body, "Continue work").performClick(); button(work.body, "Confirm").performClick(); drain(h);
             assertNotEquals(continuing.get(0).getString("request_id"), fixture.workRequests.stream().filter(input -> input.optString("operation").equals("continue")).toList().get(2).getString("request_id"));
+            assertTrue(allText(work.body).contains("Server operation state: Reserved — no execution started; check admission · admission"));
+            assertFalse(allText(work.body).contains("admission · new-legal-turn"));
             android.widget.EditText reason = (android.widget.EditText) description(work.body, "Reason for manual pause or end"); reason.setText("界".repeat(170) + "ab"); idle(); assertTrue(button(work.body, "End work manually").isEnabled()); reason.setText("界".repeat(171)); idle(); assertFalse(button(work.body, "End work manually").isEnabled());
             for (String action : List.of("Pause work manually", "End work manually")) {
                 ((android.widget.EditText) description(work.body, "Reason for manual pause or end")).setText("A real user decision"); idle(); button(work.body, action).performClick(); button(work.body, "Confirm").performClick(); drain(h);
@@ -573,6 +592,58 @@ public class MainActivityRemoteAgentsTest {
                 assertTrue(fixture.workRequests.stream().allMatch(input -> List.of("list", "overview", "details").contains(input.optString("operation"))));
                 dialog(h).dismiss(); work = openWork(h, labels[1]); button(work.body, labels[2]).performClick(); drain(h); h.set("chatID", "another-parent"); h.set("chat", Fixture.chat("another-parent")); h.call("updateComposer"); assertFalse(work.isShowing());
             }
+        }
+    }
+
+    private static JSONObject autoRecovery() {
+        return json("can_authorize", true, "can_revoke", false, "complete", true, "attempts", new JSONArray(), "limits", json("min_attempts", 1, "max_attempts", 10, "min_active_seconds", 300, "max_active_seconds", 21600, "min_expires_seconds", 3600, "max_expires_seconds", 604800));
+    }
+    @Test public void automaticRecoveryRequiresStrictFirstPageNegotiationEvenWhenDetailsContainTheFeature() throws Exception {
+        for (Object feature : new Object[] {null, false, "true", 1, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = recoveryFixture(); fixture.autoRecoveryFeature = feature; fixture.recoveryDetails.put("auto_recovery", autoRecovery()); prepare(h, fixture);
+            NativeDialog work = openWork(h, "Work acceptance"); button(work.body, "Load more").performClick(); drain(h); button(work.body, "Work details").performClick(); drain(h);
+            assertEquals(Boolean.TRUE.equals(feature), button(work.body, "Authorize automatic recovery") != null);
+            assertTrue(fixture.workRequests.stream().allMatch(input -> List.of("list", "overview", "details").contains(input.optString("operation"))));
+            assertTrue(fixture.workRequests.stream().allMatch(input -> !input.has("request_id") && !input.has("max_attempts") && !input.has("mandate_id")));
+        }
+    }
+    @Test public void automaticRecoveryHasExplicitBoundedBudgetsAndStableRetriesAndProtectiveSelfRevocation() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = recoveryFixture(); fixture.autoRecoveryFeature = true; fixture.failAuthorizeAuto = fixture.failRevokeAuto = fixture.revokeWithoutDetails = true;
+            fixture.recoveryDetails.put("auto_recovery", autoRecovery()); prepare(h, fixture); NativeDialog work = openWork(h, "Work acceptance"); button(work.body, "Work details").performClick(); drain(h);
+            assertFalse(button(work.body, "Continue work").isEnabled()); assertTrue(button(work.body, "Authorize automatic recovery").isEnabled());
+            button(work.body, "Authorize automatic recovery").performClick(); idle(); assertEquals(0, fixture.workRequests.stream().filter(input -> input.optString("operation").equals("authorize_auto_recovery")).count());
+            String[] labels = {"Maximum automatic new turns", "Maximum active execution time (seconds)", "Authorization validity (seconds)"}, defaults = {"1", "1800", "86400"}; int[] mins = {1, 300, 3600}, maxs = {10, 21600, 604800};
+            for (int i = 0; i < labels.length; i++) {
+                android.widget.EditText input = (android.widget.EditText) description(work.body, labels[i]); assertEquals(defaults[i], input.getText().toString());
+                for (String invalid : new String[] {"", String.valueOf(mins[i] - 1), String.valueOf(maxs[i] + 1), mins[i] + ".5"}) { input.setText(invalid); idle(); assertFalse(button(work.body, "Confirm").isEnabled()); }
+                for (int value : new int[] {mins[i], maxs[i]}) { input.setText(String.valueOf(value)); idle(); assertTrue(button(work.body, "Confirm").isEnabled()); }
+                input.setText(defaults[i]); idle();
+            }
+            for (String key : List.of("work.autoRecovery.warning", "work.autoRecovery.budgetHint", "work.autoRecovery.approvalHint", "work.autoRecovery.stopHint")) assertTrue(allText(work.body).contains(NativeText.translate(key, "en")));
+            button(work.body, "Confirm").performClick(); drain(h); assertTrue(allText(work.body).contains("Authorization transport failure")); button(work.body, "Confirm").performClick(); drain(h);
+            assertTrue(allText(work.body).contains("Authorization operation state: Authorization recorded — no execution started by this action"));
+            List<JSONObject> authorized = fixture.workRequests.stream().filter(input -> input.optString("operation").equals("authorize_auto_recovery")).toList(); assertEquals(2, authorized.size()); assertEquals(authorized.get(0).getString("request_id"), authorized.get(1).getString("request_id"));
+            JSONObject auto = fixture.recoveryDetails.getJSONObject("auto_recovery"); auto.put("complete", false).put("attempts", new JSONArray().put(json("attempt_id", "attempt-one", "source_turn", "original-turn", "state", "running", "turn_id", "automatic-turn", "reason", "budget_reached")));
+            auto.getJSONObject("mandate").put("state", "exhausted").put("attempts_used", 1).put("spent_active_seconds", 1800).put("turn_id", "automatic-turn"); fixture.recoveryDetails.put("complete", false).put("recovery_version", "model-progress-changed");
+            button(work.body, "Refresh").performClick(); drain(h);
+            for (String line : List.of("Authorization budget exhausted — stop not confirmed", "Automatic turns used / limit: 1 / 1", "Active seconds spent / limit: 1800 / 1800", "attempt_id=attempt-one · source_turn=original-turn · turn_id=automatic-turn")) assertTrue(line, allText(work.body).contains(line));
+            h.set("chat", Fixture.chat("chat-one").put("can_control", false)); h.call("updateComposer"); assertTrue(work.isShowing()); assertFalse(button(work.body, "Authorize automatic recovery").isEnabled()); assertTrue(button(work.body, "Revoke automatic recovery").isEnabled());
+            button(work.body, "Revoke automatic recovery").performClick(); button(work.body, "Confirm").performClick(); drain(h); assertTrue(allText(work.body).contains("Revocation transport failure")); fixture.recoveryDetails.put("recovery_version", "facts-changed-again");
+            button(work.body, "Confirm").performClick(); drain(h); assertTrue(allText(work.body).contains("Authorization operation state: Authorization revoked — stop not confirmed")); assertTrue(allText(work.body).contains(NativeText.translate("work.autoRecovery.detailsUnavailable", "en")));
+            assertFalse(allText(work.body).contains("Remaining artifact")); assertNull(button(work.body, "Refresh")); assertNull(button(work.body, "Continue work"));
+            List<JSONObject> revoked = fixture.workRequests.stream().filter(input -> input.optString("operation").equals("revoke_auto_recovery")).toList(); assertEquals(2, revoked.size()); assertEquals(revoked.get(0).getString("request_id"), revoked.get(1).getString("request_id")); assertNotEquals(authorized.get(0).getString("request_id"), revoked.get(0).getString("request_id")); assertEquals(0, fixture.delegatedTurns);
+        }
+    }
+    @Test public void automaticRecoveryDoesNotReactivatePausedOrEndedWorkAndLocalizesThreeLanguages() throws Exception {
+        for (String[] labels : new String[][] {{"en", "Work acceptance", "Work details", "Authorize automatic recovery", "Refresh"}, {"zh-CN", "工作验收", "工作详情", "授权自动恢复", "刷新"}, {"ja", "作業の検収", "作業の詳細", "自動復旧を許可", "更新"}}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = recoveryFixture(); fixture.recoveryFeature = null; fixture.autoRecoveryFeature = true; fixture.recoveryDetails.put("auto_recovery", autoRecovery()); h.set("language", labels[0]); h.call("render"); prepare(h, fixture);
+            NativeDialog work = openWork(h, labels[1]); button(work.body, labels[2]).performClick(); drain(h);
+            assertTrue(button(work.body, labels[3]).isEnabled());
+            for (JSONObject patch : List.of(json("complete", false), json("lifecycle", json("state", "paused", "version", 2)), json("lifecycle", json("state", "ended", "version", 2)), json("auto_recovery", autoRecovery().put("can_authorize", "true").put("can_revoke", "true")), json("auto_recovery", autoRecovery().put("can_authorize", false).put("read_only_reason", "configuration_changed")), json("auto_recovery", JSONObject.NULL))) {
+                fixture.recoveryDetails = recoveryDetails().put("auto_recovery", autoRecovery()); patch.keys().forEachRemaining(key -> NativeRemoteAgents.put(fixture.recoveryDetails, key, patch.opt(key))); button(work.body, labels[4]).performClick(); drain(h); assertFalse(button(work.body, labels[3]).isEnabled()); assertFalse(allText(work.body).contains("work.autoRecovery"));
+            }
+            assertTrue(fixture.workRequests.stream().allMatch(input -> List.of("list", "overview", "details").contains(input.optString("operation"))));
         }
     }
 

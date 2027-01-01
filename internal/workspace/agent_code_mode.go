@@ -203,6 +203,9 @@ func (a *App) codeModeSession(grant agentMCPGrant) (chatmodel.Session, error) {
 	if _, err := a.agentMCP.currentGrant(grant); err != nil {
 		return chatmodel.Session{}, err
 	}
+	if grant.mandate != nil {
+		return a.workMandateCodeModeSession(grant)
+	}
 	chat, ok := a.store.getSession(grant.chat)
 	if !ok || !a.allowsAgentCodeMode(chat) || a.store.isRemoteDelegatedChat(grant.chat) || !a.store.CanControlChat(grant.identity.User.ID, grant.chat) {
 		return chatmodel.Session{}, errors.New("Conversation access denied")
@@ -252,6 +255,12 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 	capabilities = append(capabilities, attentionCapability("respond", "write", "Answer or return one exact Worker Attention. This does not grant permission or expand the work scope.", codeModeSchema(map[string]any{"server": workText(128), "attention_id": workText(128), "task_id": workText(128), "turn_id": workText(128), "text": workText(1024), "option": workInteger(0, 4), "answer_revision": workInteger(0, 16), "return": map[string]any{"type": "boolean"}, "escalate": map[string]any{"type": "boolean"}}, "attention_id", "task_id", "turn_id"), grant, func(ctx context.Context, grant agentMCPGrant, in agentAttentionRespond) (any, error) {
 		return a.respondAgentAttention(ctx, grant.identity, grant.chat, &grant, in)
 	}))
+	if grant.mandate != nil {
+		// A finite work authorization is not general project/admin/meeting authority.
+		capabilities = slices.DeleteFunc(capabilities, func(cap codeModeCapability) bool {
+			return !workMandateCapabilityAllowed(cap.ID)
+		})
+	}
 	if grant.plan {
 		capabilities = slices.DeleteFunc(capabilities, func(cap codeModeCapability) bool { return cap.Access != "read" })
 	}
@@ -428,6 +437,14 @@ func (a *App) callCodeModeCapability(ctx context.Context, grant agentMCPGrant, i
 	}
 	// 每个 api.call 独立获取写许可；脚本发现或后续审批不能重签该快照。
 	grant = current
+	if grant.mandate != nil {
+		if !workMandateCapabilityAllowed(id) {
+			return nil, errors.New("Capability is outside this finite work authorization")
+		}
+		if err := a.checkWorkMandateCapabilityTarget(ctx, grant, id, args); err != nil {
+			return nil, err
+		}
+	}
 	capabilities, err := a.codeModeCapabilities(grant)
 	if err != nil {
 		return nil, err
@@ -449,7 +466,7 @@ func (a *App) callCodeModeCapability(ctx context.Context, grant agentMCPGrant, i
 					return nil, errors.New("This turn is read-only")
 				}
 			}
-			value, err := cap.Call(context.WithValue(ctx, codeModeApprovalGrantKey{}, grant), args)
+			value, err := cap.Call(context.WithValue(workMandateContext(ctx, grant), codeModeApprovalGrantKey{}, grant), args)
 			if err == nil {
 				delivery, _ := ctx.Value(agentAttentionDeliveryKey{}).(*agentAttentionDelivery)
 				delivery.observe(id, value)

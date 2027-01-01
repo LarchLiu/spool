@@ -100,7 +100,7 @@ func (a *App) probeRemoteWork(ctx context.Context, identity authIdentity, peer F
 }
 
 func (a *App) probeRemoteWorkCapability(ctx context.Context, identity authIdentity, peer FederationPeer, capability string, authorize func() error) (bool, error) {
-	ticket, err := a.store.federationIssue(identity, peer.ID)
+	ticket, err := a.federationIssueForSource(ctx, identity, peer.ID)
 	if err != nil {
 		return false, err
 	}
@@ -213,7 +213,11 @@ func (a *App) checkRemoteWorkSelection(ctx context.Context, grant agentMCPGrant,
 }
 
 func (a *App) checkRemoteWorkSourceTx(ctx context.Context, tx *sql.Tx, grant agentMCPGrant, server string) error {
-	if err := a.checkAgentCollaborationSource(ctx, tx, grant.chat, grant.identity.User.ID, grant.identity.TokenHash); err != nil {
+	if grant.mandate != nil {
+		if err := a.checkWorkMandateSourceTx(ctx, tx, *grant.mandate, grant.turn, grant.turn == ""); err != nil {
+			return err
+		}
+	} else if err := a.checkAgentCollaborationSource(ctx, tx, grant.chat, grant.identity.User.ID, grant.identity.TokenHash); err != nil {
 		return err
 	}
 	peer, err := federationPeer(tx, server)
@@ -762,7 +766,22 @@ func (a *App) checkRemoteSharedSource(ctx context.Context, peer FederationPeer, 
 	if taskID != "" && (taskID != request.TaskID || turnID != request.OriginTurn) {
 		return errAgentWorkAccess
 	}
-	if err := a.checkAgentCollaborationSource(ctx, tx, request.OriginChat, user, login); err != nil {
+	var mandate *workMandateAuthority
+	var mandateTurn string
+	if strings.HasPrefix(login, "work_mandate\n") {
+		var body string
+		if err := tx.QueryRowContext(ctx, `SELECT authority,turn_id FROM agent_work_mandate_federation_sources WHERE ref=? AND origin_chat=?`, ref, request.OriginChat).Scan(&body, &mandateTurn); err != nil {
+			return errAgentWorkAccess
+		}
+		var authority workMandateAuthority
+		if json.Unmarshal([]byte(body), &authority) != nil || authority.UserID != user {
+			return errAgentWorkAccess
+		}
+		if err := a.checkWorkMandateSourceTx(ctx, tx, authority, mandateTurn, false); err != nil {
+			return err
+		}
+		mandate = &authority
+	} else if err := a.checkAgentCollaborationSource(ctx, tx, request.OriginChat, user, login); err != nil {
 		return err
 	}
 	current, err := federationPeer(tx, peer.ID)
@@ -773,7 +792,7 @@ func (a *App) checkRemoteSharedSource(ctx context.Context, peer FederationPeer, 
 	if err := json.Unmarshal([]byte(shareBody), &share); err != nil {
 		return err
 	}
-	grant := agentMCPGrant{identity: authIdentity{User: User{ID: user}, TokenHash: login}, chat: request.OriginChat}
+	grant := agentMCPGrant{identity: authIdentity{User: User{ID: user}, TokenHash: login}, chat: request.OriginChat, mandate: mandate, turn: mandateTurn}
 	for _, report := range share.Dependencies {
 		if err := a.checkWorkDependencyAccess(ctx, tx, grant, report.ID); err != nil {
 			return err
@@ -782,6 +801,7 @@ func (a *App) checkRemoteSharedSource(ctx context.Context, peer FederationPeer, 
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	ctx = workMandateContext(ctx, grant)
 	for _, report := range share.Dependencies {
 		if err := a.preflightSharedWorkDependency(ctx, grant.identity, request.OriginChat, report.ID); err != nil {
 			return err
@@ -803,11 +823,14 @@ func (a *App) checkRemoteSharedSource(ctx context.Context, peer FederationPeer, 
 		}
 		return nil
 	}
-	ticket, err := a.store.federationIssue(identity, peer.ID)
+	ticket, err := a.federationIssueForSource(ctx, identity, peer.ID)
 	if err != nil {
 		return err
 	}
 	probe := federationAgentPayload{Operation: "task", OriginChat: request.OriginChat, TaskID: request.TaskID}
+	if mandate != nil {
+		ctx = context.WithValue(ctx, workMandatePreReceiptTaskKey{}, workMandatePreReceiptTask{peer: peer.ID, task: request.TaskID, turn: request.OriginTurn})
+	}
 	answer, err := a.federationSendAuthorized(ctx, peer, federationMessage{Action: federationAgentAction, Value: ticket, Agent: &probe}, authorize)
 	if err != nil {
 		return err
@@ -1008,7 +1031,7 @@ func (a *App) refreshRemoteWorkReports(ctx context.Context, identity authIdentit
 	before := ""
 	var reports []agentWorkReport
 	for pages := 0; pages <= 16; pages++ {
-		ticket, err := a.store.federationIssue(identity, peer.ID)
+		ticket, err := a.federationIssueForSource(ctx, identity, peer.ID)
 		if err != nil {
 			return err
 		}

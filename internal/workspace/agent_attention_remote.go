@@ -101,7 +101,7 @@ func (in remoteAttentionRequest) valid() bool {
 func (a *App) negotiateAttention(ctx context.Context, identity authIdentity, peer FederationPeer, authorize func() error) (bool, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	ticket, err := a.store.federationIssue(identity, peer.ID)
+	ticket, err := a.federationIssueForSource(ctx, identity, peer.ID)
 	if err != nil {
 		return false, err
 	}

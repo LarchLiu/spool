@@ -393,6 +393,7 @@ func (a *App) validateACPInput(chat chatmodel.Session, input messageInput, optio
 
 func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn chatmodel.Turn, emit func(agent.AgentEvent) error, files []uploadedAttachment, writable []string) (agent.AgentResult, error) {
 	finish := func(result agent.AgentResult, runErr error) (agent.AgentResult, error) {
+		runErr = errors.Join(runErr, a.workMandateExecutionStop(ctx, chat.ID, turn.ID))
 		if err := a.store.FinishTurn(chat.ID, turn.ID, result, runErr, statusForAgentError(runErr)); err != nil {
 			return result, err
 		}
@@ -413,7 +414,7 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 			delete(a.liveTurns, chat.ID)
 		}
 		a.liveMu.Unlock()
-		if runErr == nil {
+		if runErr == nil && !isWorkMandateRootTurn(ctx, chat.ID, turn.ID) {
 			a.enqueuePush(pushJob{chatID: chat.ID, turnID: turn.ID, kind: "completed"})
 		}
 		return result, runErr
@@ -427,6 +428,10 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		return finish(agent.AgentResult{}, err)
 	}
 	identity, _ := ctx.Value(agentIdentityKey{}).(authIdentity)
+	mandateSource, hasMandateSource := ctx.Value(workMandateSourceKey{}).(workMandateSource)
+	if hasMandateSource {
+		identity = authIdentity{User: User{ID: mandateSource.authority.UserID}}
+	}
 	if err := a.installACPChat(chat.ID, identity); err != nil {
 		return finish(agent.AgentResult{}, err)
 	}
@@ -478,7 +483,22 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		if !a.enabled(chat.Backend) {
 			return errors.New("ACP profile is unavailable")
 		}
-		if identity.TokenHash != "" {
+		if hasMandateSource {
+			if mandateSource.authority.OriginChat != chat.ID || mandateSource.turn != turn.ID {
+				return os.ErrPermission
+			}
+			tx, err := a.store.db.BeginTx(callCtx, nil)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			if err := a.checkWorkMandateSourceTx(callCtx, tx, mandateSource.authority, turn.ID, false); err != nil {
+				return err
+			}
+			if err := tx.Commit(); err != nil {
+				return err
+			}
+		} else if identity.TokenHash != "" {
 			if err := a.checkACPSource(callCtx, identity, chat.ID); err != nil {
 				return err
 			}
@@ -539,7 +559,11 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 	// Delegated ACP children are bounded to their delegated conversation and any
 	// turn-scoped message grant. Mirror the DSH child lifecycle so the runner
 	// releases its process after success instead of retaining an idle child.
-	request.ReapAfterTurn = hasMessageScope || chat.Delegated
+	request.FreshSession, _ = ctx.Value(workRecoveryUserTurnKey{}).(bool)
+	request.ReapAfterTurn = hasMessageScope || chat.Delegated || hasMandateSource
+	if hasMandateSource {
+		request.FreshSession = true
+	}
 	request.Files, err = a.materializeAttachments(chat.ID, files)
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
@@ -560,6 +584,16 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 			return finish(agent.AgentResult{}, err)
 		}
 		defer messageRelease()
+	} else if hasMandateSource {
+		request.MCP, messageRelease, err = a.agentMCPGrant(ctx, identity, chat.ID, turn.ID)
+		if err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+		defer messageRelease()
+		if request.MCP != nil {
+			request.RestrictHostWrites = func() { a.restrictAgentMCPWrites(request.MCP, turn.ID) }
+			request.SetHostPlanning = a.agentMCPPlanningCallback(request.MCP, turn.ID)
+		}
 	} else {
 		lease, err = a.prepareACPMCP(ctx, identity, chat.ID, turn.ID)
 		if err != nil {

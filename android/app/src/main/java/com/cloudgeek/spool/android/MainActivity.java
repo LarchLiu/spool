@@ -5250,6 +5250,7 @@ public final class MainActivity extends Activity {
     }
 
     private JSONObject turnOperator(JSONObject page, JSONObject turn) {
+        if (turn.optString("actor_kind").equals("work_recovery")) return null;
         String id = turn.optString("user_id"); if (id.isEmpty()) id = page.optString("user_id");
         return id.isEmpty() ? null : person(id);
     }
@@ -5281,7 +5282,14 @@ public final class MainActivity extends Activity {
 
     private void renderTurn(JSONObject page, NativeTurnPresentation value, String key, NativeKeyedViews transcriptViews, boolean renderAnswer) {
         JSONObject turn = value.turn, operator = inputOperator(page, turn, value.parts, 0, value.inputEnd);
-        if (NativeUserRow.hasContent(value.input, value.attachments, value.parts, 0, value.inputEnd)) {
+        if (value.workRecovery) {
+            String source = NativeTurnPresentation.recoverySource(ui, turn);
+            transcriptViews.use(renderAnswer ? key + "/recovery-source" : "recovery-source", source, () -> {
+                TextView notice = presentationText(source + "\n" + ui.t("work.autoRecovery.actorHint"), "text.ui", "muted");
+                notice.setContentDescription(source); return notice;
+            });
+            transcriptViews.use(renderAnswer ? key + "/user-gap" : "user-gap", "", () -> ui.space(22));
+        } else if (NativeUserRow.hasContent(value.input, value.attachments, value.parts, 0, value.inputEnd)) {
             JSONObject voice = NativeUserRow.voice(value.parts, 0, value.inputEnd);
             boolean transcribing = voice != null && voice.optString("id").startsWith("pending-voice-") && value.input.trim().isEmpty();
             java.io.File localFile = voice == null ? null : localVoiceFiles.get(voice.optString("id"));

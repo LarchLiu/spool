@@ -346,6 +346,7 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 	app.startMeetingWorker()
 	app.startFederation()
 	app.adminService = s
+	app.startWorkMandateRuntime(s.ctx)
 	server := &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20,
 		BaseContext: privateDesktopBaseContext(localListener),
 	}
@@ -488,7 +489,14 @@ func (s *Service) stopLocked() error {
 	s.runner = nil
 	s.localAddress = ""
 	_ = server.Close()
-	return errors.Join(app.Close(), s.reclaimVoiceLocked())
+	closeErr := app.Close()
+	var mandateErr error
+	if closeErr == nil {
+		if _, ok := app.runner.(interface{ Close() error }); ok {
+			mandateErr = app.markWorkMandateHostClosed(context.Background())
+		}
+	}
+	return errors.Join(closeErr, mandateErr, s.reclaimVoiceLocked())
 }
 
 func (s *Service) reclaimVoiceLocked() error {

@@ -56,7 +56,7 @@ function fixture() {
 
 test("native session notifications buffer until login and deliver each status without opening a chat", () => {
   const { window, emitNative, received } = fixture();
-  const pending = ["completed", "failed", "approval"].map((kind, i) => ({
+  const pending = ["completed", "failed", "approval", "work_recovery"].map((kind, i) => ({
     chat: `chat-1234567${i}`, user: "user-12345678", kind,
   }));
   emitNative("spool:session-notification", pending[0]);
@@ -69,7 +69,7 @@ test("native session notifications buffer until login and deliver each status wi
   assert.deepEqual(received, [], "showing notifications must not navigate");
   off();
   emitNative("spool:session-notification", pending[0]);
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 4);
   assert.deepEqual(takeDesktopSessionNotifications(window), pending.slice(0, 1));
 });
 

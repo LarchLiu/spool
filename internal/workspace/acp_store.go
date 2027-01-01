@@ -787,6 +787,9 @@ func (s *Store) finishACPTurnLocked(chat chatmodel.Session, turnID string, resul
 	if err = finishWorkRecoveryTurnTx(tx, chat.ID, turn.ID, turn.Status); err != nil {
 		return err
 	}
+	if err = s.recordWorkMandateTurnEndTx(context.Background(), tx, chat.ID, turn.ID, string(turn.Status), workMandateTerminalCause(turn.Status, runErr, stoppedBy)); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}

@@ -20,7 +20,7 @@ import java.util.function.Function;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** 工作事实和人工验收入口；只有明确确认继续才请求新的合法用户回合。 */
+/** 工作事实、人工验收与独立的跨回合自动恢复授权入口。 */
 final class NativeWorkAcceptance {
     private final NativeUi ui;
     private final NativeRemoteAgents.Host host;
@@ -36,11 +36,13 @@ final class NativeWorkAcceptance {
     private final Function<JSONObject, Runnable> callAction;
     private final Map<String, JSONObject> submissions = new LinkedHashMap<>();
     private Map<String, JSONObject> works;
-    private boolean canViewOverview, canViewGrants, canRecover, loadingOverview;
+    private boolean canViewOverview, canViewGrants, canRecover, canAutoRecover, loadingOverview;
     private long listNext, overviewNext;
     private TextView overviewStatus;
     private final java.util.function.BooleanSupplier writable;
-    private JSONObject detailsValue, mutationResult;
+    private JSONObject detailsValue, mutationResult, autoMutationResult;
+    private String autoOperation = "", autoRetryKey = "", autoRequestID = "";
+    private final String[] autoBudget = {"1", "1800", "86400"};
     private String pendingOperation = "", reasonDraft = "";
     private final Map<String, JSONObject> answerDrafts = new LinkedHashMap<>();
 
@@ -106,6 +108,7 @@ final class NativeWorkAcceptance {
                 canViewGrants = Boolean.TRUE.equals(page.opt("work_delegations"));
                 canViewOverview = Boolean.TRUE.equals(page.opt("work_overview"));
                 canRecover = Boolean.TRUE.equals(page.opt("work_recovery"));
+                canAutoRecover = Boolean.TRUE.equals(page.opt("work_auto_recovery"));
                 loadingOverview = canViewOverview;
             }
             merge(submissions, page.optJSONArray("items"), "submission_id"); listNext = page.optLong("next");
@@ -193,7 +196,7 @@ final class NativeWorkAcceptance {
         text(dialog.body, ui.t("work.primaryStage") + ": " + stageLabel(work.optString("primary_stage")));
         JSONObject lifecycle = work.optJSONObject("lifecycle");
         if (lifecycle != null) text(dialog.body, ui.t("work.lifecycle") + ": " + lifecycleLabel(lifecycle) + " · " + lifecycle.optLong("version") + (lifecycle.optString("turn_id").isEmpty() ? "" : " · " + lifecycle.optString("turn_id")));
-        if (canRecover && detailsValue == null) button("work.details", () -> details(work));
+        if ((canRecover || canAutoRecover) && detailsValue == null) button("work.details", () -> details(work));
         if (!Boolean.TRUE.equals(work.opt("complete"))) text(dialog.body, ui.t("work.incomplete"));
         text(dialog.body, ui.t("work.counters")); text(dialog.body, ui.t("work.overlappingCounters"));
         JSONObject counters = work.optJSONObject("counters");
@@ -253,7 +256,9 @@ final class NativeWorkAcceptance {
     private String recoveryReason() {
         if (!writable.getAsBoolean()) return ui.t("work.reason.read_only");
         if (detailsValue == null || !Boolean.TRUE.equals(detailsValue.opt("complete"))) return ui.t("work.reason.facts_incomplete");
-        String reason = detailsValue.optString("read_only_reason");
+        return recoveryReason(detailsValue.optString("read_only_reason"));
+    }
+    private String recoveryReason(String reason) {
         return switch (reason) {
             case "permission_denied" -> ui.t("work.reason.permission_denied");
             case "read_only" -> ui.t("work.reason.read_only");
@@ -266,13 +271,13 @@ final class NativeWorkAcceptance {
         };
     }
     private void details(JSONObject work) {
-        if (!canRecover) return;
+        if (!canRecover && !canAutoRecover) return;
         request(json("operation", "details", "work_id", work.optString("work_id"), "spec_revision", work.optInt("spec_revision")), value -> {
-            detailsValue = value; mutationResult = null; pendingOperation = reasonDraft = ""; answerDrafts.clear(); renderDetails();
+            detailsValue = value; mutationResult = autoMutationResult = null; pendingOperation = reasonDraft = autoOperation = ""; answerDrafts.clear(); resetAutoBudget(); renderDetails();
         });
     }
     private void refreshDetails(String workID, long after) {
-        if (!canRecover) return;
+        if (!canRecover && !canAutoRecover) return;
         JSONObject input = json("operation", "overview"); if (after > 0) NativeRemoteAgents.put(input, "after", after);
         request(input, page -> {
             JSONArray items = page.optJSONArray("items");
@@ -300,6 +305,111 @@ final class NativeWorkAcceptance {
             renderDetails();
         });
     }
+    private void resetAutoBudget() { autoBudget[0] = "1"; autoBudget[1] = "1800"; autoBudget[2] = "86400"; }
+    private JSONObject autoRecovery() { return detailsValue == null ? null : detailsValue.optJSONObject("auto_recovery"); }
+    private static boolean safeInteger(Object value) {
+        if (!(value instanceof Number)) return false;
+        double number = ((Number) value).doubleValue();
+        return Double.isFinite(number) && number >= 0 && number <= 9007199254740991d && Math.floor(number) == number;
+    }
+    private boolean canAuthorizeAuto() {
+        JSONObject auto = autoRecovery(), lifecycle = detailsValue == null ? null : detailsValue.optJSONObject("lifecycle");
+        return canAutoRecover && writable.getAsBoolean() && detailsValue != null && Boolean.TRUE.equals(detailsValue.opt("complete")) && !detailsValue.optString("recovery_version").isEmpty()
+                && lifecycle != null && lifecycle.optString("state").equals("active") && safeInteger(lifecycle.opt("version")) && auto != null && Boolean.TRUE.equals(auto.opt("can_authorize"));
+    }
+    private boolean canRevokeAuto() {
+        JSONObject auto = autoRecovery(), mandate = auto == null ? null : auto.optJSONObject("mandate");
+        // Protective self-revocation must remain possible without general project write/view access.
+        return canAutoRecover && auto != null && Boolean.TRUE.equals(auto.opt("can_revoke")) && mandate != null && !mandate.optString("mandate_id").isEmpty() && safeInteger(mandate.opt("version"));
+    }
+    private boolean validAutoBudget() {
+        JSONObject auto = autoRecovery(), limits = auto == null ? null : auto.optJSONObject("limits");
+        if (limits == null) return false;
+        String[] mins = {"min_attempts", "min_active_seconds", "min_expires_seconds"}, maxs = {"max_attempts", "max_active_seconds", "max_expires_seconds"};
+        for (int i = 0; i < autoBudget.length; i++) {
+            if (!autoBudget[i].matches("[0-9]+") || !safeInteger(limits.opt(mins[i])) || !safeInteger(limits.opt(maxs[i]))) return false;
+            try {
+                long value = Long.parseLong(autoBudget[i]), min = limits.optLong(mins[i]), max = limits.optLong(maxs[i]);
+                if (min <= 0 || max < min || value < min || value > max) return false;
+            } catch (NumberFormatException invalid) { return false; }
+        }
+        return true;
+    }
+    private String autoState(String state) {
+        return switch (state) {
+            case "authorized" -> ui.t("work.autoRecovery.state.authorized");
+            case "active" -> ui.t("work.autoRecovery.state.active");
+            case "revoked" -> ui.t("work.autoRecovery.state.revoked");
+            case "expired" -> ui.t("work.autoRecovery.state.expired");
+            case "exhausted" -> ui.t("work.autoRecovery.state.exhausted");
+            case "needs_attention" -> ui.t("work.autoRecovery.state.needs_attention");
+            default -> ui.t("work.stage.unknown") + " · " + state;
+        };
+    }
+    private void autoReceipt(JSONObject result) {
+        text(dialog.body, ui.t("work.autoRecovery.receipt") + ": " + autoState(result.optString("state")));
+        JSONObject mandate = result.optJSONObject("mandate");
+        if (mandate != null) text(dialog.body, ui.t("work.autoRecovery.mandate") + ": " + references(mandate, "mandate_id", "version", "turn_id"));
+    }
+    private void mutateAuto(String operation) {
+        boolean authorize = operation.equals("authorize_auto_recovery");
+        if (!canAutoRecover || (authorize ? !canAuthorizeAuto() || !validAutoBudget() : !canRevokeAuto())) return;
+        JSONObject overview = detailsValue.optJSONObject("overview"); if (overview == null) return;
+        JSONObject input = json("operation", operation, "work_id", overview.optString("work_id"));
+        if (authorize) {
+            NativeRemoteAgents.put(input, "spec_revision", overview.optInt("spec_revision")); NativeRemoteAgents.put(input, "recovery_version", detailsValue.optString("recovery_version"));
+            NativeRemoteAgents.put(input, "max_attempts", Long.parseLong(autoBudget[0])); NativeRemoteAgents.put(input, "max_active_seconds", Long.parseLong(autoBudget[1])); NativeRemoteAgents.put(input, "expires_in_seconds", Long.parseLong(autoBudget[2]));
+        } else {
+            JSONObject mandate = autoRecovery().optJSONObject("mandate");
+            NativeRemoteAgents.put(input, "mandate_id", mandate.optString("mandate_id")); NativeRemoteAgents.put(input, "mandate_version", mandate.optLong("version"));
+        }
+        String key = input.toString(); if (!key.equals(autoRetryKey)) { autoRetryKey = key; autoRequestID = UUID.randomUUID().toString(); }
+        NativeRemoteAgents.put(input, "request_id", autoRequestID);
+        request(input, value -> {
+            autoRetryKey = autoRequestID = autoOperation = ""; autoMutationResult = value; mutationResult = null;
+            detailsValue = value.optJSONObject("details"); pendingOperation = reasonDraft = ""; answerDrafts.clear(); resetAutoBudget();
+            if (detailsValue == null) { works = null; submissions.clear(); }
+            renderDetails();
+        });
+    }
+    private void renderAutoRecovery(List<Runnable> gates) {
+        JSONObject auto = autoRecovery(), mandate = auto == null ? null : auto.optJSONObject("mandate");
+        text(dialog.body, ui.t("work.autoRecovery")); text(dialog.body, ui.t("work.autoRecovery.warning")); text(dialog.body, ui.t("work.autoRecovery.budgetHint")); text(dialog.body, ui.t("work.autoRecovery.approvalHint")); text(dialog.body, ui.t("work.autoRecovery.stopHint"));
+        if (autoMutationResult != null) autoReceipt(autoMutationResult);
+        if (mandate == null) text(dialog.body, ui.t("work.autoRecovery.notAuthorized"));
+        else {
+            text(dialog.body, ui.t("work.autoRecovery.mandate") + ": " + references(mandate, "mandate_id", "version", "turn_id")); text(dialog.body, autoState(mandate.optString("state")));
+            text(dialog.body, ui.t("work.autoRecovery.attemptsUsed") + ": " + mandate.optLong("attempts_used") + " / " + mandate.optLong("max_attempts"));
+            text(dialog.body, ui.t("work.autoRecovery.spentSeconds") + ": " + mandate.optLong("spent_active_seconds") + " / " + mandate.optLong("max_active_seconds"));
+            text(dialog.body, ui.t("work.autoRecovery.expiresAt") + ": " + mandate.optLong("expires_at")); if (!mandate.optString("reason").isEmpty()) text(dialog.body, mandate.optString("reason"));
+        }
+        if (auto == null || !Boolean.TRUE.equals(auto.opt("complete"))) text(dialog.body, ui.t("work.autoRecovery.incomplete"));
+        TextView restriction = text(dialog.body, recoveryReason(auto == null ? "" : auto.optString("read_only_reason")));
+        gates.add(() -> restriction.setVisibility(!canAuthorizeAuto() || auto != null && !auto.optString("read_only_reason").isEmpty() ? View.VISIBLE : View.GONE));
+        text(dialog.body, ui.t("work.autoRecovery.attempts")); JSONArray attempts = auto == null ? null : auto.optJSONArray("attempts");
+        for (int i = 0; attempts != null && i < attempts.length(); i++) {
+            JSONObject attempt = attempts.optJSONObject(i); if (attempt == null) continue;
+            text(dialog.body, attempt.optString("state") + (attempt.optString("reason").isEmpty() ? "" : " · " + attempt.optString("reason"))); text(dialog.body, ui.t("work.reference") + ": " + references(attempt, "attempt_id", "source_turn", "turn_id"));
+        }
+        Button authorize = button("work.autoRecovery.authorize", () -> { autoOperation = "authorize_auto_recovery"; pendingOperation = ""; resetAutoBudget(); renderDetails(); });
+        Button revoke = button("work.autoRecovery.revoke", () -> { autoOperation = "revoke_auto_recovery"; pendingOperation = ""; renderDetails(); });
+        gates.add(() -> { authorize.setEnabled(!busy && canAuthorizeAuto()); revoke.setEnabled(!busy && canRevokeAuto()); });
+        if (autoOperation.isEmpty()) return;
+        String operation = autoOperation; boolean authorizing = operation.equals("authorize_auto_recovery");
+        text(dialog.body, ui.t(authorizing ? "work.autoRecovery.authorize" : "work.autoRecovery.revoke")); text(dialog.body, ui.t(authorizing ? "work.autoRecovery.warning" : "work.autoRecovery.stopHint"));
+        if (authorizing) {
+            String[] labels = {"work.autoRecovery.maxAttempts", "work.autoRecovery.maxActiveSeconds", "work.autoRecovery.expiresSeconds"};
+            String[] mins = {"min_attempts", "min_active_seconds", "min_expires_seconds"}, maxs = {"max_attempts", "max_active_seconds", "max_expires_seconds"}; JSONObject limits = auto == null ? null : auto.optJSONObject("limits");
+            for (int i = 0; i < autoBudget.length; i++) {
+                final int index = i; text(dialog.body, ui.t(labels[i]) + (limits == null ? "" : " · " + limits.optLong(mins[i]) + "–" + limits.optLong(maxs[i])));
+                EditText input = new EditText(ui.context); input.setContentDescription(ui.t(labels[i])); input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); input.setText(autoBudget[i]); dialog.body.addView(input);
+                watch(input, () -> { autoBudget[index] = input.getText().toString(); eligibility.run(); }); gates.add(() -> input.setEnabled(!busy && canAuthorizeAuto()));
+            }
+            text(dialog.body, ui.t("work.autoRecovery.budgetHint")); text(dialog.body, ui.t("work.autoRecovery.approvalHint"));
+        } else if (mandate != null) text(dialog.body, ui.t("work.autoRecovery.mandate") + ": " + references(mandate, "mandate_id", "version"));
+        Button confirm = button("Confirm", () -> mutateAuto(operation)); gates.add(() -> confirm.setEnabled(!busy && (authorizing ? canAuthorizeAuto() && validAutoBudget() : canRevokeAuto())));
+        button("Cancel", () -> { autoOperation = ""; renderDetails(); });
+    }
     private void executionReference(JSONObject reference) {
         text(dialog.body, ui.t("work.reference") + ": " + references(reference, "item_id", "item_revision", "submission_id", "candidate_id", "server", "project_id", "agent", "workspace_id", "task_id", "turn_id", "attention_id"));
         Runnable open = callAction.apply(reference); if (open != null) button("work.openCall", open);
@@ -309,6 +419,7 @@ final class NativeWorkAcceptance {
             case "active" -> ui.t("work.response.active");
             case "saved" -> ui.t("work.response.saved");
             case "checked" -> ui.t("work.response.checked");
+            case "reserved" -> ui.t("work.response.reserved");
             case "admitted" -> ui.t("work.response.admitted");
             case "running" -> ui.t("work.response.running");
             case "interrupted" -> ui.t("work.response.interrupted");
@@ -319,7 +430,11 @@ final class NativeWorkAcceptance {
     }
     private void renderDetails() {
         reset();
-        button("Back", () -> { detailsValue = mutationResult = null; pendingOperation = reasonDraft = ""; answerDrafts.clear(); list(0); });
+        if (detailsValue == null) {
+            if (autoMutationResult != null) { autoReceipt(autoMutationResult); text(dialog.body, ui.t("work.autoRecovery.detailsUnavailable")); text(dialog.body, ui.t("work.autoRecovery.stopHint")); }
+            return;
+        }
+        button("Back", () -> { detailsValue = mutationResult = autoMutationResult = null; pendingOperation = reasonDraft = autoOperation = ""; answerDrafts.clear(); list(0); });
         text(dialog.body, ui.t("work.details")); text(dialog.body, ui.t("work.detailsReadOnly"));
         JSONObject overview = detailsValue.optJSONObject("overview"), lifecycle = detailsValue.optJSONObject("lifecycle"), spec = detailsValue.optJSONObject("spec");
         if (overview == null || spec == null) { text(dialog.body, ui.t("work.reason.facts_incomplete")); return; }
@@ -355,6 +470,7 @@ final class NativeWorkAcceptance {
             text(dialog.body, stageLabel(blocker.optString("kind")) + (blocker.optString("owner").isEmpty() ? "" : " · " + ui.t("work.owner") + ": " + ownerLabel(blocker.optString("owner")))); executionReference(blocker);
         }
         List<Runnable> gates = new ArrayList<>();
+        if (canAutoRecover) renderAutoRecovery(gates);
         Button check = button("work.check", () -> recover("check", new JSONObject())); gates.add(() -> check.setEnabled(!busy && recoveryAllowed("check")));
         text(dialog.body, ui.t("work.questions")); text(dialog.body, ui.t("work.saveAnswerHint")); JSONArray questions = detailsValue.optJSONArray("questions");
         for (int i = 0; questions != null && i < questions.length(); i++) {
@@ -376,7 +492,7 @@ final class NativeWorkAcceptance {
         text(dialog.body, ui.t("work.continueWarning")); text(dialog.body, ui.t("work.manualStateHint")); EditText reason = input("work.reason", 512); reason.setText(reasonDraft); watch(reason, () -> { reasonDraft = reason.getText().toString(); eligibility.run(); });
         for (String operation : List.of("continue", "pause", "end")) {
             String label = operation.equals("continue") ? "work.continue" : operation.equals("pause") ? "work.pause" : "work.end";
-            Button action = button(label, () -> { pendingOperation = operation; renderDetails(); });
+            Button action = button(label, () -> { pendingOperation = operation; autoOperation = ""; renderDetails(); });
             gates.add(() -> action.setEnabled(!busy && recoveryAllowed(operation) && (operation.equals("continue") || validBasis(reason, 512))));
         }
         if (!pendingOperation.isEmpty()) {

@@ -247,7 +247,7 @@ func execInTransaction(db *sql.DB, fn func(*sql.Tx) error) error {
 func initializeStoreSchema(db *sql.DB) error {
 	// 将建表 DDL 合并到单事务执行，避免每条语句各自触发 WAL 锁与磁盘同步。
 	if err := execInTransaction(db, func(tx *sql.Tx) error {
-		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + workDelegationSchema + agentWorkRemoteSchema + agentWorkRemoteReworkSchema + agentWorkRemoteCandidateSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkHostCheckSchema + agentWorkIndependentReviewSchema + agentWorkAcceptanceSchema + agentWorkReworkSchema + agentWorkCommandSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentWorkProgressSchema + workRecoverySchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
+		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + agentWorkSchema + workDelegationSchema + agentWorkRemoteSchema + agentWorkRemoteReworkSchema + agentWorkRemoteCandidateSchema + agentWorkCandidateSchema + agentWorkEvidenceSchema + agentWorkCheckSchema + agentWorkHostCheckSchema + agentWorkIndependentReviewSchema + agentWorkAcceptanceSchema + agentWorkReworkSchema + agentWorkCommandSchema + agentWorkHumanSchema + agentWorkPendingSchema + agentWorkProgressSchema + workRecoverySchema + workMandateSchema + workMandateSourceSchema + agentAttentionSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
 		return err
 	}); err != nil {
 		return err
@@ -741,8 +741,19 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 		}
 	}
 	actorUser, actorKind := t.UserID, "user"
-	if t.UserID == chatmodel.SpoolBotID {
+	if message.workMandate != nil {
+		v := *message.workMandate
+		if message.agentIdentity != nil || message.agentTaskMessages != nil || !message.freshNativeSession || message.checkTurnCommit == nil || v.UserID != t.UserID || v.OriginChat != id || !validWorkMandateAuthority(v) {
+			return chatmodel.Turn{}, os.ErrPermission
+		}
+		actorKind = "work_recovery"
+		t.ActorKind, t.MandateID, t.MandateVersion, t.MandateAttemptID = actorKind, v.MandateID, v.Version, v.AttemptID
+	} else if t.UserID == chatmodel.SpoolBotID {
 		actorUser, actorKind = "", "bot"
+	} else if message.agentIdentity != nil && message.agentTaskMessages == nil {
+		if err = s.invalidateWorkMandateUserInputTx(ctx, tx, id, *message.agentIdentity); err != nil {
+			return chatmodel.Turn{}, err
+		}
 	}
 	if _, err = tx.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,actor_kind,native_session_id,source_offset,source_path,source_anchor,started_at) VALUES(?,?,NULLIF(?,''),?,?,?,?,?,?)`, id, t.ID, actorUser, actorKind, v.NativeSessionID, t.SourceOffset, t.SourcePath, t.SourceAnchor, t.StartedAt); err != nil {
 		return chatmodel.Turn{}, err
@@ -982,6 +993,9 @@ func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr e
 		t.Actions = append(t.Actions, action)
 	}
 	if err = finishWorkRecoveryTurnTx(tx, id, turnID, t.Status); err != nil {
+		return err
+	}
+	if err = s.recordWorkMandateTurnEndTx(context.Background(), tx, id, turnID, string(t.Status), workMandateTerminalCause(t.Status, runErr, stoppedBy)); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -1341,6 +1355,9 @@ func (s *Store) SetInterrupted() error {
 		return err
 	}
 	defer tx.Rollback()
+	if err = s.recordWorkMandateRestartTx(context.Background(), tx); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(`UPDATE acp_turn_metadata SET status=?,finished_at=? WHERE status=?`, chatmodel.StatusInterrupted, time.Now().UnixMilli(), chatmodel.StatusRunning); err != nil {
 		return err
 	}

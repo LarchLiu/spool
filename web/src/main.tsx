@@ -67,6 +67,7 @@ import { LoginStory } from "./login-story";
 import { ComposerSendButton } from "./composer-send-button";
 import { RemoteCalls, RemoteTargetChip, RemoteTargetMenu, useRemoteAgents } from "./remote-agents";
 import { WorkAcceptanceControl } from "./work-acceptance";
+import { workRecoverySource } from "./turn-presentation";
 import { DeliveryStatus, deliveryReceipt, type LocalDelivery } from "./message-delivery";
 import { QueuedMessages } from "./queued-messages";
 import { CommandNotice, CommandResults } from "./command-notice";
@@ -4310,6 +4311,8 @@ function App() {
                   const operator = turnOperator(chat, turn, displayUser, resolveProfile, input);
                   const start = parts.indexOf(input[0]);
                   const first = initial || start === 0;
+                  const recoverySource = first && workRecoverySource(turn, t);
+                  if (recoverySource) return <section className="command-notice" aria-label={recoverySource} role="note"><strong>{recoverySource}</strong><p>{t("work.autoRecovery.actorHint")}</p></section>;
                   const userText = input
                     .filter(
                       (part) => part.role === "user" && part.kind === "text",

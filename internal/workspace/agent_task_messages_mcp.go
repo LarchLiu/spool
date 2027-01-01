@@ -60,6 +60,11 @@ func (a *App) agentTaskMessageSession(grant agentMCPGrant) (chatmodel.Session, e
 	if grant.messageTask == nil || !chatmodel.ValidID(grant.chat) || !chatmodel.ValidID(grant.turn) {
 		return chatmodel.Session{}, errAgentTaskMessageAccess
 	}
+	if grant.messageTask.remoteMandate != nil {
+		if err := a.checkRemoteWorkMandateMessageSource(ctx, *grant.messageTask); err != nil {
+			return chatmodel.Session{}, err
+		}
+	}
 	tx, err := a.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return chatmodel.Session{}, err
@@ -463,6 +468,9 @@ func (a *App) callParentAgentMessage(ctx context.Context, grant agentMCPGrant, o
 }
 
 func (a *App) checkAgentTaskMessageLocalReader(ctx context.Context, tx *sql.Tx, grant agentMCPGrant) error {
+	if grant.mandate != nil {
+		return a.checkWorkMandateSourceTx(ctx, tx, *grant.mandate, grant.turn, false)
+	}
 	scope := agentTaskMessageScope{peer: localAgentServer, parent: grant.chat, user: grant.identity.User.ID, sourceTokenHash: grant.identity.TokenHash}
 	if err := a.store.checkAgentTaskMessageChildSource(ctx, tx, scope); err != nil {
 		return err

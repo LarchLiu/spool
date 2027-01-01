@@ -12,7 +12,16 @@ import {
   reconcileMetadata,
   prependHistory,
 } from "../.test-build/chat-state.js";
-import { turnPresentation } from "../.test-build/turn-presentation.js";
+import { turnPresentation, workRecoverySource } from "../.test-build/turn-presentation.js";
+import { translator } from "../src/i18n.ts";
+
+test("host work recovery actor has an explicit non-human source in all clients' languages", () => {
+  for (const [locale, label] of [["en", "Work-authorized automatic recovery"], ["zh-CN", "工作授权自动恢复"], ["ja", "作業の許可に基づく自動復旧"]]) {
+    const t = translator(locale);
+    assert.equal(workRecoverySource({ actor_kind: "work_recovery", user_id: "real-authorizer" }, t), label);
+    for (const actor_kind of [undefined, "user", "bot", "work_recovery_unknown"]) assert.equal(workRecoverySource({ actor_kind }, t), undefined);
+  }
+});
 
 test("all task assignees can control chat, while regular shared chats stay owner-only", () => {
   const task = {

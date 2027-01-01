@@ -425,7 +425,7 @@ func (a *App) delegationDSHCatalog(ctx context.Context, user, parent, peer, subj
 // corresponding unsupported error; no other backend is used as a fallback.
 func (a *App) probeRemoteDynamicDelegation(ctx context.Context, identity authIdentity, peer FederationPeer, backend chatmodel.Backend, authorize func() error) (federationDelegationSupport, error) {
 	var result federationDelegationSupport
-	ticket, err := a.store.federationIssue(identity, peer.ID)
+	ticket, err := a.federationIssueForSource(ctx, identity, peer.ID)
 	if err != nil {
 		return result, err
 	}

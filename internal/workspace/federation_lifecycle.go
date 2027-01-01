@@ -95,6 +95,14 @@ func (a *App) federationMaintain(ctx context.Context) {
 		if err != nil || peer.Transport == "" {
 			continue
 		}
+		if typed, sourceErr := a.store.currentWorkMandateFederationRef(ctx, peer, ref.ref); typed {
+			if sourceErr == nil {
+				continue // An active Mandate is deliberately not an auth_sessions login.
+			}
+			_, _ = a.store.db.ExecContext(ctx, `UPDATE federation_sources SET revoked=1 WHERE ref=?`, ref.ref)
+		} else if sourceErr != nil {
+			continue // Storage uncertainty is not evidence that a typed source logged out.
+		}
 		if _, err = a.federationCall(ctx, peer, federationCancel, ref.ref); err == nil {
 			_, _ = a.store.db.ExecContext(ctx, `DELETE FROM federation_sources WHERE ref=?`, ref.ref)
 		}

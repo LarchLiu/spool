@@ -54,6 +54,15 @@ test("foreground current-session events clear its indicator while other and back
   );
 });
 
+test("work recovery updates remain unread information, isolated by account and cleared on view", () => {
+  const update = { ...note("first", "work_recovery"), sent_at: 2000 };
+  const older = { ...note("first", "completed"), sent_at: 1000 };
+  const state = receiveSessionNotifications({}, [update], user);
+  assert.equal(state.first.kind, "work_recovery");
+  assert.deepEqual({ ...receiveSessionNotifications(state, [older, note("first", "approval", "another-user-123456")], user) }, { first: update });
+  assert.deepEqual({ ...receiveSessionNotifications(state, [update], user, "first") }, {});
+});
+
 test("late events retain a newer session status while legacy events remain compatible", () => {
   const current = { ...note("first", "approval"), sent_at: 2000 };
   const late = { ...note("first", "completed"), sent_at: 1000 };

@@ -3,6 +3,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ProjectChatStatus } from "../.test-build/components/web/src/project-chat-status.js";
+import { translator } from "../src/i18n.ts";
 
 const t = (key) => `translated:${key}`;
 const render = (chats, notifications = {}, collapsed = true) =>
@@ -61,6 +62,8 @@ test("loading and every unread notification kind can appear together without dup
     "approval",
     "another-completed",
     "another-approval",
+    "work-recovery",
+    "another-work-recovery",
   ].map((id) => ({
     id,
     status: id === "running" ? "running" : "idle",
@@ -71,12 +74,28 @@ test("loading and every unread notification kind can appear together without dup
     approval: "approval",
     "another-completed": "completed",
     "another-approval": "approval",
+    "work-recovery": "work_recovery",
+    "another-work-recovery": "work_recovery",
   };
   const html = render(chats, notifications);
   assert.equal((html.match(/role="status"/g) || []).length, 1);
-  assert.deepEqual(statuses(html), ["approval", "failed", "completed"]);
-  for (const label of ["Completed", "Failed", "Approval required"])
+  assert.deepEqual(statuses(html), ["approval", "failed", "work_recovery", "completed"]);
+  for (const label of ["Completed", "Failed", "Approval required", "Work auto-recovery"])
     assert.ok(html.includes(`aria-label="translated:${label}"`));
+});
+
+test("work recovery badges have their own informational label in all three languages", () => {
+  for (const [locale, label] of [["en", "Work auto-recovery"], ["zh-CN", "工作自动恢复"], ["ja", "作業の自動復旧"]]) {
+    const t = translator(locale);
+    const html = renderToStaticMarkup(createElement(ProjectChatStatus, {
+      collapsed: true, chats: [{ id: "existing-work", status: "idle" }], notifications: { "existing-work": "work_recovery" }, t,
+    }));
+    assert.deepEqual(statuses(html), ["work_recovery"]);
+    assert.ok(html.includes(`aria-label="${label}"`));
+    assert.ok(html.includes(`title="${label}"`));
+    for (const other of ["Completed", "Failed", "Approval required"])
+      assert.ok(!html.includes(`aria-label="${t(other)}"`));
+  }
 });
 
 test("a project includes conversations past the initial sidebar page and excludes other projects", () => {

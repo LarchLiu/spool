@@ -32,10 +32,13 @@ public class MainActivityPushTest {
         if (Build.VERSION.SDK_INT >= 33) Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
     }
     private JSONObject notice(MainActivityGoalTest.Harness h, String server, String account) throws Exception {
+        return notice(h, server, account, "completed");
+    }
+    private JSONObject notice(MainActivityGoalTest.Harness h, String server, String account, String kind) throws Exception {
         enable(h);
         JSONObject route = NativePush.route(h.activity, server, account, "Test server", "https://fixture.invalid");
         JSONObject note = new JSONObject().put("id", "event-push-test").put("user", account).put("chat", "chat-two")
-                .put("peer", "").put("kind", "completed").put("title", "Task completed").put("body", "Open Spool").put("sent_at", System.currentTimeMillis());
+                .put("peer", "").put("kind", kind).put("title", "Session update").put("body", "Open Spool").put("sent_at", System.currentTimeMillis());
         assertTrue(NativePush.receive(h.activity, new NativePushTest().encrypt(route, note)));
         return new JSONObject(note.toString()).put("server", server).put("route", route.getString("route"));
     }
@@ -60,14 +63,14 @@ public class MainActivityPushTest {
                 ReflectionHelpers.ClassParameter.from(Object.class, note), ReflectionHelpers.ClassParameter.from(int.class, h.<Integer>get("workspaceEpoch")));
     }
     @Test public void clickOpensTheOwnedConversationAndClearsItsNotification() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        for (String kind : new String[] {"completed", "work_recovery"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             try {
                 navigation(h, true);
                 ReflectionHelpers.callInstanceMethod(h.activity, "openPeople", ReflectionHelpers.ClassParameter.from(String.class, "user-bob"));
                 assertNotNull(h.get("peoplePanel"));
                 String server = h.<ServerProfiles>get("serverProfiles").selected;
                 MainActivityGoalTest.ShadowClient.responder = call -> readTarget(h, call, false);
-                JSONObject note = notice(h, server, "alice");
+                JSONObject note = notice(h, server, "alice", kind);
                 click(h, note);
                 h.io.run();
                 assertEquals("chat-two", h.<String>get("chatID"));

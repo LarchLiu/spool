@@ -16,6 +16,7 @@ type turnControl struct {
 	ctx        context.Context
 	wiki       *dshWikiQuestionScope
 	wikiConfig *dshWikiTurnConfig
+	mandate    *workMandateAuthority
 }
 
 // The caller holds turnMu, so cancellation is registered before work can start.
@@ -216,6 +217,10 @@ func (a *App) stopTurnResponse(w http.ResponseWriter, r *http.Request, chat chat
 			}
 		}
 		apiError(w, 409, "This turn is no longer running")
+		return
+	}
+	if err := a.store.recordWorkMandateTurnCause(chat.ID, input.TurnID, "user_stop"); err != nil {
+		apiError(w, 500, "Could not record this stop request")
 		return
 	}
 	if chat.Backend == chatmodel.BackendDSH {

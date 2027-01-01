@@ -22,7 +22,14 @@ type workRecoveryInputsKey struct{}
 
 // 只存输入核验状态；原候选、检查收据和人工决定不被改写。
 func (a *App) prepareWorkRecoveryInputs(ctx context.Context, identity authIdentity, in agentWorkHumanRequest, spec agentWorkSpec) (context.Context, error) {
-	value, err := a.humanWorkOperation(ctx, identity, in.OriginChat, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {
+	return a.prepareWorkRecoveryInputsForScope(ctx, agentMCPGrant{identity: identity, chat: in.OriginChat}, in, spec, func(ctx context.Context, call func(*sql.Tx, agentMCPGrant) (any, error)) (any, error) {
+		return a.humanWorkOperation(ctx, identity, in.OriginChat, call)
+	})
+}
+
+func (a *App) prepareWorkRecoveryInputsForScope(ctx context.Context, initial agentMCPGrant, in agentWorkHumanRequest, spec agentWorkSpec, operation func(context.Context, func(*sql.Tx, agentMCPGrant) (any, error)) (any, error)) (context.Context, error) {
+	identity := initial.identity
+	value, err := operation(ctx, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {
 		rows, err := tx.QueryContext(ctx, `SELECT s.submission_id FROM agent_work_submissions s JOIN agent_work_candidates c ON c.candidate_id=s.candidate_id JOIN agent_work_items i ON i.item_id=s.item_id AND i.revision=s.item_revision WHERE s.user_id=? AND s.origin_chat=? AND i.work_id=? AND i.spec_revision=? AND json_extract(i.body,'$.required')=1 AND NOT EXISTS(SELECT 1 FROM agent_work_items newer WHERE newer.item_id=i.item_id AND newer.revision>i.revision) AND NOT EXISTS(SELECT 1 FROM agent_work_submissions n WHERE n.user_id=s.user_id AND n.origin_chat=s.origin_chat AND n.item_id=s.item_id AND n.sequence>s.sequence) ORDER BY s.sequence LIMIT 257`, identity.User.ID, in.OriginChat, spec.WorkID, spec.Revision)
 		if err != nil {
 			return nil, err
@@ -47,7 +54,7 @@ func (a *App) prepareWorkRecoveryInputs(ctx context.Context, identity authIdenti
 	}
 	observed := []workCandidateSnapshot{}
 	for _, id := range ids {
-		value, err := a.humanWorkOperation(ctx, identity, in.OriginChat, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {
+		value, err := operation(ctx, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {
 			_, candidate, err := a.readWorkSubmission(ctx, tx, scope, id)
 			if err != nil {
 				return nil, err
@@ -82,7 +89,7 @@ func (a *App) prepareWorkRecoveryInputs(ctx context.Context, identity authIdenti
 			}
 			issue = "candidate_inputs_unverified"
 		}
-		_, err = a.humanWorkOperation(ctx, identity, in.OriginChat, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {
+		_, err = operation(ctx, func(tx *sql.Tx, scope agentMCPGrant) (any, error) {
 			if err := snapshot.checkCurrent(ctx, a, tx, scope); err != nil {
 				return nil, err
 			}
@@ -346,6 +353,11 @@ func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in a
 				life.TurnVersion = life.Version
 			}
 		}
+		if slices.Contains([]string{"continue", "pause", "end"}, in.Operation) {
+			if err := a.invalidateWorkMandatesTx(ctx, tx, scope, spec.WorkID, "user_"+in.Operation); err != nil {
+				return nil, err
+			}
+		}
 		record.Version = life.TurnVersion
 		if err := writeWorkLifecycle(ctx, tx, scope, spec.WorkID, life); err != nil {
 			return nil, err
@@ -364,6 +376,9 @@ func (a *App) humanWorkRecovery(ctx context.Context, identity authIdentity, in a
 	}
 	reservation := value.(reserved)
 	record := reservation.record
+	if reservation.created && slices.Contains([]string{"continue", "pause", "end"}, in.Operation) {
+		a.cancelWorkMandatesForWork(identity.User.ID, in.OriginChat, in.WorkID)
+	}
 	if !reservation.created || in.Operation != "continue" {
 		if reservation.created && reservation.stopTurn != "" {
 			a.stopWorkRecoveryTurn(ctx, identity, in.OriginChat, record, reservation.stopTurn)
@@ -590,7 +605,7 @@ func (a *App) workRecoveryResponse(ctx context.Context, identity authIdentity, i
 		return agentWorkRecoveryResponse{}, err
 	}
 	state := record.State
-	if state == "reserved" || state == "finished" {
+	if state == "finished" {
 		state = "admitted"
 	}
 	return agentWorkRecoveryResponse{RecoveryID: record.ID, TurnID: record.TurnID, State: state, Details: details}, nil

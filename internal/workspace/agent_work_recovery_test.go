@@ -376,6 +376,59 @@ func TestWorkRecoveryContinueOnlyAuthorizesRemainingRequiredScope(t *testing.T) 
 	}
 }
 
+func TestWorkRecoveryCleanupRechecksCandidatesAndSharedQueues(t *testing.T) {
+	for _, change := range []string{"candidate", "queued_before_details", "queued_during_cleanup"} {
+		t.Run(change, func(t *testing.T) {
+			f := newWorkHumanFixture(t, false)
+			recoveryAcceptanceForTest(t, f, true)
+			addOverviewItem(t, f.m, f.candidate.WorkID, 1, true, "Remaining work")
+			finishRecoveryParentForTest(t, f)
+			runner := recoveryRunnerForTest(t, f)
+			d := recoveryDetailsForTest(t, f, f.candidate.WorkID, 1)
+			if !d.CanContinue || len(d.Retained) != 1 {
+				t.Fatal("fixture is not eligible", d)
+			}
+			shared, err := f.m.a.store.CreateChat(f.m.identity.User.ID, d.Spec.Project, chatmodel.BackendCodex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			enqueue := func() error {
+				f.m.a.queueMu.Lock()
+				defer f.m.a.queueMu.Unlock()
+				if f.m.a.queues == nil {
+					f.m.a.queues = map[string][]*queuedMessage{}
+				}
+				f.m.a.queues[shared.ID] = []*queuedMessage{{id: chatmodel.NewID(), input: messageInput{Message: "Already authorized input"}}}
+				return nil
+			}
+			t.Cleanup(func() {
+				f.m.a.queueMu.Lock()
+				delete(f.m.a.queues, shared.ID)
+				f.m.a.queueMu.Unlock()
+			})
+			switch change {
+			case "candidate":
+				runner.cleanup = func() error {
+					writeSessionFile(t, f.directory, "artifact.txt", "Changed during connection cleanup")
+					return nil
+				}
+			case "queued_before_details":
+				_ = enqueue()
+				current := recoveryDetailsForTest(t, f, f.candidate.WorkID, 1)
+				if current.CanContinue || !slices.ContainsFunc(current.Blockers, func(b agentWorkRequiredAction) bool { return b.Kind == "queued" }) {
+					t.Fatal("queued shared input was omitted", current)
+				}
+			case "queued_during_cleanup":
+				runner.cleanup = enqueue
+			}
+			requireHumanWorkDenied(t, f, recoveryInputForTest(f, d, "continue"))
+			if len(runner.started) != 0 {
+				t.Fatal("recovery started despite changed inputs or queued shared execution")
+			}
+		})
+	}
+}
+
 func TestWorkRecoveryCandidateAndLateFailureInvalidateRetainedFacts(t *testing.T) {
 	for _, change := range []string{"内容变化", "迟到失败", "检查失败"} {
 		t.Run(change, func(t *testing.T) {
@@ -600,6 +653,11 @@ func TestWorkRecoveryReservedCrashRequiresExplicitCheck(t *testing.T) {
 	}
 	if w := f.request(input, true); w.Code != http.StatusOK && w.Code != http.StatusConflict {
 		t.Fatal("相同请求不能读取原 reserved 收据", w.Code, w.Body.String())
+	} else if w.Code == http.StatusOK {
+		var response agentWorkRecoveryResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.State != "reserved" || response.TurnID != "" {
+			t.Fatal("unstarted reservation was reported as admitted", response, err)
+		}
 	}
 	if len(runner.started) != 0 {
 		t.Fatal("重试自动补跑崩溃准入")

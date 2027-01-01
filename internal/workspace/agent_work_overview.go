@@ -1031,6 +1031,13 @@ func (a *App) parentWorkOverviewCapability(grant agentMCPGrant) codeModeCapabili
 			return nil, errAgentWorkAccess
 		}
 		value, err := a.parentWorkOperation(ctx, grant, false, func(tx *sql.Tx) (any, error) {
+			if grant.mandate != nil {
+				if in.After != 0 {
+					return workOverviewSelection{}, nil
+				}
+				spec, err := readWorkSpec(ctx, tx, grant, grant.mandate.WorkID, grant.mandate.SpecRevision)
+				return workOverviewSelection{Spec: spec}, err
+			}
 			return selectWorkOverview(ctx, tx, grant, in.After)
 		})
 		if err != nil {

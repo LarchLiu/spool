@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdir } from "node:fs/promises";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
 import { readStyles } from "../../tools/read-styles.mjs";
 
@@ -250,13 +251,15 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
       } else if (input.operation === "check") { assert.ok(!("reason" in input)); details.can_continue = true; delete details.read_only_reason; }
       else if (input.operation === "continue") {
         assert.ok(!("reason" in input)); if (fail) { fail = false; return route.fulfill({ status: 503, json: { error: "Recovery transport failure" } }); }
-        details.lifecycle = { state: "active", version: details.lifecycle.version + 1, turn_id: "new-legal-turn" }; details.can_continue = false; details.read_only_reason = "admission_pending";
+        const reserved = requests.filter(request => request.operation === "continue").length === 3;
+        details.lifecycle = { state: "active", version: details.lifecycle.version + 1, ...(reserved ? {} : { turn_id: "new-legal-turn" }) }; details.can_continue = false; details.read_only_reason = "admission_pending";
       } else if (input.operation === "pause" || input.operation === "end") {
         assert.equal(input.reason, "A real user decision"); details.lifecycle = { state: input.operation === "pause" ? "paused" : "ended", version: details.lifecycle.version + 1 }; details.can_continue = false;
         if (input.operation === "end") { details.can_pause = details.can_end = details.can_save_answer = false; details.read_only_reason = "work_ended"; }
       } else throw new Error("Unexpected recovery operation " + input.operation);
       details.recovery_version += "-next";
-      return route.fulfill({ json: { state: input.operation === "continue" ? "admitted" : input.operation === "save_answer" ? "saved" : input.operation === "check" ? "checked" : details.lifecycle.state, ...(input.operation === "continue" ? { recovery_id: "admission", turn_id: "new-legal-turn" } : {}), details } });
+      const reserved = input.operation === "continue" && requests.filter(request => request.operation === "continue").length === 3;
+      return route.fulfill({ json: { state: input.operation === "continue" ? reserved ? "reserved" : "admitted" : input.operation === "save_answer" ? "saved" : input.operation === "check" ? "checked" : details.lifecycle.state, ...(input.operation === "continue" ? { recovery_id: "admission", ...(reserved ? {} : { turn_id: "new-legal-turn" }) } : {}), details } });
     });
     await page.goto(server.url.href); await page.getByRole("button", { name: "Work acceptance", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Work acceptance" }); await dialog.getByRole("button", { name: "Work details", exact: true }).click();
@@ -280,6 +283,7 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
     const continuing = requests.filter(input => input.operation === "continue"); assert.equal(continuing.length, 2); assert.equal(continuing[0].request_id, continuing[1].request_id);
     await view.getByRole("button", { name: "Check execution status", exact: true }).click(); await view.getByRole("button", { name: "Continue work", exact: true }).click(); await view.getByRole("button", { name: "Confirm", exact: true }).click();
     await view.getByRole("button", { name: "Confirm", exact: true }).waitFor({ state: "detached" }); assert.notEqual(requests.filter(input => input.operation === "continue")[2].request_id, continuing[0].request_id);
+    await view.getByText("Server operation state: Reserved — no execution started; check admission · admission", { exact: true }).waitFor();
     assert.equal(await view.getByRole("button", { name: "Pause work manually", exact: true }).isDisabled(), true);
     const reason = view.getByLabel("Reason for manual pause or end"); await reason.fill("界".repeat(170) + "ab"); assert.equal(await view.getByRole("button", { name: "End work manually", exact: true }).isEnabled(), true); await reason.fill("界".repeat(171)); assert.equal(await view.getByRole("button", { name: "End work manually", exact: true }).isDisabled(), true);
     for (const title of ["Pause work manually", "End work manually"]) { await reason.fill("A real user decision"); await view.getByRole("button", { name: title, exact: true }).click(); await view.getByRole("button", { name: "Confirm", exact: true }).click(); await view.getByRole("button", { name: "Confirm", exact: true }).waitFor({ state: "detached" }); }
@@ -313,6 +317,100 @@ test("human acceptance binds candidate, preserves retries and isolates chat chan
         assert.ok(!/work\.(?:details|continue|reason\.)/.test(await view.innerText()), "recovery UI has translated text"); await page.evaluate(() => window.changeParent("another-parent")); await view.waitFor({ state: "detached" });
       } finally { await page.close(); }
     }
+  });
+  const autoRecovery = () => ({ can_authorize: true, can_revoke: false, complete: true, attempts: [], limits: { min_attempts: 1, max_attempts: 10, min_active_seconds: 300, max_active_seconds: 21600, min_expires_seconds: 3600, max_expires_seconds: 604800 } });
+  await context.test("automatic recovery negotiates only a strict first-page Boolean and never adds fields to old operations", async check => {
+    for (const feature of [undefined, false, "true", 1, true]) {
+      const page = await browser.newPage({ locale: "en-US" }); page.setDefaultTimeout(5000);
+      try {
+        const requests = [], details = { ...recoveryDetails(), auto_recovery: autoRecovery() };
+        await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
+        await page.route("**/api/work/acceptance", route => {
+          const input = route.request().postDataJSON(); requests.push(input); assert.ok(["list", "overview", "details"].includes(input.operation));
+          if (input.operation === "list") return route.fulfill({ json: input.after ? { items: [], work_auto_recovery: true } : { items: [], next: 4, work_overview: true, work_recovery: true, ...(feature === undefined ? {} : { work_auto_recovery: feature }) } });
+          return route.fulfill({ json: input.operation === "overview" ? { items: [details.overview] } : details });
+        });
+        await page.goto(server.url.href); await page.getByRole("button", { name: "Work acceptance", exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: "Work acceptance" }); await dialog.getByRole("button", { name: "Load more", exact: true }).click();
+        await dialog.getByRole("button", { name: "Work details", exact: true }).click();
+        await dialog.getByRole("region", { name: "Work details" }).waitFor();
+        assert.equal(await dialog.getByRole("button", { name: "Authorize automatic recovery", exact: true }).count(), feature === true ? 1 : 0);
+        for (const input of requests) assert.deepEqual(Object.keys(input).sort(), input.operation === "details" ? ["operation", "origin_chat", "spec_revision", "work_id"] : input.after ? ["after", "operation", "origin_chat"] : ["operation", "origin_chat"]);
+      } finally { await page.close(); }
+    }
+  });
+  await context.test("explicit automatic authorization has bounded budgets and stable retries; exact self-revocation drops inaccessible details", async check => {
+    const page = await browser.newPage({ locale: "en-US", viewport: { width: 390, height: 844 } }); check.after(() => page.close()); page.setDefaultTimeout(5000);
+    const requests = [], errors = []; page.on("pageerror", error => errors.push(error.message));
+    let details = { ...recoveryDetails(), auto_recovery: autoRecovery() }, failAuthorize = true, failRevoke = true;
+    await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
+    await page.route("**/api/work/acceptance", route => {
+      const input = route.request().postDataJSON(); requests.push(input);
+      if (input.operation === "list") return route.fulfill({ json: { items: [], work_overview: true, work_recovery: true, work_auto_recovery: true } });
+      if (input.operation === "overview") return route.fulfill({ json: { items: [details.overview] } });
+      if (input.operation === "details") return route.fulfill({ json: details });
+      assert.equal(input.work_id, "recover-work"); assert.equal(input.origin_chat, "parent"); assert.ok(input.request_id);
+      if (input.operation === "authorize_auto_recovery") {
+        assert.deepEqual({ ...input, request_id: "stable" }, { operation: "authorize_auto_recovery", origin_chat: "parent", work_id: "recover-work", spec_revision: 3, recovery_version: "recovery-one", request_id: "stable", max_attempts: 1, max_active_seconds: 1800, expires_in_seconds: 86400 });
+        if (failAuthorize) { failAuthorize = false; return route.fulfill({ status: 503, json: { error: "Authorization transport failure" } }); }
+        details.auto_recovery = { ...autoRecovery(), can_authorize: false, can_revoke: true, mandate: { mandate_id: "mandate-one", version: 2, state: "active", expires_at: 86400000, max_attempts: 1, attempts_used: 0, max_active_seconds: 1800, spent_active_seconds: 0 }, attempts: [] };
+        return route.fulfill({ json: { state: "authorized", mandate: details.auto_recovery.mandate, details } });
+      }
+      assert.equal(input.operation, "revoke_auto_recovery");
+      assert.deepEqual({ ...input, request_id: "stable" }, { operation: "revoke_auto_recovery", origin_chat: "parent", work_id: "recover-work", mandate_id: "mandate-one", mandate_version: 2, request_id: "stable" });
+      if (failRevoke) { failRevoke = false; return route.fulfill({ status: 503, json: { error: "Revocation transport failure" } }); }
+      return route.fulfill({ json: { state: "revoked", mandate: { ...details.auto_recovery.mandate, version: 3, state: "revoked" } } });
+    });
+    await page.goto(server.url.href); await page.getByRole("button", { name: "Work acceptance", exact: true }).click(); const dialog = page.getByRole("dialog", { name: "Work acceptance" });
+    await dialog.getByRole("button", { name: "Work details", exact: true }).click(); const view = dialog.getByRole("region", { name: "Work details" }), auto = view.getByRole("region", { name: "Authorized automatic recovery" });
+    assert.equal(await view.getByRole("button", { name: "Continue work", exact: true }).isDisabled(), true);
+    await auto.getByRole("button", { name: "Authorize automatic recovery", exact: true }).click(); assert.equal(requests.filter(input => input.operation === "authorize_auto_recovery").length, 0);
+    const confirm = auto.getByRole("button", { name: "Confirm", exact: true });
+    for (const [label, initial, min, max] of [["Maximum automatic new turns", "1", 1, 10], ["Maximum active execution time (seconds)", "1800", 300, 21600], ["Authorization validity (seconds)", "86400", 3600, 604800]]) {
+      const input = auto.getByLabel(label, { exact: true }); assert.equal(await input.inputValue(), initial);
+      for (const invalid of ["", String(min - 1), String(max + 1), String(min + .5)]) { await input.fill(invalid); assert.equal(await confirm.isDisabled(), true); }
+      for (const valid of [String(min), String(max)]) { await input.fill(valid); assert.equal(await confirm.isEnabled(), true); }
+      await input.fill(initial);
+    }
+    if (process.env.SPOOL_C1_UI_SCREENSHOTS) { await mkdir(process.env.SPOOL_C1_UI_SCREENSHOTS, { recursive: true }); await auto.getByRole("group", { name: "Authorize automatic recovery", exact: true }).screenshot({ path: process.env.SPOOL_C1_UI_SCREENSHOTS + "/mobile-authorization.png" }); }
+    await confirm.click(); await dialog.getByRole("alert").getByText("Authorization transport failure").waitFor(); await confirm.click();
+    await auto.getByText("Authorization operation state: Authorization recorded — no execution started by this action", { exact: true }).waitFor();
+    const authorized = requests.filter(input => input.operation === "authorize_auto_recovery"); assert.equal(authorized.length, 2); assert.equal(authorized[0].request_id, authorized[1].request_id);
+    details = { ...details, recovery_version: "model-progress-changed", complete: false, auto_recovery: { ...details.auto_recovery, complete: false, mandate: { ...details.auto_recovery.mandate, state: "exhausted", attempts_used: 1, spent_active_seconds: 1800, turn_id: "automatic-turn" }, attempts: [{ attempt_id: "attempt-one", source_turn: "original-turn", state: "running", turn_id: "automatic-turn", reason: "budget_reached" }] } };
+    await view.getByRole("button", { name: "Refresh", exact: true }).click(); await auto.getByText("Authorization budget exhausted — stop not confirmed", { exact: true }).waitFor();
+    await auto.getByText("Automatic turns used / limit: 1 / 1", { exact: true }).waitFor(); await auto.getByText("Active seconds spent / limit: 1800 / 1800", { exact: true }).waitFor();
+    assert.ok((await auto.innerText()).includes("attempt_id=attempt-one · source_turn=original-turn · turn_id=automatic-turn"));
+    await page.evaluate(() => window.setReadOnly(true)); assert.equal(await auto.getByRole("button", { name: "Revoke automatic recovery", exact: true }).isEnabled(), true);
+    assert.equal(await auto.getByRole("button", { name: "Authorize automatic recovery", exact: true }).isDisabled(), true);
+    await auto.getByRole("button", { name: "Revoke automatic recovery", exact: true }).click(); await auto.getByRole("button", { name: "Confirm", exact: true }).click(); await dialog.getByRole("alert").getByText("Revocation transport failure").waitFor();
+    details.recovery_version = "facts-changed-again"; await auto.getByRole("button", { name: "Confirm", exact: true }).click();
+    await dialog.getByText("Authorization operation state: Authorization revoked — stop not confirmed", { exact: true }).waitFor();
+    assert.equal(await dialog.getByRole("region", { name: "Work details" }).count(), 0); assert.equal(await dialog.getByText("Remaining artifact", { exact: true }).count(), 0); assert.equal(await dialog.getByRole("button", { name: "Refresh", exact: true }).count(), 0);
+    const revoked = requests.filter(input => input.operation === "revoke_auto_recovery"); assert.equal(revoked.length, 2); assert.equal(revoked[0].request_id, revoked[1].request_id); assert.notEqual(revoked[0].request_id, authorized[0].request_id);
+    assert.ok(await dialog.locator(".remote-calls-body").evaluate(element => element.scrollWidth <= element.clientWidth + 1)); assert.deepEqual(errors, []);
+  });
+  await context.test("automatic recovery labels localize and server denial, paused work and incomplete facts cannot be authorized", async check => {
+    for (const [locale, acceptance, title, autoTitle, authorize, refresh] of [["en", "Work acceptance", "Work details", "Authorized automatic recovery", "Authorize automatic recovery", "Refresh"], ["zh-CN", "工作验收", "工作详情", "工作授权自动恢复", "授权自动恢复", "刷新"], ["ja", "作業の検収", "作業の詳細", "作業の許可に基づく自動復旧", "自動復旧を許可", "更新"]]) {
+      const page = await browser.newPage({ locale: locale === "en" ? "en-US" : locale === "ja" ? "ja-JP" : locale, viewport: { width: 390, height: 844 } }); page.setDefaultTimeout(5000);
+      try {
+        let details = { ...recoveryDetails(), auto_recovery: autoRecovery() }; const writes = [];
+        await page.route("**/api/federation/agents", route => route.fulfill({ json: [] }));
+        await page.route("**/api/work/acceptance", route => { const input = route.request().postDataJSON();
+          if (!["list", "overview", "details"].includes(input.operation)) { writes.push(input); return route.fulfill({ status: 409, json: { error: "Server rejected changed eligibility" } }); }
+          return route.fulfill({ json: input.operation === "list" ? { items: [], work_overview: true, work_auto_recovery: true } : input.operation === "overview" ? { items: [details.overview] } : details });
+        });
+        await page.goto(server.url.href + "?locale=" + locale); await page.getByRole("button", { name: acceptance, exact: true }).click(); await page.getByRole("button", { name: title, exact: true }).click();
+        const view = page.getByRole("region", { name: title }), auto = view.getByRole("region", { name: autoTitle });
+        for (const patch of [{ complete: false }, { lifecycle: { state: "paused", version: 2 } }, { lifecycle: { state: "ended", version: 2 } }, { auto_recovery: { ...autoRecovery(), can_authorize: "true", can_revoke: "true" } }, { auto_recovery: { ...autoRecovery(), can_authorize: false, read_only_reason: "configuration_changed" } }, { auto_recovery: undefined }]) {
+          details = { ...recoveryDetails(), auto_recovery: autoRecovery(), ...patch }; await view.getByRole("button", { name: refresh, exact: true }).click(); await auto.waitFor();
+          assert.equal(await auto.getByRole("button", { name: authorize, exact: true }).isDisabled(), true);
+        }
+        assert.equal(writes.length, 0); details = { ...recoveryDetails(), auto_recovery: autoRecovery() }; await view.getByRole("button", { name: refresh, exact: true }).click(); await auto.getByRole("button", { name: authorize, exact: true }).click();
+        await auto.getByRole("button", { name: ({ en: "Confirm", "zh-CN": "确认", ja: "確認" })[locale], exact: true }).click(); await page.getByRole("alert").getByText("Server rejected changed eligibility").waitFor();
+        assert.equal(writes.length, 1); assert.ok(!/work\.autoRecovery/.test(await auto.innerText())); assert.ok(await dialogWidth(page));
+      } finally { await page.close(); }
+    }
+    async function dialogWidth(page) { return page.getByRole("dialog").locator(".remote-calls-body").evaluate(element => element.scrollWidth <= element.clientWidth + 1); }
   });
   await context.test("host evidence is distinct from human confirmation and remains paged read-only", async check => {
     const page = await browser.newPage({ locale: "en-US", viewport: { width: 390, height: 844 } });check.after(() => page.close());page.setDefaultTimeout(5000);
