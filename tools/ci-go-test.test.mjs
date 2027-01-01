@@ -11,9 +11,15 @@ const helper = fileURLToPath(new URL("./ci-go-test.mjs", import.meta.url));
 const posix = { skip: process.platform === "win32" };
 const groups = ["workspace", "remaining"];
 const cacheInputs = [
-  { group: "workspace", "cache-input": "internal/workspace/main_test.go" },
-  { group: "remaining", "cache-input": "internal/agent/main_test.go" },
+  ...["1/4", "2/4", "3/4", "4/4"].map(shard => ({ group: "workspace", shard, "cache-input": "internal/workspace/main_test.go" })),
+  { group: "remaining", shard: "", "cache-input": "internal/agent/main_test.go" },
 ];
+const testNames = {
+  "spool/internal/workspace": ["TestZulu", "ExampleValue", "TestAlpha", "FuzzBoundary", "TestParent", "Test中文"],
+  "spool/internal/workspace/future": ["TestFuture", "TestParent"],
+  "spool/internal/workspace/future/child": ["TestChild"],
+};
+const allTestNames = [...new Set(Object.values(testNames).flat())].sort();
 const packages = [
   "spool/cmd/server", "spool/internal/workspace", "spool/internal/workspace/future",
   "spool/internal/workspace/future/child", "spool/internal/workspace-extra",
@@ -30,7 +36,7 @@ const workflows = ["build", "release"].map((name) => ({
   ...Bun.YAML.parse(readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8")),
 }));
 
-function fixture(t, { withHelper = true } = {}) {
+function fixture(t, { withHelper = true, withSharding = withHelper } = {}) {
   const root = mkdtempSync(join(tmpdir(), "spool-ci-go-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
@@ -38,7 +44,7 @@ function fixture(t, { withHelper = true } = {}) {
   const log = join(root, "go.jsonl");
   mkdirSync(bin);
   mkdirSync(tools);
-  for (const name of ["go-test.mjs", "status.mjs", "run.sh", "run.mjs", "test-scratch.mjs", ...(withHelper ? ["ci-go-test.mjs"] : [])]) {
+  for (const name of ["go-test.mjs", "status.mjs", "run.sh", "run.mjs", "test-scratch.mjs", ...(withHelper ? ["ci-go-test.mjs"] : []), ...(withSharding ? ["ci-go-shard.mjs"] : [])]) {
     cpSync(fileURLToPath(new URL(name, import.meta.url)), join(tools, name));
   }
   writeFileSync(join(bin, "go"), `#!${process.execPath}
@@ -50,6 +56,22 @@ appendFileSync(process.env.GO_LOG, JSON.stringify({ args, env: Object.fromEntrie
 if (args[0] === "list") {
   console.log(JSON.parse(process.env.GO_LIST_PACKAGES).join("\\n"));
   process.exit(Number(process.env.GO_LIST_STATUS));
+}
+if (args[0] === "env") {
+  console.log(process.env.GO_ENV_FLAGS);
+  process.exit(Number(process.env.GO_ENV_STATUS));
+}
+if (args.some(arg => arg.startsWith("-list="))) {
+  if (process.env.GO_DISCOVERY_SIGNAL) process.kill(process.pid, process.env.GO_DISCOVERY_SIGNAL);
+  if (process.env.GO_DISCOVERY_INVALID) console.log("invalid discovery JSON");
+  for (const [pkg, names] of Object.entries(JSON.parse(process.env.GO_TEST_NAMES))) {
+    for (const name of names) {
+      const parts = process.env.GO_TEST_SPLIT ? [name.slice(0, 16), name.slice(16) + "\\n"] : [name + "\\n"];
+      for (const Output of parts) console.log(JSON.stringify({ Action: "output", Package: pkg, Output }));
+    }
+  }
+  if (Number(process.env.GO_DISCOVERY_STATUS)) console.log(JSON.stringify({ Action: "output", Package: "fixture", Output: "discovery failed\\n" }));
+  process.exit(Number(process.env.GO_DISCOVERY_STATUS));
 }
 if (process.env.GO_CHILD_SIGNAL) process.kill(process.pid, process.env.GO_CHILD_SIGNAL);
 if (args[0] === "test") console.log(JSON.stringify({ Action: Number(process.env.GO_CHILD_STATUS) ? "fail" : "pass", Package: "fixture", Elapsed: 0.3 }));
@@ -63,7 +85,8 @@ process.exit(Number(process.env.GO_CHILD_STATUS));
       env: {
         ...process.env, PATH: bin + ":" + process.env.PATH, NO_COLOR: "1", FORCE_COLOR: undefined,
         GO_LOG: log, GO_LIST_PACKAGES: JSON.stringify(packages), GO_LIST_STATUS: "0", GO_CHILD_STATUS: "0",
-        GO_CHILD_SIGNAL: "", ...extraEnv,
+        GO_TEST_SHARD: "", GO_TEST_NAMES: JSON.stringify(testNames), GO_TEST_SPLIT: "", GO_DISCOVERY_STATUS: "0",
+        GO_ENV_FLAGS: "", GO_ENV_STATUS: "0", GO_DISCOVERY_SIGNAL: "", GO_DISCOVERY_INVALID: "", GO_CHILD_SIGNAL: "", ...extraEnv,
       },
       encoding: "utf8", timeout: 10000,
     });
@@ -182,6 +205,91 @@ test("CI preserves test and vet child failures and signal exit codes", posix, (t
   }
 });
 
+test("workspace shards discover real test names and select every parent exactly once", posix, (t) => {
+  const f = fixture(t);
+  const selected = [];
+  for (const shard of ["1/4", "2/4", "3/4", "4/4"]) {
+    const result = f.cli(["test", "workspace", "-race", "-timeout=25m"], { GO_TEST_SHARD: shard });
+    success(result);
+    assert.deepEqual(result.commands.slice(0, 3), [
+      ["list", "./...", "spool/sdk/acp/..."],
+      ["env", "GOFLAGS"],
+      ["test", "-json", ...expected.workspace, "-race", "-timeout=25m", "-json=true", "-list=^(Test|Example|Fuzz)"],
+    ]);
+    assert.equal(result.commands.length, 4);
+    assert.deepEqual(result.commands[3].slice(0, -1), ["test", "-json", ...expected.workspace, "-race", "-timeout=25m"]);
+    const run = result.commands[3].at(-1);
+    assert.ok(run.startsWith("-run=^(") && run.endsWith(")$"));
+    const pattern = new RegExp(run.slice(5));
+    const names = allTestNames.filter(name => pattern.test(name));
+    assert.equal(pattern.test("TestNotDiscovered"), false);
+    assert.ok(names.length > 0);
+    selected.push(...names);
+    const reordered = Object.fromEntries(Object.entries(testNames).reverse().map(([pkg, names]) => [pkg, [...names].reverse()]));
+    const repeat = f.cli(["test", "workspace", "-race", "-timeout=25m"], { GO_TEST_SHARD: shard, GO_TEST_NAMES: JSON.stringify(reordered) });
+    success(repeat);
+    assert.deepEqual(repeat.commands, result.commands, "discovery order must not change shard membership");
+  }
+  assert.equal(new Set(selected).size, selected.length, "shards must not overlap");
+  assert.deepEqual(selected.sort(), allTestNames, "tests, examples, fuzz seeds and shared names must not be omitted");
+});
+
+test("workspace shards reject invalid selections and conflicting flags before running Go", posix, (t) => {
+  const f = fixture(t);
+  for (const shard of ["0/4", "5/4", "1/0", "1/65", "1", "1/4suffix", "9007199254740992/9007199254740992"]) {
+    const result = f.cli(["test", "workspace"], { GO_TEST_SHARD: shard });
+    assert.equal(result.status, 2, result.stderr);
+    assert.deepEqual(result.commands, []);
+  }
+  for (const [mode, group] of [["vet", "workspace"], ["test", "remaining"]]) {
+    const result = f.cli([mode, group], { GO_TEST_SHARD: "1/4" });
+    assert.equal(result.status, 2, result.stderr);
+    assert.deepEqual(result.commands, []);
+  }
+  for (const flag of ["-run=TestAlpha", "-skip=TestAlpha", "-list=.", "-bench=.", "-fuzz=FuzzBoundary", "-args", "--args", "--", "-test.run=TestAlpha", "-test.skip=.", "-test.list=."]) {
+    const result = f.cli(["test", "workspace", flag], { GO_TEST_SHARD: "1/4" });
+    assert.equal(result.status, 2, result.stderr);
+    assert.deepEqual(result.commands, []);
+  }
+});
+
+test("workspace shards preserve discovery failures and never run an unfiltered fallback", posix, (t) => {
+  const f = fixture(t);
+  for (const [env, status] of [[{ GO_DISCOVERY_STATUS: "19" }, 19], [{ GO_DISCOVERY_SIGNAL: "SIGTERM" }, 143], [{ GO_DISCOVERY_INVALID: "1" }, 1]]) {
+    const result = f.cli(["test", "workspace"], { GO_TEST_SHARD: "1/4", ...env });
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(result.commands.length, 3);
+  }
+  const failed = f.cli(["test", "workspace"], { GO_TEST_SHARD: "1/4", GO_CHILD_STATUS: "23" });
+  assert.equal(failed.status, 23, failed.stderr);
+  assert.equal(failed.commands.length, 4);
+});
+
+test("workspace shards reject selectors in effective GOFLAGS without running tests", posix, (t) => {
+  const f = fixture(t);
+  for (const flags of ["-list=.", "'-test.skip=.'", '"-test.list=."']) {
+    const result = f.cli(["test", "workspace"], { GO_TEST_SHARD: "1/4", GO_ENV_FLAGS: flags });
+    assert.equal(result.status, 2, result.stderr);
+    assert.deepEqual(result.commands, [["list", "./...", "spool/sdk/acp/..."], ["env", "GOFLAGS"]]);
+  }
+  const allowed = f.cli(["test", "workspace"], { GO_TEST_SHARD: "1/4", GO_ENV_FLAGS: "'-ldflags=-X=fixture -run=literal'" });
+  success(allowed);
+  const failed = f.cli(["test", "workspace"], { GO_TEST_SHARD: "1/4", GO_ENV_STATUS: "17" });
+  assert.equal(failed.status, 17, failed.stderr);
+  assert.equal(failed.commands.length, 2);
+});
+
+test("workspace shards reassemble long names and force JSON only during discovery", posix, (t) => {
+  const f = fixture(t);
+  const name = "Test" + "LongName".repeat(200);
+  const result = f.cli(["test", "workspace", "-json=false"], {
+    GO_TEST_SHARD: "1/1", GO_TEST_NAMES: JSON.stringify({ "spool/internal/workspace": [name] }), GO_TEST_SPLIT: "1",
+  });
+  success(result);
+  assert.deepEqual(result.commands[2], ["test", "-json", ...expected.workspace, "-json=false", "-json=true", "-list=^(Test|Example|Fuzz)"]);
+  assert.deepEqual(result.commands[3], ["test", "-json", ...expected.workspace, "-json=false", `-run=^(${name})$`]);
+});
+
 for (const workflow of workflows) {
   test(`${workflow.name} installs Web dependencies before tooling and frontend build`, () => {
     const steps = workflow.jobs.prepare.steps;
@@ -206,7 +314,7 @@ for (const workflow of workflows) {
     assert.equal(check["runs-on"], "ubuntu-24.04");
     assert.equal(check.strategy["fail-fast"], true);
     assert.deepEqual(check.strategy.matrix, { include: cacheInputs });
-    assert.deepEqual(check.env, { CHROME_BIN: "", SPOOL_WEB_PANEL_BROWSER: "0", GO_TEST_GROUP: "${{ matrix.group }}" });
+    assert.deepEqual(check.env, { CHROME_BIN: "", SPOOL_WEB_PANEL_BROWSER: "0", GO_TEST_GROUP: "${{ matrix.group }}", GO_TEST_SHARD: "${{ matrix.shard }}" });
     const checkout = check.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
     assert.equal(checkout.with.ref, "${{ needs.prepare.outputs.commit }}");
     assert.equal(checkout.with["persist-credentials"], false);
@@ -253,7 +361,7 @@ for (const workflow of workflows) {
     for (const { job, step } of setups) {
       const patterns = step.with["cache-dependency-path"].trim().split("\n").map((line) => line.trim());
       if (job === "go-check") {
-        assert.deepEqual(patterns, [...shared, "tools/ci-go-test.mjs", "${{ matrix.cache-input }}"]);
+        assert.deepEqual(patterns, [...shared, "tools/ci-go-test.mjs", "tools/ci-go-shard.mjs", "${{ matrix.cache-input }}"]);
         checkPatterns = patterns;
       } else {
         assert.deepEqual(patterns, shared, `${job} must retain its original cache inputs`);
@@ -280,6 +388,7 @@ for (const workflow of workflows) {
     for (const patterns of allPatterns) assert.deepEqual(matched(patterns), shared);
 
     cpSync(helper, join(f.root, "tools/ci-go-test.mjs"));
+    cpSync(fileURLToPath(new URL("./ci-go-shard.mjs", import.meta.url)), join(f.root, "tools/ci-go-shard.mjs"));
     for (const entry of cacheInputs) {
       const path = entry["cache-input"];
       mkdirSync(dirname(join(f.root, path)), { recursive: true });
@@ -287,7 +396,7 @@ for (const workflow of workflows) {
     }
     assert.deepEqual(matched(shared), shared);
     for (const [index, patterns] of expanded.entries()) {
-      assert.deepEqual(matched(patterns), [...shared, "tools/ci-go-test.mjs", cacheInputs[index]["cache-input"]].sort());
+      assert.deepEqual(matched(patterns), [...shared, "tools/ci-go-test.mjs", "tools/ci-go-shard.mjs", cacheInputs[index]["cache-input"]].sort());
     }
     assert.equal(new Set(allPatterns.map(fingerprint)).size, 3, "prepare and both Go groups must have different content-derived keys");
   });
@@ -303,6 +412,49 @@ for (const workflow of workflows) {
           index === 0 ? ["test", "-json", ...expected[group], "-race", "-v", "-timeout=25m"] : ["vet", ...expected[group]],
         ]);
         wrapped(result);
+      }
+    }
+  });
+
+  test(`${workflow.name} actual matrix shards cover all test parents and retain owned race checks`, posix, (t) => {
+    const f = fixture(t);
+    const selected = [];
+    for (const entry of workflow.jobs["go-check"].strategy.matrix.include) {
+      const result = f.step(stepsFor(workflow)[0], entry.group, { GO_TEST_SHARD: entry.shard });
+      success(result);
+      wrapped(result);
+      const command = result.commands.at(-1);
+      if (entry.group === "remaining") {
+        assert.deepEqual(result.commands, [["list", "./...", "spool/sdk/acp/..."], ["test", "-json", ...expected.remaining, "-race", "-v", "-timeout=25m"]]);
+        continue;
+      }
+      assert.equal(result.commands.length, 4);
+      assert.deepEqual(command.slice(0, -1), ["test", "-json", ...expected.workspace, "-race", "-v", "-timeout=25m"]);
+      const pattern = new RegExp(command.at(-1).slice(5));
+      for (const [pkg, names] of Object.entries(testNames)) {
+        for (const name of names) if (pattern.test(name)) selected.push(`${pkg}/${name}`);
+      }
+    }
+    assert.equal(new Set(selected).size, selected.length, "no package/test pair may run in multiple shards");
+    assert.deepEqual(selected.sort(), Object.entries(testNames).flatMap(([pkg, names]) => names.map(name => `${pkg}/${name}`)).sort());
+  });
+
+  test(`${workflow.name} legacy sources without sharding run only one workspace job`, posix, (t) => {
+    for (const withHelper of [true, false]) {
+      const f = fixture(t, { withHelper, withSharding: false });
+      for (const entry of workflow.jobs["go-check"].strategy.matrix.include) {
+        const result = f.step(stepsFor(workflow)[0], entry.group, { GO_TEST_SHARD: entry.shard });
+        success(result);
+        wrapped(result);
+        if (entry.group === "workspace") {
+          const commands = withHelper && entry.shard === "1/4"
+            ? [["list", "./...", "spool/sdk/acp/..."], ["test", "-json", ...expected.workspace, "-race", "-v", "-timeout=25m"]] : [];
+          assert.deepEqual(result.commands, commands);
+        } else {
+          assert.deepEqual(result.commands, withHelper
+            ? [["list", "./...", "spool/sdk/acp/..."], ["test", "-json", ...expected.remaining, "-race", "-v", "-timeout=25m"]]
+            : [["test", "-json", "-race", "-v", "-timeout=25m", "./...", "spool/sdk/acp/..."]]);
+        }
       }
     }
   });

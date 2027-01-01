@@ -36,8 +36,8 @@ stays fast):
 make test-web-visual
 ```
 
-CI runs `web-test`, `browser-test`, `go-check` (split into `workspace` and
-`remaining` race groups), `go-vet`, and platform builds concurrently after
+CI runs `web-test`, `browser-test`, `go-check` (four `workspace` race shards plus
+the `remaining` group), `go-vet`, and platform builds concurrently after
 lightweight `prepare`, including the separate ACP SDK module. Browser integration uses the
 fresh `frontend/` output from `make web`. Platform packaging and native smoke
 checks still require the corresponding platform environment. See the
@@ -68,8 +68,21 @@ behavior; reserve the full scope above for integration and release verification.
 ## Fixtures and CI details
 
 - `tools/ci-go-test.mjs` partitions `go list ./... spool/sdk/acp/...` into
-  `workspace` and `remaining` race groups; `go-vet` runs concurrently using the
-  shared non-race Go cache so `go vet` does not recompile right after `-race`.
+  `workspace` and `remaining` groups. `tools/ci-go-shard.mjs` discovers top-level
+  tests, examples, and fuzz seeds from the real test binaries using the same
+  build flags, then distributes sorted names across four non-overlapping
+  `workspace` shards. Each selected parent retains all its subtests. Set
+  `GO_TEST_SHARD=1/4` through `4/4` to reproduce a shard; do not combine sharding
+  with test-selection flags or test-binary arguments. For example:
+
+  ```sh
+  CHROME_BIN= SPOOL_WEB_PANEL_BROWSER=0 GO_TEST_SHARD=1/4 \
+    sh tools/run.sh go-ci bun tools/ci-go-test.mjs test workspace -race -v -timeout=25m
+  ```
+
+  Older sources without sharding run the original workspace group only in the
+  first shard. `go-vet` runs concurrently using the shared non-race Go cache so
+  `go vet` does not recompile right after `-race`.
 - Voxl helper tests, `agentfixture.Main` (hard-linked binary template, child
   processes skip default race exit delay while preserving caller `GORACE`), and
   workspace `testStore(t)` (in-memory empty schema template) reuse immutable
